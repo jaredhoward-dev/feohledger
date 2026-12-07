@@ -214,8 +214,21 @@ request and binds it to the user: `user.workspace_id`, `user.roles` and
 roles. A request that names no workspace (an API client) enters the account's
 only one, or is refused `400 workspace_required` when it has several. An
 account with no active membership anywhere is refused like a deactivated one,
-before the password is checked. Today every account has exactly one membership,
-so this changes no outcome; Phase 3 adds the paths that create a second.
+before the password is checked.
+
+**How an account gets a second membership (#614 Phase 3, decisions §703).**
+Only two ways, each the account's own act: accepting an **invitation**
+(`POST /api/auth/invitations/accept`, sent by a workspace admin adding the
+address, or by a partner admin for a child workspace), and **self-service
+signup** with the address while signed in as it (`POST /api/signup/continue`).
+Both need a full session of that account, on a workspace it already belongs
+to; nothing is granted before. Neither moves the session it came on: entering
+the new workspace is a sign-in on that workspace's own page, meeting its own
+requirements (SSO-only, MFA). No IdP, SCIM client or workspace admin can add
+an existing account to a workspace (`memberships.add_membership` has exactly
+those two callers, pinned by `tests/test_membership_writers.py`). Detail:
+[`user-management.md`](user-management.md) § Adding someone who already has an
+account elsewhere.
 
 ### Signing in on another workspace's page is refused
 
@@ -2699,18 +2712,22 @@ First SSO login provisions the user. Three match paths:
 | Match on | When it fires |
 |---|---|
 | `(sso_provider, sso_provider_id)` | Durable — survives email changes |
-| `(organization_id, email)` | First SSO login for an existing password user — links their row and sets `sso_provider_id` |
+| `(membership in this org, email)` | First SSO login for an existing password user — links their row and sets `sso_provider_id`. For an account other workspaces share, signs them in to THIS workspace's membership and leaves the account's SSO link as it is (decisions §703) |
 | Create new | No match → new row with `hashed_password=NULL` (SSO-only), `must_change_password=false` |
 
 New users get `ap_clerk` role by default (least privilege). The first user ever in an org gets `admin`.
 
-**An address that already has an account in another workspace is refused, not
-created.** The first two matches search only this org, and `users.email` is
-globally unique — one address is one account in one workspace — so "create new"
-used to trip the UNIQUE constraint at flush and both callbacks answered a bare
-`500` with no audit row. `jit_provision` now asks
-`identity_provisioning.email_holder_org_id` (platform-wide, case-insensitive)
-first and raises `EmailInOtherWorkspace`; the insert also runs in a savepoint, so
+**An address whose account has no membership in this workspace is refused,
+not created or joined** — even when this workspace has invited it: an IdP is
+its workspace admin's to configure and can assert any address, so it never
+accepts an invitation or adds an existing account (#614 Security item 1,
+decisions §703); the person accepts the invitation signed in as the account.
+The first two matches search only this org's members, and `users.email` is
+globally unique, so "create new" used to trip the UNIQUE constraint at flush
+and both callbacks answered a bare `500` with no audit row. `jit_provision` now
+asks `identity_provisioning.email_holder` (platform-wide, case-insensitive,
+"member here" vs "elsewhere") first and raises `EmailInOtherWorkspace`; the
+insert also runs in a savepoint, so
 an address taken by a concurrent writer between the check and the flush is the
 same refusal. The callbacks turn it into:
 
@@ -2728,15 +2745,16 @@ same refusal. The callbacks turn it into:
 
 Both callback pages state it in the reader's language
 (`refusal.ssoEmailInOtherWorkspace`, through `api/codedRefusals.ts`): the
-address belongs to another workspace, sign in on your own workspace's page or
-ask this workspace's admin to have the IdP send a different address. It carries
+address belongs to another workspace, sign in on your own workspace's page, or
+ask this workspace's admin to invite you and accept the invitation signed in. It carries
 **no link** to the account's own sign-in page, unlike the password path's
 `wrong_workspace`. That link is safe there because only someone who proved the
 password sees it; here the proof is an assertion from this workspace's IdP,
 which this workspace's admin controls and can make say any address — a link
 would name another tenant's workspace for any address they typed. The bare
-"this address is taken" it does reveal is what `POST /api/admin/users` already
-tells the same admin. Nothing is written to the other workspace's audit log,
+"this address is taken" it does reveal is accepted for SSO (§291): each probe is
+a full browser round trip through a configured, plan-gated IdP that leaves a row
+in the prober's own log. Nothing is written to the other workspace's audit log,
 which this IdP's admin must not be able to write into. Reasoning:
 [decisions.md](decisions.md) §291. Tests:
 `backend/tests/test_email_identity_case.py` (JIT, the race, the OIDC callback)
@@ -3237,10 +3255,10 @@ Every SCIM request Authorization-headers a bearer token; the backend SHA-256s it
 | `GET` | `/Schemas/{id}` | Minimal User schema — Entra probes this before syncing. |
 | `GET` | `/Users` | List + filter + paginate. Supports `userName eq`, `emails eq`, `externalId eq`, `active eq`. |
 | `GET` | `/Users/{id}` | Fetch one user. |
-| `POST` | `/Users` | Create. Returns 409 `uniqueness` on duplicate userName. |
+| `POST` | `/Users` | Create. Returns 409 `uniqueness` on duplicate userName — including an address whose account belongs to another workspace: SCIM never adds an existing account (an admin invites the person, decisions §703). |
 | `PUT` | `/Users/{id}` | **Full-resource replace.** Authentik (and RFC 7644 §3.5.1) update users via PUT, not PATCH. Returns 409 `uniqueness` if the new userName collides with another user. |
 | `PATCH` | `/Users/{id}` | Partial update. Supports the ops Okta + Entra send (active toggle, userName/externalId/name replace, root-object replace). A `userName` op returns 409 `uniqueness` on a collision. |
-| `DELETE` | `/Users/{id}` | **Soft delete** — sets `is_active=false`. Preserves audit trail. The same deactivation as a `PATCH active:false` (see below). |
+| `DELETE` | `/Users/{id}` | **Soft delete** — ends the membership in the token's workspace (`memberships.is_active=false`); never the account, and never its membership or sessions in another workspace. Preserves audit trail. The same deactivation as a `PATCH active:false` (see below). |
 | `GET` | `/Groups` | List + paginate; `displayName eq` filter. |
 | `GET` | `/Groups/{id}` | Fetch one group. |
 | `POST` | `/Groups` | Create. 409 `uniqueness` on duplicate displayName. |

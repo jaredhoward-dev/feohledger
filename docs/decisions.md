@@ -36739,3 +36739,170 @@ and the model but not the request the adapter builds, which is what broke.
 Logging the API's prose in production with a redactor: a model's echo of a
 vendor or an amount has no shape a redactor can find. A smoke in the ECS
 pipeline: it is disarmed, and there extraction runs in Lambda (followups).
+
+## 703. A second workspace is joined only by the account's own act: an invitation it accepts signed in, or a workspace it creates signed in (#614 Phase 3)
+
+**Context.** Phase 2 (§698) made every session act through one membership and
+left each account with exactly one. Phase 3 adds the paths that create a
+second: an accounting firm's bookkeeper added to a client's workspace, a
+partner's staff in its child workspaces, someone who already has an account
+signing up for another workspace. #614's Security section names what they must
+not become: a way for one workspace's IdP to reach another (item 1), an oracle
+for which addresses have accounts where (item 4), and a way for one workspace
+to change the account another relies on (item 5).
+
+**Decision.**
+
+* **Consent is a full session of the account, nothing less.** An account gets
+  a membership in another workspace only through `memberships.add_membership`,
+  which has two callers (pinned by `tests/test_membership_writers.py`):
+  accepting an invitation (`POST /api/auth/invitations/accept`) and
+  self-service signup's continuation (`POST /api/signup/continue`). Both take
+  the request's authenticated account, on a workspace it already belongs to,
+  with every factor that workspace requires; the invited or signed-up address
+  must be that account's. A token without the session, or a session without
+  the token, gets nothing. Neither moves the session it came on: entering the
+  new workspace is a sign-in on that workspace's own page, meeting its own
+  requirements (SSO-only, MFA), so no switch ever carries one workspace's
+  proof into another (item 1).
+* **Invitations are a table of their own, and grant nothing while pending.**
+  `membership_invitations` (migration 0171): the invited address, the name and
+  roles the inviter chose, a SHA-256 of the single-use token, an expiry equal
+  to a set-password link's, and accepted / revoked stamps. No member reader
+  looks at it. Acceptance locks the row (`FOR UPDATE`), re-reads the roles
+  against what still exists (system roles, or the inviting workspace's own
+  custom roles), writes the membership and its grants, and spends the token.
+  Every unusable token (unknown, expired, withdrawn, used, another address) is
+  one `410 invitation_invalid`.
+* **The admin "add user" answers identically whether or not the address has an
+  account elsewhere.** A new address becomes an account (set-password link,
+  §283); an address held elsewhere becomes an invitation mailed to that
+  account's own address, with a link to a workspace it can sign in to. Same
+  status, same body shape and meanings (the typed name, the chosen roles, the
+  link's expiry with the same lifetime), same refusals (the role and step-up
+  checks run before the branch), same "Invitation Sent" dialog, and the row
+  appears in the same roster: pending invitations are roster rows, and the
+  member endpoints act on them (edit roles and the typed name, re-send,
+  withdraw). Nothing of the account (its name, workspaces, whether it can sign
+  in) is read into anything the inviter sees. **What stays bounded rather than
+  hidden:** the workspace's own records truthfully differ afterwards (its audit
+  trail says `user.invited`, and the email and its timing differ), so each
+  invitation of an existing account still
+  spends one unit of §291's per-workspace budget, exactly as the refusal it
+  replaces did. The oracle is therefore no wider than before this phase, and
+  the answer itself carries none. A member of THIS workspace is still the
+  coded `409 email_in_this_workspace`; renaming someone onto an address another
+  account holds is still refused (`email_in_other_workspace`, reworded).
+* **An IdP or SCIM client never adds an existing account** (item 1). JIT
+  matches only this workspace's members; an address whose account has no
+  membership here is `EmailInOtherWorkspace`, even when this workspace has
+  invited it, because that IdP is this workspace's admin's to configure and can
+  assert any address. SCIM's `POST /Users` with such an address is `409
+  uniqueness`, saying an admin invites the person. An IdP may sign a member of
+  its own workspace in, shared account or not, into that workspace only; for a
+  shared account it leaves the account's SSO link as it is (no account-level
+  write), and matches by verified email each time.
+* **Removing a person who belongs elsewhere too ends only this membership.**
+  Admin delete and bulk delete of a shared account delete the membership here
+  (grants cascade) and end this workspace's sessions only; SCIM's deprovision
+  already ended only the membership (§698). When the workspace being left is
+  the account's home, the account is re-homed to its oldest other membership,
+  so a later deletion of the old home (which deletes the accounts homed there)
+  can never delete an account another workspace uses. The account-level writes
+  §698 refused (address, name, admin password reset, erasure, delegation, SSO
+  re-link) stay refused for a shared account: they are the person's.
+* **Signup with an existing address continues on that account.** `/complete`
+  answers the coded 409 with `continue_url` (the account's oldest workspace's
+  `/signup/continue?token=…`) and leaves the token unspent; signed in there,
+  `/signup/continue` provisions the workspace with the account as its admin
+  (`provision_tenant(existing_user_id=…)`), no second account and no
+  credential, and spends the token. Only the mailbox's reader ever sees the
+  URL, so naming their own workspace there tells nobody anything new (§292).
+* **A partner's staff reach child workspaces through the same invitation.**
+  `POST /api/partner/children/{id}/members` takes one of the partner
+  workspace's own active members by id (never a typed address, so it is no
+  oracle) and system roles only, scoped to the caller's own children, with the
+  §678 step-up for a gated role. The member accepts like anyone else and holds
+  only the role granted there: admin in the partner and clerk in the child is
+  a clerk on every route in the child (item 2).
+* **The grant is the inviter's, and is re-checked when it is used.** At
+  acceptance the inviter must still be an active member who would pass the
+  grant guard for those roles (`user.manage`; the name-gated roles only from
+  an admin; a custom role only within the inviter's permissions), and a
+  partner invitation's partner must still parent the workspace and hold
+  partner access, with the inviter still its admin; otherwise the invitation
+  is `invitation_invalid`. Detaching a child withdraws the partner's pending
+  invitations into it. The §678 step-up is proved when the invitation is sent
+  and not asked of the invitee, who holds none of the inviter's factors.
+* **A partner gives money-moving roles only where it created the workspace.**
+  Into a child it provisioned, any system role; into one it adopted by link
+  code (§14, §679), staff come in as `ap_clerk` and that child's own admin
+  decides whether anyone of the partner's holds `admin`, `ap_manager` or `cfo`
+  there (`403 partner_role_needs_child_admin`). The link code consented to
+  being managed, not to handing a partner the CFO sign-off or payment
+  execution (money-path review).
+* **Every write that changes the invitation or the count of an account's
+  workspaces takes a row lock.** Admin edits, re-sends and withdrawals load
+  the invitation `FOR UPDATE` with the live filter, which Postgres
+  re-evaluates once the lock is granted, so an invitation accepted meanwhile
+  is gone (404) rather than "withdrawn" after it granted. Acceptance and a
+  removal both lock the account row before counting memberships.
+* **A dormant delegation is not woken by a removal.** An out-of-office
+  delegation lives on the account and is ignored while the account is shared
+  (§698); leaving one workspace can make it sole again in another, where the
+  delegate was never chosen. `remove_membership` clears it while the account
+  is still shared.
+* **The pending row behaves like the row it looks like.** Deactivating keeps it
+  on the roster, inactive and unacceptable until reactivated (as a
+  deactivated account cannot sign in); changing its address runs the rename
+  checks, and a free address turns the row into that new account under the
+  same id. So a follow-up edit does not tell the two kinds apart either.
+* **Audit rows stay in the workspace they are about.** `user.invited`,
+  `user.invitation_*` and `user.workspace_created` are written in the inviting
+  or new workspace; acceptance writes `user.invitation_accepted` there and
+  nothing in the account's other workspaces (item 7).
+
+**Rejected.**
+
+* **A pending membership row** (`accepted_at IS NULL`). Every member reader
+  (sign-in, the auth resolver, SCIM, SSO, approver pickers, access reviews)
+  would have to exclude it, and one that forgot grants access before consent;
+  it would also make the account "shared" the moment anyone invited it, which
+  blocks its home admin's account-level actions on a stranger's say-so.
+* **Accepting on the inviting workspace's sign-in page** (the login form
+  taking an invitation token). It would put acceptance inside the password,
+  MFA and passkey paths, each of which would have to carry an invitation
+  instead of a membership through its challenge, and it does nothing for an
+  account whose only factor is its home IdP. A session on a workspace the
+  account already belongs to has proven everything the account requires.
+* **"Every add is an invitation", new addresses included.** Fully
+  indistinguishable records, but it rewrites the new-account path (§283) and
+  every flow and test built on it, for a residual signal the budget already
+  bounds.
+* **Letting an IdP accept an invitation for an address it asserts.** The IdP is
+  the inviting workspace's own; it would let that workspace's admin join any
+  account it invited without the person.
+* **Requiring a password session (not an SSO one) to accept.** A session the
+  account's OWN workspace's IdP signed in may accept: acceptance only writes a
+  membership, and entering the new workspace is still that workspace's own
+  sign-in. Refusing it would leave an SSO-only person no way to accept at all.
+* **Carrying the token in the URL fragment.** It is in the query so the auth
+  wall can carry the page through sign-in as `?next=`; the page drops it from
+  the address bar once read, and it is useless without the invited account's
+  own session.
+
+**Still owed (#614).** Phase 4: a workspace switcher and "your workspaces"
+list (until then the person signs in on each workspace's own page, which this
+phase makes work end to end). Phase 5: the per-account vs per-membership audit
+(MFA and SSO-only per membership, passkey hosts, notifications, DSAR per
+membership, delegation per membership).
+
+Tests: `backend/tests/test_membership_invitations.py` (the identical answer,
+nothing granted before acceptance, acceptance by the invited account only and
+with the invited roles, single use / expiry / withdrawal, roster management, a
+shared member's removal and re-homing, SCIM delete and create, the IdP that
+cannot accept and cannot reach the other workspace, the partner path),
+`test_signup.py` (the continuation), `test_tenant_provisioning.py`
+(`existing_user_id`), `test_membership_writers.py` (the two callers),
+`frontend/tests-e2e/auth/workspace-invitation.spec.ts` (invite, refused, accept,
+sign in on the second workspace).

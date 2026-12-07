@@ -161,7 +161,8 @@ When the `X-Tenant-Slug` header is **absent**, `get_tenant_slug` falls back to m
 | `users`                | All users across all tenants — incl. SSO + MFA fields            |
 | `roles`                | Role definitions (admin, ap_manager, ap_clerk, cfo)              |
 | `user_roles`           | Role grants, keyed by membership (`membership_id`, `role_id`)    |
-| `memberships`          | An account's place in a workspace, one row per (user, org). Every session acts through one: its roles (`user_roles` is keyed by membership) and its workspace come from it, and `get_tenant` checks it is still active (decisions §682, §698). Today one per account, its home workspace |
+| `memberships`          | An account's place in a workspace, one row per (user, org). Every session acts through one: its roles (`user_roles` is keyed by membership) and its workspace come from it, and `get_tenant` checks it is still active (decisions §682, §698). One per account in its home workspace, plus one per workspace it has since joined by accepting an invitation or creating a workspace while signed in (§703) |
+| `membership_invitations` | An invitation of an existing account into a workspace (#614 Phase 3, §703). Grants nothing until the invited account, signed in, accepts it; token stored as SHA-256, single use, expiring |
 | `email_verifications`  | Pending self-service signups (token, slug, expires_at)           |
 | `extraction_usage`     | Per-invoice billing rows for platform extraction                 |
 | `card_rebates`         | Per-virtual-card rebate billing rows                             |
@@ -217,6 +218,20 @@ This:
 4. Creates all tenant tables in `feoh_newcorp`
 
 The new tenant is immediately accessible at `newcorp.localhost:7777`.
+
+### One person in several workspaces
+
+An account can hold a membership in more than one workspace (#614,
+[decisions.md](decisions.md) §698, §703): an accounting firm's bookkeeper in
+each client's workspace, a partner's staff in its child workspaces. Isolation
+does not move: a session still acts in ONE workspace, the one its token's
+`org` / `mid` name, with that membership's roles only, and `get_tenant` still
+refuses another workspace's slug (`token_tenant_mismatch`). A second
+membership is created only by the account itself, signed in: accepting an
+invitation, or creating a workspace through signup. The person then signs in on
+each workspace's own page and lands in that membership (a workspace switcher is
+#614 Phase 4). Removing them from one workspace ends that membership and that
+workspace's sessions only.
 
 ## Migrations
 

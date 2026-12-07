@@ -1229,8 +1229,23 @@ scope (§260) — do not fold them into any of these.
       tenants. Full plan, security risks and the
       cross-tenant test matrix: #614. **Phase 1 (storage only) landed:** the
       `memberships` table, one per account, written by every account-creating
-      path and backfilled (migration 0169, decisions §682); nothing reads it
-      yet, and roles stay on `user_roles` until Phase 2.
+      path and backfilled (migration 0169, decisions §682). **Phase 2 landed**
+      (sessions per membership, roles keyed by membership, §698). **Phase 3
+      landed** (§703): an account gets a second membership only by accepting an
+      invitation (admin add of an address held elsewhere, partner invite into a
+      child) or by signup while signed in as it; SCIM and SSO never add an
+      existing account; removing a shared member ends only that membership.
+      **Left:** Phase 4 (a workspace switcher and "your workspaces" list, web +
+      mobile; until then the person signs in on each workspace's own page) and
+      Phase 5 (the per-account vs per-membership audit, #614). Phase 3's known
+      edges, each tracked there: an account with no password (SSO-only in its
+      home) can accept but cannot sign in to a password workspace until it sets
+      one through Forgot password; a passkey bound to one workspace's host is
+      not offered on another's (Phase 5 rpId decision); on a pending
+      invitation's row the admin "Reset password" re-sends the invitation but
+      the dialog still speaks of a password, which the rows' indistinguishable
+      shape (§703) makes deliberate until Phase 4 gives invitations their own
+      honest copy for both kinds.
 
 ### Surfaced by self-service workspace closure (2026-10-20, decisions §306)
 

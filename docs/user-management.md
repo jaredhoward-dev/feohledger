@@ -183,43 +183,80 @@ their JWT, until they accept on the web or mobile.** `/api/v1` API keys are
 not gated (no person to accept). Detail: `docs/authentication.md` § Terms and
 Privacy acceptance.
 
-### An address can belong to only one workspace
+### Adding someone who already has an account elsewhere (invitations)
 
-`users.email` is globally unique: one address is one account in one workspace,
-and there is no multi-workspace membership yet (tracked in
-[`followups.md`](followups.md) § Multi-workspace membership). So inviting, or
-renaming a user to, an address that is already taken is a `409` with one of two
-coded refusals, each stated in the reader's language
-(`frontend/src/lib/api/codedRefusals.ts`):
+One address is one **account**, and since #614 Phase 3 an account can belong
+to several workspaces (an accounting firm's bookkeeper in each client's
+workspace). A workspace admin cannot put someone else's account into their
+workspace on their own say, so adding an address that already has an account
+elsewhere sends an **invitation** ([`decisions.md`](decisions.md) §703):
 
-| Code | When | What it tells the admin |
-|---|---|---|
-| `email_in_this_workspace` | A user in **this** workspace already has the address | They already exist here — find and edit them |
-| `email_in_other_workspace` | An account in **another** workspace has it | Use a different address for this person (for example their address at your company) — or, if they no longer use the other workspace, its administrator can close it, which frees the address |
+1. **+ Invite User** with that address answers exactly as it does for a new
+   address: `201`, the same body (the name you typed, the roles you chose, the
+   link's expiry, same lifetime), the same "Invitation Sent" dialog. Nothing of
+   the other workspace or the account is read into the answer, and the row
+   appears in **Admin > Users** like any newly added person.
+2. The invitation is emailed to the account's own address, with a link to a
+   workspace that account **already belongs to** (where it can sign in) and the
+   new workspace's sign-in address. It works once and expires after
+   `FEOH_SET_PASSWORD_LINK_TTL_HOURS`, like a set-password link.
+3. **Nothing is granted until the person accepts.** Signed in on their own
+   workspace (every factor it requires), they open the link
+   (`/invitations/accept`), see which workspace invites them, and press Accept.
+   Only then is their membership written, with the roles you chose, in your
+   workspace only. Their roles anywhere else never carry over.
+4. They then sign in on **your** workspace's own page and land there. The
+   session they accepted on stays in their own workspace.
 
-The second used to be a bare "Email already in use", which gave no way forward.
-It names no workspace and no account — but it still tells anyone holding
-`user.manage` that the address is on the platform somewhere. That signal is
-unavoidable while the address is global (refusing without saying why, or
-pretending to succeed, would either strand the admin or quietly create nothing),
-so it is **bounded instead**: each workspace may get 20 other-workspace
-refusals per hour (`admin.EMAIL_COLLISION_LIMIT`), checked before the lookup, so
-a sweep is throttled with a `429` and learns nothing more; a same-workspace hit
-does not spend the budget. While it is spent, **every** create and email rename
-in the workspace gets the coded `429` `email_check_throttled` (free addresses
-too — otherwise the 429 would be the oracle), with `Retry-After`; it lifts on
-its own within the hour. SCIM (`POST`/`PUT`/`PATCH /scim/v2/Users`) answers the
-same two cases as a SCIM `409 uniqueness` with the same distinction in its
-`detail`, without the budget — an IdP retries a doomed write on every reconcile
-cycle, and a throttle would turn that into a stuck provisioning job. An SSO
-sign-in whose IdP asserts such an address is refused the same way
-([`authentication.md`](authentication.md) § JIT user provisioning). Reasoning:
-[`decisions.md`](decisions.md) §291.
+While pending, the row behaves as the row of a newly added account does:
+**Edit** changes the name you typed and the roles it will grant (same
+authority and step-up rules as a member's role change); deactivating keeps it
+on the roster, inactive, and it cannot be accepted until you reactivate it;
+changing its address runs the same checks a rename does, and a free address
+turns the row into that new account (same id, emailed its set-password link,
+the invitation withdrawn); **Reset password** sends it again with a fresh
+link; **Delete** withdraws it. An address with no account any more when you
+add it again creates a new account and withdraws the old invitation. Every
+change locks the invitation row, so one made while the person is accepting
+waits, and an invitation accepted meanwhile is no longer there to change.
+
+**The grant is the inviter's, re-checked at acceptance.** If the person who
+sent it is no longer an active member able to grant those roles, the
+invitation can no longer be accepted (`410 invitation_invalid`); send a new
+one.
+
+**What stays bounded rather than hidden.** The add answers identically, but
+your workspace's own records then tell the two cases apart (the audit trail
+truthfully says `user.invited`, and the email and its timing differ). So each invitation of an existing account still spends one unit of a
+per-workspace budget of 20 per hour (`admin.EMAIL_COLLISION_LIMIT`), as the old
+refusal did ([`decisions.md`](decisions.md) §291): once spent, **every** add and
+email rename in the workspace gets the coded `429 email_check_throttled` (free
+addresses too, so the 429 is not the oracle), lifting on its own within the
+hour. It never says WHICH workspace.
+
+**Still refused.** An address that is already a member of **this** workspace
+is `409 email_in_this_workspace` (edit them instead). **Renaming** someone onto
+an address another account holds is `409 email_in_other_workspace`: an account
+is never taken over by renaming another onto its address; add that address as
+a new user instead. **SCIM** never adds an existing account (`409 uniqueness`,
+saying an admin invites the person), and an **SSO/SAML** sign-in whose IdP
+asserts the address of an account with no membership here is refused, even
+when this workspace has invited it: only the person, signed in as that account,
+accepts ([`authentication.md`](authentication.md) § JIT user provisioning).
+
+**Removing someone who belongs to other workspaces too** (Delete, bulk delete,
+SCIM deprovisioning) ends their membership here only: their account, their
+other workspaces and their sessions there are untouched, and only this
+workspace's sessions end. If this was the workspace the account was created
+in, the account is re-homed to its oldest other workspace. Their address,
+name and password are theirs: changing them, or an admin password reset, is
+refused `409 account_shared_with_other_workspaces` (they use Forgot password).
 
 ### Freeing an address held by an abandoned workspace
 
-The common way into the second refusal is innocent: someone signed up for a
-trial with an address, never used it, and is now being added to their
+Adding an address that has an account elsewhere now invites that account
+(above), but sometimes the person would rather have the address free: they
+signed up for a trial with it, never used it, and are now being added to their
 employer's workspace. Two things free the address, both on the **other**
 workspace's side:
 
@@ -255,8 +292,7 @@ workspace's side:
   with no second factor enrolls one first). `POST /api/organization/close`;
   reasoning and the full guard list: [`decisions.md`](decisions.md) §306.
 
-Neither one reveals anything about the other workspace to the inviter; the
-refusal's sentence only says that its administrator can close it.
+Neither one reveals anything about the other workspace to the inviter.
 
 ## Resetting a user's password
 
@@ -338,6 +374,19 @@ Users cannot change their own email or roles.
 | DELETE | `/api/admin/users/:id` | Permanently delete a user (cannot delete yourself; never the last active admin — `409`) (`user.manage`). Audited `user.deleted` with the account's `email`, `role_names` and `was_active`, written before the delete commits: if the record cannot be written the delete is refused (`503`) |
 | POST | `/api/admin/users/bulk-delete` | The same delete per id, best-effort (`user.manage`). Each row's delete and its `user.deleted` record stand or fall together (a savepoint per row); per-row failure reasons: `not_found`, `self`, `forbidden`, `blocked` (still referenced), `last_admin`, `audit_unavailable` |
 
+**Pending invitations share these endpoints** (#614 Phase 3, decisions §703).
+`GET /api/admin/users` lists them as rows in the same shape as members; `id`
+is the invitation's. `PATCH` changes their typed name and roles (`is_active:
+false` deactivates it on the roster; an address change runs the rename checks
+and, for a free address, turns the row into that new account),
+`reset-password` re-sends them, `revoke-sessions` answers `revoked: 0`,
+`DELETE` and bulk delete withdraw them (audited `user.invitation_updated`,
+`user.invitation_resent`, `user.invitation_revoked`). `POST /api/admin/users`
+with an address held by an account elsewhere writes one (audited
+`user.invited`). For a member other workspaces share, `DELETE` and bulk delete
+remove only this workspace's membership (`user.deleted` with `scope:
+membership`) and end only this workspace's sessions.
+
 `user.manage` defaults to `admin` only — identical to the four endpoints'
 prior `require_roles(ROLE_ADMIN)` gate — but an org can grant it to a custom
 role via the `/admin/roles` editor to split user administration out of full
@@ -351,6 +400,18 @@ and cannot edit, reset, sign out or delete an account holding one of those
 (`403`). Those three roles carry powers by name that no permission expresses
 (the CFO payment-run sign-off, exception decisions), so only an admin hands
 them out (decisions §661).
+
+### Accepting an invitation (the invitee)
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/api/auth/invitations/check` | `{token}` → the inviting workspace's name, for the signed-in account the invitation was sent to. Spends nothing |
+| POST | `/api/auth/invitations/accept` | `{token}` → writes the membership with the invited roles and spends the invitation; returns the workspace's name and its sign-in page. Audited `user.invitation_accepted` in the workspace joined only |
+
+Both need the invited account's own session (on any workspace it belongs to,
+with the page's slug matching the session). Every unusable token (unknown,
+expired, withdrawn, used, or sent to another address) is the same `410
+invitation_invalid`. Rate-limited per IP.
 
 ### Self-Service Endpoints
 
@@ -467,8 +528,15 @@ Those writes follow the admin rules above:
 - **They are on the trail.** `user.created` / `user.updated` with
   `via: "scim"`, the same before-and-after shape as an admin edit, and a null
   actor (the IdP's token is not a user).
-- **A deprovision signs the person out** — every session revoked, as an admin
-  deactivation does.
+- **A deprovision signs the person out** — every session in THIS workspace
+  revoked, as an admin deactivation does. It ends the membership here only:
+  never the account, and never the person's membership or sessions in another
+  workspace (#614 Phase 3).
+- **The IdP never adds an existing account.** A `POST /Users` whose `userName`
+  already has an account with no membership here is `409 uniqueness`; an admin
+  invites the person instead (decisions §703). An account other workspaces
+  share keeps its name, address and `externalId` whatever the IdP sends; only
+  `active` applies.
 - **The IdP cannot remove the last active admin.** A deprovision of that user,
   or a group change that would take `admin` from them, is refused with a SCIM
   `400 mutability` the IdP shows its admin, and audited. Make someone else an
