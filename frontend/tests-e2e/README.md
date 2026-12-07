@@ -688,7 +688,7 @@ own browser context for the whole run.
 | 6c | Neither the duplicate nor the unreadable bill is in the dashboard total (F06, fixed in #828) |
 | 7 | A bank-detail change waits for a second approver; the requester is told they cannot approve it |
 | 8a | The supplier is invited; the invitation arrives |
-| 8b | The invitation says a W-9 will be asked for (**fixme F12**) |
+| 8b | The invitation says a W-9 will be asked for (F12, fixed in #829) |
 | 8c | The supplier sets a password from the emailed link, signs in and uploads a W-9 |
 | 9 | The 1099 view shows the vendor's paid total and the W-9 on file |
 
