@@ -1,4 +1,3 @@
-import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
@@ -15,12 +14,11 @@ import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/login_screen.dart';
 import 'package:feohledger_mobile/screens/settings_screen.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
-import 'package:feohledger_mobile/widgets/external_link.dart';
 import 'package:feohledger_mobile/services/push_service.dart';
 
-http.Response _json(Object body, [int status = 200]) => http.Response(
+http.Response _json(Object body) => http.Response(
       jsonEncode(body),
-      status,
+      200,
       headers: {'content-type': 'application/json'},
     );
 
@@ -42,25 +40,9 @@ MockClient _happyClient({
   String fullName = 'Demo User',
   String email = 'demo@acme.com',
   List<String> roles = const ['admin'],
-  String tenantUrlTemplate = 'https://{slug}.feohledger.com',
-  _PublicConfigHook? publicConfig,
 }) {
   return MockClient((req) async {
     final path = req.url.path;
-    if (req.method == 'GET' && path == '/api/public-config') {
-      if (publicConfig != null) {
-        publicConfig.calls += 1;
-        await publicConfig.gate?.future;
-        if (publicConfig.status != 200) {
-          return _json({'detail': 'boom'}, publicConfig.status);
-        }
-      }
-      return _json({
-        'hcaptcha_sitekey': '',
-        'tenant_url_template': tenantUrlTemplate,
-        'signup_enabled': true,
-      });
-    }
     if (req.method == 'POST' && path == '/api/auth/login') {
       return _json({'access_token': 'tok-123'});
     }
@@ -74,32 +56,14 @@ MockClient _happyClient({
   });
 }
 
-/// How `GET /api/public-config` answers in a test that needs to control it:
-/// held until [gate] completes, refused with [status], and counted.
-class _PublicConfigHook {
-  final Completer<void>? gate;
-  final int status;
-  int calls = 0;
-
-  _PublicConfigHook({this.gate, this.status = 200});
-}
-
 /// Drive a real login so the screen renders behind an authenticated user.
 Future<void> _loginAs({
   String fullName = 'Demo User',
   String email = 'demo@acme.com',
   List<String> roles = const ['admin'],
-  String tenantUrlTemplate = 'https://{slug}.feohledger.com',
-  _PublicConfigHook? publicConfig,
 }) async {
   ApiClient().debugConfigure(
-    client: _happyClient(
-      fullName: fullName,
-      email: email,
-      roles: roles,
-      tenantUrlTemplate: tenantUrlTemplate,
-      publicConfig: publicConfig,
-    ),
+    client: _happyClient(fullName: fullName, email: email, roles: roles),
   );
   final result = await AuthStore.instance.login(email, 'demo', 'acme');
   expect(result.isSuccess, isTrue);
@@ -152,10 +116,10 @@ void main() {
   // Localization delegates are required now that the screen reads
   // AppLocalizations; with no explicit `locale` the default is `en`, so the
   // existing English assertions below still hold.
-  Widget wrap({UrlOpener? opener}) => MaterialApp(
+  Widget wrap() => MaterialApp(
         localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: SettingsScreen(opener: opener),
+        home: const SettingsScreen(),
       );
 
   testWidgets('renders the logged-in user name, email and role chips',
@@ -288,156 +252,31 @@ void main() {
   });
 
 
-  // ── Navigation sections ───────────────────────────────────────────────
-  //
-  // The Settings list is the app's hub for everything that isn't a bottom-nav
-  // tab, and each row is gated against the backend gate of the surface it opens
-  // — per entry, not per section. These tests pin that mapping, because a row
-  // shown to a role the API refuses is a guaranteed 403 on first paint, and a
-  // row hidden from a role the API admits is a dead end.
-
-  /// Bring the Procurement and Administration sections into the built part of
-  /// the list before asserting on what is and isn't there.
-  ///
-  /// Not "scroll to the bottom": the list builds rows near the viewport only,
-  /// and rows below Administration (Help, biometric unlock, Sign Out) are tall enough
-  /// that the bottom of the list leaves both sections scrolled out of the tree
-  /// — which fails a `findsOneWidget` and, worse, passes a `findsNothing`
-  /// vacuously. Pinning the Procurement header to the top of the viewport
-  /// keeps it and everything up to the end of Administration built.
-  Future<void> scrollToSections(WidgetTester tester) async {
-    final procurement = find.text('Procurement');
-    await tester.scrollUntilVisible(procurement, 200);
-    await tester.ensureVisible(procurement);
-    await tester.pumpAndSettle();
-  }
-
-  testWidgets('every role gets Procurement → Quality Inspections',
+  // The workspace surfaces this list used to carry (Procurement,
+  // Administration, Help) are rows of the More tab now
+  // (test/screens/more_screen_test.dart); Settings is the user's own.
+  testWidgets('lists no workspace surfaces, only personal settings',
       (tester) async {
-    // `GET /api/inspections` and its detail are `get_current_user`, so the entry
-    // point is not role-gated; the record affordance inside the screen is.
-    for (final roles in [['ap_clerk'], ['cfo'], ['admin']]) {
-      await _loginAs(roles: roles);
-      // A fresh screen per role, so each pass scrolls from the top.
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(wrap());
-      await tester.pump();
-      await scrollToSections(tester);
-
-      expect(find.text('Procurement'), findsOneWidget, reason: '$roles');
-      expect(
-        find.widgetWithText(ListTile, 'Quality Inspections'),
-        findsOneWidget,
-        reason: '$roles',
-      );
-    }
-  });
-
-  testWidgets('Record receipt is offered to RECEIPT_ENTRY_ROLES only',
-      (tester) async {
-    // `POST /api/goods-receipts` is admin / ap_manager / ap_clerk; a CFO would
-    // get a guaranteed 403, so the row is hidden for them.
-    for (final (roles, shown) in [
-      (['ap_clerk'], true),
-      (['ap_manager'], true),
-      (['admin'], true),
-      (['cfo'], false),
-    ]) {
-      await _loginAs(roles: roles);
-      // A fresh screen per role: re-pumping the same tree keeps the previous
-      // login's build, so the CFO pass would see the admin's row.
-      await tester.pumpWidget(const SizedBox());
-      await tester.pumpWidget(wrap());
-      await tester.pump();
-      // Scroll to the row's neighbour, not the list's bottom: an admin's
-      // Administration section sits below Procurement, and the list only
-      // builds rows near the viewport.
-      await tester.scrollUntilVisible(
-        find.widgetWithText(ListTile, 'Quality Inspections'),
-        200,
-      );
-      await tester.pumpAndSettle();
-
-      expect(
-        find.byKey(const Key('settings-record-goods-receipt')),
-        shown ? findsOneWidget : findsNothing,
-        reason: '$roles',
-      );
-    }
-  });
-
-  testWidgets('an admin gets all four Administration rows', (tester) async {
     await _loginAs(roles: ['admin']);
 
     await tester.pumpWidget(wrap());
     await tester.pump();
-    await scrollToSections(tester);
-
-    expect(find.text('Administration'), findsOneWidget);
-    expect(find.widgetWithText(ListTile, 'User Management'), findsOneWidget);
-    expect(
-      find.widgetWithText(ListTile, 'Organization Settings'),
-      findsOneWidget,
+    await tester.scrollUntilVisible(
+      find.widgetWithText(ListTile, 'Sign Out'),
+      200,
     );
-    expect(find.widgetWithText(ListTile, 'Workflows'), findsOneWidget);
-    expect(
-      find.widgetWithText(ListTile, 'Adaptive Workflows'),
-      findsOneWidget,
-    );
-  });
 
-  testWidgets('a manager gets Adaptive Workflows and none of the admin rows',
-      (tester) async {
-    // The half a group-level `isOrgAdmin` gate got wrong: every /api/adaptive
-    // read is admin | ap_manager | cfo, so hiding the whole section from a
-    // manager hid a surface the backend admits.
-    await _loginAs(roles: ['ap_manager']);
-
-    await tester.pumpWidget(wrap());
-    await tester.pump();
-    await scrollToSections(tester);
-
-    expect(find.text('Administration'), findsOneWidget);
-    expect(
-      find.widgetWithText(ListTile, 'Adaptive Workflows'),
-      findsOneWidget,
-    );
-    expect(find.widgetWithText(ListTile, 'User Management'), findsNothing);
-    expect(
-      find.widgetWithText(ListTile, 'Organization Settings'),
-      findsNothing,
-    );
-  });
-
-  testWidgets('a CFO gets Adaptive Workflows too', (tester) async {
-    await _loginAs(roles: ['cfo']);
-
-    await tester.pumpWidget(wrap());
-    await tester.pump();
-    await scrollToSections(tester);
-
-    expect(
-      find.widgetWithText(ListTile, 'Adaptive Workflows'),
-      findsOneWidget,
-    );
-    expect(find.widgetWithText(ListTile, 'User Management'), findsNothing);
-  });
-
-  testWidgets('a clerk gets no Administration section at all', (tester) async {
-    // Clerks are outside `_READ_ROLES` as well as the admin surfaces, so the
-    // section has nothing to show them.
-    await _loginAs(roles: ['ap_clerk']);
-
-    await tester.pumpWidget(wrap());
-    await tester.pump();
-    await scrollToSections(tester);
-
-    expect(find.text('Administration'), findsNothing);
-    expect(
-      find.widgetWithText(ListTile, 'Adaptive Workflows'),
-      findsNothing,
-    );
-    expect(find.widgetWithText(ListTile, 'User Management'), findsNothing);
+    for (final gone in [
+      'Procurement',
+      'Quality Inspections',
+      'Administration',
+      'User Management',
+      'Organization Settings',
+      'Adaptive Workflows',
+      'Help',
+    ]) {
+      expect(find.text(gone), findsNothing, reason: gone);
+    }
   });
 
   // Sign Out ends the session and nothing more. Returning to login is the root
@@ -470,151 +309,5 @@ void main() {
       findsNothing,
       reason: 'the screen must not navigate — the AuthGate re-routes',
     );
-  });
-
-  // Help (decisions §503): the row opens the web help centre of the signed-in
-  // workspace in the browser — `{slug}` in the platform's published tenant URL
-  // template, plus `/help` — and is announced as a link that leaves the app.
-  group('Help row', () {
-    const helpLabel = 'Help, Guides for your workspace, opened in your browser';
-
-    Future<void> showHelpRow(WidgetTester tester) async {
-      final row = find.byKey(const Key('settings-help'));
-      await tester.scrollUntilVisible(row, 200);
-      await tester.ensureVisible(row);
-      await tester.pumpAndSettle();
-    }
-
-    testWidgets('every role gets it, announced as a link', (tester) async {
-      await _loginAs(roles: ['ap_clerk']);
-      await tester.pumpWidget(wrap());
-      await tester.pump();
-      await showHelpRow(tester);
-
-      expect(find.text('Help'), findsOneWidget);
-      expect(
-        tester.getSemantics(find.bySemanticsLabel(helpLabel)),
-        isSemantics(isLink: true, hasTapAction: true),
-      );
-    });
-
-    testWidgets("tapping opens the workspace's /help in the browser",
-        (tester) async {
-      await _loginAs();
-      final opened = <Uri>[];
-      await tester.pumpWidget(wrap(opener: (uri) async {
-        opened.add(uri);
-        return true;
-      }));
-      await tester.pump();
-      await showHelpRow(tester);
-
-      await tester.tap(find.byKey(const Key('settings-help')));
-      await tester.pumpAndSettle();
-
-      expect(opened, [Uri.parse('https://acme.feohledger.com/help')]);
-      expect(find.byType(SnackBar), findsNothing);
-    });
-
-    testWidgets('a template with no safe https URL opens nothing and says so',
-        (tester) async {
-      // The local-dev default; the app launches https only (ExternalLink).
-      await _loginAs(tenantUrlTemplate: 'http://{slug}.localhost:7777');
-      final opened = <Uri>[];
-      await tester.pumpWidget(wrap(opener: (uri) async {
-        opened.add(uri);
-        return true;
-      }));
-      await tester.pump();
-      await showHelpRow(tester);
-
-      await tester.tap(find.byKey(const Key('settings-help')));
-      await tester.pumpAndSettle();
-
-      expect(opened, isEmpty);
-      expect(
-        find.text(
-          "Couldn't open the help centre. Sign in to your workspace on the "
-          'web and open Help there.',
-        ),
-        findsOneWidget,
-      );
-    });
-
-    testWidgets('a browser that refuses the URL gets the same message',
-        (tester) async {
-      await _loginAs();
-      await tester.pumpWidget(wrap(opener: (_) async => false));
-      await tester.pump();
-      await showHelpRow(tester);
-
-      await tester.tap(find.byKey(const Key('settings-help')));
-      await tester.pumpAndSettle();
-
-      expect(find.byType(SnackBar), findsOneWidget);
-    });
-
-    testWidgets('a failed public-config read opens nothing and says so',
-        (tester) async {
-      final config = _PublicConfigHook(status: 500);
-      await _loginAs(publicConfig: config);
-      final opened = <Uri>[];
-      await tester.pumpWidget(wrap(opener: (uri) async {
-        opened.add(uri);
-        return true;
-      }));
-      await tester.pump();
-      await showHelpRow(tester);
-
-      await tester.tap(find.byKey(const Key('settings-help')));
-      await tester.pumpAndSettle();
-
-      expect(config.calls, 1);
-      expect(opened, isEmpty);
-      expect(
-        find.text(
-          "Couldn't open the help centre. Sign in to your workspace on the "
-          'web and open Help there.',
-        ),
-        findsOneWidget,
-      );
-      // Settled: the row is back to its link icon, ready for another try.
-      expect(find.byKey(const Key('settings-help-busy')), findsNothing);
-      expect(find.byIcon(Icons.open_in_new), findsOneWidget);
-    });
-
-    testWidgets('a second tap while the first resolves is ignored, and the '
-        'row shows progress meanwhile', (tester) async {
-      final gate = Completer<void>();
-      final config = _PublicConfigHook(gate: gate);
-      await _loginAs(publicConfig: config);
-      final opened = <Uri>[];
-      await tester.pumpWidget(wrap(opener: (uri) async {
-        opened.add(uri);
-        return true;
-      }));
-      await tester.pump();
-      await showHelpRow(tester);
-
-      await tester.tap(find.byKey(const Key('settings-help')));
-      await tester.pump();
-      expect(find.byKey(const Key('settings-help-busy')), findsOneWidget);
-      expect(find.byIcon(Icons.open_in_new), findsNothing);
-      expect(
-        find.bySemanticsLabel('Help, Loading…'),
-        findsOneWidget,
-      );
-
-      await tester.tap(find.byKey(const Key('settings-help')));
-      await tester.pump();
-
-      gate.complete();
-      await tester.pumpAndSettle();
-
-      expect(config.calls, 1);
-      expect(opened, [Uri.parse('https://acme.feohledger.com/help')]);
-      expect(find.byKey(const Key('settings-help-busy')), findsNothing);
-      expect(find.byType(SnackBar), findsNothing);
-    });
   });
 }

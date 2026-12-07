@@ -161,6 +161,35 @@ void main() {
 
       expect(store.unread, 1, reason: 'stale count survives a failed refresh');
     });
+
+    // Every tab root's workspace bar carries a bell that refreshes on mount,
+    // so the shell asks several times in one frame.
+    test('overlapping calls share a read, plus one more for the late ones',
+        () async {
+      var reads = 0;
+      final gate = Completer<void>();
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          reads++;
+          if (reads == 1) await gate.future;
+          return http.Response(jsonEncode({'unread': reads}), 200,
+              headers: {'content-type': 'application/json'});
+        }),
+      );
+
+      final calls = [for (var i = 0; i < 6; i++) store.refreshUnreadCount()];
+      gate.complete();
+      await Future.wait(calls);
+
+      // The first read, then one more for the five that arrived during it:
+      // their answer comes from a read that started after they asked.
+      expect(reads, 2);
+      expect(store.unread, 2);
+
+      // Settled: the next call reads afresh.
+      await store.refreshUnreadCount();
+      expect(reads, 3);
+    });
   });
 
   group('markRead', () {

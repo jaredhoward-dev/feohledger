@@ -114,7 +114,7 @@ abstract class AppLocalizations {
   /// **'Dashboard'**
   String get navDashboard;
 
-  /// No description provided for @navInvoices.
+  /// The Invoices tab's label in the bottom bar. Five tabs share a 360dp-wide bar (about 72dp each) and the label must fit on one line at 1.3x text: test/screens/home_nav_fit_test.dart measures it. A shorter correct word beats a longer exact one.
   ///
   /// In en, this message translates to:
   /// **'Invoices'**
@@ -126,10 +126,10 @@ abstract class AppLocalizations {
   /// **'Contracts'**
   String get navContracts;
 
-  /// No description provided for @navApprovals.
+  /// The Approvals tab's label in the bottom bar (invoices to approve, and exceptions). A verb, like Pay: 'Approvals' is 2dp too wide at 1.3x text on a 360dp phone. Same width limit as navInvoices.
   ///
   /// In en, this message translates to:
-  /// **'Approvals'**
+  /// **'Approve'**
   String get navApprovals;
 
   /// No description provided for @navExceptions.
@@ -144,7 +144,7 @@ abstract class AppLocalizations {
   /// **'Vendors'**
   String get navVendors;
 
-  /// No description provided for @navPay.
+  /// The Pay tab's label in the bottom bar. Same width limit as navInvoices.
   ///
   /// In en, this message translates to:
   /// **'Pay'**
@@ -2055,7 +2055,7 @@ abstract class AppLocalizations {
   /// **'Pay'**
   String get payTitle;
 
-  /// No description provided for @payTabQueue.
+  /// Pay tab, first of three tabs: the approved invoices waiting to be paid. About 88dp of label width at 360dp.
   ///
   /// In en, this message translates to:
   /// **'Queue'**
@@ -7967,6 +7967,96 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This action needs two-factor authentication, which is not enabled on this deployment.'**
   String get codedRefusalSensitiveStepUpUnavailable;
+
+  /// The Home tab's label in the bottom bar (the dashboard). Keep it short: five tabs share a 360dp-wide bar.
+  ///
+  /// In en, this message translates to:
+  /// **'Home'**
+  String get navHome;
+
+  /// The More tab's label in the bottom bar: every surface that is not a tab. Keep it short.
+  ///
+  /// In en, this message translates to:
+  /// **'More'**
+  String get navMore;
+
+  /// Approvals tab segment: the invoices awaiting the reader's decision. Half of a 360dp-wide control.
+  ///
+  /// In en, this message translates to:
+  /// **'To approve'**
+  String get approvalsSegmentToApprove;
+
+  /// Approvals tab segment: the exception queue. Half of a 360dp-wide control.
+  ///
+  /// In en, this message translates to:
+  /// **'Exceptions'**
+  String get approvalsSegmentExceptions;
+
+  /// Pay tab, third tab: the payment history list.
+  ///
+  /// In en, this message translates to:
+  /// **'History'**
+  String get payTabHistory;
+
+  /// More tab section header over the reference lists (Vendors, Contracts).
+  ///
+  /// In en, this message translates to:
+  /// **'Look up'**
+  String get moreSectionLookUp;
+
+  /// More tab section header over Inspections and Record a goods receipt.
+  ///
+  /// In en, this message translates to:
+  /// **'Receiving'**
+  String get moreSectionReceiving;
+
+  /// More tab section header over the workspace configuration rows (Users, Workspace settings, workflows, adaptive rules).
+  ///
+  /// In en, this message translates to:
+  /// **'Set up this workspace'**
+  String get moreSectionSetUp;
+
+  /// More tab section header over the reader's own rows (Settings, Help).
+  ///
+  /// In en, this message translates to:
+  /// **'You'**
+  String get moreSectionYou;
+
+  /// More tab row: the quality inspections list.
+  ///
+  /// In en, this message translates to:
+  /// **'Inspections'**
+  String get moreInspections;
+
+  /// More tab row: opens the form that records a delivery against a purchase order.
+  ///
+  /// In en, this message translates to:
+  /// **'Record a goods receipt'**
+  String get moreRecordGoodsReceipt;
+
+  /// More tab row: the workspace's user management (admins only).
+  ///
+  /// In en, this message translates to:
+  /// **'Users'**
+  String get moreUsers;
+
+  /// More tab row: the workspace's organization settings (admins only).
+  ///
+  /// In en, this message translates to:
+  /// **'Workspace settings'**
+  String get moreWorkspaceSettings;
+
+  /// More tab row: the read-only approval workflow viewer (admins only).
+  ///
+  /// In en, this message translates to:
+  /// **'Approval workflows'**
+  String get moreApprovalWorkflows;
+
+  /// More tab row: the adaptive workflow suggestions, patterns and anomalies.
+  ///
+  /// In en, this message translates to:
+  /// **'Adaptive rules'**
+  String get moreAdaptiveRules;
 }
 
 class _AppLocalizationsDelegate

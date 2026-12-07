@@ -1461,5 +1461,20 @@
   "codedRefusalSensitiveStepUpRequired": "続行するには、認証アプリの現在のコードまたは登録済みのパスキーで確認してください。",
   "codedRefusalSensitiveStepUpFailed": "そのコードまたはパスキーを確認できませんでした。続行するには、認証アプリの現在のコードまたは登録済みのパスキーで確認してください。",
   "codedRefusalSensitiveStepUpNoFactor": "この操作には第2要素が必要です。先にプロフィールで認証アプリまたはパスキーを設定してください。パスワードだけでは承認できません。",
-  "codedRefusalSensitiveStepUpUnavailable": "この操作には二要素認証が必要ですが、この環境では有効になっていません。"
+  "codedRefusalSensitiveStepUpUnavailable": "この操作には二要素認証が必要ですが、この環境では有効になっていません。",
+  "navHome": "ホーム",
+  "navMore": "その他",
+  "approvalsSegmentToApprove": "承認待ち",
+  "approvalsSegmentExceptions": "例外",
+  "payTabHistory": "履歴",
+  "moreSectionLookUp": "参照",
+  "moreSectionReceiving": "入荷",
+  "moreSectionSetUp": "このワークスペースの設定",
+  "moreSectionYou": "個人",
+  "moreInspections": "品質検査",
+  "moreRecordGoodsReceipt": "入荷を登録",
+  "moreUsers": "ユーザー",
+  "moreWorkspaceSettings": "ワークスペース設定",
+  "moreApprovalWorkflows": "承認ワークフロー",
+  "moreAdaptiveRules": "適応ルール"
 }

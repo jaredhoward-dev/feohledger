@@ -1,11 +1,20 @@
 {
   "navDashboard": "Dashboard",
   "navInvoices": "Invoices",
+  "@navInvoices": {
+    "description": "The Invoices tab's label in the bottom bar. Five tabs share a 360dp-wide bar (about 72dp each) and the label must fit on one line at 1.3x text: test/screens/home_nav_fit_test.dart measures it. A shorter correct word beats a longer exact one."
+  },
   "navContracts": "Contracts",
-  "navApprovals": "Approvals",
+  "navApprovals": "Approve",
+  "@navApprovals": {
+    "description": "The Approvals tab's label in the bottom bar (invoices to approve, and exceptions). A verb, like Pay: 'Approvals' is 2dp too wide at 1.3x text on a 360dp phone. Same width limit as navInvoices."
+  },
   "navExceptions": "Exceptions",
   "navVendors": "Vendors",
   "navPay": "Pay",
+  "@navPay": {
+    "description": "The Pay tab's label in the bottom bar. Same width limit as navInvoices."
+  },
   "navPayments": "Payments",
   "navSettings": "Settings",
   "shellAppName": "FeohLedger",
@@ -917,6 +926,9 @@
   "timelineNoActivity": "No activity yet",
   "payTitle": "Pay",
   "payTabQueue": "Queue",
+  "@payTabQueue": {
+    "description": "Pay tab, first of three tabs: the approved invoices waiting to be paid. About 88dp of label width at 360dp."
+  },
   "payTabRuns": "Runs",
   "paySummaryTotalPaid": "Total Paid",
   "paySummaryPending": "Pending",
@@ -5139,5 +5151,65 @@
   "codedRefusalSensitiveStepUpUnavailable": "This action needs two-factor authentication, which is not enabled on this deployment.",
   "@codedRefusalSensitiveStepUpUnavailable": {
     "description": "The coded `sensitive_step_up_unavailable` refusal (backend api/auth.require_sensitive_step_up)."
+  },
+  "navHome": "Home",
+  "@navHome": {
+    "description": "The Home tab's label in the bottom bar (the dashboard). Keep it short: five tabs share a 360dp-wide bar."
+  },
+  "navMore": "More",
+  "@navMore": {
+    "description": "The More tab's label in the bottom bar: every surface that is not a tab. Keep it short."
+  },
+  "approvalsSegmentToApprove": "To approve",
+  "@approvalsSegmentToApprove": {
+    "description": "Approvals tab segment: the invoices awaiting the reader's decision. Half of a 360dp-wide control."
+  },
+  "approvalsSegmentExceptions": "Exceptions",
+  "@approvalsSegmentExceptions": {
+    "description": "Approvals tab segment: the exception queue. Half of a 360dp-wide control."
+  },
+  "payTabHistory": "History",
+  "@payTabHistory": {
+    "description": "Pay tab, third tab: the payment history list."
+  },
+  "moreSectionLookUp": "Look up",
+  "@moreSectionLookUp": {
+    "description": "More tab section header over the reference lists (Vendors, Contracts)."
+  },
+  "moreSectionReceiving": "Receiving",
+  "@moreSectionReceiving": {
+    "description": "More tab section header over Inspections and Record a goods receipt."
+  },
+  "moreSectionSetUp": "Set up this workspace",
+  "@moreSectionSetUp": {
+    "description": "More tab section header over the workspace configuration rows (Users, Workspace settings, workflows, adaptive rules)."
+  },
+  "moreSectionYou": "You",
+  "@moreSectionYou": {
+    "description": "More tab section header over the reader's own rows (Settings, Help)."
+  },
+  "moreInspections": "Inspections",
+  "@moreInspections": {
+    "description": "More tab row: the quality inspections list."
+  },
+  "moreRecordGoodsReceipt": "Record a goods receipt",
+  "@moreRecordGoodsReceipt": {
+    "description": "More tab row: opens the form that records a delivery against a purchase order."
+  },
+  "moreUsers": "Users",
+  "@moreUsers": {
+    "description": "More tab row: the workspace's user management (admins only)."
+  },
+  "moreWorkspaceSettings": "Workspace settings",
+  "@moreWorkspaceSettings": {
+    "description": "More tab row: the workspace's organization settings (admins only)."
+  },
+  "moreApprovalWorkflows": "Approval workflows",
+  "@moreApprovalWorkflows": {
+    "description": "More tab row: the read-only approval workflow viewer (admins only)."
+  },
+  "moreAdaptiveRules": "Adaptive rules",
+  "@moreAdaptiveRules": {
+    "description": "More tab row: the adaptive workflow suggestions, patterns and anomalies."
   }
 }

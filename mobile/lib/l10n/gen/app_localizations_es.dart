@@ -20,7 +20,7 @@ class AppLocalizationsEs extends AppLocalizations {
   String get navContracts => 'Contratos';
 
   @override
-  String get navApprovals => 'Aprobaciones';
+  String get navApprovals => 'Aprobar';
 
   @override
   String get navExceptions => 'Excepciones';
@@ -5605,4 +5605,49 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'Esta acción requiere la verificación en dos pasos, que no está habilitada en esta instalación.';
+
+  @override
+  String get navHome => 'Inicio';
+
+  @override
+  String get navMore => 'Más';
+
+  @override
+  String get approvalsSegmentToApprove => 'Por aprobar';
+
+  @override
+  String get approvalsSegmentExceptions => 'Excepciones';
+
+  @override
+  String get payTabHistory => 'Historial';
+
+  @override
+  String get moreSectionLookUp => 'Consultar';
+
+  @override
+  String get moreSectionReceiving => 'Recepción';
+
+  @override
+  String get moreSectionSetUp => 'Configurar este espacio de trabajo';
+
+  @override
+  String get moreSectionYou => 'Su cuenta';
+
+  @override
+  String get moreInspections => 'Inspecciones';
+
+  @override
+  String get moreRecordGoodsReceipt => 'Registrar recepción';
+
+  @override
+  String get moreUsers => 'Usuarios';
+
+  @override
+  String get moreWorkspaceSettings => 'Ajustes del espacio de trabajo';
+
+  @override
+  String get moreApprovalWorkflows => 'Flujos de aprobación';
+
+  @override
+  String get moreAdaptiveRules => 'Reglas adaptativas';
 }

@@ -172,7 +172,7 @@ The mobile app talks to the same FastAPI backend as the web frontend:
   forced logout re-routes the tree. It previously only *cleared* the session,
   stranding the user on `HomeScreen` with the nav collapsed to clerk-level
   tabs and every tab erroring, with no explanation and no way out but guessing
-  to open Settings → Sign Out.
+  to open Settings → Sign Out (now More → You → Settings).
   (`get`/`getList`/`post`/`patch`/`delete`/`getBytes`/`postBytes`), and the
   teardown is **awaited before the error is thrown**, so an offline-fallback
   `catch` can't read the cache of the session being torn down
@@ -207,19 +207,28 @@ The mobile app talks to the same FastAPI backend as the web frontend:
 
 ## Role-based UI
 
-Bottom navigation adapts based on user roles (same as web frontend):
+The bottom bar is a Material 3 `NavigationBar`, **Home · Invoices · Approvals ·
+Pay · More** in fixed order (`home_screen.dart`). A tab the role cannot use is
+**left out, never greyed, and nothing takes its place**; look a tab's index up
+from the built list (`HomeScreen.tabsFor`), never a literal:
 
 | Tab | Visible to |
 |-----|-----------|
-| Dashboard | All roles |
+| Home (dashboard) | All roles |
 | Invoices | All roles |
-| Contracts | All roles (activate / terminate / cancel: Admin, AP Manager only) |
-| Approvals | Anyone holding `invoice.approve` — Admin, AP Manager, CFO by default, or a custom role (`AuthStore.canApproveInvoice`, read from `/auth/me`'s `permissions`). The tab only: Approve / Reject on an invoice come from the server's verdict, never this gate — the detail bar from `GET /api/invoices/{id}/review-actions` (a placeholder while it loads, "couldn't check" when the read fails), the queue swipe from the list's `review_actions` |
-| Exceptions | Admin, AP Manager |
-| Vendors | Admin, AP Manager, CFO (verify/reject + ERP sync: Admin, AP Manager only) |
-| Pay | Admin, AP Manager, CFO |
-| Payments | Admin, AP Manager, CFO |
-| Settings | All roles |
+| Approvals | `canApproveInvoice \|\| canApprove`. Its two segments carry their own gates: **To approve** on `canApproveInvoice` — anyone holding `invoice.approve` (Admin, AP Manager, CFO by default, or a custom role, read from `/auth/me`'s `permissions`); **Exceptions** on `canApprove` (Admin, AP Manager). One permitted segment shows alone, with no control. The gate is for the tab only: Approve / Reject on an invoice come from the server's verdict, never this gate — the detail bar from `GET /api/invoices/{id}/review-actions` (a placeholder while it loads, "couldn't check" when the read fails), the queue swipe from the list's `review_actions` |
+| Pay (Queue · Runs · History) | Admin, AP Manager, CFO (`canViewPayments`) |
+| More | All roles |
+
+**Every tab root's app bar is `WorkspaceAppBar`** (`lib/widgets/`): the
+workspace name as the title, no page title, the screen's own actions, then the
+`NotificationBell`. A screen **pushed** as a route keeps a plain `AppBar` with
+its own title and back arrow; a screen used both ways says which with a
+constructor flag (`PaymentQueueScreen.tabRoot`). Bottom-bar labels, Pay's tabs
+and the Approvals segments must fit on one line at 360dp, text ×1.3, in every
+catalogue — `test/screens/home_nav_fit_test.dart` measures them with the real
+Roboto faces; a label that does not fit gets a shorter correct word, never
+smaller text or a looser test.
 
 **Gate on the permission where the endpoint does.** A route behind
 `require_permission(...)` (invoice approve/reject today) is mirrored by
@@ -228,21 +237,25 @@ check: a role list cannot express a custom role, and admin/ap_manager-only
 hid Approvals from the CFO — the one role `require_cfo_above` accepts for a
 high-value invoice. A payload without `permissions` grants nothing.
 
-The **Settings list is the hub for everything that is not a bottom-nav tab**, and
-its sections are gated **per entry, against each surface's own backend gate** —
-never once for the whole group. **Settings → Procurement → Quality Inspections**
-is open to every role, because `GET /api/inspections` and its detail are
+The **More list is the hub for everything that is not a bottom tab**
+(`more_screen.dart`), and its rows are gated **per entry, against each
+surface's own backend gate** — never once for a whole section; a section with
+no visible row is not rendered. **More → Receiving → Inspections** is open to
+every role, because `GET /api/inspections` and its detail are
 `get_current_user` and a clerk chasing a quality hold is exactly who needs to
 read a failed inspection (the *record* affordance inside the screen is the thing
-gated to admin/ap_manager). **Settings → Administration** renders whenever any of
-its children does: the three admin surfaces on `isOrgAdmin`, **Adaptive
-Workflows** on `canViewAdaptive` (admin/ap_manager/cfo — the backend's
-`_READ_ROLES`). A group-level admin gate could express only one of those and hid
-adaptive from two roles the API admits.
+gated to admin/ap_manager); **Record a goods receipt** follows
+`canRecordGoodsReceipt` (`RECEIPT_ENTRY_ROLES`). **More → Set up this
+workspace** renders whenever any of its rows does: Users, Workspace settings
+and Approval workflows on `isOrgAdmin` / `canViewWorkflows`, **Adaptive rules**
+on `canViewAdaptive` (admin/ap_manager/cfo — the backend's `_READ_ROLES`). A
+section-level admin gate could express only one of those and hid adaptive from
+two roles the API admits. **Vendors** (under Look up) follows
+`canViewPayments`, Contracts is open to every role. `SettingsScreen` holds the
+user's own settings only (More → You → Settings).
 
-The **admin surfaces** (User Management + Organization Settings + the read-only
-Workflows viewer) are not bottom-nav tabs — they live under that **Settings →
-Administration** section and each renders only for admins (`AuthStore.isOrgAdmin`),
+The **admin surfaces** (Users + Workspace settings + the read-only Approval
+workflows viewer) each render only for admins (`AuthStore.isOrgAdmin`),
 mirroring the backend `require_roles(ROLE_ADMIN)` on `/api/admin/*` + `PATCH
 /api/organization` and the web nav `roles: ['admin']` on `/workflows` (the
 `/api/workflows` reads themselves are open to any authed role, so the Workflows
@@ -251,13 +264,13 @@ entry is a UI gate matching desktop, not a security boundary). The
 for `canBulkEditInvoices` (admin/ap_manager/cfo), matching the bulk endpoints'
 gate; clerks never see it.
 
-The **notification center** is not a bottom-nav tab — it's reached from the
-`NotificationBell` app-bar action (with a live unread `Badge`) in the Dashboard
-app bar, so it's available to **all roles** (notifications are per-user, not
+The **notification center** is not a bottom tab — it's reached from the
+`NotificationBell` app-bar action (with a live unread `Badge`) that ends every
+tab root's `WorkspaceAppBar`, so it's available to **all roles** (notifications are per-user, not
 role-gated; the backend scopes the list to the caller via `require_roles(*ALL_ROLES)`).
 
-The **cash-flow forecast** is likewise not a bottom-nav tab — it's reached from
-the `CashFlowButton` app-bar action (chart icon) in the Dashboard app bar,
+The **cash-flow forecast** is likewise not a bottom tab — it's reached from
+the `CashFlowButton` app-bar action (chart icon) in the Home tab's app bar,
 visible only to **CFO + admin** (`AuthStore.canViewCashFlow`, mirroring the
 backend `_CFO_ROLES = (admin, cfo)` gate on `/api/analytics/cashflow_forecast`
 + `/cash_position`). `ap_manager` is deliberately excluded — it's a privileged
@@ -373,7 +386,9 @@ deactivated row merges into one announcement carrying "inactive" so the Inactive
 badge isn't an unlabelled colour cue; the in-app-bar Material `SearchBar` is a
 24px framework field exempt from the whole-screen tap-target sweep, same as the
 invoices/vendors screens) and `OrgSettingsScreen` (form fields meet tap-target +
-label + contrast).
+label + contrast), and the navigation shell (the five-tab bar, the workspace
+bar whose initial is not announced, the Approvals segments, and the More list,
+whose section headers are headings).
 `textContrastGuideline` is strict
 (it caught the 4.38:1 and 2.55:1 muted-grey defects during this pass), so add a
 contrast check when introducing new coloured text.

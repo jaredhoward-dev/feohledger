@@ -801,8 +801,10 @@ void main() {
       english: english,
       other: await runFlow(const Locale('ja')),
       // File-format names are the same token in every language.
-      // An invoice number is the same token in every language too.
-      allowed: {'CSV', 'XML', 'INV-2'},
+      // An invoice number is the same token in every language too, and so
+      // is the workspace the bar names (the signed-in tenant, `acme`, and its
+      // initial): data, not copy.
+      allowed: {'CSV', 'XML', 'INV-2', 'acme', 'A'},
       surface: 'InvoicesScreen bulk flow',
     );
   });

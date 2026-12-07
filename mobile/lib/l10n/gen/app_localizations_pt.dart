@@ -20,7 +20,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get navContracts => 'Contratos';
 
   @override
-  String get navApprovals => 'Aprovações';
+  String get navApprovals => 'Aprovar';
 
   @override
   String get navExceptions => 'Exceções';
@@ -5604,6 +5604,51 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'Esta ação exige a autenticação em duas etapas, que não está habilitada nesta instalação.';
+
+  @override
+  String get navHome => 'Início';
+
+  @override
+  String get navMore => 'Mais';
+
+  @override
+  String get approvalsSegmentToApprove => 'Por aprovar';
+
+  @override
+  String get approvalsSegmentExceptions => 'Exceções';
+
+  @override
+  String get payTabHistory => 'Histórico';
+
+  @override
+  String get moreSectionLookUp => 'Consultar';
+
+  @override
+  String get moreSectionReceiving => 'Recebimento';
+
+  @override
+  String get moreSectionSetUp => 'Configurar este espaço de trabalho';
+
+  @override
+  String get moreSectionYou => 'Você';
+
+  @override
+  String get moreInspections => 'Inspeções';
+
+  @override
+  String get moreRecordGoodsReceipt => 'Registrar recebimento';
+
+  @override
+  String get moreUsers => 'Usuários';
+
+  @override
+  String get moreWorkspaceSettings => 'Configurações do espaço de trabalho';
+
+  @override
+  String get moreApprovalWorkflows => 'Fluxos de aprovação';
+
+  @override
+  String get moreAdaptiveRules => 'Regras adaptativas';
 }
 
 /// The translations for Portuguese, as used in Brazil (`pt_BR`).
@@ -5620,7 +5665,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get navContracts => 'Contratos';
 
   @override
-  String get navApprovals => 'Aprovações';
+  String get navApprovals => 'Aprovar';
 
   @override
   String get navExceptions => 'Exceções';
@@ -11204,4 +11249,49 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'Esta ação exige a autenticação em duas etapas, que não está habilitada nesta instalação.';
+
+  @override
+  String get navHome => 'Início';
+
+  @override
+  String get navMore => 'Mais';
+
+  @override
+  String get approvalsSegmentToApprove => 'Para aprovar';
+
+  @override
+  String get approvalsSegmentExceptions => 'Exceções';
+
+  @override
+  String get payTabHistory => 'Histórico';
+
+  @override
+  String get moreSectionLookUp => 'Consultar';
+
+  @override
+  String get moreSectionReceiving => 'Recebimento';
+
+  @override
+  String get moreSectionSetUp => 'Configurar este espaço de trabalho';
+
+  @override
+  String get moreSectionYou => 'Você';
+
+  @override
+  String get moreInspections => 'Inspeções';
+
+  @override
+  String get moreRecordGoodsReceipt => 'Registrar recebimento';
+
+  @override
+  String get moreUsers => 'Usuários';
+
+  @override
+  String get moreWorkspaceSettings => 'Configurações do espaço de trabalho';
+
+  @override
+  String get moreApprovalWorkflows => 'Fluxos de aprovação';
+
+  @override
+  String get moreAdaptiveRules => 'Regras adaptativas';
 }

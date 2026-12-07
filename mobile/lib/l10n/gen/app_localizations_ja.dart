@@ -5335,4 +5335,49 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'この操作には二要素認証が必要ですが、この環境では有効になっていません。';
+
+  @override
+  String get navHome => 'ホーム';
+
+  @override
+  String get navMore => 'その他';
+
+  @override
+  String get approvalsSegmentToApprove => '承認待ち';
+
+  @override
+  String get approvalsSegmentExceptions => '例外';
+
+  @override
+  String get payTabHistory => '履歴';
+
+  @override
+  String get moreSectionLookUp => '参照';
+
+  @override
+  String get moreSectionReceiving => '入荷';
+
+  @override
+  String get moreSectionSetUp => 'このワークスペースの設定';
+
+  @override
+  String get moreSectionYou => '個人';
+
+  @override
+  String get moreInspections => '品質検査';
+
+  @override
+  String get moreRecordGoodsReceipt => '入荷を登録';
+
+  @override
+  String get moreUsers => 'ユーザー';
+
+  @override
+  String get moreWorkspaceSettings => 'ワークスペース設定';
+
+  @override
+  String get moreApprovalWorkflows => '承認ワークフロー';
+
+  @override
+  String get moreAdaptiveRules => '適応ルール';
 }

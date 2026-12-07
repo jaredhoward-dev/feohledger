@@ -1,20 +1,36 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
-import 'package:feohledger_mobile/screens/approvals_screen.dart';
-import 'package:feohledger_mobile/screens/contracts_screen.dart';
+import 'package:feohledger_mobile/screens/approvals_tab_screen.dart';
 import 'package:feohledger_mobile/screens/dashboard_screen.dart';
-import 'package:feohledger_mobile/screens/exceptions_screen.dart';
 import 'package:feohledger_mobile/screens/invoices_screen.dart';
+import 'package:feohledger_mobile/screens/more_screen.dart';
 import 'package:feohledger_mobile/screens/payment_queue_screen.dart';
-import 'package:feohledger_mobile/screens/payments_screen.dart';
-import 'package:feohledger_mobile/screens/settings_screen.dart';
-import 'package:feohledger_mobile/screens/vendors_screen.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/invoice_store.dart';
 
+/// A bottom-bar tab. The bar always runs in this order; a tab the reader's
+/// role cannot use is left out, never greyed, and nothing takes its place.
+enum HomeTab { home, invoices, approvals, pay, more }
+
+/// The signed-in shell: Home · Invoices · Approvals · Pay · More.
+///
+/// Home, Invoices and More are everyone's. Approvals is built when the
+/// reader may open either of its pages ([ApprovalsTabScreen.segmentsFor]),
+/// Pay on [AuthStore.canViewPayments]. So a clerk gets three tabs, an
+/// approve-only custom role four, and an admin, AP manager or CFO five. Every
+/// other surface is a row of More.
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
+
+  /// The tabs [auth]'s user gets, in bar order.
+  static List<HomeTab> tabsFor(AuthStore auth) => [
+    HomeTab.home,
+    HomeTab.invoices,
+    if (ApprovalsTabScreen.segmentsFor(auth).isNotEmpty) HomeTab.approvals,
+    if (auth.canViewPayments) HomeTab.pay,
+    HomeTab.more,
+  ];
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -27,101 +43,33 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Overdue quick view.
   void _showOverdueInvoices() {
     InvoiceStore.instance.showOverdue();
-    setState(() => _currentIndex = 1);
+    final index = HomeScreen.tabsFor(AuthStore.instance)
+        .indexOf(HomeTab.invoices);
+    setState(() => _currentIndex = index);
   }
 
-  List<Widget> get _screens {
-    final screens = <Widget>[
-      // Invoices is always tab 1: the role-gated tabs come after it.
-      DashboardScreen(onShowOverdue: _showOverdueInvoices),
-      const InvoicesScreen(),
-      const ContractsScreen(),
-    ];
-    // Approvals follows the invoice-approve permission (the CFO holds it); the
-    // exception queue is require_roles(ROLE_ADMIN, ROLE_AP_MANAGER). Two gates,
-    // not one — keep [_buildNavItems] in step.
-    if (AuthStore.instance.canApproveInvoice) {
-      screens.add(const ApprovalsScreen());
-    }
-    if (AuthStore.instance.canApprove) {
-      screens.add(const ExceptionsScreen());
-    }
-    if (AuthStore.instance.canViewPayments) {
-      // Vendor reads + payment queue/runs are admin/ap_manager/cfo on the
-      // backend — same gate as the payments tab.
-      screens.add(const VendorsScreen());
-      screens.add(const PaymentQueueScreen());
-      screens.add(const PaymentsScreen());
-    }
-    screens.add(const SettingsScreen());
-    return screens;
+  Widget _screenFor(HomeTab tab) {
+    // Keyed by tab, so a tab set that changes under a role change never
+    // hands one tab's state to another's screen.
+    final key = ValueKey(tab);
+    return switch (tab) {
+      HomeTab.home => DashboardScreen(
+        key: key,
+        onShowOverdue: _showOverdueInvoices,
+      ),
+      HomeTab.invoices => InvoicesScreen(key: key),
+      HomeTab.approvals => ApprovalsTabScreen(key: key),
+      HomeTab.pay => PaymentQueueScreen(key: key, tabRoot: true),
+      HomeTab.more => MoreScreen(key: key),
+    };
   }
 
-  List<BottomNavigationBarItem> _buildNavItems(AppLocalizations l) {
-    final items = <BottomNavigationBarItem>[
-      BottomNavigationBarItem(
-        icon: const Icon(Icons.dashboard),
-        label: l.navDashboard,
-      ),
-      BottomNavigationBarItem(
-        icon: const Icon(Icons.receipt_long),
-        label: l.navInvoices,
-      ),
-      BottomNavigationBarItem(
-        icon: const Icon(Icons.description),
-        label: l.navContracts,
-      ),
-    ];
-    if (AuthStore.instance.canApproveInvoice) {
-      // The queue's count — the server's total awaiting review — on the tab,
-      // so new work is visible from any tab, not only once Approvals is open.
-      final pending = InvoiceStore.instance.pendingTotal;
-      items.add(BottomNavigationBarItem(
-        icon: Badge.count(
-          key: const ValueKey('approvals-tab-badge'),
-          count: pending,
-          isLabelVisible: pending > 0,
-          child: const Icon(Icons.check_circle),
-        ),
-        label: l.navApprovals,
-        tooltip: pending > 0 ? l.approvalsPendingCount(pending) : null,
-      ));
-    }
-    if (AuthStore.instance.canApprove) {
-      items.add(BottomNavigationBarItem(
-        icon: const Icon(Icons.error_outline),
-        label: l.navExceptions,
-      ));
-    }
-    if (AuthStore.instance.canViewPayments) {
-      items.add(BottomNavigationBarItem(
-        icon: const Icon(Icons.store),
-        label: l.navVendors,
-      ));
-      items.add(BottomNavigationBarItem(
-        icon: const Icon(Icons.account_balance_wallet),
-        label: l.navPay,
-      ));
-      items.add(BottomNavigationBarItem(
-        icon: const Icon(Icons.payments),
-        label: l.navPayments,
-      ));
-    }
-    items.add(BottomNavigationBarItem(
-      icon: const Icon(Icons.settings),
-      label: l.navSettings,
-    ));
-    return items;
-  }
-
-  /// The Approvals tab's index, or -1 when the reader holds no approve
-  /// permission (the tab is not built). Keep in step with [_screens].
-  int get _approvalsIndex => AuthStore.instance.canApproveInvoice ? 3 : -1;
-
-  void _selectTab(int i) {
+  void _selectTab(List<HomeTab> tabs, int i) {
     // The queue lives in an IndexedStack and is built once: selecting its tab
     // refetches it, so an approver never acts on a list from hours ago.
-    if (i == _approvalsIndex && i != _currentIndex) {
+    if (tabs[i] == HomeTab.approvals &&
+        i != _currentIndex &&
+        AuthStore.instance.canApproveInvoice) {
       InvoiceStore.instance.fetchPending();
     }
     setState(() => _currentIndex = i);
@@ -129,26 +77,102 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final l = AppLocalizations.of(context);
-    final screens = _screens;
-    final safeIndex = _currentIndex.clamp(0, screens.length - 1);
+    final tabs = HomeScreen.tabsFor(AuthStore.instance);
+    // A role change can shrink the tab set under the selected index.
+    final safeIndex = _currentIndex.clamp(0, tabs.length - 1);
 
     return Scaffold(
       body: IndexedStack(
         index: safeIndex,
-        children: screens,
+        children: [for (final tab in tabs) _screenFor(tab)],
       ),
-      bottomNavigationBar: ListenableBuilder(
-        listenable: InvoiceStore.instance,
-        builder: (context, _) => BottomNavigationBar(
-          currentIndex: safeIndex,
-          onTap: _selectTab,
-          type: BottomNavigationBarType.fixed,
-          selectedItemColor: Colors.blue,
-          unselectedItemColor: Colors.grey,
-          items: _buildNavItems(l),
-        ),
+      bottomNavigationBar: HomeNavBar(
+        tabs: tabs,
+        selectedIndex: safeIndex,
+        onSelected: (i) => _selectTab(tabs, i),
       ),
     );
+  }
+}
+
+/// The bottom bar: a Material 3 [NavigationBar] over [tabs], labels always
+/// shown. The Approvals tab carries the queue's pending count.
+class HomeNavBar extends StatelessWidget {
+  /// The tabs to show, in bar order ([HomeScreen.tabsFor]).
+  final List<HomeTab> tabs;
+  final int selectedIndex;
+  final ValueChanged<int> onSelected;
+
+  const HomeNavBar({
+    super.key,
+    required this.tabs,
+    required this.selectedIndex,
+    required this.onSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    return ListenableBuilder(
+      listenable: InvoiceStore.instance,
+      builder: (context, _) => NavigationBar(
+        key: const ValueKey('home-nav'),
+        selectedIndex: selectedIndex,
+        onDestinationSelected: onSelected,
+        labelBehavior: NavigationDestinationLabelBehavior.alwaysShow,
+        destinations: [for (final tab in tabs) _destinationFor(tab, l)],
+      ),
+    );
+  }
+
+  static NavigationDestination _destinationFor(
+    HomeTab tab,
+    AppLocalizations l,
+  ) {
+    switch (tab) {
+      case HomeTab.home:
+        return NavigationDestination(
+          icon: const Icon(Icons.home_outlined),
+          selectedIcon: const Icon(Icons.home),
+          label: l.navHome,
+        );
+      case HomeTab.invoices:
+        return NavigationDestination(
+          icon: const Icon(Icons.receipt_long_outlined),
+          selectedIcon: const Icon(Icons.receipt_long),
+          label: l.navInvoices,
+        );
+      case HomeTab.approvals:
+        // The approvals queue's count — the server's total awaiting the
+        // reader's decision — on the tab, so new work is visible from any
+        // tab. Exceptions are not added: the exception store holds a page of
+        // rows, not a whole-set open count, and a page is not a total.
+        final pending = AuthStore.instance.canApproveInvoice
+            ? InvoiceStore.instance.pendingTotal
+            : 0;
+        Widget badged(IconData icon) => Badge.count(
+          key: const ValueKey('approvals-tab-badge'),
+          count: pending,
+          isLabelVisible: pending > 0,
+          child: Icon(icon),
+        );
+        return NavigationDestination(
+          icon: badged(Icons.check_circle_outline),
+          selectedIcon: badged(Icons.check_circle),
+          label: l.navApprovals,
+          tooltip: pending > 0 ? l.approvalsPendingCount(pending) : null,
+        );
+      case HomeTab.pay:
+        return NavigationDestination(
+          icon: const Icon(Icons.account_balance_wallet_outlined),
+          selectedIcon: const Icon(Icons.account_balance_wallet),
+          label: l.navPay,
+        );
+      case HomeTab.more:
+        return NavigationDestination(
+          icon: const Icon(Icons.menu),
+          label: l.navMore,
+        );
+    }
   }
 }

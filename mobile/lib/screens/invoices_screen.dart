@@ -19,6 +19,7 @@ import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/bulk_action_bar.dart';
 import 'package:feohledger_mobile/widgets/invoice_list_tile.dart';
 import 'package:feohledger_mobile/widgets/reject_reason_dialog.dart';
+import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
 /// Bulk status-change targets offered on mobile. A deliberately small, safe
 /// subset of the 12-state machine — the common manual moves an AP user makes in
@@ -205,9 +206,10 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
     );
   }
 
-  AppBar _normalAppBar(AppLocalizations l) {
-    return AppBar(
-      title: Text(l.invoicesTitle),
+  /// The Invoices tab root's bar: the workspace bar carrying this screen's
+  /// actions and search box. Selection mode swaps in [_selectionAppBar].
+  PreferredSizeWidget _normalAppBar(AppLocalizations l) {
+    return WorkspaceAppBar(
       actions: [
         // Multi-select toggle — gated to bulk-capable roles (admin/ap_manager
         // /cfo), mirroring the backend bulk endpoints. Long-press a row also

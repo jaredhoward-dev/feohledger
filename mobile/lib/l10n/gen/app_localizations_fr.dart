@@ -20,7 +20,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get navContracts => 'Contrats';
 
   @override
-  String get navApprovals => 'Approbations';
+  String get navApprovals => 'Valider';
 
   @override
   String get navExceptions => 'Exceptions';
@@ -1304,7 +1304,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get payTitle => 'Payer';
 
   @override
-  String get payTabQueue => 'File d\'attente';
+  String get payTabQueue => 'À payer';
 
   @override
   String get payTabRuns => 'Lots';
@@ -5620,4 +5620,49 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'Cette action exige la double authentification, qui n’est pas activée sur ce déploiement.';
+
+  @override
+  String get navHome => 'Accueil';
+
+  @override
+  String get navMore => 'Plus';
+
+  @override
+  String get approvalsSegmentToApprove => 'À approuver';
+
+  @override
+  String get approvalsSegmentExceptions => 'Exceptions';
+
+  @override
+  String get payTabHistory => 'Historique';
+
+  @override
+  String get moreSectionLookUp => 'Consulter';
+
+  @override
+  String get moreSectionReceiving => 'Réception';
+
+  @override
+  String get moreSectionSetUp => 'Configurer cet espace de travail';
+
+  @override
+  String get moreSectionYou => 'Vous';
+
+  @override
+  String get moreInspections => 'Inspections';
+
+  @override
+  String get moreRecordGoodsReceipt => 'Enregistrer une réception';
+
+  @override
+  String get moreUsers => 'Utilisateurs';
+
+  @override
+  String get moreWorkspaceSettings => 'Paramètres de l\'espace de travail';
+
+  @override
+  String get moreApprovalWorkflows => 'Circuits d\'approbation';
+
+  @override
+  String get moreAdaptiveRules => 'Règles adaptatives';
 }

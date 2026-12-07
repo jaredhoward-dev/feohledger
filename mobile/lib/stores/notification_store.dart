@@ -58,14 +58,43 @@ class NotificationStore extends ChangeNotifier with SequencedFetch {
     fetch();
   }
 
+  /// The unread-count read in flight, shared by every caller that arrives
+  /// while it runs.
+  Future<void>? _unreadRead;
+
+  /// A caller arrived while [_unreadRead] was in flight, so one more read
+  /// follows it: that caller's answer must come from a read started after it
+  /// asked (a bell reconciling after the center marked rows read).
+  bool _unreadReadAgain = false;
+
   /// Cheap badge refresh — no list reload. Best-effort: a failure leaves the
   /// last known count in place (the bell never blocks the app).
-  Future<void> refreshUnreadCount() async {
+  ///
+  /// Every tab root carries a bell, and each refreshes on mount, so the app
+  /// shell asks for the count several times in one frame. Calls that overlap
+  /// share the read in flight plus at most one more, never one read each.
+  Future<void> refreshUnreadCount() {
+    final inFlight = _unreadRead;
+    if (inFlight != null) {
+      _unreadReadAgain = true;
+      return inFlight;
+    }
+    return _unreadRead = _readUnreadCount();
+  }
+
+  Future<void> _readUnreadCount() async {
     try {
-      _unread = await NotificationApi.unreadCount();
-      notifyListeners();
-    } catch (_) {
-      // Keep the stale count; the next full fetch will reconcile it.
+      do {
+        _unreadReadAgain = false;
+        try {
+          _unread = await NotificationApi.unreadCount();
+          notifyListeners();
+        } catch (_) {
+          // Keep the stale count; the next full fetch will reconcile it.
+        }
+      } while (_unreadReadAgain);
+    } finally {
+      _unreadRead = null;
     }
   }
 

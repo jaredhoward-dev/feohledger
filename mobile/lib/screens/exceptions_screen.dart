@@ -12,6 +12,7 @@ import 'package:feohledger_mobile/utils/a11y.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/bulk_action_bar.dart';
 import 'package:feohledger_mobile/widgets/exception_list_tile.dart';
+import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
 /// Exception queue — list flagged invoices with status filters and act on each
 /// (resolve / escalate / dismiss). Swipe a row right to resolve, left to
@@ -21,8 +22,18 @@ import 'package:feohledger_mobile/widgets/exception_list_tile.dart';
 /// goes only where the server would accept it now, and a refused action is
 /// explained on the detail screen. Mirrors `ApprovalsScreen` +
 /// `InvoicesScreen`.
+///
+/// It is a root of the Approvals tab (`ApprovalsTabScreen`), so outside
+/// selection mode it carries the workspace bar; [segments] is the tab's
+/// To approve / Exceptions switch, shown under it when the caller may open
+/// both. Selection mode swaps in a bar naming the selected count, without the
+/// switch, so a selection is acted on or cancelled before the page changes.
 class ExceptionsScreen extends StatefulWidget {
-  const ExceptionsScreen({super.key});
+  /// The Approvals tab's segment switch, or null when this list is the tab's
+  /// only page.
+  final PreferredSizeWidget? segments;
+
+  const ExceptionsScreen({super.key, this.segments});
 
   @override
   State<ExceptionsScreen> createState() => _ExceptionsScreenState();
@@ -59,14 +70,12 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
       builder: (context, _) {
         final selecting = ExceptionStore.instance.selectionMode;
         return Scaffold(
-          appBar: AppBar(
-            title: Text(
-              selecting
-                  ? l.bulkSelectedCount(ExceptionStore.instance.selectedCount)
-                  : l.exceptionsTitle,
-            ),
-            leading: selecting
-                ? Semantics(
+          appBar: selecting
+              ? AppBar(
+                  title: Text(
+                    l.bulkSelectedCount(ExceptionStore.instance.selectedCount),
+                  ),
+                  leading: Semantics(
                     label: l.bulkCancelSelection,
                     button: true,
                     child: IconButton(
@@ -74,22 +83,24 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
                       tooltip: l.bulkCancelSelection,
                       onPressed: ExceptionStore.instance.exitSelectionMode,
                     ),
-                  )
-                : null,
-            actions: [
-              if (!selecting && _canBulk)
-                Semantics(
-                  label: l.exceptionsSelectMultiple,
-                  button: true,
-                  child: IconButton(
-                    icon: const Icon(Icons.checklist),
-                    tooltip: l.exceptionsSelectMultiple,
-                    onPressed: () =>
-                        ExceptionStore.instance.enterSelectionMode(),
                   ),
+                )
+              : WorkspaceAppBar(
+                  actions: [
+                    if (_canBulk)
+                      Semantics(
+                        label: l.exceptionsSelectMultiple,
+                        button: true,
+                        child: IconButton(
+                          icon: const Icon(Icons.checklist),
+                          tooltip: l.exceptionsSelectMultiple,
+                          onPressed: () =>
+                              ExceptionStore.instance.enterSelectionMode(),
+                        ),
+                      ),
+                  ],
+                  bottom: widget.segments,
                 ),
-            ],
-          ),
           bottomNavigationBar: selecting
               ? BulkActionBar(
                   selectedCount: ExceptionStore.instance.selectedCount,

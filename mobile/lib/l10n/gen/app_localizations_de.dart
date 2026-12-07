@@ -14,13 +14,13 @@ class AppLocalizationsDe extends AppLocalizations {
   String get navDashboard => 'Übersicht';
 
   @override
-  String get navInvoices => 'Rechnungen';
+  String get navInvoices => 'Belege';
 
   @override
   String get navContracts => 'Verträge';
 
   @override
-  String get navApprovals => 'Freigaben';
+  String get navApprovals => 'Freigabe';
 
   @override
   String get navExceptions => 'Ausnahmen';
@@ -1295,7 +1295,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get payTitle => 'Bezahlen';
 
   @override
-  String get payTabQueue => 'Warteschlange';
+  String get payTabQueue => 'Offen';
 
   @override
   String get payTabRuns => 'Läufe';
@@ -5614,4 +5614,49 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'Diese Aktion erfordert die Zwei-Faktor-Authentifizierung, die in dieser Installation nicht aktiviert ist.';
+
+  @override
+  String get navHome => 'Start';
+
+  @override
+  String get navMore => 'Mehr';
+
+  @override
+  String get approvalsSegmentToApprove => 'Zur Freigabe';
+
+  @override
+  String get approvalsSegmentExceptions => 'Ausnahmen';
+
+  @override
+  String get payTabHistory => 'Verlauf';
+
+  @override
+  String get moreSectionLookUp => 'Nachschlagen';
+
+  @override
+  String get moreSectionReceiving => 'Wareneingang';
+
+  @override
+  String get moreSectionSetUp => 'Diesen Arbeitsbereich einrichten';
+
+  @override
+  String get moreSectionYou => 'Persönlich';
+
+  @override
+  String get moreInspections => 'Qualitätsprüfungen';
+
+  @override
+  String get moreRecordGoodsReceipt => 'Wareneingang erfassen';
+
+  @override
+  String get moreUsers => 'Benutzer';
+
+  @override
+  String get moreWorkspaceSettings => 'Arbeitsbereich-Einstellungen';
+
+  @override
+  String get moreApprovalWorkflows => 'Freigabe-Workflows';
+
+  @override
+  String get moreAdaptiveRules => 'Adaptive Regeln';
 }

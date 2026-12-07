@@ -20,7 +20,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get navContracts => 'Contracts';
 
   @override
-  String get navApprovals => 'Approvals';
+  String get navApprovals => 'Approve';
 
   @override
   String get navExceptions => 'Exceptions';
@@ -5572,4 +5572,49 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'This action needs two-factor authentication, which is not enabled on this deployment.';
+
+  @override
+  String get navHome => 'Home';
+
+  @override
+  String get navMore => 'More';
+
+  @override
+  String get approvalsSegmentToApprove => 'To approve';
+
+  @override
+  String get approvalsSegmentExceptions => 'Exceptions';
+
+  @override
+  String get payTabHistory => 'History';
+
+  @override
+  String get moreSectionLookUp => 'Look up';
+
+  @override
+  String get moreSectionReceiving => 'Receiving';
+
+  @override
+  String get moreSectionSetUp => 'Set up this workspace';
+
+  @override
+  String get moreSectionYou => 'You';
+
+  @override
+  String get moreInspections => 'Inspections';
+
+  @override
+  String get moreRecordGoodsReceipt => 'Record a goods receipt';
+
+  @override
+  String get moreUsers => 'Users';
+
+  @override
+  String get moreWorkspaceSettings => 'Workspace settings';
+
+  @override
+  String get moreApprovalWorkflows => 'Approval workflows';
+
+  @override
+  String get moreAdaptiveRules => 'Adaptive rules';
 }

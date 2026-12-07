@@ -48,7 +48,7 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
 - Approvals tab with swipe-to-approve (the tab is shown to anyone holding `invoice.approve` — admin / AP manager / CFO by default, or a custom role). **Approve / Reject are the server's verdict, never a restated rule** (`frontend/docs/ui-patterns.md` § Whether to offer an action, issue #575): the detail screen reads `GET /api/invoices/{id}/review-actions` (`InvoiceApi.reviewActions` → `ActionVerdict` for `approve` / `reject` / `recall_approval`) and offers each button from it — hidden on `role_not_permitted` / `invoice_not_in_review`, disabled beside the localized reason on any other refusal (segregation of duties, the CFO or max-amount gate, the named approver), nothing at all while unanswered or on a failed read. The approvals queue asks the same read per row (keyed by id + `updated_at`, re-asked on pull-to-refresh): a row swipes to approve only on an allowed verdict, and a refused one states its reason under the row. **The swipe asks first** ("Approve this invoice?"): there is no honest undo, since taking an approval back is a recall with a reason (refused once a payment or ERP bill holds it) and a level sign-off has none. A sign-off that clears only one level of a chain says so ("still needs more sign-offs", from `InvoiceStore.lastApprovalComplete`, the approve response's status) on the queue and the detail screen, and its row stays in the queue. Swiping left (reject) opens the detail screen, where Reject asks for its reason. **The queue stays current**: it refetches when its tab is selected (`HomeScreen._selectTab`) and when the app returns to the foreground (`WidgetsBindingObserver`), and the Approvals tab carries a badge with `pendingTotal`. A segregation refusal of the workspace's only active user (`params.sole_user`, backend decisions §672) appends the way out — invite a second approver, or turn segregation off in the approval step on the web. Locked by `test/screens/invoice_detail_screen_test.dart` § Approve / Reject from the server's verdict and `test/screens/approvals_screen_test.dart` § Swipe-to-approve from the server's verdict **Assignment is routing, not authority** (backend decisions §564): an invoice routed to a colleague (`Invoice.assignedToId` / `assignedTo`) keeps its Approve / Reject, with a note above them — "Assigned to *X* — you can still act as an approver.", a generic label when no name is stored — that is also each button's semantics hint (`utils/review_assignment.dart::assignedElsewhere`, the twin of the web's `reviewAssignment.ts`; `test/screens/invoice_detail_screen_test.dart` § assigned to someone else).
 - **Void Bill in ERP** (backend decisions §595) — the invoice detail screen offers the invoice's own ERP bill void from the `void_erp` verdict of `GET /review-actions`, asked on `sent_to_erp` / `posted_in_erp` as well as the review and recall statuses: hidden on `role_not_permitted`, on `erp_void_no_bill`, and on an invoice with no `erp_document_id`; otherwise shown, disabled beside the localized reason when refused (a draft-only ERP, a void already running, a live payment or card). It opens the shared reason dialog (`widgets/reject_reason_dialog.dart`) and posts `POST /api/invoices/{id}/void-erp` with the bill the reader saw (`erp_document_id`) and the reason (`InvoiceApi.voidErpBill` → `InvoiceStore.voidErpBill`); a refusal at the door (`erp_void_bill_changed`, `erp_void_bill_paid`, `erp_void_unsupported`, …) is stated from its code via `l10n/coded_refusal_messages.dart`. Locked by `test/screens/invoice_detail_screen_test.dart` § Void Bill in ERP and `test/l10n/coded_refusal_messages_test.dart`. **A segregation refusal naming a stranded chain level** (`approval_segregation` with `params.chain_conflict`, decisions §606) is stated as its own sentence naming the level and the remedy — reject it and have it re-entered by someone not on that level — wherever the approve verdict or refusal is shown (detail screen, approvals queue).
 - Exception queue (list + status filter + resolve / dismiss via swipe, escalate on the detail). Each decision is offered from the row's `decision_refusals` (list and detail; `api/exceptions.py::decision_refusals` — the queue's role, the status gate, then segregation of duties), never a role or status check in the app: `role_not_permitted` or `exception_not_actionable` hides it, a segregation refusal shows it disabled on the detail with the localized reason (Escalate, the implicated reader's exit, stays enabled), no verdict offers nothing, the swipe goes only in an accepted direction, and only a decidable row enters bulk selection by long-press; the verdicts ride the offline cache. **Detail / assign / bulk-resolve** now shipped: tapping a row opens `ExceptionDetailScreen` (`GET /api/exceptions/{id}`) — full fields (the description localized off its `description_code`, a composite's findings listed beneath it, the English `description` as the fallback) + linked invoice + SLA/due/overdue + current assignee, with resolve/escalate/dismiss reachable there and loading/error/empty states. An admin-gated assignee picker (`POST /api/exceptions/{id}/assign`, null = unassign) reuses the admin-only `/admin/users` list — `ap_manager` can act but doesn't get the picker (no org-user-list access); reassignment patches the row in place. Multi-select (long-press or the checklist app-bar action) drives the shared `BulkActionBar` (Status → resolve, Delete → dismiss) → `POST /api/exceptions/bulk/resolve`, whose `{updated, skipped:[{id,reason}]}` partial-success result is surfaced in a snackbar. The bottom-sheet picker is height-capped (60% of the viewport) so a long user list scrolls inside the sheet. **The ERP report behind a reconciliation row** is stated on the detail screen as the web resolve dialog states it (backend decisions §332, §413): a payment write-back row (`erp_report.kind` `payment_writeback_failed` / `payment_void_writeback_failed`) shows why the ERP refused, from `erp_report.refusal`'s `{code, params}` through `lib/l10n/erp_refusal_messages.dart` (the mirror of the web `api/erpRefusals.ts`: every code the web states, with the same params rules); a code this build cannot state reads as a generic sentence (`erpRefusalUnknown`), never the raw code, and a write-back with no coded refusal adds no line. A `paid_not_recorded` row gets a "Payment reported by {erp}" card: the amount the ERP states in the currency it stated (or "Not stated"), its payment date only when the ERP reported one (`paid_on_reported`), the reference, and a note that recording the payment is web-only — the rail breakdown and the one-click record stay web-only. `test/l10n/erp_refusal_messages_test.dart` pins the mobile code set to the web `KEYS` read from source (the web test pins those to the backend's), and checks every code renders a full sentence in every locale; the strings reuse the web catalogue's translations
-- In-app notification center — `NotificationsScreen` + `NotificationStore` over `GET /api/notifications` (+ `unread-count` / `{id}/read` / `read-all`). Reached from the `NotificationBell` app-bar action (live unread `Badge`) in the Dashboard app bar (all roles). All / Unread filter chips; tapping a row marks it read (optimistic — flips the row + decrements the badge instantly, reconciles via refetch on failure) and deep-links to the invoice detail when the row is an `invoice` with an `entity_id`, and to `ExceptionDetailScreen` when it is an `exception` with one (the `erp_bill_flagged` notice, decisions §539), and opens the Pay screen's Runs tab with the named run marked when it is a `payment_run` (the CFO run notices `payment_run_awaiting_cfo` / `payment_run_cfo_approved`, each with its own label, decisions §674; only for a reader who can see the Pay tab — the app has no run detail of its own, so the web's `?run=<id>` deep link has no mobile counterpart beyond the mark; other entity types e.g. `contract` just mark read — no mobile detail yet); mark-all-read app-bar action shown only while something is unread; offline-cached list + empty / loading / error (Retry) states. The email/in-app backend (Priority 8) serves mobile with no new endpoints
+- In-app notification center — `NotificationsScreen` + `NotificationStore` over `GET /api/notifications` (+ `unread-count` / `{id}/read` / `read-all`). Reached from the `NotificationBell` app-bar action (live unread `Badge`) at the end of every tab root's workspace bar (all roles). All / Unread filter chips; tapping a row marks it read (optimistic — flips the row + decrements the badge instantly, reconciles via refetch on failure) and deep-links to the invoice detail when the row is an `invoice` with an `entity_id`, and to `ExceptionDetailScreen` when it is an `exception` with one (the `erp_bill_flagged` notice, decisions §539), and opens the Pay screen's Runs tab with the named run marked when it is a `payment_run` (the CFO run notices `payment_run_awaiting_cfo` / `payment_run_cfo_approved`, each with its own label, decisions §674; only for a reader who can see the Pay tab — the app has no run detail of its own, so the web's `?run=<id>` deep link has no mobile counterpart beyond the mark; other entity types e.g. `contract` just mark read — no mobile detail yet); mark-all-read app-bar action shown only while something is unread; offline-cached list + empty / loading / error (Retry) states. The email/in-app backend (Priority 8) serves mobile with no new endpoints
 - Contract management (CLM) — `ContractsScreen` + `ContractStore` over
   `GET /api/contracts` with status filter chips + debounced search; tapping a
   row opens `ContractDetailScreen` (`GET /api/contracts/{id}`) with the terms /
@@ -143,7 +143,7 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   Quantities are sent as **strings**, never parsed through a `double` — the API
   hands them straight to `Numeric(12, 4)`. The list + detail are open to every
   role (the backend reads are `get_current_user`); the record affordance is
-  admin / ap_manager only. Reached from **Settings → Procurement**. QMS sync is
+  admin / ap_manager only. Reached from **More → Receiving → Inspections**. QMS sync is
   deliberately web-only — it is an operator action against org-level config that
   409s unless `settings.qms` is set. Not offline-cached: a stale pass/fail is a
   wrong answer about whether an invoice can be paid.
@@ -161,7 +161,7 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   `double`. The `goods_receipt_*` coded refusals are stated in the reader's
   language; the form also says up front that the receiver cannot approve
   invoices on the PO (`approval_segregation_receiver` at the approval door,
-  decisions §267, §389). Reached from **Settings → Procurement → Record
+  decisions §267, §389). Reached from **More → Receiving → Record a goods
   receipt**, shown to admin / ap_manager / ap_clerk (`RECEIPT_ENTRY_ROLES`).
   The receipts list, detail and cancel stay on the web. Not offline-cached.
 - Adaptive AI workflows (read-first) — `AdaptiveScreen` + `AdaptiveStore` over
@@ -185,12 +185,41 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   note (the payload does not name the reporting currency they are in); anomaly
   rows carry their own `amount_currency` and are labelled with it; a non-zero
   `unconverted_count` is disclosed, because those approvals are still counted in
-  the sample. Reached from **Settings → Administration**, gated on
+  the sample. Reached from **More → Set up this workspace → Adaptive rules**, gated on
   admin / ap_manager / cfo (`_READ_ROLES`). Not offline-cached — a privileged
   analytics read recomputed server-side on every call
-- Role-based bottom navigation
-- Settings (profile, tenant info, logout)
-- **Help** — Settings → Help opens the web help centre (`/help`) of the
+- **Five-tab navigation** (`HomeScreen`, issue #846): a Material 3
+  `NavigationBar`, labels always shown, **Home · Invoices · Approvals · Pay ·
+  More** in that order. A tab the role cannot use is left out, never greyed,
+  and nothing takes its place: Home, Invoices and More are everyone's;
+  Approvals shows on `canApproveInvoice || canApprove`; Pay on
+  `canViewPayments`. So a clerk gets three tabs, an approve-only custom role
+  four, an admin / AP manager / CFO five. Every tab root carries the
+  `WorkspaceAppBar`: the workspace's initial and name (the tenant slug) as the
+  title, no page title, then the screen's own actions and the notification
+  bell. There is no workspace switcher yet (it needs multi-workspace sign-in),
+  so the title is not a control. Pushed screens keep their own title and a back
+  arrow.
+  - **Approvals** is two segments: *To approve* (the approvals queue,
+    `canApproveInvoice`) and *Exceptions* (the exception queue, `canApprove`);
+    with only one permitted, that list shows alone. The tab badge counts
+    pending approvals only: the exception store holds a page of rows, not a
+    whole-set open count.
+  - **Pay** is Queue · Runs · History (History is the payment list).
+  - **More** lists every other surface as one-line rows under section headers,
+    each row gated on its surface's own backend gate, an empty section
+    omitted: Look up (Vendors, Contracts), Receiving (Inspections, Record a
+    goods receipt), Set up this workspace (Users, Workspace settings, Approval
+    workflows, Adaptive rules), You (Settings, Help).
+  - Every bottom-bar label, Pay tab and Approvals segment fits on one line at
+    360dp wide, text ×1.0 and ×1.3, in all seven catalogues, measured with the
+    real Roboto faces (`test/screens/home_nav_fit_test.dart`). A label that
+    cannot fit gets a shorter correct word, never smaller text: English
+    *Approve*, German *Belege* / *Freigabe* / Pay *Offen*, Spanish *Aprobar*,
+    French *Valider* / Pay *À payer*, Portuguese *Aprovar*.
+- Settings (profile, tenant info, push status, language, biometric unlock,
+  sign out) — More → You → Settings
+- **Help** — More → You → Help opens the web help centre (`/help`) of the
   signed-in workspace in the browser; the app holds no copy of the guides. The
   address is the platform's tenant URL template from `GET /api/public-config`
   with the session's tenant slug substituted (`lib/utils/tenant_web_url.dart`,
@@ -283,8 +312,8 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   `GET /api/workflows` list a tenant's workflow definitions (name, active/default
   status badges, step count); tapping a row opens `WorkflowDetailScreen`
   (`GET /api/workflows/{id}`) with the configured steps (number, type, name,
-  enabled flag, a short PII-free per-step config summary). Reached from Settings →
-  Administration, admin-gated (`AuthStore.canViewWorkflows`, mirroring the web
+  enabled flag, a short PII-free per-step config summary). Reached from More →
+  Set up this workspace → Approval workflows, admin-gated (`AuthStore.canViewWorkflows`, mirroring the web
   nav `roles: ['admin']`). The no-code builder — create / edit / versions /
   simulate / import-export — stays on the web; mobile is a viewer. Not
   offline-cached (privileged admin read).
@@ -300,7 +329,7 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   user** (an armed/confirmed destructive action in the per-user sheet →
   `DELETE /api/admin/users/{id}`; self-delete is disabled client-side and the
   backend's 409 — self / still-referenced-by-in-flight-work — surfaces in the
-  failure snackbar). Admin-only; reached from Settings → Administration.
+  failure snackbar). Admin-only; reached from More → Set up this workspace → Users.
   **Granting `admin`, `ap_manager` or `cfo` asks for a second factor**
   (decisions §678): the first request goes out with no proof; on
   `sensitive_step_up_required` the screen opens `showStepUpCodeDialog` for a
@@ -314,6 +343,7 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
 - **Organization settings** — `OrgSettingsScreen` reads + edits the safe subset
   the web app exposes (company profile + invoice defaults) via `GET/PATCH
   /api/organization`. ERP credentials, payment/webhook secrets, extraction keys
-  and SSO are deliberately NOT surfaced. Admin-only; the company `logo_url` set
+  and SSO are deliberately NOT surfaced. Admin-only (More → Set up this
+  workspace → Workspace settings); the company `logo_url` set
   on web is carried through unedited so a save doesn't drop it.
 

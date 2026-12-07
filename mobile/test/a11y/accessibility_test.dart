@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:feohledger_mobile/api/api_client.dart';
+import 'package:feohledger_mobile/config.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/enum_labels.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
@@ -22,16 +23,19 @@ import 'package:feohledger_mobile/models/vendor.dart';
 import 'package:feohledger_mobile/screens/adaptive_screen.dart';
 import 'package:feohledger_mobile/screens/admin_users_screen.dart';
 import 'package:feohledger_mobile/screens/approvals_screen.dart';
+import 'package:feohledger_mobile/screens/approvals_tab_screen.dart';
 import 'package:feohledger_mobile/screens/cash_flow_screen.dart';
 import 'package:feohledger_mobile/screens/org_settings_screen.dart';
 import 'package:feohledger_mobile/screens/payment_queue_screen.dart';
 import 'package:feohledger_mobile/screens/exception_detail_screen.dart';
 import 'package:feohledger_mobile/screens/exceptions_screen.dart';
+import 'package:feohledger_mobile/screens/home_screen.dart';
 import 'package:feohledger_mobile/screens/inspection_detail_screen.dart';
 import 'package:feohledger_mobile/screens/inspections_screen.dart';
 import 'package:feohledger_mobile/screens/invoice_detail_screen.dart';
 import 'package:feohledger_mobile/screens/invoices_screen.dart';
 import 'package:feohledger_mobile/screens/login_screen.dart';
+import 'package:feohledger_mobile/screens/more_screen.dart';
 import 'package:feohledger_mobile/screens/notifications_screen.dart';
 import 'package:feohledger_mobile/screens/workflows_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
@@ -65,6 +69,7 @@ import 'package:feohledger_mobile/widgets/record_payment_dialog.dart';
 import 'package:feohledger_mobile/widgets/status_badge.dart';
 import 'package:feohledger_mobile/widgets/vendor_list_tile.dart';
 import 'package:feohledger_mobile/widgets/vendor_status_badge.dart';
+import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
 final _en = lookupAppLocalizations(const Locale('en'));
 
@@ -2248,6 +2253,157 @@ void main() {
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
       // Covers both severity tints (error red.shade900, warning brown.shade800).
       await expectLater(tester, meetsGuideline(textContrastGuideline));
+      handle.dispose();
+    });
+  });
+
+  // The five-tab shell: the bottom bar, the workspace bar every tab root
+  // carries, the Approvals segments and the More list.
+  group('Navigation shell', () {
+    setUpAll(() async {
+      OfflineStore.instance.debugUseMemory();
+    });
+
+    setUp(() async {
+      InvoiceStore.instance.reset();
+      ExceptionStore.instance.reset();
+      FlutterSecureStorage.setMockInitialValues({});
+      await OfflineStore.instance.clear();
+      ApiClient().debugConfigure();
+    });
+
+    tearDown(() {
+      AuthStore.instance.reset();
+      AppConfig.tenantSlug = null;
+    });
+
+    /// Signs in as an admin (every tab, both Approvals segments, every More
+    /// row); every other read answers an empty list.
+    Future<void> signInAsAdmin() async {
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.url.path == '/api/auth/login') {
+            return http.Response(jsonEncode({'access_token': 'tok'}), 200,
+                headers: {'content-type': 'application/json'});
+          }
+          if (req.url.path.endsWith('/auth/me')) {
+            return http.Response(
+                jsonEncode({
+                  'id': 'u1',
+                  'email': 'demo@acme.com',
+                  'full_name': 'Demo User',
+                  'organization_id': 'org1',
+                  'roles': ['admin'],
+                  'permissions': ['invoice.approve'],
+                }),
+                200,
+                headers: {'content-type': 'application/json'});
+          }
+          return http.Response(
+              jsonEncode({'items': <Object>[], 'total': 0}), 200,
+              headers: {'content-type': 'application/json'});
+        }),
+      );
+      await AuthStore.instance.login('demo@acme.com', 'demo', 'acme');
+    }
+
+    testWidgets('the five-tab bar meets tap-target + label + contrast',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: Scaffold(
+          bottomNavigationBar: HomeNavBar(
+            tabs: HomeTab.values,
+            selectedIndex: 0,
+            onSelected: (_) {},
+          ),
+        ),
+      ));
+      await tester.pump();
+
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+      // Each tab announces its label (and its place in the bar).
+      for (final label in [
+        _en.navHome,
+        _en.navInvoices,
+        _en.navApprovals,
+        _en.navPay,
+        _en.navMore,
+      ]) {
+        expect(
+          find.bySemanticsLabel(RegExp('^${RegExp.escape(label)}\\b')),
+          findsOneWidget,
+          reason: label,
+        );
+      }
+      handle.dispose();
+    });
+
+    testWidgets('the workspace bar names the workspace once; the initial is '
+        'not announced', (tester) async {
+      final handle = tester.ensureSemantics();
+      AppConfig.tenantSlug = 'acme';
+      await tester.pumpWidget(MaterialApp(
+        localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const Scaffold(appBar: WorkspaceAppBar()),
+      ));
+      await tester.pump();
+
+      expect(find.bySemanticsLabel('acme'), findsOneWidget);
+      expect(find.bySemanticsLabel('A'), findsNothing);
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+      handle.dispose();
+    });
+
+    testWidgets('the Approvals segments meet tap-target + label + contrast',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await signInAsAdmin();
+      await tester.pumpWidget(_screenHost(const ApprovalsTabScreen()));
+      await _pumpUntil(tester, find.text('All caught up!'));
+
+      expect(
+        find.bySemanticsLabel(_en.approvalsSegmentToApprove),
+        findsOneWidget,
+      );
+      expect(
+        find.bySemanticsLabel(_en.approvalsSegmentExceptions),
+        findsOneWidget,
+      );
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+      handle.dispose();
+    });
+
+    testWidgets('the More list meets tap-target + label + contrast',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      tester.view.physicalSize = const Size(1080, 3000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+      await signInAsAdmin();
+      await tester.pumpWidget(_screenHost(const MoreScreen()));
+      await tester.pump();
+
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+      // Section headers are headings a screen reader can jump between.
+      expect(
+        tester.getSemantics(find.text(_en.moreSectionSetUp)),
+        isSemantics(label: _en.moreSectionSetUp, isHeader: true),
+      );
       handle.dispose();
     });
   });
