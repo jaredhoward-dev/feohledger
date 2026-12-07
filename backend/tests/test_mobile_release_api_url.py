@@ -46,3 +46,16 @@ def test_each_build_passes_the_deployed_api_origin(step):
 
 def test_the_app_reads_the_define_it_is_given():
     assert "String.fromEnvironment(\n    'FEOH_API_URL'" in CONFIG.read_text()
+
+
+def test_the_android_build_pins_a_jdk_gradle_supports():
+    # The runner's default JDK outran the project's Gradle once already
+    # (Java 25 vs Gradle 8.14); the APK job must choose its own.
+    doc = yaml.safe_load(WORKFLOW.read_text())
+    android = next(
+        job
+        for job in doc["jobs"].values()
+        if any("flutter build apk" in str(s.get("run", "")) for s in job.get("steps", []))
+    )
+    java = [s for s in android["steps"] if str(s.get("uses", "")).startswith("actions/setup-java@")]
+    assert java and java[0]["with"]["java-version"] == "21"

@@ -48,6 +48,15 @@ jobs:
         with:
           persist-credentials: false
 
+      # The runner image's default JDK moves (25 since late 2026), and Gradle
+      # 8.14 (mobile/android/gradle/wrapper) refuses anything past 24, so the
+      # APK build pins a JDK it supports instead of taking the image's.
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
       - name: Set up Flutter
         uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
         with:
