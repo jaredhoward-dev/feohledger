@@ -178,9 +178,15 @@ test.describe('notification bell popover', () => {
 		await page.route(LIST, (route) => route.fulfill({ json: withId }));
 		await page.goto('/');
 		await page.locator('.bell-btn').click();
+		// Armed before the click: the item navigates to `/contracts?id=…`, and
+		// no contract has this id, so the page answers the 404 by dropping the
+		// `?id=` (contracts/+page.svelte `openDeepLink`). A URL poll after the
+		// click raced that and missed the navigation on a fast machine; the
+		// navigation event itself is the item opening its own record.
+		const opened = page.waitForURL(new RegExp(`/contracts\\?id=${contractId}$`));
 		await page.getByRole('button', { name: /Renewal due: bell spec contract/ }).click();
+		await opened;
 		await expect(page.getByRole('dialog', { name: 'Notifications' })).toHaveCount(0);
-		await expect(page).toHaveURL(new RegExp(`/contracts\\?id=${contractId}$`));
 	});
 
 	test('tabbing out of the popover closes it', async ({ page }) => {

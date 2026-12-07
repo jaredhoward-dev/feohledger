@@ -1330,7 +1330,7 @@ jobs:
         continue-on-error: true
         run: pnpm exec playwright install-deps chromium
 
-      - name: Run service e2e specs (SSO + email + SCIM)
+      - name: Run service e2e specs (SSO + email + SCIM + signup)
         working-directory: frontend
         env:
           PUBLIC_API_URL: http://localhost:8000
@@ -1339,7 +1339,11 @@ jobs:
           # SSO/email specs must run — a skip here would mean the service came
           # up unusable yet the job stays green. Force a hard failure instead.
           FEOH_REQUIRE_INTEGRATION: "1"
-        run: pnpm exec playwright test --config=tests-e2e/playwright.config.ts sso/ email/ scim/
+        # signup/flow.spec.ts: its "signup happy path (UI + Mailpit)" block
+        # skips without Mailpit, and the 14 shards have none, so this is the
+        # only job where self-service signup runs end to end. It skipped
+        # everywhere until now and went stale (it never ticked the Terms box).
+        run: pnpm exec playwright test --config=tests-e2e/playwright.config.ts sso/ email/ scim/ signup/flow.spec.ts
 
       # SAML shares Keycloak + the acme tenant with OIDC; seeding it rewrites
       # acme's settings.sso (protocol=saml), so it must run AFTER the OIDC specs
