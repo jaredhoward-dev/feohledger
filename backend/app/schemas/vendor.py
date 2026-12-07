@@ -98,7 +98,7 @@ _ACCOUNT_BANK_KEYS: tuple[str, ...] = (ACH_ROUTING_FIELD, "sort_code", "swift_bi
 
 def validate_account_pair(details: dict) -> None:
     """An AP-staged change that sets an account number names its bank, and one
-    that names a new bank sets the account number (decisions §697).
+    that names a new bank sets the account number (decisions §698).
 
     `_merge_bank_details` merges, so ``{"account_number": new}`` alone keeps
     the OLD bank's routing number beside the new account, and

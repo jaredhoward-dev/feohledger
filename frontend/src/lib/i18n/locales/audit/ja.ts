@@ -155,6 +155,7 @@ export const messages = {
 	'audit.action.intake.submitted': "購買依頼を提出",
 	'audit.action.intake.updated': "購買依頼を更新",
 	'audit.action.invoice.ai_reading_paused': "AI読み取りを一時停止",
+	'audit.action.invoice.manual_entry_started': "AI読み取りの失敗後に手入力",
 	'audit.action.invoice.approval_chain_reset': "変更により承認チェーンをリセット",
 	'audit.action.invoice.approval_escalated': "承認をエスカレーション",
 	'audit.action.invoice.approval_recalled': "承認を取り消し",

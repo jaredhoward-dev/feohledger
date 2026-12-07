@@ -279,7 +279,7 @@ async def _stage_ap_bank_change(
     # A display last-4 cannot stand in for a full number on file: the vendor
     # read shows the full number's digits, but the approver's masked queue
     # falls back to `account_last4`, so an edited last-4 would show the
-    # approver an account the money is not going to (decisions §697). Ignore
+    # approver an account the money is not going to (decisions §698). Ignore
     # it unless the same change touches the full number.
     stored = vendor.bank_details or {}
     for full_key, last4_key in _FULL_NUMBER_LAST4_KEYS:
@@ -1636,7 +1636,7 @@ async def request_bank_change(
     await db.commit()
     await db.refresh(req)
     # Masked: the proposer just typed the numbers and gets back only last-4s.
-    # The full value is the approver's, on the review path (decisions §697).
+    # The full value is the approver's, on the review path (decisions §698).
     return VendorChangeRequestResponse.from_db(req, vendor_name=vendor.name, reveal=False)
 
 
@@ -2777,7 +2777,7 @@ async def invite_vendor_portal_user(
     link = await mint_portal_link(org.slug, org.settings, vu.id, set_password=True)
     # The body says what the portal will ask for (the W-9, tax ID and bank
     # details), so a supplier is not surprised by it after signing in
-    # (sandbox finding F12, decisions §697).
+    # (sandbox finding F12, decisions §698).
     await send_set_password_email(
         EmailMessage(
             to=vu.email,

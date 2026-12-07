@@ -1,5 +1,6 @@
 <script lang="ts">
 	import CurrencyInput from '#lib/components/ui/CurrencyInput.svelte';
+	import VendorNameInput from '#lib/components/ui/VendorNameInput.svelte';
 	import type { Invoice } from '#lib/types/invoice.ts';
 	import { api } from '#lib/api.ts';
 	import { listGlAccounts, listInvoiceChart } from '#lib/api/glAccounts.ts';
@@ -126,7 +127,7 @@
 		<div class="form-grid">
 			<label>
 				<span>{m('invoices.modal.field.vendor')} <em class="required">*</em></span>
-				<input type="text" bind:value={vendor} required />
+				<VendorNameInput bind:value={vendor} required testid="create-invoice-vendor" />
 			</label>
 			<label>
 				<span>{m('invoices.modal.field.invoiceNumber')} <em class="required">*</em></span>

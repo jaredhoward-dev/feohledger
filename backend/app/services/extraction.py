@@ -699,6 +699,85 @@ async def load_invoice_gl_chart(
     )
 
 
+class _ReadSuperseded(Exception):
+    """This pass's row is no longer the read it started (:func:`_still_this_read`)."""
+
+    def __init__(self, provider: str | None) -> None:
+        super().__init__("extraction read superseded")
+        self.provider = provider
+
+
+async def _still_this_read(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    pending_since: datetime | None,
+    *,
+    started_pending: bool,
+) -> bool:
+    """Whether the row is still the read this pass started, read under
+    ``FOR UPDATE`` (columns only, so the in-memory row is not refreshed).
+
+    A pass that began on a `pending` row is superseded once that row has left
+    `pending` (the reaper failed it, and a person may have keyed it in since,
+    decisions §697) or re-entered it for a newer read (a later
+    ``pending_since``): a late answer must overwrite neither. A pass started
+    on any other status (a direct call) and a vanished row keep the earlier
+    behaviour.
+    """
+    if not started_pending:
+        return True
+    row = (
+        await db.execute(
+            sa_select(Invoice.status, Invoice.pending_since)
+            .where(Invoice.id == invoice_id)
+            .with_for_update()
+        )
+    ).one_or_none()
+    if row is None:
+        return True
+    status = row.status
+    if isinstance(status, str) and status != InvoiceStatus.pending.value:
+        return False
+    if isinstance(status, InvoiceStatus) and status is not InvoiceStatus.pending:
+        return False
+    since = row.pending_since
+    both_known = isinstance(since, datetime) and isinstance(pending_since, datetime)
+    return not (both_known and since != pending_since)
+
+
+async def _record_superseded_usage(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    org_settings: dict | None,
+    provider: str | None,
+    token_usage,
+    *,
+    success: bool = True,
+) -> None:
+    """The billing meter row for a read whose result was not applied: the
+    provider was still called. Best-effort, like the failure path's."""
+    try:
+        config = await _resolve_extraction_config(
+            org_settings, organization_id=organization_id, announce=False
+        )
+        db.add(
+            ExtractionUsage(
+                invoice_id=invoice_id,
+                provider=provider or config.get("provider", "unknown"),
+                program_type=config.get("program_type", "platform"),
+                period=datetime.now(UTC).strftime("%Y-%m"),
+                success=success,
+                organization_id=organization_id,
+                **(token_usage.as_columns() if token_usage else {}),
+            )
+        )
+        await db.commit()
+    except Exception as exc:  # noqa: BLE001 — the meter must not fail the worker
+        logger.warning("[extraction] Superseded-read usage not recorded: %s", type(exc).__name__)
+        await db.rollback()
+
+
 async def run_extraction(
     db: AsyncSession,
     invoice: Invoice,
@@ -778,6 +857,12 @@ async def run_extraction(
     # The document this pass downloads; compared under the lock before any
     # approval (`_locked_auto_approve_suppression`).
     read_file_key = invoice.file_key
+    # Which read this is: the reaper can give up on a slow read (`pending →
+    # failed`) without stopping it, and a person may then key the bill by hand
+    # (`failed → new`, decisions §697). The pass writes nothing unless the row
+    # is still `pending` from this same entry into it (`_still_this_read`).
+    read_pending_since = getattr(invoice, "pending_since", None)
+    read_started_pending = invoice.status == InvoiceStatus.pending
     # The provider's token usage for this attempt, once the adapter has
     # answered. Held outside the `try` so the FAILURE meter row can carry it
     # too: a refused or unparseable read was still billed by the provider.
@@ -911,6 +996,11 @@ async def run_extraction(
         itemised_shipping = drop_itemised_shipping(result, amount_convention)
         if itemised_shipping is not None and suppression_reason is None:
             suppression_reason = AUTO_APPROVE_SUPPRESSED_ITEMISED_SHIPPING
+
+        if not await _still_this_read(
+            db, invoice_id, read_pending_since, started_pending=read_started_pending
+        ):
+            raise _ReadSuperseded(result.provider)
 
         # Apply extracted fields to invoice
         _apply_extraction(invoice, result, amount_convention, org_settings=org_settings)
@@ -1346,6 +1436,16 @@ async def run_extraction(
 
             await after_ai_read(db, organization_id=invoice_org_id)
 
+    except _ReadSuperseded as superseded:
+        # The row moved on while the model was reading (reaped, then keyed by
+        # hand, or read again): nothing of this pass is written to it. The
+        # provider still billed the call, so the meter row is kept.
+        logger.warning("[extraction] Read superseded for invoice %s; not applied", invoice_id)
+        await db.rollback()
+        await _record_superseded_usage(
+            db, invoice_id, invoice_org_id, org_settings, superseded.provider, token_usage
+        )
+        return
     except Exception as exc:
         # Log the exception CLASS only, never the raw message: a vision/OCR SDK
         # exception can carry extracted invoice PII (vendor tax id / bank /
@@ -1358,10 +1458,28 @@ async def run_extraction(
         # Re-fetch invoice after rollback (the old object is expired)
         from app.models.invoice import Invoice as InvoiceModel
 
-        result = await db.execute(sa_select(InvoiceModel).where(InvoiceModel.id == invoice_id))
+        result = await db.execute(
+            sa_select(InvoiceModel).where(InvoiceModel.id == invoice_id).with_for_update()
+        )
         invoice = result.scalar_one_or_none()
         if not invoice:
             await db.commit()
+            return
+        if read_started_pending and (
+            invoice.status != InvoiceStatus.pending
+            or (
+                isinstance(getattr(invoice, "pending_since", None), datetime)
+                and isinstance(read_pending_since, datetime)
+                and invoice.pending_since != read_pending_since
+            )
+        ):
+            # Superseded, as above: a reaped read that fails late must not put
+            # a bill someone has since keyed (or re-read) back into `failed`.
+            logger.warning("[extraction] Late failure for invoice %s; not applied", invoice_id)
+            await db.rollback()
+            await _record_superseded_usage(
+                db, invoice_id, invoice_org_id, org_settings, None, token_usage, success=False
+            )
             return
 
         # Track failed usage on the tenant session, riding the same commit as

@@ -36,7 +36,7 @@ export const LIFECYCLE: LifecycleStage[] = [
 		id: 'extracting',
 		statuses: ['pending'],
 		branches: ['failed'],
-		text: 'FeohLedger reads the document and fills in the vendor, amounts, dates and line items, with a [[confidence-score]] for each field. If extraction fails, the invoice shows {ui:invoices.status.failed} and can be retried.',
+		text: 'FeohLedger reads the document and fills in the vendor, amounts, dates and line items, with a [[confidence-score]] for each field. If extraction fails, the invoice shows {ui:invoices.status.failed}: retry the read, or type the details in from the bill and save, which makes it a {ui:invoices.status.new} draft you can submit for review.',
 		who: 'Automatic.',
 		guide: 'capture-invoices'
 	},

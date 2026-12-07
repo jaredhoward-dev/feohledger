@@ -447,7 +447,7 @@ async def test_a_new_account_number_must_name_its_bank_and_vice_versa(realdb):
     """The change MERGES into what is on file, so a lone new account number
     keeps the old bank's routing number beside it, and a lone new routing
     number points the old account at another bank. Both are refused at
-    staging, naming the fields only (decisions §697). An IBAN is a whole
+    staging, naming the fields only (decisions §698). An IBAN is a whole
     account and needs neither."""
     info = realdb.info(TENANT)
     mk = realdb.sessionmaker(TENANT)
@@ -479,7 +479,7 @@ async def test_a_new_account_number_must_name_its_bank_and_vice_versa(realdb):
 async def test_an_edited_last4_cannot_stand_in_for_the_full_number_on_file(realdb):
     """With the full account number on file, a display-only `account_last4`
     edit would show the approver "…9999" while the money still goes to the
-    account on file. Staging drops it (decisions §697)."""
+    account on file. Staging drops it (decisions §698)."""
     info = realdb.info(TENANT)
     mk = realdb.sessionmaker(TENANT)
     vendor_id = await _seed_vendor(

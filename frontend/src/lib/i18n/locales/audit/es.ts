@@ -155,6 +155,7 @@ export const messages = {
 	'audit.action.intake.submitted': "Solicitud enviada",
 	'audit.action.intake.updated': "Solicitud actualizada",
 	'audit.action.invoice.ai_reading_paused': "Lectura por IA en pausa",
+	'audit.action.invoice.manual_entry_started': "Introducida a mano tras fallar la lectura por IA",
 	'audit.action.invoice.approval_chain_reset': "Cadena de aprobación reiniciada tras un cambio",
 	'audit.action.invoice.approval_escalated': "Aprobación escalada",
 	'audit.action.invoice.approval_recalled': "Aprobación revocada",

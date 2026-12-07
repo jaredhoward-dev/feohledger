@@ -1323,7 +1323,7 @@ async def test_dispute_free_ignores_our_extraction_failures_and_our_double_uploa
     """The sandbox vendor scored 0.0 dispute-free from three invoices whose
     exceptions were ours: an extraction failure's `missing_data`, and the
     `duplicate` raised on both copies of a file our own user uploaded twice.
-    Only the supplier-side problems count (decisions §697)."""
+    Only the supplier-side problems count (decisions §698)."""
     from app.models.exception import Exception as APException
     from app.models.invoice import Invoice, InvoiceStatus
     from app.models.vendor import Vendor

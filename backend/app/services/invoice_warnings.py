@@ -126,6 +126,83 @@ UPSTREAM_WARNING_TYPES = frozenset(
 )
 
 
+#: The extraction self-check's header-arithmetic finding
+#: (`extraction_self_correction._check_total_reconciliation`).
+HEADER_ARITHMETIC_CODE = "self_correction_total_reconciliation"
+
+
+def _rederive_header_arithmetic(invoice: Invoice, upstream: list[dict]) -> list[dict]:
+    """Re-judge the read's "Amounts don't add up" against the figures STORED now.
+
+    The finding is written once, by the extraction self-check, from the
+    document's figures, and refresh carries it forward as an upstream type. So
+    it outlived every correction: a header fixed by hand, or one read before
+    `drop_itemised_shipping` (decisions §680) and corrected since, still said
+    the amounts did not add up (sandbox journey F09). Here the stored header is
+    the evidence: when ``subtotal + tax + shipping − discount`` now matches the
+    amount to the cent (:data:`LINE_TOTAL_TOLERANCE`) the finding goes; when it
+    still does not, it is restated with the stored figures. With no stored
+    subtotal there is nothing to judge, and the finding stands as the read left
+    it.
+
+    The tolerance is the line-total gate's absolute cent, NOT the self-check's
+    2 % (``extraction_self_correction.TOTAL_TOLERANCE``). That one absorbs a
+    model's misread digit on a document; these are stored, often hand-keyed,
+    two-decimal figures whose sum is exact, and 2 % of a 10,000 bill would
+    call a missing 200 "adds up".
+    """
+    if not any(w.get("code") == HEADER_ARITHMETIC_CODE for w in upstream):
+        return upstream
+    subtotal = getattr(invoice, "subtotal", None)
+    if subtotal is None or invoice.amount is None:
+        return upstream
+    tax = getattr(invoice, "tax_amount", None) or Decimal(0)
+    shipping = getattr(invoice, "shipping_amount", None) or Decimal(0)
+    discount = getattr(invoice, "discount_amount", None) or Decimal(0)
+    expected = subtotal + tax + shipping - discount
+    kept = [w for w in upstream if w.get("code") != HEADER_ARITHMETIC_CODE]
+    if abs(expected - invoice.amount) <= LINE_TOTAL_TOLERANCE:
+        return kept
+    previous = next(w for w in upstream if w.get("code") == HEADER_ARITHMETIC_CODE)
+    restated = warning(
+        HEADER_ARITHMETIC_CODE,
+        previous.get("severity", "warning"),
+        subtotal=subtotal,
+        tax=tax,
+        shipping=shipping,
+        discount=discount,
+        expected=expected,
+        amount=invoice.amount,
+    )
+    return [*kept, {**previous, **restated}]
+
+
+#: How many earlier bills an exact-duplicate warning names.
+DUPLICATE_ORIGINALS_SHOWN = 3
+
+
+def _duplicate_originals(invoice: Invoice, originals) -> list[dict]:
+    """The earlier bills behind ``duplicate_invoice_number``, for the modal to
+    name and link. A bill in any other entity (or an unstamped one beside a
+    stamped one) is stated as existing only, with
+    no id or number, as ``duplicate_similar`` and the CSV import treat a
+    cross-entity match (decisions §40)."""
+    rows = []
+    for other_id, number, entity_id, status in originals:
+        # Fail closed: anything but the same entity (one side unstamped
+        # included) is named as existing only.
+        cross = entity_id != invoice.entity_id
+        rows.append(
+            {
+                "invoice_id": None if cross else str(other_id),
+                "invoice_number": None if cross else number,
+                "status": None if cross or status is None else _status_str(status),
+                "cross_entity": cross,
+            }
+        )
+    return rows
+
+
 def _fraud_config(org_settings: dict | None) -> dict:
     """Merge org overrides over the defaults. Org settings.fraud_rules
     can omit keys to inherit; unknown keys are dropped silently."""
@@ -262,9 +339,10 @@ async def refresh_warnings(
     semantic-duplicate flags would never reach the reviewer or an exception
     row.
     """
-    warnings: list[dict] = [
-        w for w in (invoice.warnings or []) if w.get("type") in UPSTREAM_WARNING_TYPES
-    ]
+    warnings: list[dict] = _rederive_header_arithmetic(
+        invoice,
+        [w for w in (invoice.warnings or []) if w.get("type") in UPSTREAM_WARNING_TYPES],
+    )
     cfg = _fraud_config(org_settings)
     await _void_stale_finding_stamps(db, invoice)
 
@@ -288,32 +366,42 @@ async def refresh_warnings(
     # The invoice number is compared twice: exactly (unbounded, unchanged), then
     # — only if that missed — through `normalize_invoice_number`, which is what
     # makes "INV-001" and "INV-1" the same payable. See
-    # `_has_normalized_duplicate` for the scope and the bound.
+    # `find_normalized_number_match` for the scope and the bound.
     if invoice.vendor_name and invoice.vendor_name.strip() and invoice.invoice_number:
         vendor_match = func.lower(func.trim(Invoice.vendor_name)) == (
             invoice.vendor_name.strip().lower()
         )
         if invoice.vendor_id is not None:
             vendor_match = or_(vendor_match, Invoice.vendor_id == invoice.vendor_id)
-        dup_count = await db.execute(
-            select(func.count())
-            .select_from(Invoice)
-            .where(
-                func.lower(func.trim(Invoice.invoice_number))
-                == invoice.invoice_number.strip().lower(),
-                vendor_match,
-                Invoice.id != invoice.id,
+        originals = (
+            await db.execute(
+                select(Invoice.id, Invoice.invoice_number, Invoice.entity_id, Invoice.status)
+                .where(
+                    func.lower(func.trim(Invoice.invoice_number))
+                    == invoice.invoice_number.strip().lower(),
+                    vendor_match,
+                    Invoice.id != invoice.id,
+                )
+                .order_by(Invoice.created_at, Invoice.id)
+                .limit(DUPLICATE_ORIGINALS_SHOWN)
             )
-        )
-        is_duplicate = (dup_count.scalar() or 0) > 0
-        if not is_duplicate:
+        ).all()
+        if not originals:
             # Widened pass: `INV-001` vs `INV-1`. Only reached when the exact
             # match already missed, so the existing behaviour is untouched and
-            # the extra work is off the common path.
-            is_duplicate = await _has_normalized_duplicate(db, invoice, vendor_match)
-        if is_duplicate:
+            # the extra work is off the common path. It can never change an
+            # exact verdict, only widen it.
+            normalized = await find_normalized_number_match(
+                db, invoice.invoice_number, vendor_match, exclude_id=invoice.id
+            )
+            if normalized is not None:
+                originals = [(normalized.id, normalized.invoice_number, normalized.entity_id, None)]
+        if originals:
             flag = warning("duplicate_invoice_number", "warning")
-            warnings.append(flag)
+            # Shown on the bill itself, beside the warning, as a link to the
+            # earlier bill (sandbox journey F05). The exception row is built
+            # from the catalogue fields only, so it is unchanged.
+            warnings.append({**flag, "related_invoices": _duplicate_originals(invoice, originals)})
             await _ensure_exception(
                 db, invoice, "duplicate", "warning", flag, org_settings=org_settings
             )
@@ -2112,33 +2200,6 @@ async def _refresh_contract_compliance(
     )
 
 
-async def _has_normalized_duplicate(db: AsyncSession, invoice: Invoice, vendor_match) -> bool:
-    """Same vendor, same invoice number once normalized (`INV-001` == `INV-1`).
-
-    Runs only after the exact `lower(trim(...))` match has already missed, so
-    it can never change an existing verdict — it can only widen.
-
-    **Scope is what keeps this safe.** Normalization widens the match, so the
-    candidate query keeps *exactly* the scope the exact check uses: the tenant
-    DB the session is already bound to, `vendor_match` (the stable `vendor_id`
-    OR the case-folded vendor name) and `id != self`. A different vendor with
-    the same number is never a candidate.
-
-    **The bound.** Candidates are additionally narrowed in SQL by the ASCII
-    letter skeleton — a superset invariant of the normalized form, so it can
-    only cost a match, never invent one — and capped at
-    `MAX_DUPLICATE_CANDIDATES`, newest first, selecting one short string per
-    row. The comparison itself is the pure `normalize_invoice_number`, applied
-    in Python rather than as a query expression so the rule lives in one
-    testable place. No unbounded scan, and no expression index (hence no
-    migration) is required.
-    """
-    match = await find_normalized_number_match(
-        db, invoice.invoice_number, vendor_match, exclude_id=invoice.id
-    )
-    return match is not None
-
-
 #: A trailing letter suffix a rebill may add to the original number
 #: (`INV-001` → `INV-001A`, `INV-001-REV`). Letters only, at most three: a digit
 #: suffix is a different number (`INV-1` vs `INV-12`).
@@ -2274,12 +2335,24 @@ async def find_normalized_number_match(
     number of another entity's invoice).
 
     The one implementation of the normalized duplicate lookup: the warning
-    gate above (``_has_normalized_duplicate``) and the CSV importer's
-    near-duplicate refusal (``services/csv_import``) both call it, so the two
-    can never disagree about which numbers are the same payable. Bounded the
-    way that docstring describes (letter skeleton in SQL, newest
-    ``MAX_DUPLICATE_CANDIDATES``, the pure ``normalize_invoice_number`` in
-    Python). ``vendor_match`` is the caller's scope; this never widens it.
+    gate in :func:`refresh_warnings` (reached only once the exact match missed,
+    so it can only widen a verdict) and the CSV importer's near-duplicate
+    refusal (``services/csv_import``) both call it, so the two can never
+    disagree about which numbers are the same payable.
+
+    **Scope is what keeps this safe.** Normalization widens the match, so the
+    candidate query keeps *exactly* the caller's scope: the tenant DB the
+    session is bound to, ``vendor_match`` (the stable ``vendor_id`` OR the
+    case-folded vendor name) and ``id != exclude_id``. A different vendor with
+    the same number is never a candidate; this never widens ``vendor_match``.
+
+    **The bound.** Candidates are narrowed in SQL by the ASCII letter skeleton
+    — a superset invariant of the normalized form, so it can only cost a
+    match, never invent one — and capped at ``MAX_DUPLICATE_CANDIDATES``,
+    newest first, selecting one short string per row. The comparison itself is
+    the pure ``normalize_invoice_number``, applied in Python so the rule lives
+    in one testable place. No unbounded scan, and no expression index (hence
+    no migration) is required.
     """
     target = normalize_invoice_number(invoice_number)
     if target is None:

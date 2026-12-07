@@ -34,7 +34,7 @@ from __future__ import annotations
 # stays out of the trail.
 #
 # ``sort_code`` is the UK routing coordinate, so the same rule holds; it became
-# a routine key once the AP bank form took full numbers (decisions §697).
+# a routine key once the AP bank form took full numbers (decisions §698).
 BANK_SECRET_KEYS = frozenset(
     {"account_number", "routing_number", "wire_routing_number", "sort_code", "iban"}
 )
