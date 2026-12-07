@@ -1501,6 +1501,14 @@ async def save_invoice_line_items(
         if item.total is not None:
             new_total = item.total if new_total is None else new_total + item.total
     await db.flush()
+    lines_changed = _canonical_lines(before_rows) != _canonical_lines(after_rows)
+    if lines_changed:
+        # Lines keyed into a failed read are keying it as much as a header
+        # field is (decisions §694): the same takeover and preparer stamp as
+        # `PATCH`. Before the refresh below, so it judges the draft.
+        from app.services.workflow_engine import record_hand_keying
+
+        await record_hand_keying(db, invoice, actor_id=user.id, via="line_items")
 
     after = {
         "line_item_count": len(body),
@@ -1518,7 +1526,7 @@ async def save_invoice_line_items(
     # counts, exact string-Decimal money and GL codes only (the same shape
     # `bulk_recode_gl` records). Written whenever ANY column moved, even when
     # the count and the total are unchanged.
-    if _canonical_lines(before_rows) != _canonical_lines(after_rows):
+    if lines_changed:
         stamp_entry_editor(user, invoice)
         # The lines are this invoice's content, but they live in another table,
         # so a re-coded or re-described line with the same totals moves no
@@ -2026,11 +2034,12 @@ async def update_invoice(
             org_settings=org.settings,
         )
         # Keying in a document the AI could not read takes it out of `failed`
-        # and into draft, where Submit for review lives (decisions §694). A
-        # no-op for every other status, and for a failed ERP push.
-        from app.services.workflow_engine import take_over_failed_read
+        # and into draft, where Submit for review lives, and makes whoever keys
+        # it a preparer while it is a draft (decisions §694). A no-op for every
+        # other invoice.
+        from app.services.workflow_engine import record_hand_keying
 
-        await take_over_failed_read(db, invoice, actor_id=user.id, via="edit")
+        await record_hand_keying(db, invoice, actor_id=user.id, via="edit")
 
     await refresh_warnings(db, invoice, org_settings=org.settings)
     await db.flush()

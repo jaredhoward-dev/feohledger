@@ -36393,20 +36393,49 @@ for a failed read, had no way to reach review.
 `workflow_engine.take_over_failed_read` (`MANUAL_ENTRY_EDGES`, refused at the
 engine to any other action, as the recall and ERP-void edges are). It runs on
 the first `PATCH` that changes a field of a never-approved `failed` invoice
-(`via: "edit"`) and on `POST /bulk/status → new` (`via: "bulk_status"`, open
-to an AP clerk, whose entry window already covered a never-approved
-`failed`). It writes `invoice.manual_entry_started` through
+(`via: "edit"`), on the first `PUT /line-items` that moves a line of one
+(`via: "line_items"`), and on `POST /bulk/status → new` (`via:
+"bulk_status"`, open to an AP clerk, whose entry window already covered a
+never-approved `failed`). It writes `invoice.manual_entry_started` through
 `transition_invoice`, makes the workflow instance the failure marked `failed`
-active again, and closes the upload step as `entered_manually`; the approval
-step opens at the submit, as for any draft (§667). A once-approved `failed` is
-a failed ERP push and keeps its own doors: the engine refuses it draft
-(§379), and bulk reports it as a skip. **Whoever keys it is its preparer:**
-the edit takeover adds them to `segregation_actor_ids`
-(`approval_chain.add_implicated_actor`), a manager too. Keying a document
-nobody read is authoring it, not correcting figures under review, and without
-the stamp a failed read from email intake or PEPPOL (no uploader) could be
-keyed below the amount floor and approved by `/complete` "for" the person who
-typed it. The bulk move keys nothing and stamps nobody. **A late read writes
+active again and marks it `state_data.keyed_by_hand`, and closes the upload
+step as `entered_manually`; the approval step opens at the submit, as for any
+draft (§667). A once-approved `failed` is a failed ERP push and keeps its own
+doors: the engine refuses it draft (§379), and bulk reports it as a skip.
+
+**Whoever keys it is its preparer, and the floor never signs it.** The rule
+is held on the bill (the `keyed_by_hand` mark), not on the door that took it
+over, in two places:
+
+- *Every keyer while it is a draft.* `workflow_engine.record_hand_keying`,
+  called by `PATCH` (any field diff) and `PUT /line-items` (any moved line),
+  adds the editor to `segregation_actor_ids` whatever their role, while the
+  invoice is `new` and marked keyed. So the bulk mover who then keys it, a
+  second manager who keys the money after a first took it over with a
+  description, and a keyer who only types lines are all stamped, and none of
+  them can approve it at review or through the floor. The bulk move itself
+  keys nothing and stamps nobody. Once it leaves draft, a manage-role edit at
+  review is approve-with-corrections, as on any invoice
+  (`stamp_entry_editor`).
+- *`/complete`'s amount floor.* An invoice marked keyed never meets the floor
+  (`keyed_by_hand` beside `once_approved` in `floor_fires`), whoever calls it
+  and whether or not anyone was stamped: a person typed every figure from a
+  document nobody read, so another person signs it. This also covers a keying
+  door that does not call `record_hand_keying` (a bulk GL recode, say).
+
+Keying a document nobody read is authoring it, not correcting figures under
+review, and without both a failed read from email intake or PEPPOL (no
+uploader) could be keyed below the amount floor and approved by `/complete`
+"for" the person who typed it (money-path review of this PR: bulk move, then
+a manager's `PATCH`, then `/complete` approved $4,900 only they had seen). The
+mark is never cleared: a later successful re-read of a keyed bill still goes
+to a person.
+
+**Not covered: a read that worked.** A manager who edits an intake draft the
+AI *did* read (no uploader) and then submits it under the floor still has it
+approved for them, as on `main` before this change: a manage-role edit is not
+stamped, and that is the approve-with-corrections rule rather than this one.
+Tracked in `docs/followups.md` (sized-but-unstarted). **A late read writes
 nothing:** the reaper fails a slow read without stopping it, so
 `run_extraction` re-reads the row's `status` and `pending_since` under
 `FOR UPDATE` before applying fields, and on its failure branch, and drops its

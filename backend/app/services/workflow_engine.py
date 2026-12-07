@@ -229,6 +229,14 @@ MANUAL_ENTRY_EDGES: frozenset[tuple[InvoiceStatus, InvoiceStatus]] = frozenset(
     {(InvoiceStatus.failed, InvoiceStatus.new)}
 )
 
+#: ``WorkflowInstance.state_data`` key: True once :func:`take_over_failed_read`
+#: moved this invoice's failed read to draft for a person to key in. Marks the
+#: BILL, not the door that keyed it: every content edit while it is a draft
+#: makes its author a preparer (:func:`record_hand_keying`), and `/complete`'s
+#: amount floor never approves it (decisions §694). Never cleared: figures
+#: once keyed from a document nobody read stay keyed.
+KEYED_BY_HAND_KEY = "keyed_by_hand"
+
 #: The audit action of the payment void's `payment_scheduled` / `paid →
 #: approved` (`POST /api/payments/{id}/void`).
 PAYMENT_VOID_ACTION = "invoice.voided_return_to_approved"
@@ -876,16 +884,20 @@ async def take_over_failed_read(
 
     The AI could not read the document, so a person keys it in; the invoice
     then needs the ordinary draft exits (Submit for review, `/complete`), which
-    start from `new` only (decisions §694). Called by the edit that keys the
-    fields (`PATCH /invoices/{id}`, ``via="edit"``) and by `POST /bulk/status →
-    new` (``via="bulk_status"``). A no-op, returning False, for anything but a
-    never-approved `failed` invoice: a once-approved `failed` is a failed ERP
-    push, recalled through `POST /{id}/recall-approval` instead.
+    start from `new` only (decisions §694). Called through
+    :func:`record_hand_keying` by the doors that key figures (`PATCH
+    /invoices/{id}` and `PUT /invoices/{id}/line-items`, ``via="edit"`` /
+    ``"line_items"``) and by `POST /bulk/status → new` (``via="bulk_status"``).
+    A no-op, returning False, for anything but a never-approved `failed`
+    invoice: a once-approved `failed` is a failed ERP push, recalled through
+    `POST /{id}/recall-approval` instead.
 
-    The workflow instance the failure marked `failed` is active again and its
-    upload step closes as ``entered_manually``; the approval step (and its
-    escalation clock) opens at the submit, as for any draft
-    (:func:`open_review_step`). The `extraction_failed` exception stays as it
+    The workflow instance the failure marked `failed` is active again, marked
+    :data:`KEYED_BY_HAND_KEY`, and its upload step closes as
+    ``entered_manually``; the approval step (and its escalation clock) opens at
+    the submit, as for any draft (:func:`open_review_step`). The move itself
+    stamps nobody: who becomes a preparer is decided by what they key, in
+    :func:`record_hand_keying`. The `extraction_failed` exception stays as it
     is: it records what happened and is resolved in the queue.
     """
     if invoice.status is not InvoiceStatus.failed or ever_approved(invoice):
@@ -898,19 +910,54 @@ async def take_over_failed_read(
         action_name=MANUAL_ENTRY_ACTION,
         details={"via": via},
     )
-    if via == "edit" and actor_id is not None:
-        # Keying a document nobody read makes this person its preparer, as an
-        # upload would have: they may not then approve it, nor have the amount
-        # floor approve it for them (`/complete`'s segregation degrade). The
-        # bulk move keys nothing, so it stamps nobody.
-        from app.services.approval_chain import add_implicated_actor
-
-        add_implicated_actor(invoice, actor_id)
     instance = await get_workflow_instance(db, invoice.id)
     if instance is not None:
         instance.state = "active"
+        # A new dict, not an in-place update: the JSONB column does not track
+        # mutation.
+        instance.state_data = {**(instance.state_data or {}), KEYED_BY_HAND_KEY: True}
         await complete_current_step(db, instance, "entered_manually")
     return True
+
+
+async def keyed_by_hand(db: AsyncSession, invoice: Invoice) -> bool:
+    """True when this invoice's figures were keyed in by hand after its AI read
+    failed (:data:`KEYED_BY_HAND_KEY`, decisions §694)."""
+    instance = await get_workflow_instance(db, invoice.id)
+    return bool(instance is not None and (instance.state_data or {}).get(KEYED_BY_HAND_KEY))
+
+
+async def record_hand_keying(
+    db: AsyncSession,
+    invoice: Invoice,
+    *,
+    actor_id: uuid.UUID | None,
+    via: str,
+) -> None:
+    """A content edit's part in a failed read keyed by hand (decisions §694).
+
+    Called by every door that changes the figures a person keys from the
+    document (`PATCH /invoices/{id}` with a field diff, `PUT /line-items` that
+    moved a line), after the change. A never-approved `failed` invoice is taken
+    over to draft first (:func:`take_over_failed_read`). Then, while the
+    invoice is a draft keyed by hand, the editor joins its segregation set,
+    whatever their role: keying a document nobody read is authoring it, as an
+    upload would have been, so they may not approve it nor have the amount
+    floor approve it for them. That is keyed on the bill, so the bulk move to
+    draft, a second keyer and a line-only keyer all land here alike.
+
+    Not stamped once it leaves draft: a manage-role edit at review is
+    approve-with-corrections, as on any invoice (`api/invoice_entry.
+    stamp_entry_editor`), and `/complete`'s floor never approves a bill keyed
+    by hand in any case.
+    """
+    await take_over_failed_read(db, invoice, actor_id=actor_id, via=via)
+    if actor_id is None or invoice.status is not InvoiceStatus.new:
+        return
+    if await keyed_by_hand(db, invoice):
+        from app.services.approval_chain import add_implicated_actor
+
+        add_implicated_actor(invoice, actor_id)
 
 
 async def advance_workflow(
