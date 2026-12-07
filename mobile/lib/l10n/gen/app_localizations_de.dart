@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -78,10 +79,10 @@ class AppLocalizationsDe extends AppLocalizations {
   String get settingsTitle => 'Einstellungen';
 
   @override
-  String get settingsTenant => 'Mandant';
+  String get settingsWorkspace => 'Arbeitsbereich';
 
   @override
-  String get settingsTenantNotSet => 'Nicht festgelegt';
+  String get settingsWorkspaceNotSet => 'Nicht festgelegt';
 
   @override
   String get settingsApiServer => 'API-Server';
@@ -1563,7 +1564,19 @@ class AppLocalizationsDe extends AppLocalizations {
   String get loginTagline => 'Kreditorenbuchhaltung, ganz einfach';
 
   @override
-  String get loginTenant => 'Mandant';
+  String get loginWorkspace => 'Arbeitsbereich';
+
+  @override
+  String get loginWorkspaceHint => 'ihrefirma';
+
+  @override
+  String loginWorkspaceHelper(String address) {
+    return 'Der erste Teil Ihrer Webadresse: $address';
+  }
+
+  @override
+  String get loginWorkspaceHelperNoAddress =>
+      'Der erste Teil der Webadresse Ihres Arbeitsbereichs';
 
   @override
   String get loginEmail => 'E-Mail';
@@ -3138,7 +3151,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String adaptivePatternsLookback(int days) {
-    return 'Deterministische Statistiken über die Freigabehistorie dieses Mandanten der letzten $days Tage — kein Modell, bei jedem Aufruf neu berechnet.';
+    return 'Deterministische Statistiken über die Freigabehistorie dieses Arbeitsbereichs der letzten $days Tage — kein Modell, bei jedem Aufruf neu berechnet.';
   }
 
   @override
@@ -4895,8 +4908,7 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required':
-          'Zahlungslauf erstellt. Vor der Ausführung ist eine CFO-Freigabe erforderlich.',
+      'required': 'Zahlungslauf erstellt. Vor der Ausführung ist eine CFO-Freigabe erforderlich.',
       'other': 'Zahlungslauf erstellt.',
     });
     return '$_temp0';

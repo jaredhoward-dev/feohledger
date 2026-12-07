@@ -605,7 +605,7 @@ jobs:
   mobile:
     name: Mobile
     runs-on: ubuntu-latest
-    timeout-minutes: 15 # typical 2.9 min, slowest recent 3.4
+    timeout-minutes: 25 # analyze+test typical 2.9 min; the APK build adds ~5
 
     defaults:
       run:
@@ -634,6 +634,20 @@ jobs:
 
       - name: Run tests
         run: flutter test
+
+      # The Android release build, so a toolchain break (a Flutter bump that
+      # needs a newer Gradle, a runner JDK Gradle refuses) fails the PR instead
+      # of the first mobile-v* tag. mobile-release.yml's Android build had been
+      # broken that way unnoticed. Unsigned and default dart-defines: this
+      # proves the build, not a release.
+      - name: Set up Java
+        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: "21"
+
+      - name: Build APK
+        run: flutter build apk --release
 
   # The iOS half of the Mobile job above, which runs on Linux and never touches
   # Xcode. Without this, the only iOS build is mobile-release.yml's, which runs

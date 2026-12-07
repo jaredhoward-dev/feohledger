@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -78,10 +79,10 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsTitle => 'Settings';
 
   @override
-  String get settingsTenant => 'Tenant';
+  String get settingsWorkspace => 'Workspace';
 
   @override
-  String get settingsTenantNotSet => 'Not set';
+  String get settingsWorkspaceNotSet => 'Not set';
 
   @override
   String get settingsApiServer => 'API Server';
@@ -1561,7 +1562,19 @@ class AppLocalizationsEn extends AppLocalizations {
   String get loginTagline => 'Accounts Payable, Made Simple';
 
   @override
-  String get loginTenant => 'Tenant';
+  String get loginWorkspace => 'Workspace';
+
+  @override
+  String get loginWorkspaceHint => 'yourcompany';
+
+  @override
+  String loginWorkspaceHelper(String address) {
+    return 'The first part of your web address: $address';
+  }
+
+  @override
+  String get loginWorkspaceHelperNoAddress =>
+      'The first part of your workspace’s web address';
 
   @override
   String get loginEmail => 'Email';
@@ -3123,7 +3136,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String adaptivePatternsLookback(int days) {
-    return 'Deterministic statistics over the last $days days of this tenant’s own approval history — no model, recomputed every time you look.';
+    return 'Deterministic statistics over the last $days days of this workspace’s own approval history — no model, recomputed every time you look.';
   }
 
   @override
@@ -4868,8 +4881,7 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required':
-          'Payment run created. CFO approval is required before it can be executed.',
+      'required': 'Payment run created. CFO approval is required before it can be executed.',
       'other': 'Payment run created.',
     });
     return '$_temp0';

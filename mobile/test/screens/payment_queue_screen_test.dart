@@ -16,6 +16,8 @@ import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/payment_queue_store.dart';
 import 'package:feohledger_mobile/utils/dates.dart';
 
+import '../support/layout_guard.dart';
+
 /// Wraps a screen in a MaterialApp carrying the localization delegates so
 /// `AppLocalizations.of(context)` resolves (defaults to English).
 Widget _localized(Widget home) => MaterialApp(
@@ -1773,5 +1775,90 @@ void main() {
       expect(body['paid_on'], matches(RegExp(r'^\d{4}-\d{2}-\d{2}$')));
       expect(find.text('2 payments recorded as paid'), findsOneWidget);
     });
+  });
+
+  // The Pay tab's four KPI cards showed only the top half of their figures
+  // on a Galaxy S24 (360dp) at the default text size: a GridView with a
+  // fixed childAspectRatio gave each card ~68dp. Every text on both tabs has
+  // to be whole at every text size the guard runs: test/support/
+  // layout_guard.dart.
+  group('on a 360dp phone', () {
+    setUpAll(loadRoboto);
+
+    for (final scale in phoneTextScales) {
+      testWidgets('no text is cut off on either tab at text scale $scale', (
+        tester,
+      ) async {
+        usePhone(tester, textScale: scale);
+        final rest = _screenHandler(
+          mode: 'record_only',
+          queue: [
+            _queueItem('1', amount: 2020.86),
+            _queueItem('2', blocked: true, blockedReason: 'duplicate'),
+            _queueItem('3', requiredMethod: 'virtual_card'),
+            _queueItem('4', amount: 1234567.89, currency: 'EUR'),
+          ],
+          runs: [_runResponse()],
+        );
+        await loginThen(
+          ['ap_manager'],
+          MockClient((req) async {
+            // The figures the phone cut off.
+            if (req.url.path.endsWith('/payments/summary')) {
+              return _json({
+                'total_paid': '2020.86',
+                'total_pending': '0.00',
+                'payment_count': 0,
+                'total_rebates': '0.00',
+                'queue_count': 0,
+                'currency': 'USD',
+              });
+            }
+            return rest(req);
+          }),
+          permissions: const ['payment.record_external', 'payment.execute'],
+        );
+
+        await tester.pumpWidget(_localized(const PaymentQueueScreen()));
+        // The summary card's own figure, not queue row 1, which holds the
+        // same amount: the card is what the phone cut in half. Scoped by the
+        // summary's key, not its layout widget, so this exact check also
+        // runs against (and fails on) the GridView it replaced.
+        final summary = find.byKey(const Key('pay-summary'));
+        final paidFigure = find.descendant(
+          of: summary,
+          matching: find.text(r'$2,020.86'),
+        );
+        await _pumpUntil(tester, paidFigure);
+        await _pumpUntil(tester, find.text('Vendor 1'));
+        expectTextWhole(tester, paidFigure);
+        for (final figure in [r'$2,020.86', r'$0.00', '0']) {
+          // `$0.00` is Pending and Card Rebates; each must be whole.
+          final inGrid = find.descendant(
+            of: summary,
+            matching: find.text(figure),
+          );
+          for (var i = 0; i < inGrid.evaluate().length; i++) {
+            expectTextWhole(tester, inGrid.at(i));
+          }
+        }
+        expect(
+          find.descendant(of: summary, matching: find.text(r'$0.00')),
+          findsNWidgets(2),
+        );
+        expect(
+          find.byKey(const Key('record-only-banner'), skipOffstage: false),
+          findsOneWidget,
+        );
+
+        await expectNoClippedTextWhileScrolling(tester);
+
+        await tester.tap(find.text('Runs'));
+        await tester.pump();
+        await tester.pump(const Duration(milliseconds: 500));
+        expect(find.text('Total Paid'), findsOneWidget);
+        await expectNoClippedTextWhileScrolling(tester);
+      });
+    }
   });
 }

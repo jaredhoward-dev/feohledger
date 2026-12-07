@@ -92,6 +92,7 @@ declared in `mobile/lib/config.dart` (layout: `mobile/docs/project-structure.md`
 
 | Define | Default | Purpose |
 |--------|---------|---------|
+| `FEOH_API_URL` | `http://localhost:8000` | API origin the mobile app calls. The sign-in screen has no server field, so a build for real users must set it; `mobile-release.yml` passes the repository's `PUBLIC_API_URL` |
 | `FEOH_PUBLIC_WEB_URL` | `https://feohledger.com` | Origin of the public site whose `/legal/terms` and `/legal/privacy` the accept screen links to (decisions §498). Must be `https`: `ExternalLink` renders anything else as plain text, so an `http` value leaves the screen with no working link |
 
 The API base URL and tenant are entered on the login screen, not defined at
