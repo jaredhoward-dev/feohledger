@@ -25,6 +25,7 @@ from app.services.e_invoice import (
 )
 from app.services.e_invoice.payment_means import payment_means_to_method
 from app.services.extraction_adapters.base import (
+    INVOICE_REASON_UNREADABLE_FILE,
     ExtractedField,
     ExtractedLineItem,
     ExtractionAdapter,
@@ -74,6 +75,7 @@ class EInvoiceExtractionAdapter(ExtractionAdapter):
                 success=False,
                 provider="einvoice",
                 error="; ".join(f"{e.field}: {e.code}" for e in exc.errors),
+                reason=INVOICE_REASON_UNREADABLE_FILE,
             )
         except ValueError:
             # Not a structured e-invoice. In practice detect() runs first in
@@ -82,6 +84,7 @@ class EInvoiceExtractionAdapter(ExtractionAdapter):
                 success=False,
                 provider="einvoice",
                 error="not a structured e-invoice",
+                reason=INVOICE_REASON_UNREADABLE_FILE,
             )
 
         return self._to_result(doc)

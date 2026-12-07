@@ -18,6 +18,20 @@ from app.services.extraction_adapters.dispatcher import register_extraction_adap
 from app.services.extraction_adapters.statement_extraction import scan_statement_text
 from app.utils.dates import utc_today
 
+#: A file whose NAME carries this marker reads as a failed extraction, so the
+#: failure path (the invoice lands in ``failed`` with an ``extraction_failed``
+#: exception, and a person keys it by hand) can be walked locally and in e2e
+#: with no provider at all. Matched on the stored file name only — the last
+#: segment of ``file_key``, which both the upload and the email-intake writers
+#: end with the attachment's own (sanitized) name. `mock` never runs in a
+#: deployed environment (``docs/ai-extraction.md`` § provider resolution, rule
+#: 4), so no real document can trip it.
+UNREADABLE_FILE_MARKER = "mock-unreadable"
+
+
+def _is_marked_unreadable(file_key: str) -> bool:
+    return UNREADABLE_FILE_MARKER in file_key.rsplit("/", 1)[-1].lower()
+
 
 @register_extraction_adapter("mock")
 class MockExtractionAdapter(ExtractionAdapter):
@@ -30,6 +44,14 @@ class MockExtractionAdapter(ExtractionAdapter):
         mime_type: str = "application/pdf",
         file_url: str = "",
     ) -> ExtractionResult:
+        if _is_marked_unreadable(file_key):
+            # The shape a real provider's unusable answer takes: no fields, an
+            # error for the log. The caller turns it into the failed state.
+            return ExtractionResult(
+                success=False,
+                error="mock: the file name marks this document unreadable",
+                provider=self.provider_name,
+            )
         today = utc_today()
         return ExtractionResult(
             success=True,

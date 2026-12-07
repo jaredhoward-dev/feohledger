@@ -85,14 +85,32 @@ def _extract(model_json: dict, monkeypatch) -> object:
     )
 
 
+def _claude_answer(values: dict, confidences: dict) -> dict:
+    """Claude's answer shape (``INVOICE_OUTPUT_SCHEMA``): plain values, their
+    confidences in a sibling object under the same names."""
+    return {**values, "confidence": confidences}
+
+
+_VALUES = {
+    "invoice_number": "INV-1",
+    "vendor_name": "Acme",
+    "amount": "9500.00",
+    "invoice_date": "2026-05-01",
+    "due_date": "2026-05-31",
+}
+
+
 def _model_json(amount_confidence):
-    return {
-        "invoice_number": {"value": "INV-1", "confidence": 0.5},
-        "vendor_name": {"value": "Acme", "confidence": 0.5},
-        "amount": {"value": "9500.00", "confidence": amount_confidence},
-        "invoice_date": {"value": "2026-05-01", "confidence": 0.5},
-        "due_date": {"value": "2026-05-31", "confidence": 0.5},
-    }
+    return _claude_answer(
+        _VALUES,
+        {
+            "invoice_number": 0.5,
+            "vendor_name": 0.5,
+            "amount": amount_confidence,
+            "invoice_date": 0.5,
+            "due_date": 0.5,
+        },
+    )
 
 
 def test_a_null_confidence_no_longer_fails_the_whole_extraction(monkeypatch):
@@ -128,13 +146,16 @@ def test_one_mis_scaled_field_cannot_average_its_way_into_auto_approval(monkeypa
 
 def test_an_honest_high_confidence_extraction_still_auto_approves(monkeypatch):
     result = _extract(
-        {
-            "invoice_number": {"value": "INV-1", "confidence": 0.99},
-            "vendor_name": {"value": "Acme", "confidence": 0.98},
-            "amount": {"value": "100.00", "confidence": 0.99},
-            "invoice_date": {"value": "2026-05-01", "confidence": 0.97},
-            "due_date": {"value": "2026-05-31", "confidence": 0.96},
-        },
+        _claude_answer(
+            {**_VALUES, "amount": "100.00"},
+            {
+                "invoice_number": 0.99,
+                "vendor_name": 0.98,
+                "amount": 0.99,
+                "invoice_date": 0.97,
+                "due_date": 0.96,
+            },
+        ),
         monkeypatch,
     )
     assert (

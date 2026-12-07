@@ -53,6 +53,7 @@
 		type BulkOutcomeRow,
 		type BulkStatusResult
 	} from '#lib/utils/bulkOutcome.ts';
+	import { revealElement } from '#lib/utils/revealElement.ts';
 	import { page } from '$app/state';
 	import { afterNavigate, beforeNavigate, pushState, replaceState } from '$app/navigation';
 	import { untrack } from 'svelte';
@@ -1094,6 +1095,7 @@
 	 * alone could only say "skipped 3 (2 different reasons)".
 	 */
 	let bulkOutcome = $state<{ target: InvoiceStatus; rows: BulkOutcomeRow[] } | null>(null);
+	let bulkOutcomeSection = $state<HTMLElement | null>(null);
 
 	async function bulkStatusChange() {
 		bulkBusy = true;
@@ -1138,7 +1140,21 @@
 			} else {
 				msg = m('invoices.toast.updated', { n: res.updated });
 			}
-			toast(msg, outcome.done > 0 || outcome.partial > 0 || !outcome.skipped ? 'success' : 'error');
+			// "see the list for why": Show takes the reader to the outcome list.
+			toast(
+				msg,
+				outcome.done > 0 || outcome.partial > 0 || !outcome.skipped ? 'success' : 'error',
+				bulkOutcome
+					? {
+							action: {
+								label: m('toast.action.show'),
+								onclick: () => {
+									if (bulkOutcomeSection) revealElement(bulkOutcomeSection);
+								}
+							}
+						}
+					: undefined
+			);
 		} catch (err) {
 			toast(err instanceof Error ? err.message : m('invoices.toast.bulkStatusFailed'), 'error');
 		} finally {
@@ -1449,7 +1465,12 @@
 	</BulkBar>
 
 	{#if bulkOutcome}
-		<section class="bulk-outcome" aria-labelledby="bulk-outcome-title" data-testid="bulk-outcome">
+		<section
+			class="bulk-outcome"
+			aria-labelledby="bulk-outcome-title"
+			data-testid="bulk-outcome"
+			bind:this={bulkOutcomeSection}
+		>
 			<div class="bulk-outcome-head">
 				<h2 id="bulk-outcome-title">{m('invoices.bulkOutcome.title')}</h2>
 				<button type="button" class="btn-secondary" onclick={() => (bulkOutcome = null)}>

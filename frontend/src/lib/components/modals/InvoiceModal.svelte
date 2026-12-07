@@ -13,6 +13,7 @@
 	} from '#lib/types/invoice.ts';
 	import { formatMoney, isNegativeAmount, isPositiveAmount, moneyInputText, type MoneyAmount } from '#lib/utils/money.ts';
 	import { INVOICE_FILE_ACCEPT } from '#lib/utils/invoiceFiles.ts';
+	import { fieldConfidences, type FieldConfidence } from '#lib/utils/extractionConfidence.ts';
 	import { invoiceStore } from '#lib/stores/invoices.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import ErpOrphanBill from '#lib/components/erp/ErpOrphanBill.svelte';
@@ -79,6 +80,12 @@
 	import { glAccountOptionLabel, type GlAccountOption } from '#lib/types/glAccount.ts';
 	import { entityStore } from '#lib/stores/entity.svelte.ts';
 	import { extractionWatchDelays } from '#lib/utils/extractionWatch.ts';
+	import {
+		extractionFailureReasonKey,
+		isExtractionFailure,
+		latestExtractionFailure
+	} from '#lib/utils/extractionFailure.ts';
+	import { revealElement } from '#lib/utils/revealElement.ts';
 	import { untrack } from 'svelte';
 	import { askBeforeDiscarding, guardUnsavedChanges } from '#lib/stores/unsavedChanges.svelte.ts';
 
@@ -1441,7 +1448,7 @@
 						// AI read also lands at `new`; its own warning says why.)
 						toast(m('invoices.modal.toast.extractionCompleteDraft'), 'success');
 					} else if (updated.status === 'failed') {
-						toast(m('invoices.modal.toast.extractionFailedLog'), 'error');
+						await announceExtractionFailure();
 					}
 
 					extracting = false;
@@ -1992,7 +1999,6 @@
 	}
 
 	// Per-field confidence from extraction
-	type FieldConfidence = Record<string, number>;
 	let fieldConfidence = $state<FieldConfidence>({});
 	let erpInfo = $derived.by(() => {
 		const erpActions = auditLog.filter(e =>
@@ -2156,6 +2162,44 @@
 		}
 	}
 
+	/**
+	 * The failed-extraction toast: says WHY (the newest failure row's reason
+	 * code, localized) and offers "Show", which takes the reader to that row in
+	 * the Activity list rather than telling them to go and find it. Called
+	 * after `loadAuditLog()`, so the row is already held; if the log did not
+	 * load, the toast still says it failed and "Show" lands on the list.
+	 */
+	async function announceExtractionFailure() {
+		const failure = latestExtractionFailure(auditLog);
+		// The reasons are in the lazy `audit` slice, requested when the modal
+		// opened; wait for it rather than toast a raw key.
+		await ensureSlices('audit');
+		toast(
+			m('invoices.modal.toast.extractionFailedBecause', {
+				reason: m(extractionFailureReasonKey(failure ?? { details: null }))
+			}),
+			'error',
+			{
+				action: {
+					label: m('toast.action.show'),
+					onclick: () => showActivityEntry(failure?.id ?? null)
+				}
+			}
+		);
+	}
+
+	let activitySection = $state<HTMLElement | null>(null);
+
+	/** Scroll to and focus an Activity entry (or the list, when it is not there). */
+	function showActivityEntry(entryId: string | null) {
+		const section = activitySection;
+		if (!section) return;
+		const entry = entryId
+			? section.querySelector<HTMLElement>(`[data-audit-id="${CSS.escape(entryId)}"]`)
+			: null;
+		revealElement(entry ?? section);
+	}
+
 	async function loadAuditLog() {
 		auditLoading = true;
 		try {
@@ -2178,25 +2222,7 @@
 			const raw = latest.raw_result;
 			if (!raw) return;
 
-			const conf: FieldConfidence = {};
-			for (const [key, val] of Object.entries(raw)) {
-				if (!val || typeof val !== 'object') continue;
-				if (!('confidence' in val) || !('value' in val)) continue;
-				const field = val as { value: unknown; confidence: number };
-				// Don't record confidence for fields the model didn't actually
-				// extract — many adapters emit a "0% / Very low" confidence on
-				// blank fields, which would render a misleading dot next to an
-				// empty input. Treat null / empty string / zero-length as
-				// "no extraction" for dot-rendering purposes.
-				const v = field.value;
-				const hasValue =
-					v !== null &&
-					v !== undefined &&
-					!(typeof v === 'string' && v.trim() === '');
-				if (!hasValue) continue;
-				conf[key] = field.confidence;
-			}
-			fieldConfidence = conf;
+			fieldConfidence = fieldConfidences(raw);
 		} catch {
 			// non-critical
 		}
@@ -3169,6 +3195,7 @@
 				     with no activity: true once a fetch has settled AND the label
 				     slice has landed, with no fetch in flight (decisions §534). -->
 				<div
+					bind:this={activitySection}
 					class="activity-section"
 					data-testid="invoice-activity"
 					data-ready={auditFetched && auditLabelsReady && !auditLoading ? 'true' : 'false'}
@@ -3189,7 +3216,11 @@
 					{:else}
 						<div class="activity-list">
 							{#each auditLog as entry}
-								<div class="activity-item">
+								<div
+									class="activity-item"
+									data-audit-id={entry.id}
+									data-testid={isExtractionFailure(entry) ? 'invoice-activity-extraction-failed' : undefined}
+								>
 									<div class="activity-dot"></div>
 									<div class="activity-content">
 										<span class="activity-action">{actionLabel(entry.action)}</span>
@@ -3208,8 +3239,10 @@
 										{#if entry.action === 'invoice.extraction_completed' && entry.details?.vendor_action === 'created'}
 											<span class="activity-detail">{m('invoices.modal.activity.newVendor')}</span>
 										{/if}
-										{#if entry.action === 'invoice.extraction_failed' && entry.details?.error}
-											<span class="activity-detail error">— {entry.details.error}</span>
+										<!-- The localized reason, never `details.error`: that is the
+										     provider's raw text and can quote the document (§358). -->
+										{#if isExtractionFailure(entry)}
+											<span class="activity-detail error" data-testid="invoice-activity-extraction-reason">— {m(extractionFailureReasonKey(entry))}</span>
 										{/if}
 										{#if fieldChanges(entry).length > 0}
 											<ul class="activity-changes">

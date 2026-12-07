@@ -5,6 +5,7 @@
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { ImportResult } from '#lib/types/csvImport.ts';
 	import CsvImportErrors from '#lib/components/ui/CsvImportErrors.svelte';
+	import { revealElement } from '#lib/utils/revealElement.ts';
 
 	// Generic Day-0 CSV import flow shared by `/vendors` and `/invoices`:
 	// pick a file, upload it, show the skip-and-report result (every bad row
@@ -39,6 +40,7 @@
 	let fileName = $state<string | null>(null);
 	let importing = $state(false);
 	let result = $state<ImportResult | null>(null);
+	let resultBlock = $state<HTMLElement | null>(null);
 
 	function onFileChosen(e: Event) {
 		fileName = (e.target as HTMLInputElement).files?.[0]?.name ?? null;
@@ -53,12 +55,19 @@
 			const res = await onimport(file);
 			result = res;
 			onimported?.(res);
-			toast(
-				res.skipped > 0
-					? m('csvImport.toast.partial', { imported: res.imported, skipped: res.skipped })
-					: m('csvImport.toast.success', { imported: res.imported }),
-				res.skipped > 0 ? 'info' : 'success'
-			);
+			if (res.skipped > 0) {
+				// "see the details below": Show takes the reader there.
+				toast(m('csvImport.toast.partial', { imported: res.imported, skipped: res.skipped }), 'info', {
+					action: {
+						label: m('toast.action.show'),
+						onclick: () => {
+							if (resultBlock) revealElement(resultBlock);
+						}
+					}
+				});
+			} else {
+				toast(m('csvImport.toast.success', { imported: res.imported }), 'success');
+			}
 		} catch (err) {
 			toast(err instanceof Error ? err.message : m('csvImport.toast.failed'), 'error');
 		} finally {
@@ -75,7 +84,7 @@
 
 <Modal open={true} {ariaLabel} {title} width="md" {onclose}>
 	{#if result}
-		<div class="result">
+		<div class="result" bind:this={resultBlock} data-testid="csv-import-result">
 			<p class="result-summary">
 				{m('csvImport.result.summary', { imported: result.imported, skipped: result.skipped })}
 			</p>

@@ -33,6 +33,9 @@ because a BYOK org may name any of them:
   text with a fence strip failed whenever the model wrote a sentence before
   its JSON (issue #804). Current models and the 4.5+ generation support it; a
   model that does not answers 400, reported as a coded failure (``_call_failure``).
+  The schema is kept small enough for the API to compile: values are plain
+  strings and their confidences sit in a sibling ``confidence`` object
+  (``INVOICE_OUTPUT_SCHEMA``, decisions §696).
 * **``output_config.effort`` only when configured** (``FEOH_EXTRACTION_EFFORT``
   for platform mode, ``settings.extraction.effort`` for BYOK). Effort is
   rejected by older models (Haiku 4.5, Sonnet 4.5), so it is never sent unasked.
@@ -49,6 +52,12 @@ import anthropic
 from app.config import settings
 from app.services import claude_client
 from app.services.extraction_adapters.base import (
+    INVOICE_REASON_AI_NOT_CONFIGURED,
+    INVOICE_REASON_AI_UNAVAILABLE,
+    INVOICE_REASON_AI_UNUSABLE_ANSWER,
+    INVOICE_REASON_EMPTY_FILE,
+    INVOICE_REASON_TIMED_OUT,
+    INVOICE_REASON_UNKNOWN,
     STATEMENT_REASON_EMPTY_FILE,
     STATEMENT_REASON_PROVIDER_ERROR,
     STATEMENT_REASON_UNREADABLE,
@@ -59,75 +68,137 @@ from app.services.extraction_adapters.base import (
     ExtractionTokenUsage,
     StatementExtractionResult,
     coerce_confidence,
+    reason_for_http_status,
 )
 from app.services.extraction_adapters.dispatcher import register_extraction_adapter
 from app.services.extraction_adapters.statement_extraction import (
-    STATEMENT_EXTRACTION_PROMPT,
+    CLAUDE_STATEMENT_EXTRACTION_PROMPT,
     parse_statement_payload,
 )
 
-_EXTRACTION_PROMPT_TEMPLATE = """You are an invoice data extraction system. \
-Extract all fields from this invoice image/document.
+# One row per answer field: (name, what to write, an example confidence). Both
+# prompt shapes below are built from this table, so the field list, its hints
+# and the schema (``_INVOICE_HEADER_FIELDS`` / ``_LINE_ITEM_FIELDS``) cannot
+# drift apart.
+_HEADER_HINTS = (
+    ("invoice_number", "string", 0.95),
+    ("vendor_name", "string", 0.9),
+    ("vendor_address", "string", 0.85),
+    ("vendor_tax_id", 'string or "" when absent', 0.7),
+    ("amount", "decimal string", 0.95),
+    ("currency", "3-letter code", 0.9),
+    ("subtotal", 'decimal string or "" when absent', 0.85),
+    ("tax_amount", 'decimal string or "" when absent', 0.8),
+    ("tax_rate", 'decimal string or "" when absent', 0.6),
+    ("discount_amount", 'decimal string or "" when absent', 0.5),
+    ("shipping_amount", 'decimal string or "" when absent', 0.5),
+    ("invoice_date", "YYYY-MM-DD", 0.95),
+    ("due_date", 'YYYY-MM-DD or "" when absent', 0.85),
+    ("payment_terms", 'string or "" when absent', 0.7),
+    ("po_number", 'string or "" when absent', 0.8),
+    ("description", "brief description of invoice contents", 0.75),
+    ("reference_number", 'string or "" when absent', 0.6),
+    ("payment_method", 'ach|wire|check|credit_card, or "" when absent', 0.5),
+    ("bill_to_address", 'string or "" when absent', 0.7),
+    ("remit_to_address", 'string or "" when absent', 0.6),
+    ("suggested_gl_account", 'GL code or "" when absent', 0.5),
+    ("suggested_cost_center", 'cost center or "" when absent', 0.4),
+)
+_LINE_HINTS = (
+    ("item_code", 'string or "" when absent', 0.7),
+    ("description", "string", 0.85),
+    ("quantity", "decimal string", 0.9),
+    ("unit_price", "decimal string", 0.9),
+    ("tax", 'decimal string or "" when absent', 0.6),
+    ("total", "decimal string", 0.95),
+)
 
-Return a JSON object with the following structure. For each field, \
-provide the value and a confidence score between 0.0 and 1.0. \
-Use these confidence ranges:
-- 0.95-1.0: field is clearly printed and unambiguous
-- 0.8-0.94: field is legible but could have a minor read error
-- 0.5-0.79: field is partially obscured, blurry, or you are guessing
-- 0.1-0.49: field is barely visible or mostly inferred from context
-- empty string "" with 0.0: field is not present on the document
 
-Do NOT default to 1.0 for all fields. Be honest about uncertainty.
+def _hint(text: str) -> str:
+    return json.dumps(text)
 
-```json
-{
-  "invoice_number": {"value": "string", "confidence": 0.95},
-  "vendor_name": {"value": "string", "confidence": 0.9},
-  "vendor_address": {"value": "string", "confidence": 0.85},
-  "vendor_tax_id": {"value": "string or \"\" when absent", "confidence": 0.7},
-  "amount": {"value": "decimal string", "confidence": 0.95},
-  "currency": {"value": "3-letter code", "confidence": 0.9},
-  "subtotal": {"value": "decimal string or \"\" when absent", "confidence": 0.85},
-  "tax_amount": {"value": "decimal string or \"\" when absent", "confidence": 0.8},
-  "tax_rate": {"value": "decimal string or \"\" when absent", "confidence": 0.6},
-  "discount_amount": {"value": "decimal string or \"\" when absent", "confidence": 0.5},
-  "shipping_amount": {"value": "decimal string or \"\" when absent", "confidence": 0.5},
-  "invoice_date": {"value": "YYYY-MM-DD", "confidence": 0.95},
-  "due_date": {"value": "YYYY-MM-DD or \"\" when absent", "confidence": 0.85},
-  "payment_terms": {"value": "string or \"\" when absent", "confidence": 0.7},
-  "po_number": {"value": "string or \"\" when absent", "confidence": 0.8},
-  "description": {"value": "brief description of invoice contents", "confidence": 0.75},
-  "reference_number": {"value": "string or \"\" when absent", "confidence": 0.6},
-  "payment_method": {"value": "ach|wire|check|credit_card, or \"\" when absent", "confidence": 0.5},
-  "bill_to_address": {"value": "string or \"\" when absent", "confidence": 0.7},
-  "remit_to_address": {"value": "string or \"\" when absent", "confidence": 0.6},
-  "suggested_gl_account": {"value": "GL code or \"\" when absent", "confidence": 0.5},
-  "suggested_cost_center": {"value": "cost center or \"\" when absent", "confidence": 0.4},
-  "line_items": [
-    {
-      "line_number": 1,
-      "item_code": {"value": "string or \"\" when absent", "confidence": 0.7},
-      "description": {"value": "string", "confidence": 0.85},
-      "quantity": {"value": "decimal string", "confidence": 0.9},
-      "unit_price": {"value": "decimal string", "confidence": 0.9},
-      "tax": {"value": "decimal string or \"\" when absent", "confidence": 0.6},
-      "total": {"value": "decimal string", "confidence": 0.95}
-    }
-  ]
-}
-```
 
-subtotal, tax_amount, discount_amount and shipping_amount are the figures in \
-the totals block. A shipping, delivery or freight charge printed as one of the \
-line items is already part of the subtotal: keep it as a line item and leave \
-shipping_amount empty. Fill shipping_amount only for a charge added after the \
-subtotal.
+def _field_object_example() -> str:
+    """Each field an object ``{"value": ..., "confidence": ...}``.
 
-For GL account suggestion, use ONLY codes from this chart of accounts:
-{{GL_ACCOUNT_CATALOG}}
+    The shape the free-text adapters (``openai_vision``, ``ollama``) ask for
+    and parse. Claude is not asked for it: as a JSON Schema it is too large
+    for the API to compile (see ``INVOICE_OUTPUT_SCHEMA``).
+    """
+    header = [
+        f'  "{name}": {{"value": {_hint(hint)}, "confidence": {conf}}},'
+        for name, hint, conf in _HEADER_HINTS
+    ]
+    line = ['      "line_number": 1,'] + [
+        f'      "{name}": {{"value": {_hint(hint)}, "confidence": {conf}}}'
+        + ("," if i < len(_LINE_HINTS) - 1 else "")
+        for i, (name, hint, conf) in enumerate(_LINE_HINTS)
+    ]
+    return "\n".join(["{", *header, '  "line_items": [', "    {", *line, "    }", "  ]", "}"])
 
-Return ONLY the JSON object, no other text."""
+
+def _confidence_map_example() -> str:
+    """Each field a plain string, its confidence in a sibling ``confidence``
+    object under the same name — the shape ``INVOICE_OUTPUT_SCHEMA`` sends."""
+    header = [f'  "{name}": {_hint(hint)},' for name, hint, _ in _HEADER_HINTS]
+    header_conf = ", ".join(f'"{name}": {conf}' for name, _, conf in _HEADER_HINTS)
+    line = ['      "line_number": 1,'] + [
+        f'      "{name}": {_hint(hint)},' for name, hint, _ in _LINE_HINTS
+    ]
+    line_conf = ", ".join(f'"{name}": {conf}' for name, _, conf in _LINE_HINTS)
+    return "\n".join(
+        [
+            "{",
+            *header,
+            f'  "confidence": {{{header_conf}}},',
+            '  "line_items": [',
+            "    {",
+            *line,
+            f'      "confidence": {{{line_conf}}}',
+            "    }",
+            "  ]",
+            "}",
+        ]
+    )
+
+
+def _extraction_prompt(how_to_answer: str, example: str) -> str:
+    return (
+        "You are an invoice data extraction system. "
+        "Extract all fields from this invoice image/document.\n\n"
+        f"Return a JSON object with the following structure. {how_to_answer} "
+        "Use these confidence ranges:\n"
+        "- 0.95-1.0: field is clearly printed and unambiguous\n"
+        "- 0.8-0.94: field is legible but could have a minor read error\n"
+        "- 0.5-0.79: field is partially obscured, blurry, or you are guessing\n"
+        "- 0.1-0.49: field is barely visible or mostly inferred from context\n"
+        '- empty string "" with 0.0: field is not present on the document\n\n'
+        "Do NOT default to 1.0 for all fields. Be honest about uncertainty.\n\n"
+        f"```json\n{example}\n```\n\n"
+        "subtotal, tax_amount, discount_amount and shipping_amount are the figures in "
+        "the totals block. A shipping, delivery or freight charge printed as one of the "
+        "line items is already part of the subtotal: keep it as a line item and leave "
+        "shipping_amount empty. Fill shipping_amount only for a charge added after the "
+        "subtotal.\n\n"
+        "For GL account suggestion, use ONLY codes from this chart of accounts:\n"
+        "{{GL_ACCOUNT_CATALOG}}\n\n"
+        "Return ONLY the JSON object, no other text."
+    )
+
+
+#: Claude's prompt: the answer shape of ``INVOICE_OUTPUT_SCHEMA``.
+_EXTRACTION_PROMPT_TEMPLATE = _extraction_prompt(
+    "Give each field's value as a string, and its confidence score between 0.0 "
+    'and 1.0 under the same name in the "confidence" object beside it (each line '
+    'item carries its own "confidence" object for its fields).',
+    _confidence_map_example(),
+)
+
+#: The free-text adapters' prompt: each field a ``{value, confidence}`` object.
+_FIELD_OBJECT_PROMPT_TEMPLATE = _extraction_prompt(
+    "For each field, provide the value and a confidence score between 0.0 and 1.0.",
+    _field_object_example(),
+)
 
 _GL_PLACEHOLDER = "{{GL_ACCOUNT_CATALOG}}"
 
@@ -141,9 +212,11 @@ _DEFAULT_GL_LIST = """\
 - Shipping/logistics → 6700
 - Hardware/equipment → 1500"""
 
-# Backward-compatible constant with the default GL list baked in.
-# Other adapters (openai_vision, ollama) import this directly.
-EXTRACTION_PROMPT = _EXTRACTION_PROMPT_TEMPLATE.replace(_GL_PLACEHOLDER, _DEFAULT_GL_LIST)
+# The free-text adapters' prompt with the default GL list baked in.
+# ``openai_vision`` and ``ollama`` import this directly; they send no schema
+# and parse each field as a ``{value, confidence}`` object (``_parse_field``
+# reads both that shape and Claude's).
+EXTRACTION_PROMPT = _FIELD_OBJECT_PROMPT_TEMPLATE.replace(_GL_PLACEHOLDER, _DEFAULT_GL_LIST)
 
 
 # The answer's JSON Schema, sent as ``output_config.format`` (structured
@@ -160,45 +233,29 @@ EXTRACTION_PROMPT = _EXTRACTION_PROMPT_TEMPLATE.replace(_GL_PLACEHOLDER, _DEFAUL
 # ``_parse_field`` reads "" as absent, exactly as it reads ``null``. Every
 # property is required, for the same reason (optional properties are capped
 # too); a field the page lacks is "" with confidence 0.0, as the prompt says.
-_ABSENT_VALUE = "The value as printed, or an empty string when the document does not show it."
-
-_INVOICE_HEADER_FIELDS = (
-    "invoice_number",
-    "vendor_name",
-    "vendor_address",
-    "vendor_tax_id",
-    "amount",
-    "currency",
-    "subtotal",
-    "tax_amount",
-    "tax_rate",
-    "discount_amount",
-    "shipping_amount",
-    "invoice_date",
-    "due_date",
-    "payment_terms",
-    "po_number",
-    "description",
-    "reference_number",
-    "payment_method",
-    "bill_to_address",
-    "remit_to_address",
-    "suggested_gl_account",
-    "suggested_cost_center",
-)
-_LINE_ITEM_FIELDS = ("item_code", "description", "quantity", "unit_price", "tax", "total")
-
-
-def _value_schema() -> dict:
-    return {
-        "type": "object",
-        "properties": {
-            "value": {"type": "string", "description": _ABSENT_VALUE},
-            "confidence": {"type": "number"},
-        },
-        "required": ["value", "confidence"],
-        "additionalProperties": False,
-    }
+#
+# **Size: each value is a plain string, its confidence in a sibling object.**
+# The API compiles the schema into a decoding grammar and refuses one that is
+# too large: 400 invalid_request_error "The compiled grammar is too large,
+# which would cause performance issues" (decisions §696). Probed against the
+# real API with the production model, every object closed and fully required:
+#
+# * each field an object ``{value: string, confidence: number}``, header and
+#   line items (the shape v0.10.0 shipped): 400, and every read failed;
+# * that header with each line item's fields as plain strings: 400;
+# * that header alone, no line items: 200 (no use: line items are needed);
+# * every field a plain string, no confidences: 200 (no use: the review
+#   screen and auto-approval read the confidences);
+# * this shape: 200. Each level's fields are plain strings beside one
+#   ``confidence`` object of numbers under the same names; each line item
+#   carries its own. Nothing the parser reads was lost.
+#
+# Adding a field, a nesting level, a description or a per-field object here
+# can cross the limit again, and no unit test can see it: re-check a changed
+# schema against the real API before it ships (the PR body names how).
+_INVOICE_HEADER_FIELDS = tuple(name for name, _, _ in _HEADER_HINTS)
+_LINE_ITEM_FIELDS = tuple(name for name, _, _ in _LINE_HINTS)
+_STATEMENT_LINE_FIELDS = ("invoice_number", "invoice_date", "amount", "status")
 
 
 def _object_schema(properties: dict) -> dict:
@@ -210,15 +267,23 @@ def _object_schema(properties: dict) -> dict:
     }
 
 
+def _fields_with_confidence(names: tuple[str, ...]) -> dict:
+    """Each name a string, plus one ``confidence`` object: each name a number."""
+    return {
+        **{name: {"type": "string"} for name in names},
+        "confidence": _object_schema({name: {"type": "number"} for name in names}),
+    }
+
+
 INVOICE_OUTPUT_SCHEMA: dict = _object_schema(
     {
-        **{name: _value_schema() for name in _INVOICE_HEADER_FIELDS},
+        **_fields_with_confidence(_INVOICE_HEADER_FIELDS),
         "line_items": {
             "type": "array",
             "items": _object_schema(
                 {
                     "line_number": {"type": "integer"},
-                    **{name: _value_schema() for name in _LINE_ITEM_FIELDS},
+                    **_fields_with_confidence(_LINE_ITEM_FIELDS),
                 }
             ),
         },
@@ -229,12 +294,7 @@ STATEMENT_OUTPUT_SCHEMA: dict = _object_schema(
     {
         "lines": {
             "type": "array",
-            "items": _object_schema(
-                {
-                    name: _value_schema()
-                    for name in ("invoice_number", "invoice_date", "amount", "status")
-                }
-            ),
+            "items": _object_schema(_fields_with_confidence(_STATEMENT_LINE_FIELDS)),
         }
     }
 )
@@ -359,9 +419,34 @@ STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR = (
 _STRUCTURED_OUTPUT_MARKERS = ("output_config", "output_format", "structured output", "json_schema")
 
 
+#: The answer schema compiled to a decoding grammar larger than the API
+#: accepts. Every read sends the same schema, so this refuses every read until
+#: the schema itself is made smaller (``INVOICE_OUTPUT_SCHEMA``, decisions
+#: §696); no model choice or retry helps. It is named because the API's own
+#: sentence never reaches a log (§638), and the bare "400:
+#: invalid_request_error" it left behind hid the cause of a production outage.
+SCHEMA_TOO_LARGE_ERROR = (
+    "The answer schema is too large for the Claude API to compile "
+    "(output_config.format); the extraction schema must be made smaller"
+)
+
+# What the API's "compiled grammar is too large" 400 says. Read here, never
+# logged or stored, exactly like the structured-outputs markers.
+_SCHEMA_TOO_LARGE_MARKERS = ("grammar is too large", "simplify your tool schemas")
+
+
+def _api_error_text(exc: anthropic.BadRequestError) -> str:
+    return f"{exc.message} {exc.body}".casefold()
+
+
 def _refuses_structured_outputs(exc: anthropic.BadRequestError) -> bool:
-    text = f"{exc.message} {exc.body}".casefold()
+    text = _api_error_text(exc)
     return any(marker in text for marker in _STRUCTURED_OUTPUT_MARKERS)
+
+
+def _schema_too_large(exc: anthropic.BadRequestError) -> bool:
+    text = _api_error_text(exc)
+    return any(marker in text for marker in _SCHEMA_TOO_LARGE_MARKERS)
 
 
 def _call_failure(exc: Exception) -> str:
@@ -369,9 +454,11 @@ def _call_failure(exc: Exception) -> str:
 
     Only the status, the API's error ``type`` and the request id are kept: the
     error body is the provider's prose, and nothing of the document or the
-    key may reach a log line or the persisted extraction result. Anything that
-    is not an API error (an SDK validation error, say) is named by its class
-    alone.
+    key may reach a log line or the persisted extraction result (decisions
+    §638). Two 400s the adapter's own request causes are recognised by that
+    prose and named by a fixed code instead (``SCHEMA_TOO_LARGE_ERROR``,
+    ``STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR``, §696). Anything that is not an
+    API error (an SDK validation error, say) is named by its class alone.
     """
     if isinstance(exc, claude_client.ClaudeNotConfigured):
         return f"API call failed: Claude is not configured ({exc})"
@@ -381,6 +468,9 @@ def _call_failure(exc: Exception) -> str:
         return "API call failed: timed out"
     if isinstance(exc, anthropic.APIConnectionError):
         return "API call failed: connection error"
+    if isinstance(exc, anthropic.BadRequestError) and _schema_too_large(exc):
+        request_id = f", request_id={exc.request_id}" if exc.request_id else ""
+        return f"{SCHEMA_TOO_LARGE_ERROR}{request_id}"
     if isinstance(exc, anthropic.BadRequestError) and _refuses_structured_outputs(exc):
         return STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR
     if isinstance(exc, anthropic.APIStatusError):
@@ -388,6 +478,25 @@ def _call_failure(exc: Exception) -> str:
         request_id = f", request_id={exc.request_id}" if exc.request_id else ""
         return f"Claude API error {exc.status_code}: {kind}{request_id}"
     return f"API call failed: {type(exc).__name__}"
+
+
+def _call_reason(exc: Exception) -> str:
+    """The reader-facing failure reason for a failed call (``base.INVOICE_REASON_*``).
+
+    The same classes, in the same order, as ``_call_failure``.
+    """
+    if isinstance(exc, claude_client.ClaudeNotConfigured):
+        return INVOICE_REASON_AI_NOT_CONFIGURED
+    if isinstance(exc, (claude_client.ClaudeDeadlineExceeded, anthropic.APITimeoutError)):
+        return INVOICE_REASON_TIMED_OUT
+    if isinstance(exc, anthropic.APIConnectionError):
+        return INVOICE_REASON_AI_UNAVAILABLE
+    if isinstance(exc, anthropic.BadRequestError) and _refuses_structured_outputs(exc):
+        # The configured model cannot answer to a schema: a settings fix.
+        return INVOICE_REASON_AI_NOT_CONFIGURED
+    if isinstance(exc, anthropic.APIStatusError):
+        return reason_for_http_status(exc.status_code)
+    return INVOICE_REASON_UNKNOWN
 
 
 def _response_text(message: anthropic.types.Message) -> str:
@@ -433,24 +542,36 @@ def _document_block(file_bytes: bytes, mime_type: str) -> dict:
 
 
 def _parse_field(data: dict | None, field_name: str) -> ExtractedField:
+    """One answer field as an :class:`ExtractedField`, in either answer shape.
+
+    * Claude's (``INVOICE_OUTPUT_SCHEMA``): the value is a plain string at the
+      field's own level, its confidence under the same name in the sibling
+      ``confidence`` object. A name missing from that object is 0.0.
+    * The free-text adapters' (``openai_vision``, ``ollama``): the field is a
+      ``{"value": ..., "confidence": ...}`` object; a bare scalar without a
+      ``confidence`` object beside it is read at 0.5, as before.
+
+    "" is how a schema-constrained answer says "not on the document"; a literal
+    "null" / "N/A" means the same. Absent, confidence 0.0, so a sentinel can
+    count toward neither overall_confidence nor the provenance panel. The one
+    sentinel list is the cleaners' (``extraction._NULL_SENTINELS``).
+    """
     if not data or field_name not in data:
         return ExtractedField(None, 0.0)
     field = data[field_name]
+    confidences = data.get("confidence")
     if isinstance(field, dict):
-        value = field.get("value")
-        # "" is how a schema-constrained answer says "not on the document"
-        # (``INVOICE_OUTPUT_SCHEMA``); a literal "null" / "N/A" written as the
-        # value means the same. Absent, confidence 0.0, so a sentinel can count
-        # toward neither overall_confidence nor the provenance panel. The one
-        # sentinel list is the cleaners' (``extraction._NULL_SENTINELS``).
-        from app.services.extraction import _NULL_SENTINELS
+        value, confidence = field.get("value"), field.get("confidence")
+    elif isinstance(confidences, dict):
+        value, confidence = field, confidences.get(field_name)
+    else:
+        return ExtractedField(str(field), 0.5)
 
-        if value is None or (
-            isinstance(value, str) and value.strip().casefold() in _NULL_SENTINELS
-        ):
-            return ExtractedField(None, 0.0)
-        return ExtractedField(value, coerce_confidence(field.get("confidence")))
-    return ExtractedField(str(field), 0.5)
+    from app.services.extraction import _NULL_SENTINELS
+
+    if value is None or (isinstance(value, str) and value.strip().casefold() in _NULL_SENTINELS):
+        return ExtractedField(None, 0.0)
+    return ExtractedField(value, coerce_confidence(confidence))
 
 
 @register_extraction_adapter("claude_vision")
@@ -476,16 +597,16 @@ class ClaudeVisionAdapter(ExtractionAdapter):
     ) -> ExtractionResult:
         if not file_bytes:
             return ExtractionResult(
-                success=False, error="No file bytes provided", provider=self.provider_name
+                success=False,
+                error="No file bytes provided",
+                provider=self.provider_name,
+                reason=INVOICE_REASON_EMPTY_FILE,
             )
 
         # Build the extraction prompt — inject org-specific GL catalog if
         # available, otherwise fall back to the default hardcoded list.
-        gl_catalog = self.config.get("gl_account_catalog")
-        if gl_catalog:
-            base_prompt = _EXTRACTION_PROMPT_TEMPLATE.replace(_GL_PLACEHOLDER, gl_catalog)
-        else:
-            base_prompt = EXTRACTION_PROMPT
+        gl_catalog = self.config.get("gl_account_catalog") or _DEFAULT_GL_LIST
+        base_prompt = _EXTRACTION_PROMPT_TEMPLATE.replace(_GL_PLACEHOLDER, gl_catalog)
 
         # RAG few-shot context (retrieved by services.extraction.run_extraction
         # and passed through the adapter config). Prepend as a preamble so the
@@ -506,7 +627,9 @@ class ClaudeVisionAdapter(ExtractionAdapter):
         except Exception as exc:  # never raises: every failure is a coded result
             error = _call_failure(exc)
             logger.warning("claude_vision extract: %s", error)
-            return ExtractionResult(success=False, error=error, provider=self.provider_name)
+            return ExtractionResult(
+                success=False, error=error, provider=self.provider_name, reason=_call_reason(exc)
+            )
 
         # Captured before any parse can fail: a refused, truncated or
         # unparseable read was still billed, and the meter must say so.
@@ -515,7 +638,11 @@ class ClaudeVisionAdapter(ExtractionAdapter):
         problem = _stop_problem(message)
         if problem is not None:
             return ExtractionResult(
-                success=False, error=problem, provider=self.provider_name, usage=usage
+                success=False,
+                error=problem,
+                provider=self.provider_name,
+                usage=usage,
+                reason=INVOICE_REASON_AI_UNUSABLE_ANSWER,
             )
 
         data = _structured_answer(message)
@@ -526,6 +653,7 @@ class ClaudeVisionAdapter(ExtractionAdapter):
                 raw_response={"text": _response_text(message)},
                 provider=self.provider_name,
                 usage=usage,
+                reason=INVOICE_REASON_AI_UNUSABLE_ANSWER,
             )
 
         # Build result
@@ -608,7 +736,7 @@ class ClaudeVisionAdapter(ExtractionAdapter):
             self.config,
             [
                 _document_block(file_bytes, mime_type),
-                {"type": "text", "text": STATEMENT_EXTRACTION_PROMPT},
+                {"type": "text", "text": CLAUDE_STATEMENT_EXTRACTION_PROMPT},
             ],
             STATEMENT_OUTPUT_SCHEMA,
         )

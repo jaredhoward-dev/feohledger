@@ -511,6 +511,63 @@ async def test_the_failure_exception_is_keyed_and_never_stores_the_error_text():
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("outcome", "reason"),
+    [
+        # The adapter answered with a failed read and its own code.
+        (
+            ExtractionResult(
+                success=False,
+                error="Claude API error 529: overloaded_error, request_id=req_1",
+                provider="claude_vision",
+                reason="ai_unavailable",
+            ),
+            "ai_unavailable",
+        ),
+        # A failed read with no code.
+        (ExtractionResult(success=False, error="x", provider="mock"), "unknown"),
+        # Something raised: the TYPE decides, never the message.
+        (ValueError("could not parse line: IBAN DE89370400440532013000"), "unknown"),
+        (TimeoutError(), "timed_out"),
+    ],
+)
+async def test_the_failure_audit_row_carries_a_reason_code(outcome, reason):
+    """The `invoice.extraction_failed` row says WHY as a closed code the invoice
+    modal localizes (`details.reason_code`); the raw text stays on
+    `details.error` for an operator and is never shown to a reader."""
+    from app.services.extraction import run_extraction
+
+    invoice = _make_invoice()
+    re_fetched = _make_invoice()
+    re_fetched.id = invoice.id
+    re_fetched.organization_id = invoice.organization_id
+    db = _make_db(re_fetch_invoice=re_fetched)
+    transition = AsyncMock()
+
+    with _patch_extraction_internals(_successful_extraction_result()) as stack:
+        adapter = MagicMock()
+        adapter.provider_name = "mock"
+        if isinstance(outcome, ExtractionResult):
+            adapter.extract = AsyncMock(return_value=outcome)
+        else:
+            adapter.extract = AsyncMock(side_effect=outcome)
+        stack.enter_context(
+            patch("app.services.extraction_adapters.get_extraction_adapter", return_value=adapter)
+        )
+        stack.enter_context(patch("app.services.exception_service.create_exception", AsyncMock()))
+        stack.enter_context(patch("app.services.extraction.transition_invoice", transition))
+        await run_extraction(db, invoice)
+
+    (call,) = [
+        c
+        for c in transition.await_args_list
+        if c.kwargs.get("action_name") == "invoice.extraction_failed"
+    ]
+    assert call.kwargs["details"]["reason_code"] == reason
+    assert "error" in call.kwargs["details"]
+
+
+@pytest.mark.asyncio
 async def test_a_failed_reread_restates_the_open_exception_instead_of_adding_one(realdb):
     """Issue #804: each failed Re-extract opened a NEW `extraction_failed` row,
     so the queue filled with duplicates for one invoice. A failure while one is
