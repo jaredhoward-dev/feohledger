@@ -35,7 +35,10 @@ export type StepUpOperation =
 	| 'api_key_create'
 	| 'role_permissions_update'
 	| 'partner_access_grant'
-	| 'partner_child_provision';
+	| 'partner_child_provision'
+	| 'workspace_owner_transfer'
+	| 'workspace_admin_recovery'
+	| 'membership_leave';
 
 /** Re-proof of account control, sent with any change to an existing second
  * factor. Any ONE of the three satisfies the server: the account password, a
@@ -113,6 +116,13 @@ interface User {
 	// names its managing partner, if any. `layout/NoAdminNotice` shows it.
 	workspace_without_admin?: boolean;
 	no_admin_contact?: string | null;
+	// This account's membership owns the workspace (decisions §703): only the
+	// owner transfers ownership, and nothing removes the owner. Absent (an
+	// older response) reads as not the owner.
+	is_owner?: boolean;
+	// The owner, in a workspace with no active admin: `layout/NoAdminNotice`
+	// offers "Restore admin access" (`POST /api/organization/owner/recover`).
+	can_recover_admin?: boolean;
 }
 
 interface TokenResponse {
