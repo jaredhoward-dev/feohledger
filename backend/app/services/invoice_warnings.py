@@ -1118,6 +1118,8 @@ async def refresh_invoices_citing_pos(
     no note about a PO it does not match against; and ``paid`` / ``done``
     invoices are left alone, since a hold on money already paid stops nothing.
 
+    Every walk goes in invoice-id order, locked or not, so two walks over
+    overlapping invoices take their row locks in one order (decisions §705).
     ``lock_invoices`` takes each invoice ``FOR UPDATE`` (in id order) before
     re-reading it. Goods-receipt entry sets it, so a receipt and an approval of
     an invoice on its PO serialise on the invoice row, which the approval doors
@@ -1148,12 +1150,13 @@ async def refresh_invoices_citing_pos(
             from app.tenant import apply_entity_scope
 
             query = apply_entity_scope(query, Invoice, entity_id, include_shared=True)
+        # Always in id order, locked or not: each refresh writes its invoice
+        # row and locks it before that invoice's exception rows (§705), so two
+        # walks over overlapping invoices (a receipt and an ERP sync on POs the
+        # same invoices cite) take those locks in one order and never deadlock.
+        query = query.order_by(Invoice.id)
         if lock_invoices:
-            query = (
-                query.order_by(Invoice.id)
-                .with_for_update(of=Invoice)
-                .execution_options(populate_existing=True)
-            )
+            query = query.with_for_update(of=Invoice).execution_options(populate_existing=True)
         invoices = (await db.execute(query)).scalars().all()
         refresh = refresh_po_match_only if matching_only else refresh_warnings
         for inv in invoices:

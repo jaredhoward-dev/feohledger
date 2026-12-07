@@ -37039,7 +37039,14 @@ resolve, bulk resolve (invoices then rows, each in id order) and assign doors
 lock the invoice, then the row, and re-read both, as `record_erp_payment`
 already did, and so does the exception-agent coordinator, whose resolver's
 refresh writes the invoice anyway. So the two wait on each other, never
-deadlock, and whichever commits second sees the other's write. A click after
+deadlock, and whichever commits second sees the other's write. A PO-wide
+re-match (`refresh_invoices_citing_pos`: a receipt, an inspection, the ERP and
+QMS syncs, the currency backfill) walks its invoices in id order whether or not
+it locks them up front, so two walks over overlapping invoices take the same
+locks in the same order; before this an unlocked walk read them in heap order.
+A test (`tests/test_erp_export_blocking_exceptions.py`) reads the doors, the
+coordinator and the save's stale paths and fails if any locks an exception row
+before its invoice. A click after
 the retirement answers 409 instead of overwriting `dismissed`; an assignment
 after it answers 409 instead of being lost, and one before it is carried to the
 replacement. A retirement after the click finds the row closed, leaves it as
