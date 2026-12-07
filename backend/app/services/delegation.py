@@ -21,7 +21,7 @@ Whether the delegate can clear one PARTICULAR invoice (segregation of duties,
 the money gates) is a further, per-invoice question answered by
 ``review.delegate_refusal`` from the approval path's own gates.
 
-Delegation is followed IN ONE WORKSPACE (#614 Phase 2, decisions §693): the
+Delegation is followed IN ONE WORKSPACE (#614 Phase 2, decisions §697): the
 one the assignment is in. Both people are loaded as members of it
 (``memberships.load_member``), so the delegate's ``invoice.approve`` is read
 off THAT membership's roles, and a delegate who is not an active member there
@@ -93,7 +93,7 @@ async def eligible_delegate_of(
     # for: it routes nowhere (fail closed) until Phase 3 moves it onto the
     # membership. Without this, an out-of-office set in workspace A would hand
     # a named approver seat in B to someone B never chose (#614, decisions
-    # §693; money-path review of Phase 2).
+    # §697; money-path review of Phase 2).
     if await membership_count(control_db, user_id) > 1:
         return None
     delegate = await load_member(control_db, delegator.delegate_to_id, organization_id)

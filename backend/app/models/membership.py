@@ -81,7 +81,7 @@ class Membership(Base):
 
     # The account (Phase 2): loaded with the membership by the auth resolver.
     user: Mapped["User"] = relationship(foreign_keys=[user_id])  # noqa: F821
-    # This membership's roles (`user_roles` is keyed by membership, §693).
+    # This membership's roles (`user_roles` is keyed by membership, §697).
     roles: Mapped[list["Role"]] = relationship(  # noqa: F821
         secondary="user_roles", back_populates="memberships"
     )

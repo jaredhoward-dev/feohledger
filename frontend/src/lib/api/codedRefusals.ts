@@ -1069,11 +1069,11 @@ const BUILDERS: Record<string, Builder> = {
 			: t('refusal.wrongWorkspaceNoLink');
 	},
 	// `api/auth.py::_sign_in_membership` — a sign-in that names no workspace on
-	// an account that belongs to several (#614 Phase 2, decisions §693).
+	// an account that belongs to several (#614 Phase 2, decisions §697).
 	workspace_required: fixed('refusal.workspaceRequired'),
 	// `main.py::_shared_account_refusal` — an account-level change (email,
 	// password reset, delete, erasure, SSO re-link) on an account other
-	// workspaces share (#614, decisions §693).
+	// workspaces share (#614, decisions §697).
 	account_shared_with_other_workspaces: fixed('refusal.accountSharedWithOtherWorkspaces'),
 	// `api/signup.py::_refuse_if_email_has_account` — a verified signup for an
 	// address that already has an account; the link is that account's own

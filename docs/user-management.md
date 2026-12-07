@@ -422,7 +422,7 @@ it in the same transaction through `services/memberships.py`, and migration
 0169 backfilled the rest.
 
 **Since Phase 2 the membership is what a person acts through**
-([decisions.md](decisions.md) §693): roles are granted to a membership
+([decisions.md](decisions.md) §697): roles are granted to a membership
 (`user_roles(membership_id, role_id)`, migration 0170), a session names one
 membership and gets that membership's roles and permissions only, and removing
 someone from a workspace ends their membership there (`memberships.is_active`),

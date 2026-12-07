@@ -145,7 +145,7 @@ async def test_a_shared_account_is_deactivated_but_not_renamed(realdb, scim_user
     """An IdP bundling `active: false` with a rename on an account another
     workspace shares: the leaver is still deactivated HERE, and the account's
     address and SSO link (the other workspace's too) are left alone (#614,
-    decisions §693)."""
+    decisions §697)."""
     user_id = await scim_user(active=True)
     other = uuid.uuid4()
     async with realdb.control_sessionmaker()() as s:

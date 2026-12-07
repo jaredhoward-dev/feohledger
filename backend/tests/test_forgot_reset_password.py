@@ -544,7 +544,7 @@ async def test_check_has_its_own_rate_limit_budget(realdb, fake_redis, monkeypat
 @pytest.mark.asyncio
 async def test_a_removed_member_cannot_reset_a_password(realdb, fake_redis, monkeypatch):
     """Removing someone from a workspace ends their MEMBERSHIP; the account
-    stays on (#614 Phase 2, decisions §693). A reset must still be refused at
+    stays on (#614 Phase 2, decisions §697). A reset must still be refused at
     all three steps (request, link check, redeem), exactly as it was for a
     deactivated account before the move."""
     from sqlalchemy import update

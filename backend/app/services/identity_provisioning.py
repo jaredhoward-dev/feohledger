@@ -341,7 +341,7 @@ async def jit_provision(
             # The SSO link is on the ACCOUNT: once an account can hold a
             # second membership, this workspace's IdP rebinding it would be an
             # account-level write, so it is refused (409) until Phase 3
-            # decides the flow (#614 Security item 1, decisions §693).
+            # decides the flow (#614 Security item 1, decisions §697).
             if user.sso_provider_id != sub or user.sso_provider != provider:
                 await assert_sole_membership(db, user.id)
             user.sso_provider = provider

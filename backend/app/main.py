@@ -519,7 +519,7 @@ install_refusal_responses(app)
 @app.exception_handler(SharedAccountError)
 async def _shared_account_refusal(_request: Request, _exc: SharedAccountError):
     """A workspace tried an account-level change on an account other workspaces
-    share (#614 Phase 2, decisions §693). PII-free: the account id stays out of
+    share (#614 Phase 2, decisions §697). PII-free: the account id stays out of
     the body."""
     from fastapi.responses import JSONResponse
 

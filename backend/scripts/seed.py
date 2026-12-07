@@ -592,7 +592,7 @@ async def seed_control_plane():
         session.add_all(seeded_users)
         await session.flush()
         # Each account's membership in its workspace (#614, decisions §682),
-        # and its role granted on that membership (§693).
+        # and its role granted on that membership (§697).
         seeded_roles = {
             acme_admin.id: admin_role,
             acme_manager.id: ap_manager_role,

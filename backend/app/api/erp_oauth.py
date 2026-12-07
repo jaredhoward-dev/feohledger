@@ -1035,7 +1035,7 @@ async def oauth_callback(request: Request, db: AsyncSession = Depends(get_contro
         return fail("unknown_provider")
 
     # The admin who started this must still be an active admin of this org.
-    # Loaded AS A MEMBER of this workspace (#614 Phase 2, decisions §693):
+    # Loaded AS A MEMBER of this workspace (#614 Phase 2, decisions §697):
     # someone with no active membership here is not authorized, and "admin"
     # is read off THIS membership's roles, never the account's elsewhere.
     user = await load_member(db, uuid.UUID(bound["user_id"]), org.id)

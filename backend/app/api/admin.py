@@ -1018,7 +1018,7 @@ async def update_user(
         if new_email != normalize_email(target.email):
             target_email_new = new_email
             # The address is the ACCOUNT's sign-in name: never one workspace's
-            # to change when others share the account (#614, decisions §693).
+            # to change when others share the account (#614, decisions §697).
             await assert_sole_membership(db, user_id)
             await _refuse_taken_email(db, org_id, new_email, exclude_user_id=user_id)
             # Assigned inside the savepoint below, not here: any query in

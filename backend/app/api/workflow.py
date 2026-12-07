@@ -590,7 +590,7 @@ async def assign_reviewer(
     # can't enumerate accounts across tenants.
     #
     # "Same org" is an active MEMBERSHIP of the workspace the caller acts in
-    # (#614 Phase 2, decisions §693), not the reviewer's home workspace.
+    # (#614 Phase 2, decisions §697), not the reviewer's home workspace.
     reviewer = await load_member(control_db, reviewer_id, user.workspace_id)
     if not reviewer or not reviewer.is_active:
         raise HTTPException(status_code=404, detail="Reviewer not found")

@@ -192,7 +192,7 @@ async def get_tenant(
                     detail=TOKEN_TENANT_MISMATCH_DETAIL,
                 )
             # And the session's membership in this workspace is still in force
-            # (#614 Phase 2, decisions §693). A workspace that removes someone
+            # (#614 Phase 2, decisions §697). A workspace that removes someone
             # ends their membership, not their account, so the org match above
             # is no longer enough on its own: without this, a route that reads
             # the tenant without resolving the user would still serve a removed

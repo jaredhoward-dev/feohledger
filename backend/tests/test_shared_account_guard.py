@@ -1,5 +1,5 @@
 """Account-level writes refuse an account other workspaces share (#614
-Security items 5 and 8, decisions §693), and a request's account cannot be
+Security items 5 and 8, decisions §697), and a request's account cannot be
 re-bound to another workspace mid-request.
 
 Until Phase 3 no path creates a second membership, so these guards cannot fire

@@ -1,5 +1,5 @@
 """Workspace memberships: the one writer and the readers (#614, ``docs/decisions.md``
-§682, §693).
+§682, §697).
 
 Every account has a membership in its home workspace (``User.organization_id``),
 written in the transaction that creates the account (migration 0169 backfilled
@@ -93,7 +93,7 @@ async def assert_sole_membership(db: AsyncSession, user_id: uuid.UUID) -> None:
 
 
 # ---------------------------------------------------------------------------
-# Readers (#614 Phase 2, ``docs/decisions.md`` §693)
+# Readers (#614 Phase 2, ``docs/decisions.md`` §697)
 # ---------------------------------------------------------------------------
 
 

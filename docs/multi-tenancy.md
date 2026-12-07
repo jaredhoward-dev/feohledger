@@ -161,7 +161,7 @@ When the `X-Tenant-Slug` header is **absent**, `get_tenant_slug` falls back to m
 | `users`                | All users across all tenants — incl. SSO + MFA fields            |
 | `roles`                | Role definitions (admin, ap_manager, ap_clerk, cfo)              |
 | `user_roles`           | Role grants, keyed by membership (`membership_id`, `role_id`)    |
-| `memberships`          | An account's place in a workspace, one row per (user, org). Every session acts through one: its roles (`user_roles` is keyed by membership) and its workspace come from it, and `get_tenant` checks it is still active (decisions §682, §693). Today one per account, its home workspace |
+| `memberships`          | An account's place in a workspace, one row per (user, org). Every session acts through one: its roles (`user_roles` is keyed by membership) and its workspace come from it, and `get_tenant` checks it is still active (decisions §682, §697). Today one per account, its home workspace |
 | `email_verifications`  | Pending self-service signups (token, slug, expires_at)           |
 | `extraction_usage`     | Per-invoice billing rows for platform extraction                 |
 | `card_rebates`         | Per-virtual-card rebate billing rows                             |

@@ -388,7 +388,7 @@ async def _load_plan(session, slug: str) -> TenantDeletionPlan:
     # it (`DELETE FROM users WHERE organization_id = :org`), taking their other
     # memberships and the ids those workspaces' audit and SoD records key on.
     # Refused before anything irreversible, until Phase 3 re-homes them
-    # (#614, decisions §693). Today no account has a second membership.
+    # (#614, decisions §697). Today no account has a second membership.
     shared = (
         await session.execute(
             text(

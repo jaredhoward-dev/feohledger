@@ -82,7 +82,7 @@ def create_access_token_with_jti(
     `rat` records when this token was minted, so a client can time its
     renewal without trusting its own clock against ours.
 
-    A session belongs to ONE membership (#614 Phase 2, decisions §693): `org`
+    A session belongs to ONE membership (#614 Phase 2, decisions §697): `org`
     is the membership's workspace and `mid` its id, and the resolver
     (`get_authenticated_user`) loads exactly that membership. Every sign-in
     path passes `membership_id`; only a test helper may omit it, which mints
@@ -229,7 +229,7 @@ async def get_authenticated_user(
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
 
-    # The session's membership (#614 Phase 2, decisions §693): the account acts
+    # The session's membership (#614 Phase 2, decisions §697): the account acts
     # in the token's workspace, with that membership's roles, and only while
     # the workspace has not ended it. Answered with the same 401 as a missing
     # account, so a removed member learns nothing more than a deleted one.
