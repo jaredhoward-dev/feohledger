@@ -3,8 +3,13 @@ import type { Locator, Page } from '@playwright/test';
 import { NAV } from '#lib/nav.ts';
 import { CARD_STATUSES } from '#lib/types/payment.ts';
 
-import { expect, stubPartnerCapability, test } from '../fixtures/helpers';
+import { escapeRegExp, expect, stubPartnerCapability, test } from '../fixtures/helpers';
 import { exceptionSummary } from '../exceptions/summary';
+import { messages as deSettings } from '#lib/i18n/locales/settings/de.ts';
+import { messages as esSettings } from '#lib/i18n/locales/settings/es.ts';
+import { messages as frSettings } from '#lib/i18n/locales/settings/fr.ts';
+import { messages as jaSettings } from '#lib/i18n/locales/settings/ja.ts';
+import { messages as ptBRSettings } from '#lib/i18n/locales/settings/pt-BR.ts';
 
 /**
  * A list page must not move under the reader when its data lands.
@@ -337,6 +342,16 @@ const LOCALE_SIZED_VIEWS: (ListPage & { fixedTable: string; label: string })[] =
  * UMA DECISÃO", "COMPARTILHADA"; ja "エスカレーション済み").
  */
 const OVERFLOW_LOCALES = ['de', 'es', 'fr', 'pt-BR', 'ja'] as const;
+
+/** Each overflow locale's partner-row "Detach" label: the button the partner
+ *  table arms is found by its accessible name, not by its place in the row. */
+const PARTNER_DETACH_LABEL: Record<(typeof OVERFLOW_LOCALES)[number], string> = {
+	de: deSettings['admin.partner.row.detach'],
+	es: esSettings['admin.partner.row.detach'],
+	fr: frSettings['admin.partner.row.detach'],
+	'pt-BR': ptBRSettings['admin.partner.row.detach'],
+	ja: jaSettings['admin.partner.row.detach']
+};
 
 /**
  * Sidebar destinations deliberately outside the budget, each with its reason.
@@ -1098,10 +1113,16 @@ test.describe('fixed list tables fit their longest locale', () => {
 				}
 				if (href === '/admin/partner') {
 					await expect(table.locator('tbody tr')).toHaveCount(PARTNER_OVERVIEW.children.length);
-					// Arm the first row's Detach (its last action; "Add member" sits
-					// beside it since #614 Phase 3): with its confirm label (fr
-					// "Confirmer le détachement") the cell holds its widest content.
-					await table.locator('tbody tr').first().locator('td.actions button').last().click();
+					// Arm the first row's Detach, found by its localized name: with its
+					// confirm label (fr "Confirmer le détachement") beside the row's
+					// other actions, the cell holds its widest content.
+					await table
+						.locator('tbody tr')
+						.first()
+						.getByRole('button', {
+							name: new RegExp(escapeRegExp(PARTNER_DETACH_LABEL[locale]))
+						})
+						.click();
 					await expect(table.locator('td.actions button.armed')).toHaveCount(1);
 				}
 				if (label === '/payments cards') {
