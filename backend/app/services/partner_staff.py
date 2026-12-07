@@ -397,9 +397,11 @@ async def record_ended(
 
 
 async def revoke_ended_sessions(ended: list[EndedMembership]) -> int:
-    """Revoke each ended person's sessions in that child. Never raises: the
-    memberships are already ended, which the auth resolver enforces on every
-    request regardless."""
+    """After the commit: revoke each ended person's sessions in that child,
+    and tell whoever can act when a child was left with no admin
+    (:func:`notify_left_without_admin`). Never raises: the memberships are
+    already ended, which the auth resolver enforces on every request
+    regardless."""
     from app.services.session_management import revoke_membership_sessions
 
     total = 0
@@ -408,7 +410,119 @@ async def revoke_ended_sessions(ended: list[EndedMembership]) -> int:
             total += len(await revoke_membership_sessions(e.user_id, e.child_id))
         except Exception:  # noqa: BLE001 — ended memberships are refused on every request anyway
             logger.exception("Session revoke failed for an ended partner membership")
+    if any(e.was_admin for e in ended):
+        await notify_left_without_admin({e.child_id for e in ended if e.was_admin})
     return total
+
+
+async def _user_managers(db: AsyncSession, org_id: uuid.UUID) -> list[User]:
+    """Active members of ``org_id`` holding `user.manage` through a role:
+    `admin` (system) or a custom role granting it."""
+    from app.api.permissions import PERM_USER_MANAGE
+
+    stmt = (
+        select(User)
+        .join(Membership, Membership.user_id == User.id)
+        .join(UserRole, UserRole.membership_id == Membership.id)
+        .join(Role, Role.id == UserRole.role_id)
+        .where(
+            Membership.organization_id == org_id,
+            Membership.is_active.is_(True),
+            User.is_active.is_(True),
+            (Role.name == ROLE_ADMIN) & Role.organization_id.is_(None)
+            | (Role.organization_id == org_id) & Role.permissions.contains([PERM_USER_MANAGE]),
+        )
+        .distinct()
+    )
+    return list((await db.execute(stmt)).scalars().all())
+
+
+def no_admin_email(
+    *, to: str, full_name: str, child_name: str, partner_name: str, for_partner: bool
+):
+    """The notice that a client workspace was left with no admin."""
+    from app.services.email_adapters.base import EmailMessage
+
+    if for_partner:
+        what = (
+            f"A member of {partner_name} who was the only admin of {child_name} left "
+            f"{partner_name}, so their access to {child_name} ended. {child_name} now has "
+            "no admin: nobody there can manage its users or settings.\n\n"
+            f"Ask {child_name}'s owner to contact FeohLedger support, who can restore an "
+            "admin once the owner is verified. If one of their own people manages users, "
+            "they can give someone the admin role in Users."
+        )
+    else:
+        what = (
+            f"The only admin of {child_name} was a member of {partner_name} and has left "
+            f"{partner_name}, so {child_name} now has no admin.\n\n"
+            "You manage users there: open Users and give the admin role to one of your "
+            "own people. Otherwise, contact FeohLedger support to restore an admin."
+        )
+    return EmailMessage(
+        to=to,
+        subject=f"{child_name} has no admin on FeohLedger",
+        body_text=f"Hi {full_name},\n\n{what}\n",
+    )
+
+
+async def notify_left_without_admin(child_ids: set[uuid.UUID]) -> int:
+    """For each child that now has no active admin: email the partner's
+    admins and the child's remaining members who manage users (§703). After
+    the commit, on its own session, best-effort; how many were sent."""
+    from app.database import control_session_factory
+    from app.services.email_adapters import get_email_adapter
+
+    sent = 0
+    try:
+        async with control_session_factory() as db:
+            for child_id in child_ids:
+                if await admins_left(db, child_id, excluding=set()):
+                    continue
+                child = await db.get(Organization, child_id)
+                if child is None:
+                    continue
+                partner = (
+                    await db.get(Organization, child.parent_org_id) if child.parent_org_id else None
+                )
+                partner_name = partner.name if partner is not None else "your partner"
+                recipients: list[tuple[User, bool]] = []
+                if partner is not None:
+                    recipients += [
+                        (u, True)
+                        for u in await _user_managers(db, partner.id)
+                        if await _holds_admin(db, u.id, partner.id)
+                    ]
+                recipients += [(u, False) for u in await _user_managers(db, child_id)]
+                for user, for_partner in recipients:
+                    try:
+                        await get_email_adapter().send(
+                            no_admin_email(
+                                to=user.email,
+                                full_name=user.full_name,
+                                child_name=child.name,
+                                partner_name=partner_name,
+                                for_partner=for_partner,
+                            )
+                        )
+                        sent += 1
+                    except Exception as exc:  # noqa: BLE001 — a notice never undoes the removal
+                        logger.error(
+                            "No-admin notice failed (user=%s): %s", user.id, type(exc).__name__
+                        )
+    except Exception:  # noqa: BLE001 — best-effort after the commit
+        logger.exception("No-admin notices failed")
+    return sent
+
+
+async def _holds_admin(db: AsyncSession, user_id: uuid.UUID, org_id: uuid.UUID) -> bool:
+    stmt = _active_admins(org_id).where(Membership.user_id == user_id)
+    return (await db.execute(stmt.limit(1))).first() is not None
+
+
+async def workspace_has_admin(db: AsyncSession, org_id: uuid.UUID) -> bool:
+    """For the in-app notice a workspace with no admin shows its users."""
+    return await admins_left(db, org_id, excluding=set())
 
 
 async def offboard_partner_staff(
@@ -426,11 +540,15 @@ async def offboard_partner_staff(
     child's row first. The caller commits and then calls
     :func:`revoke_ended_sessions`, and, when not ``strict``,
     :func:`record_ended`."""
-    ending = await partner_path_memberships(db, partner_id=partner_id, user_ids=user_ids)
+    # Pending invitations first, then who joined, as detach does: an
+    # acceptance in flight holds its invitation row, so the withdrawal waits
+    # for it and the listing below then sees the membership it wrote
+    # (money-path re-review A).
     emails = list(
         (await db.execute(select(User.email).where(User.id.in_(user_ids)))).scalars().all()
     )
     await withdraw_pending_partner_invitations(db, partner_id=partner_id, emails=emails)
+    ending = await partner_path_memberships(db, partner_id=partner_id, user_ids=user_ids)
     if not ending:
         return []
     ended = await end_memberships(db, ending)

@@ -400,13 +400,15 @@ async def jit_provision(
         from app.services import email_budget
         from app.services.rate_limit import RateLimitExceeded
 
+        # Reserved per distinct address before the lookup: pressing sign-in
+        # again spends nothing more (`services/email_budget`).
         try:
-            await email_budget.check(org.id)
+            reservation = await email_budget.reserve(org.id, email)
         except RateLimitExceeded:
             raise EmailInOtherWorkspace() from None
         if await email_holder(db, email, org.id) == HELD_ELSEWHERE:
-            await email_budget.spend(org.id)
-            raise EmailInOtherWorkspace()
+            raise EmailInOtherWorkspace()  # the reservation stands: the spend
+        await reservation.release()
         full_name = (
             claims.get("name")
             or f"{claims.get('given_name', '')} {claims.get('family_name', '')}".strip()

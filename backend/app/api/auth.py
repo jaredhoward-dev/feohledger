@@ -345,7 +345,22 @@ async def _user_response(
         is_partner=bool(org is not None and org.is_partner),
         locale=user.locale,
         legal_acceptance_required=bool(await legal_acceptance.missing_documents(db, user.id)),
+        **(await _no_admin_notice(db, org)),
     )
+
+
+async def _no_admin_notice(db: AsyncSession, org: Organization | None) -> dict:
+    """Whether this workspace has no active admin, and its managing partner's
+    name for the notice (§703)."""
+    from app.services.partner_staff import workspace_has_admin
+
+    if org is None or await workspace_has_admin(db, org.id):
+        return {}
+    partner = await db.get(Organization, org.parent_org_id) if org.parent_org_id else None
+    return {
+        "workspace_without_admin": True,
+        "no_admin_contact": partner.name if partner is not None else None,
+    }
 
 
 async def _send_email_otp(user: User, code: str) -> None:

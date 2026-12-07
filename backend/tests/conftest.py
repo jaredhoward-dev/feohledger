@@ -29,12 +29,23 @@ class _FakeSortedSet:
     def __init__(self) -> None:
         self.store: dict[str, list[tuple[str, float]]] = {}
 
-    def zadd(self, key, mapping) -> None:
-        # Redis semantics: a member is held once; re-adding it moves its score.
+    def zadd(self, key, mapping) -> int:
+        # Redis semantics: a member is held once; re-adding it moves its score,
+        # and the reply counts only the members that were new.
         entries = self.store.setdefault(key, [])
+        added = 0
         for member, score in mapping.items():
+            if not any(m == member for m, _ in entries):
+                added += 1
             entries[:] = [(m, s) for m, s in entries if m != member]
             entries.append((member, score))
+        return added
+
+    def zrem(self, key, *members) -> int:
+        before = len(self.store.get(key, []))
+        if key in self.store:
+            self.store[key] = [(m, s) for m, s in self.store[key] if m not in members]
+        return before - len(self.store.get(key, []))
 
     def zremrangebyscore(self, key, low, high) -> None:
         if key in self.store:
@@ -86,8 +97,7 @@ class _FakePipeline:
                 self._sset.zremrangebyscore(call[1], call[2], call[3])
                 results.append(None)
             elif op == "zadd":
-                self._sset.zadd(call[1], call[2])
-                results.append(None)
+                results.append(self._sset.zadd(call[1], call[2]))
             elif op == "zcard":
                 results.append(self._sset.zcard(call[1]))
             elif op == "incr":
@@ -112,6 +122,9 @@ class _FakeRedis:
 
     async def zrange(self, key, start, stop, withscores=False):
         return self.sset.zrange(key, start, stop, withscores=withscores)
+
+    async def zrem(self, key, *members) -> int:
+        return self.sset.zrem(key, *members)
 
     async def set(
         self,

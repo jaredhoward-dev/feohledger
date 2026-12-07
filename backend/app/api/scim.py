@@ -53,7 +53,7 @@ from app.services.admin_lockout import (
     role_names_for,
 )
 from app.services.audit_dispatch import dispatch_auth_audit
-from app.services.identity_provisioning import HELD_HERE, email_holder
+from app.services.identity_provisioning import HELD_ELSEWHERE, HELD_HERE, email_holder
 from app.services.memberships import (
     add_home_membership,
     bind_membership,
@@ -232,8 +232,10 @@ async def _refuse_taken_username(
     # The workspace's budget on "taken elsewhere" answers, shared with the
     # admin path and SSO (decisions §291, §703): once spent, every create or
     # rename waits out the window, a free address included.
+    # Reserved per distinct address before the lookup (`services/email_budget`):
+    # an IdP retrying the same create spends nothing more.
     try:
-        await email_budget.check(org.id)
+        reservation = await email_budget.reserve(org.id, email)
     except RateLimitExceeded:
         raise _scim_http_error(
             429,
@@ -241,7 +243,13 @@ async def _refuse_taken_username(
             "and renaming users is paused for up to an hour.",
             "tooMany",
         ) from None
-    holder = await email_holder(db, email, org.id, exclude_user_id=exclude_user_id)
+    try:
+        holder = await email_holder(db, email, org.id, exclude_user_id=exclude_user_id)
+    except Exception:
+        await reservation.release()
+        raise
+    if holder != HELD_ELSEWHERE:
+        await reservation.release()
     if holder is None:
         return
     if holder == HELD_HERE:
@@ -250,7 +258,7 @@ async def _refuse_taken_username(
         )
     # An account elsewhere is never joined to this workspace by SCIM: the
     # person accepts an invitation by signing in (#614 Phase 3, decisions §703).
-    await email_budget.spend(org.id)
+    # The reservation stands: it is the spend.
     raise _scim_http_error(
         409,
         f"userName {email} already has a FeohLedger account. SCIM cannot add an existing "

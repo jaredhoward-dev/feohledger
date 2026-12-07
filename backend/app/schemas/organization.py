@@ -150,6 +150,15 @@ class BrandConfig(BaseModel):
         return (v or "").strip()
 
 
+class BrandingResponse(BrandConfig):
+    """`GET`/`PUT /organization/branding`'s answer: the brand, plus whether
+    the stored `tenant_url_template` is the operator-confirmed one mailed links
+    are built on (decisions §703). A stored value without the operator's
+    confirmation is shown, but no link uses it. Read-only: never accepted."""
+
+    tenant_url_template_confirmed: bool = False
+
+
 class CustomDomainsConfig(BaseModel):
     """The tenant's registered white-label vanity hostnames.
 

@@ -85,9 +85,6 @@ from app.services.memberships import (
 )
 from app.services.rate_limit import (
     RateLimitExceeded,
-    auth_identity_key,
-    check_auth_failures,
-    record_auth_failure,
 )
 from app.services.role_grants import admin_only_system_roles, grant_refusal, holds_admin
 from app.services.session_management import revoke_membership_sessions, revoke_user_sessions
@@ -758,18 +755,15 @@ async def _lock_org_for_adds(db: AsyncSession, org_id: uuid.UUID) -> None:
     )
 
 
-async def _check_email_budget(org_id: uuid.UUID) -> None:
-    """429 once this workspace has spent its budget. Checked BEFORE any lookup,
-    so a throttled sweep learns nothing more, and once spent EVERY add and
-    email rename waits, a free address included: refusing only the taken ones
-    would make the 429 itself the oracle."""
+async def _reserve_email_budget(org_id: uuid.UUID, email: str) -> email_budget.Reservation:
+    """Reserve ``email``'s place in this workspace's budget BEFORE any lookup
+    (atomic, per distinct address, `services/email_budget`): a throttled
+    sweep learns nothing more, and once spent EVERY add and email rename of a
+    new address waits, a free one included: refusing only the taken ones
+    would make the 429 itself the oracle. The caller keeps it when the answer
+    met an account elsewhere and releases it otherwise."""
     try:
-        await check_auth_failures(
-            EMAIL_COLLISION_SCOPE,
-            auth_identity_key(str(org_id)),
-            limit=EMAIL_COLLISION_LIMIT,
-            window_seconds=EMAIL_COLLISION_WINDOW_SECONDS,
-        )
+        return await email_budget.reserve(org_id, email, limit=EMAIL_COLLISION_LIMIT)
     except RateLimitExceeded as exc:
         # Said in words, so an admin onboarding people knows why and that it
         # lifts on its own.
@@ -780,12 +774,8 @@ async def _check_email_budget(org_id: uuid.UUID) -> None:
         ) from exc
 
 
-async def _spend_email_budget(org_id: uuid.UUID) -> None:
-    await record_auth_failure(
-        EMAIL_COLLISION_SCOPE,
-        auth_identity_key(str(org_id)),
-        window_seconds=EMAIL_COLLISION_WINDOW_SECONDS,
-    )
+async def _spend_email_budget(org_id: uuid.UUID, email: str) -> None:
+    await email_budget.spend(org_id, email)
 
 
 async def _refuse_taken_email(
@@ -803,8 +793,15 @@ async def _refuse_taken_email(
     elsewhere cannot be taken over by renaming someone else's account onto it.
     The second names no workspace and no account, and spends the budget above.
     """
-    await _check_email_budget(org_id)
-    await _refuse_held_email(db, org_id, email, exclude_user_id=exclude_user_id)
+    reservation = await _reserve_email_budget(org_id, email)
+    try:
+        await _refuse_held_email(db, org_id, email, exclude_user_id=exclude_user_id)
+    except HTTPException as exc:
+        if exc.detail == EMAIL_IN_OTHER_WORKSPACE_DETAIL:
+            reservation.keep()
+        raise
+    finally:
+        await reservation.release()
 
 
 async def _refuse_held_email(
@@ -825,7 +822,7 @@ async def _refuse_held_email(
         return
     if holder == HELD_HERE:
         raise HTTPException(status_code=409, detail=EMAIL_IN_THIS_WORKSPACE_DETAIL)
-    await _spend_email_budget(org_id)
+    await _spend_email_budget(org_id, email)
     raise HTTPException(status_code=409, detail=EMAIL_IN_OTHER_WORKSPACE_DETAIL)
 
 
@@ -975,7 +972,33 @@ async def create_user(
     # is checked and spent in order and a burst of parallel adds cannot all
     # pass it before any spends (security review M4).
     await _lock_org_for_adds(db, org_id)
-    await _check_email_budget(org_id)
+    reservation = await _reserve_email_budget(org_id, email)
+    try:
+        return await _add_reserved(
+            db,
+            body=body,
+            email=email,
+            user=user,
+            org_id=org_id,
+            host=host,
+            reservation=reservation,
+        )
+    finally:
+        # Given back unless an account elsewhere was met (`email_budget`).
+        await reservation.release()
+
+
+async def _add_reserved(
+    db: AsyncSession,
+    *,
+    body: CreateUserRequest,
+    email: str,
+    user: User,
+    org_id: uuid.UUID,
+    host: str | None,
+    reservation: email_budget.Reservation,
+):
+    """The rest of :func:`create_user`, under the address's reservation."""
     # Already here, as a member OR as a pending invitation: the same refusal
     # either way, so adding an address a second time answers alike whether
     # the first add made an account or an invitation (fraudster review H1).
@@ -1025,6 +1048,7 @@ async def create_user(
             existing = await membership_invitations.account_for_email(db, email)
             if existing is None:  # pragma: no cover - the insert failed on it
                 raise
+    reservation.keep()  # the answer met an account elsewhere: the spend
     return await _invite_existing_account(
         db,
         body=body,
@@ -1171,9 +1195,6 @@ async def _invite_existing_account(
         ),
         log_ref=f"invitation={invitation.id}",
     )
-    # One unit of the §291 budget, as the refusal this replaces spent; spent
-    # before the commit releases the add lock.
-    await _spend_email_budget(org_id)
     await db.commit()
 
     await dispatch_auth_audit(
@@ -1276,6 +1297,13 @@ async def update_user(
         sorted(set(body.role_names)) if body.role_names is not None else previous_role_names
     )
     new_is_active = body.is_active if body.is_active is not None else was_active
+    if was_active and not new_is_active:
+        # A deactivation ends memberships elsewhere when the person is a
+        # partner's staff (`_members_leaving`): the account row first, as a
+        # delete takes it and as an acceptance does, so the two serialize
+        # (money-path re-review A). After the step-up, whose own commit would
+        # release it.
+        await _lock_account(db, target.id)
     await _guard_against_last_admin_lockout(
         db,
         org_id=org_id,

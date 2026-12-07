@@ -126,6 +126,11 @@ class UserResponse(BaseModel):
     # shows its blocking accept step until `POST /api/auth/legal-acceptance`
     # records it (decisions §495).
     legal_acceptance_required: bool = False
+    # The workspace has no active admin (a partner's leaver was its last one,
+    # decisions §703): the SPA shows every user a notice naming who to
+    # contact, `no_admin_contact` (the managing partner's name), if any.
+    workspace_without_admin: bool = False
+    no_admin_contact: str | None = None
 
     model_config = {"from_attributes": True}
 

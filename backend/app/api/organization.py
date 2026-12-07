@@ -27,6 +27,7 @@ from app.models.user import User
 from app.schemas.auth import STEP_UP_OPERATION_SCIM_TOKEN_MINT, MFAStepUpRequest
 from app.schemas.organization import (
     BrandConfig,
+    BrandingResponse,
     CompanyProfile,
     CustomDomainsConfig,
     InvoiceDefaults,
@@ -37,6 +38,7 @@ from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_o
 from app.services.billing.entitlements import live_plan_codes
 from app.services.billing.plan_catalog import FEATURE_SCIM
 from app.services.brand_template import (
+    MARKER,
     TENANT_URL_TEMPLATE_OPERATOR_ONLY,
     TemplateOperatorOnly,
     guard_brand_write,
@@ -901,7 +903,7 @@ def _resolve_brand(org: Organization) -> BrandConfig:
         return BrandConfig()
 
 
-@router.get("/branding", response_model=BrandConfig)
+@router.get("/branding", response_model=BrandingResponse)
 async def get_branding(
     org: Organization = Depends(get_tenant),
     user: User = Depends(get_current_user),
@@ -913,10 +915,10 @@ async def get_branding(
     theme itself, not just admins. Only the mutate path is admin-only. Empty
     fields mean "use the platform default" on the client.
     """
-    return _resolve_brand(org)
+    return _branding_response(org.settings, _resolve_brand(org))
 
 
-@router.put("/branding", response_model=BrandConfig)
+@router.put("/branding", response_model=BrandingResponse)
 async def update_branding(
     body: BrandConfig,
     org: Organization = Depends(get_tenant),
@@ -996,9 +998,24 @@ async def update_branding(
     # Echo what was STORED, not what was sent: a caller that omitted
     # `sso_callback_base_url` had its existing value carried forward above, and
     # returning the request body verbatim would tell it the field is now empty.
-    return body.model_copy(
-        update={"sso_callback_base_url": new_brand.get("sso_callback_base_url") or ""}
+    return _branding_response(
+        {"brand": new_brand},
+        body.model_copy(
+            update={"sso_callback_base_url": new_brand.get("sso_callback_base_url") or ""}
+        ),
     )
+
+
+def _branding_response(org_settings, brand: BrandConfig) -> BrandingResponse:
+    """The brand plus whether its link URL is the operator-confirmed one."""
+    raw = (org_settings or {}).get("brand") if isinstance(org_settings, dict) else None
+    confirmed = bool(
+        isinstance(raw, dict)
+        and raw.get(MARKER) is True
+        and isinstance(raw.get("tenant_url_template"), str)
+        and raw["tenant_url_template"].strip()
+    )
+    return BrandingResponse(**brand.model_dump(), tenant_url_template_confirmed=confirmed)
 
 
 def _resolve_custom_domains(org: Organization) -> list[str]:

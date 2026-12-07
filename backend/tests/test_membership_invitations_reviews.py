@@ -12,9 +12,11 @@ from __future__ import annotations
 
 import asyncio
 import uuid
+from contextlib import asynccontextmanager
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import select, text, update
+from sqlalchemy.exc import DBAPIError
 
 from app.models.api_key import ApiKey
 from app.models.membership import Membership
@@ -121,28 +123,183 @@ async def test_removing_a_staffer_from_the_partner_ends_their_client_access(
 # --- Accept vs detach (money-path 1, fraudster M1, security M2) -------------
 
 
-async def test_a_detach_and_an_acceptance_at_once_never_leave_partner_access(
+async def _wait_until_something_waits_on_a_lock(realdb, timeout: float = 15.0) -> None:
+    """Return once a backend in this database is waiting on a row lock."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while True:
+        async with realdb.control_sessionmaker()() as s:
+            waiting = (
+                await s.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                    )
+                )
+            ).scalar_one()
+        if waiting:
+            return
+        assert loop.time() < deadline, "nothing blocked on the held lock"
+        await asyncio.sleep(0.05)
+
+
+async def _is_row_locked(realdb, table: str, row_id) -> bool:
+    """Whether another transaction holds a lock on ``table``'s row: a NOWAIT
+    `FOR UPDATE` from a fresh session fails then (it conflicts with a shared
+    lock too)."""
+    async with realdb.control_sessionmaker()() as s:
+        try:
+            await s.execute(
+                text(f"SELECT 1 FROM {table} WHERE id = :id FOR UPDATE NOWAIT"),
+                {"id": row_id},
+            )
+        except DBAPIError:
+            return True
+        finally:
+            await s.rollback()
+    return False
+
+
+@asynccontextmanager
+async def _holding_row(realdb, table: str, row_id):
+    """Hold ``table``'s row FOR UPDATE in a separate session until the block
+    exits: the lock the other side of a race takes first."""
+    holder = realdb.control_sessionmaker()()
+    try:
+        await holder.execute(
+            text(f"SELECT 1 FROM {table} WHERE id = :id FOR UPDATE"), {"id": row_id}
+        )
+        yield
+    finally:
+        await holder.rollback()
+        await holder.close()
+
+
+async def _accept_task(realdb, key: str, role: str, token: str):
+    session = await _home_token(realdb, key, role)
+
+    async def _go():
+        async with _token_client(realdb, key, session) as c:
+            return await c.post("/api/auth/invitations/accept", json={"token": token})
+
+    return asyncio.create_task(_go())
+
+
+async def test_an_acceptance_waits_for_a_detach_before_it_touches_the_invitation(
     realdb, monkeypatch, links, cleanup
 ):
+    """A detach holds the client workspace's row while it withdraws and ends:
+    an acceptance of a partner invitation waits for that row (shared) before
+    it locks the invitation, so it never writes a membership the detach did
+    not see."""
     sent = capture_outbox(monkeypatch)
     a, b = realdb.info("a"), realdb.info("b")
     async with _b_child_of_a(realdb, provisioned=True):
-        assert (await _partner_invite(realdb, "ap_clerk", ["cfo"])).status_code == 201
-        token = _accept_token(sent[-1])
-        session = await _home_token(realdb, "a", "ap_clerk")
-
-        async def _accept():
-            async with _token_client(realdb, "a", session) as c:
-                r = await c.post("/api/auth/invitations/accept", json={"token": token})
-                return r.status_code
-
-        async def _detach():
-            async with realdb.client(key="a", role="admin") as c:
-                return (await c.delete(f"/api/partner/children/{b.org_id}")).status_code
-
-        await asyncio.gather(_accept(), _detach())
+        invited = await _partner_invite(realdb, "ap_clerk", ["cfo"])
+        assert invited.status_code == 201
+        inv_id = invited.json()["invitation_id"]
+        async with _holding_row(realdb, "organizations", b.org_id):
+            task = await _accept_task(realdb, "a", "ap_clerk", _accept_token(sent[-1]))
+            await _wait_until_something_waits_on_a_lock(realdb)
+            assert not task.done()
+            assert not await _is_row_locked(realdb, "membership_invitations", inv_id)
+        r = await task
+        assert r.status_code == 200, r.text
+        # And a detach then ends it.
+        async with realdb.client(key="a", role="admin") as c:
+            assert (await c.delete(f"/api/partner/children/{b.org_id}")).status_code == 200
     joined = await _membership(realdb, a.users["ap_clerk"], b.org_id)
     assert joined is None or not joined.is_active
+
+
+async def test_an_acceptance_takes_the_account_row_before_anything_else(
+    realdb, monkeypatch, links, cleanup
+):
+    """Every removal of a person (delete, bulk delete, deactivation, leave,
+    SCIM) takes their account row first; an acceptance does too, before the
+    workspace row and the invitation, so the two never hold each other's
+    next lock (money-path re-review B)."""
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer = a.users["ap_clerk"]
+    async with _b_child_of_a(realdb, provisioned=True):
+        invited = await _partner_invite(realdb, "ap_clerk", ["ap_clerk"])
+        inv_id = invited.json()["invitation_id"]
+        async with _holding_row(realdb, "users", staffer):
+            task = await _accept_task(realdb, "a", "ap_clerk", _accept_token(sent[-1]))
+            await _wait_until_something_waits_on_a_lock(realdb)
+            assert not task.done()
+            # Blocked on the account, holding neither of the later locks.
+            assert not await _is_row_locked(realdb, "membership_invitations", inv_id)
+            assert not await _is_row_locked(realdb, "organizations", b.org_id)
+        assert (await task).status_code == 200
+
+
+@pytest.mark.parametrize("how", ["deactivate", "delete"])
+async def test_a_removal_takes_the_account_row_before_the_workspace_row(
+    realdb, monkeypatch, links, session_redis, cleanup, how
+):
+    """The other half of the one lock order: a deactivation and a delete wait
+    for the person's account row before they lock the workspace row (the
+    last-admin guard's)."""
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    async with realdb.client(key="a", role="admin") as c:
+        made = await c.post(
+            "/api/admin/users",
+            json={
+                "email": f"order-{uuid.uuid4().hex[:8]}@example.test",
+                "full_name": "Lock Order",
+                "role_names": ["ap_clerk"],
+            },
+        )
+        assert made.status_code == 201, made.text
+        target = made.json()["id"]
+
+        async def _remove():
+            if how == "delete":
+                return await c.delete(f"/api/admin/users/{target}")
+            return await c.patch(f"/api/admin/users/{target}", json={"is_active": False})
+
+        async with _holding_row(realdb, "users", uuid.UUID(target)):
+            task = asyncio.create_task(_remove())
+            await _wait_until_something_waits_on_a_lock(realdb)
+            assert not task.done()
+            assert not await _is_row_locked(realdb, "organizations", a.org_id)
+        r = await task
+        assert r.status_code in (200, 204), r.text
+        if how == "deactivate":
+            assert (await c.delete(f"/api/admin/users/{target}")).status_code == 204
+
+
+async def test_deactivating_a_staffer_while_they_accept_leaves_them_nothing(
+    realdb, monkeypatch, links, session_redis, cleanup
+):
+    """Both sides queue on the staffer's account row; whichever goes first,
+    the staffer ends with no active membership in the client: an acceptance
+    after the deactivation is refused (no longer the partner's staff), and a
+    deactivation after the acceptance ends what it wrote."""
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer = a.users["ap_clerk"]
+    async with _b_child_of_a(realdb, provisioned=True):
+        assert (await _partner_invite(realdb, "ap_clerk", ["cfo"])).status_code == 201
+        token = _accept_token(sent[-1])
+        async with realdb.client(key="a", role="admin") as c:
+            async with _holding_row(realdb, "users", staffer):
+                accept = await _accept_task(realdb, "a", "ap_clerk", token)
+                deactivate = asyncio.create_task(
+                    c.patch(f"/api/admin/users/{staffer}", json={"is_active": False})
+                )
+                await _wait_until_something_waits_on_a_lock(realdb)
+            accepted, deactivated = await asyncio.gather(accept, deactivate)
+            assert deactivated.status_code == 200, deactivated.text
+            assert accepted.status_code in (200, 410), accepted.text
+            joined = await _membership(realdb, staffer, b.org_id)
+            assert joined is None or not joined.is_active
+            assert (
+                await c.patch(f"/api/admin/users/{staffer}", json={"is_active": True})
+            ).status_code == 200
 
 
 # --- Who chose the roles (money-path 3) --------------------------------------
@@ -167,6 +324,46 @@ async def test_acceptance_re_checks_whoever_last_set_the_roles(realdb, monkeypat
         # not (here: b's admin) fails the re-check.
         inv.roles_set_by_id = b.users["admin"]
         await s.commit()
+    session = await _home_token(realdb, "b", "ap_clerk")
+    async with _token_client(realdb, "b", session) as c:
+        r = await c.post("/api/auth/invitations/accept", json={"token": _accept_token(sent[-1])})
+    assert r.status_code == 410
+    assert await _membership(realdb, b.users["ap_clerk"], a.org_id) is None
+
+
+async def test_deleting_whoever_edited_the_roles_refuses_the_acceptance(
+    realdb, monkeypatch, links, cleanup
+):
+    """The editor's account deleted (`roles_set_by_id` set NULL): the edited
+    roles had only the editor's authority, so acceptance refuses rather than
+    falling back to the original inviter's (money-path re-review C)."""
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    resp = await _invite(realdb, roles=["ap_clerk"])
+    row_id = resp.json()["id"]
+    editor_id = uuid.uuid4()
+    async with realdb.control_sessionmaker()() as s:
+        s.add(
+            User(
+                id=editor_id,
+                email=f"editor-{editor_id.hex[:8]}@example.test",
+                full_name="Editor",
+                hashed_password=None,
+                organization_id=a.org_id,
+                must_change_password=False,
+            )
+        )
+        await s.flush()
+        inv = await s.get(MembershipInvitation, uuid.UUID(row_id))
+        inv.roles_set_by_id = editor_id  # as an edit by that person records
+        await s.commit()
+    async with realdb.control_sessionmaker()() as s:
+        await s.delete(await s.get(User, editor_id))
+        await s.commit()
+    async with realdb.control_sessionmaker()() as s:
+        inv = await s.get(MembershipInvitation, uuid.UUID(row_id))
+        assert inv.roles_set_by_id is None
+        assert inv.invited_by_id == a.users["admin"]  # the fallback that is refused
     session = await _home_token(realdb, "b", "ap_clerk")
     async with _token_client(realdb, "b", session) as c:
         r = await c.post("/api/auth/invitations/accept", json={"token": _accept_token(sent[-1])})
@@ -696,11 +893,14 @@ async def test_the_detach_preview_counts_what_the_detach_ends(
     capture_outbox(monkeypatch)
     async with _b_child_of_a(realdb) as (a, b):
         assert (await _partner_invite(realdb, "ap_clerk", ["ap_clerk"])).status_code == 201
+        b_name = await _org_name(realdb, b.org_id)
         async with realdb.client(key="a", role="admin") as c:
             preview = await c.get(f"/api/partner/children/{b.org_id}/detach-preview")
             assert preview.status_code == 200, preview.text
             assert preview.json() == {
                 "members_ending": 0,
+                "members": [],
+                "child_name": b_name,
                 "invitations_pending": 1,
                 "leaves_no_admin": False,
             }
@@ -713,3 +913,157 @@ async def test_the_detach_preview_counts_what_the_detach_ends(
             detached = await c.delete(f"/api/partner/children/{b.org_id}")
         assert detached.status_code == 200, detached.text
         assert detached.json() == {"members_ended": 0, "invitations_withdrawn": 1}
+
+
+# --- The budget counts distinct addresses, atomically (security N1, N2) -----
+
+
+def _budget_on(monkeypatch, limit: int) -> None:
+    from app.api import admin as admin_api
+    from app.config import settings as app_settings
+    from app.services import email_budget
+
+    monkeypatch.setattr(app_settings, "rate_limit_enabled", True)
+    monkeypatch.setattr(email_budget, "LIMIT", limit)
+    monkeypatch.setattr(admin_api, "EMAIL_COLLISION_LIMIT", limit)
+
+
+async def _budget_count(org_id) -> int:
+    from app.services import email_budget, rate_limit
+
+    r = await rate_limit.get_redis()
+    return len(await r.zrange(email_budget._key(org_id), 0, -1))
+
+
+def _held(realdb) -> list[str]:
+    return [realdb.email("b", role) for role in ("admin", "ap_manager", "ap_clerk", "cfo")]
+
+
+async def test_admin_add_repeats_never_reach_the_limit_and_a_burst_cannot_pass_it(
+    realdb, monkeypatch, links, cleanup
+):
+    from tests.test_membership_invitations import _withdraw_all
+
+    capture_outbox(monkeypatch)
+    _budget_on(monkeypatch, 1)
+    a = realdb.info("a")
+    held = _held(realdb)
+    body = {"full_name": "Repeat", "role_names": ["ap_clerk"]}
+    async with realdb.client(key="a", role="admin") as c:
+        first = await c.post("/api/admin/users", json={**body, "email": held[0]})
+        assert first.status_code == 201, first.text
+        for _ in range(3):  # a manage-role holder repeating one address
+            again = await c.post("/api/admin/users", json={**body, "email": held[0]})
+            assert again.status_code == 409, again.text
+        free = await c.post(
+            "/api/admin/users",
+            json={**body, "email": f"free-{uuid.uuid4().hex[:8]}@example.test"},
+        )
+        assert free.status_code == 429
+    assert await _budget_count(a.org_id) == 1
+    await _withdraw_all(realdb, a.org_id)
+
+    _budget_on(monkeypatch, 2)
+    async with realdb.client(key="a", role="admin") as c:
+        answers = await asyncio.gather(
+            *(c.post("/api/admin/users", json={**body, "email": e}) for e in held[1:])
+        )
+    codes = sorted(r.status_code for r in answers)
+    assert codes == [201, 429, 429] or codes == [201, 201, 429], codes
+    assert await _budget_count(a.org_id) <= 2
+    await _withdraw_all(realdb, a.org_id)
+
+
+async def test_rename_repeats_never_reach_the_limit_and_a_burst_cannot_pass_it(
+    realdb, monkeypatch, cleanup
+):
+    _budget_on(monkeypatch, 1)
+    a = realdb.info("a")
+    held = _held(realdb)
+    target = a.users["ap_clerk"]
+    async with realdb.client(key="a", role="admin") as c:
+        for _ in range(3):
+            r = await c.patch(f"/api/admin/users/{target}", json={"email": held[0]})
+            assert r.status_code == 409, r.text
+        r = await c.patch(f"/api/admin/users/{target}", json={"email": held[1]})
+        assert r.status_code == 429
+    assert await _budget_count(a.org_id) == 1
+
+    _budget_on(monkeypatch, 2)
+    targets = [a.users["ap_manager"], a.users["cfo"], a.users["ap_clerk"]]
+    async with realdb.client(key="a", role="admin") as c:
+        answers = await asyncio.gather(
+            *(
+                c.patch(f"/api/admin/users/{t}", json={"email": e})
+                for t, e in zip(targets, held[1:], strict=True)
+            )
+        )
+    assert sorted(r.status_code for r in answers) == [409, 429, 429]
+    assert await _budget_count(a.org_id) == 2
+
+
+@pytest.mark.plan("scale")
+async def test_scim_repeats_never_reach_the_limit_and_a_burst_cannot_pass_it(
+    realdb, monkeypatch, session_redis, cleanup
+):
+    _budget_on(monkeypatch, 1)
+    a = realdb.info("a")
+    held = _held(realdb)
+    token = await _scim_token(realdb, "a")
+    body = {"schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"], "emails": []}
+    async with _scim_client(realdb, token) as c:
+        for _ in range(4):  # a reconciling IdP retrying the same create
+            r = await c.post("/api/scim/v2/Users", json={**body, "userName": held[0]})
+            assert r.status_code == 409, r.text
+        r = await c.post("/api/scim/v2/Users", json={**body, "userName": held[1]})
+        assert r.status_code == 429
+    assert await _budget_count(a.org_id) == 1
+
+    _budget_on(monkeypatch, 3)
+    async with _scim_client(realdb, token) as c:
+        answers = await asyncio.gather(
+            *(c.post("/api/scim/v2/Users", json={**body, "userName": e}) for e in held[1:])
+        )
+    assert sorted(r.status_code for r in answers) == [409, 409, 429]
+    assert await _budget_count(a.org_id) == 3
+
+
+async def test_sso_repeats_never_spend_more_and_a_burst_cannot_pass_the_limit(
+    realdb, monkeypatch, session_redis, cleanup
+):
+    from app.services.identity_provisioning import EmailInOtherWorkspace, jit_provision
+
+    _budget_on(monkeypatch, 1)
+    a = realdb.info("a")
+    held = _held(realdb)
+
+    async def _sign_in(email: str, sub: str) -> None:
+        async with realdb.control_sessionmaker()() as s:
+            org_a = await s.get(Organization, a.org_id)
+            with pytest.raises(EmailInOtherWorkspace):
+                await jit_provision(s, org_a, email, sub, "oidc", {})
+            await s.rollback()
+
+    for i in range(4):  # the same person pressing sign-in again
+        await _sign_in(held[0], f"sub-r{i}")
+    assert await _budget_count(a.org_id) == 1
+
+    _budget_on(monkeypatch, 2)
+    await asyncio.gather(*(_sign_in(e, f"sub-b{i}") for i, e in enumerate(held[1:])))
+    assert await _budget_count(a.org_id) == 2
+
+
+async def test_the_detach_preview_names_who_would_lose_access(
+    realdb, monkeypatch, links, session_redis, cleanup
+):
+    """Names, not only counts (admin re-review 4)."""
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _staff_joins_child(realdb, sent, role="ap_clerk")
+        async with realdb.client(key="a", role="admin") as c:
+            preview = (await c.get(f"/api/partner/children/{b.org_id}/detach-preview")).json()
+        assert preview["members_ending"] == 1
+        assert [m["email"] for m in preview["members"]] == [realdb.email("a", "ap_clerk")]
+        async with realdb.client(key="a", role="admin") as c:
+            assert (await c.delete(f"/api/partner/children/{b.org_id}")).status_code == 200

@@ -124,6 +124,9 @@ async def issue(
             via=via,
             partner_org_id=partner_org_id,
             invited_by_id=invited_by_id,
+            # Whose authority the roles are: the inviter's until someone edits
+            # them; acceptance re-checks exactly this person (§703).
+            roles_set_by_id=invited_by_id,
             # Set here, not left to the server default, so the caller can
             # answer with it without a reload.
             created_at=now,
@@ -352,11 +355,13 @@ async def accept(
       partner) chose to invite them again. An older invitation is refused, as
       the ending was the workspace's decision (admin review B3, §703).
     """
-    # Locks in the order a detach takes them, workspace row first, then the
-    # invitation: a partner invitation's workspace row, shared, so an
-    # acceptance and a detach serialize (the detach holds it FOR UPDATE while
-    # it withdraws and ends), and a membership accepted during a detach is one
-    # the detach sees and ends (money-path review, finding 1).
+    # One lock order everywhere (money-path re-review B): the account row
+    # first, as every removal of the person takes it (admin delete, bulk
+    # delete, deactivation, leave, SCIM), then a partner invitation's
+    # workspace row shared, as a detach holds it FOR UPDATE while it withdraws
+    # and ends (so a membership accepted during a detach is one the detach
+    # sees), then the invitation itself.
+    await db.execute(select(User.id).where(User.id == user.id).with_for_update())
     peek = (
         await db.execute(
             select(MembershipInvitation.organization_id, MembershipInvitation.via).where(
@@ -373,10 +378,16 @@ async def accept(
     invitation = await _locked_by_token(db, token)
     if not _usable_by(invitation, user):
         raise InvitationInvalid()
-    # The account row too, as a removal elsewhere takes it first (api/admin
-    # `_lock_account`): an acceptance and a removal of the same person
-    # serialize, so a removal never miscounts the workspaces it shares.
-    await db.execute(select(User.id).where(User.id == user.id).with_for_update())
+    # A partner's invitation is for its staff: someone the partner removed or
+    # deactivated since cannot accept it (money-path re-review A).
+    if invitation.via == INVITATION_VIA_PARTNER and (
+        invitation.partner_org_id is None
+        or await membership_in(
+            db, user.id, invitation.partner_org_id, active_only=True, load_roles=False
+        )
+        is None
+    ):
+        raise InvitationInvalid()
     if org is not None:
         # Re-read under the lock: a detach that committed meanwhile changed it.
         await db.refresh(org)
@@ -453,8 +464,9 @@ async def _issuer_still_entitled(
     org: Organization,
     roles: list[Role],
 ) -> bool:
-    """Whoever last chose the roles (``roles_set_by_id``, else the inviter)
-    could still make this grant now.
+    """Whoever last chose the roles (``roles_set_by_id``, set at issue and on
+    every edit; NULL once that account is gone, which refuses) could still
+    make this grant now.
 
     * Chosen by a member of the workspace itself (an admin's invitation, or a
       partner invitation its admin edited): that person is still an active
@@ -473,7 +485,11 @@ async def _issuer_still_entitled(
     from app.api.permissions import PERM_USER_MANAGE, effective_permissions
     from app.services.memberships import load_member
 
-    setter = invitation.roles_set_by_id or invitation.invited_by_id
+    # Whoever chose the roles, recorded at issue and on every edit; a NULL is
+    # that person's account deleted since (the FK sets it NULL). Refused, not
+    # fallen back to the original inviter: an edit is an act of the editor's
+    # authority alone (money-path re-review C).
+    setter = invitation.roles_set_by_id
     if setter is None:
         return False
     partner_id = invitation.partner_org_id

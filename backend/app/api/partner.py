@@ -544,15 +544,17 @@ async def provision_child(
     # decisions §703). Said in so many words, under the workspace's budget on
     # "taken elsewhere" answers (§291), instead of reading as a taken slug.
     try:
-        await email_budget.check(org.id)
+        reservation = await email_budget.reserve(org.id, body.admin_email)
     except RateLimitExceeded as exc:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail=EMAIL_CHECK_THROTTLED_DETAIL,
             headers=exc.headers,
         ) from exc
-    if await membership_invitations.account_for_email(db, body.admin_email) is not None:
-        await email_budget.spend(org.id)
+    if await membership_invitations.account_for_email(db, body.admin_email) is None:
+        await reservation.release()
+    else:
+        # The reservation stands: it is the spend.
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=coded_refusal(
@@ -926,9 +928,11 @@ async def detach_child(
             status_code=status.HTTP_409_CONFLICT,
             detail=coded_refusal(
                 PARTNER_DETACH_LEAVES_NO_ADMIN,
-                "Your team holds the only admin access to this workspace. Before you "
-                "detach it, sign in to it as its admin, open Users, and give the admin role "
-                "to one of its own people.",
+                f"Your team holds the only admin access to {child.name}. Before you detach "
+                f"it, ask {child.name}'s owner (the contact you have for them) which of their "
+                "own people should be its admin; then a member of your team who is its admin "
+                f"signs in to {child.name}, opens Users and gives that person the admin role, "
+                "adding them first if they have no account there yet.",
             ),
         )
     ended = await partner_staff.end_memberships(db, ending)
@@ -1394,8 +1398,16 @@ async def withdraw_partner_invitation(
 # ---------------------------------------------------------------------------
 
 
+class DetachPreviewMember(BaseModel):
+    full_name: str
+    email: str
+
+
 class DetachPreview(BaseModel):
     members_ending: int
+    #: Who would lose access (the partner's own staff, admin review U4).
+    members: list[DetachPreviewMember] = []
+    child_name: str = ""
     invitations_pending: int
     leaves_no_admin: bool
 
@@ -1426,8 +1438,21 @@ async def detach_preview(
             )
         )
     ).scalar_one()
+    people = (
+        (
+            await db.execute(
+                select(User.full_name, User.email)
+                .where(User.id.in_([m.user_id for m in ending]))
+                .order_by(User.full_name, User.email)
+            )
+        ).all()
+        if ending
+        else []
+    )
     return DetachPreview(
         members_ending=len(ending),
+        members=[DetachPreviewMember(full_name=n, email=e) for n, e in people],
+        child_name=child.name,
         invitations_pending=int(pending),
         leaves_no_admin=await partner_staff.would_remove_last_admin(db, child.id, ending),
     )
