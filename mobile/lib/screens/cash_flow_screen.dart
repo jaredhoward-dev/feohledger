@@ -7,6 +7,7 @@ import 'package:feohledger_mobile/stores/cash_flow_store.dart';
 import 'package:feohledger_mobile/stores/org_currency_store.dart';
 import 'package:feohledger_mobile/utils/money.dart';
 import 'package:feohledger_mobile/widgets/kpi_card.dart';
+import 'package:feohledger_mobile/widgets/kpi_grid.dart';
 import 'package:feohledger_mobile/widgets/partial_conversion_note.dart';
 
 /// Predictive cash-flow forecast (CFO / admin). Shows a KPI summary (opening +
@@ -112,16 +113,18 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   }
 
   Widget _horizonChips(AppLocalizations l, CashFlowStore store) {
-    return Row(
+    // A Wrap, not a Row: four chips are wider than a 360dp phone from a
+    // text size of about 130%, and a Row pushed the last one off the edge.
+    return Wrap(
+      spacing: 8,
+      runSpacing: 8,
       children: [
-        for (final days in CashFlowStore.horizonOptions) ...[
+        for (final days in CashFlowStore.horizonOptions)
           ChoiceChip(
             label: Text(l.cashFlowHorizonDays(days)),
             selected: store.horizonDays == days,
             onSelected: (_) => store.setHorizon(days),
           ),
-          const SizedBox(width: 8),
-        ],
       ],
     );
   }
@@ -192,54 +195,35 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
   Widget _kpiSummary(
       AppLocalizations l, CashFlowData data, String? currency) {
     final endColor = data.hasBreach ? Colors.red : Colors.green;
-    return Column(
-      children: [
-        Row(
-          children: [
-            Expanded(
-              child: KpiCard(
-                title: l.cashFlowOpeningBalance,
-                value: _money(data.openingBalanceDisplay, currency),
-                subtitle: _openingSourceLabel(l, data.openingBalanceSource),
-                icon: Icons.account_balance,
-                color: Colors.blue,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: KpiCard(
-                title: l.cashFlowProjectedEnd,
-                value: _money(data.projectedEndBalanceDisplay, currency),
-                subtitle: l.cashFlowProjectedEndSubtitle(data.horizonDays),
-                icon: Icons.trending_up,
-                color: endColor,
-              ),
-            ),
-          ],
+    return KpiGrid(
+      cards: [
+        KpiCard(
+          title: l.cashFlowOpeningBalance,
+          value: _money(data.openingBalanceDisplay, currency),
+          subtitle: _openingSourceLabel(l, data.openingBalanceSource),
+          icon: Icons.account_balance,
+          color: Colors.blue,
         ),
-        const SizedBox(height: 12),
-        Row(
-          children: [
-            Expanded(
-              child: KpiCard(
-                title: l.cashFlowCommittedOut,
-                value: _money(data.totals.committedAmountDisplay, currency),
-                subtitle: l.cashFlowCommittedSubtitle,
-                icon: Icons.lock_clock,
-                color: Colors.deepOrange,
-              ),
-            ),
-            const SizedBox(width: 12),
-            Expanded(
-              child: KpiCard(
-                title: l.cashFlowPendingOut,
-                value: _money(data.totals.pendingAmountDisplay, currency),
-                subtitle: l.cashFlowPendingSubtitle,
-                icon: Icons.pending_actions,
-                color: Colors.amber.shade700,
-              ),
-            ),
-          ],
+        KpiCard(
+          title: l.cashFlowProjectedEnd,
+          value: _money(data.projectedEndBalanceDisplay, currency),
+          subtitle: l.cashFlowProjectedEndSubtitle(data.horizonDays),
+          icon: Icons.trending_up,
+          color: endColor,
+        ),
+        KpiCard(
+          title: l.cashFlowCommittedOut,
+          value: _money(data.totals.committedAmountDisplay, currency),
+          subtitle: l.cashFlowCommittedSubtitle,
+          icon: Icons.lock_clock,
+          color: Colors.deepOrange,
+        ),
+        KpiCard(
+          title: l.cashFlowPendingOut,
+          value: _money(data.totals.pendingAmountDisplay, currency),
+          subtitle: l.cashFlowPendingSubtitle,
+          icon: Icons.pending_actions,
+          color: Colors.amber.shade700,
         ),
       ],
     );
@@ -345,27 +329,36 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   ],
                 ),
               ),
-              Column(
+              const SizedBox(width: 8),
+              // Flexible: at a large text size the figures share the row with
+              // the period instead of pushing past the card's edge; each
+              // wraps within its half rather than being cut.
+              Flexible(
+                child: Column(
                 crossAxisAlignment: CrossAxisAlignment.end,
                 children: [
                   Text(
                     _money(p.scheduledAmountDisplay, currency),
+                    textAlign: TextAlign.end,
                     style: const TextStyle(fontWeight: FontWeight.w700),
                   ),
                   const SizedBox(height: 2),
                   Text(
                     l.cashFlowCommittedAmount(_money(p.committedAmountDisplay, currency)),
+                    textAlign: TextAlign.end,
                     style:
                         TextStyle(color: Colors.grey.shade700, fontSize: 11),
                   ),
                   Text(
                     l.cashFlowPendingAmount(_money(p.pendingAmountDisplay, currency)),
+                    textAlign: TextAlign.end,
                     style:
                         TextStyle(color: Colors.grey.shade700, fontSize: 11),
                   ),
                   if (p.overdueCount > 0)
                     Text(
                       l.cashFlowOverdueAmount(overdue),
+                      textAlign: TextAlign.end,
                       style: TextStyle(
                         color: Colors.red.shade800,
                         fontSize: 11,
@@ -373,6 +366,7 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                       ),
                     ),
                 ],
+                ),
               ),
             ],
           ),
@@ -461,11 +455,15 @@ class _CashFlowScreenState extends State<CashFlowScreen> {
                   ],
                 ),
               ),
-              Text(
-                _money(p.closingDisplay, currency),
-                style: TextStyle(
-                  fontWeight: FontWeight.w700,
-                  color: closingColor,
+              const SizedBox(width: 8),
+              Flexible(
+                child: Text(
+                  _money(p.closingDisplay, currency),
+                  textAlign: TextAlign.end,
+                  style: TextStyle(
+                    fontWeight: FontWeight.w700,
+                    color: closingColor,
+                  ),
                 ),
               ),
             ],

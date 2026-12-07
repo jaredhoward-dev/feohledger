@@ -14,6 +14,8 @@ import 'package:feohledger_mobile/stores/cash_flow_store.dart';
 import 'package:feohledger_mobile/widgets/kpi_card.dart';
 import 'package:feohledger_mobile/widgets/partial_conversion_note.dart';
 
+import '../support/layout_guard.dart';
+
 Widget _localized(Widget home) => MaterialApp(
       localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -357,5 +359,36 @@ void main() {
       expect(positionNote, findsOneWidget);
       expect(find.textContaining('USD'), findsNothing);
     });
+  });
+
+  // The KPI cards were cut in half on a 360dp phone at the default text size
+  // (the Pay tab's grid; this screen shares the card): test/support/
+  // layout_guard.dart.
+  group('on a 360dp phone', () {
+    setUpAll(loadRoboto);
+
+    for (final scale in phoneTextScales) {
+      testWidgets('no text is cut off at text scale $scale', (tester) async {
+        usePhone(tester, textScale: scale);
+        ApiClient().debugConfigure(
+          client: _client(
+            position: _positionBody(
+              below: true,
+              unconverted: 2,
+              breaches: [
+                {'period': '2026-W26', 'closing': 2000.0, 'shortfall': 3000.0},
+              ],
+            ),
+            forecast: _forecastBody(unconverted: 2),
+          ),
+        );
+
+        await tester.pumpWidget(_localized(const CashFlowScreen()));
+        await _pumpUntil(tester, find.byType(KpiCard));
+        expect(find.text('Opening Balance'), findsOneWidget);
+
+        await expectNoClippedTextWhileScrolling(tester);
+      });
+    }
   });
 }

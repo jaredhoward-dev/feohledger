@@ -12,6 +12,7 @@ import 'package:feohledger_mobile/stores/vendor_store.dart';
 import 'package:feohledger_mobile/utils/a11y.dart';
 import 'package:feohledger_mobile/utils/debouncer.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
+import 'package:feohledger_mobile/widgets/filter_chip_bar.dart';
 import 'package:feohledger_mobile/widgets/vendor_list_tile.dart';
 
 /// Vendor management — list with status filters + search, verify / reject a
@@ -92,29 +93,25 @@ class _VendorsScreenState extends State<VendorsScreen> {
       ),
       body: Column(
         children: [
-          SizedBox(
-            height: 48,
-            child: ListenableBuilder(
-              listenable: VendorStore.instance,
-              builder: (context, _) {
-                final current = VendorStore.instance.statusFilter;
-                return ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  children: [
-                    _filterChip(l.commonAll, null, current),
-                    _filterChip(
-                      l.vendorsFilterUnverified,
-                      'unverified',
-                      current,
-                    ),
-                    _filterChip(l.vendorsFilterActive, 'active', current),
-                    _filterChip(l.vendorsFilterInactive, 'inactive', current),
-                    _filterChip(l.vendorsFilterRejected, 'rejected', current),
-                  ],
-                );
-              },
-            ),
+          // Content-sized: a fixed 48dp cut the chips' labels at large text.
+          ListenableBuilder(
+            listenable: VendorStore.instance,
+            builder: (context, _) {
+              final current = VendorStore.instance.statusFilter;
+              return FilterChipBar(
+                children: [
+                  _filterChip(l.commonAll, null, current),
+                  _filterChip(
+                    l.vendorsFilterUnverified,
+                    'unverified',
+                    current,
+                  ),
+                  _filterChip(l.vendorsFilterActive, 'active', current),
+                  _filterChip(l.vendorsFilterInactive, 'inactive', current),
+                  _filterChip(l.vendorsFilterRejected, 'rejected', current),
+                ],
+              );
+            },
           ),
           Expanded(
             child: ListenableBuilder(

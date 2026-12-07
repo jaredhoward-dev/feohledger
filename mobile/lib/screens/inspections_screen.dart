@@ -9,6 +9,7 @@ import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/inspection_store.dart';
 import 'package:feohledger_mobile/utils/a11y.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
+import 'package:feohledger_mobile/widgets/filter_chip_bar.dart';
 import 'package:feohledger_mobile/widgets/inspection_list_tile.dart';
 import 'package:feohledger_mobile/widgets/record_inspection_sheet.dart';
 
@@ -66,36 +67,32 @@ class _InspectionsScreenState extends State<InspectionsScreen> {
           : null,
       body: Column(
         children: [
-          SizedBox(
-            height: 48,
-            child: ListenableBuilder(
-              listenable: InspectionStore.instance,
-              builder: (context, _) {
-                final current = InspectionStore.instance.resultFilter;
-                return ListView(
-                  scrollDirection: Axis.horizontal,
-                  padding: const EdgeInsets.symmetric(horizontal: 12),
-                  children: [
-                    _filterChip(l.commonAll, null, current),
-                    _filterChip(
-                      l.inspectionsResultPass,
-                      InspectionResult.pass,
-                      current,
-                    ),
-                    _filterChip(
-                      l.inspectionsResultFail,
-                      InspectionResult.fail,
-                      current,
-                    ),
-                    _filterChip(
-                      l.inspectionsResultPartial,
-                      InspectionResult.partial,
-                      current,
-                    ),
-                  ],
-                );
-              },
-            ),
+          // Content-sized: a fixed 48dp cut the chips' labels at large text.
+          ListenableBuilder(
+            listenable: InspectionStore.instance,
+            builder: (context, _) {
+              final current = InspectionStore.instance.resultFilter;
+              return FilterChipBar(
+                children: [
+                  _filterChip(l.commonAll, null, current),
+                  _filterChip(
+                    l.inspectionsResultPass,
+                    InspectionResult.pass,
+                    current,
+                  ),
+                  _filterChip(
+                    l.inspectionsResultFail,
+                    InspectionResult.fail,
+                    current,
+                  ),
+                  _filterChip(
+                    l.inspectionsResultPartial,
+                    InspectionResult.partial,
+                    current,
+                  ),
+                ],
+              );
+            },
           ),
           Expanded(
             child: ListenableBuilder(
