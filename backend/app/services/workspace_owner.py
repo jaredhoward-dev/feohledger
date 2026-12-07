@@ -1,0 +1,480 @@
+"""The workspace owner (#614 Phase 3, ``docs/decisions.md`` §703, Owner model).
+
+Every workspace has at most one OWNER: one membership,
+``organizations.owner_membership_id``. The owner is who the workspace belongs
+to, and the person who can always get admin access back to it, so nothing
+another member, an identity provider or a partner does can take it away:
+
+* every path that would delete, deactivate or end the owner's membership, or
+  take the owner's ``admin`` role away when someone else acts, is refused with
+  the coded ``409 workspace_owner_protected`` (each surface in its own shape:
+  SCIM answers ``400 mutability``);
+* the owner may drop their own ``admin`` role (still under the last-admin
+  guard), which is how a workspace can have an owner and no admin;
+* ownership changes only by the owner's transfer (step-up proved), the
+  operator's ``scripts/set_workspace_owner.py``, or a partner handover (below).
+
+**Partner handover.** A partner creating a workspace for a client whose address
+already has an account cannot attach that account (§703: only the person's own
+act does), so the provisioning staffer is the first admin and the INTERIM
+owner, ``owner_handover_email`` names the client's address, and the client gets
+an admin invitation with ``makes_owner``. Accepting it moves ownership to the
+client's new membership. While the handover is pending the interim owner is a
+partner staffer like any other: offboarding or detach ends their membership,
+and ownership yields (NULL) rather than keeping them in; the client's
+acceptance still makes the client the owner.
+
+This module owns every read and write of ``owner_membership_id`` and
+``owner_handover_email``.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import uuid
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from urllib.parse import quote
+
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.refusals import coded_refusal
+from app.models.membership import Membership
+from app.models.organization import Organization
+from app.utils.emails import normalize_email
+
+#: Coded refusals (``frontend/src/lib/api/codedRefusals.ts`` maps them).
+WORKSPACE_OWNER_PROTECTED = "workspace_owner_protected"
+WORKSPACE_OWNER_ONLY = "workspace_owner_only"
+WORKSPACE_OWNER_ALREADY = "workspace_owner_already"
+WORKSPACE_HAS_ADMIN = "workspace_has_admin"
+OWNER_RECOVERY_INVALID = "owner_recovery_invalid"
+
+OWNER_PROTECTED_MESSAGE = (
+    "This person owns the workspace. The owner must transfer ownership to another member first."
+)
+OWNER_PROTECTED_SELF_MESSAGE = "You own this workspace. Transfer ownership to another member first."
+OWNER_ONLY_MESSAGE = "Only the workspace's owner can do this."
+OWNER_ALREADY_MESSAGE = "That person already owns this workspace."
+HAS_ADMIN_MESSAGE = (
+    "This workspace has an active admin, so there is nothing to recover. Ask them for access."
+)
+RECOVERY_INVALID_MESSAGE = (
+    "This recovery link is no longer valid. Request a new one from the notice in the app."
+)
+#: The SCIM sentence (RFC 7644 ``400 mutability``), like the last-admin one.
+OWNER_PROTECTED_SCIM_DETAIL = (
+    "This user owns the workspace in FeohLedger, so the identity provider cannot "
+    "deactivate them or remove their admin role. The owner must transfer ownership "
+    "in FeohLedger first."
+)
+
+
+class WorkspaceOwnerProtected(Exception):
+    """The write would remove the workspace's owner, or take their admin role
+    away by someone else's act."""
+
+    def __init__(self, *, self_target: bool = False) -> None:
+        self.self_target = self_target
+        super().__init__(OWNER_PROTECTED_SELF_MESSAGE if self_target else OWNER_PROTECTED_MESSAGE)
+
+
+def protected_detail(*, self_target: bool = False) -> dict:
+    """The coded ``409`` detail for :class:`WorkspaceOwnerProtected`."""
+    return coded_refusal(
+        WORKSPACE_OWNER_PROTECTED,
+        OWNER_PROTECTED_SELF_MESSAGE if self_target else OWNER_PROTECTED_MESSAGE,
+    )
+
+
+async def _lock_ownership(db: AsyncSession, org_id: uuid.UUID) -> None:
+    """Hold the org row (``FOR NO KEY UPDATE``, to the caller's commit) while a
+    removal decides on the owner, so a transfer (which takes it ``FOR UPDATE``)
+    cannot make the person being removed the owner in between. The same lock
+    the last-admin guard takes (``admin_lockout.lock_admin_set``)."""
+    from app.services.admin_lockout import lock_admin_set
+
+    await lock_admin_set(db, org_id)
+
+
+async def owner_membership_id(db: AsyncSession, org_id: uuid.UUID) -> uuid.UUID | None:
+    return (
+        await db.execute(select(Organization.owner_membership_id).where(Organization.id == org_id))
+    ).scalar_one_or_none()
+
+
+async def owner_user_id(db: AsyncSession, org_id: uuid.UUID) -> uuid.UUID | None:
+    """The account that owns ``org_id``, or None when it has no owner."""
+    return (
+        await db.execute(
+            select(Membership.user_id)
+            .join(Organization, Organization.owner_membership_id == Membership.id)
+            .where(Organization.id == org_id, Membership.organization_id == org_id)
+        )
+    ).scalar_one_or_none()
+
+
+async def is_owner(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+    return (await owner_user_id(db, org_id)) == user_id
+
+
+async def owned_workspace_ids(db: AsyncSession, user_id: uuid.UUID) -> list[uuid.UUID]:
+    """Every workspace ``user_id`` owns (through any of its memberships)."""
+    return list(
+        (
+            await db.execute(
+                select(Organization.id)
+                .join(Membership, Membership.id == Organization.owner_membership_id)
+                .where(
+                    Membership.user_id == user_id,
+                    Membership.organization_id == Organization.id,
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def guard_owner(
+    db: AsyncSession,
+    org_id: uuid.UUID,
+    *,
+    target_user_id: uuid.UUID,
+    actor_user_id: uuid.UUID | None,
+    ends_membership: bool,
+    drops_admin: bool,
+) -> None:
+    """Raise :class:`WorkspaceOwnerProtected` when this write would end the
+    owner's membership (delete, deactivation, leave), or take the owner's
+    ``admin`` role away by anyone but the owner. The owner dropping their own
+    admin role passes (the last-admin guard still applies)."""
+    if not ends_membership and not drops_admin:
+        return
+    await _lock_ownership(db, org_id)
+    if not await is_owner(db, org_id, target_user_id):
+        return
+    self_target = actor_user_id == target_user_id
+    if ends_membership or not self_target:
+        raise WorkspaceOwnerProtected(self_target=self_target)
+
+
+async def guard_owner_not_in(
+    db: AsyncSession, org_id: uuid.UUID, user_ids: Iterable[uuid.UUID]
+) -> None:
+    """Refuse a write that removes every one of ``user_ids`` when the owner is
+    among them (a batch, an IdP group change): the whole write is refused."""
+    ids = set(user_ids)
+    if not ids:
+        return
+    await _lock_ownership(db, org_id)
+    owner = await owner_user_id(db, org_id)
+    if owner is not None and owner in ids:
+        raise WorkspaceOwnerProtected()
+
+
+async def refuse_if_owns_any(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """An account that owns a workspace is not deleted or erased: ownership is
+    transferred first."""
+    if await owned_workspace_ids(db, user_id):
+        raise WorkspaceOwnerProtected()
+
+
+def set_owner(org: Organization, membership_id: uuid.UUID | None) -> None:
+    """The one writer of ``owner_membership_id``. The caller holds the org row
+    lock (``tenant.lock_organization``) and writes the audit row."""
+    org.owner_membership_id = membership_id
+
+
+# --- partner handover -------------------------------------------------------
+
+
+def handover_pending_for(org: Organization, email: str | None) -> bool:
+    """Whether ``org`` is waiting for ``email`` to join as its owner."""
+    return bool(
+        org.owner_handover_email
+        and email
+        and normalize_email(org.owner_handover_email) == normalize_email(email)
+    )
+
+
+def begin_handover(org: Organization, email: str) -> None:
+    org.owner_handover_email = normalize_email(email)
+
+
+@dataclass
+class Handover:
+    from_membership_id: uuid.UUID | None
+    to_membership_id: uuid.UUID
+
+
+def complete_handover(org: Organization, invitation, membership: Membership) -> Handover | None:
+    """On acceptance of a ``makes_owner`` invitation whose address the org is
+    still waiting for: ownership moves to that membership and the handover
+    ends. The caller holds the org row lock (acceptance takes it for a
+    ``makes_owner`` invitation) and audits ``workspace.owner_handed_over``."""
+    if not getattr(invitation, "makes_owner", False):
+        return None
+    if not handover_pending_for(org, invitation.email):
+        return None
+    previous = org.owner_membership_id
+    set_owner(org, membership.id)
+    org.owner_handover_email = None
+    return Handover(from_membership_id=previous, to_membership_id=membership.id)
+
+
+@dataclass
+class OwnerSplit:
+    """``ending`` with the owners taken out, for the partner mechanisms."""
+
+    ending: list[Membership]
+    kept_owner: list[Membership]
+    yielded: list[Membership]
+
+
+async def split_owner_memberships(
+    db: AsyncSession, ending: list[Membership], *, apply: bool = True
+) -> OwnerSplit:
+    """Partner offboarding and detach never end an owner's membership, except
+    an INTERIM owner's (a partner staffer who owns a workspace only until the
+    client it named joins, ``owner_handover_email`` set): that one ends like
+    any staffer's and ownership yields to NULL, so a firm's leaver keeps
+    nothing; the client's acceptance still makes them the owner.
+
+    With ``apply`` (the default) it locks each affected workspace's row (``FOR
+    UPDATE``), as every other ownership write does, and makes the yield;
+    without it, it only reads (the detach preview)."""
+    from app.tenant import lock_organization
+
+    if not ending:
+        return OwnerSplit([], [], [])
+    by_id = {m.id: m for m in ending}
+    owned = (
+        await db.execute(
+            select(Organization).where(Organization.owner_membership_id.in_(list(by_id)))
+        )
+    ).scalars()
+    kept: list[Membership] = []
+    yielded: list[Membership] = []
+    for org in list(owned):
+        if apply:
+            org = await lock_organization(db, org)
+        membership = by_id.get(org.owner_membership_id)
+        if membership is None:  # changed under the lock
+            continue
+        if org.owner_handover_email:
+            if apply:
+                set_owner(org, None)
+            yielded.append(membership)
+        else:
+            kept.append(membership)
+    kept_ids = {m.id for m in kept}
+    return OwnerSplit(
+        ending=[m for m in ending if m.id not in kept_ids], kept_owner=kept, yielded=yielded
+    )
+
+
+# --- self-service admin recovery --------------------------------------------
+#
+# The owner of a workspace with no active admin restores their own admin
+# access: the account's step-up, then a single-use link mailed to the account's
+# own address (both: the session alone is not the account, and the inbox alone
+# is not the session). The token lives in Redis keyed by its SHA-256, bound to
+# the workspace and the owner membership, for RECOVERY_TTL_SECONDS, and is
+# spent by GETDEL.
+
+RECOVERY_TTL_SECONDS = 30 * 60
+_RECOVERY_PREFIX = "owner:recovery:"
+
+
+def _recovery_key(token: str) -> str:
+    return _RECOVERY_PREFIX + hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+async def mint_recovery_token(org_id: uuid.UUID, membership_id: uuid.UUID) -> tuple[str, datetime]:
+    """A fresh single-use recovery token and when it expires."""
+    from app.redis import get_redis
+
+    token = secrets.token_urlsafe(32)
+    r = await get_redis()
+    await r.setex(
+        _recovery_key(token),
+        RECOVERY_TTL_SECONDS,
+        json.dumps({"org": str(org_id), "membership": str(membership_id)}),
+    )
+    return token, datetime.now(UTC) + timedelta(seconds=RECOVERY_TTL_SECONDS)
+
+
+async def discard_recovery_token(token: str) -> None:
+    from app.redis import get_redis
+
+    r = await get_redis()
+    await r.delete(_recovery_key(token))
+
+
+async def redeem_recovery_token(token: str) -> tuple[uuid.UUID, uuid.UUID] | None:
+    """Spend ``token`` (GETDEL); the workspace and owner membership it was
+    minted for, or None for an unknown, used or expired one."""
+    from app.redis import get_redis
+
+    if not token:
+        return None
+    r = await get_redis()
+    raw = await r.getdel(_recovery_key(token))
+    if raw is None:
+        return None
+    try:
+        data = json.loads(raw)
+        return uuid.UUID(data["org"]), uuid.UUID(data["membership"])
+    except (ValueError, KeyError, TypeError):
+        return None
+
+
+def recovery_url(base: str, token: str) -> str:
+    return f"{base}/owner-recovery?token={quote(token)}"
+
+
+def recovery_email(*, to: str, full_name: str, org_name: str, link: str):
+    from app.services.email_adapters.base import EmailMessage
+
+    minutes = RECOVERY_TTL_SECONDS // 60
+    return EmailMessage(
+        to=to,
+        subject=f"Restore your admin access to {org_name}",
+        body_text=(
+            f"Hi {full_name},\n\n"
+            f"You asked to restore your admin access to {org_name}, which you own and "
+            "which has no admin at the moment. Open this link while signed in to "
+            f"{org_name} to confirm:\n\n  {link}\n\n"
+            f"The link works once and expires in {minutes} minutes. If you did not ask "
+            "for this, ignore this email and nothing changes; consider changing your "
+            "password.\n"
+        ),
+        links=(link,),
+        preheader="Confirm to restore your admin access.",
+    )
+
+
+def admin_recovered_email(
+    *, to: str, full_name: str, org_name: str, owner_name: str, for_partner: bool
+):
+    from app.services.email_adapters.base import EmailMessage
+
+    where = f"{org_name}, a workspace your firm manages," if for_partner else org_name
+    return EmailMessage(
+        to=to,
+        subject=f"{org_name}'s owner restored their admin access",
+        body_text=(
+            f"Hi {full_name},\n\n"
+            f"{owner_name}, who owns {where}, has restored their own admin access to it. "
+            "It had no admin before. Nothing else changed.\n\n"
+            "If you did not expect this, check the workspace's audit log.\n"
+        ),
+    )
+
+
+async def notify_admin_recovered(org_id: uuid.UUID, owner_user_id: uuid.UUID) -> int:
+    """After the commit, best-effort: tell the workspace's other members who
+    manage users, and its managing partner's admins, that the owner restored
+    their admin access. How many were sent."""
+    import logging
+
+    from app.database import control_session_factory
+    from app.models.user import User
+    from app.services.email_adapters import get_email_adapter
+    from app.services.partner_staff import _holds_admin, _user_managers
+
+    logger = logging.getLogger(__name__)
+    sent = 0
+    try:
+        async with control_session_factory() as db:
+            org = await db.get(Organization, org_id)
+            owner = await db.get(User, owner_user_id)
+            if org is None or owner is None:
+                return 0
+            recipients: list[tuple[User, bool]] = [
+                (u, False) for u in await _user_managers(db, org_id) if u.id != owner_user_id
+            ]
+            if org.parent_org_id is not None:
+                recipients += [
+                    (u, True)
+                    for u in await _user_managers(db, org.parent_org_id)
+                    if u.id != owner_user_id and await _holds_admin(db, u.id, org.parent_org_id)
+                ]
+            for user, for_partner in recipients:
+                try:
+                    await get_email_adapter().send(
+                        admin_recovered_email(
+                            to=user.email,
+                            full_name=user.full_name,
+                            org_name=org.name,
+                            owner_name=owner.full_name,
+                            for_partner=for_partner,
+                        )
+                    )
+                    sent += 1
+                except Exception as exc:  # noqa: BLE001 — a notice never undoes the grant
+                    logger.error(
+                        "Admin-recovered notice failed (user=%s): %s", user.id, type(exc).__name__
+                    )
+    except Exception:  # noqa: BLE001 — best-effort after the commit
+        logger.exception("Admin-recovered notices failed")
+    return sent
+
+
+# --- the operator ---------------------------------------------------------
+
+
+class OperatorOwnerRefused(Exception):
+    """The operator's owner change cannot be made (the message says why)."""
+
+
+async def set_owner_by_operator(db: AsyncSession, org: Organization, email: str, reason: str):
+    """``scripts/set_workspace_owner.py``: make the ACTIVE member of ``org``
+    with that address its owner, end any pending handover, and record
+    ``workspace.owner_set_by_operator`` in the workspace's trail first (actor
+    NULL). The caller commits. Returns ``(from_user_id, to_user_id)``."""
+    from app.models.user import User
+    from app.services.audit_dispatch import record_auth_audit_or_raise
+    from app.tenant import lock_organization
+    from app.utils.emails import email_matches
+
+    if not reason or not reason.strip():
+        raise OperatorOwnerRefused("A --reason is required.")
+    org = await lock_organization(db, org)
+    row = (
+        await db.execute(
+            select(Membership, User)
+            .join(User, User.id == Membership.user_id)
+            .where(
+                Membership.organization_id == org.id,
+                email_matches(User.email, normalize_email(email)),
+            )
+        )
+    ).first()
+    if row is None:
+        raise OperatorOwnerRefused("That address is not a member of this workspace.")
+    membership, user = row
+    if not (membership.is_active and user.is_active):
+        raise OperatorOwnerRefused("That member is not active in this workspace.")
+    from_user_id = await owner_user_id(db, org.id)
+    await record_auth_audit_or_raise(
+        organization_id=org.id,
+        actor_id=None,
+        action="workspace.owner_set_by_operator",
+        entity_type="organization",
+        entity_id=org.id,
+        details={
+            "from_user_id": str(from_user_id) if from_user_id else None,
+            "to_user_id": str(user.id),
+            "reason": reason.strip(),
+        },
+    )
+    set_owner(org, membership.id)
+    org.owner_handover_email = None
+    await db.flush()
+    return from_user_id, user.id

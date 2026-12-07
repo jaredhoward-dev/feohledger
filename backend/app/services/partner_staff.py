@@ -19,6 +19,13 @@ membership is found through the accepted partner invitation that created it
 (``membership_invitations``: ``via = partner``, ``partner_org_id``,
 ``accepted_user_id``), stamped ``membership_ended_by = "partner"`` once ended.
 
+The child's OWNER is never ended this way (decisions §703, Owner model): an
+owner who is also the partner's staff keeps their membership, and the row
+names them under ``kept_owner``. The one exception is an INTERIM owner (the
+staffer who provisioned the child for a client still to join,
+``organizations.owner_handover_email``): they end like any staffer, and
+ownership yields to the client (``services/workspace_owner``).
+
 When the CHILD ends such a membership itself (its admin removes or
 deactivates the person, its SCIM deprovisions them), the source invitation is
 stamped ``membership_ended_by = "workspace"``: the partner may not then bring
@@ -60,6 +67,15 @@ class EndedMembership:
     was_admin: bool
     revoked_api_key_ids: list[str] = field(default_factory=list)
     scim_token_revoked: bool = False
+    #: Not ended: the child's owner, kept (decisions §703, Owner model).
+    kept_owner: bool = False
+    #: Ended, and was the child's interim owner: ownership yielded.
+    owner_yielded: bool = False
+
+
+def ended_only(entries: Iterable[EndedMembership]) -> list[EndedMembership]:
+    """The memberships actually ended (not an owner kept)."""
+    return [e for e in entries if not e.kept_owner]
 
 
 def _partner_joined(partner_id: uuid.UUID):
@@ -218,8 +234,17 @@ async def end_memberships(
     """End ``ending`` (in the caller's transaction), revoke what those people
     minted there, and describe them for the audit rows and the session
     revoke that follow."""
+    from app.services.workspace_owner import split_owner_memberships
+
     if not ending:
         return []
+    split = await split_owner_memberships(db, ending)
+    kept = split.kept_owner
+    yielded_ids = {m.id for m in split.yielded}
+    ending = split.ending
+    kept_entries = await _kept_entries(db, kept)
+    if not ending:
+        return kept_entries
     await db.execute(
         update(MembershipInvitation)
         .where(
@@ -248,11 +273,35 @@ async def end_memberships(
                 user_id=m.user_id,
                 email=emails.get(m.user_id, ""),
                 was_admin=m.id in admin_ids,
+                owner_yielded=m.id in yielded_ids,
             )
         )
     await _revoke_footholds(db, ended)
     await db.flush()
-    return ended
+    return ended + kept_entries
+
+
+async def _kept_entries(db: AsyncSession, kept: list[Membership]) -> list[EndedMembership]:
+    if not kept:
+        return []
+    admin_ids = await _admin_membership_ids(db, {m.id for m in kept})
+    emails = dict(
+        (
+            await db.execute(
+                select(User.id, User.email).where(User.id.in_({m.user_id for m in kept}))
+            )
+        ).all()
+    )
+    return [
+        EndedMembership(
+            child_id=m.organization_id,
+            user_id=m.user_id,
+            email=emails.get(m.user_id, ""),
+            was_admin=m.id in admin_ids,
+            kept_owner=True,
+        )
+        for m in kept
+    ]
 
 
 async def restore_partner_path(
@@ -385,7 +434,12 @@ async def record_ended(
     from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 
     write = record_auth_audit_or_raise if strict else dispatch_auth_audit
-    for child_id, rows in _by_child(ended).items():
+    for child_id, entries in _by_child(ended).items():
+        rows = ended_only(entries)
+        if not rows:
+            # Only the child's owner was reached, and kept: nothing ended.
+            continue
+        kept = [e for e in entries if e.kept_owner]
         staff = {r.user_id for r in rows}
         details = {
             "partner_org_id": str(partner.id),
@@ -401,6 +455,12 @@ async def record_ended(
                 }
                 for e in rows
             ],
+            # The child's owner, who is the partner's staff too, keeps their
+            # membership (decisions §703, Owner model).
+            "kept_owner": [{"user_id": str(e.user_id), "email": e.email} for e in kept],
+            # The interim owner whose ownership yielded to the client still to
+            # join (§703): the workspace has no owner until they accept.
+            "owner_yielded": [str(e.user_id) for e in rows if e.owner_yielded],
             # Admins these people added to the child, left in place (they may
             # be the client's own people) and named for its admin to review.
             "admins_they_added": await _admins_added_by(db, child_id, staff),
@@ -427,6 +487,7 @@ async def revoke_ended_sessions(ended: list[EndedMembership]) -> int:
     from app.services.session_management import revoke_membership_sessions
 
     total = 0
+    ended = ended_only(ended)
     for e in ended:
         try:
             total += len(await revoke_membership_sessions(e.user_id, e.child_id))
@@ -460,26 +521,45 @@ async def _user_managers(db: AsyncSession, org_id: uuid.UUID) -> list[User]:
 
 
 def no_admin_email(
-    *, to: str, full_name: str, child_name: str, partner_name: str, for_partner: bool
+    *,
+    to: str,
+    full_name: str,
+    child_name: str,
+    partner_name: str,
+    for_partner: bool,
+    has_owner: bool = True,
 ):
-    """The notice that a client workspace was left with no admin."""
+    """The notice that a client workspace was left with no admin. Its owner can
+    restore their own admin access (decisions §703, Owner model); a workspace
+    with no owner yet (its client owner has not joined) is pointed at
+    support."""
     from app.services.email_adapters.base import EmailMessage
 
-    if for_partner:
+    if not has_owner:
+        what = (
+            f"A member of {partner_name} who was the only admin of {child_name} left "
+            f"{partner_name}, so their access to {child_name} ended. {child_name} now has "
+            "no admin and its owner has not joined yet.\n\n"
+            f"When {child_name}'s owner accepts their invitation they own the workspace and "
+            "can restore admin access. If the invitation has expired, contact FeohLedger "
+            "support, who can set the owner once they are verified."
+        )
+    elif for_partner:
         what = (
             f"A member of {partner_name} who was the only admin of {child_name} left "
             f"{partner_name}, so their access to {child_name} ended. {child_name} now has "
             "no admin: nobody there can manage its users or settings.\n\n"
-            f"Ask {child_name}'s owner to contact FeohLedger support, who can restore an "
-            "admin once the owner is verified. If one of their own people manages users, "
-            "they can give someone the admin role in Users."
+            f"{child_name}'s owner can restore their own admin access: when they sign in to "
+            f"{child_name}, the notice at the top of the page offers it. If one of their own "
+            "people manages users, they can also give someone the admin role in Users."
         )
     else:
         what = (
             f"The only admin of {child_name} was a member of {partner_name} and has left "
             f"{partner_name}, so {child_name} now has no admin.\n\n"
             "You manage users there: open Users and give the admin role to one of your "
-            "own people. Otherwise, contact FeohLedger support to restore an admin."
+            f"own people. {child_name}'s owner can also restore their own admin access "
+            "from the notice shown when they sign in."
         )
     return EmailMessage(
         to=to,
@@ -525,6 +605,7 @@ async def notify_left_without_admin(child_ids: set[uuid.UUID]) -> int:
                                 child_name=child.name,
                                 partner_name=partner_name,
                                 for_partner=for_partner,
+                                has_owner=child.owner_membership_id is not None,
                             )
                         )
                         sent += 1

@@ -537,6 +537,11 @@ async def erase_user(
     # Refused while other workspaces share the account: one workspace's DSAR
     # must not erase a person another workspace still employs (#614, §698).
     await assert_sole_membership(control_db, user.id)
+    # Nor the account that owns a workspace: ownership is transferred first
+    # (decisions §703, Owner model). Raises WorkspaceOwnerProtected (409).
+    from app.services.workspace_owner import refuse_if_owns_any
+
+    await refuse_if_owns_any(control_db, user.id)
 
     # The storage + auth legs run before the tombstone check, so they reach a
     # subject erased before those legs existed (see `_erase_documents`).

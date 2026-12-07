@@ -73,6 +73,8 @@ class AdminUserResponse(BaseModel):
     invite_expires_at: str | None = None
     #: The partner whose invitation brought this person in, when one did.
     via_partner: str | None = None
+    #: This member owns the workspace (decisions §703, Owner model).
+    is_owner: bool = False
 
     model_config = {"from_attributes": True}
 

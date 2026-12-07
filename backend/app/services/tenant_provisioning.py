@@ -32,6 +32,7 @@ from app.models.user import Role, User, UserRole
 from app.services.billing.plan_catalog import ensure_plan_catalog, ensure_subscription
 from app.services.memberships import add_home_membership, add_membership, load_member
 from app.services.schema_version import head_revision, record_head
+from app.services.workspace_owner import set_owner
 from app.utils.emails import email_matches, exact_email_first, normalize_email
 from app.utils.passwords import hash_password
 from app.utils.slug import ensure_slug_not_held, validate_slug_format
@@ -470,6 +471,9 @@ async def provision_tenant(
 ) -> ProvisioningResult:
     """End-to-end: DB + org + admin user + tenant tables.
 
+    The admin's membership is the new workspace's OWNER (decisions §703,
+    Owner model).
+
     With ``existing_user_id`` no account is created: that existing account is
     made the new workspace's admin through a new membership (#614 Phase 3,
     decisions §703), and ``admin_email`` / ``admin_name`` / ``admin_password``
@@ -594,6 +598,13 @@ async def _provision_into(
             membership = add_home_membership(session, user)
         # The admin role, granted on that membership.
         session.add(UserRole(membership_id=membership.id, role_id=admin_role.id))
+        # Whoever the workspace is created for owns it (decisions §703, Owner
+        # model): the signing-up account, the CLI's admin, a partner's new
+        # client account or, for a client that already has an account, the
+        # partner's provisioning staffer until the client joins
+        # (`api/partner.provision_child`).
+        await session.flush()
+        set_owner(org, membership.id)
 
         # Baseline billing so this org isn't permanently locked out of every
         # entitlement-gated feature (issue #180) and can actually use

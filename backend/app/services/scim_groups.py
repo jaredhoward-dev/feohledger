@@ -38,6 +38,7 @@ from app.api.deps import ROLE_ADMIN
 from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
+from app.services import workspace_owner
 from app.services.admin_lockout import guard_admin_removal
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.memberships import membership_in
@@ -295,7 +296,9 @@ async def reconcile_members(db: AsyncSession, org: Organization, member_ids: set
     """Reconcile roles for a set of affected users after a group change.
     Reads the (already-persisted) groups + map off org.settings.
 
-    Raises :class:`~app.services.admin_lockout.LastAdminLockout`, before any
+    Raises :class:`~app.services.workspace_owner.WorkspaceOwnerProtected` when
+    the owner would lose ``admin``, and
+    :class:`~app.services.admin_lockout.LastAdminLockout`, before any
     role is changed, when the change would strip ``admin`` from every active
     admin in the org — the same guard the admin API and SCIM deprovisioning
     apply. The caller's transaction must then roll back, group state included.
@@ -304,10 +307,10 @@ async def reconcile_members(db: AsyncSession, org: Organization, member_ids: set
     role_map = get_role_map(org.settings)
     if not managed_role_names(role_map):
         return
-    await guard_admin_removal(
-        db,
-        org.id,
-        removed_user_ids=await admins_losing_admin(db, org.id, member_ids, groups, role_map),
-    )
+    losing = await admins_losing_admin(db, org.id, member_ids, groups, role_map)
+    # The workspace's owner keeps the admin role an IdP group gave them
+    # (decisions §703, Owner model): raises WorkspaceOwnerProtected.
+    await workspace_owner.guard_owner_not_in(db, org.id, losing)
+    await guard_admin_removal(db, org.id, removed_user_ids=losing)
     for user_id in member_ids:
         await reconcile_user_roles(db, org.id, user_id, groups, role_map)

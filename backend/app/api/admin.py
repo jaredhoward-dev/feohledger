@@ -64,7 +64,13 @@ from app.schemas.auth import (
     STEP_UP_OPERATION_ROLE_PERMISSIONS_UPDATE,
     MFAStepUpRequest,
 )
-from app.services import email_budget, membership_invitations, partner_staff, password_reset
+from app.services import (
+    email_budget,
+    membership_invitations,
+    partner_staff,
+    password_reset,
+    workspace_owner,
+)
 from app.services.admin_lockout import (
     LAST_ADMIN_MESSAGE,
     LastAdminLockout,
@@ -127,7 +133,9 @@ def _member_active(user: User) -> bool:
     return bool(user.is_active and user.membership.is_active)
 
 
-def _user_to_response(user: User, *, via_partner: str | None = None) -> AdminUserResponse:
+def _user_to_response(
+    user: User, *, via_partner: str | None = None, owner_membership_id: uuid.UUID | None = None
+) -> AdminUserResponse:
     membership = user.membership
     pending = membership.accepted_at is None
     return AdminUserResponse(
@@ -144,6 +152,7 @@ def _user_to_response(user: User, *, via_partner: str | None = None) -> AdminUse
             else None
         ),
         via_partner=via_partner,
+        is_owner=owner_membership_id is not None and membership.id == owner_membership_id,
     )
 
 
@@ -322,10 +331,17 @@ async def list_users(
     # "Via partner X" (admin review U3): who came in through a partner's
     # invitation, and which partner a pending one is from.
     partner_names = await _partner_names(db, org_id, member_ids, list(invitations.values()))
+    owner_mid = await workspace_owner.owner_membership_id(db, org_id)
     items: list[AdminUserResponse] = []
     for row in page:
         if row.kind == "member" and row.id in members:
-            items.append(_user_to_response(members[row.id], via_partner=partner_names.get(row.id)))
+            items.append(
+                _user_to_response(
+                    members[row.id],
+                    via_partner=partner_names.get(row.id),
+                    owner_membership_id=owner_mid,
+                )
+            )
         elif row.kind == "invitation" and row.id in invitations:
             inv = invitations[row.id]
             items.append(
@@ -866,6 +882,34 @@ async def _guard_against_last_admin_lockout(
         ) from None
 
 
+async def _guard_owner(
+    db: AsyncSession,
+    *,
+    org_id: uuid.UUID,
+    target_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    ends_membership: bool,
+    drops_admin: bool,
+) -> None:
+    """Refuse (coded 409 ``workspace_owner_protected``) a write that would end
+    the workspace owner's membership, or take their admin role away when
+    someone else acts (decisions §703, Owner model)."""
+    try:
+        await workspace_owner.guard_owner(
+            db,
+            org_id,
+            target_user_id=target_id,
+            actor_user_id=actor_id,
+            ends_membership=ends_membership,
+            drops_admin=drops_admin,
+        )
+    except workspace_owner.WorkspaceOwnerProtected as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=workspace_owner.protected_detail(self_target=exc.self_target),
+        ) from None
+
+
 #: `PATCH /admin/users/{id}` no longer sets a password (issue #566,
 #: `docs/decisions.md` §276). The request that still carries one gets this coded
 #: 422 rather than having the field silently ignored — an old client must learn
@@ -1304,6 +1348,16 @@ async def update_user(
         # (money-path re-review A). After the step-up, whose own commit would
         # release it.
         await _lock_account(db, target.id)
+    # The owner is never deactivated, nor demoted by someone else; the owner
+    # may drop their own admin role (decisions §703, Owner model).
+    await _guard_owner(
+        db,
+        org_id=org_id,
+        target_id=target.id,
+        actor_id=current_user.id,
+        ends_membership=was_active and not new_is_active,
+        drops_admin=ROLE_ADMIN in previous_role_names and ROLE_ADMIN not in new_role_names,
+    )
     await _guard_against_last_admin_lockout(
         db,
         org_id=org_id,
@@ -1427,7 +1481,9 @@ async def update_user(
             },
         )
 
-    return _user_to_response(target)
+    return _user_to_response(
+        target, owner_membership_id=await workspace_owner.owner_membership_id(db, org_id)
+    )
 
 
 async def _update_invitation(
@@ -1782,7 +1838,9 @@ async def reset_user_password(
                 **restricted(account=ACCOUNT_NEW),
             },
         )
-        resp = _user_to_response(target)
+        resp = _user_to_response(
+            target, owner_membership_id=await workspace_owner.owner_membership_id(db, org_id)
+        )
         return ResetUserPasswordResponse(
             **resp.model_dump(), set_password_link_expires_at=expires_at, sessions_revoked=None
         )
@@ -1811,7 +1869,9 @@ async def reset_user_password(
         },
     )
 
-    resp = _user_to_response(target)
+    resp = _user_to_response(
+        target, owner_membership_id=await workspace_owner.owner_membership_id(db, org_id)
+    )
     return ResetUserPasswordResponse(
         **resp.model_dump(),
         set_password_link_expires_at=expires_at,
@@ -1999,6 +2059,14 @@ async def delete_user(
             },
         )
 
+    await _guard_owner(
+        db,
+        org_id=org_id,
+        target_id=target.id,
+        actor_id=current_user.id,
+        ends_membership=True,
+        drops_admin=True,
+    )
     role_names = [r.name for r in target.roles]
     # The caller is an admin when the request starts, but a concurrent request
     # can be deleting or demoting THEM at the same moment — the lock this takes
@@ -2134,6 +2202,24 @@ async def bulk_delete_users(
     """
     org_q = await db.execute(select(Organization).where(Organization.id == org_id))
     org = org_q.scalar_one()
+
+    # The owner in the batch refuses the whole batch (decisions §703, Owner
+    # model): an admin selecting everyone must not be told the rest went
+    # through while the one person nothing removes was skipped silently. The
+    # caller's own row is refused per row ("self") as before.
+    named: set[uuid.UUID] = set()
+    for raw_id in body.user_ids:
+        try:
+            named.add(uuid.UUID(raw_id))
+        except ValueError:
+            continue
+    named.discard(current_user.id)
+    try:
+        await workspace_owner.guard_owner_not_in(db, org_id, named)
+    except workspace_owner.WorkspaceOwnerProtected:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT, detail=workspace_owner.protected_detail()
+        ) from None
 
     deleted: list[str] = []
     failed: list[BulkDeleteFailure] = []
