@@ -546,32 +546,20 @@ test('4f. the round-amount flag holds the push until someone else clears it', as
 	await resolveFlag(rows.first());
 });
 
-// J01: the reviewer's resolve does not hold. The flag was raised on the bill as
-// read; the bookkeeper's vendor correction (4a) voided its stamp (decisions
-// §366), so the verdict binds nothing and the next refresh of the bill (any
-// save, the approval, a sweep) raises the same finding again: the push is
-// blocked a second time. Found by this suite; no fix branch yet;
-// docs/followups.md § The customer journey suite.
-test.fixme('4g. a resolved flag stays resolved through the next save (J01)', async () => {
+// J01: the reviewer's resolve used to come straight back. The flag was raised
+// on the bill as read; the vendor correction (4a) moved the facts it was
+// stamped with, so the resolve in 4f bound nothing and the next save raised it
+// again. The correction's own save now raises the flag afresh on the corrected
+// bill and retires the stale row, so 4f's one resolve is a verdict on the bill
+// as it stands (decisions §705).
+test('4g. a resolved flag stays resolved through the next save (J01)', async () => {
 	await refreshBill();
 	await expect(await openFraudFlags()).toHaveCount(0);
 	const modal = await openInvoice(bookkeeper, billId);
 	await expect(modal.getByRole('button', { name: 'Send to ERP' })).toBeEnabled();
 });
 
-test('5a. the flag is cleared on the bill as it now stands (J01)', async () => {
-	// J01 (4g): today the flag cleared in 4f comes back at the bill's next
-	// refresh, and when that happens depends on what touches the bill next. So
-	// the refresh is made here, the flag is back, and the reviewer clears it a
-	// second time; that verdict is on the bill as it stands and holds. Delete
-	// this block with 4g's fixme when J01 is fixed (the count will then be 0).
-	await refreshBill();
-	const reraised = await openFraudFlags();
-	await expect(reraised).toHaveCount(1);
-	await resolveFlag(reraised.first());
-});
-
-test('5b. Send to ERP posts the bill to QuickBooks', async () => {
+test('5a. Send to ERP posts the bill to QuickBooks', async () => {
 	const modal = await openInvoice(bookkeeper, billId);
 	const sent = bookkeeper.waitForResponse(
 		(r) => r.url().endsWith(`/api/invoices/${billId}/complete`) && r.request().method() === 'POST'
@@ -599,7 +587,7 @@ test('5b. Send to ERP posts the bill to QuickBooks', async () => {
 	expect(qboBillId).not.toBe('');
 });
 
-test('5c. the client pays it in QuickBooks and it reads paid', async () => {
+test('5b. the client pays it in QuickBooks and it reads paid', async () => {
 	// The client pays it in QuickBooks; Intuit tells us.
 	const paid = await bookkeeper.request.post(`${FAKE_ERP_BASE}/__qbo/pay-bill`, {
 		data: { id: qboBillId, pay_type: 'Check' }

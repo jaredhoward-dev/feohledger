@@ -681,8 +681,8 @@ own browser context for the whole run.
 | 4d | The owner opens the emailed link, reads the bill, and approves from the email's Approve link |
 | 4e | The owner's dashboard says what waits for them (F07, fixed in #828) |
 | 4f | The round $1,500.00 is a fraud flag: Send to ERP is disabled with the reason until the firm's reviewer resolves it in Exceptions |
-| 4g | One resolve keeps the flag cleared (**fixme J01**, found by this suite: the vendor correction voided the flag's stamp, so it is raised again; step 5 clears the second one until it is fixed) |
-| 5a-5c | Send to ERP posts it to QuickBooks; paid there, Intuit's signed webhook brings it back as Paid |
+| 4g | One resolve keeps the flag cleared through the next save (J01, found by this suite: the vendor correction's save raises the flag again on the corrected bill and retires the stale row, so the reviewer's one resolve holds, decisions §705) |
+| 5a-5b | Send to ERP posts it to QuickBooks; paid there, Intuit's signed webhook brings it back as Paid |
 | 6a | The same bill keyed again is flagged as a duplicate on the bill |
 | 6b | The flag names and links the original (F05, fixed in #827) |
 | 6c | Neither the duplicate nor the unreadable bill is in the dashboard total (F06, fixed in #828) |
