@@ -64,10 +64,11 @@ const LIVE_ROLES = new Set(['alert', 'status', 'log']);
  * unrelated edit above it cannot silently re-point an entry at a real defect.
  */
 const ALLOWLIST: Record<string, string> = {
-	// One entry in the invoice's audit timeline: the error text a past
-	// extraction run recorded. Historical data rendered as part of a list, not a
-	// message about an action taken in this session.
-	'lib/components/modals/InvoiceModal.svelte:<span class="activity-detail error">— {entry.details.error}</span>':
+	// One entry in the invoice's audit timeline: why a past extraction run
+	// failed (its localized reason code). Historical data rendered as part of a
+	// list, not a message about an action taken in this session; the failure
+	// of a read run in this session is announced by its toast.
+	'lib/components/modals/InvoiceModal.svelte:<span class="activity-detail error" data-testid="invoice-activity-extraction-reason">— {m(extractionFailureReasonKey(entry))}</span>':
 		'historical audit-log entry',
 	// The card-reveal page's load-failure state. It is the page's whole content
 	// on arrival (an expired or unknown link), carries the page's <h1>, and is

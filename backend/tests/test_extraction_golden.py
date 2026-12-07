@@ -426,7 +426,8 @@ def _with_currency_field(response: dict, value: str | None) -> dict:
     response = json.loads(json.dumps(response))
     block = response["content"][0]
     body = json.loads(block["text"])
-    body["currency"] = {"value": value, "confidence": 0.0 if value is None else 0.97}
+    body["currency"] = value
+    body["confidence"]["currency"] = 0.0 if value is None else 0.97
     block["text"] = json.dumps(body)
     return response
 

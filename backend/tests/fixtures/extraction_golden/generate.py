@@ -132,11 +132,30 @@ def _page(header: list[str], party: list[str], cols, rows, totals, *, y0=800):
     return items
 
 
+def _answer_shape(fields: dict) -> dict:
+    """The cases are written one ``f(value, confidence)`` per field; the answer
+    Claude sends (``INVOICE_OUTPUT_SCHEMA``, decisions §696) has each value
+    plain at its own level and the confidences in a sibling ``confidence``
+    object under the same names, at the header and in each line item."""
+    out: dict = {}
+    confidence: dict = {}
+    for name, field in fields.items():
+        if name == "line_items":
+            out[name] = [_answer_shape(line) for line in field]
+        elif isinstance(field, dict):
+            out[name] = field["value"]
+            confidence[name] = field["confidence"]
+        else:
+            out[name] = field
+    out["confidence"] = confidence
+    return out
+
+
 def _response(case: str, payload: dict, *, text_prefix="", text_suffix="", thinking=None):
     content = []
     if thinking:
         content.append({"type": "thinking", "thinking": thinking, "signature": "Er0CCkgIBhAC"})
-    body = json.dumps(payload, indent=2, ensure_ascii=False)
+    body = json.dumps(_answer_shape(payload), indent=2, ensure_ascii=False)
     content.append({"type": "text", "text": f"{text_prefix}{body}{text_suffix}"})
     return {
         "id": f"msg_golden_{case}",
