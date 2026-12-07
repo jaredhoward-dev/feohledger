@@ -207,7 +207,10 @@ test.describe('/tax (admin)', () => {
 		// MISSING, because it counted only the reportable subset. The chip now
 		// lists every row the W-9 column marks Missing; the reportable subset is
 		// the "Reportable without W-9" KPI.
-		await expect(page.locator('.grid-container tbody tr').first()).toBeVisible({ timeout: 10_000 });
+		// Wait for a vendor row, not just any row: DataTable draws its loading
+		// row in tbody from first paint, and counting before the report lands
+		// reads zero Missing cells.
+		await expect(page.locator('.grid-container tbody td.vendor').first()).toBeVisible();
 		const missingCells = page.locator('.grid-container tbody tr td:nth-child(3)', {
 			hasText: 'Missing'
 		});
