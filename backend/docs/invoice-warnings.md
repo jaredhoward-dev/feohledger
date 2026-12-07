@@ -24,7 +24,10 @@ Four fields, and each carries its own job:
 | `params` | The figures the sentence embeds, typed so a client can format them. |
 
 Some entries carry extra keys beside these (`line_total_mismatch` merges the
-reconciliation payload, `duplicate_similar` a `related_invoices` array,
+reconciliation payload, `duplicate_similar` and `duplicate_invoice_number` a
+`related_invoices` array (the latter: up to three earlier bills, `{invoice_id,
+invoice_number, status, cross_entity}`, which the invoice modal links; another
+entity's bill carries no id or number, decisions §40),
 `gl_account_invalid` the raw `codes` list, `extraction_self_correction` its
 `check` name). Those are machine fields the UI reads structurally; they are
 unaffected by the catalogue.
@@ -35,6 +38,19 @@ and recurring generation (a template's code whose account was retired or moved
 after the template was written — `backend/docs/recurring-invoices.md`). Its
 sentence therefore names no source ("GL code(s) not in the active chart of
 accounts, left uncoded").
+
+`self_correction_total_reconciliation` ("Amounts don't add up") is written by
+the extraction self-check from the document's figures and carried forward by
+every refresh as an upstream type, but it is not frozen: each
+`refresh_warnings` re-judges it against the STORED header
+(`invoice_warnings._rederive_header_arithmetic`). It is dropped once
+`subtotal + tax + shipping − discount` matches `amount` to the cent (the
+line-total gate's `LINE_TOTAL_TOLERANCE`, never the self-check's 2 %, which is
+for a model's misread digit: on stored two-decimal figures it would call 9,800
+against a 10,000 header "adds up") and restated with the stored figures while it does not; with no
+stored subtotal it stands as the read left it. Before this, a header corrected
+since the read, or one read before `drop_itemised_shipping` (decisions §680),
+kept the warning forever (sandbox journey F09).
 
 ## One code per SENTENCE, not per type
 

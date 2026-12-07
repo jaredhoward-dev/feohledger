@@ -93,6 +93,9 @@ def test_no_outgoing_edges_target_a_predecessor_other_than_explicit_resets():
         # void-erp-bill` (`ERP_VOID_EDGES`), refused to every other caller.
         (InvoiceStatus.sent_to_erp, InvoiceStatus.approved),
         (InvoiceStatus.posted_in_erp, InvoiceStatus.approved),
+        # A failed read taken over by hand (decisions §697): only as
+        # `take_over_failed_read` (`MANUAL_ENTRY_EDGES`).
+        (InvoiceStatus.failed, InvoiceStatus.new),
     }
 
     # Build a notion of "linear progress" order. Anything that goes
@@ -305,6 +308,116 @@ async def test_the_recall_edges_refuse_every_action_but_the_recall(src):
                 }
                 assert invoice.status == src
                 mk_audit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_failed_to_draft_is_walked_by_the_manual_entry_takeover_alone():
+    """`failed → new` exists for a failed read taken over by hand (decisions
+    §697): any other action is refused at the engine with nothing audited, and
+    the takeover itself refuses a once-approved `failed` (a failed ERP push)."""
+    from app.services.workflow_engine import MANUAL_ENTRY_ACTION
+
+    def failed_invoice(approved_by=None):
+        return SimpleNamespace(
+            id=uuid.uuid4(),
+            status=InvoiceStatus.failed,
+            correlation_id=uuid.uuid4(),
+            organization_id=uuid.uuid4(),
+            approved_by=approved_by,
+            approval_date=None,
+        )
+
+    invoice = failed_invoice()
+    with patch("app.services.workflow_engine.dispatch_audit", AsyncMock()) as mk_audit:
+        with pytest.raises(HTTPException) as exc:
+            await transition_invoice(
+                db=AsyncMock(),
+                invoice=invoice,
+                target_status=InvoiceStatus.new,
+                action_name="invoice.bulk_status_change",
+            )
+        assert exc.value.detail["code"] == "invoice_transition_invalid"
+        assert invoice.status == InvoiceStatus.failed
+        mk_audit.assert_not_called()
+
+        await transition_invoice(
+            db=AsyncMock(),
+            invoice=invoice,
+            target_status=InvoiceStatus.new,
+            action_name=MANUAL_ENTRY_ACTION,
+        )
+        assert invoice.status == InvoiceStatus.new
+
+    approved = failed_invoice(approved_by="Approver")
+    with patch("app.services.workflow_engine.dispatch_audit", AsyncMock()) as mk_audit:
+        with pytest.raises(HTTPException) as exc:
+            await transition_invoice(
+                db=AsyncMock(),
+                invoice=approved,
+                target_status=InvoiceStatus.new,
+                action_name=MANUAL_ENTRY_ACTION,
+            )
+        assert exc.value.detail["code"] == "invoice_once_approved_not_to_draft"
+        assert approved.status == InvoiceStatus.failed
+        mk_audit.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "action",
+    ["anything_else", "invoice.status_changed", "invoice.submitted_for_review", ""],
+)
+async def test_failed_to_draft_refuses_every_action_but_the_takeover(action):
+    """`_refuse_outside_the_recall` holds `failed → new` for
+    `MANUAL_ENTRY_ACTION` alone: any other action name is the plain invalid
+    edge, with nothing audited and the status untouched."""
+    invoice = SimpleNamespace(
+        id=uuid.uuid4(),
+        status=InvoiceStatus.failed,
+        correlation_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        approved_by=None,
+        approval_date=None,
+    )
+    with patch("app.services.workflow_engine.dispatch_audit", AsyncMock()) as mk_audit:
+        with pytest.raises(HTTPException) as exc:
+            await transition_invoice(
+                db=AsyncMock(),
+                invoice=invoice,
+                target_status=InvoiceStatus.new,
+                action_name=action,
+            )
+    assert exc.value.status_code == 409
+    assert exc.value.detail["code"] == "invoice_transition_invalid"
+    assert exc.value.detail["params"] == {"status": "failed", "target": "new"}
+    assert invoice.status == InvoiceStatus.failed
+    mk_audit.assert_not_called()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("via", ["edit", "line_items", "bulk_status"])
+async def test_the_takeover_leaves_a_failed_erp_push_alone(via):
+    """A once-approved `failed` is a failed ERP push: `take_over_failed_read`
+    returns False before touching anything — no transition, no audit row, no
+    workflow read, no stamp."""
+    from app.services.workflow_engine import take_over_failed_read
+
+    invoice = SimpleNamespace(
+        id=uuid.uuid4(),
+        status=InvoiceStatus.failed,
+        correlation_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        approved_by="Approver",
+        approval_date=None,
+        segregation_actor_ids=None,
+    )
+    db = AsyncMock()
+    with patch("app.services.workflow_engine.dispatch_audit", AsyncMock()) as mk_audit:
+        assert not await take_over_failed_read(db, invoice, actor_id=uuid.uuid4(), via=via)
+    assert invoice.status == InvoiceStatus.failed
+    assert invoice.segregation_actor_ids is None
+    mk_audit.assert_not_called()
+    db.execute.assert_not_called()
 
 
 @pytest.mark.asyncio

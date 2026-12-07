@@ -7,7 +7,7 @@ import xml.etree.ElementTree as ET
 from datetime import UTC, date, datetime
 from decimal import Decimal
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, File, Form, HTTPException, Query, UploadFile, status
 from fastapi.responses import Response
 from pydantic import BaseModel, Field
 from sqlalchemy import delete as sa_delete
@@ -649,6 +649,78 @@ class AssignableReviewerResponse(BaseModel):
     id: str
     full_name: str
     is_active: bool
+
+
+class VendorSuggestionResponse(BaseModel):
+    """A vendor the invoice form may name: its id, name and status, nothing
+    else. Readable by an AP clerk, who cannot read `/api/vendors` (bank
+    details, tax ids, contacts), so it carries only what the invoice already
+    shows once linked."""
+
+    id: str
+    name: str
+    status: str
+
+
+#: How many vendors the invoice form suggests per keystroke.
+VENDOR_SUGGESTION_LIMIT = 8
+
+
+# Literal path, so registered before `/{invoice_id}` (see below).
+@router.get("/vendor-suggestions", response_model=list[VendorSuggestionResponse])
+async def list_vendor_suggestions(
+    search: str = Query("", max_length=255),
+    invoice_id: uuid.UUID | None = None,
+    db: AsyncSession = Depends(get_tenant_db),
+    user: User = Depends(require_roles(*INVOICE_ENTRY_ROLES)),
+    entity_id: uuid.UUID | None = Depends(get_entity_id),
+):
+    """Existing vendors whose name contains ``search``, for the invoice form's
+    vendor field (sandbox journey F04).
+
+    The vendor field is free text that the matcher resolves on save, creating
+    an unverified vendor when nothing matches, so one typo made a duplicate
+    supplier. These are the candidates that matcher would consider: active or
+    unverified vendors in the invoice's entity ∪ unstamped ones
+    (`vendor_matching.scope_vendor_candidates`), or the caller's entity before
+    the invoice exists. Open to every invoice-entry role because keying an
+    invoice is theirs; the projection is the name alone.
+    """
+    from app.services.vendor_matching import _MATCHABLE_STATUSES, scope_vendor_candidates
+    from app.utils.search import escape_like, ilike_contains
+
+    term = search.strip()
+    if len(term) < 2:
+        return []
+    scope_entity = entity_id
+    if invoice_id is not None:
+        await ensure_in_entity_scope(db, Invoice, invoice_id, entity_id, detail="Invoice not found")
+        invoice = await db.get(Invoice, invoice_id)
+        if invoice is None:
+            raise HTTPException(status_code=404, detail="Invoice not found")
+        scope_entity = invoice.entity_id
+    # Prefix matches first, then by name, in SQL so the limit cuts the ordered
+    # list; the scope's own order (an entity's row before an unstamped one)
+    # breaks ties. One row per name below.
+    prefix = func.lower(Vendor.name).like(escape_like(term.lower()) + "%", escape="\\")
+    query = scope_vendor_candidates(
+        select(Vendor)
+        .where(Vendor.status.in_(_MATCHABLE_STATUSES), ilike_contains(Vendor.name, term))
+        .order_by(prefix.desc(), func.lower(Vendor.name)),
+        scope_entity,
+    )
+    rows = (await db.execute(query.limit(VENDOR_SUGGESTION_LIMIT * 4))).scalars().all()
+    seen: set[str] = set()
+    picked: list[Vendor] = []
+    for vendor in rows:
+        key = vendor.name.strip().lower()
+        if key in seen:
+            continue
+        seen.add(key)
+        picked.append(vendor)
+        if len(picked) == VENDOR_SUGGESTION_LIMIT:
+            break
+    return [VendorSuggestionResponse(id=str(v.id), name=v.name, status=v.status) for v in picked]
 
 
 # Registered BEFORE the parametric `/{invoice_id}` route — FastAPI matches in
@@ -1429,6 +1501,14 @@ async def save_invoice_line_items(
         if item.total is not None:
             new_total = item.total if new_total is None else new_total + item.total
     await db.flush()
+    lines_changed = _canonical_lines(before_rows) != _canonical_lines(after_rows)
+    if lines_changed:
+        # Lines keyed into a failed read are keying it as much as a header
+        # field is (decisions §697): the same takeover and preparer stamp as
+        # `PATCH`. Before the refresh below, so it judges the draft.
+        from app.services.workflow_engine import record_hand_keying
+
+        await record_hand_keying(db, invoice, actor_id=user.id, via="line_items")
 
     after = {
         "line_item_count": len(body),
@@ -1446,7 +1526,7 @@ async def save_invoice_line_items(
     # counts, exact string-Decimal money and GL codes only (the same shape
     # `bulk_recode_gl` records). Written whenever ANY column moved, even when
     # the count and the total are unchanged.
-    if _canonical_lines(before_rows) != _canonical_lines(after_rows):
+    if lines_changed:
         stamp_entry_editor(user, invoice)
         # The lines are this invoice's content, but they live in another table,
         # so a re-coded or re-described line with the same totals moves no
@@ -1953,6 +2033,13 @@ async def update_invoice(
             changed_fields=field_diff.keys(),
             org_settings=org.settings,
         )
+        # Keying in a document the AI could not read takes it out of `failed`
+        # and into draft, where Submit for review lives, and makes whoever keys
+        # it a preparer while it is a draft (decisions §697). A no-op for every
+        # other invoice.
+        from app.services.workflow_engine import record_hand_keying
+
+        await record_hand_keying(db, invoice, actor_id=user.id, via="edit")
 
     await refresh_warnings(db, invoice, org_settings=org.settings)
     await db.flush()
@@ -3197,15 +3284,15 @@ async def bulk_status_change(
 
         close_refused = await close_refusals(db, invoices)
     for inv in invoices:
-        # A clerk's batch moves only invoices still in entry: from `new` or
-        # `rejected`, never approved before (same skip-and-report contract).
+        # A clerk's batch moves only invoices still in entry: from `new`,
+        # `rejected` or `failed`, never approved before (same skip-and-report contract).
         if entry_only and (inv.status not in ENTRY_BULK_STATUS_SOURCES or not in_entry_window(inv)):
             skipped.append(
                 _coded_skip(
                     inv.id,
                     coded_refusal(
                         INVOICE_ENTRY_WINDOW_CLOSED,
-                        f"AP clerks can bulk-change only new or rejected invoices "
+                        f"AP clerks can bulk-change only new, rejected or failed invoices "
                         f"that were never approved ({inv.status.value})",
                         status=inv.status.value,
                     ),
@@ -3241,6 +3328,29 @@ async def bulk_status_change(
                     ),
                 )
             )
+            continue
+        if inv.status == DBInvoiceStatus.failed and target == DBInvoiceStatus.new:
+            # A failed read taken over by hand (decisions §697): its owner also
+            # reopens the workflow instance the failure closed. A once-approved
+            # `failed` (a failed ERP push) is refused, as the engine would.
+            from app.services.workflow_engine import (
+                INVOICE_ONCE_APPROVED_NOT_TO_DRAFT,
+                ONCE_APPROVED_NOT_TO_DRAFT,
+                take_over_failed_read,
+            )
+
+            if not await take_over_failed_read(db, inv, actor_id=user.id, via="bulk_status"):
+                skipped.append(
+                    _coded_skip(
+                        inv.id,
+                        coded_refusal(
+                            INVOICE_ONCE_APPROVED_NOT_TO_DRAFT, ONCE_APPROVED_NOT_TO_DRAFT
+                        ),
+                    )
+                )
+                continue
+            await refresh_warnings(db, inv, org_settings=org.settings)
+            updated += 1
             continue
         if target == DBInvoiceStatus.approved:
             from app.services.review import approve_invoice, refuse_unless_in_review
