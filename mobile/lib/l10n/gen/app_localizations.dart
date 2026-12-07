@@ -7925,6 +7925,24 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Adaptive rules'**
   String get moreAdaptiveRules;
+
+  /// Spoken / tooltip part of the Approvals tab badge and the To approve segment: how many invoices await the reader's decision.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{no invoices to approve} =1{1 invoice to approve} other{{count} invoices to approve}}'**
+  String approvalsBadgeToApprove(int count);
+
+  /// Spoken / tooltip part of the Approvals tab badge and the Exceptions segment: exceptions still open or escalated, i.e. not yet resolved.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =0{no open exceptions} =1{1 open exception} other{{count} open exceptions}}'**
+  String approvalsBadgeExceptions(int count);
+
+  /// Joins two spoken phrases: the badge's two parts, or a segment's name and its count. Translate the separator only.
+  ///
+  /// In en, this message translates to:
+  /// **'{first}, {second}'**
+  String approvalsBadgePair(String first, String second);
 }
 
 class _AppLocalizationsDelegate

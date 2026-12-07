@@ -8,6 +8,7 @@ import 'package:feohledger_mobile/screens/invoices_screen.dart';
 import 'package:feohledger_mobile/screens/more_screen.dart';
 import 'package:feohledger_mobile/screens/payment_queue_screen.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
+import 'package:feohledger_mobile/stores/exception_store.dart';
 import 'package:feohledger_mobile/stores/invoice_store.dart';
 import 'package:feohledger_mobile/stores/org_currency_store.dart';
 
@@ -38,7 +39,7 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// The selected tab, by identity, never by position: a tab set that
   /// changes under a profile refresh must not turn "the third tab" into a
   /// different screen.
@@ -62,9 +63,30 @@ class _HomeScreenState extends State<HomeScreen> {
     // display name titles every tab root's workspace bar, which shows the
     // tenant slug until it lands or if it fails. `ensureLoaded` is a no-op
     // once the session has it.
+    WidgetsBinding.instance.addObserver(this);
     SchedulerBinding.instance.addPostFrameCallback((_) {
       OrgCurrencyStore.instance.ensureLoaded();
+      // The exception half of the Approvals badge (a no-op for a role that
+      // cannot see the exception queue). The approvals half is the queue's
+      // own read, which its page starts.
+      ExceptionStore.instance.refreshUnresolvedTotal();
     });
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  /// Back from the background: the exception tally is re-read, as the
+  /// approvals queue re-reads itself (`ApprovalsScreen`), so the badge does
+  /// not show a count from hours ago.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      ExceptionStore.instance.refreshUnresolvedTotal();
+    }
   }
 
   /// The dashboard Overdue card's tap-through: the Invoices tab, on its
@@ -88,10 +110,11 @@ class _HomeScreenState extends State<HomeScreen> {
   void _selectTab(HomeTab tab) {
     // The queue lives in an IndexedStack and is built once: selecting its tab
     // refetches it, so an approver never acts on a list from hours ago.
-    if (tab == HomeTab.approvals &&
-        tab != _selected &&
-        AuthStore.instance.canApproveInvoice) {
-      InvoiceStore.instance.fetchPending();
+    if (tab == HomeTab.approvals && tab != _selected) {
+      if (AuthStore.instance.canApproveInvoice) {
+        InvoiceStore.instance.fetchPending();
+      }
+      ExceptionStore.instance.refreshUnresolvedTotal();
     }
     setState(() => _selected = tab);
   }
@@ -145,7 +168,11 @@ class HomeNavBar extends StatelessWidget {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return ListenableBuilder(
-      listenable: InvoiceStore.instance,
+      // The Approvals badge sums the approvals queue and the exception tally.
+      listenable: Listenable.merge([
+        InvoiceStore.instance,
+        ExceptionStore.instance,
+      ]),
       builder: (context, _) => NavigationBar(
         key: const ValueKey('home-nav'),
         selectedIndex: selectedIndex,
@@ -174,24 +201,32 @@ class HomeNavBar extends StatelessWidget {
           label: l.navInvoices,
         );
       case HomeTab.approvals:
-        // The approvals queue's count — the server's total awaiting the
-        // reader's decision — on the tab, so new work is visible from any
-        // tab. Exceptions are not added: the exception store holds a page of
-        // rows, not a whole-set open count, and a page is not a total.
-        final pending = AuthStore.instance.canApproveInvoice
-            ? InvoiceStore.instance.pendingTotal
-            : 0;
-        Widget badged(IconData icon) => Badge.count(
-          key: const ValueKey('approvals-tab-badge'),
-          count: pending,
-          isLabelVisible: pending > 0,
-          child: Icon(icon),
+        // What waits on the reader, from any tab: pending approvals (for
+        // invoice.approve) plus unresolved exceptions (for the exception
+        // queue's roles), each only when known.
+        final counts = ApprovalsCounts.current();
+        final total = counts.total;
+        final spoken = counts.describe(l);
+        // The tooltip is not announced (the bar builds it outside the
+        // semantics tree), so the words go on the icon itself, and the bare
+        // numeral is kept out of it.
+        Widget badged(IconData icon) => Semantics(
+          label: spoken,
+          child: ExcludeSemantics(
+            child: Badge.count(
+              key: const ValueKey('approvals-tab-badge'),
+              count: total,
+              maxCount: kApprovalsBadgeMaxCount,
+              isLabelVisible: total > 0,
+              child: Icon(icon),
+            ),
+          ),
         );
         return NavigationDestination(
           icon: badged(Icons.check_circle_outline),
           selectedIcon: badged(Icons.check_circle),
           label: l.navApprovals,
-          tooltip: pending > 0 ? l.approvalsPendingCount(pending) : null,
+          tooltip: spoken,
         );
       case HomeTab.pay:
         return NavigationDestination(

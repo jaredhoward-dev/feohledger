@@ -216,9 +216,19 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
     with only one permitted, that list shows alone. The control is one
     widget in the tab's own bar, kept mounted across the switch, so the
     activated segment keeps keyboard and screen-reader focus; it is hidden
-    while an exception selection is open. The tab badge counts
-    pending approvals only: the exception store holds a page of rows, not a
-    whole-set open count.
+    while an exception selection is open. The tab badge is pending approvals
+    (for `canApproveInvoice`, the queue's server total) plus unresolved
+    exceptions (for `canApprove`: open + escalated from the whole queue's
+    `GET /api/exceptions/summary`, the route's own admin / AP manager gate, so
+    no other role ever sends it). A part that is not known — the tally not
+    read yet, or failed — adds nothing; the badge never shows a stale or
+    invented number, and a failed tally raises no error over the list. The
+    tally is re-read at shell start, on selecting the tab, on app resume, on
+    pulling the exception list, and after resolve / dismiss / escalate, bulk
+    resolve, an ERP bill void and recording an ERP-reported payment. A screen
+    reader hears the badge in words ("2 invoices to approve, 4 open
+    exceptions"; the bar's tooltip is not announced, so the words sit on the
+    icon). Each segment shows its own count, and every count caps at 99+.
   - **Pay** is Queue · Runs · History (History is the payment list).
   - **More** lists every other surface as one-line rows under section headers,
     each row gated on its surface's own backend gate, an empty section

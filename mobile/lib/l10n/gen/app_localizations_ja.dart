@@ -5314,4 +5314,31 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get moreAdaptiveRules => '適応ルール';
+
+  @override
+  String approvalsBadgeToApprove(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '承認待ちの請求書 $count 件',
+      zero: '承認待ちの請求書はありません',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgeExceptions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '未解決の例外 $count 件',
+      zero: '未解決の例外はありません',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgePair(String first, String second) {
+    return '$first、$second';
+  }
 }

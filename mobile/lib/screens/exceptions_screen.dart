@@ -182,7 +182,7 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
                           loadError,
                           l.exceptionsLoadErrorPrefix,
                         ),
-                  onRefresh: store.fetch,
+                  onRefresh: _refresh,
                   filteredEmpty: filter == null
                       ? null
                       : FilteredEmptyState(
@@ -326,6 +326,13 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
       ),
     );
   }
+
+  /// Pull to refresh (and Retry): the list, and the whole-queue tally behind
+  /// the Approvals badge and this page's segment count.
+  Future<void> _refresh() => Future.wait([
+        ExceptionStore.instance.fetch(),
+        ExceptionStore.instance.refreshUnresolvedTotal(),
+      ]);
 
   /// Open the full detail screen for a row. On return (an action was taken
   /// there) the list refetches so the row reflects the new state.

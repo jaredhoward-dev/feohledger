@@ -1260,5 +1260,8 @@
   "moreUsers": "Benutzer",
   "moreWorkspaceSettings": "Arbeitsbereich-Einstellungen",
   "moreApprovalWorkflows": "Freigabe-Workflows",
-  "moreAdaptiveRules": "Adaptive Regeln"
+  "moreAdaptiveRules": "Adaptive Regeln",
+  "approvalsBadgeToApprove": "{count, plural, =0{keine Rechnungen zur Freigabe} =1{1 Rechnung zur Freigabe} other{{count} Rechnungen zur Freigabe}}",
+  "approvalsBadgeExceptions": "{count, plural, =0{keine offenen Ausnahmen} =1{1 offene Ausnahme} other{{count} offene Ausnahmen}}",
+  "approvalsBadgePair": "{first}, {second}"
 }

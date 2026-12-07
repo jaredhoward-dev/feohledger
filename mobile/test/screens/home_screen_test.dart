@@ -99,9 +99,22 @@ MockClient _homeClient(
   List<String>? permissions,
   bool overdue = false,
   bool orgReadFails = false,
+  int exceptionsOpen = 0,
+  int exceptionsEscalated = 0,
 }) {
   return MockClient((req) async {
     final path = req.url.path;
+    // The exception tally behind the Approvals badge (admin / AP manager).
+    if (req.method == 'GET' && path == '/api/exceptions/summary') {
+      return _json({
+        'open': exceptionsOpen,
+        'escalated': exceptionsEscalated,
+        'resolved': 12,
+        'dismissed': 4,
+        'by_type': <String, int>{},
+        'by_severity': <String, int>{},
+      });
+    }
     // The session-start read of the organization: its display name titles
     // the workspace bar.
     if (req.method == 'GET' && path == '/api/organization') {
@@ -230,6 +243,8 @@ void main() {
     List<String>? permissions,
     bool overdue = false,
     bool orgReadFails = false,
+    int exceptionsOpen = 0,
+    int exceptionsEscalated = 0,
   }) async {
     ApiClient().debugConfigure(
       client: _homeClient(
@@ -238,6 +253,8 @@ void main() {
         permissions: permissions,
         overdue: overdue,
         orgReadFails: orgReadFails,
+        exceptionsOpen: exceptionsOpen,
+        exceptionsEscalated: exceptionsEscalated,
       ),
     );
     final result =
@@ -543,6 +560,155 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
     await tester.pump(const Duration(milliseconds: 50));
     expect(queueReads, greaterThan(before));
+  });
+
+  // ── The Approvals badge: approvals + exceptions ──────────────────────
+
+  final twoToApprove = [
+    _invoiceJson('1', status: 'ready_for_review'),
+    _invoiceJson('2', status: 'ready_for_review'),
+  ];
+
+  /// The badge's numeral, once both reads have landed.
+  Future<String?> badgeText(WidgetTester tester, String expected) async {
+    final badge = find.byKey(const ValueKey('approvals-tab-badge'));
+    await pumpUntil(
+      tester,
+      find.descendant(of: badge, matching: find.text(expected)),
+    );
+    final texts = tester
+        .widgetList<Text>(find.descendant(of: badge, matching: find.byType(Text)))
+        .map((t) => t.data)
+        .toList();
+    return texts.isEmpty ? null : texts.single;
+  }
+
+  for (final role in ['ap_manager', 'admin']) {
+    testWidgets('$role: the badge adds unresolved exceptions to approvals, '
+        'and says both in words', (tester) async {
+      final handle = tester.ensureSemantics();
+      // 2 to approve; 3 open + 1 escalated exceptions (resolved and
+      // dismissed are not counted).
+      await loginAs(
+        [role],
+        invoices: twoToApprove,
+        exceptionsOpen: 3,
+        exceptionsEscalated: 1,
+      );
+      await pumpHome(tester);
+
+      expect(await badgeText(tester, '6'), '6');
+      expect(
+        find.bySemanticsLabel(
+          RegExp('2 invoices to approve, 4 open exceptions'),
+        ),
+        findsOneWidget,
+      );
+      // The bare numeral is not read out on its own.
+      expect(find.bySemanticsLabel('6'), findsNothing);
+      handle.dispose();
+    });
+  }
+
+  testWidgets('cfo: the badge is approvals only, and no tally is requested',
+      (tester) async {
+    final handle = tester.ensureSemantics();
+    var summaryReads = 0;
+    await loginAs(['cfo'], invoices: twoToApprove, exceptionsOpen: 7);
+    final inner = _homeClient(['cfo'], invoices: twoToApprove, exceptionsOpen: 7);
+    ApiClient().debugConfigure(
+      client: MockClient((req) {
+        if (req.url.path == '/api/exceptions/summary') summaryReads++;
+        final copy = http.Request(req.method, req.url)
+          ..headers.addAll(req.headers)
+          ..bodyBytes = req.bodyBytes;
+        return inner.send(copy).then(http.Response.fromStream);
+      }),
+    );
+    await pumpHome(tester);
+    await tester.tap(navItem('Approve'));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(await badgeText(tester, '2'), '2');
+    expect(summaryReads, 0, reason: 'the summary would 403 for a CFO');
+    expect(
+      find.bySemanticsLabel(RegExp('2 invoices to approve')),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel(RegExp('open exception')), findsNothing);
+    handle.dispose();
+  });
+
+  // Not a payload the server sends today — admin and AP manager both hold
+  // invoice.approve by default — but the badge must not assume it: a reader
+  // with the exception queue and no approve permission gets exceptions only.
+  testWidgets('exceptions access without invoice.approve: exceptions only',
+      (tester) async {
+    await loginAs(
+      ['ap_manager'],
+      permissions: <String>[],
+      invoices: twoToApprove,
+      exceptionsOpen: 5,
+    );
+    await pumpHome(tester);
+
+    expect(await badgeText(tester, '5'), '5');
+  });
+
+  testWidgets('a failed tally adds nothing: the badge is approvals alone',
+      (tester) async {
+    await loginAs(['ap_manager'], invoices: twoToApprove);
+    final inner = _homeClient(['ap_manager'], invoices: twoToApprove);
+    ApiClient().debugConfigure(
+      client: MockClient((req) {
+        if (req.url.path == '/api/exceptions/summary') {
+          return Future.value(http.Response('boom', 500));
+        }
+        final copy = http.Request(req.method, req.url)
+          ..headers.addAll(req.headers)
+          ..bodyBytes = req.bodyBytes;
+        return inner.send(copy).then(http.Response.fromStream);
+      }),
+    );
+    await pumpHome(tester);
+
+    expect(await badgeText(tester, '2'), '2');
+  });
+
+  testWidgets('selecting the Approvals tab re-reads the tally', (tester) async {
+    var summaryReads = 0;
+    await loginAs(['admin']);
+    final inner = _homeClient(['admin'], exceptionsOpen: 1);
+    ApiClient().debugConfigure(
+      client: MockClient((req) {
+        if (req.url.path == '/api/exceptions/summary') summaryReads++;
+        final copy = http.Request(req.method, req.url)
+          ..headers.addAll(req.headers)
+          ..bodyBytes = req.bodyBytes;
+        return inner.send(copy).then(http.Response.fromStream);
+      }),
+    );
+    await pumpHome(tester);
+    final atStart = summaryReads;
+    expect(atStart, 1, reason: 'one read at shell start, not one per bell');
+
+    await tester.tap(navItem('Approve'));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(summaryReads, atStart + 1);
+
+    // To the background and back, through the states the platform reports.
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(summaryReads, atStart + 2);
   });
 
   // ── Pay ──────────────────────────────────────────────────────────────

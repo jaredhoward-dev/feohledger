@@ -5588,4 +5588,33 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get moreAdaptiveRules => 'Adaptive Regeln';
+
+  @override
+  String approvalsBadgeToApprove(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Rechnungen zur Freigabe',
+      one: '1 Rechnung zur Freigabe',
+      zero: 'keine Rechnungen zur Freigabe',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgeExceptions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count offene Ausnahmen',
+      one: '1 offene Ausnahme',
+      zero: 'keine offenen Ausnahmen',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgePair(String first, String second) {
+    return '$first, $second';
+  }
 }

@@ -236,13 +236,27 @@ void main() {
     }
   }
 
-  // The Approvals tab's two segments, each half of the bar's width.
+  // The Approvals tab's two segments, each half of the bar's width, each
+  // carrying its count at the widest it can display ("99+": both counts are
+  // over the cap here).
   for (final locale in _locales) {
     for (final scale in _scales) {
       testWidgets('the To approve / Exceptions segments fit at '
-          '${_narrowWidth.toInt()}dp, $locale, text x$scale', (tester) async {
+          '${_narrowWidth.toInt()}dp with 99+ counts, $locale, '
+          'text x$scale', (tester) async {
         ApiClient().debugConfigure(
           client: MockClient((req) async {
+            if (req.url.path == '/api/exceptions/summary') {
+              return _json({
+                'open': 1000,
+                'escalated': 200,
+                'resolved': 0,
+                'dismissed': 0,
+              });
+            }
+            if (req.url.path == '/api/invoices') {
+              return _json({'items': <Object>[], 'total': 150});
+            }
             if (req.url.path == '/api/auth/login') {
               return _json({'access_token': 'tok'});
             }
@@ -270,14 +284,15 @@ void main() {
         addTearDown(AuthStore.instance.reset);
 
         await _pumpNarrow(tester, locale, scale, const ApprovalsTabScreen());
-        await tester.pump(const Duration(milliseconds: 50));
+        await ExceptionStore.instance.refreshUnresolvedTotal();
+        for (var i = 0; i < 4; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
         expect(tester.takeException(), isNull);
 
         final l = AppLocalizations.of(
           tester.element(find.byType(ApprovalsTabScreen)),
         );
-        // Both pages stay mounted, so the control is built twice: check the
-        // one on screen.
         final onStage = find
             .byType(SegmentedButton<ApprovalsSegment>)
             .hitTestable();
@@ -293,6 +308,15 @@ void main() {
           );
           expectFitsOnOneLine(tester, text, segment, '$locale x$scale');
           expect(segment.height, greaterThanOrEqualTo(40));
+        }
+        for (final name in ['toApprove', 'exceptions']) {
+          final count = find.byKey(ValueKey('approvals-segment-count-$name'));
+          final text = find.descendant(of: count, matching: find.text('99+'));
+          expect(text, findsOneWidget, reason: name);
+          final segment = tester.getRect(
+            find.ancestor(of: count, matching: find.byType(TextButton)).first,
+          );
+          expectFitsOnOneLine(tester, text, segment, '$locale x$scale $name');
         }
       });
     }

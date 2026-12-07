@@ -446,6 +446,25 @@ class ExceptionApi {
         .toList();
   }
 
+  /// `GET /api/exceptions/summary` with no filters — the whole queue's
+  /// tallies, scoped to the entity like the list
+  /// (`api/exceptions.py::exception_summary`). Gated
+  /// `require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)`, the exception queue's own
+  /// gate, so call it only for `AuthStore.canApprove`: anyone else gets a 403.
+  ///
+  /// Returns the number still waiting on someone: `open` + `escalated` (both
+  /// still hold a payment). A missing or non-integer count throws rather than
+  /// reading as zero — a tally the server did not state is not a number.
+  static Future<int> unresolvedTotal() async {
+    final data = await _api.get('/exceptions/summary');
+    final open = data['open'];
+    final escalated = data['escalated'];
+    if (open is! int || escalated is! int) {
+      throw const FormatException('exception summary without open/escalated');
+    }
+    return open + escalated;
+  }
+
   /// Record the payment an ERP reported, from the `paid_not_recorded`
   /// exception that holds it — `POST /api/exceptions/{id}/record-erp-payment`
   /// (`payment.record_external`). The payment queue's record dialog uses it

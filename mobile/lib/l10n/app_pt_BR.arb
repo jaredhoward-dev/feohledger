@@ -1454,5 +1454,8 @@
   "moreUsers": "Usuários",
   "moreWorkspaceSettings": "Configurações do espaço de trabalho",
   "moreApprovalWorkflows": "Fluxos de aprovação",
-  "moreAdaptiveRules": "Regras adaptativas"
+  "moreAdaptiveRules": "Regras adaptativas",
+  "approvalsBadgeToApprove": "{count, plural, =0{nenhuma fatura para aprovar} =1{1 fatura para aprovar} other{{count} faturas para aprovar}}",
+  "approvalsBadgeExceptions": "{count, plural, =0{nenhuma exceção em aberto} =1{1 exceção em aberto} other{{count} exceções em aberto}}",
+  "approvalsBadgePair": "{first}, {second}"
 }

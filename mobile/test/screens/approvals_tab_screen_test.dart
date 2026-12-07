@@ -27,11 +27,28 @@ http.Response _json(Object body) => http.Response(
 );
 
 /// Signs in as [roles]; the queue reads answer with one exception (so the
-/// Exceptions page has a row to select) and no invoices.
-Future<void> _loginAs(List<String> roles) async {
+/// Exceptions page has a row to select) and no invoices, unless
+/// [pendingTotal] / [unresolved] give the two counts the segments show.
+Future<void> _loginAs(
+  List<String> roles, {
+  int pendingTotal = 0,
+  int unresolved = 0,
+}) async {
   ApiClient().debugConfigure(
     client: MockClient((req) async {
       final path = req.url.path;
+      if (path == '/api/exceptions/summary') {
+        return _json({
+          'open': unresolved,
+          'escalated': 0,
+          'resolved': 0,
+          'dismissed': 0,
+        });
+      }
+      if (path == '/api/invoices') {
+        // The approvals queue's page: the count is the server's total.
+        return _json({'items': <Object>[], 'total': pendingTotal});
+      }
       if (path == '/api/auth/login') return _json({'access_token': 'tok'});
       if (path == '/api/auth/me') {
         return _json({
@@ -214,5 +231,71 @@ void main() {
     expect(find.byType(ApprovalsScreen).hitTestable(), findsOneWidget);
     expect(find.byType(ExceptionsScreen), findsNothing);
     expect(segments(), findsNothing);
+  });
+
+  // Each segment carries its page's count, capped as the tab badge is, and
+  // says it in words.
+  testWidgets('each segment shows and announces its own count', (tester) async {
+    final handle = tester.ensureSemantics();
+    await _loginAs(['ap_manager'], pendingTotal: 2, unresolved: 3);
+    await pumpTab(tester);
+    await ExceptionStore.instance.refreshUnresolvedTotal();
+    await tester.pump();
+
+    Finder count(String segmentName) =>
+        find.byKey(ValueKey('approvals-segment-count-$segmentName'));
+    expect(
+      find.descendant(of: count('toApprove'), matching: find.text('2')),
+      findsOneWidget,
+    );
+    expect(
+      find.descendant(of: count('exceptions'), matching: find.text('3')),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel(RegExp('To approve, 2 invoices to approve')),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel(RegExp('Exceptions, 3 open exceptions')),
+      findsOneWidget,
+    );
+    handle.dispose();
+  });
+
+  testWidgets('a count over 99 reads 99+, as the tab badge does', (
+    tester,
+  ) async {
+    await _loginAs(['ap_manager'], pendingTotal: 150, unresolved: 1200);
+    await pumpTab(tester);
+    await ExceptionStore.instance.refreshUnresolvedTotal();
+    await tester.pump();
+
+    for (final name in ['toApprove', 'exceptions']) {
+      expect(
+        find.descendant(
+          of: find.byKey(ValueKey('approvals-segment-count-$name')),
+          matching: find.text('99+'),
+        ),
+        findsOneWidget,
+        reason: name,
+      );
+    }
+  });
+
+  testWidgets('no count is shown while the tally is unknown or zero', (
+    tester,
+  ) async {
+    await _loginAs(['ap_manager']);
+    await pumpTab(tester);
+
+    expect(
+      find.byKey(const ValueKey('approvals-segment-count-toApprove')),
+      findsNothing,
+    );
+    expect(
+      find.byKey(const ValueKey('approvals-segment-count-exceptions')),
+      findsNothing,
+    );
   });
 }

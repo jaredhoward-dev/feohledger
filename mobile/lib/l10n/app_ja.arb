@@ -1454,5 +1454,8 @@
   "moreUsers": "ユーザー",
   "moreWorkspaceSettings": "ワークスペース設定",
   "moreApprovalWorkflows": "承認ワークフロー",
-  "moreAdaptiveRules": "適応ルール"
+  "moreAdaptiveRules": "適応ルール",
+  "approvalsBadgeToApprove": "{count, plural, =0{承認待ちの請求書はありません} other{承認待ちの請求書 {count} 件}}",
+  "approvalsBadgeExceptions": "{count, plural, =0{未解決の例外はありません} other{未解決の例外 {count} 件}}",
+  "approvalsBadgePair": "{first}、{second}"
 }

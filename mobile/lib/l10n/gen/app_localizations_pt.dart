@@ -5579,6 +5579,35 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get moreAdaptiveRules => 'Regras adaptativas';
+
+  @override
+  String approvalsBadgeToApprove(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count faturas por aprovar',
+      one: '1 fatura por aprovar',
+      zero: 'nenhuma fatura por aprovar',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgeExceptions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count exceções em aberto',
+      one: '1 exceção em aberto',
+      zero: 'nenhuma exceção em aberto',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgePair(String first, String second) {
+    return '$first, $second';
+  }
 }
 
 /// The translations for Portuguese, as used in Brazil (`pt_BR`).
@@ -11154,4 +11183,33 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get moreAdaptiveRules => 'Regras adaptativas';
+
+  @override
+  String approvalsBadgeToApprove(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count faturas para aprovar',
+      one: '1 fatura para aprovar',
+      zero: 'nenhuma fatura para aprovar',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgeExceptions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count exceções em aberto',
+      one: '1 exceção em aberto',
+      zero: 'nenhuma exceção em aberto',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgePair(String first, String second) {
+    return '$first, $second';
+  }
 }
