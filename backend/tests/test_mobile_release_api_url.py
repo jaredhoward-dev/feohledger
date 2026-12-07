@@ -80,5 +80,5 @@ def test_the_signed_release_build_passes_the_deployed_api_origin_too():
         assert env.get("FEOH_PUBLIC_WEB_URL") == "${{ vars.APP_URL }}"
         assert '[ -z "$FEOH_API_URL" ]' in step["run"]
     script = (REPO_ROOT / "mobile" / "scripts" / "build_android_release.sh").read_text()
-    assert '--dart-define=FEOH_API_URL=$FEOH_API_URL' in script
-    assert '--dart-define=FEOH_PUBLIC_WEB_URL=$FEOH_PUBLIC_WEB_URL' in script
+    assert "--dart-define=FEOH_API_URL=$FEOH_API_URL" in script
+    assert "--dart-define=FEOH_PUBLIC_WEB_URL=$FEOH_PUBLIC_WEB_URL" in script
