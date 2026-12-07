@@ -481,10 +481,10 @@ test('4b. the bookkeeper assigns the bill to the owner, who is emailed', async (
 	expect(mail.text).toMatch(/https?:\/\/\S+\/invoices\?id=/);
 });
 
-// F08: after assigning, the panel says "you can still act as an approver"
-// directly above "someone else must approve it". Fixed by PR #828 (branch
-// fix/sandbox-dashboard-approval); docs/followups.md § The customer journey suite.
-test.fixme('4c. the panel the bookkeeper sees after assigning does not contradict itself (F08)', async () => {
+// F08: after assigning, the panel used to say "you can still act as an
+// approver" directly above "someone else must approve it" (fixed by #828,
+// decisions §697).
+test('4c. the panel the bookkeeper sees after assigning does not contradict itself (F08)', async () => {
 	const modal = await openInvoice(bookkeeper, billId);
 	await expect(modal.getByTestId('approve-refusal')).toBeVisible();
 	await expect(modal).not.toContainText('you can still act');
@@ -510,9 +510,9 @@ test('4d. the owner opens the emailed link, reads the bill and approves it', asy
 	expect((await invoice(bookkeeper, billId)).status).toBe('approved');
 });
 
-// F07: the dashboard does not say what needs doing today. Fixed by PR #828
-// (branch fix/sandbox-dashboard-approval); docs/followups.md § The customer journey suite.
-test.fixme('4e. the owner\'s dashboard says what is waiting for them (F07)', async () => {
+// F07: the dashboard did not say what needs doing today (fixed by #828, the
+// "To do today" list, decisions §697).
+test('4e. the owner\'s dashboard says what is waiting for them (F07)', async () => {
 	await owner.goto('/');
 	await expect(owner.getByTestId('dashboard-todo')).toBeVisible();
 });
@@ -634,10 +634,10 @@ test.fixme('6b. the duplicate warning names the original bill (F05)', async () =
 	await expect(modal.getByRole('link', { name: new RegExp(billNumber) })).toBeVisible();
 });
 
-// F06: the dashboard total counts a duplicate bill as money owed. Fixed by
-// PR #828 (branch fix/sandbox-dashboard-approval); docs/followups.md
-// § The customer journey suite.
-test.fixme('6c. the duplicate does not inflate the dashboard total (F06)', async () => {
+// F06: the dashboard total counted a duplicate bill as money owed (fixed by
+// #828: "Total billed" leaves out a bill with an open duplicate flag,
+// decisions §697).
+test('6c. the duplicate does not inflate the dashboard total (F06)', async () => {
 	await bookkeeper.goto('/');
 	await expect(totalKpi(bookkeeper)).toHaveText(totalBeforeDuplicate);
 });

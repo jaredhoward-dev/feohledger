@@ -677,15 +677,15 @@ own browser context for the whole run.
 | 3b | The bookkeeper keys it by hand and submits it (**fixme F02**) |
 | 4a | The bookkeeper corrects the vendor, and is shown why they cannot approve their own bill |
 | 4b | Assigning it to the owner emails them, with Open and Approve links (Mailpit) |
-| 4c | The panel after assigning does not contradict itself (**fixme F08**) |
+| 4c | The panel after assigning does not contradict itself |
 | 4d | The owner opens the emailed link, reads the bill, and approves from the email's Approve link |
-| 4e | The owner's dashboard says what waits for them (**fixme F07**) |
+| 4e | The owner's dashboard says what waits for them |
 | 4f | The round $1,500.00 is a fraud flag: Send to ERP is disabled with the reason until the firm's reviewer resolves it in Exceptions |
 | 4g | One resolve keeps the flag cleared (**fixme J01**, found by this suite: the vendor correction voided the flag's stamp, so it is raised again; step 5 clears the second one until it is fixed) |
 | 5a-5c | Send to ERP posts it to QuickBooks; paid there, Intuit's signed webhook brings it back as Paid |
 | 6a | The same bill keyed again is flagged as a duplicate on the bill |
 | 6b | The flag names the original (**fixme F05**) |
-| 6c | Neither the duplicate nor the unreadable bill is in the dashboard total (**fixme F06**) |
+| 6c | Neither the duplicate nor the unreadable bill is in the dashboard total |
 | 7 | A bank-detail change waits for a second approver; the requester is told they cannot approve it |
 | 8a | The supplier is invited; the invitation arrives |
 | 8b | The invitation says a W-9 will be asked for (**fixme F12**) |
