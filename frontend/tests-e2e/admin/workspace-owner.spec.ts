@@ -14,8 +14,9 @@ import {
  *
  *   - the owner's row carries an "Owner" badge and offers nobody a way to
  *     remove or deactivate it, saying why;
- *   - only the owner sees "Transfer ownership" on other members' rows, and
- *     its confirmation collects the account step-up the server asks for.
+ *   - only the owner sees "Transfer ownership", in another member's edit
+ *     dialog (not as a row action), and its confirmation collects the
+ *     account step-up the server asks for.
  *
  * The roster's `is_owner` flags come from the real backend (the worker
  * workspace's owner is its earliest admin, by the backfill). Who the SIGNED-IN
@@ -70,7 +71,11 @@ test.describe('/admin roster — the workspace owner', () => {
 		await expect(row.getByRole('button', { name: 'Deactivate' })).toHaveCount(0);
 		// Not selectable for the bulk delete, which would refuse the whole batch.
 		await expect(row.getByRole('checkbox')).toHaveCount(0);
-		// Nobody but the owner sees the transfer action.
+		// Nobody but the owner sees the transfer action, in a member's dialog.
+		await row.getByRole('button', { name: /^Edit user / }).click();
+		const edit = page.getByRole('dialog', { name: 'Edit user' });
+		await expect(edit).toBeVisible();
+		await expect(edit.getByTestId('transfer-ownership')).toHaveCount(0);
 		await expect(page.getByRole('button', { name: 'Transfer ownership' })).toHaveCount(0);
 	});
 
@@ -118,7 +123,13 @@ test.describe('/admin roster — the workspace owner', () => {
 			await page.goto('/admin');
 			await searchRoster(page, member.email);
 			const row = page.locator('table tbody tr', { hasText: member.email });
-			await row.getByRole('button', { name: 'Transfer ownership' }).click();
+			// Not a row action: the roster's actions column stays the width the
+			// 1666px layout guard measures (a11y/wide-layout.spec.ts).
+			await expect(row.getByRole('button', { name: 'Transfer ownership' })).toHaveCount(0);
+			await row.getByRole('button', { name: 'Edit user Password Test' }).click();
+			const edit = page.getByRole('dialog', { name: 'Edit user' });
+			await edit.getByRole('button', { name: 'Transfer ownership' }).click();
+			await expect(edit).toHaveCount(0);
 
 			const dialog = page.getByRole('dialog', { name: 'Transfer ownership to Password Test' });
 			await expect(dialog).toContainText(`Password Test (${member.email}) will own this workspace.`);

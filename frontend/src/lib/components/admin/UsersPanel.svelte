@@ -9,6 +9,7 @@
 	import BulkDeleteButton from '#lib/components/ui/BulkDeleteButton.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import RowLink from '#lib/components/ui/RowLink.svelte';
+	import Badge from '#lib/components/ui/Badge.svelte';
 	import { isRowOpenClick } from '#lib/utils/rowNav.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 	import { formatList } from '#lib/utils/list.ts';
@@ -140,10 +141,21 @@
 	// The workspace owner (decisions §703): nobody removes, deactivates or
 	// demotes the owner, the owner included — the server refuses with
 	// `workspace_owner_protected` — so the owner's row offers none of those
-	// and says why. Only the owner sees "Transfer ownership", on the other
-	// active members' rows.
+	// and says why. Only the owner sees "Transfer ownership", in another
+	// active, joined member's edit dialog: a rare, step-up-confirmed act, so
+	// it does not take a row action slot every row would have to make room for.
 	const callerIsOwner = $derived(auth.user?.is_owner === true);
 	let transferTarget = $state<AdminUser | null>(null);
+
+	function canTransferTo(user: AdminUser): boolean {
+		return callerIsOwner && !isSelf(user.id) && user.is_active && !user.pending;
+	}
+
+	/** Leave the edit dialog for the transfer's step-up confirmation. */
+	function startTransfer(user: AdminUser) {
+		editingUser = null;
+		transferTarget = user;
+	}
 
 	async function handleTransfer(proof: StepUpProof) {
 		const target = transferTarget;
@@ -498,8 +510,9 @@
 						<span class="you-badge">{m('admin.users.you')}</span>
 					{/if}
 					{#if user.is_owner}
-						<span class="owner-badge" data-testid="owner-badge" title={m('admin.users.ownerTitle')}
-							>{m('admin.users.owner')}</span
+						<!-- The e2e hook rides a wrapper, as Badge takes no test id. -->
+						<span class="owner-mark" data-testid="owner-badge"
+							><Badge tone="accent" title={m('admin.users.ownerTitle')}>{m('admin.users.owner')}</Badge></span
 						>
 					{/if}
 				</td>
@@ -545,18 +558,6 @@
 					{#if !user.is_owner}
 						<RowAction onclick={() => toggleActive(user)}>
 							{user.is_active ? m('admin.users.row.deactivate') : m('admin.users.row.activate')}
-						</RowAction>
-					{/if}
-					{#if callerIsOwner && !isSelf(user.id) && user.is_active && !user.pending}
-						<RowAction
-							onclick={(e) => {
-								e.stopPropagation();
-								confirmDeleteId = null;
-								confirmRevokeId = null;
-								transferTarget = user;
-							}}
-						>
-							{m('admin.users.row.transferOwnership')}
 						</RowAction>
 					{/if}
 					<!-- Not on yourself (that is Sign out) nor on an inactive account
@@ -716,7 +717,7 @@
 			     password and emails the user a set-password link. Not offered
 			     on your own account — that is /profile's change-password. -->
 			{#if !isSelf(editingUser.id)}
-				<fieldset class="reset-password">
+				<fieldset class="action-fieldset">
 					<legend>{editingUser.pending ? m('admin.users.field.signInLink') : m('admin.users.field.password')}</legend>
 					<p class="modal-hint">{editingUser.pending ? m('admin.users.resend.hint') : m('admin.users.reset.hint')}</p>
 					<RowAction
@@ -756,6 +757,16 @@
 					{/each}
 				</div>
 			</fieldset>
+			{#if canTransferTo(editingUser)}
+				{@const target = editingUser}
+				<fieldset class="action-fieldset" data-testid="transfer-ownership">
+					<legend>{m('admin.users.ownership.legend')}</legend>
+					<p class="modal-hint">{m('admin.users.ownership.hint', { name: target.full_name })}</p>
+					<RowAction onclick={() => startTransfer(target)}>
+						{m('admin.users.ownership.transfer')}
+					</RowAction>
+				</fieldset>
+			{/if}
 			<div class="modal-footer">
 				<button type="button" class="btn-cancel" onclick={() => (editingUser = null)}>{m('common.cancel')}</button>
 				<button type="submit" class="btn-primary" disabled={saving}>
@@ -808,19 +819,20 @@
 	   against the real rows, sliding every column sideways as the users
 	   landed. The predictable columns get widths sized to their widest
 	   content in the longest locale (Roles to two badges, actions to es
-	   "Desactivar" + "Transferir la propiedad" + "Cerrar todas las sesiones"
-	   + "Quitar del espacio" on one line, the owner's view);
+	   "Desactivar" + "Cerrar todas las sesiones" + "Quitar del espacio" on
+	   one line). Transfer ownership lives in the edit dialog, not here: a
+	   fourth row action pushed the table past a 1666px window's region;
 	   Name and Email share the rest, and the table's
 	   `min-width` keeps them readable — past it the table scrolls inside its
 	   region (frontend/docs/ui-patterns.md § Data tables). */
 	.users-table {
 		min-width: 0;
 	}
-	.users-table :global(table) { min-width: 1440px; }
+	.users-table :global(table) { min-width: 1280px; }
 	.col-roles { width: 220px; }
 	.col-status { width: 110px; }
 	.col-created { width: 130px; }
-	.col-actions { width: 580px; }
+	.col-actions { width: 420px; }
 
 	.email-cell {
 		overflow: hidden;
@@ -863,17 +875,11 @@
 		color: var(--accent-on-tint);
 	}
 
-	/* The owner marker: the same tint pill as "You", beside it. Specs find
-	   it by `data-testid="owner-badge"`, not by this class. */
-	.owner-badge {
+	/* The owner marker is the shared `Badge`; its wrapper only spaces it
+	   from the name and carries the `owner-badge` e2e hook. */
+	.owner-mark {
 		margin-left: 8px;
 		vertical-align: middle;
-		font-size: 0.68rem;
-		font-weight: 600;
-		padding: 1px 6px;
-		border-radius: 8px;
-		background: var(--accent-tint);
-		color: var(--accent-on-tint);
 	}
 
 	.email-cell {
@@ -1000,7 +1006,8 @@
 		cursor: pointer;
 	}
 
-	.reset-password {
+	/* A dialog section holding one action button under its hint. */
+	.action-fieldset {
 		display: flex;
 		flex-direction: column;
 		align-items: flex-start;
