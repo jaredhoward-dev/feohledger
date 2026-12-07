@@ -105,13 +105,13 @@ test.describe('/admin user lifecycle', () => {
 		}
 	});
 
-	test('inviting an address another workspace holds says so, and creates nobody', async ({
+	test('inviting an address another workspace holds looks like any invite, and grants nothing', async ({
 		page
 	}) => {
-		// One address is one account in one workspace (decisions §291). The
-		// techflow seed admin's address is held in techflow, never in this
-		// worker's tenant, so the invite is refused with a sentence that says
-		// what to do — not the old bare "Email already in use".
+		// #614 Phase 3 (decisions §703): the techflow seed admin's address is an
+		// account elsewhere, so adding it here sends that account an invitation.
+		// The answer and the dialog are the ones a new address gets; nothing is
+		// granted until the person accepts, signed in.
 		await page.getByRole('button', { name: '+ Invite User' }).click();
 		const modal = page.locator('div.modal[role="dialog"][aria-label="Invite user"]');
 		await expect(modal).toBeVisible();
@@ -119,25 +119,22 @@ test.describe('/admin user lifecycle', () => {
 		await modal.locator('input[type="email"]').fill(TECHFLOW_ADMIN.email);
 		await modal.locator('.check-label', { hasText: 'AP Clerk' }).locator('input').check();
 
-		const refused = page.waitForResponse(
+		const answered = page.waitForResponse(
 			(r) =>
 				new URL(r.url()).pathname === '/api/admin/users' && r.request().method() === 'POST'
 		);
 		await modal.getByRole('button', { name: /Send invite/ }).click();
-		const resp = await refused;
-		expect(resp.status()).toBe(409);
-		expect(((await resp.json()) as { detail: { code: string } }).detail.code).toBe(
-			'email_in_other_workspace'
-		);
-
-		await expect(
-			page.locator('.toast.error .toast-text', {
-				hasText: 'This email address already has an account in another workspace.'
-			})
-		).toBeVisible();
-		await expect(
-			page.locator('div.modal[role="dialog"][aria-label="User created"]')
-		).toHaveCount(0);
+		const resp = await answered;
+		expect(resp.status()).toBe(201);
+		const body = (await resp.json()) as { id: string; full_name: string };
+		expect(body.full_name).toBe('Someone Elsewhere');
+		try {
+			const sentModal = page.locator('div.modal[role="dialog"][aria-label="Invitation sent"]');
+			await expect(sentModal).toContainText(`We emailed ${TECHFLOW_ADMIN.email} an invitation.`);
+		} finally {
+			// Withdraw it, as deleting the row does.
+			await deleteUser(page, body.id);
+		}
 	});
 
 	test('Edit modal pre-fills the row and persists name change', async ({ page }) => {
