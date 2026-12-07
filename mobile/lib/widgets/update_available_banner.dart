@@ -38,9 +38,14 @@ class UpdateBannerHost extends StatelessWidget {
       builder: (context, _) {
         final showing = s.available != null;
         final mediaQuery = MediaQuery.of(context);
+        // Laid out bottom-up so the banner, still on top of the screen, is
+        // PAINTED after the navigator. A route's BlockSemantics drops the
+        // semantics of every sibling painted before it, so a banner painted
+        // first was visible but never reached a screen reader. Reading order
+        // follows the geometry, so the banner is still announced first.
         return Column(
+          verticalDirection: VerticalDirection.up,
           children: [
-            UpdateAvailableBanner(store: s, opener: opener),
             Expanded(
               child: MediaQuery(
                 data: showing
@@ -49,6 +54,7 @@ class UpdateBannerHost extends StatelessWidget {
                 child: child,
               ),
             ),
+            UpdateAvailableBanner(store: s, opener: opener),
           ],
         );
       },
@@ -178,6 +184,7 @@ class _Banner extends StatelessWidget {
                     // into the button's own and is not announced alone, so
                     // the whole button is one labelled node here.
                     Semantics(
+                      container: true,
                       label: l.updateAvailableDownloadLabel(release.version),
                       button: true,
                       excludeSemantics: true,
