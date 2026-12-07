@@ -1305,6 +1305,28 @@ raises no bar. A key that cannot do user verification at all (U2F-only) therefor
 cannot satisfy a sensitive action; such an account uses its TOTP code. Rule:
 `services/webauthn._requires_user_verification`; decisions §662.
 
+**Acts on a workspace's ownership or membership take the ACCOUNT step-up:
+password and second factor.** Transferring a workspace's ownership
+(`POST /api/organization/owner/transfer`, operation
+`workspace_owner_transfer`), the owner's admin recovery
+(`POST /api/organization/owner/recover`, `workspace_admin_recovery`) and
+leaving a workspace (`POST /api/auth/memberships/leave`, `membership_leave`)
+are the account's own acts, and the session asking may have been signed in by
+one workspace's identity provider. So `api/auth.require_account_step_up` asks
+for **both** proofs the account has, not either: the password when the account
+has one and its workspace has not closed password sign-in, and a current
+authenticator code or a passkey assertion when it has a second factor (with
+`FEOH_MFA_ENABLED=false`, the password alone). An account with neither is
+refused `sensitive_step_up_no_factor`. A missing proof is `403` with the coded
+`account_step_up_required`, whose detail also carries `needs` (`["password"]`,
+`["second_factor"]` or both) so the client knows what to collect; a wrong one
+is the usual `400` (`step_up_failed`, or `step_up_sso_only`), throttled and
+audited `auth.mfa.step_up.failure`. The proof kinds that verified
+(`password`, `totp`, `passkey`) are named on the action's audit row as
+`step_up`. The three operations are in `SENSITIVE_STEP_UP_OPERATIONS`, so a
+passkey there must be user-verified: for an account with no password it is the
+only proof. Decisions §703 (Owner model).
+
 **A wrong code on a signed-in factor change is a `400`, not a `401`.** Confirming
 a new TOTP enrollment (`POST /api/auth/mfa/enroll/verify`, and the portal's
 `POST /api/portal/auth/mfa/verify`) and the portal's `POST /api/portal/auth/mfa/disable`

@@ -228,7 +228,43 @@ removes the person from this workspace only.
 
 **The invited person** sees the roles and who invited them, and may accept or
 **decline**. A member can later **leave** a workspace themselves (`POST
-/api/auth/memberships/leave`), except their only one or as its last admin.
+/api/auth/memberships/leave`, confirming their password and, if they have one,
+their second factor: [`authentication.md`](authentication.md), the account
+step-up), except their only one, as its last admin, or as its owner.
+
+### The workspace owner
+
+Every workspace has one **owner** ([`decisions.md`](decisions.md) §703, Owner
+model): whoever signed up for it, the CLI's first admin, the client a partner
+created it for, or (for workspaces that predate it) its earliest active admin.
+The roster marks the owner's row (`is_owner`), and `/api/auth/me` tells the
+owner so (`is_owner`).
+
+* **Nothing removes the owner.** Another admin cannot deactivate, delete or
+  demote them (alone or in a bulk delete, which is then refused whole), an
+  identity provider cannot deprovision them or drop their admin role (SCIM
+  `400 mutability`), they cannot leave, a partner's offboarding or detach
+  keeps them, and an erasure is refused: `409 workspace_owner_protected`. The
+  owner may drop their own admin role (the last-admin rule still applies).
+* **Transfer.** The owner makes another active member the owner
+  (`POST /api/organization/owner/transfer`, `{"user_id", "step_up"}`), with the
+  account step-up. Roles stay as they are: the new owner is not made an admin,
+  and the old one keeps theirs. Audited `workspace.owner_transferred`.
+* **Recovering admin access.** In a workspace with no active admin (a partner's
+  leaver was its last one, or the owner dropped their own), every page shows a
+  notice, and the owner's offers to restore their admin access
+  (`can_recover_admin` on `/api/auth/me`). It takes the account step-up
+  (`POST /api/organization/owner/recover`, `202`), then a link mailed to the
+  owner's own address (single-use, 30 minutes), opened while signed in on that
+  workspace (`/owner-recovery`, `POST /api/organization/owner/recover/confirm`):
+  the owner gets the system `admin` role. Refused while the workspace has an
+  active admin (`409 workspace_has_admin`); a used, expired or someone else's
+  link is `410 owner_recovery_invalid`. Audited
+  `workspace.admin_recovery_requested` and `workspace.admin_recovered`; the
+  workspace's other user managers and its partner's admins are emailed.
+* **The operator** sets an owner when neither can (no owner, a lost account, an
+  expired handover): `scripts/set_workspace_owner.py --slug --email --reason`,
+  for an active member only, recorded `workspace.owner_set_by_operator` first.
 
 **An invitation also stops working** when every role it named has been
 deleted, or while the workspace is being closed (`410 invitation_invalid`).

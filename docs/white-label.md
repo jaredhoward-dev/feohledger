@@ -927,11 +927,18 @@ partner's, `partner.parent_linked` on the child's — org ids only).
 via `_resolve_child` (a non-child / unknown id is the same opaque **404**).
 Idempotent (a second detach is a clean 404 — the link is already gone). Audited
 on both trails (`partner.child_detached` / `partner.parent_unlinked`).
+The partner's staff who joined the child through it lose that access, except
+the child's **owner** (decisions §703, Owner model), who keeps their membership
+even when they are also the partner's staff (`kept_owner` on the child's
+`partner.members_ended` row). A detach is **not** refused when it leaves the
+child with no admin: its owner restores their own admin access. The preview
+(`GET /api/partner/children/{child_id}/detach-preview`) still says so
+beforehand (`leaves_no_admin`).
 
 `POST /api/partner/children/provision` — provision a brand-**NEW** child tenant
 already parented to the caller (the new-tenant counterpart of `attach_child`,
 which adopts an *existing* consenting org). Admin-only. Body mirrors
-`scripts/create_tenant.py`: `{name, slug, admin_email}` (`admin_name`/`plan`
+`scripts/create_tenant.py`: `{name, slug, owner_email}` (`owner_name`/`plan`
 optional) — there is **no `parent_org_id` input**; the new tenant is ALWAYS
 parented to `org.id` from the `get_tenant` chokepoint, so a partner can only ever
 create a child UNDER ITSELF. Flow: validate the admin-email shape + the slug
@@ -952,13 +959,30 @@ coded **409** `partner_child_limit_reached` (see *The child-workspace cap*). The
 new admin is provisioned with **no password** and
 emailed a single-use set-password link to the child's own host (decisions §283),
 so the partner never holds a credential for the child. Returns the
-`ChildTenantSummary` plus the new admin's `admin_email`,
+`ChildTenantSummary` plus the owner's address (`admin_email` and `owner_email`),
 `set_password_email_sent` and `set_password_link_expires_at`. The email is
 best-effort here — the tenant and its database already exist and are not unwound
 — so a failed send is reported as `set_password_email_sent: false` and the admin
 uses Forgot password; with no tenant base URL the request is a `503
 set_password_link_unavailable` before any database is created. No migration (the
 `parent_org_id` column already exists).
+
+**The client owns the workspace** (decisions §703, Owner model). The body names
+the client's owner as `owner_email` (`owner_name` optional; the older
+`admin_email` / `admin_name` are accepted as aliases). A **new** address gets a
+new account that is the child's first admin and its owner, emailed its
+set-password link. An address that **already has an account** is never
+attached by the partner: the provisioning staffer (the caller) becomes the
+child's first admin and **interim owner**, their membership held through the
+partner like any staffer's, and the client is invited as admin by an
+invitation that makes them the owner when they accept (the same `201` and
+response shape; the request spends the workspace's address-lookup budget, as
+the admin "add user" does). If the staffer leaves the partner, or the partner
+detaches, before the client accepts, the staffer's access ends like any
+staffer's and ownership **yields** (the child has no owner meanwhile); the
+client's acceptance still makes them the owner, because the provisioning
+named them. An expired invitation is re-sent from the child's Users page, and
+the operator can set an owner (`scripts/set_workspace_owner.py`).
 
 **Why this authorization model is safe (the privilege boundary).** The hard
 question attach poses: who may declare org X a child of partner P? Letting any

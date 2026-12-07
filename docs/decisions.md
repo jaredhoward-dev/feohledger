@@ -37056,11 +37056,11 @@ to change the account another relies on (item 5).
   reactivate someone it wants to keep), their sessions in the child are
   revoked, and the child's trail records `partner.members_ended` with the
   ids. The partner's standing in the child was the reason they were there; a
-  detached partner's people should not keep the access it brought. The detach
-  is refused (`409 partner_detach_leaves_no_admin`) when they are the child's
-  only active admins, so a detach never leaves a workspace with no way to
-  administer itself. Someone the child added itself, or reactivates after the
-  detach, is the child's member and is untouched.
+  detached partner's people should not keep the access it brought. (The detach
+  was first refused, `409 partner_detach_leaves_no_admin`, when they were the
+  child's only active admins; the Owner model below replaced that refusal.)
+  Someone the child added itself, or reactivates after the detach, is the
+  child's member and is untouched.
 * **An account no workspace has any more is not revived by a signup.** It
   is answered `409 signup_email_account_removed` (ask the workspace that
   removed you, or use another address); nothing is attached to it and no
@@ -37223,6 +37223,77 @@ to change the account another relies on (item 5).
     one through Forgot password first.
   * *0171 was edited in place* while unreleased; local and CI databases built
     from an earlier copy are rebuilt (drop the invitations table, re-run).
+* **Owner model.** A workspace with no admin had no way back but the
+  operator, so every workspace now has one OWNER, who can always restore their
+  own admin access, and whom nothing else removes.
+  * *One owner per workspace*, `organizations.owner_membership_id` (0171, no
+    foreign key: `services/workspace_owner` guards it and is its only writer).
+    The owner is whoever the workspace was created for: the signing-up
+    account (both signup paths), the CLI's admin, the client a partner created
+    it for (`provision_tenant` sets it for every caller); the migration
+    backfills each existing workspace to its earliest-created active admin's
+    membership (NULL where none).
+  * *Nothing removes the owner.* Another admin's deactivation, demotion or
+    delete, a bulk delete (the whole batch is refused, so a select-all never
+    half-runs around the one person it cannot touch), a SCIM deprovision or
+    delete or a group change taking `admin` (`400 mutability`, audited), leaving,
+    partner offboarding and detach, and an erasure are all refused with the
+    coded `409 workspace_owner_protected`. The owner may drop their own
+    `admin` role, under the last-admin guard: that, and a partner's leaver,
+    are how a workspace has an owner and no admin. Each guard holds the org
+    row (`FOR NO KEY UPDATE`, the last-admin guard's lock) while it decides, so
+    a transfer (which takes it `FOR UPDATE`) cannot make the person being
+    removed the owner in between.
+  * *Transfer* (`POST /api/organization/owner/transfer`) is the owner's alone,
+    to another active member, with the account step-up, under the org row
+    lock, audited `workspace.owner_transferred` before it commits. Roles do
+    not move with it: ownership is the right to recover, not a role, and
+    granting `admin` silently would bypass the §678 step-up for role grants.
+    Ownership otherwise changes only by the operator's
+    `scripts/set_workspace_owner.py` (an active member, a reason, recorded
+    first) and the partner handover below.
+  * *Self-service recovery.* The owner of a workspace with no active admin
+    proves the account step-up and then redeems a single-use link mailed to
+    the account's own address (30 minutes, SHA-256 in Redis, spent by GETDEL,
+    built on the platform host like an invitation link), signed in on that
+    workspace as the owner. Both, because neither alone is the person: a
+    session may be one an identity provider signed in, and an inbox is not a
+    session. The owner gets the system `admin` role; the workspace's other user
+    managers and its partner's admins are told. Refused while any active admin
+    exists (`409 workspace_has_admin`): an admin is the one to ask then.
+  * *Partner handover.* A partner provisioning for a client whose address
+    already has an account cannot attach it (only the person's own act does,
+    above). The provisioning staffer becomes the first admin and INTERIM
+    owner (their own signed-in act: `provision_tenant(existing_user_id=
+    caller)`, which `test_membership_writers.py` now allows from
+    `api/partner.py`), held through the partner like any staffer's
+    membership, and the client is invited as admin with `makes_owner`;
+    `owner_handover_email` names the address. Accepting moves ownership to the
+    client's membership (`workspace.owner_handed_over`). That invitation's
+    authority is the provisioning itself, so acceptance does not re-check its
+    sender while the handover is pending: the staffer leaving must not void the
+    client's claim. This replaces `409 partner_admin_email_has_account`, which
+    forced the partner to invent a throwaway first admin.
+  * *Why the interim owner yields.* Offboarding and detach end the interim
+    owner's membership like any staffer's, and ownership goes to NULL instead
+    of protecting them: a firm's leaver keeps nothing in a client's workspace
+    (the offboarding rule above), and the client's own owner is already named
+    and only has to accept. Until then the workspace has no owner; an expired
+    invitation is re-sent from its roster, and the operator can set one.
+  * *Detach is no longer refused for the last admin* (it was `409
+    partner_detach_leaves_no_admin`, above): the owner restores admin access
+    themselves, so refusing kept the partner's people in a workspace it was
+    leaving for a risk that no longer exists. The preview still reports
+    `leaves_no_admin`, and an owner who is also the partner's staff keeps
+    their membership through a detach (`kept_owner` on the row).
+  * *Leaving takes the account step-up* (`membership_leave`), like transfer
+    and recovery: `api/auth.require_account_step_up` asks for the password
+    (when the account has one and its workspace allows password sign-in) AND a
+    second factor (when it has one), `403 account_step_up_required` with
+    `needs` when one is missing. Leaving is the account's act, not the
+    session's; a session one workspace's identity provider signed in must not
+    be enough to take the account out of another. The three operations
+    require a user-verified passkey (`SENSITIVE_STEP_UP_OPERATIONS`).
 * **Audit rows stay in the workspace they are about.** `user.invited`,
   `user.invitation_*` and `user.workspace_created` are written in the inviting
   or new workspace; acceptance writes `user.invitation_accepted` there and
@@ -37273,7 +37344,10 @@ cannot accept and cannot reach the other workspace, the partner path),
 `test_membership_invitations_reviews.py` (the review hardening: one audit
 trail for both kinds, the partner's sent invitations, the detach preview),
 `test_branding_tenant_url_template.py` and `test_tenant_url_resolver.py` (the
-operator-set link URL), `test_workspace_lookup.py` (mailed links on the
+operator-set link URL), `test_workspace_owner.py` (the owner model: set at
+provisioning, every removal refused, self-demotion, transfer, recovery, the
+partner handover and the yield, the operator script) and
+`test_migration_0171_membership_invitations.py` (its backfill), `test_workspace_lookup.py` (mailed links on the
 platform host), `frontend/tests-e2e/auth/workspace-invitation.spec.ts` (invite,
 refused, accept, sign in on the second workspace),
 `admin/roster-invitation-states.spec.ts` (invited with expiry, expired, a new
