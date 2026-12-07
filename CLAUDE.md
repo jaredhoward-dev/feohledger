@@ -245,7 +245,7 @@ the whole app runs with no cloud account (guard rail 7). Families:
 `financing_adapters` · `qms_adapters` · `sanctions_adapters` ·
 `email_adapters` · `chat_notification_adapters` · `email_intake_adapters` ·
 `embedding_adapters` · `peppol_adapters` · `billing_adapters` ·
-`enrichment_adapters` · `commerce_adapters`
+`enrichment_adapters` · `commerce_adapters` · `push_adapters`
 
 **Read `backend/CLAUDE.md` § Adapter patterns before adding or changing one** —
 it lists every provider per family, which are real vs fail-closed skeletons, and
