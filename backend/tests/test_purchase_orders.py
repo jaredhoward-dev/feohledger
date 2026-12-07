@@ -1837,15 +1837,22 @@ async def test_sync_erp_raising_a_po_total_never_clears_the_hold(realdb, monkeyp
     assert resp.status_code == 409, resp.text
     assert "po_mismatch" in resp.json()["detail"]
 
-    # The ERP lowers it again: the finding is back, so the "now matches" note
-    # comes off the still-open row.
+    # The ERP lowers it again: the finding is back. The match moved and moved
+    # back while the row was open, so a verdict on it could have been given on
+    # the "now matches" reading: the row is retired and the hold raised again
+    # on the PO as it stands (decisions §705), without the "now matches" note.
+    # The hold never lifted in between.
     await _sync_with_listing(
         realdb,
         monkeypatch,
         [PoPayload(po_number="PO-RAISE", total=Decimal("100.00"), currency="USD")],
     )
-    [row] = await _po_mismatch_rows(realdb, inv_id)
-    assert row.status == "open" and row.erp_report is None
+    rows = {r.id: r for r in await _po_mismatch_rows(realdb, inv_id)}
+    assert (rows[held.id].status, rows[held.id].decided_by_user_id) == ("dismissed", None)
+    [fresh] = [r for r in rows.values() if r.id != held.id]
+    assert fresh.status == "open" and fresh.erp_report is None
+    resp = await _try_run(realdb, inv_id)
+    assert resp.status_code == 409, resp.text
 
 
 async def test_a_refresh_outside_the_erp_sync_still_auto_closes_as_before(realdb, monkeypatch):

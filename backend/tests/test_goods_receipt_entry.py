@@ -700,11 +700,16 @@ async def test_the_way_through_is_an_independent_receipt_in_place_of_the_approve
     async with realdb.client(key=TENANT, role="admin") as c:
         cancelled = await c.post(f"/api/goods-receipts/{tainted.json()['id']}/cancel")
         assert cancelled.status_code == 200, cancelled.text
-        assert (await _po_mismatch_rows(realdb, inv_id))[0].status == "open"
+        # The receipt came and went, so the hold's facts moved: the cancel's
+        # re-match raised it again on the PO as it stands and retired the row
+        # raised before the receipt (decisions §705). One hold is open.
+        rows = await _po_mismatch_rows(realdb, inv_id)
+        assert sorted(r.status for r in rows) == ["dismissed", "open"]
+        assert await _blocked(realdb, inv_id)
         independent = await c.post("/api/goods-receipts", json=_body(po_id, [li], ["4"]))
     assert independent.status_code == 201, independent.text
-    (row,) = await _po_mismatch_rows(realdb, inv_id)
-    assert row.status == "resolved"
+    rows = await _po_mismatch_rows(realdb, inv_id)
+    assert sorted(r.status for r in rows) == ["dismissed", "resolved"]
     assert not await _blocked(realdb, inv_id)
 
 
