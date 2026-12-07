@@ -90,7 +90,8 @@ jobs:
       - name: Upload APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-apk-${{ github.ref_name }}
+          # run_id, not ref_name: a branch name holds "/", which artifact names refuse.
+          name: android-apk-${{ github.run_id }}
           path: mobile/build/app/outputs/flutter-apk/app-release.apk
 
   mobile-ios:
