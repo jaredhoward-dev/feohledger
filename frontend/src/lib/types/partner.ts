@@ -45,20 +45,27 @@ export interface LinkCode {
 	expires_in_minutes: number;
 }
 
-/** Inputs to provision a brand-NEW child tenant under the partner (mirrors the
- *  `create_tenant.py` CLI inputs). The admin password is platform-generated. */
+/** Inputs to provision a brand-NEW child tenant under the partner. The
+ *  client's owner (decisions §703) is named by address: an address with no
+ *  account becomes the workspace's first admin and owner, emailed a
+ *  set-password link; one that already has an account gets an admin invitation
+ *  and becomes the owner when they accept (the provisioning staffer holds the
+ *  workspace until then). */
 export interface ProvisionChildRequest {
 	name: string;
 	slug: string;
-	admin_email: string;
+	owner_email: string;
+	owner_name?: string;
 }
 
-/** The newly provisioned child. No credential: its admin is emailed a
- *  single-use set-password link (decisions §283). `set_password_email_sent` is
- *  false when that email could not be sent after the tenant already existed —
- *  the admin then uses Forgot password on the workspace sign-in page. */
+/** The newly provisioned child. No credential: its owner is emailed a
+ *  single-use link (decisions §283, §703). `set_password_email_sent` is false
+ *  when that email could not be sent after the tenant already existed.
+ *  `admin_email` is the workspace's first admin, kept for older callers;
+ *  `owner_email` is the client owner the form named. */
 export interface ProvisionedChild extends ChildTenant {
 	admin_email: string;
+	owner_email?: string;
 	set_password_email_sent: boolean;
 	set_password_link_expires_at: string | null;
 }
@@ -114,5 +121,7 @@ export interface DetachPreview {
 	members: { full_name: string; email: string }[];
 	child_name: string;
 	invitations_pending: number;
+	/** Information only: the detach still goes ahead, and the workspace's
+	 *  owner can restore their own admin access afterwards (decisions §703). */
 	leaves_no_admin: boolean;
 }

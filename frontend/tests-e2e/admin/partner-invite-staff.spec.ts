@@ -197,7 +197,9 @@ test.describe('/admin/partner — detach confirmation and sent invitations', () 
 		await expect(dialog).toHaveCount(0);
 	});
 
-	test('a detach that would leave no admin says so and cannot be confirmed', async ({ page }) => {
+	test('a detach that would leave no admin says so, and the owner can restore admin access', async ({
+		page
+	}) => {
 		await stubPartnerCapability(page);
 		await page.route(
 			(url) => url.pathname === '/api/partner',
@@ -220,15 +222,29 @@ test.describe('/admin/partner — detach confirmation and sent invitations', () 
 					}
 				})
 		);
+		let detached = 0;
+		await page.route(
+			(url) => url.pathname === `/api/partner/children/${CHILD.id}`,
+			(route) => {
+				detached += 1;
+				return route.fulfill({ json: { members_ended: 1, invitations_withdrawn: 0 } });
+			}
+		);
 		await signInAndWait(page);
 		await page.goto('/admin/partner');
 		await page.getByRole('button', { name: `Detach for ${CHILD.name}` }).click();
 		const dialog = page.getByRole('dialog');
-		const noAdmin = dialog.getByTestId('detach-no-admin');
-		await expect(noAdmin).toContainText(`only admin access to ${CHILD.name}`);
-		// A way forward the partner can take: ask the client's owner, then grant.
-		await expect(noAdmin).toContainText(`Ask ${CHILD.name}'s owner`);
-		await expect(dialog.getByRole('button', { name: 'Confirm detach' })).toBeDisabled();
+		// Information, not a block: the workspace's owner restores their own
+		// admin access afterwards (decisions §703).
+		await expect(dialog.getByTestId('detach-no-admin')).toHaveText(
+			`${CHILD.name} will have no admin after this. Its owner can restore their own admin access from the notice shown in the workspace.`
+		);
+		await expect(dialog.getByTestId('detach-consequences')).toContainText(
+			'1 person on your team loses access there.'
+		);
+		await dialog.getByRole('button', { name: 'Confirm detach' }).click();
+		await expect(page.getByText(`Detached ${CHILD.name}.`)).toBeVisible();
+		expect(detached).toBe(1);
 	});
 
 	test('sent invitations: expiry or Expired, a new link, and withdraw', async ({ page }) => {

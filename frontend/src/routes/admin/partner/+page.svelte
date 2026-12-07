@@ -223,6 +223,7 @@
 	let provName = $state('');
 	let provSlug = $state('');
 	let provEmail = $state('');
+	let provOwnerName = $state('');
 	let provisioning = $state(false);
 	// The new child, and whether its admin was emailed their set-password link.
 	// No credential ever reaches the partner (decisions §283).
@@ -235,6 +236,7 @@
 		provName = '';
 		provSlug = '';
 		provEmail = '';
+		provOwnerName = '';
 		provisioned = null;
 		showProvision = true;
 	}
@@ -257,7 +259,13 @@
 		}
 		provisioning = true;
 		try {
-			const child = await provisionChild({ name, slug, admin_email: email });
+			const ownerName = provOwnerName.trim();
+			const child = await provisionChild({
+				name,
+				slug,
+				owner_email: email,
+				...(ownerName ? { owner_name: ownerName } : {})
+			});
 			provisioned = child;
 			toast(m('admin.partner.toast.provisioned', { name: child.name }), 'success');
 			// Refresh the children list so the new tenant appears immediately.
@@ -596,11 +604,14 @@
 			<p class="modal-hint" role="alert">{detachPreviewError}</p>
 		{:else if !detachPreview}
 			<LoadingState />
-		{:else if detachPreview.leaves_no_admin}
-			<p class="modal-hint" data-testid="detach-no-admin">
-				{m('admin.partner.detach.noAdmin', { name: detachTarget?.name ?? '' })}
-			</p>
 		{:else}
+			<!-- Leaving no admin no longer blocks a detach: the workspace's owner
+			     restores their own admin access (decisions §703). -->
+			{#if detachPreview.leaves_no_admin}
+				<p class="modal-hint" data-testid="detach-no-admin">
+					{m('admin.partner.detach.noAdmin', { name: detachTarget?.name ?? '' })}
+				</p>
+			{/if}
 			<ul class="detach-consequences" data-testid="detach-consequences">
 				<li>
 					{m('admin.partner.detach.members', { n: detachPreview.members_ending })}
@@ -622,7 +633,7 @@
 			<button
 				type="button"
 				class="btn-danger"
-				disabled={detaching || !detachPreview || detachPreview.leaves_no_admin}
+				disabled={detaching || !detachPreview}
 				onclick={confirmDetach}
 			>
 				{m('admin.partner.row.confirmDetach')}
@@ -813,8 +824,8 @@
 						})}
 			</p>
 			<dl class="cred">
-				<dt>{m('admin.partner.provision.adminEmail')}</dt>
-				<dd class="mono">{provisioned.admin_email}</dd>
+				<dt>{m('admin.partner.provision.ownerEmail')}</dt>
+				<dd class="mono">{provisioned.owner_email ?? provisioned.admin_email}</dd>
 			</dl>
 			<div class="modal-footer">
 				<button type="button" class="btn-primary" onclick={closeProvision}>{m('admin.partner.provision.done')}</button>
@@ -851,12 +862,26 @@
 				/>
 			</label>
 			<label>
-				<span>{m('admin.partner.field.adminEmail')} <em class="required">*</em></span>
+				<span>{m('admin.partner.field.ownerEmail')} <em class="required">*</em></span>
 				<input
 					type="email"
 					bind:value={provEmail}
-					placeholder={m('admin.partner.field.adminEmailPlaceholder')}
+					required
+					placeholder={m('admin.partner.field.ownerEmailPlaceholder')}
+					aria-describedby="provision-owner-help"
 					data-testid="provision-email-input"
+				/>
+			</label>
+			<!-- Outside the label so it is the field's description, not its name. -->
+			<small id="provision-owner-help" class="field-help">{m('admin.partner.field.ownerEmailHelp')}</small>
+			<label>
+				<span>{m('admin.partner.field.ownerName')}</span>
+				<input
+					type="text"
+					bind:value={provOwnerName}
+					maxlength="200"
+					autocomplete="off"
+					data-testid="provision-owner-name-input"
 				/>
 			</label>
 			<div class="modal-footer">
@@ -898,6 +923,14 @@
 	.partner-table.wide :global(th.col-slug) { width: 200px; }
 	.partner-table.wide :global(th.col-plan) { width: 110px; }
 	.partner-table.wide :global(th.actions-col) { width: 380px; }
+
+	/* Help under a provisioning field, read with it (aria-describedby). */
+	.field-help {
+		display: block;
+		margin-top: -4px;
+		font-size: 0.78rem;
+		color: var(--text-muted);
+	}
 
 	.mono {
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
