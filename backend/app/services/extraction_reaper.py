@@ -208,7 +208,12 @@ async def _reap_tenant(
                         InvoiceStatus.failed,
                         actor_id=None,
                         action_name="invoice.extraction_reaped",
-                        details={"age_seconds": age, "threshold_seconds": threshold_seconds},
+                        details={
+                            "age_seconds": age,
+                            "threshold_seconds": threshold_seconds,
+                            # The reader-facing why (`base.INVOICE_REASON_TIMED_OUT`).
+                            "reason_code": "timed_out",
+                        },
                     )
                     # The warnings array stays — it's the reviewer-facing
                     # surface (visible in the row drawer); the audit row is the
