@@ -298,6 +298,10 @@ is unsigned; store accounts, signing keys and listings are operator work. It use
 no GitHub Environment (nothing in it is secret, so there is nothing to approve)
 and restores no dependency cache.
 
+How the apps reach phones (App Store first, then Google Play, on the owner's
+existing developer accounts; a website APK only as a bridge) is decisions §706;
+the store steps are tracked on #446.
+
 | Job | Target | Steps |
 |---|---|---|
 | `mobile-android` | APK artifact | `flutter build apk --release` → upload artifact |
