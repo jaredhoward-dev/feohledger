@@ -173,15 +173,22 @@ class _Banner extends StatelessWidget {
                       ),
                       child: Text(l.updateAvailableLater),
                     ),
-                    FilledButton(
-                      onPressed: () =>
+                    // The accessible name carries the version ("Download
+                    // version 1.2.0"); a label on the button's child merges
+                    // into the button's own and is not announced alone, so
+                    // the whole button is one labelled node here.
+                    Semantics(
+                      label: l.updateAvailableDownloadLabel(release.version),
+                      button: true,
+                      excludeSemantics: true,
+                      onTap: () =>
                           _download(context, l.externalLinkOpenFailed),
-                      style: FilledButton.styleFrom(
-                        minimumSize: const Size(48, 48),
-                      ),
-                      child: Semantics(
-                        label: l.updateAvailableDownloadLabel(release.version),
-                        excludeSemantics: true,
+                      child: FilledButton(
+                        onPressed: () =>
+                            _download(context, l.externalLinkOpenFailed),
+                        style: FilledButton.styleFrom(
+                          minimumSize: const Size(48, 48),
+                        ),
                         child: Text(l.updateAvailableDownload),
                       ),
                     ),
