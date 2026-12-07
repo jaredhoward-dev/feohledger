@@ -953,9 +953,11 @@ void main() {
     test('asks the server for ready_for_review, not a client-side slice',
         () async {
       String? sentStatus;
+      String? sentAwaiting;
       ApiClient().debugConfigure(
         client: MockClient((req) async {
           sentStatus = req.url.queryParameters['status'];
+          sentAwaiting = req.url.queryParameters['awaiting_my_decision'];
           return _list([_invoiceJson('1', status: 'ready_for_review')]);
         }),
       );
@@ -963,6 +965,9 @@ void main() {
       await store.fetchPending();
 
       expect(sentStatus, 'ready_for_review');
+      // Only the caller's turn: the badge and the queue never count another
+      // approver's invoices.
+      expect(sentAwaiting, 'true');
       expect(store.pending.map((i) => i.id), ['1']);
       expect(store.pendingLoadError, isNull);
       expect(store.pendingLoading, isFalse);

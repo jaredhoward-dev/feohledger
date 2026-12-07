@@ -1,12 +1,15 @@
 """Notification dispatch — fan an invoice lifecycle event out to recipients.
 
-Two effects per recipient, each gated by that recipient's per-user preference:
+Three effects per recipient, each gated by that recipient's per-user preference:
 
 1. **in-app** — insert a `Notification` row into the *tenant* DB (the same
    session that owns the status transition, so it commits atomically with it).
 2. **email** — build an `EmailMessage` and hand it to the configured email
    adapter (`console` by default — safe, no network, no secrets). This leg, and
    the chat post below it, run **after the caller commits** (see below).
+3. **mobile push** — when the in-app row is on and the user has registered a
+   phone (``User.device_tokens``), one short push per device through the
+   configured push adapter (``mock`` by default). Post-commit, like email.
 
 **The outbound legs run POST-COMMIT.** Everything that talks to a third party —
 every email, and the single Slack/Teams post — is queued onto the caller's
@@ -340,6 +343,8 @@ async def notify_event(
     # caller's commit); the outbound sends are collected and handed to
     # `post_commit` instead of awaited here.
     email_targets: list[tuple[uuid.UUID, str, str | None]] = []
+    #: (user id, platform, device token, locale) — one per registered device.
+    push_targets: list[tuple[uuid.UUID, str, str, str | None]] = []
     #: Recipients something was actioned for — see this function's docstring.
     notified = 0
 
@@ -371,11 +376,21 @@ async def notify_event(
         if channels["email"] and getattr(user, "email", None):
             email_targets.append((recipient_id, user.email, getattr(user, "locale", None)))
 
+        # Push surfaces the in-app notice on the user's phone, so it follows the
+        # in-app preference rather than adding a fourth switch per event.
+        if channels["in_app"]:
+            for platform, registration in (getattr(user, "device_tokens", None) or {}).items():
+                token = registration.get("token")
+                if token:
+                    push_targets.append(
+                        (recipient_id, platform, token, getattr(user, "locale", None))
+                    )
+
         if channels["in_app"] or (channels["email"] and getattr(user, "email", None)):
             notified += 1
 
     wants_chat = entity_type == "invoice" and invoice_ctx is not None
-    if not email_targets and not wants_chat:
+    if not email_targets and not push_targets and not wants_chat:
         # In-app rows may still have been added above — `notified` counts them.
         return notified
 
@@ -497,6 +512,27 @@ async def notify_event(
                 invoice_id=entity_id,
             )
 
+        # Mobile push — one short notice per registered device. Title only
+        # (the bell's line), plus opaque ids for the tap to open the screen.
+        # Last, so a slow push service delays neither the emails nor the chat
+        # post queued in this same job.
+        for recipient_id, platform, token, recipient_locale in push_targets:
+            push_title = final_rendered.title
+            if invoice_ctx is not None and recipient_locale:
+                try:
+                    push_title = render(event_type, invoice_ctx, locale=recipient_locale).title
+                except Exception:  # noqa: BLE001 — never let a locale render break the send
+                    push_title = final_rendered.title
+            await _send_push_best_effort(
+                user_id=recipient_id,
+                platform=platform,
+                token=token,
+                title=push_title,
+                event_type=event_type,
+                entity_type=entity_type,
+                entity_id=entity_id,
+            )
+
     enqueue_post_commit(db, _outbound, name=f"notify-{event_type}")
     return notified
 
@@ -535,6 +571,90 @@ async def _send_email_best_effort(
             "notify_event: email send failed for event_type=%s err=%s",
             event_type,
             type(exc).__name__,
+        )
+
+
+def push_data(entity_type: str, entity_id: uuid.UUID | None, event_type: str) -> dict[str, str]:
+    """The ``data`` map a push carries: opaque ids only, never content.
+
+    ``invoice_id`` is the key the mobile app's tap handler opens
+    (``PushService.openFromNotification``).
+    """
+    data = {"event_type": event_type, "entity_type": entity_type}
+    if entity_id is not None:
+        data["entity_id"] = str(entity_id)
+        if entity_type == "invoice":
+            data["invoice_id"] = str(entity_id)
+    return data
+
+
+async def _send_push_best_effort(
+    *,
+    user_id: uuid.UUID,
+    platform: str,
+    token: str,
+    title: str,
+    event_type: str,
+    entity_type: str,
+    entity_id: uuid.UUID | None,
+) -> None:
+    """Send one push, swallowing + logging (PII-free) any failure.
+
+    A provider that reports the device unregistered gets its stored id
+    removed, so a phone that uninstalled the app is not retried forever.
+    """
+    from app.services.push_adapters import PushMessage, get_push_adapter
+
+    try:
+        adapter = get_push_adapter()
+        result = await adapter.send(
+            PushMessage(
+                device_token=token,
+                platform=platform,
+                event_type=event_type,
+                title=title,
+                data=push_data(entity_type, entity_id, event_type),
+            )
+        )
+    except Exception as exc:  # noqa: BLE001
+        # Class name only: a transport error can carry the request, and the
+        # device id must not reach the log.
+        logger.warning(
+            "notify_event: push send failed for event_type=%s err=%s",
+            event_type,
+            type(exc).__name__,
+        )
+        return
+    if result.stale:
+        await drop_stale_device_token(user_id, platform, token)
+
+
+async def drop_stale_device_token(user_id: uuid.UUID, platform: str, token: str) -> None:
+    """Remove ``platform``'s stored device id if it is still ``token``.
+
+    Compare-and-swap on the value: a phone that re-registered a new id since
+    this send keeps it. Best-effort; a failure only means one more dead send.
+    """
+    from app.database import control_session_factory
+    from app.models.user import User
+
+    try:
+        async with control_session_factory() as ctrl_db:
+            user = (
+                await ctrl_db.execute(select(User).where(User.id == user_id).with_for_update())
+            ).scalar_one_or_none()
+            if user is None:
+                return
+            tokens = dict(user.device_tokens or {})
+            current = tokens.get(platform)
+            if not isinstance(current, dict) or current.get("token") != token:
+                return
+            tokens.pop(platform)
+            user.device_tokens = tokens
+            await ctrl_db.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "notify_event: dropping a stale push device failed err=%s", type(exc).__name__
         )
 
 

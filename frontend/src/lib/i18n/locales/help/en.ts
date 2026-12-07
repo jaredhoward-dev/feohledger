@@ -162,7 +162,7 @@ export const enHelp = {
 	'help.term.vendor-risk': 'Vendor risk score',
 	'help.term.vendor-risk.short': 'A 0 to 100 score summing up a vendor\'s sanctions, fraud and payment-history risk.',
 	'help.term.supplier-portal': 'Supplier portal',
-	'help.term.supplier-portal.short': 'A separate sign-in where suppliers submit invoices, track payments and update their details.',
+	'help.term.supplier-portal.short': "A separate sign-in where suppliers submit invoices, track payments, upload their W-9 and send their tax ID and bank details.",
 	'help.term.form-1099': 'Form 1099',
 	'help.term.form-1099.short': 'US tax forms that report payments to contractors and other non-corporate vendors to the IRS.',
 	'help.term.exception': 'Exception',

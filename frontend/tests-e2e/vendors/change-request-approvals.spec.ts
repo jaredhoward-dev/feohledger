@@ -182,7 +182,11 @@ test.describe('/vendors/change-requests — dual-control bank-change approvals',
 			// The dialog states the dual-control rule up front.
 			await expect(bankModal).toContainText('second approver');
 			await bankModal.getByLabel('Bank name').fill(PROPOSED_BANK);
-			await bankModal.getByLabel('Account last 4').fill('8888');
+			// The full new account, as a bookkeeper has it (finding F11) — the
+			// queue and the vendor afterwards show only its last 4.
+			await bankModal.getByLabel('Destination bank country').selectOption('US');
+			await bankModal.getByLabel('Routing number (ACH)').fill('021000021');
+			await bankModal.getByLabel('Account number').fill('12348888');
 			await bankModal.getByRole('button', { name: 'Save' }).click();
 
 			// The toast names the queue the request landed in.

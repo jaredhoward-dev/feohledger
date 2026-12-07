@@ -171,6 +171,29 @@ CHANGELOG: tuple[ChangelogEntry, ...] = (
             "release rather than after 30 days."
         ),
     ),
+    # A new § 3 row, not a notice: § 3 lists providers nobody's data reaches
+    # until they are switched on, and moving one to § 2 is the notice event
+    # (§ 9). Push to phones is an instance-wide switch, so turning it on is
+    # that move and gets its own notice=True entry (decisions §700).
+    ChangelogEntry(
+        id="2026-12-06-firebase-cloud-messaging",
+        published_on=date(2026, 12, 6),
+        change=(
+            "Google (Firebase Cloud Messaging) is added to § 3.11 as an optional provider: "
+            "it would show a notice on the phone of someone using the mobile app. It is not "
+            "switched on, and nothing is sent to it. Before it is switched on, a dated entry "
+            "here will give 30 days' notice."
+        ),
+    ),
+    ChangelogEntry(
+        id="2026-12-06-chat-read-only",
+        published_on=date(2026, 12, 6),
+        change=(
+            "Correction to § 3.8: from this release, Slack and Microsoft Teams messages are "
+            "read-only. They carry no approve or reject buttons, and so no action token; "
+            "they receive less than this page said."
+        ),
+    ),
 )
 
 

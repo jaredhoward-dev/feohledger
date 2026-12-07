@@ -28,6 +28,7 @@
 	import VendorConsolidationModal from '#lib/components/modals/VendorConsolidationModal.svelte';
 	import ImportCsvModal from '#lib/components/modals/ImportCsvModal.svelte';
 	import CreateVendorModal from '#lib/components/modals/CreateVendorModal.svelte';
+	import VendorBankChangeModal from '#lib/components/modals/VendorBankChangeModal.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import PlanUpgradeNotice from '#lib/components/ui/PlanUpgradeNotice.svelte';
@@ -47,7 +48,6 @@
 	} from '#lib/types/vendor.ts';
 	import type {
 		Vendor,
-		VendorBankDetails,
 		VendorChangeRequestCounts
 	} from '#lib/types/vendor.ts';
 	import type { ImportResult } from '#lib/types/csvImport.ts';
@@ -63,7 +63,6 @@
 	import { vendorErpSyncOffer, type VendorErpSyncOffer } from '#lib/utils/vendorErpSync.ts';
 	import { errorMessage } from '#lib/utils/apiError.ts';
 
-	type BankDetails = VendorBankDetails;
 
 	let vendors = $state<Vendor[]>([]);
 	let detailVendor = $state<Vendor | null>(null);
@@ -88,71 +87,16 @@
 	// emails the supplier a set-password link and never returns it, so there is
 	// nothing here to reveal-once, copy, or leave in the DOM.
 	let inviteResult = $state<PortalInviteResult | null>(null);
+	// The vendor whose bank-change dialog is open (`VendorBankChangeModal`).
 	let bankEditing = $state<Vendor | null>(null);
-	let bankForm = $state<BankDetails>({
-		counterparty_id: '',
-		account_last4: '',
-		routing_last4: '',
-		wire_routing_last4: '',
-		bank_name: '',
-		country: '',
-		mailing_address: { street: '', city: '', state: '', postal: '', country: '' }
-	});
-	let savingBank = $state(false);
-	// GB uses a 6-digit sort code, not a 9-digit US ABA routing number — the
-	// destination-bank `country` field (distinct from the check-mailing
-	// `mailing_address.country`) drives which label/shape the routing/sort
-	// field below shows. Backend validation mirrors this: `schemas.vendor
-	// .VendorBankChangeRequest` checks `sort_code` via `validate_uk_sort_code`
-	// only when present, same "only when present" posture as `routing_number`.
-	const bankIsUK = $derived((bankForm.country || '').trim().toUpperCase() === 'GB');
-
 	function openBankEditor(v: Vendor) {
 		bankEditing = v;
-		bankForm = {
-			counterparty_id: v.bank_details?.counterparty_id ?? '',
-			account_last4: v.bank_details?.account_last4 ?? '',
-			routing_last4: v.bank_details?.routing_last4 ?? '',
-			wire_routing_last4: v.bank_details?.wire_routing_last4 ?? '',
-			bank_name: v.bank_details?.bank_name ?? '',
-			country: v.bank_details?.country ?? '',
-			mailing_address: {
-				street: v.bank_details?.mailing_address?.street ?? '',
-				city: v.bank_details?.mailing_address?.city ?? '',
-				state: v.bank_details?.mailing_address?.state ?? '',
-				postal: v.bank_details?.mailing_address?.postal ?? '',
-				country: v.bank_details?.mailing_address?.country ?? ''
-			}
-		};
-	}
-
-	async function saveBankDetails() {
-		if (!bankEditing) return;
-		savingBank = true;
-		try {
-			// Bank-detail changes are dual-control (BEC / bank-redirect gate): this
-			// does NOT apply the change — it stages a request a second approver must
-			// sign off on via the change-request queue. So we don't optimistically
-			// update the row, and the toast says "submitted", not "saved".
-			await api.post(`/api/vendors/${bankEditing.id}/bank-change`, {
-				bank_details: bankForm
-			});
-			// Name the queue the request landed in — "submitted for approval" left
-			// the reviewer with nowhere to go, which is how the whole dual-control
-			// gate ended up unreachable from the app.
-			toast(m('vendors.bank.toast.submitted'), 'success');
-			bankEditing = null;
-		} catch (err) {
-			toast(errorMessage(err, m('vendors.bank.toast.submitFailed')), 'error');
-		} finally {
-			savingBank = false;
-		}
 	}
 
 	// Replace a vendor in the list (and keep the open detail modal in sync) after
 	// a mutation the detail modal reports — re-screen, risk recompute,
 	// block/unblock, enrichment apply. NOT the bank-detail editor below:
-	// `saveBankDetails` stages a dual-control change request and applies
+	// the bank-change dialog stages a dual-control change request and applies
 	// nothing locally, so there is no row to sync until a second approver
 	// signs it off.
 	function applyVendorUpdate(updated: Vendor) {
@@ -1259,125 +1203,22 @@
 	</ImportCsvModal>
 {/if}
 
-<Modal
-	open={bankEditing !== null}
-	ariaLabel={m('vendors.bank.dialogAria')}
-	onclose={() => (bankEditing = null)}
->
-	{#if bankEditing}
-		<div class="help-row">
-			<h2>{m('vendors.bank.title', { vendor: bankEditing.name })}</h2>
-			<HelpTip term="bank-change-request" />
-		</div>
-		<p class="modal-hint">{m('vendors.bank.processorHint')}</p>
-		<p class="dual-control-hint">
-			{m('vendors.bank.dualControlHint')}
-			{#if auth.isManager}
-				<a href="/vendors/change-requests">{m('vendors.bank.reviewQueueLink')}</a>
-			{/if}
-		</p>
-		<form onsubmit={(e) => { e.preventDefault(); saveBankDetails(); }}>
-			<label>
-				<span>{m('vendors.bank.counterpartyId')}</span>
-				<input type="text" maxlength="255" bind:value={bankForm.counterparty_id} />
-			</label>
-			<label>
-				<span>{m('vendors.bank.bankName')}</span>
-				<input type="text" maxlength="255" bind:value={bankForm.bank_name} />
-			</label>
-			<label>
-				<span>{m('vendors.bank.destinationCountry')}</span>
-				<input type="text" maxlength="2" bind:value={bankForm.country} />
-			</label>
-			<div class="form-row">
-				<label>
-					<span>{m('vendors.bank.accountLast4')}</span>
-					<input type="text" maxlength="4" bind:value={bankForm.account_last4} />
-				</label>
-				<label>
-					<span>{bankIsUK ? m('vendors.bank.sortCodeLast2') : m('vendors.bank.achRoutingLast4')}</span>
-					<input
-						type="text"
-						maxlength={bankIsUK ? 2 : 4}
-						bind:value={bankForm.routing_last4}
-					/>
-				</label>
-			</div>
-			<!-- Larger US banks publish a SEPARATE Fedwire ABA from their ACH one,
-			     so a wire and an ACH to the same vendor are addressed differently.
-			     UK vendors use a sort code and have neither, so this is hidden for
-			     them. Leave it blank when the bank publishes one number: the
-			     payment path falls back to the ACH routing number for wires. -->
-			{#if !bankIsUK}
-				<label>
-					<span>{m('vendors.bank.wireRoutingLast4')}</span>
-					<input type="text" maxlength="4" bind:value={bankForm.wire_routing_last4} />
-				</label>
-				<p class="modal-hint">{m('vendors.bank.wireRoutingHint')}</p>
-			{/if}
-			<h3>{m('vendors.bank.mailingAddressSection')}</h3>
-			<p class="modal-hint">{m('vendors.bank.mailingHint')}</p>
-			<label>
-				<span>{m('vendors.bank.mailingStreet')}</span>
-				<input
-					type="text"
-					maxlength="255"
-					bind:value={bankForm.mailing_address!.street}
-				/>
-			</label>
-			<div class="form-row">
-				<label>
-					<span>{m('vendors.bank.mailingCity')}</span>
-					<input type="text" maxlength="100" bind:value={bankForm.mailing_address!.city} />
-				</label>
-				<label>
-					<span>{m('vendors.bank.mailingState')}</span>
-					<input type="text" maxlength="100" bind:value={bankForm.mailing_address!.state} />
-				</label>
-			</div>
-			<div class="form-row">
-				<label>
-					<span>{m('vendors.bank.mailingPostal')}</span>
-					<input
-						type="text"
-						maxlength="20"
-						bind:value={bankForm.mailing_address!.postal}
-					/>
-				</label>
-				<label>
-					<span>{m('vendors.bank.mailingCountry')}</span>
-					<input
-						type="text"
-						maxlength="2"
-						bind:value={bankForm.mailing_address!.country}
-					/>
-				</label>
-			</div>
-			<div class="modal-footer">
-				<button type="button" class="btn-cancel" onclick={() => (bankEditing = null)}>
-					{m('common.cancel')}
-				</button>
-				<button type="submit" class="btn-primary" disabled={savingBank}>
-					{savingBank ? m('common.saving') : m('common.save')}
-				</button>
-			</div>
-		</form>
-	{/if}
-</Modal>
+{#if bankEditing}
+	<!-- Keyed: a fresh dialog (and form) per vendor opened. -->
+	{#key bankEditing.id}
+		<VendorBankChangeModal
+			vendor={bankEditing}
+			onclose={() => (bankEditing = null)}
+			onsubmitted={fetchChangeRequestCount}
+		/>
+	{/key}
+{/if}
 
 <style>
 	.erp-slot-reserve {
 		visibility: hidden;
 	}
 
-	/* Page-specific styling; shared design-system CSS lives in app.css. */
-	/* The dual-control explainer in the bank-details dialog: saving here stages
-	   a request, it does not change where money goes. */
-	.dual-control-hint {
-		margin: -4px 0 14px;
-		font-size: 0.8rem;
-		color: var(--text-muted);
-	}
 
 	/* The in-row note when a decided row's re-read failed (with its Retry).
 	   Its own line, wrapping like prose: inline beside Retry in the 300px
@@ -1392,9 +1233,6 @@
 		color: var(--text-muted);
 	}
 
-	.dual-control-hint a {
-		color: var(--accent);
-	}
 
 	/* Row emphasis + bespoke cell badges */
 	tr:last-child td {
@@ -1476,26 +1314,7 @@
 		display: inline-flex;
 	}
 
-	/* Bank-counterparty modal extras */
-	.modal input:focus {
-		outline: none;
-		border-color: var(--accent);
-		box-shadow: 0 0 0 2px color-mix(in srgb, var(--accent) 15%, transparent);
-	}
-	/* `minmax(0, 1fr)`, not `1fr`: a bare `1fr` track never shrinks below its
-	   input's intrinsic width, so at 320px the bank dialog's paired fields
-	   overflowed it and the form scrolled sideways (WCAG 1.4.10). */
-	.form-row {
-		display: grid;
-		grid-template-columns: repeat(2, minmax(0, 1fr));
-		gap: 12px;
-	}
 
-	.modal h3 {
-		margin: 4px 0 0;
-		font-size: 0.95rem;
-		font-weight: 600;
-	}
 
 	/* Bulk-bar "select all N matching" affordance — mirrors /expenses. */
 	.bulk-all-matching-note {

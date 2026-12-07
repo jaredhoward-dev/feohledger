@@ -823,6 +823,17 @@ class Settings(BaseSettings):
     # See backend/docs/notifications.md § Chat notifications (Slack/Teams).
     chat_notification_provider: str = "mock"  # "mock" (default) | "slack" | "teams"
 
+    # Mobile push (FCM) for the notifications a user receives in-app. Platform
+    # default `mock` — no network, no credential, so `pnpm dev` runs unchanged.
+    # `fcm` sends through Firebase Cloud Messaging's HTTP v1 API and fails closed
+    # (sends nothing) until both a project id (or the credentials file's own
+    # `project_id`) and the service-account JSON file are present. The file is
+    # a secret: the deploy writes it from the private secrets repo and this
+    # setting holds only its PATH. See backend/docs/notifications.md § Mobile push.
+    push_provider: str = "mock"  # "mock" (default) | "fcm"
+    push_fcm_project_id: str = ""
+    push_fcm_credentials_file: str = ""
+
     # Master switch for self-service tenant signup (`/api/signup/*`). On by
     # default — today's behaviour, and the one `pnpm dev` and the signup e2e
     # exercise. Off, all three signup routes answer a bare 404 (the surface is

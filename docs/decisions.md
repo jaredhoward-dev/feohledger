@@ -36740,6 +36740,128 @@ Logging the API's prose in production with a redactor: a model's echo of a
 vendor or an amount has no shape a redactor can find. A smoke in the ECS
 pipeline: it is disarmed, and there extraction runs in Lambda (followups).
 
+## 700. The backend sends mobile push through an adapter family; `fcm` is optional and off (issue #797 A5)
+
+**Context.** The mobile app registers its Firebase Installation ID
+(`POST /api/notifications/device-token`), but nothing sent to it, so an
+approver on a phone learned of their turn only by opening the app. §677 made
+the app say push isn't live rather than ask for a permission it could not use.
+
+**Decision.** `notify_event` gains a third post-commit leg. For each recipient
+whose **in-app** channel is on, it sends one push per registered device through
+`services/push_adapters/`: `mock` by default (guard rail 7), `fcm` (Firebase
+Cloud Messaging HTTP v1, targeting the message's `fid`) when
+`FEOH_PUSH_PROVIDER=fcm` and a service-account file is configured. The family
+fails closed on an unknown name (§29) and on missing credentials. A push
+carries the in-app title, localized like the email, and opaque ids
+(`invoice_id` is what the app's tap handler opens), never a body or an amount.
+Only a 404 carrying FCM's `UNREGISTERED` detail drops the stored id
+(compare-and-swap); a bare 404 is what a wrong project id answers, and must not
+wipe every device. The token is minted with `joserfc`, already a dependency,
+rather than adding the Firebase Admin SDK.
+
+Google is added to the published sub-processor page's § 3 (optional, not
+engaged) with a `notice=False` change-log row. Switching `fcm` on for the
+instance is the § 3 → § 2 move and needs its own 30-day notice entry first;
+that, the Firebase project, the secret file and a `FEOH_PUSH_LIVE` mobile build
+are one operator step in `docs/followups.md`. The app's "not live yet" row stays
+true until then.
+
+*Rejected.* A per-event `push` preference: a push is the bell's notice on the
+lock screen, and a third switch per event doubles the settings for no case
+anyone asked for. The Firebase Admin SDK: a large dependency for one HTTPS call.
+Sending the body: it carries the amount, and a lock screen is not the place.
+
+## 701. A bookkeeper enters a vendor's full bank account; the 1099 page says "needs review" for a vendor nobody classified; the vendor score charges only what the supplier caused (production sandbox findings F11–F14, 2026-12-06)
+
+**Context.** A bookkeeper's run through the production sandbox hit four
+vendor-side problems. The AP bank-change dialog asked for a "Processor
+counterparty ID" first and only the last 4 digits of the account and routing
+numbers, with a hint that full numbers "belong with the processor". That was
+true when a connected processor was the only way to pay, and stopped being
+true with record-only mode (§251): the NACHA file a record-only tenant uploads
+to its own bank, and the payee-readiness check, read the full `account_number`
+and `routing_number` from `Vendor.bank_details`. The supplier portal could
+already stage them (§671) and the AP endpoint already accepted them, so the
+only way an AP team could put a vendor's account on file was to have the
+supplier do it. Separately, the Vendors page's pending badge was read once on
+load and never after a submit. On `/tax`, the "Missing W-9" chip counted only
+reportable vendors while the rows said W-9 MISSING; `is_1099_eligible` defaults
+to false, so a vendor nobody had classified read "1099: No" and stayed out of
+every count; the copy said "more than $2000"; and the page sat under Insights,
+whose row opens the AI Assistant. The vendor score's dispute-free signal
+counted `missing_data` raised because our extraction failed, and `duplicate`
+raised on both copies of a file our own user uploaded twice.
+
+**Decision.**
+
+- **Full numbers on the AP form, by country.** The dialog
+  (`VendorBankChangeModal`) asks for the fields the bank's country uses, the
+  supplier portal's own rule (`#lib/utils/bankForm.ts`, moved from the portal
+  route so both forms share it). Nothing changes on the gate: it stages a
+  dual-control request, and the queue, the audit trail and every vendor read
+  show last-4s only. The vendor read now derives each `*_last4` from the full
+  number when one is stored (`schemas/vendor._display_last4`), so a change
+  that carried full numbers shows the new account's digits rather than the
+  previous account's, and `wire_routing_last4` is returned at all (it never
+  was). Untouched number fields send nothing, so an empty field never clears
+  numbers on file; typing any sends a whole account, clearing the other
+  full-number keys, so a new US account cannot keep the old bank's wire ABA.
+  The processor reference and display-only last-4s sit under an "advanced"
+  disclosure, open when the vendor already has a processor link.
+- **The server keeps an account whole too** (a money-path review of this
+  change). Staging an AP change refuses an `account_number` with no
+  `routing_number` / `sort_code` / `swift_bic`, and a new one of those with no
+  `account_number` (an IBAN alone is whole): `_merge_bank_details` merges, so
+  either half alone pairs a new number with the old account's other half
+  (`schemas/vendor.validate_account_pair`, a 422 naming fields only). It is
+  narrower than the portal's per-country rule on purpose, for §671's reason.
+  A display `*_last4` is dropped when the full number is on file and the change
+  does not touch it, because the approver's masked queue falls back to it.
+  `sort_code` joins `BANK_SECRET_KEYS`, so the append-only audit trail stores
+  it masked, and the proposer's 202 echo is the masked view; the full value is
+  the approver's, on the review path. A typed account also clears the old
+  account's `account_type` and the legacy `bic` / `swift` keys.
+- **The pending badge refreshes after a submit.**
+- **The supplier invitation says what the portal will ask for.** The invite
+  email (`api/vendors.invite_vendor_portal_user`), the invite dialog and the
+  supplier-portal help tip each say the supplier will upload their W-9 (or
+  W-8) and send their tax ID and bank details for approval; the portal
+  sign-in heading names itself the supplier portal. The email is the one the
+  supplier actually reads, so it carries the sentence too, not only the
+  dialog the bookkeeper sees (the journey suite's step 8b checks the
+  delivered email).
+- **"Needs review", not "No".** `VendorReportRow.needs_classification`: paid,
+  not eligible, no W-9, no classification. Advisory only: it moves no filing
+  count. It has its own chip, a KPI sub-line and a row badge. "Missing W-9"
+  now counts every row its column marks Missing; the reportable subset stays
+  the KPI.
+- **"$2,000 or more".** The threshold is inclusive (IRS Instructions for Forms
+  1099-MISC and 1099-NEC, Rev. 12/2026, box 1: "nonemployee compensation (NEC)
+  of $2,000 or more"; checked 2026-12-06 at
+  https://www.irs.gov/instructions/i1099mec). The backend already compared
+  `>=`; only the copy was wrong. The figure is formatted as money in the
+  reader's locale.
+- **/tax is a top-level sidebar row.** No other row is renamed or moved.
+- **Dispute-free counts supplier-side problems only** (`api/enrichment
+  ._vendor_caused_exception`): `missing_data` not on an invoice whose
+  extraction failed; `duplicate` only on the later copy, and only when that
+  copy came in through a supplier channel (no `uploaded_by_id`); `fraud_flag`
+  not when a person raised it (`raised_by_user_id`, the hold approving a bank
+  change puts on open invoices, which is our control). The
+  sub-scores carry a `code` and their counts, so the evidence sentence is
+  localized; `detail` stays as the English fallback.
+
+*Rejected.* Keeping "last 4 only" and sending the bookkeeper to the portal: a
+supplier who never logs in leaves a record-only tenant unable to build a bank
+file. Requiring the portal's per-country fields on every AP staging call: AP
+changes also carry display-only and processor fields (§671 kept that rule
+portal-only), so the form requires a country's numbers only once one is typed.
+Naming the business on the portal sign-in: that means publishing the
+organization's name on an unauthenticated endpoint, an owner call
+(`docs/followups.md`). Counting every `duplicate` against the vendor: the flag
+is symmetric and does not record who sent the second copy.
+
 ## 702. The dashboard's money total adds only bills someone owes, opens with a to-do list, and the approver panel never contradicts its own refusal (production sandbox findings F06–F08, F10, F15, F16, F18, 2026-12-06)
 
 **Decided** on the 2026-12-06 sandbox journey (a small bookkeeping firm entering
