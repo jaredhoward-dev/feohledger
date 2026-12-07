@@ -695,12 +695,18 @@ async def bulk_resolve(
     except ValueError as exc_:
         raise HTTPException(status_code=400, detail=f"Invalid id: {exc_}") from exc_
 
+    # Locked and re-read, so the status gate below sees a row a concurrent
+    # refresh retired a moment ago (decisions §705) and the decision cannot
+    # overwrite it; ordered by id so two bulk calls lock in one order.
     rows = (
         (
             await db.execute(
                 apply_entity_scope(
                     select(APException).where(APException.id.in_(ids)), APException, entity_id
                 )
+                .order_by(APException.id)
+                .with_for_update()
+                .execution_options(populate_existing=True)
             )
         )
         .scalars()
@@ -785,6 +791,10 @@ async def resolve_exception(
     # Join the invoice in the SAME query the detail read uses: the audit row
     # files under the invoice's correlation, so fetching it here costs nothing
     # extra and saves `record_decision` a second round-trip.
+    # The exception row is locked and re-read: a refresh that retires a stale
+    # row for a fresh one (decisions §705) locks it too, so whichever commits
+    # second sees the other's write. A click that lands after the retirement
+    # gets the 409 below instead of overwriting `dismissed`.
     row = (
         await db.execute(
             apply_entity_scope(
@@ -793,7 +803,10 @@ async def resolve_exception(
                 ),
                 APException,
                 entity_id,
-            ).where(APException.id == exception_id)
+            )
+            .where(APException.id == exception_id)
+            .with_for_update(of=APException)
+            .execution_options(populate_existing=True)
         )
     ).first()
     if row is None:

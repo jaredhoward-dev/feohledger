@@ -709,7 +709,12 @@ async def test_without_org_settings_a_refresh_never_clears_a_hold(realdb):
 
         await _refresh(s, inv, org_settings=strict)  # the org's rule still finds it
         await s.commit()
-        (row,) = await _rows(s, inv.id)
+        # The default-rule refresh persisted a match under another tolerance,
+        # so the strict one sees the row's facts moved and raises the hold
+        # again on the match as it stands, retiring the stale row (decisions
+        # §705). At no point is the invoice without an open hold.
+        retired, row = await _rows(s, inv.id)
+        assert (retired.status, retired.decided_by_user_id) == ("dismissed", None)
         assert row.status == "open"
 
 

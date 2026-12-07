@@ -768,6 +768,60 @@ async def _bind_fingerprint_to_decision(
     exception.finding_fingerprint = None
 
 
+#: Who the queue and the trail name as having closed a superseded row.
+SUPERSEDED_ACTOR = "Invoice checks"
+SUPERSEDED_RESOLUTION = (
+    "Superseded: the bill changed after this was raised, so it was raised again "
+    "on the bill as it now stands."
+)
+#: The ``via`` on a superseded row's ``exception.dismissed`` audit row.
+VIA_FINDING_REFRESH = "finding_refresh"
+
+
+async def record_superseded(
+    db: AsyncSession,
+    *,
+    exception: APException,
+    superseded_by: APException,
+    invoice: Invoice | None,
+) -> None:
+    """Retire a detector row raised on facts the invoice no longer has
+    (decisions §705), now that ``superseded_by`` holds the same finding on the
+    invoice as it stands.
+
+    Not a decision, so not :func:`record_decision`: nobody judged the finding,
+    nothing is unblocked (the replacement, raised first in the same
+    transaction, blocks exactly as this row did), and segregation has no actor
+    to ask about. The row is dismissed with no decider and no fingerprint, so
+    ``clearance_stands`` and ``_finding_cleared_by_a_person`` never read it as
+    a verdict, and the append-only ``exception.dismissed`` row says so:
+    ``via`` and ``superseded_by`` instead of an actor. A reviewer still holding
+    the old row gets ``exception_not_actionable`` and reloads the queue onto
+    the replacement, which is the §286 race kept closed.
+    """
+    old_status = exception.status
+    apply_resolution(exception, "dismiss", SUPERSEDED_RESOLUTION, SUPERSEDED_ACTOR)
+    exception.decided_by_user_id = None
+    exception.finding_fingerprint = None
+    # Nobody worked it, so it is no resolution time: the queue would show one
+    # and the resolution-time figures would average it in.
+    exception.time_to_resolution_seconds = None
+    details = _base_details(exception)
+    details["old_status"] = old_status
+    details["new_status"] = exception.status
+    details["resolution"] = SUPERSEDED_RESOLUTION
+    details["via"] = VIA_FINDING_REFRESH
+    details["superseded_by"] = str(superseded_by.id)
+    await _write(
+        db,
+        exception=exception,
+        invoice=invoice,
+        action=ACTION_DISMISSED,
+        actor_id=None,
+        details=details,
+    )
+
+
 async def record_decision(
     db: AsyncSession,
     *,
