@@ -21,8 +21,8 @@
   "commonApply": "Apply",
   "commonClose": "Close",
   "settingsTitle": "Settings",
-  "settingsTenant": "Tenant",
-  "settingsTenantNotSet": "Not set",
+  "settingsWorkspace": "Workspace",
+  "settingsWorkspaceNotSet": "Not set",
   "settingsApiServer": "API Server",
   "settingsBiometricUnlock": "Biometric Unlock",
   "settingsBiometricHint": "Use fingerprint or face to unlock",
@@ -1118,7 +1118,19 @@
   "payConfirmExecute": "Execute",
   "loginAppName": "FeohLedger",
   "loginTagline": "Accounts Payable, Made Simple",
-  "loginTenant": "Tenant",
+  "loginWorkspace": "Workspace",
+  "loginWorkspaceHint": "yourcompany",
+  "loginWorkspaceHelper": "The first part of your web address: {address}",
+  "@loginWorkspaceHelper": {
+    "description": "Helper under the sign-in workspace field. {address} is the hint joined to the deployment's web domain, e.g. yourcompany.feohledger.com.",
+    "placeholders": {
+      "address": {
+        "type": "String",
+        "example": "yourcompany.feohledger.com"
+      }
+    }
+  },
+  "loginWorkspaceHelperNoAddress": "The first part of your workspace’s web address",
   "loginEmail": "Email",
   "loginPassword": "Password",
   "loginShowPassword": "Show password",
@@ -2459,7 +2471,7 @@
   "adaptivePatternsEmptyVendors": "No supplier approval history in this window yet.",
   "adaptivePatternsSectionApprovers": "By approver",
   "adaptivePatternsSectionVendors": "By vendor",
-  "adaptivePatternsLookback": "Deterministic statistics over the last {days} days of this tenant’s own approval history — no model, recomputed every time you look.",
+  "adaptivePatternsLookback": "Deterministic statistics over the last {days} days of this workspace’s own approval history — no model, recomputed every time you look.",
   "@adaptivePatternsLookback": {
     "placeholders": {
       "days": {

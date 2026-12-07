@@ -17,6 +17,8 @@ import 'package:feohledger_mobile/widgets/kpi_card.dart';
 import 'package:feohledger_mobile/widgets/load_error_state.dart';
 import 'package:feohledger_mobile/widgets/partial_conversion_note.dart';
 
+import '../support/layout_guard.dart';
+
 // Wraps a screen with the localization delegates it now needs. No explicit
 // `locale` → defaults to `en`, so the English assertions below still hold.
 Widget _localized(Widget home) => MaterialApp(
@@ -895,5 +897,54 @@ void main() {
       final card = find.widgetWithText(KpiCard, 'Overdue');
       expect(tester.widget<KpiCard>(card).subtitle, formatMoneyCompact(500));
     });
+  });
+
+  _phoneLayoutGuard();
+}
+
+/// The KPI cards were cut in half on a 360dp phone at the default text size
+/// (the Pay tab's grid; this screen shares the card). Every figure here, at
+/// every text size the guard runs, has to be whole: test/support/
+/// layout_guard.dart.
+void _phoneLayoutGuard() {
+  group('on a 360dp phone', () {
+    setUpAll(loadRoboto);
+
+    for (final scale in phoneTextScales) {
+      testWidgets('no text is cut off at text scale $scale', (tester) async {
+        usePhone(tester, textScale: scale);
+        DashboardStore.instance.reset();
+        ApiClient().debugConfigure(
+          client: MockClient((req) async {
+            if (req.url.path == '/api/dashboard') {
+              return _json(
+                _dashboardJson(
+                  totalInvoices: 1284,
+                  totalAmount: 2020864.12,
+                  pipeline: {'ready_for_review': 128, 'approved': 3045},
+                  due: {
+                    'overdue_count': 17,
+                    'overdue_total': [
+                      {'currency': 'USD', 'amount': 2020.86, 'count': 12},
+                      {'currency': 'EUR', 'amount': 12345.5, 'count': 5},
+                    ],
+                    'due_soon_count': 9,
+                    'due_soon_total': [
+                      {'currency': 'USD', 'amount': 98765.43, 'count': 9},
+                    ],
+                  },
+                ),
+              );
+            }
+            return http.Response('not found', 404);
+          }),
+        );
+
+        await tester.pumpWidget(_localized(const DashboardScreen()));
+        await _pumpUntil(tester, find.byType(KpiCard));
+
+        await expectNoClippedTextWhileScrolling(tester);
+      });
+    }
   });
 }

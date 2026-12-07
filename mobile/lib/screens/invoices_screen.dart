@@ -17,6 +17,7 @@ import 'package:feohledger_mobile/utils/debouncer.dart';
 import 'package:feohledger_mobile/widgets/advanced_search_sheet.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/bulk_action_bar.dart';
+import 'package:feohledger_mobile/widgets/filter_chip_bar.dart';
 import 'package:feohledger_mobile/widgets/invoice_list_tile.dart';
 import 'package:feohledger_mobile/widgets/reject_reason_dialog.dart';
 
@@ -95,41 +96,37 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
           body: Column(
             children: [
               // Status filter chips
-              SizedBox(
-                height: 48,
-                child: ListenableBuilder(
-                  listenable: InvoiceStore.instance,
-                  builder: (context, _) {
-                    // The Overdue quick view selects its own chip, so no
-                    // status chip (not even All) reads as selected with it.
-                    final overdue = InvoiceStore.instance.overdueOnly;
-                    final current = overdue
-                        ? _overdueChipValue
-                        : InvoiceStore.instance.statusFilter;
-                    return ListView(
-                      scrollDirection: Axis.horizontal,
-                      padding: const EdgeInsets.symmetric(horizontal: 12),
-                      children: [
-                        _filterChip(l.invoicesFilterAll, null, current),
-                        _filterChip(
-                          l.invoicesFilterOverdue,
-                          _overdueChipValue,
-                          current,
-                          onSelected: InvoiceStore.instance.setOverdueOnly,
-                        ),
-                        _filterChip(l.invoicesFilterNew, 'new', current),
-                        _filterChip(l.invoicesFilterPending, 'pending', current),
-                        _filterChip(
-                            l.invoicesFilterReview, 'ready_for_review', current),
-                        _filterChip(
-                            l.invoicesFilterApproved, 'approved', current),
-                        _filterChip(
-                            l.invoicesFilterRejected, 'rejected', current),
-                        _filterChip(l.invoicesFilterPaid, 'paid', current),
-                      ],
-                    );
-                  },
-                ),
+              // Content-sized: a fixed 48dp cut the chips' labels at large text.
+              ListenableBuilder(
+                listenable: InvoiceStore.instance,
+                builder: (context, _) {
+                  // The Overdue quick view selects its own chip, so no
+                  // status chip (not even All) reads as selected with it.
+                  final overdue = InvoiceStore.instance.overdueOnly;
+                  final current = overdue
+                      ? _overdueChipValue
+                      : InvoiceStore.instance.statusFilter;
+                  return FilterChipBar(
+                    children: [
+                      _filterChip(l.invoicesFilterAll, null, current),
+                      _filterChip(
+                        l.invoicesFilterOverdue,
+                        _overdueChipValue,
+                        current,
+                        onSelected: InvoiceStore.instance.setOverdueOnly,
+                      ),
+                      _filterChip(l.invoicesFilterNew, 'new', current),
+                      _filterChip(l.invoicesFilterPending, 'pending', current),
+                      _filterChip(
+                          l.invoicesFilterReview, 'ready_for_review', current),
+                      _filterChip(
+                          l.invoicesFilterApproved, 'approved', current),
+                      _filterChip(
+                          l.invoicesFilterRejected, 'rejected', current),
+                      _filterChip(l.invoicesFilterPaid, 'paid', current),
+                    ],
+                  );
+                },
               ),
 
               // Invoice list
