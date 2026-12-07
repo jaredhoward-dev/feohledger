@@ -1508,6 +1508,20 @@ values to register at the IdP (`oidc_redirect_uri`, `saml_acs_url`,
 tests: `backend/tests/test_organization_sso_settings.py`,
 `frontend/tests-e2e/organization/sso.spec.ts`.
 
+### A suspended SSO configuration (#614 Phase 3)
+
+`PUT /organization/sso` records its writer (`workspace_config_writes`). When
+that writer is a partner's staffer whose access to the workspace ends
+(offboarding or detach), the configuration is suspended (decisions §703):
+`sso_plan.sign_in_entitlements` reads `FEATURE_SSO` as absent for it, so every
+sign-in reader (`sign_in_settings`, the password-login check, the step-up,
+`/auth/me`, the public config echo, the admin panel's
+`password_sign_in_closed`) sees SSO off. Authorize, callback, login and ACS
+answer as for an unconfigured tenant, no JIT account is created, and
+`sso_only` closes nothing, so the workspace's own people sign in with their
+passwords. The owner or an independent admin re-confirms it from Organization
+settings; a save by them clears it too, a dependent admin's save does not.
+
 ### An account can have no password at all — a separate bit from SSO-only
 
 `password_sign_in_closed` is a property of the ORG. Whether *this* account has

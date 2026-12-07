@@ -535,6 +535,14 @@ deployment shapes — DNS records, certificate issuance + renewal, the CORS env
 change, end-to-end verification, rollback and troubleshooting — is
 [`docs/founder-runbooks/custom-domain-provisioning.md`](founder-runbooks/custom-domain-provisioning.md).
 
+### Suspended domains (#614 Phase 3)
+
+A host added by a partner's staffer whose access to the workspace has since
+ended is suspended (`services/config_suspension`, decisions §703):
+`resolve_tenant_slug_by_custom_domain` returns no workspace for it until the
+owner or an independent admin re-confirms it under Organization settings.
+Removing a host from the list drops its record.
+
 ### The SPA half — `PUBLIC_PLATFORM_DOMAINS`
 
 The backend's `Host` fallback only ever fires when `X-Tenant-Slug` is **absent**,

@@ -304,6 +304,34 @@ in, the account is re-homed to its oldest other workspace. Their address,
 name and password are theirs: changing them, or an admin password reset, is
 refused `409 account_shared_with_other_workspaces` (they use Forgot password).
 
+### Independent admins and suspended settings
+
+A client workspace that a partner's staff help run needs to know which of its
+admins are its own (decisions §703, `services/admin_independence`). An admin is
+**independent** when they are the owner, were confirmed as the client's own
+person, or neither joined through the partner nor were made admin by someone
+who did. The Users roster shows the flag (`independent`); the owner or an
+independent admin can mark a partner-onboarded admin as the client's own with
+"Confirm as the client's own admin" (`POST
+/api/admin/users/{id}/confirm-independent`, `user.manage`, second-factor
+step-up, audited `user.independence_confirmed`). A dependent admin is refused
+`403 independent_admin_required`. The owner may restore their own admin access
+whenever no independent admin is left, even while partner-granted admins
+remain.
+
+When a partner staffer leaves the partner or the partner detaches the
+workspace, the settings that staffer last wrote there are **suspended**: the
+SSO configuration, provider credentials, webhook subscriptions, custom domains
+and email intake (`services/config_suspension`). A suspended item works as if
+it were not configured (no SSO sign-in, and SSO-only no longer closes the
+password; credentials read as absent; no webhook deliveries; the domain does
+not resolve; intake mail is not ingested). Admins see a banner with the count
+(`/api/auth/me` `suspended_config_count`) and the list (`GET
+/api/organization/suspended-config`); the owner or an independent admin
+re-confirms each item (`POST /api/organization/suspended-config/{id}/confirm`,
+step-up, audited `config.reconfirmed`; refused `403
+config_reconfirm_requires_independent` for anyone else).
+
 ### Freeing an address held by an abandoned workspace
 
 Adding an address that has an account elsewhere now invites that account

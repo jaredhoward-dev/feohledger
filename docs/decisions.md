@@ -37337,6 +37337,53 @@ to change the account another relies on (item 5).
     before the step-up is asked for, since no proof would let them leave. The
     three operations
     require a user-verified passkey (`SENSITIVE_STEP_UP_OPERATIONS`).
+* **Independent admins: one definition** (`services/admin_independence`).
+  Whether a client workspace keeps an admin of its own used to be read off
+  `memberships.invited_by_id`, which named who added the person, not who
+  made them admin, and missed admins granted through SCIM or SSO. Now every
+  writer of the `admin` role records who granted it and through what
+  (`memberships.admin_granted_by_id` / `admin_granted_via`, migration 0173:
+  `member`, `scim` with the token's minter, `sso` with the SSO
+  configuration's last writer, `signup` / `provision` / `operator` /
+  `recovery` with none; cleared when `admin` is taken away;
+  `tests/test_admin_grant_stamping.py` pins every writer). An admin is
+  INDEPENDENT when it is the owner, or the workspace confirmed it as the
+  client's own (`client_confirmed_at`, `POST
+  /api/admin/users/{id}/confirm-independent`: only the owner or an
+  independent admin, sensitive step-up, `user.independence_confirmed`), or
+  it is neither partner-path nor granted by someone whose membership there
+  is or was partner-path. Everyone else holding `admin` is dependent. A
+  grant with no recorded granter is independent unless its holder is
+  partner-path: no honest source exists to say otherwise (§141). The
+  detach preview, `partner.members_ended` (`admins_they_added` lists the
+  dependent admins left in place; `left_without_admin` means no independent
+  admin), owner recovery (refused only while an independent admin exists, so
+  admins a partner's staff granted do not lock the owner out) and the
+  roster's `independent` flag all read it.
+* **A leaver's settings are suspended, not deleted** (`services/
+  config_suspension`, `workspace_config_writes`, migration 0173). Revoking a
+  leaver's API keys and SCIM token was not enough: what they configured
+  (the SSO configuration, a provider credential, a webhook subscription, a
+  custom domain, email intake) keeps granting access in their name after
+  they are gone. Each of those writers records its writer; when a partner
+  staffer's membership ends by offboarding or detach, every item they last
+  wrote in that child is suspended in the same transaction and listed in
+  `partner.members_ended` (`suspended`: kind and key, no secrets and no
+  hosts). The one reader of each treats a suspended item as absent:
+  suspended SSO reads as if the plan lacked SSO (`sso_plan.
+  sign_in_entitlements`), so nobody signs in or is created through it and
+  `sso_only` closes nothing, the downgrade posture (§258) that keeps the
+  password open for the workspace's own people; a credential loads as none
+  (`provider_credentials.load_secrets`); a webhook queues and delivers
+  nothing; a custom domain resolves to no workspace; an intake address takes
+  no mail. Deleting them instead would destroy configuration the client may
+  want, and leaving them would keep the leaver's choices live; a suspension
+  is reversible by the people the client trusts. The owner or an
+  independent admin re-confirms an item (`POST
+  /api/organization/suspended-config/{id}/confirm`, sensitive step-up,
+  `config.reconfirmed`), becoming its writer; a new write by them clears it
+  too, a dependent admin's write does not. Admins see the count on
+  `/api/auth/me` (`suspended_config_count`).
 * **Audit rows stay in the workspace they are about.** `user.invited`,
   `user.invitation_*` and `user.workspace_created` are written in the inviting
   or new workspace; acceptance writes `user.invitation_accepted` there and
