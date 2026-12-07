@@ -121,6 +121,10 @@ CONTROL_TABLES: frozenset[str] = frozenset(
         # legal_acceptance.py). Keyed by user id, outlives an erased user or a
         # deleted workspace on purpose (decisions §495). Control-plane only.
         "legal_acceptances",
+        # Audit rows owed to a workspace's trail that could not be written
+        # when the change was made (see app/models/audit_outbox.py, #614 Phase
+        # 3). Keyed by org id; drained into the tenant trail. Control-plane only.
+        "audit_outbox",
     }
 )
 

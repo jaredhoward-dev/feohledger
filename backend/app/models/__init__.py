@@ -7,6 +7,7 @@ from app.models.assistant import (
     Conversation,
     ConversationMessage,
 )
+from app.models.audit_outbox import AuditOutbox
 from app.models.bank_reconciliation import BankStatement, BankTransaction
 from app.models.base import Base
 from app.models.billing import Plan, Subscription, SubscriptionAudit
@@ -107,6 +108,7 @@ __all__ = [
     "Plan",
     "Subscription",
     "SubscriptionAudit",
+    "AuditOutbox",
     "Organization",
     "ProviderCredential",
     "User",

@@ -227,6 +227,7 @@ async def lifespan(app: FastAPI):
 
     from app.services.approval_escalation import run_escalation_loop
     from app.services.audit_log_shipper import run_shipper_loop
+    from app.services.audit_outbox import run_drain_loop as run_audit_outbox_loop
     from app.services.billing.ai_overage import run_ai_overage_reconcile_loop
     from app.services.billing.dunning_sweep import run_dunning_loop
     from app.services.billing.unrecorded_subscriptions import run_subscription_reconcile_loop
@@ -424,6 +425,14 @@ async def lifespan(app: FastAPI):
     if settings.merge_readback_sweep_enabled:
         merge_readback_task = start_sweep(run_merge_readback_loop(), name="merge-readback")
 
+    # Audit outbox drain (decisions §703): writes the audit rows a committed
+    # change still owes a workspace's trail (a partner offboarding whose
+    # client's tenant DB was down). ON by default: it writes only our own
+    # databases, and off, an owed row would never be written.
+    audit_outbox_task: asyncio.Task | None = None
+    if settings.audit_outbox_drain_enabled:
+        audit_outbox_task = start_sweep(run_audit_outbox_loop(), name="audit-outbox")
+
     try:
         yield
     finally:
@@ -452,6 +461,7 @@ async def lifespan(app: FastAPI):
             budget_retry_task,
             status_poll_task,
             merge_readback_task,
+            audit_outbox_task,
         ):
             if task is not None:
                 task.cancel()

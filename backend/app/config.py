@@ -155,6 +155,15 @@ class Settings(BaseSettings):
     extraction_timeout_seconds: int = 600
     extraction_reaper_interval_seconds: int = 60
     extraction_reaper_enabled: bool = True
+    # Audit outbox drain (`services/audit_outbox`, decisions §703): delivers the
+    # audit rows a change committed while a workspace's trail could not be
+    # written (a partner offboarding whose client's tenant DB was down). ON by
+    # default, like the reaper: it only writes our own databases and calls
+    # nothing outside, and off, an owed audit row would never be written. A
+    # failed delivery backs off per row (`backoff_seconds`), up to an hour.
+    audit_outbox_drain_enabled: bool = True
+    audit_outbox_drain_interval_seconds: int = Field(default=60, ge=10)
+    audit_outbox_drain_batch_size: int = Field(default=100, ge=1)
     # Approval escalation sweeper: scans every tenant's active workflow
     # instances and appends `escalation_to_user_ids` onto any chain level
     # that has been waiting longer than its `escalation_hours`. Disabled
