@@ -4936,6 +4936,7 @@ export const messages = {
 	'invoices.modal.action.erpAutoSendRefused': 'No enviada automáticamente al ERP',
 	'invoices.modal.action.exceptionAssigned': 'Excepción asignada',
 	'invoices.modal.action.exceptionDismissed': 'Excepción descartada',
+	'invoices.modal.action.exceptionSuperseded': 'Excepción generada de nuevo sobre la factura modificada',
 	'invoices.modal.action.exceptionEscalated': 'Excepción escalada',
 	'invoices.modal.action.exceptionRaised': 'Excepción registrada',
 	'invoices.modal.action.exceptionResolved': 'Excepción resuelta',

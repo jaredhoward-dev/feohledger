@@ -167,7 +167,19 @@ def test_ensure_exception_no_op_when_already_open():
 
     inv = _invoice()
     db = AsyncMock()
-    db.execute = AsyncMock(return_value=MagicMock(scalar=MagicMock(return_value=1)))
+    # One open row stamped with the facts as they stand (a row whose facts
+    # moved would be retired for a fresh one, decisions §705).
+    from app.services.invoice_warnings import finding_fingerprint
+
+    open_row = MagicMock(
+        exception_type="fraud_flag",
+        description_code=_FINDING["code"],
+        description_params=_FINDING.get("params"),
+        finding_fingerprint=finding_fingerprint(inv, _FINDING["code"], _FINDING.get("params")),
+    )
+    result = MagicMock()
+    result.scalars = MagicMock(return_value=MagicMock(all=MagicMock(return_value=[open_row])))
+    db.execute = AsyncMock(return_value=result)
     db.add = MagicMock()
 
     asyncio.run(_ensure_exception(db, inv, "fraud_flag", "warning", _FINDING))

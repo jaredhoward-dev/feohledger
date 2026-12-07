@@ -316,10 +316,21 @@ async def test_price_variance_skipped_on_new_draft():
 
 
 @pytest.mark.asyncio
-async def test_price_variance_idempotent_when_exception_exists():
+async def test_price_variance_idempotent_when_exception_exists(monkeypatch):
     """Re-running with an existing open price_variance exception still emits the
-    warning but does NOT add a second exception row (dedup via _ensure_exception)."""
+    warning but does NOT add a second exception row (dedup via _ensure_exception).
+
+    The open row is one raised on the facts as they stand: its stamp is what the
+    invoice hashes to now. A row whose facts had moved would be retired for a
+    fresh one instead (decisions §705), which is not what this pins."""
+    from app.services import invoice_warnings
     from app.services.invoice_warnings import refresh_warnings
+
+    async def _unchanged(*_args, **_kwargs):
+        return "stamp"
+
+    monkeypatch.setattr(invoice_warnings, "current_finding_fingerprint", _unchanged)
+    monkeypatch.setattr(invoice_warnings, "price_variance_fingerprint", lambda *_a: "stamp")
 
     draft = [_line(item_code="WIDGET-A", unit_price=Decimal("15.00"))]
     history = [

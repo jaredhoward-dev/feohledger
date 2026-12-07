@@ -64,7 +64,8 @@ class _FakeSavepoint:
 
 
 def _mock_db(exc, invoice):
-    """db.execute is awaited four times: the locked-exception read, the invoice
+    """db.execute is awaited five times: the invoice lock the coordinator takes
+    before the row (decisions §705; its result is not read), the locked-exception read, the invoice
     fetch (each a result whose .scalar_one() yields the row), the invoice's
     workflow chain for the approver axis (decisions §420; none here), then — because
     resolving a payment-blocking `po_mismatch` may unblock a payment the ERP
@@ -79,7 +80,8 @@ def _mock_db(exc, invoice):
     db = AsyncMock()
     no_chain = MagicMock()
     no_chain.scalars.return_value.all.return_value = []
-    db.execute = AsyncMock(side_effect=[exc_res, inv_res, no_chain, no_erp_payment])
+    invoice_lock = MagicMock()
+    db.execute = AsyncMock(side_effect=[invoice_lock, exc_res, inv_res, no_chain, no_erp_payment])
     db.add = MagicMock()
     db.savepoint = _FakeSavepoint()
     db.begin_nested = MagicMock(return_value=db.savepoint)

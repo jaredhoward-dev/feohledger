@@ -17,13 +17,14 @@ trigger (migration ``0022_sox_audit_immutable``).
 
 So every lifecycle event writes an ``audit_log`` row through here:
 
-| Action                 | Written when                                        |
-|------------------------|-----------------------------------------------------|
-| ``exception.raised``   | ``exception_service.create_exception`` opens a row   |
-| ``exception.resolved`` | a human or an agent resolves it                      |
-| ``exception.escalated``| a human or an agent escalates it                     |
-| ``exception.dismissed``| a human dismisses it                                 |
-| ``exception.assigned`` | the queue routes it to (or away from) a user         |
+| Action                   | Written when                                          |
+|--------------------------|-------------------------------------------------------|
+| ``exception.raised``     | ``exception_service.create_exception`` opens a row     |
+| ``exception.resolved``   | a human or an agent resolves it                        |
+| ``exception.escalated``  | a human or an agent escalates it                       |
+| ``exception.dismissed``  | a human dismisses it                                   |
+| ``exception.superseded`` | a save moved its facts and a fresh row took it (§705)  |
+| ``exception.assigned``   | the queue routes it to (or away from) a user           |
 
 Rows are **correlation-keyed to the invoice**, so they land on the invoice's own
 SOX trail (``GET /api/audit/invoice/{id}`` and the auditor export both select on
@@ -85,6 +86,7 @@ ACTION_RAISED = "exception.raised"
 ACTION_RESOLVED = "exception.resolved"
 ACTION_ESCALATED = "exception.escalated"
 ACTION_DISMISSED = "exception.dismissed"
+ACTION_SUPERSEDED = "exception.superseded"
 ACTION_ASSIGNED = "exception.assigned"
 
 #: Every ``Exception.exception_type`` the platform raises. The column is a plain
@@ -766,6 +768,68 @@ async def _bind_fingerprint_to_decision(
     ):
         return
     exception.finding_fingerprint = None
+
+
+#: Who the queue and the trail name as having closed a superseded row.
+SUPERSEDED_ACTOR = "Invoice checks"
+SUPERSEDED_RESOLUTION = (
+    "Superseded: the bill changed after this was raised, so it was raised again "
+    "on the bill as it now stands."
+)
+#: The ``via`` on a superseded row's ``exception.superseded`` audit row.
+VIA_FINDING_REFRESH = "finding_refresh"
+
+
+async def record_superseded(
+    db: AsyncSession,
+    *,
+    exception: APException,
+    superseded_by: APException,
+    invoice: Invoice | None,
+) -> None:
+    """Retire a detector row raised on facts the invoice no longer has
+    (decisions §705), now that ``superseded_by`` holds the same finding on the
+    invoice as it stands.
+
+    Not a decision, so not :func:`record_decision`: nobody judged the finding,
+    nothing is unblocked (the replacement, raised first in the same
+    transaction, blocks exactly as this row did), and segregation has no actor
+    to ask about. The row is dismissed with no decider and no fingerprint, so
+    ``clearance_stands`` and ``_finding_cleared_by_a_person`` never read it as
+    a verdict. Its append-only row is its own action, ``exception.superseded``,
+    with ``via`` and ``superseded_by`` and no actor, so neither the trail nor
+    the invoice summary can read it as someone dismissing the flag, and the
+    touchless rate does not count it as a person's decision.
+
+    Not the supplier portal's close of a ``review_rejected`` row on
+    resubmission (``api/portal``): that row is answered by the event (the
+    supplier responded) and nothing replaces it, so it is a resolution, through
+    ``record_decision``; here the finding stands and only its row is renewed.
+
+    A reviewer still holding the old row gets ``exception_not_actionable`` and
+    reloads the queue onto the replacement, which is the §286 race kept closed.
+    """
+    old_status = exception.status
+    apply_resolution(exception, "dismiss", SUPERSEDED_RESOLUTION, SUPERSEDED_ACTOR)
+    exception.decided_by_user_id = None
+    exception.finding_fingerprint = None
+    # Nobody worked it, so it is no resolution time: the queue would show one
+    # and the resolution-time figures would average it in.
+    exception.time_to_resolution_seconds = None
+    details = _base_details(exception)
+    details["old_status"] = old_status
+    details["new_status"] = exception.status
+    details["resolution"] = SUPERSEDED_RESOLUTION
+    details["via"] = VIA_FINDING_REFRESH
+    details["superseded_by"] = str(superseded_by.id)
+    await _write(
+        db,
+        exception=exception,
+        invoice=invoice,
+        action=ACTION_SUPERSEDED,
+        actor_id=None,
+        details=details,
+    )
 
 
 async def record_decision(

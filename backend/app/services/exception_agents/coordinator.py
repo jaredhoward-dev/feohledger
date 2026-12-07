@@ -128,6 +128,15 @@ async def run_agent(
     # read — without it the identity map would hand back the caller's already
     # loaded (pre-lock, possibly stale) instance and the status re-check below
     # would see the OLD value, defeating the lock.
+    #
+    # The invoice first, then the row: the project's lock order (decisions
+    # §545, §581, §705), which the resolve doors and a save's refresh take too.
+    # The resolver's refresh writes the invoice anyway, so taking it later
+    # would only invert the order against a reviewer resolving this row.
+    if exception.invoice_id is not None:
+        await db.execute(
+            select(Invoice.id).where(Invoice.id == exception.invoice_id).with_for_update()
+        )
     locked_exc = (
         await db.execute(
             select(APException)

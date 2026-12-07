@@ -123,6 +123,7 @@ export const enAudit = {
 	'audit.action.exception.escalated': "Exception escalated",
 	'audit.action.exception.raised': "Exception raised",
 	'audit.action.exception.resolved': "Exception resolved",
+	'audit.action.exception.superseded': "Exception replaced after the bill changed",
 	'audit.action.expense.bulk_gl_coded': "Expenses coded to GL in bulk",
 	'audit.action.expense.card_matched': "Expense matched to card transaction",
 	'audit.action.expense.card_unmatched': "Expense unmatched from card transaction",

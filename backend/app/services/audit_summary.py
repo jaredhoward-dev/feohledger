@@ -358,6 +358,9 @@ _ACTION_PHRASES: dict[str, tuple[str, bool]] = {
     "exception.resolved": ("had its exception cleared", _ACTIVE),
     "exception.escalated": ("had its exception escalated", _ACTIVE),
     "exception.dismissed": ("had its exception dismissed", _ACTIVE),
+    # No person: a save moved the facts and the flag was raised again on the
+    # bill as it stands (decisions §705).
+    "exception.superseded": ("had its exception raised again on the changed bill", _PASSIVE),
 }
 
 #: The ERP's own status reports (`api/erp_webhook.py`) are named per target
