@@ -3,12 +3,18 @@ name: Mobile Release
 # Builds the Flutter mobile artifacts (Android APK, iOS .app) on a `mobile-v*`
 # tag, or by hand from the Actions tab.
 #
-# No GitHub Environment: the jobs use no secret, no environment variable and no
-# OIDC token, so the `production` environment they once referenced gated
-# nothing but an approval click, and each build added a false entry to the
-# production deploy history (#800 C5). When signing arrives (store keys are
-# secrets), give the signing jobs their own environment then: signed
-# `release-android` / `release-ios` jobs and a staged Play rollout.
+# The two build jobs below use no secret, no environment variable and no OIDC
+# token, so they take no GitHub Environment (#800 C5): their APK is signed with
+# the debug key and their iOS build is `--no-codesign`, proof builds only.
+#
+# The signed Android release (decisions §707) is the `release-android` job: it
+# alone sits in the `mobile-release` environment, whose secrets hold the app
+# signing key, and `publish-android` puts what it built on a GitHub Release and
+# updates the website's manifest. Both run only on a `mobile-v*` tag and only
+# once the owner has armed them by setting the repository variable
+# ANDROID_SIGNING_CERT_SHA256 (the key certificate's fingerprint, not a
+# secret), so a tag pushed before the key exists builds the proof artifacts and
+# publishes nothing, and a workflow without secrets stays green.
 #
 # No dependency cache either (`cache: false` on flutter-action): a cache is
 # writable by any default-branch run, and these are release artifacts, the
@@ -16,10 +22,8 @@ name: Mobile Release
 #
 # Deliberately NOT on `release: published`: a web release deploys the VM
 # (vm-deploy.yml), and the mobile app ships on its own cadence through the app
-# stores. Triggering here on every web release queued a second approval for
-# artifacts nobody ships — the APK is not release-signed and the iOS build is
-# `--no-codesign`, so neither can go to a store yet (store accounts, signing and
-# listings are operator work, docs/production-deployment.md § Mobile).
+# stores. Triggering here on every web release once queued a second approval
+# for artifacts nobody shipped.
 #
 # The web frontend is NOT built here — it deploys to S3 + CloudFront via
 # aws-deploy.yml. (The old GitHub Pages deploy that lived in this file has
@@ -32,6 +36,12 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  # One mobile release at a time: two publishes racing for the manifest
+  # branch would leave it on whichever pushed last.
+  group: mobile-release-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   mobile-android:
@@ -61,8 +71,10 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build APK
-        run: flutter build apk --release
+      - name: Build APK (debug-signed proof build)
+        # The same script as the signed release and CI's Android job, without
+        # the key: Gradle falls back to the debug key.
+        run: scripts/build_android_release.sh apk web
 
       - name: Upload APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -99,3 +111,189 @@ jobs:
 
       - name: Build iOS (no codesign)
         run: flutter build ios --release --no-codesign
+
+  # The signed Android release (decisions §707). One app signing key signs the
+  # website APK and the Play bundle, so an install from either channel updates
+  # from the other; the same key is what Play App Signing is given ("use my
+  # own key"). The key lives only in this environment's secrets (and the
+  # owner's encrypted backup): decoded to the runner's temp directory for the
+  # build, deleted after it, never printed.
+  release-android:
+    name: Signed Android release
+    runs-on: ubuntu-latest
+    timeout-minutes: 30 # two release builds (APK + bundle); the proof build takes 7
+    # Armed by the certificate fingerprint variable (header). Repository
+    # variables are readable here, before the environment; secrets are not.
+    if: startsWith(github.ref, 'refs/tags/mobile-v') && vars.ANDROID_SIGNING_CERT_SHA256 != ''
+    environment: mobile-release
+    permissions:
+      contents: read
+
+    defaults:
+      run:
+        working-directory: mobile
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: The tag names the pubspec version
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(grep -E '^version: ' pubspec.yaml | sed -E 's/^version: ([^+]+)\+.*/\1/')
+          if [ "$TAG" != "mobile-v$version" ]; then
+            echo "::error::tag $TAG does not match pubspec.yaml version $version (expected mobile-v$version)"
+            exit 1
+          fi
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          # The exact SDK comes from `environment: flutter:` in the pubspec, the
+          # one place it is pinned (mobile/CLAUDE.md § Stack).
+          flutter-version-file: mobile/pubspec.yaml
+          cache: false # release build: see the header
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Decode the app signing key
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          for name in KEYSTORE_BASE64 KEYSTORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            if [ -z "${!name}" ]; then
+              echo "::error::the mobile-release environment has no ANDROID_$name secret (docs/production-deployment.md § Mobile)"
+              exit 1
+            fi
+          done
+          umask 077
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/app-signing.keystore"
+
+      - name: Build the website APK and the Play bundle
+        env:
+          FEOH_ANDROID_KEYSTORE_PATH: ${{ runner.temp }}/app-signing.keystore
+          FEOH_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          FEOH_ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          FEOH_ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          scripts/build_android_release.sh apk web
+          scripts/build_android_release.sh aab play
+
+      - name: Delete the decoded key
+        if: always()
+        run: rm -f "$RUNNER_TEMP/app-signing.keystore"
+
+      # Both artifacts must carry the certificate the owner registered. A
+      # build signed with any other key (the debug key, a wrong keystore)
+      # could never update an existing install, so it is never published.
+      - name: Both artifacts are signed with the app signing key
+        env:
+          EXPECTED: ${{ vars.ANDROID_SIGNING_CERT_SHA256 }}
+        run: |
+          norm() { tr -d ': \n' | tr '[:upper:]' '[:lower:]'; }
+          want=$(printf '%s' "$EXPECTED" | norm)
+          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
+          apk_cert=$("$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk \
+            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | norm)
+          aab_cert=$(keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab \
+            | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | norm)
+          echo "APK certificate SHA-256:    $apk_cert"
+          echo "Bundle certificate SHA-256: $aab_cert"
+          if [ "$apk_cert" != "$want" ] || [ "$aab_cert" != "$want" ]; then
+            echo "::error::signing certificate does not match ANDROID_SIGNING_CERT_SHA256 ($want)"
+            exit 1
+          fi
+
+      - name: Name the APK, its checksum and the manifest
+        env:
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
+        run: |
+          version=${TAG#mobile-v}
+          code=$(grep -E '^version: ' pubspec.yaml | sed -E 's/^version: [^+]+\+([0-9]+).*/\1/')
+          out="$RUNNER_TEMP/android-release"
+          mkdir -p "$out"
+          apk="feohledger-$version.apk"
+          cp build/app/outputs/flutter-apk/app-release.apk "$out/$apk"
+          (cd "$out" && sha256sum "$apk" > "$apk.sha256")
+          sha=$(cut -d' ' -f1 "$out/$apk.sha256")
+          size=$(stat -c %s "$out/$apk")
+          jq -n \
+            --arg version "$version" --argjson code "$code" --arg tag "$TAG" \
+            --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg url "https://github.com/$REPO/releases/download/$TAG/$apk" \
+            --arg sha "$sha" --argjson size "$size" \
+            '{schema: 1, version: $version, version_code: $code, tag: $tag,
+              published_at: $at, apk_url: $url, sha256: $sha, size_bytes: $size}' \
+            > "$out/latest.json"
+          cat "$out/latest.json"
+          cp build/app/outputs/bundle/release/app-release.aab "$RUNNER_TEMP/feohledger-$version.aab"
+
+      - name: Upload the website APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-website-${{ github.ref_name }}
+          path: ${{ runner.temp }}/android-release/
+          if-no-files-found: error
+
+      # Not published: the Play upload is its own step on #446 (Play Console,
+      # or a later upload job with a Play service account).
+      - name: Upload the Play bundle
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: android-play-bundle-${{ github.ref_name }}
+          path: ${{ runner.temp }}/feohledger-*.aab
+          if-no-files-found: error
+
+  # Publishing holds no key and the signing job holds no write token: the
+  # release and the manifest branch are written here, from the artifact.
+  publish-android:
+    name: Publish the website APK
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    needs: release-android
+    permissions:
+      contents: write # the GitHub Release and the mobile-releases branch
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: android-website-${{ github.ref_name }}
+          path: android-release
+
+      # A GitHub Release on this public repo: versioned, immutable once
+      # published, served from GitHub's CDN at no cost (decisions §707). Never
+      # "latest": that stays the web release vm-deploy.yml ships, and
+      # vm-deploy.yml skips any `mobile-v*` release that reaches it.
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=${TAG#mobile-v}
+          sha=$(jq -r .sha256 android-release/latest.json)
+          notes=$(printf '%s\n\n%s\n\n%s\n' \
+            "FeohLedger for Android $version, for installing from the website: https://feohledger.com/download" \
+            "SHA-256 of feohledger-$version.apk: \`$sha\`" \
+            "Signed with the FeohLedger app signing key, the same key as the Google Play build.")
+          gh release create "$TAG" \
+            "android-release/feohledger-$version.apk" \
+            "android-release/feohledger-$version.apk.sha256" \
+            --verify-tag --latest=false \
+            --title "FeohLedger for Android $version" \
+            --notes "$notes"
+
+      - name: Point the website at it
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: mobile/scripts/publish_android_manifest.sh android-release/latest.json

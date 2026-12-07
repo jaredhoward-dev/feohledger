@@ -698,6 +698,48 @@ jobs:
       - name: Build iOS (release, no codesign)
         run: flutter build ios --release --no-codesign
 
+  # The Android half of the release build, as the iOS job above is for iOS:
+  # mobile-release.yml's signed job builds only on a `mobile-v*` tag, after the
+  # merge, so a Gradle or signing-config change (android/app/build.gradle.kts)
+  # or a plugin that adds a permission would otherwise ship unproven. Same
+  # script as the release (`scripts/build_android_release.sh`), which also
+  # refuses a merged manifest that asks for REQUEST_INSTALL_PACKAGES
+  # (decisions §707). No key here, so Gradle signs with the debug key; the
+  # signing path itself is proved by the release job's certificate check.
+  mobile-android-build:
+    name: Mobile Android build
+    runs-on: ubuntu-latest
+    needs: changes
+    if: needs.changes.outputs.mobile == 'true'
+    # An estimate: mobile-release.yml's uncached APK build took 7 min. 30
+    # leaves room for a cold Gradle download; re-derive from this job's median.
+    timeout-minutes: 30
+
+    defaults:
+      run:
+        working-directory: mobile
+
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Flutter
+        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          # The exact SDK comes from `environment: flutter:` in the pubspec, the
+          # one place it is pinned, so a new stable release never changes CI
+          # unannounced (mobile/CLAUDE.md § Stack).
+          flutter-version-file: mobile/pubspec.yaml
+          cache: true
+
+      - name: Install dependencies
+        run: flutter pub get
+
+      - name: Build the website APK (debug-signed)
+        run: scripts/build_android_release.sh apk web
+
   brand-assets:
     # The committed icon set (decisions.md §173). SVG masters must match
     # assets/logo-render/gen_svg.py, every raster must exist at its platform's
@@ -2133,6 +2175,7 @@ jobs:
       - frontend
       - mobile
       - mobile-ios-build
+      - mobile-android-build
       - brand-assets
       - shellcheck
       - deploy-compose
