@@ -39,14 +39,14 @@ not: a workspace deletion sweeps memberships explicitly
 rule as the other control-plane tables. ``invited_by_id`` is set NULL when the
 inviter's account goes: it is a record, not a dependency.
 
-Mirrored exactly by migration 0169 so a ``create_all`` control plane and a
+Mirrored exactly by migrations 0169, 0171 and 0173 so a ``create_all`` control plane and a
 migrated one match (``tests/test_schema_build_parity.py``).
 """
 
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, UniqueConstraint, func, text
+from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
@@ -87,6 +87,19 @@ class Membership(Base):
     # they were last sent stops working. Lets the roster show "invited" and
     # "expired" alike for a new account and an invitation (§703).
     invite_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Who granted this membership its system `admin` role, and through what
+    # (`services/admin_independence`: `member`, `scim`, `sso`, `signup`,
+    # `provision`, `operator`, `recovery`); cleared when `admin` is taken
+    # away. Decides whether the admin is independent of a partner's staff
+    # (decisions §703). NULL on rows that predate it: unknown, read as
+    # independent (no honest source exists, the §141 rule). No FK: a record.
+    admin_granted_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    admin_granted_via: Mapped[str | None] = mapped_column(String(20))
+    # The workspace's owner or an independent admin confirmed this person is
+    # the client's own (`POST /api/admin/users/{id}/confirm-independent`):
+    # an admin a partner's staffer onboarded then counts as independent.
+    client_confirmed_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    client_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     @validates("is_active")
     def _stamp_end(self, _key, value):

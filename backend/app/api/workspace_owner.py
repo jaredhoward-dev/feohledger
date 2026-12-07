@@ -41,8 +41,8 @@ from app.schemas.auth import (
     STEP_UP_OPERATION_WORKSPACE_OWNER_TRANSFER,
     MFAStepUpRequest,
 )
+from app.services import admin_independence
 from app.services import workspace_owner as owner_svc
-from app.services.admin_lockout import org_has_active_admin_outside
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.memberships import load_member
 from app.services.rate_limit import check_rate_limit
@@ -199,7 +199,7 @@ async def request_admin_recovery(
     )
     if not _caller_owns(user, org):
         raise _owner_only()
-    if await org_has_active_admin_outside(db, org.id, excluded_user_ids=[]):
+    if await admin_independence.has_independent_admin(db, org.id):
         raise _has_admin()
     # The link is built on the PLATFORM host (like an invitation's), never a
     # URL the workspace configured for itself: it carries a credential.
@@ -216,7 +216,7 @@ async def request_admin_recovery(
     org = await lock_organization(db, org)
     if org.owner_membership_id != membership_id:
         raise _owner_only()
-    if await org_has_active_admin_outside(db, org.id, excluded_user_ids=[]):
+    if await admin_independence.has_independent_admin(db, org.id):
         raise _has_admin()
     org_id, org_name, slug = org.id, org.name, org.slug
     try:
@@ -291,7 +291,7 @@ async def confirm_admin_recovery(
     owner = await load_member(db, user_id, org.id, active_only=False)
     if owner is None or not user_active or not owner.membership.is_active:
         raise _recovery_invalid()
-    if await org_has_active_admin_outside(db, org.id, excluded_user_ids=[]):
+    if await admin_independence.has_independent_admin(db, org.id):
         raise _has_admin()
     admin_role = (
         await db.execute(
@@ -300,6 +300,13 @@ async def confirm_admin_recovery(
     ).scalar_one()
     if not any(r.id == admin_role.id for r in owner.roles):
         db.add(UserRole(membership_id=token_membership_id, role_id=admin_role.id))
+        admin_independence.note_admin_grant(
+            owner.membership,
+            had_admin=False,
+            has_admin=True,
+            granted_by_id=None,
+            via=admin_independence.GRANT_VIA_RECOVERY,
+        )
     org_id = org.id
     try:
         await db.flush()

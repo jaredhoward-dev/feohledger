@@ -24,6 +24,7 @@ from sqlalchemy.orm import selectinload
 from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
+from app.services import admin_independence, config_suspension
 from app.services.memberships import (
     add_home_membership,
     bind_membership,
@@ -466,6 +467,17 @@ async def jit_provision(
         role = (await db.execute(select(Role).where(Role.name == role_name))).scalar_one_or_none()
         if role is not None:
             db.add(UserRole(membership_id=membership.id, role_id=role.id))
+        # An `admin` an IdP grants is granted by whoever configured it
+        # (decisions §703, admin independence).
+        admin_independence.note_admin_grant(
+            membership,
+            had_admin=False,
+            has_admin=role is not None and role_name == "admin",
+            granted_by_id=await config_suspension.last_writer(
+                db, org.id, config_suspension.KIND_SSO, config_suspension.SSO_KEY
+            ),
+            via=admin_independence.GRANT_VIA_SSO,
+        )
         await db.flush()
         # Load the grant just written, so the caller reads the new member's
         # roles without a lazy load.

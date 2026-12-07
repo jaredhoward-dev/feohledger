@@ -143,6 +143,12 @@ CONTROL_DELETIONS: tuple[tuple[str, str], ...] = (
     # Audit rows still owed to this workspace's trail (#614 Phase 3). No FK;
     # the trail they would be written into is dropped with the tenant database.
     ("audit_outbox", "DELETE FROM audit_outbox WHERE organization_id = :org"),
+    # Who last wrote this workspace's access-bearing settings (#614 Phase 3).
+    # No FK; meaningless once the workspace is gone.
+    (
+        "workspace_config_writes",
+        "DELETE FROM workspace_config_writes WHERE organization_id = :org",
+    ),
     # The org's sealed provider credentials. Deleting the row is enough: the
     # ciphertext is useless without its wrapped data key, which goes with it.
     ("provider_credentials", "DELETE FROM provider_credentials WHERE organization_id = :org"),

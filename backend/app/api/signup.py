@@ -478,6 +478,7 @@ async def signup_complete(
             admin_name=verification.admin_name,
             admin_password=None,
             plan="free",
+            admin_grant_via="signup",
             must_change_password=False,
         )
     except Exception as exc:  # noqa: BLE001
@@ -714,6 +715,7 @@ async def continue_signup(
             admin_name=verification.admin_name,
             admin_password=None,
             plan="free",
+            admin_grant_via="signup",
             must_change_password=False,
             existing_user_id=user_id,
         )

@@ -50,6 +50,7 @@ from app.models.user import Role, User, UserRole
 from app.schemas.admin import (
     AdminUserListResponse,
     AdminUserResponse,
+    ConfirmIndependentRequest,
     CreateRoleRequest,
     CreateUserRequest,
     CreateUserResponse,
@@ -60,11 +61,13 @@ from app.schemas.admin import (
     UpdateUserRequest,
 )
 from app.schemas.auth import (
+    STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
     STEP_UP_OPERATION_ADMIN_ROLE_GRANT,
     STEP_UP_OPERATION_ROLE_PERMISSIONS_UPDATE,
     MFAStepUpRequest,
 )
 from app.services import (
+    admin_independence,
     email_budget,
     membership_invitations,
     partner_staff,
@@ -110,6 +113,11 @@ logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/admin", tags=["admin"])
 
 
+def _grants_admin(roles) -> bool:
+    """Whether ``roles`` include the system ``admin`` role."""
+    return any(r.name == ROLE_ADMIN and r.organization_id is None for r in roles)
+
+
 def _role_to_response(role: Role) -> RoleResponse:
     # System role → its static default permission set; custom role → its stored
     # (sanitized) list. `effective_permissions` over a single role yields the
@@ -134,7 +142,11 @@ def _member_active(user: User) -> bool:
 
 
 def _user_to_response(
-    user: User, *, via_partner: str | None = None, owner_membership_id: uuid.UUID | None = None
+    user: User,
+    *,
+    via_partner: str | None = None,
+    owner_membership_id: uuid.UUID | None = None,
+    independent_ids: set | None = None,
 ) -> AdminUserResponse:
     membership = user.membership
     pending = membership.accepted_at is None
@@ -153,6 +165,16 @@ def _user_to_response(
         ),
         via_partner=via_partner,
         is_owner=owner_membership_id is not None and membership.id == owner_membership_id,
+        independent=bool(independent_ids and membership.id in independent_ids),
+    )
+
+
+async def _member_response(db: AsyncSession, org_id: uuid.UUID, user: User) -> AdminUserResponse:
+    """One member's roster row, with its owner and independence flags."""
+    return _user_to_response(
+        user,
+        owner_membership_id=await workspace_owner.owner_membership_id(db, org_id),
+        independent_ids=await admin_independence.independent_membership_ids(db, org_id),
     )
 
 
@@ -332,6 +354,7 @@ async def list_users(
     # invitation, and which partner a pending one is from.
     partner_names = await _partner_names(db, org_id, member_ids, list(invitations.values()))
     owner_mid = await workspace_owner.owner_membership_id(db, org_id)
+    independent_ids = await admin_independence.independent_membership_ids(db, org_id)
     items: list[AdminUserResponse] = []
     for row in page:
         if row.kind == "member" and row.id in members:
@@ -340,6 +363,7 @@ async def list_users(
                     members[row.id],
                     via_partner=partner_names.get(row.id),
                     owner_membership_id=owner_mid,
+                    independent_ids=independent_ids,
                 )
             )
         elif row.kind == "invitation" and row.id in invitations:
@@ -1155,6 +1179,13 @@ async def _create_new_account(
         for role in roles:
             db.add(UserRole(membership_id=membership.id, role_id=role.id))
         await db.flush()
+    admin_independence.note_admin_grant(
+        membership,
+        had_admin=False,
+        has_admin=_grants_admin(roles),
+        granted_by_id=caller.id,
+        via=admin_independence.GRANT_VIA_MEMBER,
+    )
 
     # An invitation still pending for this address here (sent while it named
     # an account that has since gone) is replaced by this account's row.
@@ -1413,6 +1444,13 @@ async def update_user(
         await db.execute(UserRole.__table__.delete().where(UserRole.membership_id == membership.id))
         for role in roles:
             db.add(UserRole(membership_id=membership.id, role_id=role.id))
+        admin_independence.note_admin_grant(
+            membership,
+            had_admin=ROLE_ADMIN in previous_role_names,
+            has_admin=_grants_admin(roles),
+            granted_by_id=current_user.id,
+            via=admin_independence.GRANT_VIA_MEMBER,
+        )
     if roles_changed:
         changed_fields.append("role_names")
 
@@ -1481,9 +1519,7 @@ async def update_user(
             },
         )
 
-    return _user_to_response(
-        target, owner_membership_id=await workspace_owner.owner_membership_id(db, org_id)
-    )
+    return await _member_response(db, org_id, target)
 
 
 async def _update_invitation(
@@ -1626,6 +1662,13 @@ async def _invitation_to_account(
         raise
     for role in roles:
         db.add(UserRole(membership_id=membership.id, role_id=role.id))
+    admin_independence.note_admin_grant(
+        membership,
+        had_admin=False,
+        has_admin=_grants_admin(roles),
+        granted_by_id=current_user.id,
+        via=admin_independence.GRANT_VIA_MEMBER,
+    )
     await membership_invitations.revoke(invitation)
     await db.flush()
     await db.refresh(membership, attribute_names=["roles"])
@@ -1852,9 +1895,7 @@ async def reset_user_password(
                 **restricted(account=ACCOUNT_NEW),
             },
         )
-        resp = _user_to_response(
-            target, owner_membership_id=await workspace_owner.owner_membership_id(db, org_id)
-        )
+        resp = await _member_response(db, org_id, target)
         return ResetUserPasswordResponse(
             **resp.model_dump(), set_password_link_expires_at=expires_at, sessions_revoked=None
         )
@@ -1883,9 +1924,7 @@ async def reset_user_password(
         },
     )
 
-    resp = _user_to_response(
-        target, owner_membership_id=await workspace_owner.owner_membership_id(db, org_id)
-    )
+    resp = await _member_response(db, org_id, target)
     return ResetUserPasswordResponse(
         **resp.model_dump(),
         set_password_link_expires_at=expires_at,
@@ -1962,6 +2001,82 @@ class RevokeSessionsResponse(BaseModel):
     """How many of the target's sessions the force-logout ended."""
 
     revoked: int
+
+
+@router.post("/users/{user_id}/confirm-independent", response_model=AdminUserResponse)
+async def confirm_independent_admin(
+    user_id: uuid.UUID,
+    body: ConfirmIndependentRequest,
+    db: AsyncSession = Depends(get_control_db),
+    current_user: User = Depends(require_permission(PERM_USER_MANAGE)),
+    org_id: uuid.UUID = Depends(get_org_id),
+    host: Annotated[str | None, Header()] = None,
+) -> AdminUserResponse:
+    """Confirm a member as the workspace's own person (decisions §703, admin
+    independence): an admin a partner's staff onboarded then counts as an
+    independent admin. Only the workspace's owner or an independent admin
+    may confirm (``403 independent_admin_required``), with the sensitive
+    step-up; audited ``user.independence_confirmed`` before it commits."""
+    caller_membership = getattr(current_user, "membership", None)
+    caller_mid = caller_membership.id if caller_membership is not None else None
+    if not await admin_independence.is_owner_or_independent_admin(db, org_id, caller_mid):
+        raise HTTPException(status_code=403, detail=_independent_required())
+    target = await load_member(db, user_id, org_id, active_only=True)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.membership.client_confirmed_at is not None:
+        raise HTTPException(status_code=409, detail=_already_independent())
+    # The step-up before anything is locked or written: a passkey proof
+    # commits the control-plane session (decisions §678).
+    proof = await require_sensitive_step_up(
+        current_user,
+        body.step_up,
+        db=db,
+        operation=STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
+        host=host,
+    )
+    caller_id = current_user.id
+    await _lock_org_for_adds(db, org_id)
+    # Re-read under the org row lock, which a transfer and a role change take.
+    if not await admin_independence.is_owner_or_independent_admin(db, org_id, caller_mid):
+        raise HTTPException(status_code=403, detail=_independent_required())
+    target = await load_member(db, user_id, org_id, active_only=True)
+    if target is None:
+        raise HTTPException(status_code=404, detail="User not found")
+    if target.membership.client_confirmed_at is not None:
+        raise HTTPException(status_code=409, detail=_already_independent())
+    admin_independence.confirm_client_admin(target.membership, confirmed_by_id=caller_id)
+    try:
+        await db.flush()
+        await record_auth_audit_or_raise(
+            organization_id=org_id,
+            actor_id=caller_id,
+            action="user.independence_confirmed",
+            entity_id=user_id,
+            details={"user_id": str(user_id), "step_up": proof},
+        )
+    except Exception:
+        await db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail="The change could not be recorded in the audit trail, so it was not made.",
+        ) from None
+    await db.commit()
+    target = await load_member(db, user_id, org_id, active_only=False)
+    return await _member_response(db, org_id, target)
+
+
+def _independent_required() -> dict:
+    return coded_refusal(
+        admin_independence.INDEPENDENT_ADMIN_REQUIRED,
+        admin_independence.INDEPENDENT_ADMIN_REQUIRED_MESSAGE,
+    )
+
+
+def _already_independent() -> dict:
+    return coded_refusal(
+        admin_independence.ALREADY_INDEPENDENT, admin_independence.ALREADY_INDEPENDENT_MESSAGE
+    )
 
 
 @router.post("/users/{user_id}/revoke-sessions", response_model=RevokeSessionsResponse)

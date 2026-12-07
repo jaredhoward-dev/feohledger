@@ -258,6 +258,7 @@ async def main():
             admin_name=admin_name,
             admin_password=args.admin_password,
             plan=args.plan,
+            admin_grant_via="operator",
             # No password: the admin has none until they redeem the link, and
             # `/auth/login` refuses the account until then.
             must_change_password=(

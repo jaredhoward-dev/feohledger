@@ -63,7 +63,8 @@ OWNER_PROTECTED_SELF_MESSAGE = "You own this workspace. Transfer ownership to an
 OWNER_ONLY_MESSAGE = "Only the workspace's owner can do this."
 OWNER_ALREADY_MESSAGE = "That person already owns this workspace."
 HAS_ADMIN_MESSAGE = (
-    "This workspace has an active admin, so there is nothing to recover. Ask them for access."
+    "This workspace has an active admin of its own, so there is nothing to recover. "
+    "Ask them for access."
 )
 HANDOVER_PENDING_MESSAGE = (
     "This workspace is waiting for its named owner to accept. Ownership moves to them when they do."

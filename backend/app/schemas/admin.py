@@ -75,6 +75,10 @@ class AdminUserResponse(BaseModel):
     via_partner: str | None = None
     #: This member owns the workspace (decisions §703, Owner model).
     is_owner: bool = False
+    #: An active admin who counts as the workspace's own: its owner, confirmed
+    #: as the client's own, or not granted by a partner's staff (decisions
+    #: §703, admin independence). False for everyone else.
+    independent: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -130,3 +134,10 @@ class UpdateUserRequest(BaseModel):
     # Hidden from the schema; any type is accepted so the refusal, not a type
     # error, is what the caller sees.
     password: SkipJsonSchema[object | None] = None
+
+
+class ConfirmIndependentRequest(BaseModel):
+    """``POST /api/admin/users/{id}/confirm-independent`` (decisions §703):
+    the sensitive step-up (``admin_independence_confirm``)."""
+
+    step_up: MFAStepUpRequest | None = None

@@ -355,6 +355,7 @@ async def _no_admin_notice(
     """Whether this workspace has no active admin, and its managing partner's
     name for the notice (§703); whether the caller owns it, and so may
     restore their own admin access (Owner model)."""
+    from app.services.admin_independence import has_independent_admin
     from app.services.partner_staff import workspace_has_admin
 
     if org is None:
@@ -365,14 +366,17 @@ async def _no_admin_notice(
         and org.owner_membership_id is not None
         and membership.id == org.owner_membership_id
     )
+    # Recovery is open while no INDEPENDENT admin exists (§703, admin
+    # independence): admins a partner's staff granted do not close it.
+    can_recover = is_owner and not await has_independent_admin(db, org.id)
     if await workspace_has_admin(db, org.id):
-        return {"is_owner": is_owner}
+        return {"is_owner": is_owner, "can_recover_admin": can_recover}
     partner = await db.get(Organization, org.parent_org_id) if org.parent_org_id else None
     return {
         "workspace_without_admin": True,
         "no_admin_contact": partner.name if partner is not None else None,
         "is_owner": is_owner,
-        "can_recover_admin": is_owner,
+        "can_recover_admin": can_recover,
     }
 
 

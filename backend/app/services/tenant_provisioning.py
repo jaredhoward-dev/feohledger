@@ -29,6 +29,7 @@ from app.models.billing import Subscription
 from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
+from app.services import admin_independence
 from app.services.billing.plan_catalog import ensure_plan_catalog, ensure_subscription
 from app.services.memberships import add_home_membership, add_membership, load_member
 from app.services.schema_version import head_revision, record_head
@@ -125,6 +126,10 @@ CONTROL_TABLES: frozenset[str] = frozenset(
         # when the change was made (see app/models/audit_outbox.py, #614 Phase
         # 3). Keyed by org id; drained into the tenant trail. Control-plane only.
         "audit_outbox",
+        # Who last wrote each access-bearing setting of a workspace, and
+        # whether it is suspended (see app/models/workspace_config_write.py,
+        # #614 Phase 3). Keyed by org id. Control-plane only.
+        "workspace_config_writes",
     }
 )
 
@@ -472,8 +477,13 @@ async def provision_tenant(
     plan: str = "free",
     must_change_password: bool = True,
     existing_user_id: uuid.UUID | None = None,
+    admin_grant_via: str = "provision",
 ) -> ProvisioningResult:
     """End-to-end: DB + org + admin user + tenant tables.
+
+    ``admin_grant_via`` records how the first admin got the role
+    (``services/admin_independence``: ``signup``, ``provision``,
+    ``operator``); no person grants it, so it has no granter.
 
     The admin's membership is the new workspace's OWNER (decisions §703,
     Owner model).
@@ -526,6 +536,7 @@ async def provision_tenant(
             plan=plan,
             must_change_password=must_change_password,
             existing_account=existing_user_id is not None,
+            admin_grant_via=admin_grant_via,
         )
     except Exception:
         # The control-plane insert or tenant-table creation failed after the DB
@@ -552,6 +563,7 @@ async def _provision_into(
     plan: str,
     must_change_password: bool,
     existing_account: bool = False,
+    admin_grant_via: str = "provision",
 ) -> ProvisioningResult:
     async with control_session_factory() as session:
         org = Organization(
@@ -602,6 +614,9 @@ async def _provision_into(
             membership = add_home_membership(session, user)
         # The admin role, granted on that membership.
         session.add(UserRole(membership_id=membership.id, role_id=admin_role.id))
+        admin_independence.note_admin_grant(
+            membership, had_admin=False, has_admin=True, granted_by_id=None, via=admin_grant_via
+        )
         # Whoever the workspace is created for owns it (decisions §703, Owner
         # model): the signing-up account, the CLI's admin, a partner's new
         # client account or, for a client that already has an account, the

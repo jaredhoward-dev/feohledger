@@ -13,8 +13,10 @@ reason does, by one mechanism, wherever it happens:
 Ending is ``memberships.is_active = false`` in the child (kept on its roster,
 so the child can reactivate someone it chooses to keep), the person's sessions
 in that child revoked, the API keys and SCIM token they minted there revoked
-(fraudster review M2), and a ``partner.members_ended`` row in the CHILD's
-trail naming who, why, what was revoked, and any admins they added there. The
+(fraudster review M2), what they last configured there suspended
+(``services/config_suspension``), and a ``partner.members_ended`` row in the
+CHILD's trail naming who, why, what was revoked or suspended, and the
+dependent admins left there (``services/admin_independence``). The
 membership is found through the accepted partner invitation that created it
 (``membership_invitations``: ``via = partner``, ``partner_org_id``,
 ``accepted_user_id``), stamped ``membership_ended_by = "partner"`` once ended.
@@ -150,7 +152,7 @@ async def _admin_membership_ids(db: AsyncSession, membership_ids: set) -> set:
 
 def _active_admins(org_id: uuid.UUID):
     return (
-        select(Membership.id, Membership.user_id, Membership.invited_by_id)
+        select(Membership.id, Membership.user_id)
         .join(User, User.id == Membership.user_id)
         .join(UserRole, UserRole.membership_id == Membership.id)
         .join(Role, Role.id == UserRole.role_id)
@@ -176,22 +178,17 @@ async def would_remove_last_admin(db: AsyncSession, child_id: uuid.UUID, ending)
     """True only when ``ending`` holds an active admin of the child and no
     INDEPENDENT active admin would remain (admin review B5, fraudster M2).
 
-    Independent: not one of ``ending``, and not an admin those people added to
-    the child themselves (``memberships.invited_by_id``): an admin the
-    partner's staff created on an address the partner controls is not the
-    child's own way back in. A child with no admin to begin with, or whose
-    ending members are all clerks, is not protected by refusing."""
+    Independent is ``services/admin_independence``'s one definition: the
+    owner, an admin the child confirmed as its own, or an admin neither
+    partner-path nor granted by the partner's staff. A child with no admin to
+    begin with, or whose ending members are all clerks, is not protected by
+    refusing."""
+    from app.services.admin_independence import has_independent_admin
+
     ids = {m.id for m in ending}
     if not await _admin_membership_ids(db, ids):
         return False
-    staff = {m.user_id for m in ending}
-    rows = (await db.execute(_active_admins(child_id))).all()
-    return not any(r.id not in ids and r.invited_by_id not in staff for r in rows)
-
-
-async def _admins_added_by(db: AsyncSession, child_id: uuid.UUID, staff: set) -> list[str]:
-    rows = (await db.execute(_active_admins(child_id))).all()
-    return sorted({str(r.user_id) for r in rows if r.invited_by_id in staff})
+    return not await has_independent_admin(db, child_id, excluding=ids)
 
 
 async def _revoke_footholds(db: AsyncSession, ended: list[EndedMembership]) -> None:
@@ -438,7 +435,8 @@ async def record_ended(
     sweep (`services/audit_outbox`); the other children's rows are written
     and the offboarding goes ahead. One client's trail being down must not
     keep a firm's leaver in every client (decisions §703)."""
-    from app.services import audit_outbox
+    from app.services import audit_outbox, config_suspension
+    from app.services.admin_independence import dependent_admin_user_ids, has_independent_admin
     from app.services.audit_dispatch import record_auth_audit_or_raise
 
     for child_id, entries in _by_child(ended).items():
@@ -468,12 +466,20 @@ async def record_ended(
             # The interim owner whose ownership yielded to the client still to
             # join (§703): the workspace has no owner until they accept.
             "owner_yielded": [str(e.user_id) for e in rows if e.owner_yielded],
-            # Admins these people added to the child, left in place (they may
-            # be the client's own people) and named for its admin to review.
-            "admins_they_added": await _admins_added_by(db, child_id, staff),
-            # True when this ended the child's last active admin: a partner's
+            # The DEPENDENT admins left in place (partner-path, or granted by
+            # the partner's staff and not confirmed as the client's own;
+            # `services/admin_independence`): they may be the client's own
+            # people, so they stay, named for its owner to review.
+            "admins_they_added": await dependent_admin_user_ids(db, child_id),
+            # True when no INDEPENDENT active admin is left: a partner's
             # leaver does not keep access to protect an admin seat (§703).
-            "left_without_admin": not await admins_left(db, child_id, excluding=set()),
+            "left_without_admin": not await has_independent_admin(db, child_id),
+            # What these people last configured here, suspended until the
+            # owner or an independent admin confirms it again
+            # (`services/config_suspension`). Kinds and labels, no secrets.
+            "suspended": await config_suspension.suspend_written_by(
+                db, org_id=child_id, user_ids=staff, reason=reason
+            ),
         }
         row = dict(
             organization_id=child_id,

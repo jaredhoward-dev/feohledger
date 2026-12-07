@@ -38,7 +38,7 @@ from app.api.deps import ROLE_ADMIN
 from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
-from app.services import workspace_owner
+from app.services import admin_independence, workspace_owner
 from app.services.admin_lockout import guard_admin_removal
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.memberships import membership_in
@@ -227,6 +227,22 @@ async def reconcile_user_roles(
             role = await _resolve_role(db, org_id, role_name)
             if role is not None:
                 db.add(UserRole(membership_id=membership.id, role_id=role.id))
+                if role.name == ROLE_ADMIN and role.organization_id is None:
+                    # Granted by whoever minted the SCIM token (decisions
+                    # §703, admin independence).
+                    admin_independence.note_admin_grant(
+                        membership,
+                        had_admin=False,
+                        has_admin=True,
+                        granted_by_id=(
+                            await db.execute(
+                                select(Organization.scim_token_minted_by_id).where(
+                                    Organization.id == org_id
+                                )
+                            )
+                        ).scalar_one_or_none(),
+                        via=admin_independence.GRANT_VIA_SCIM,
+                    )
                 logger.info("SCIM groups: granted role %s to user %s", role_name, uid)
                 await dispatch_auth_audit(
                     organization_id=org_id,
@@ -242,6 +258,14 @@ async def reconcile_user_roles(
                     UserRole.role_id == current_by_name[role_name],
                 )
             )
+            if role_name == ROLE_ADMIN:
+                admin_independence.note_admin_grant(
+                    membership,
+                    had_admin=True,
+                    has_admin=False,
+                    granted_by_id=None,
+                    via=admin_independence.GRANT_VIA_SCIM,
+                )
             logger.info("SCIM groups: revoked role %s from user %s", role_name, uid)
             await dispatch_auth_audit(
                 organization_id=org_id,

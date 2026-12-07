@@ -48,7 +48,7 @@ from app.models.membership import Membership
 from app.models.membership_invitation import INVITATION_VIA_PARTNER, MembershipInvitation
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
-from app.services import password_reset
+from app.services import admin_independence, password_reset
 from app.services.email_adapters import EmailMessage
 from app.services.memberships import active_memberships, add_membership, membership_in
 from app.services.role_grants import grant_refusal
@@ -464,6 +464,17 @@ async def accept(
     await db.flush()
     for role in roles:
         db.add(UserRole(membership_id=membership.id, role_id=role.id))
+    # Whoever chose the roles granted them: the last editor, else the inviter
+    # (decisions §703, admin independence).
+    from app.api.deps import ROLE_ADMIN
+
+    admin_independence.note_admin_grant(
+        membership,
+        had_admin=False,
+        has_admin=any(r.name == ROLE_ADMIN and r.organization_id is None for r in roles),
+        granted_by_id=invitation.roles_set_by_id or invitation.invited_by_id,
+        via=admin_independence.GRANT_VIA_MEMBER,
+    )
     invitation.accepted_at = now
     invitation.accepted_user_id = user.id
     await db.flush()

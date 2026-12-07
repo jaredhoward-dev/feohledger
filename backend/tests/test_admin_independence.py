@@ -1,0 +1,440 @@
+"""Who counts as an independent admin (#614 Phase 3, decisions §703).
+
+``services/admin_independence`` is the one definition: the owner, an admin the
+workspace confirmed as its own, or an admin neither partner-path nor granted
+by the partner's staff. Both directions:
+
+* a client admin a staffer onboarded, then confirmed by the owner, counts;
+* an admin a staffer granted through the roster, through SCIM (token minted
+  by the staffer) or through SSO JIT (configuration written by the staffer)
+  does not; nor does the staffer;
+* confirmation by a dependent admin is refused; the owner's is audited;
+* owner recovery is open while only dependent admins remain;
+* offboarding names the dependent admins left and says no independent admin
+  is left.
+"""
+
+from __future__ import annotations
+
+import secrets
+import uuid
+from contextlib import asynccontextmanager
+from datetime import UTC, datetime
+
+import pytest
+from sqlalchemy import delete, select, update
+
+from app.api.deps import create_access_token
+from app.config import settings
+from app.models.membership import Membership
+from app.models.membership_invitation import INVITATION_VIA_PARTNER, MembershipInvitation
+from app.models.organization import Organization
+from app.models.user import Role, UserRole
+from app.models.workspace_config_write import WorkspaceConfigWrite
+from app.services import admin_independence, config_suspension, membership_invitations
+from tests.test_membership_invitations import (  # noqa: F401 — fixtures
+    PASSWORD,
+    _b_child_of_a,
+    _membership,
+    _token_client,
+    cleanup,
+    links,
+    session_redis,
+)
+from tests.test_workspace_owner import _code, _last_audit, _mid, _set_owner, owners  # noqa: F401
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture(autouse=True)
+def _mfa_off(monkeypatch):
+    monkeypatch.setattr(settings, "mfa_enabled", False)
+
+
+@pytest.fixture
+async def independence(realdb):
+    """Put the grant / confirmation columns and config rows back."""
+    yield
+    a, b = realdb.info("a"), realdb.info("b")
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Membership)
+            .where(Membership.organization_id.in_([a.org_id, b.org_id]))
+            .values(
+                admin_granted_by_id=None,
+                admin_granted_via=None,
+                client_confirmed_by_id=None,
+                client_confirmed_at=None,
+            )
+        )
+        await s.execute(
+            delete(WorkspaceConfigWrite).where(
+                WorkspaceConfigWrite.organization_id.in_([a.org_id, b.org_id])
+            )
+        )
+        await s.commit()
+
+
+async def _admin_role(s) -> Role:
+    return (
+        await s.execute(select(Role).where(Role.name == "admin", Role.organization_id.is_(None)))
+    ).scalar_one()
+
+
+async def _staffer_in_b(realdb, staffer_id) -> uuid.UUID:
+    """``a``'s staffer joins ``b`` as admin through an accepted partner
+    invitation (the shape partner provisioning writes directly)."""
+    a, b = realdb.info("a"), realdb.info("b")
+    now = datetime.now(UTC)
+    async with realdb.control_sessionmaker()() as s:
+        role = await _admin_role(s)
+        mid = uuid.uuid4()
+        s.add(Membership(id=mid, user_id=staffer_id, organization_id=b.org_id, accepted_at=now))
+        await s.flush()
+        s.add(UserRole(membership_id=mid, role_id=role.id))
+        s.add(
+            MembershipInvitation(
+                id=uuid.uuid4(),
+                organization_id=b.org_id,
+                email=realdb.email("a", "ap_clerk"),
+                invited_user_id=staffer_id,
+                full_name="Staffer",
+                role_ids=[str(role.id)],
+                token_hash=membership_invitations.hash_token(secrets.token_urlsafe(32)),
+                via=INVITATION_VIA_PARTNER,
+                partner_org_id=a.org_id,
+                invited_by_id=staffer_id,
+                roles_set_by_id=staffer_id,
+                created_at=now,
+                expires_at=now,
+                accepted_at=now,
+                accepted_user_id=staffer_id,
+            )
+        )
+        await s.commit()
+    return mid
+
+
+@asynccontextmanager
+async def _as_admin(realdb, user_id, org_id, *, granted_by=None, via=None):
+    """Give a harness member the admin role, with a recorded grant."""
+    async with realdb.control_sessionmaker()() as s:
+        role = await _admin_role(s)
+        m = (
+            await s.execute(
+                select(Membership).where(
+                    Membership.user_id == user_id, Membership.organization_id == org_id
+                )
+            )
+        ).scalar_one()
+        mid = m.id
+        s.add(UserRole(membership_id=mid, role_id=role.id))
+        m.admin_granted_by_id = granted_by
+        m.admin_granted_via = via
+        await s.commit()
+    try:
+        yield mid
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                delete(UserRole).where(UserRole.membership_id == mid, UserRole.role_id == role.id)
+            )
+            await s.commit()
+
+
+async def _standings(realdb, org_id) -> dict:
+    async with realdb.control_sessionmaker()() as s:
+        return {
+            st.user_id: st.independent for st in await admin_independence.admin_standings(s, org_id)
+        }
+
+
+async def _independent(realdb, org_id) -> bool:
+    async with realdb.control_sessionmaker()() as s:
+        return await admin_independence.has_independent_admin(s, org_id)
+
+
+# ---------------------------------------------------------------------------
+# The definition, both directions
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("cleanup", "independence", "owners")
+async def test_staffer_grants_are_dependent_and_the_owners_confirmation_makes_one_independent(
+    realdb,
+):
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer = a.users["ap_clerk"]
+    client, b_admin, owner = b.users["ap_manager"], b.users["admin"], b.users["cfo"]
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _staffer_in_b(realdb, staffer)
+        # b's own admin: no recorded granter, not partner-path.
+        standings = await _standings(realdb, b.org_id)
+        assert standings[b_admin] is True and standings[staffer] is False
+
+        async with _as_admin(
+            realdb, client, b.org_id, granted_by=staffer, via=admin_independence.GRANT_VIA_MEMBER
+        ):
+            assert (await _standings(realdb, b.org_id))[client] is False
+            # Without b's own admin and with no owner: no independent admin.
+            async with realdb.control_sessionmaker()() as s:
+                assert not await admin_independence.has_independent_admin(
+                    s, b.org_id, excluding={await _mid(realdb, b_admin, b.org_id)}
+                )
+            # The owner confirms the client's admin as their own.
+            await _set_owner(realdb, b.org_id, owner)
+            async with realdb.client(key="b", role="cfo") as c:
+                # The owner holds no user.manage here: the endpoint needs it.
+                r = await c.post(f"/api/admin/users/{client}/confirm-independent", json={})
+                assert r.status_code == 403
+            # b's own (independent) admin may confirm.
+            async with realdb.client(key="b", role="admin") as c:
+                r = await c.post(
+                    f"/api/admin/users/{client}/confirm-independent",
+                    json={"step_up": {"password": PASSWORD}},
+                )
+                assert r.status_code == 200, r.text
+                assert r.json()["independent"] is True
+                again = await c.post(f"/api/admin/users/{client}/confirm-independent", json={})
+                assert again.status_code == 409
+                assert _code(again) == admin_independence.ALREADY_INDEPENDENT
+                roster = (await c.get("/api/admin/users", params={"page_size": 100})).json()
+                flags = {row["id"]: row["independent"] for row in roster["items"]}
+                assert flags[str(client)] is True and flags[str(b_admin)] is True
+            assert (await _standings(realdb, b.org_id))[client] is True
+            row = await _last_audit(realdb, "b", "user.independence_confirmed")
+            assert row is not None and row.details["user_id"] == str(client)
+
+
+@pytest.mark.usefixtures("cleanup", "independence", "owners", "links", "session_redis")
+async def test_a_dependent_admin_cannot_confirm(realdb):
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer = a.users["ap_clerk"]
+    client = b.users["ap_manager"]
+    async with _b_child_of_a(realdb, provisioned=True):
+        mid = await _staffer_in_b(realdb, staffer)
+        # The staffer, acting in b, tries to confirm someone (themselves too).
+        token = create_access_token(staffer, b.org_id, mid)
+        async with _token_client(realdb, "b", token) as c:
+            for target in (client, staffer):
+                r = await c.post(
+                    f"/api/admin/users/{target}/confirm-independent",
+                    json={"step_up": {"password": PASSWORD}},
+                )
+                assert r.status_code == 403, r.text
+                assert _code(r) == admin_independence.INDEPENDENT_ADMIN_REQUIRED
+        assert (await _membership(realdb, client, b.org_id)).client_confirmed_at is None
+
+
+@pytest.mark.usefixtures("cleanup", "independence", "owners", "links", "session_redis")
+async def test_the_roster_grant_by_a_staffer_is_recorded_as_theirs(realdb):
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer = a.users["ap_clerk"]
+    client = b.users["ap_manager"]
+    async with _b_child_of_a(realdb, provisioned=True):
+        mid = await _staffer_in_b(realdb, staffer)
+        token = create_access_token(staffer, b.org_id, mid)
+        async with _token_client(realdb, "b", token) as c:
+            r = await c.patch(
+                f"/api/admin/users/{client}",
+                json={"role_names": ["admin"], "step_up": {"password": PASSWORD}},
+            )
+            assert r.status_code == 200, r.text
+            assert r.json()["independent"] is False
+        m = await _membership(realdb, client, b.org_id)
+        assert m.admin_granted_by_id == staffer
+        assert m.admin_granted_via == admin_independence.GRANT_VIA_MEMBER
+        assert (await _standings(realdb, b.org_id))[client] is False
+        # b's own admin takes the role away again: the grant is cleared.
+        async with realdb.client(key="b", role="admin") as c:
+            r = await c.patch(f"/api/admin/users/{client}", json={"role_names": ["ap_manager"]})
+            assert r.status_code == 200, r.text
+        m = await _membership(realdb, client, b.org_id)
+        assert m.admin_granted_by_id is None and m.admin_granted_via is None
+
+
+@pytest.mark.usefixtures("cleanup", "independence", "owners")
+async def test_a_scim_grant_through_a_staffers_token_is_dependent(realdb):
+    from app.services import scim_groups
+
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer = a.users["ap_clerk"]
+    client = b.users["ap_manager"]
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _staffer_in_b(realdb, staffer)
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Organization)
+                .where(Organization.id == b.org_id)
+                .values(scim_token_minted_by_id=staffer)
+            )
+            await s.commit()
+        try:
+            async with realdb.control_sessionmaker()() as s:
+                await scim_groups.reconcile_user_roles(
+                    s,
+                    b.org_id,
+                    client,
+                    {"g1": {"displayName": "Admins", "members": [str(client)]}},
+                    {"Admins": "admin"},
+                )
+                await s.commit()
+            m = await _membership(realdb, client, b.org_id)
+            assert "admin" in {r.name for r in m.roles}
+            assert m.admin_granted_by_id == staffer
+            assert m.admin_granted_via == admin_independence.GRANT_VIA_SCIM
+            assert (await _standings(realdb, b.org_id))[client] is False
+        finally:
+            async with realdb.control_sessionmaker()() as s:
+                role = await _admin_role(s)
+                await s.execute(
+                    delete(UserRole).where(
+                        UserRole.membership_id == m.id, UserRole.role_id == role.id
+                    )
+                )
+                await s.execute(
+                    update(Organization)
+                    .where(Organization.id == b.org_id)
+                    .values(scim_token_minted_by_id=None)
+                )
+                await s.commit()
+
+
+async def test_an_sso_jit_admin_under_a_staffers_configuration_is_dependent(realdb):
+    """The SSO JIT's first-user admin is granted by whoever last wrote the
+    SSO configuration: a partner's staffer here, so it is dependent. A
+    throwaway control-plane workspace (JIT touches nothing else), so the
+    new member is its first."""
+    from app.models.user import User
+    from app.services.identity_provisioning import jit_provision
+
+    a = realdb.info("a")
+    staffer = a.users["ap_clerk"]
+    slug = f"jit-{uuid.uuid4().hex[:8]}"
+    org_id = uuid.uuid4()
+    email = f"first@{slug}.example.com"
+    async with realdb.control_sessionmaker()() as s:
+        s.add(Organization(id=org_id, name="JIT", slug=slug, db_name=f"feoh_{slug}"))
+        await s.flush()
+        now = datetime.now(UTC)
+        # The staffer is partner-path there.
+        s.add(
+            MembershipInvitation(
+                id=uuid.uuid4(),
+                organization_id=org_id,
+                email=realdb.email("a", "ap_clerk"),
+                invited_user_id=staffer,
+                full_name="Staffer",
+                role_ids=[],
+                token_hash=membership_invitations.hash_token(secrets.token_urlsafe(32)),
+                via=INVITATION_VIA_PARTNER,
+                partner_org_id=a.org_id,
+                invited_by_id=staffer,
+                created_at=now,
+                expires_at=now,
+                accepted_at=now,
+                accepted_user_id=staffer,
+            )
+        )
+        await config_suspension.record_write(
+            s,
+            org_id=org_id,
+            kind=config_suspension.KIND_SSO,
+            item_key=config_suspension.SSO_KEY,
+            writer=None,
+        )
+        await s.execute(
+            update(WorkspaceConfigWrite)
+            .where(WorkspaceConfigWrite.organization_id == org_id)
+            .values(written_by_id=staffer)
+        )
+        await s.commit()
+    try:
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, org_id)
+            user = await jit_provision(s, org, email, "sub-1", "oidc", {"name": "First"})
+            await s.commit()
+            new_id = user.id
+        m = await _membership(realdb, new_id, org_id)
+        assert "admin" in {r.name for r in m.roles}
+        assert m.admin_granted_by_id == staffer
+        assert m.admin_granted_via == admin_independence.GRANT_VIA_SSO
+        assert (await _standings(realdb, org_id))[new_id] is False
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            mids = select(Membership.id).where(Membership.organization_id == org_id)
+            await s.execute(delete(UserRole).where(UserRole.membership_id.in_(mids)))
+            await s.execute(delete(Membership).where(Membership.organization_id == org_id))
+            await s.execute(delete(User).where(User.organization_id == org_id))
+            await s.execute(
+                delete(MembershipInvitation).where(MembershipInvitation.organization_id == org_id)
+            )
+            await s.execute(
+                delete(WorkspaceConfigWrite).where(WorkspaceConfigWrite.organization_id == org_id)
+            )
+            await s.execute(delete(Organization).where(Organization.id == org_id))
+            await s.commit()
+
+
+@pytest.mark.usefixtures("cleanup", "independence", "owners")
+async def test_a_partner_path_admin_is_dependent_even_with_no_recorded_granter(realdb):
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer = a.users["ap_clerk"]
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _staffer_in_b(realdb, staffer)
+        assert (await _standings(realdb, b.org_id))[staffer] is False
+        # Unless b confirms them as its own person.
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Membership)
+                .where(Membership.user_id == staffer, Membership.organization_id == b.org_id)
+                .values(client_confirmed_at=datetime.now(UTC))
+            )
+            await s.commit()
+        assert (await _standings(realdb, b.org_id))[staffer] is True
+
+
+@pytest.mark.usefixtures("cleanup", "independence", "owners", "links", "session_redis")
+async def test_offboarding_names_dependent_admins_and_recovery_stays_open(realdb, monkeypatch):
+    """a removes its staffer: b's remaining admin is one the staffer granted.
+    The row lists them as dependent and says no independent admin is left,
+    and b's owner may recover although b still has an admin."""
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer = a.users["ap_clerk"]
+    client, b_admin, owner = b.users["ap_manager"], b.users["admin"], b.users["cfo"]
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _staffer_in_b(realdb, staffer)
+        await _set_owner(realdb, b.org_id, owner)
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Membership)
+                .where(Membership.user_id == b_admin, Membership.organization_id == b.org_id)
+                .values(is_active=False)
+            )
+            await s.commit()
+        try:
+            async with _as_admin(
+                realdb,
+                client,
+                b.org_id,
+                granted_by=staffer,
+                via=admin_independence.GRANT_VIA_MEMBER,
+            ):
+                async with realdb.client(key="a", role="admin") as c:
+                    r = await c.patch(f"/api/admin/users/{staffer}", json={"is_active": False})
+                    assert r.status_code == 200, r.text
+                row = await _last_audit(realdb, "b", "partner.members_ended")
+                assert row.details["admins_they_added"] == [str(client)]
+                assert row.details["left_without_admin"] is True
+                assert not await _independent(realdb, b.org_id)
+                async with realdb.client(key="b", role="cfo") as c:
+                    me = (await c.get("/api/auth/me")).json()
+                    assert me["is_owner"] is True and me["can_recover_admin"] is True
+        finally:
+            async with realdb.control_sessionmaker()() as s:
+                await s.execute(
+                    update(Membership)
+                    .where(Membership.user_id.in_([b_admin, staffer]))
+                    .values(is_active=True)
+                )
+                await s.commit()

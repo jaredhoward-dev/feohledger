@@ -99,6 +99,7 @@ from app.models.webhook import WebhookDelivery, WebhookSubscription
 from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance, WorkflowStep
 from app.models.workflow_experiment import WorkflowExperiment
 from app.models.workspace_closure import WorkspaceClosure
+from app.models.workspace_config_write import WorkspaceConfigWrite
 
 __all__ = [
     "Base",
@@ -120,6 +121,7 @@ __all__ = [
     "WebhookSubscription",
     "WebhookDelivery",
     "WorkspaceClosure",
+    "WorkspaceConfigWrite",
     "SubprocessorNotice",
     "LegalAcceptance",
     # Tenant-scoped models
