@@ -15,6 +15,13 @@ already get. ``tests/test_sqs_dispatch_nonblocking.py`` is the drift guard.
 import asyncio
 
 from app.services.extraction_adapters.base import (
+    INVOICE_REASON_AI_NOT_CONFIGURED,
+    INVOICE_REASON_AI_UNAVAILABLE,
+    INVOICE_REASON_EMPTY_FILE,
+    INVOICE_REASON_FILE_TOO_LARGE,
+    INVOICE_REASON_TIMED_OUT,
+    INVOICE_REASON_UNKNOWN,
+    INVOICE_REASON_UNREADABLE_FILE,
     ExtractedField,
     ExtractedLineItem,
     ExtractionAdapter,
@@ -22,6 +29,41 @@ from app.services.extraction_adapters.base import (
     coerce_confidence,
 )
 from app.services.extraction_adapters.dispatcher import register_extraction_adapter
+
+# Textract's documented AnalyzeExpense error codes, by what a reader can do.
+_TEXTRACT_CODE_REASONS = {
+    "BadDocumentException": INVOICE_REASON_UNREADABLE_FILE,
+    "UnsupportedDocumentException": INVOICE_REASON_UNREADABLE_FILE,
+    "DocumentTooLargeException": INVOICE_REASON_FILE_TOO_LARGE,
+    "AccessDeniedException": INVOICE_REASON_AI_NOT_CONFIGURED,
+    "UnrecognizedClientException": INVOICE_REASON_AI_NOT_CONFIGURED,
+    "InvalidSignatureException": INVOICE_REASON_AI_NOT_CONFIGURED,
+    "ThrottlingException": INVOICE_REASON_AI_UNAVAILABLE,
+    "ProvisionedThroughputExceededException": INVOICE_REASON_AI_UNAVAILABLE,
+    "InternalServerError": INVOICE_REASON_AI_UNAVAILABLE,
+}
+
+
+def _textract_reason(exc: Exception) -> str:
+    """The reader-facing failure reason (``base.INVOICE_REASON_*``) for a failed call."""
+    from botocore.exceptions import (
+        ClientError,
+        ConnectTimeoutError,
+        EndpointConnectionError,
+        NoCredentialsError,
+        ReadTimeoutError,
+    )
+
+    if isinstance(exc, (ReadTimeoutError, ConnectTimeoutError, TimeoutError)):
+        return INVOICE_REASON_TIMED_OUT
+    if isinstance(exc, EndpointConnectionError):
+        return INVOICE_REASON_AI_UNAVAILABLE
+    if isinstance(exc, NoCredentialsError):
+        return INVOICE_REASON_AI_NOT_CONFIGURED
+    if isinstance(exc, ClientError):
+        code = exc.response.get("Error", {}).get("Code", "")
+        return _TEXTRACT_CODE_REASONS.get(code, INVOICE_REASON_UNKNOWN)
+    return INVOICE_REASON_UNKNOWN
 
 
 def _field_confidence(field: dict) -> float:
@@ -72,12 +114,18 @@ class AWSTextractAdapter(ExtractionAdapter):
             import boto3
         except ImportError:
             return ExtractionResult(
-                success=False, error="boto3 not installed", provider=self.provider_name
+                success=False,
+                error="boto3 not installed",
+                provider=self.provider_name,
+                reason=INVOICE_REASON_AI_NOT_CONFIGURED,
             )
 
         if not file_bytes:
             return ExtractionResult(
-                success=False, error="No file bytes provided", provider=self.provider_name
+                success=False,
+                error="No file bytes provided",
+                provider=self.provider_name,
+                reason=INVOICE_REASON_EMPTY_FILE,
             )
 
         # Call Textract AnalyzeExpense — off the loop thread (see module docstring).
@@ -88,6 +136,7 @@ class AWSTextractAdapter(ExtractionAdapter):
                 success=False,
                 error=f"Textract API error: {exc}",
                 provider=self.provider_name,
+                reason=_textract_reason(exc),
             )
 
         # Parse Textract response

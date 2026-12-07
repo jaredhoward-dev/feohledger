@@ -7,10 +7,14 @@ import httpx
 
 from app.services import pdf_reader
 from app.services.extraction_adapters.base import (
+    INVOICE_REASON_AI_UNUSABLE_ANSWER,
+    INVOICE_REASON_EMPTY_FILE,
     ExtractedLineItem,
     ExtractionAdapter,
     ExtractionResult,
     ExtractionTokenUsage,
+    reason_for_call_error,
+    reason_for_http_status,
 )
 from app.services.extraction_adapters.claude_vision import EXTRACTION_PROMPT, _parse_field
 from app.services.extraction_adapters.dispatcher import register_extraction_adapter
@@ -39,7 +43,10 @@ class OpenAIVisionAdapter(ExtractionAdapter):
 
         if not file_bytes:
             return ExtractionResult(
-                success=False, error="No file bytes provided", provider=self.provider_name
+                success=False,
+                error="No file bytes provided",
+                provider=self.provider_name,
+                reason=INVOICE_REASON_EMPTY_FILE,
             )
 
         is_pdf = mime_type == "application/pdf" or file_key.lower().endswith(".pdf")
@@ -81,7 +88,10 @@ class OpenAIVisionAdapter(ExtractionAdapter):
                     )
             except Exception as exc:
                 return ExtractionResult(
-                    success=False, error=f"API call failed: {exc}", provider=self.provider_name
+                    success=False,
+                    error=f"API call failed: {exc}",
+                    provider=self.provider_name,
+                    reason=reason_for_call_error(exc),
                 )
 
             if resp.status_code != 200:
@@ -89,6 +99,7 @@ class OpenAIVisionAdapter(ExtractionAdapter):
                     success=False,
                     error=f"OpenAI error {resp.status_code}: {resp.text}",
                     provider=self.provider_name,
+                    reason=reason_for_http_status(resp.status_code),
                 )
 
             resp_data = resp.json()
@@ -109,6 +120,7 @@ class OpenAIVisionAdapter(ExtractionAdapter):
                     success=False,
                     error="Failed to parse JSON from OpenAI response",
                     provider=self.provider_name,
+                    reason=INVOICE_REASON_AI_UNUSABLE_ANSWER,
                     usage=usage,
                 )
 
@@ -196,7 +208,10 @@ class OpenAIVisionAdapter(ExtractionAdapter):
                 )
         except Exception as exc:
             return ExtractionResult(
-                success=False, error=f"API call failed: {exc}", provider=self.provider_name
+                success=False,
+                error=f"API call failed: {exc}",
+                provider=self.provider_name,
+                reason=reason_for_call_error(exc),
             )
 
         if resp.status_code != 200:
@@ -204,6 +219,7 @@ class OpenAIVisionAdapter(ExtractionAdapter):
                 success=False,
                 error=f"OpenAI error {resp.status_code}: {resp.text}",
                 provider=self.provider_name,
+                reason=reason_for_http_status(resp.status_code),
             )
 
         resp_data = resp.json()
@@ -224,6 +240,7 @@ class OpenAIVisionAdapter(ExtractionAdapter):
                 success=False,
                 error="Failed to parse JSON from OpenAI response",
                 provider=self.provider_name,
+                reason=INVOICE_REASON_AI_UNUSABLE_ANSWER,
                 usage=usage,
             )
 

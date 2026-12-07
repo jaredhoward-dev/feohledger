@@ -342,7 +342,15 @@ async def _run_local(
                         # Ensure the invoice doesn't stay stuck in 'pending' —
                         # run_extraction's own error handler transitions to 'failed',
                         # but if *that* handler itself blew up we need a fallback.
-                        await _fail_invoice_safely(db, invoice_id, actor_id, str(exc))
+                        from app.services.extraction import extraction_failure_reason
+
+                        await _fail_invoice_safely(
+                            db,
+                            invoice_id,
+                            actor_id,
+                            str(exc),
+                            reason_code=extraction_failure_reason(exc),
+                        )
             finally:
                 await tenant_engine.dispose()
     finally:
@@ -350,7 +358,12 @@ async def _run_local(
 
 
 async def _fail_invoice_safely(
-    db, invoice_id: uuid.UUID, actor_id: uuid.UUID | None, error: str
+    db,
+    invoice_id: uuid.UUID,
+    actor_id: uuid.UUID | None,
+    error: str,
+    *,
+    reason_code: str = "unknown",
 ) -> None:
     """Best-effort transition to 'failed' if the invoice is still in 'pending'.
 
@@ -372,7 +385,9 @@ async def _fail_invoice_safely(
                 InvoiceStatus.failed,
                 actor_id=actor_id,
                 action_name="invoice.extraction_failed_fallback",
-                details={"error": error},
+                # `reason_code`: the PII-free why a reader is shown
+                # (`extraction.extraction_failure_reason`); `error` is for operators.
+                details={"error": error, "reason_code": reason_code},
             )
             await db.commit()
             logger.info("[extraction] Fallback: marked invoice %s as failed", invoice_id)

@@ -1771,6 +1771,26 @@ inherit it for free. Reuse these; don't re-solve them per page.
   still announced. Browser guard:
   `tests-e2e/a11y/toast-timing.spec.ts` (Playwright clock, no sleeps). The
   rules are the pure `utils/toastQueue.ts` (unit-tested with fake timers).
+  **Toast actions.** A toast that points at something on screen ("see the
+  list", "check the activity log") carries a **Show** action instead of
+  sending the reader to hunt for it: `toast(text, type, { action: { label:
+  m('toast.action.show'), onclick } })`. The action is a real `<button>` beside
+  Dismiss (before it in Tab order, 24px tall, underlined so it does not read as
+  more of the message), in the same live container, so the toast is announced
+  as before. A toast with an action **never times out**, whatever its type —
+  a button that vanishes on a timer is a time limit on using it (2.2.1); it
+  goes when dismissed or used. Pressing it runs `onclick`, then dismisses the
+  toast once that settles, so the action places focus first and the toast's
+  hand-off leaves it there. `onclick` reveals its target with
+  `utils/revealElement.ts`: an instant, centred scroll, focus on the target
+  (`tabindex="-1"` if it is not a control, never a Tab stop) and the accent
+  ring (`[data-revealed]` in `app.css`) until focus leaves — shown after a
+  mouse click too, which `:focus-visible` would not. Callers: the invoice
+  modal's failed-extraction toast (focuses the failure's Activity entry), the
+  CSV import's partial result (the result block) and `/invoices`' bulk status
+  outcome (the outcome list). Guards: `ui/Toast.test.ts`,
+  `utils/toastQueue.test.ts`, `utils/revealElement.test.ts`,
+  `tests-e2e/invoices/extraction-poll-orphan.spec.ts`.
   **A toast is never the only sign of a failed LOAD**: a page whose data did not
   arrive says so in place with `ui/LoadError` and a Retry (the vendors list and
   the notification bell are the worked examples); a toast reports an action's
