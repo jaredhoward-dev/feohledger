@@ -211,6 +211,7 @@ export const messages = {
 	'refusal.signupEmailHasAccountContinue': "Este endereço de e-mail já tem uma conta no FeohLedger. Entre com ela para criar este espaço de trabalho com a mesma conta.",
 	'refusal.invitationInvalid': "Este convite não pode ser usado. Ele pode ter expirado, sido retirado ou já aceito, ou foi enviado para um endereço diferente daquele com que você entrou.",
 	'refusal.partnerRoleNeedsChildAdmin': "Este espaço de trabalho entrou na sua conta de parceiro por código de vínculo, então o próprio administrador dele decide quem é administrador, gerente de contas a pagar ou CFO lá. Convide esta pessoa como auxiliar de contas a pagar; o administrador desse espaço pode mudar a função dela depois que ela entrar.",
+	'refusal.partnerDetachLeavesNoAdmin': "Os administradores da sua equipe são os únicos administradores deste espaço de trabalho. Peça primeiro que ele torne uma das próprias pessoas administradora e depois desvincule-o.",
 	'refusal.partnerMemberAlreadyInChild': "Esta pessoa já é membro desse espaço de trabalho. As funções dela lá são alteradas pelo administrador desse espaço.",
 	'refusal.signupEmailHasWorkspaceNoLink': "Este endereço de e-mail já tem um espaço de trabalho no FeohLedger. Entre pela página do seu espaço de trabalho.",
 	'refusal.slugRequired': "Informe um endereço de espaço de trabalho.",

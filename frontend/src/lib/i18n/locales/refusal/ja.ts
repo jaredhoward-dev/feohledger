@@ -211,6 +211,7 @@ export const messages = {
 	'refusal.signupEmailHasAccountContinue': "このメールアドレスには FeohLedger のアカウントがすでにあります。そのアカウントでサインインして、同じアカウントでこのワークスペースを作成してください。",
 	'refusal.invitationInvalid': "この招待は使用できません。期限切れ、取り消し済み、承諾済みのいずれかか、サインイン中のアドレスとは別のアドレスに送られた招待です。",
 	'refusal.partnerRoleNeedsChildAdmin': "このワークスペースはリンクコードでパートナーアカウントに参加したため、そこで管理者・買掛金マネージャー・CFO を誰にするかは、そのワークスペースの管理者が決めます。この方は買掛金担当者として招待してください。参加後に、そのワークスペースの管理者がロールを変更できます。",
+	'refusal.partnerDetachLeavesNoAdmin': "このワークスペースの管理者は、あなたのチームの管理者だけです。先にそのワークスペースのメンバーを管理者にしてもらってから、切断してください。",
 	'refusal.partnerMemberAlreadyInChild': "この方はすでにそのワークスペースのメンバーです。そこでのロールは、そのワークスペースの管理者が変更します。",
 	'refusal.signupEmailHasWorkspaceNoLink': "このメールアドレスには FeohLedger のワークスペースがすでにあります。ご自身のワークスペースのページでサインインしてください。",
 	'refusal.slugRequired': "ワークスペースアドレスを入力してください。",

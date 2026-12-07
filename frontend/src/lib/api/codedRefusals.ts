@@ -1095,6 +1095,9 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/partner.py::PARTNER_ROLE_NEEDS_CHILD_ADMIN` — admin / AP manager /
 	// CFO in a child the partner adopted rather than created (decisions §703).
 	partner_role_needs_child_admin: fixed('refusal.partnerRoleNeedsChildAdmin'),
+	// `api/partner.py::PARTNER_DETACH_LEAVES_NO_ADMIN` — detaching would end
+	// the child's only active admins (decisions §703).
+	partner_detach_leaves_no_admin: fixed('refusal.partnerDetachLeavesNoAdmin'),
 	// `api/signup.py` — the self-service signup form and `/verify`. The
 	// workspace-address rules are `utils/slug.py`'s (the slug-check reports
 	// the same codes, with the address it checked as `slug`); the captcha's

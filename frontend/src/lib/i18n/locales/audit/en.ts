@@ -367,6 +367,7 @@ export const enAudit = {
 	'audit.action.user.invitation_resent': "Invitation sent again",
 	'audit.action.user.invitation_accepted': "Invitation accepted",
 	'audit.action.user.workspace_created': "Workspace created by an existing account",
+	'audit.action.partner.members_ended': "Partner team members' access ended on detach",
 	'audit.action.partner.member_invited': "Partner team member invited to a client workspace",
 	'audit.action.user.updated': "User updated",
 	'audit.action.vendor.bank_details_change_requested': "Bank details change requested",

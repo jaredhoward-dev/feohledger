@@ -364,6 +364,7 @@ export const messages = {
 	'audit.action.user.invitation_resent': "Convite reenviado",
 	'audit.action.user.invitation_accepted': "Convite aceito",
 	'audit.action.user.workspace_created': "Espaço de trabalho criado por uma conta existente",
+	'audit.action.partner.members_ended': "Acesso dos membros da equipe do parceiro encerrado ao desvincular",
 	'audit.action.partner.member_invited': "Membro da equipe do parceiro convidado para um espaço de cliente",
 	'audit.action.user.updated': "Usuário atualizado",
 	'audit.action.vendor.bank_details_change_requested': "Alteração de dados bancários solicitada",

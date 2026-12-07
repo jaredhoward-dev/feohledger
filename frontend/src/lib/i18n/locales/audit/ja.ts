@@ -364,6 +364,7 @@ export const messages = {
 	'audit.action.user.invitation_resent': "招待を再送信",
 	'audit.action.user.invitation_accepted': "招待を承諾",
 	'audit.action.user.workspace_created': "既存のアカウントがワークスペースを作成",
+	'audit.action.partner.members_ended': "切断時にパートナーのチームメンバーのアクセスを終了",
 	'audit.action.partner.member_invited': "パートナーのチームメンバーをクライアントのワークスペースに招待",
 	'audit.action.user.updated': "ユーザーを更新",
 	'audit.action.vendor.bank_details_change_requested': "銀行情報の変更を申請",
