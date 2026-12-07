@@ -59,3 +59,26 @@ def test_the_android_build_pins_a_jdk_gradle_supports():
     )
     java = [s for s in android["steps"] if str(s.get("uses", "")).startswith("actions/setup-java@")]
     assert java and java[0]["with"]["java-version"] == "21"
+
+
+def test_the_signed_release_build_passes_the_deployed_api_origin_too():
+    # The signed website APK and Play bundle (decisions §707) are built by
+    # mobile/scripts/build_android_release.sh, which forwards these two
+    # defines when set; the step must set them and refuse to run without them.
+    doc = yaml.safe_load(WORKFLOW.read_text())
+    steps = [
+        step
+        for job in doc["jobs"].values()
+        for step in job.get("steps", [])
+        if "build_android_release.sh" in str(step.get("run", ""))
+        and "aab play" in str(step.get("run", ""))
+    ]
+    assert steps, "the signed release job no longer builds through the shared script"
+    for step in steps:
+        env = step.get("env") or {}
+        assert env.get("FEOH_API_URL") == "${{ vars.PUBLIC_API_URL }}"
+        assert env.get("FEOH_PUBLIC_WEB_URL") == "${{ vars.APP_URL }}"
+        assert '[ -z "$FEOH_API_URL" ]' in step["run"]
+    script = (REPO_ROOT / "mobile" / "scripts" / "build_android_release.sh").read_text()
+    assert '--dart-define=FEOH_API_URL=$FEOH_API_URL' in script
+    assert '--dart-define=FEOH_PUBLIC_WEB_URL=$FEOH_PUBLIC_WEB_URL' in script

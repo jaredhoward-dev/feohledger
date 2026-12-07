@@ -646,8 +646,11 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # The release's own build script (decisions §707): the website build,
+      # debug-signed here (no key), and it fails if any merged manifest asks
+      # for REQUEST_INSTALL_PACKAGES, which a plugin could slip in.
       - name: Build APK
-        run: flutter build apk --release
+        run: scripts/build_android_release.sh apk web
 
   # The iOS half of the Mobile job above, which runs on Linux and never touches
   # Xcode. Without this, the only iOS build is mobile-release.yml's, which runs
@@ -711,57 +714,6 @@ jobs:
 
       - name: Build iOS (release, no codesign)
         run: flutter build ios --release --no-codesign
-
-  # The Android half of the release build, as the iOS job above is for iOS:
-  # mobile-release.yml's signed job builds only on a `mobile-v*` tag, after the
-  # merge, so a Gradle or signing-config change (android/app/build.gradle.kts)
-  # or a plugin that adds a permission would otherwise ship unproven. Same
-  # script as the release (`scripts/build_android_release.sh`), which also
-  # refuses a merged manifest that asks for REQUEST_INSTALL_PACKAGES
-  # (decisions §707). No key here, so Gradle signs with the debug key; the
-  # signing path itself is proved by the release job's certificate check.
-  mobile-android-build:
-    name: Mobile Android build
-    runs-on: ubuntu-latest
-    needs: changes
-    if: needs.changes.outputs.mobile == 'true'
-    # An estimate: mobile-release.yml's uncached APK build took 7 min. 30
-    # leaves room for a cold Gradle download; re-derive from this job's median.
-    timeout-minutes: 30
-
-    defaults:
-      run:
-        working-directory: mobile
-
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      # The runner image's default JDK moves (25 since late 2026), and Gradle
-      # 8.14 (mobile/android/gradle/wrapper) refuses anything past 24, so every
-      # Android build pins a JDK it supports instead of taking the image's.
-      - name: Set up Java
-        uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
-        with:
-          distribution: temurin
-          java-version: "21"
-
-      - name: Set up Flutter
-        uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
-        with:
-          channel: stable
-          # The exact SDK comes from `environment: flutter:` in the pubspec, the
-          # one place it is pinned, so a new stable release never changes CI
-          # unannounced (mobile/CLAUDE.md § Stack).
-          flutter-version-file: mobile/pubspec.yaml
-          cache: true
-
-      - name: Install dependencies
-        run: flutter pub get
-
-      - name: Build the website APK (debug-signed)
-        run: scripts/build_android_release.sh apk web
 
   brand-assets:
     # The committed icon set (decisions.md §173). SVG masters must match
@@ -2202,7 +2154,6 @@ jobs:
       - frontend
       - mobile
       - mobile-ios-build
-      - mobile-android-build
       - brand-assets
       - shellcheck
       - deploy-compose

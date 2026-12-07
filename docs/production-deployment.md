@@ -303,9 +303,9 @@ is decisions §706; the store steps are tracked on #446.
 
 | Job | Target | Steps |
 |---|---|---|
-| `mobile-android` | APK artifact (debug-signed) | `scripts/build_android_release.sh apk web` → upload artifact |
+| `mobile-android` | APK artifact (debug-signed) | Java 21 → `flutter build apk --release` with `FEOH_API_URL` / `FEOH_PUBLIC_WEB_URL` from `PUBLIC_API_URL` / `APP_URL` → upload artifact |
 | `mobile-ios` | iOS build | `flutter build ios --release --no-codesign` |
-| `release-android` | the `mobile-release` environment | tag = pubspec version → decode the app signing key to the runner's temp dir → `build_android_release.sh apk web` + `aab play` (both refuse `REQUEST_INSTALL_PACKAGES`) → delete the key → both certificates' SHA-256 must equal `ANDROID_SIGNING_CERT_SHA256` → `feohledger-<version>.apk`, its `.sha256` and `latest.json` as one artifact, the `.aab` as another |
+| `release-android` | the `mobile-release` environment | tag = pubspec version → Java 21 → decode the app signing key to the runner's temp dir → `build_android_release.sh apk web` + `aab play` with the same two origins (both refuse `REQUEST_INSTALL_PACKAGES`) → delete the key → both certificates' SHA-256 must equal `ANDROID_SIGNING_CERT_SHA256` → `feohledger-<version>.apk`, its `.sha256` and `latest.json` as one artifact, the `.aab` as another |
 | `publish-android` | GitHub Release + `mobile-releases` branch | `contents: write`, no key: `gh release create <tag>` with the APK and its checksum (never "latest") → `mobile/scripts/publish_android_manifest.sh` writes `android/latest.json`, refusing a version_code that is not above the published one |
 
 **The website APK.** The APK is a release asset at
