@@ -89,8 +89,11 @@ test.describe('an invitation to a second workspace', () => {
 			await submitSignIn(tab, person);
 			const panel = tab.getByTestId('invitation-accept');
 			await expect(panel).toContainText(/invited you/i);
-			// The token left the address bar once it was read.
+			// The token left the address bar once it was read...
 			await expect(tab).not.toHaveURL(/token=/);
+			// ...and a reload still has it (this tab's history entry keeps it).
+			await tab.reload();
+			await expect(tab.getByTestId('invitation-accept')).toContainText(/invited you/i);
 			await tab.getByTestId('invitation-accept-btn').click();
 			const signInLink = tab.getByTestId('invitation-sign-in');
 			await expect(signInLink).toBeVisible();
@@ -98,6 +101,14 @@ test.describe('an invitation to a second workspace', () => {
 				'href',
 				new RegExp(`^${escapeRegExp(ACME_BASE)}/login`)
 			);
+
+			// A used link is refused, stated, on a fresh open.
+			const used = await ctx.newPage();
+			await used.goto(`${home}/invitations/accept?token=${encodeURIComponent(KNOWN_TOKEN)}`);
+			await expect(used.getByTestId('invitation-accept')).toContainText(
+				/can't be used|cannot be used/i
+			);
+			await used.close();
 
 			// 4. Sign in on acme's own page: the session lands in acme, as a clerk.
 			await signInLink.click();
@@ -116,6 +127,46 @@ test.describe('an invitation to a second workspace', () => {
 				`DELETE FROM memberships WHERE user_id = '${person.id}' AND organization_id = ` +
 					`(SELECT id FROM organizations WHERE slug = 'acme')`
 			);
+		}
+	});
+});
+
+test.describe('an invitation opened by the wrong account', () => {
+	test('another signed-in account is told the invitation cannot be used, and nothing changes', async ({
+		page,
+		request
+	}) => {
+		test.skip(currentTenantSlug() === 'acme', 'needs a worker workspace other than acme');
+		// The default storage state is this worker workspace's admin; the
+		// invitation is for a different, fresh account.
+		await page.goto('/');
+		const person = await createUserWithKnownPassword(page, {
+			mustChange: false,
+			emailPrefix: 'e2e-invitee-other'
+		});
+		const acmeLogin = await request.post(`${API_BASE}/api/auth/login`, {
+			headers: { 'X-Tenant-Slug': 'acme' },
+			data: ACME_ADMIN
+		});
+		const acmeToken = (await acmeLogin.json()).access_token as string;
+		const invited = await request.post(`${API_BASE}/api/admin/users`, {
+			headers: { Authorization: `Bearer ${acmeToken}`, 'X-Tenant-Slug': 'acme' },
+			data: { email: person.email, full_name: 'Invited', role_names: ['ap_clerk'] }
+		});
+		expect(invited.status()).toBe(201);
+		const invitationId = (await invited.json()).id as string;
+		const token = `${KNOWN_TOKEN}-other`;
+		controlPsql(
+			`UPDATE membership_invitations SET token_hash = encode(sha256(convert_to('${token}', 'UTF8')), 'hex') ` +
+				`WHERE id = '${invitationId}'`
+		);
+		try {
+			await page.goto(`/invitations/accept?token=${encodeURIComponent(token)}`);
+			const panel = page.getByTestId('invitation-accept');
+			await expect(panel).toContainText(/can't be used|cannot be used/i);
+			await expect(page.getByTestId('invitation-accept-btn')).toHaveCount(0);
+		} finally {
+			controlPsql(`DELETE FROM membership_invitations WHERE id = '${invitationId}'`);
 		}
 	});
 });

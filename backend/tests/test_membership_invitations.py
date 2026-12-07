@@ -20,8 +20,10 @@ path may and may not do:
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
+from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
 from urllib.parse import parse_qs, urlsplit
 
@@ -1052,3 +1054,932 @@ async def test_a_role_deleted_before_acceptance_is_not_granted(realdb, monkeypat
         ).status_code == 200
     in_a = await _membership(realdb, b.users["ap_clerk"], a.org_id)
     assert [r.name for r in in_a.roles] == ["ap_clerk"]
+
+
+# ---------------------------------------------------------------------------
+# Independent test-gap review of #839 (items 1-17)
+# ---------------------------------------------------------------------------
+
+
+@asynccontextmanager
+async def _b_child_of_a(realdb, *, provisioned: bool = False):
+    """`a` a partner, `b` its child (provisioned by it or adopted)."""
+    from tests.partner_capability_helpers import granted_partner
+
+    a, b = realdb.info("a"), realdb.info("b")
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Organization)
+            .where(Organization.id == b.org_id)
+            .values(parent_org_id=a.org_id, provisioned_by_org_id=a.org_id if provisioned else None)
+        )
+        await s.commit()
+    try:
+        async with granted_partner(realdb, "a"):
+            yield a, b
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Organization)
+                .where(Organization.id == b.org_id)
+                .values(parent_org_id=None, provisioned_by_org_id=None)
+            )
+            await s.commit()
+
+
+async def _partner_invite(realdb, user_role: str, roles, step_up=None):
+    a, b = realdb.info("a"), realdb.info("b")
+    body = {"user_id": str(a.users[user_role]), "role_names": roles}
+    if step_up:
+        body["step_up"] = step_up
+    async with realdb.client(key="a", role="admin") as c:
+        return await c.post(f"/api/partner/children/{b.org_id}/members", json=body)
+
+
+async def _role(s, name: str) -> Role:
+    return (
+        await s.execute(select(Role).where(Role.name == name, Role.organization_id.is_(None)))
+    ).scalar_one()
+
+
+async def _count_invitations(realdb, org_id) -> int:
+    async with realdb.control_sessionmaker()() as s:
+        return (
+            await s.execute(
+                select(func.count())
+                .select_from(MembershipInvitation)
+                .where(MembershipInvitation.organization_id == org_id)
+            )
+        ).scalar_one()
+
+
+async def test_invitation_routes_refuse_a_token_for_another_workspace(
+    realdb, monkeypatch, links, cleanup
+):
+    """Item 1: b's session on a's page, on every new route: the tenant guard's
+    403, nothing written."""
+    sent = capture_outbox(monkeypatch)
+    assert (await _invite(realdb)).status_code == 201
+    token = _accept_token(sent[-1])
+    b_session = await _home_token(realdb, "b", "ap_clerk")
+    async with _token_client(realdb, "a", b_session) as c:
+        for route in ("/api/auth/invitations/check", "/api/auth/invitations/accept"):
+            r = await c.post(route, json={"token": token})
+            assert r.status_code == 403, (route, r.text)
+            assert "token_tenant_mismatch" in r.text
+        r = await c.post("/api/signup/continue", json={"token": "t" * 40})
+        assert r.status_code == 403 and "token_tenant_mismatch" in r.text
+    a_org = realdb.info("a").org_id
+    assert await _membership(realdb, realdb.info("b").users["ap_clerk"], a_org) is None
+
+
+async def test_a_pre_mfa_session_cannot_accept(realdb, monkeypatch, links, cleanup):
+    """Item 2: an MFA challenge token (password proved, second factor not) is
+    not a session."""
+    from app.services import mfa
+
+    sent = capture_outbox(monkeypatch)
+    b = realdb.info("b")
+    assert (await _invite(realdb)).status_code == 201
+    token = _accept_token(sent[-1])
+    async with realdb.control_sessionmaker()() as s:
+        mid = (
+            await s.execute(
+                select(Membership.id).where(
+                    Membership.user_id == b.users["ap_clerk"],
+                    Membership.organization_id == b.org_id,
+                )
+            )
+        ).scalar_one()
+    challenge = mfa.create_challenge_token(b.users["ap_clerk"], mid)
+    async with _token_client(realdb, "b", challenge) as c:
+        r = await c.post("/api/auth/invitations/accept", json={"token": token})
+    assert r.status_code == 401
+    assert await _membership(realdb, b.users["ap_clerk"], realdb.info("a").org_id) is None
+
+
+async def test_acceptance_is_rate_limited(realdb, monkeypatch, session_redis, cleanup):
+    """Item 3: 20 a minute per client, then 429 (a token-guessing brake)."""
+    from app.config import settings as app_settings
+
+    monkeypatch.setattr(app_settings, "rate_limit_enabled", True)
+    session = await _home_token(realdb, "b", "ap_clerk")
+    statuses = []
+    async with _token_client(realdb, "b", session) as c:
+        for i in range(21):
+            r = await c.post("/api/auth/invitations/accept", json={"token": f"guess-{i:04d}" * 3})
+            statuses.append(r.status_code)
+    assert statuses[:20] == [410] * 20
+    assert statuses[20] == 429
+
+
+async def test_a_failed_invitation_email_is_the_same_502_and_leaves_nothing(
+    realdb, monkeypatch, links, cleanup
+):
+    """Item 4: a mail failure answers the same for a new address and one held
+    elsewhere, and leaves neither an account nor an invitation."""
+    capture_outbox(monkeypatch, fail=True)
+    a = realdb.info("a")
+    fresh = f"fails-{uuid.uuid4().hex[:8]}@example.test"
+    held_email = realdb.email("b", "ap_clerk")
+    async with realdb.client(key="a", role="admin") as c:
+        new = await c.post(
+            "/api/admin/users",
+            json={"email": fresh, "full_name": "X", "role_names": ["ap_clerk"]},
+        )
+        held = await c.post(
+            "/api/admin/users",
+            json={"email": held_email, "full_name": "X", "role_names": ["ap_clerk"]},
+        )
+    assert new.status_code == held.status_code == 502
+    assert new.json() == held.json()
+    assert new.json()["detail"]["code"] == "set_password_email_failed"
+    async with realdb.control_sessionmaker()() as s:
+        found = (await s.execute(select(User).where(User.email == fresh))).scalar_one_or_none()
+        assert found is None
+    assert await _count_invitations(realdb, a.org_id) == 0
+
+
+async def test_a_deactivated_or_removed_member_here_is_the_this_workspace_refusal(
+    realdb, monkeypatch, links, cleanup
+):
+    """Item 5: a member this workspace ended is still its member: the coded
+    refusal, never an invitation."""
+    sent = capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Membership)
+            .where(Membership.user_id == a.users["cfo"], Membership.organization_id == a.org_id)
+            .values(is_active=False)
+        )
+        await s.commit()
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.post(
+            "/api/admin/users",
+            json={"email": realdb.email("a", "cfo"), "full_name": "X", "role_names": ["ap_clerk"]},
+        )
+    assert r.status_code == 409
+    assert r.json()["detail"]["code"] == "email_in_this_workspace"
+    assert sent == []
+    assert await _count_invitations(realdb, a.org_id) == 0
+
+
+def _shape(value):
+    if isinstance(value, dict):
+        return {k: _shape(v) for k, v in sorted(value.items())}
+    if isinstance(value, list):
+        return [_shape(v) for v in value[:1]]
+    return type(value).__name__
+
+
+async def test_roster_rows_for_invited_and_new_addresses_have_the_same_shape(
+    realdb, monkeypatch, links, session_redis, cleanup
+):
+    """Item 6: the roster row, and every follow-up action's answer, has the
+    same shape for an invitation and for a new account."""
+    capture_outbox(monkeypatch)
+    invited = (await _invite(realdb, roles=["ap_clerk"])).json()["id"]
+    fresh = f"shape-{uuid.uuid4().hex[:8]}@example.test"
+    async with realdb.client(key="a", role="admin") as c:
+        created = (
+            await c.post(
+                "/api/admin/users",
+                json={
+                    "email": fresh,
+                    "full_name": "Typed By The Inviter",
+                    "role_names": ["ap_clerk"],
+                },
+            )
+        ).json()["id"]
+        try:
+            roster = (await c.get("/api/admin/users", params={"page_size": 100})).json()["items"]
+            rows = {r["id"]: r for r in roster}
+            assert _shape(rows[invited]) == _shape(rows[created])
+            for action in ("patch", "reset", "revoke"):
+                answers = []
+                for row_id in (invited, created):
+                    if action == "patch":
+                        r = await c.patch(
+                            f"/api/admin/users/{row_id}", json={"full_name": "Renamed"}
+                        )
+                    elif action == "reset":
+                        r = await c.post(f"/api/admin/users/{row_id}/reset-password")
+                    else:
+                        r = await c.post(f"/api/admin/users/{row_id}/revoke-sessions")
+                    answers.append((r.status_code, _shape(r.json())))
+                assert answers[0] == answers[1], action
+            deleted = [
+                (await c.delete(f"/api/admin/users/{row_id}")).status_code
+                for row_id in (invited, created)
+            ]
+            assert deleted == [204, 204]
+        finally:
+            await c.delete(f"/api/admin/users/{created}")
+
+
+async def _user_manager(realdb, permissions: list[str]) -> tuple[Role, str]:
+    """a's clerk given a custom role with ``permissions``; returns the role and
+    a session token for the clerk."""
+    a = realdb.info("a")
+    async with realdb.control_sessionmaker()() as s:
+        custom = Role(
+            id=uuid.uuid4(),
+            name=f"um-{uuid.uuid4().hex[:6]}",
+            organization_id=a.org_id,
+            permissions=permissions,
+        )
+        s.add(custom)
+        mid = (
+            await s.execute(
+                select(Membership.id).where(
+                    Membership.user_id == a.users["ap_clerk"],
+                    Membership.organization_id == a.org_id,
+                )
+            )
+        ).scalar_one()
+        await s.flush()
+        s.add(UserRole(membership_id=mid, role_id=custom.id))
+        await s.commit()
+    return custom, create_access_token(a.users["ap_clerk"], a.org_id, mid)
+
+
+async def _drop_role(realdb, role_id) -> None:
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(delete(UserRole).where(UserRole.role_id == role_id))
+        await s.execute(delete(Role).where(Role.id == role_id))
+        await s.commit()
+
+
+async def test_accept_re_checks_the_inviters_grant_authority(realdb, monkeypatch, links, cleanup):
+    """Item 7: an inviter who could no longer make the grant leaves the
+    invitation unusable, in each way authority lapses."""
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    invitee = realdb.email("b", "ap_clerk")
+    session = await _home_token(realdb, "b", "ap_clerk")
+
+    async def _accept() -> int:
+        async with _token_client(realdb, "b", session) as c:
+            r = await c.post(
+                "/api/auth/invitations/accept", json={"token": _accept_token(sent[-1])}
+            )
+            return r.status_code
+
+    # (a) a user-manager (custom role) loses `user.manage`.
+    um_role, um_token = await _user_manager(realdb, ["user.manage"])
+    grantable = None
+    try:
+        async with _token_client(realdb, "a", um_token) as c:
+            r = await c.post(
+                "/api/admin/users",
+                json={"email": invitee, "full_name": "X", "role_names": ["ap_clerk"]},
+            )
+            assert r.status_code == 201, r.text
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(update(Role).where(Role.id == um_role.id).values(permissions=[]))
+            await s.commit()
+        assert await _accept() == 410
+
+        # (c) a custom role the invitation grants gains a permission the
+        #     inviter does not hold.
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Role).where(Role.id == um_role.id).values(permissions=["user.manage"])
+            )
+            grantable = Role(
+                id=uuid.uuid4(),
+                name=f"g-{uuid.uuid4().hex[:6]}",
+                organization_id=a.org_id,
+                permissions=[],
+            )
+            s.add(grantable)
+            await s.commit()
+        async with _token_client(realdb, "a", um_token) as c:
+            r = await c.post(
+                "/api/admin/users",
+                json={"email": invitee, "full_name": "X", "role_names": [grantable.name]},
+            )
+            assert r.status_code == 201, r.text
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Role).where(Role.id == grantable.id).values(permissions=["payment.execute"])
+            )
+            await s.commit()
+        assert await _accept() == 410
+    finally:
+        if grantable is not None:
+            await _drop_role(realdb, grantable.id)
+        await _drop_role(realdb, um_role.id)
+
+    # (b) the inviting admin is demoted while the invitation grants `cfo`.
+    assert (await _invite(realdb, roles=["cfo"])).status_code == 201
+    async with realdb.control_sessionmaker()() as s:
+        admin_mid = (
+            await s.execute(
+                select(Membership.id).where(
+                    Membership.user_id == a.users["admin"], Membership.organization_id == a.org_id
+                )
+            )
+        ).scalar_one()
+        admin_role = await _role(s, "admin")
+        manager_role = await _role(s, "ap_manager")
+        await s.execute(delete(UserRole).where(UserRole.membership_id == admin_mid))
+        s.add(UserRole(membership_id=admin_mid, role_id=manager_role.id))
+        await s.commit()
+    try:
+        assert await _accept() == 410
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(UserRole).where(UserRole.membership_id == admin_mid))
+            s.add(UserRole(membership_id=admin_mid, role_id=admin_role.id))
+            await s.commit()
+    assert await _membership(realdb, b.users["ap_clerk"], a.org_id) is None
+
+
+async def test_an_invitation_whose_roles_were_all_deleted(realdb, monkeypatch, links, cleanup):
+    """Item 8 (decided, §703): every invited role gone is the uniform 410,
+    never a membership with no role."""
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    async with realdb.control_sessionmaker()() as s:
+        custom = Role(
+            id=uuid.uuid4(),
+            name=f"only-{uuid.uuid4().hex[:6]}",
+            organization_id=a.org_id,
+            permissions=[],
+        )
+        s.add(custom)
+        await s.commit()
+    assert (await _invite(realdb, roles=[custom.name])).status_code == 201
+    await _drop_role(realdb, custom.id)
+    session = await _home_token(realdb, "b", "ap_clerk")
+    async with _token_client(realdb, "b", session) as c:
+        r = await c.post("/api/auth/invitations/accept", json={"token": _accept_token(sent[-1])})
+    assert r.status_code == 410
+    assert await _membership(realdb, b.users["ap_clerk"], a.org_id) is None
+
+
+async def test_a_partner_invitation_lapses_when_the_partner_loses_its_standing(
+    realdb, monkeypatch, links, cleanup
+):
+    """Item 9: no detach, just the standing gone in the database: partner
+    access revoked, or the child re-parented."""
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    session = await _home_token(realdb, "a", "ap_clerk")
+
+    async def _accept(token) -> int:
+        async with _token_client(realdb, "a", session) as c:
+            r = await c.post("/api/auth/invitations/accept", json={"token": token})
+            return r.status_code
+
+    async with _b_child_of_a(realdb):
+        assert (await _partner_invite(realdb, "ap_clerk", ["ap_clerk"])).status_code == 201
+        token = _accept_token(sent[-1])
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Organization).where(Organization.id == a.org_id).values(is_partner=False)
+            )
+            await s.commit()
+        assert await _accept(token) == 410
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Organization).where(Organization.id == a.org_id).values(is_partner=True)
+            )
+            await s.execute(
+                update(Organization).where(Organization.id == b.org_id).values(parent_org_id=None)
+            )
+            await s.commit()
+        assert await _accept(token) == 410
+    assert await _membership(realdb, a.users["ap_clerk"], b.org_id) is None
+
+
+async def test_a_partner_invites_only_its_own_children_and_members(
+    realdb, monkeypatch, links, cleanup
+):
+    """Item 10: another partner's child and an unparented workspace are the
+    same 404; a non-admin of the partner is refused; a user of another
+    workspace is a 404."""
+    from tests.partner_capability_helpers import granted_partner
+
+    capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    others_child = uuid.uuid4()
+    async with realdb.control_sessionmaker()() as s:
+        s.add(
+            Organization(
+                id=others_child,
+                name="Other child",
+                slug=f"oc{uuid.uuid4().hex[:8]}",
+                plan="free",
+                db_name="feoh_unused_other_child",
+                parent_org_id=b.org_id,
+            )
+        )
+        await s.commit()
+    body = {"user_id": str(a.users["ap_clerk"]), "role_names": ["ap_clerk"]}
+    try:
+        async with granted_partner(realdb, "a"):
+            async with realdb.client(key="a", role="admin") as c:
+                for child in (others_child, b.org_id):  # b is unparented here
+                    r = await c.post(f"/api/partner/children/{child}/members", json=body)
+                    assert r.status_code == 404, r.text
+        async with _b_child_of_a(realdb):
+            async with realdb.client(key="a", role="ap_manager") as c:
+                r = await c.post(f"/api/partner/children/{b.org_id}/members", json=body)
+                assert r.status_code == 403
+            async with realdb.client(key="a", role="admin") as c:
+                r = await c.post(
+                    f"/api/partner/children/{b.org_id}/members",
+                    json={"user_id": str(b.users["ap_clerk"]), "role_names": ["ap_clerk"]},
+                )
+                assert r.status_code == 404
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(Organization).where(Organization.id == others_child))
+            await s.commit()
+
+
+async def test_a_partner_may_grant_admin_in_a_workspace_it_created(
+    realdb, monkeypatch, links, cleanup
+):
+    """Item 11: in a child it provisioned, a partner may make its member an
+    admin there, with a second factor; without one it is asked for it."""
+    from tests.step_up_totp import admin_totp
+
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    async with _b_child_of_a(realdb, provisioned=True):
+        async with admin_totp(realdb, monkeypatch) as totp:
+            bare = await _partner_invite(realdb, "ap_clerk", ["admin"])
+            assert bare.status_code == 403
+            assert bare.json()["detail"]["code"] == "sensitive_step_up_required"
+            ok = await _partner_invite(realdb, "ap_clerk", ["admin"], step_up={"code": totp.now()})
+            assert ok.status_code == 201, ok.text
+        session = await _home_token(realdb, "a", "ap_clerk")
+        async with _token_client(realdb, "a", session) as c:
+            r = await c.post(
+                "/api/auth/invitations/accept", json={"token": _accept_token(sent[-1])}
+            )
+            assert r.status_code == 200, r.text
+        joined = await _membership(realdb, a.users["ap_clerk"], b.org_id)
+        assert [r.name for r in joined.roles] == ["admin"]
+
+
+async def test_partner_members_listing_is_admin_only_and_own_workspace_only(realdb, cleanup):
+    """Item 12."""
+    from tests.partner_capability_helpers import granted_partner
+
+    a, b = realdb.info("a"), realdb.info("b")
+    async with realdb.client(key="a", role="admin") as c:
+        assert (await c.get("/api/partner/members")).status_code == 403  # not a partner
+    async with granted_partner(realdb, "a"):
+        async with realdb.client(key="a", role="admin") as c:
+            r = await c.get("/api/partner/members")
+            assert r.status_code == 200
+            ids = {m["id"] for m in r.json()}
+            assert ids == {str(u) for u in a.users.values()}
+            assert not ids & {str(u) for u in b.users.values()}
+        async with realdb.client(key="a", role="ap_clerk") as c:
+            assert (await c.get("/api/partner/members")).status_code == 403
+
+
+async def test_detach_ends_the_memberships_its_staff_joined_through_it(
+    realdb, monkeypatch, links, session_redis, cleanup
+):
+    """Item 13 (decided, §703): detaching ends the memberships the partner's
+    staff hold in the child through the partner, signs them out there, and
+    records it in the child; it is refused when they are the child's only
+    admins."""
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    clerk = a.users["ap_clerk"]
+    b_rows_before = await _audit_actions(realdb, "b", "partner.members_ended")
+    b_admin = b.users["admin"]
+
+    async def _b_admin_active(value: bool) -> None:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Membership)
+                .where(Membership.user_id == b_admin, Membership.organization_id == b.org_id)
+                .values(is_active=value)
+            )
+            await s.commit()
+
+    async with _b_child_of_a(realdb, provisioned=True):
+        assert (await _partner_invite(realdb, "ap_clerk", ["admin"])).status_code == 201
+        session = await _home_token(realdb, "a", "ap_clerk")
+        async with _token_client(realdb, "a", session) as c:
+            r = await c.post(
+                "/api/auth/invitations/accept", json={"token": _accept_token(sent[-1])}
+            )
+            assert r.status_code == 200
+        async with realdb.client(key="b", role=None) as c:
+            login = await c.post(
+                "/api/auth/login",
+                json={"email": realdb.email("a", "ap_clerk"), "password": PASSWORD},
+            )
+            assert login.status_code == 200, login.text
+        in_child = login.json()["access_token"]
+
+        # The child's own admin gone: detaching would leave it none.
+        await _b_admin_active(False)
+        try:
+            async with realdb.client(key="a", role="admin") as c:
+                refused = await c.delete(f"/api/partner/children/{b.org_id}")
+            assert refused.status_code == 409
+            assert refused.json()["detail"]["code"] == "partner_detach_leaves_no_admin"
+            assert (await _membership(realdb, clerk, b.org_id)).is_active
+        finally:
+            await _b_admin_active(True)
+
+        async with realdb.client(key="a", role="admin") as c:
+            assert (await c.delete(f"/api/partner/children/{b.org_id}")).status_code == 204
+    assert not (await _membership(realdb, clerk, b.org_id)).is_active
+    assert (await _membership(realdb, clerk, a.org_id)).is_active
+    async with _token_client(realdb, "b", in_child) as c:
+        assert (await c.get("/api/auth/me")).status_code == 401
+    assert await _audit_actions(realdb, "b", "partner.members_ended") == b_rows_before + 1
+
+
+async def test_audit_rows_are_written_in_the_issuing_workspace_only(
+    realdb, monkeypatch, links, session_redis, cleanup
+):
+    """Item 14: each Phase 3 row lands in the workspace it is about, and the
+    other workspace's trail does not move."""
+    capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    watched = ("user.invited", "partner.member_invited", "user.deleted", "user.updated")
+    before_a = {k: await _audit_actions(realdb, "a", k) for k in watched}
+    before_b = {k: await _audit_actions(realdb, "b", k) for k in watched}
+    token = await _scim_token(realdb, "a")
+
+    assert (await _invite(realdb)).status_code == 201  # admin path, into a
+    shared = b.users["ap_manager"]
+    await _join(realdb, shared, a.org_id)
+    async with realdb.client(key="a", role="admin") as c:  # shared member removed from a
+        assert (await c.delete(f"/api/admin/users/{shared}")).status_code == 204
+    shared2 = b.users["cfo"]
+    await _join(realdb, shared2, a.org_id)
+    async with _scim_client(realdb, token) as c:  # a's IdP deprovisions in a
+        assert (await c.delete(f"/api/scim/v2/Users/{shared2}")).status_code == 204
+
+    assert await _audit_actions(realdb, "a", "user.invited") == before_a["user.invited"] + 1
+    assert await _audit_actions(realdb, "a", "user.deleted") == before_a["user.deleted"] + 1
+    assert await _audit_actions(realdb, "a", "user.updated") == before_a["user.updated"] + 1
+    for k in watched:
+        assert await _audit_actions(realdb, "b", k) == before_b[k], k
+
+    # The partner path: one row in each workspace, about its own side.
+    async with _b_child_of_a(realdb):
+        before_b2 = await _audit_actions(realdb, "b", "user.invited")
+        assert (await _partner_invite(realdb, "ap_clerk", ["ap_clerk"])).status_code == 201
+        assert await _audit_actions(realdb, "b", "user.invited") == before_b2 + 1
+    assert (
+        await _audit_actions(realdb, "a", "partner.member_invited")
+        == before_a["partner.member_invited"] + 1
+    )
+    assert await _audit_actions(realdb, "a", "user.invited") == before_a["user.invited"] + 1
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(delete(Membership).where(Membership.user_id.in_([shared, shared2])))
+        await s.commit()
+    await _join(realdb, shared, b.org_id, role_name="ap_manager")
+    await _join(realdb, shared2, b.org_id, role_name="cfo")
+
+
+async def test_concurrent_accepts_grant_once(realdb, monkeypatch, links, cleanup):
+    """Item 15: the token row lock lets one acceptance through."""
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    assert (await _invite(realdb)).status_code == 201
+    token = _accept_token(sent[-1])
+    session = await _home_token(realdb, "b", "ap_clerk")
+
+    async def _one():
+        async with _token_client(realdb, "b", session) as c:
+            r = await c.post("/api/auth/invitations/accept", json={"token": token})
+            return r.status_code
+
+    results = sorted(await asyncio.gather(_one(), _one()))
+    assert results == [200, 410]
+    async with realdb.control_sessionmaker()() as s:
+        n = (
+            await s.execute(
+                select(func.count())
+                .select_from(Membership)
+                .where(
+                    Membership.user_id == b.users["ap_clerk"],
+                    Membership.organization_id == a.org_id,
+                )
+            )
+        ).scalar_one()
+    assert n == 1
+
+
+async def test_accept_races_a_withdraw(realdb, monkeypatch, links, cleanup):
+    """Item 16: an acceptance and a withdrawal at once never leave a
+    membership granted by an invitation recorded as withdrawn."""
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    resp = await _invite(realdb)
+    row_id = resp.json()["id"]
+    token = _accept_token(sent[-1])
+    session = await _home_token(realdb, "b", "ap_clerk")
+
+    async def _accept():
+        async with _token_client(realdb, "b", session) as c:
+            r = await c.post("/api/auth/invitations/accept", json={"token": token})
+            return r.status_code
+
+    async def _withdraw():
+        async with realdb.client(key="a", role="admin") as c:
+            return (await c.delete(f"/api/admin/users/{row_id}")).status_code
+
+    accepted, withdrawn = await asyncio.gather(_accept(), _withdraw())
+    async with realdb.control_sessionmaker()() as s:
+        inv = await s.get(MembershipInvitation, uuid.UUID(row_id))
+    member = await _membership(realdb, b.users["ap_clerk"], a.org_id)
+    assert not (inv.accepted_at and inv.revoked_at)
+    if accepted == 200:
+        assert member is not None and inv.accepted_at is not None and withdrawn == 404
+    else:
+        assert accepted == 410
+        assert member is None and inv.revoked_at is not None and withdrawn == 204
+
+
+async def test_policy_of_the_joined_workspace_applies_on_its_own_page(
+    realdb, monkeypatch, links, session_redis, cleanup
+):
+    """Item 17: once joined, a sign-in on a's page meets a's requirements
+    (here, MFA required by the workspace), and b's sign-in is unchanged."""
+    from app.config import settings as app_settings
+
+    a, b = realdb.info("a"), realdb.info("b")
+    await _join(realdb, b.users["ap_clerk"], a.org_id)
+    monkeypatch.setattr(app_settings, "mfa_enabled", True)
+    async with realdb.control_sessionmaker()() as s:
+        org_a = await s.get(Organization, a.org_id)
+        saved = dict(org_a.settings or {})
+        org_a.settings = {**saved, "mfa": {"required": True}}
+        await s.commit()
+    try:
+        creds = {"email": realdb.email("b", "ap_clerk"), "password": PASSWORD}
+        async with realdb.client(key="a", role=None) as c:
+            on_a = await c.post("/api/auth/login", json=creds)
+        async with realdb.client(key="b", role=None) as c:
+            on_b = await c.post("/api/auth/login", json=creds)
+        assert on_a.status_code == 200 and "mfa_challenge_token" in on_a.json()
+        assert "access_token" not in on_a.json()
+        assert on_b.status_code == 200 and "access_token" in on_b.json()
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            org_a = await s.get(Organization, a.org_id)
+            org_a.settings = saved
+            await s.commit()
+
+
+# ---------------------------------------------------------------------------
+# Items 18-19: SCIM and SSO through their real routes
+# ---------------------------------------------------------------------------
+
+
+async def _scim_token(realdb, key: str) -> str:
+    """Give workspace ``key`` a SCIM bearer token and return it (the cleanup
+    of the harness rebuilds nothing here: the hash is replaced per test)."""
+    from app.services.sso import hash_scim_token
+
+    raw = f"scim-{uuid.uuid4().hex}"
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Organization)
+            .where(Organization.id == realdb.info(key).org_id)
+            .values(scim_bearer_hash=hash_scim_token(raw))
+        )
+        await s.commit()
+    return raw
+
+
+def _scim_client(realdb, token: str):
+    c = realdb.client(key="a", role=None)
+    c.headers["Authorization"] = f"Bearer {token}"
+    c.headers.pop("X-Tenant-Slug", None)
+    return c
+
+
+@pytest.mark.plan("scale")
+async def test_scim_put_on_a_shared_account_leaves_account_fields_alone(
+    realdb, session_redis, cleanup
+):
+    """Item 18: a's IdP PUTs the whole resource of a person b shares: only
+    `active` applies; the address, name and externalId are the account's."""
+    a, b = realdb.info("a"), realdb.info("b")
+    user_id = b.users["ap_clerk"]
+    await _join(realdb, user_id, a.org_id)
+    async with realdb.control_sessionmaker()() as s:
+        before = await s.get(User, user_id)
+        snapshot = (before.email, before.full_name, before.sso_provider_id)
+    token = await _scim_token(realdb, "a")
+    async with _scim_client(realdb, token) as c:
+        r = await c.put(
+            f"/api/scim/v2/Users/{user_id}",
+            json={
+                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                "userName": f"renamed-{uuid.uuid4().hex[:6]}@example.test",
+                "name": {"givenName": "Re", "familyName": "Named"},
+                "externalId": "idp-a-takeover",
+                "active": False,
+                "emails": [],
+            },
+        )
+        assert r.status_code == 200, r.text
+        # The SCIM create of an address held elsewhere is refused on the
+        # route too, invitation or not.
+        created = await c.post(
+            "/api/scim/v2/Users",
+            json={
+                "schemas": ["urn:ietf:params:scim:schemas:core:2.0:User"],
+                "userName": realdb.email("b", "admin"),
+                "emails": [],
+                "active": True,
+            },
+        )
+        assert created.status_code == 409
+        assert b.slug + ".feohledger" not in created.text
+    async with realdb.control_sessionmaker()() as s:
+        after = await s.get(User, user_id)
+        assert (after.email, after.full_name, after.sso_provider_id) == snapshot
+    assert not (await _membership(realdb, user_id, a.org_id)).is_active
+    assert (await _membership(realdb, user_id, b.org_id)).is_active
+    assert await _membership(realdb, b.users["admin"], a.org_id) is None
+
+
+_SSO_NONCE = "n" * 43
+_SSO_BOUND = {"b": __import__("hashlib").sha256(_SSO_NONCE.encode()).hexdigest()}
+
+
+@pytest.mark.plan("scale")
+async def test_oidc_and_saml_callbacks_refuse_an_address_held_elsewhere(
+    realdb, monkeypatch, links, cleanup
+):
+    """Item 19: through the real OIDC callback and SAML ACS routes, a's IdP
+    asserting the address of an account whose only workspace is b (and that
+    a has invited): a coded refusal, no session, no membership anywhere, the
+    refusal audited in a, nothing written to b's trail."""
+    from app.api import auth_saml, auth_sso
+    from tests.conftest import _FakeRedis
+    from tests.test_saml_security import IDP, REQUEST_ID, SP, _signed_response
+
+    capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    assert (await _invite(realdb)).status_code == 201
+    target = realdb.email("b", "ap_clerk")
+    a_fail_oidc = await _audit_actions(realdb, "a", "auth.sso.login.failure")
+    a_fail_saml = await _audit_actions(realdb, "a", "auth.saml.login.failure")
+    b_rows = {
+        k: await _audit_actions(realdb, "b", k)
+        for k in (
+            "auth.sso.login.failure",
+            "auth.saml.login.failure",
+            "auth.sso.login.success",
+            "auth.saml.login.success",
+        )
+    }
+    registered: list = []
+
+    async def _register(user_id, jti, **kwargs):
+        registered.append(user_id)
+
+    # --- OIDC ---------------------------------------------------------------
+    await realdb.store_provider_secrets("a", "sso", {"client_secret": "not-a-real-secret"})
+
+    async def _consume_state(state):
+        return {"tenant": a.slug, "nonce": "n", **_SSO_BOUND}
+
+    async def _sign_in_settings(db, org):
+        return {
+            "sso": {
+                "enabled": True,
+                "provider": "okta",
+                "discovery_url": "https://idp.example.test/.well-known/openid-configuration",
+                "client_id": "cid",
+                "client_secret_configured": True,
+            }
+        }
+
+    async def _discovery(url):
+        return {}
+
+    async def _exchange(*args, **kwargs):
+        return {"id_token": "stub"}
+
+    async def _validate(*args, **kwargs):
+        return {"email": target, "email_verified": True, "sub": "a-idp-forged"}
+
+    monkeypatch.setattr(auth_sso, "consume_state", _consume_state)
+    monkeypatch.setattr(auth_sso, "sign_in_settings", _sign_in_settings)
+    monkeypatch.setattr(auth_sso, "fetch_discovery", _discovery)
+    monkeypatch.setattr(auth_sso, "exchange_code_for_tokens", _exchange)
+    monkeypatch.setattr(auth_sso, "validate_id_token", _validate)
+    monkeypatch.setattr(auth_sso, "register_session", _register)
+    async with realdb.client(key="a", role=None) as c:
+        c.cookies.set("__Host-feoh_sso_nonce", _SSO_NONCE)
+        r = await c.post("/api/auth/sso/callback", json={"code": "c", "state": "s"})
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "sso_email_in_other_workspace"
+    assert "access_token" not in r.text
+    assert await _audit_actions(realdb, "a", "auth.sso.login.failure") == a_fail_oidc + 1
+
+    # --- SAML ---------------------------------------------------------------
+    key_pem, cert_pem, cert_b64 = _keypair()
+    fake = _FakeRedis()
+
+    async def _get_redis():
+        return fake
+
+    monkeypatch.setattr("app.services.sso.get_redis", _get_redis)
+    saml_org = type(
+        "Org",
+        (),
+        {
+            "id": a.org_id,
+            "slug": a.slug,
+            "settings": {
+                "sso": {
+                    "enabled": True,
+                    "protocol": "saml",
+                    "provider": "saml",
+                    "idp_entity_id": IDP,
+                    "idp_sso_url": "https://idp.test/sso",
+                    "idp_x509_cert": cert_b64,
+                    "sp_entity_id": SP,
+                }
+            },
+        },
+    )()
+
+    async def _fetch_org(slug, db):
+        return saml_org
+
+    monkeypatch.setattr(auth_saml, "_fetch_org_by_slug", _fetch_org)
+    monkeypatch.setattr(auth_saml, "register_session", _register)
+    from app.services.sso import store_saml_relay_state
+
+    await store_saml_relay_state("st-gap-19", a.slug, REQUEST_ID, _SSO_NONCE)
+    import base64
+
+    xml = _signed_response((key_pem, cert_pem, cert_b64), nameid=target, email=target)
+    async with realdb.client(key="a", role=None) as c:
+        acs = await c.post(
+            "/api/auth/saml/acs",
+            data={
+                "SAMLResponse": base64.b64encode(xml.encode()).decode(),
+                "RelayState": "st-gap-19",
+            },
+            headers={"Cookie": f"__Host-feoh_saml_nonce={_SSO_NONCE}"},
+            follow_redirects=False,
+        )
+        assert acs.status_code == 303, acs.text
+        code = acs.headers["location"].split("code=", 1)[1]
+        ex = await c.post("/api/auth/saml/exchange", json={"code": code})
+    assert ex.status_code == 403
+    assert ex.json()["detail"]["code"] == "sso_email_in_other_workspace"
+    assert "access_token" not in ex.text
+    assert await _audit_actions(realdb, "a", "auth.saml.login.failure") == a_fail_saml + 1
+
+    # Nothing anywhere else.
+    assert registered == []
+    assert await _membership(realdb, b.users["ap_clerk"], a.org_id) is None
+    for k, n in b_rows.items():
+        assert await _audit_actions(realdb, "b", k) == n, k
+
+
+def _keypair():
+    """An RSA key and self-signed certificate for the synthetic IdP."""
+    import datetime
+
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    key_pem = key.private_bytes(
+        serialization.Encoding.PEM,
+        serialization.PrivateFormat.TraditionalOpenSSL,
+        serialization.NoEncryption(),
+    ).decode()
+    subject = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "gap-idp")])
+    cert = (
+        x509.CertificateBuilder()
+        .subject_name(subject)
+        .issuer_name(subject)
+        .public_key(key.public_key())
+        .serial_number(1)
+        .not_valid_before(datetime.datetime(2020, 1, 1))
+        .not_valid_after(datetime.datetime(2035, 1, 1))
+        .sign(key, hashes.SHA256())
+    )
+    cert_pem = cert.public_bytes(serialization.Encoding.PEM).decode()
+    cert_b64 = "".join(ln for ln in cert_pem.splitlines() if "---" not in ln)
+    return key_pem, cert_pem, cert_b64

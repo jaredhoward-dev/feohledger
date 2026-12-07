@@ -2036,3 +2036,71 @@ async def test_erasure_user_clears_notifications_chat_name_and_prefs_keeps_deleg
         async with ctrl_mk() as s:
             await s.execute(User.__table__.delete().where(User.id == target_id))
             await s.commit()
+
+
+@pytest.mark.asyncio
+async def test_erasing_a_member_deletes_their_invitations_in_this_workspace_only(realdb):
+    """#614 Phase 3 (decisions §703): a workspace's invitations of the erased
+    person (their address and the name typed for them) go with the erasure;
+    another workspace's invitation of the same address is that workspace's
+    record and stays."""
+    from datetime import UTC, datetime, timedelta
+
+    from sqlalchemy import delete
+
+    from app.models.membership_invitation import MembershipInvitation
+    from app.models.user import User
+    from app.services.privacy_erasure import erase_user
+
+    a, b = realdb.info("a"), realdb.info("b")
+    user_id = uuid.uuid4()
+    email = f"erase-inv-{user_id.hex[:8]}@example.test"
+    async with realdb.control_sessionmaker()() as s:
+        user = User(
+            id=user_id,
+            email=email,
+            full_name="Erase Me",
+            hashed_password=None,
+            organization_id=a.org_id,
+            is_active=True,
+            must_change_password=False,
+        )
+        s.add(user)
+        await s.flush()
+        await add_member(s, user)
+        exp = datetime.now(UTC) + timedelta(hours=1)
+        here_accepted, here_pending, elsewhere = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+        for inv_id, org_id, accepted in (
+            (here_accepted, a.org_id, True),
+            (here_pending, a.org_id, False),
+            (elsewhere, b.org_id, False),
+        ):
+            s.add(
+                MembershipInvitation(
+                    id=inv_id,
+                    organization_id=org_id,
+                    email=email if not accepted else "old-address@example.test",
+                    full_name="Typed",
+                    token_hash=uuid.uuid4().hex,
+                    via="admin",
+                    expires_at=exp,
+                    accepted_at=datetime.now(UTC) if accepted else None,
+                    accepted_user_id=user_id if accepted else None,
+                )
+            )
+        await s.commit()
+    try:
+        async with realdb.control_sessionmaker()() as s:
+            await erase_user(subject_id=user_id, organization_id=a.org_id, control_db=s)
+            await s.commit()
+        async with realdb.control_sessionmaker()() as s:
+            assert await s.get(MembershipInvitation, here_accepted) is None
+            assert await s.get(MembershipInvitation, here_pending) is None
+            assert await s.get(MembershipInvitation, elsewhere) is not None
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                delete(MembershipInvitation).where(MembershipInvitation.id == elsewhere)
+            )
+            await s.execute(delete(User).where(User.id == user_id))
+            await s.commit()

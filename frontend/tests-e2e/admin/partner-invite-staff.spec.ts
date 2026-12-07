@@ -1,0 +1,126 @@
+import { expect, signInAndWait, stubPartnerCapability, test } from '../fixtures/helpers';
+
+/**
+ * Partner Admin → "Add member" on a client workspace (#614 Phase 3, decisions
+ * §703): pick one of the partner's own people and a role; the page sends the
+ * invitation and says so. The partner API is answered here (the worker
+ * workspace is not a partner and administers no child); the server-side rules
+ * (scoping, role limits, step-up, acceptance) are pinned by
+ * `backend/tests/test_membership_invitations.py`.
+ */
+
+const CHILD = {
+	id: '00000000-0000-4000-8000-000000000614',
+	name: 'Client Workspace',
+	slug: 'client-ws',
+	plan: 'free',
+	product_name: ''
+};
+const MEMBERS = [
+	{ id: '00000000-0000-4000-8000-0000000006a1', full_name: 'Bea Bookkeeper', email: 'bea@firm.test' },
+	{ id: '00000000-0000-4000-8000-0000000006a2', full_name: 'Carl Clerk', email: 'carl@firm.test' }
+];
+
+test.describe('/admin/partner — add a team member to a client workspace', () => {
+	test.use({ storageState: { cookies: [], origins: [] } });
+
+	test('sends the invitation for the chosen person and role', async ({ page }) => {
+		await stubPartnerCapability(page);
+		await page.route(
+			(url) => url.pathname === '/api/partner',
+			(route) =>
+				route.fulfill({
+					json: {
+						organization_id: '00000000-0000-4000-8000-000000000450',
+						name: 'Firm',
+						is_partner: true,
+						children: [CHILD],
+						child_limit: 5,
+						children_provisioned: 1
+					}
+				})
+		);
+		await page.route(
+			(url) => url.pathname === '/api/partner/members',
+			(route) => route.fulfill({ json: MEMBERS })
+		);
+		const sent: unknown[] = [];
+		await page.route(
+			(url) => url.pathname === `/api/partner/children/${CHILD.id}/members`,
+			async (route) => {
+				sent.push(route.request().postDataJSON());
+				await route.fulfill({
+					status: 201,
+					json: {
+						invitation_id: '00000000-0000-4000-8000-0000000006b1',
+						child_id: CHILD.id,
+						user_id: MEMBERS[0].id,
+						role_names: ['ap_clerk'],
+						expires_at: '2030-01-01T00:00:00Z'
+					}
+				});
+			}
+		);
+		await signInAndWait(page);
+		await page.goto('/admin/partner');
+		await page.getByRole('button', { name: `Add member for ${CHILD.name}` }).click();
+
+		const dialog = page.getByRole('dialog');
+		await expect(dialog).toContainText(`Add a team member to ${CHILD.name}`);
+		const send = dialog.getByRole('button', { name: 'Send invitation' });
+		await expect(send).toBeDisabled();
+		await dialog.getByTestId('member-person-select').selectOption(MEMBERS[0].id);
+		await dialog.getByTestId('member-role-select').selectOption('ap_clerk');
+		await send.click();
+
+		await expect(page.getByText(`Invitation sent to ${MEMBERS[0].email}`)).toBeVisible();
+		expect(sent).toEqual([{ user_id: MEMBERS[0].id, role_names: ['ap_clerk'] }]);
+		await expect(dialog).toHaveCount(0);
+	});
+
+	test('a refusal is stated and the dialog stays open', async ({ page }) => {
+		await stubPartnerCapability(page);
+		await page.route(
+			(url) => url.pathname === '/api/partner',
+			(route) =>
+				route.fulfill({
+					json: {
+						organization_id: '00000000-0000-4000-8000-000000000450',
+						name: 'Firm',
+						is_partner: true,
+						children: [CHILD],
+						child_limit: 5,
+						children_provisioned: 0
+					}
+				})
+		);
+		await page.route(
+			(url) => url.pathname === '/api/partner/members',
+			(route) => route.fulfill({ json: MEMBERS })
+		);
+		await page.route(
+			(url) => url.pathname === `/api/partner/children/${CHILD.id}/members`,
+			(route) =>
+				route.fulfill({
+					status: 403,
+					json: {
+						detail: {
+							code: 'partner_role_needs_child_admin',
+							message:
+								'This workspace joined your partner account by link code, so its own admin decides who holds admin, AP manager or CFO there.',
+							params: {}
+						}
+					}
+				})
+		);
+		await signInAndWait(page);
+		await page.goto('/admin/partner');
+		await page.getByRole('button', { name: `Add member for ${CHILD.name}` }).click();
+		const dialog = page.getByRole('dialog');
+		await dialog.getByTestId('member-person-select').selectOption(MEMBERS[1].id);
+		await dialog.getByTestId('member-role-select').selectOption('cfo');
+		await dialog.getByRole('button', { name: 'Send invitation' }).click();
+		await expect(page.getByText(/joined your partner account by link code/)).toBeVisible();
+		await expect(dialog).toBeVisible();
+	});
+});

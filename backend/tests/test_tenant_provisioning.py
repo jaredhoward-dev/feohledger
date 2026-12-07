@@ -1903,3 +1903,57 @@ def test_asyncpg_honours_pgsslmode_when_the_url_names_no_ssl(monkeypatch):
         )
     )
     assert params.sslmode == connect_utils.SSLMode.prefer
+
+
+async def test_failed_provisioning_for_an_existing_account_leaves_the_account_intact(
+    realdb, throwaway_slug, _provision_on_test_loop, monkeypatch
+):
+    """Item 23 (test-gap review): the rollback after a failed table build
+    removes the new workspace and its membership, never the existing account,
+    its home membership or its roles (`_delete_control_rows` deletes only the
+    accounts HOMED in the failed workspace)."""
+    import app.services.tenant_provisioning as tp
+    from app.models.membership import Membership
+
+    first, second = throwaway_slug, throwaway_slug + "y"
+    engine, mk = await _control_mk()
+    try:
+        home = await provision_tenant(
+            company_name="Home Co",
+            slug=first,
+            admin_email=f"admin@{first}.test",
+            admin_name="Home Admin",
+            admin_password=None,
+            must_change_password=False,
+        )
+
+        async def _fail(*_a, **_kw):
+            raise RuntimeError("table build failed")
+
+        monkeypatch.setattr(tp, "_create_tenant_tables", _fail)
+        with pytest.raises(RuntimeError):
+            await provision_tenant(
+                company_name="Second Co",
+                slug=second,
+                admin_email="ignored@example.test",
+                admin_name="Ignored",
+                admin_password=None,
+                must_change_password=False,
+                existing_user_id=home.user_id,
+            )
+        async with mk() as s:
+            assert await s.get(User, home.user_id) is not None
+            assert (
+                await s.execute(select(Organization).where(Organization.slug == second))
+            ).scalar_one_or_none() is None
+            memberships = (
+                (await s.execute(select(Membership).where(Membership.user_id == home.user_id)))
+                .scalars()
+                .all()
+            )
+            assert [m.organization_id for m in memberships] == [home.organization_id]
+            await s.refresh(memberships[0], ["roles"])
+            assert [r.name for r in memberships[0].roles] == ["admin"]
+    finally:
+        await engine.dispose()
+        await _cleanup_org(first)
