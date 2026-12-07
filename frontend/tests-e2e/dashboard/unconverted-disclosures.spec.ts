@@ -155,9 +155,13 @@ test('a part-converted month names the month, and only that bar is marked', asyn
 	await expect(notice).toContainText(REPORTING_CURRENCY);
 	// Naming the month is the point — a trend is read bar against bar, so a
 	// whole-series count would not say which step not to trust.
-	await expect(notice).toContainText('2026-02');
-	await expect(notice).not.toContainText('2026-01');
+	// By its localized name, the label its bar wears (sandbox finding F07:
+	// the chart printed bare month numbers, "10" and "12").
+	await expect(notice).toContainText('Feb 26');
+	await expect(notice).not.toContainText('Jan 26');
 
+	// Every bar is labelled the same way.
+	await expect(page.locator('.trend-label')).toHaveText(['Jan 26', 'Feb 26', 'Mar 26']);
 	await expect(page.locator('.trend-bar.partial')).toHaveCount(1);
 	await expect(page.locator('.trend-value.partial-amount')).toHaveCount(1);
 

@@ -48,11 +48,11 @@ test.describe('/invoices status filter', () => {
 		await expect(approvedChip).toHaveClass(/active/);
 
 		// Every row's status badge should read "Approved" — narrower
-		// than the unfiltered set. The Status column is third-to-last
-		// (Assigned To, then Actions, follow it). Polled: the response has
+		// than the unfiltered set. The Status column is fifth-to-last
+		// (Assigned To, Description, PO # and Actions follow it). Polled: the response has
 		// landed, but the table re-renders from it a tick later, so a bare
 		// read here could still see the unfiltered rows.
-		const badges = page.locator('table tbody tr td:nth-last-child(3)');
+		const badges = page.locator('table tbody tr td:nth-last-child(5)');
 		await expect
 			.poll(async () => {
 				const texts = await badges.allTextContents();

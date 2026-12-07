@@ -384,17 +384,6 @@ for every entry here is that PR merging: delete the step's `fixme`, see it pass
 step still fails once the fix is on `main`, the fix missed the customer's path,
 and that is the bug to chase, not the assertion.
 
-- [ ] **(c) F06: the dashboard total counts a duplicate bill** (step 6c).
-      **Durable fix:** PR #828 (`fix/sandbox-dashboard-approval`): "Total
-      billed" leaves out rejected bills, unapproved failed reads and bills with
-      an open duplicate flag (decisions §692). **Trigger:** #828 merges.
-- [ ] **(c) F07: the dashboard does not say what is waiting for the reader**
-      (step 4e). **Durable fix:** PR #828: the "To do today" list
-      (`dashboard-todo`). **Trigger:** #828 merges.
-- [ ] **(c) F08: after assigning a bill, its uploader's panel says "you can
-      still act as an approver" above the refusal** (step 4c). **Durable fix:**
-      PR #828: the approver panel no longer offers the note beside a refusal.
-      **Trigger:** #828 merges.
 - [ ] **(c) J01: a fraud flag cleared after the bill was corrected comes
       straight back** (step 4g; found by this suite, not the sandbox run). The
       round-amount flag is raised on the bill as read; the bookkeeper's vendor
@@ -455,6 +444,38 @@ and that is the bug to chase, not the assertion.
       product decision that the floor must never stand in for an editor's own
       sign-off, a SOC 2 auditor question on floor approvals of edited intake
       bills, or the next change to `/complete`'s floor.
+
+### Surfaced by the production sandbox journey (2026-12-06, decisions §702)
+
+- [ ] **(c) Mobile's dashboard still reads like the old web one.** Since
+      §702 `total_amount` is the billed total (no rejected, no unread failed
+      bill, no suspected duplicate), but the app prints it as the money line
+      under "Total Invoices", whose count is still every invoice; the app also
+      has no "To do today" list. **Durable fix:** label that figure "Total
+      billed" in the six ARB catalogues, and add the to-do list from the same
+      `pipeline` / `open_exceptions` fields and `GET /api/invoices/counts?
+      awaiting_my_decision=true`, as `frontend/src/lib/utils/dashboardTodos.ts`
+      does. **Trigger:** the next mobile dashboard change, or the first
+      mobile release after this merges.
+- [ ] **(c) Invoice Aging leaves out bills still in review — a product call.**
+      The sandbox read "No open invoices with due dates" while a bill due Jan 4
+      sat in review. Aging bands the open-AP population (`approved` →
+      `payment_scheduled`) so it reconciles with the CFO AP balance
+      (decisions §565, F-4); §702 changed only the empty-state wording to say
+      so. **Durable fix, if wanted:** a second band set (or a toggle) for
+      bills in review, kept out of the AP-balance reconciliation, rather than
+      widening the population both figures share. **Trigger:** an operator
+      decision that an owner wants pre-approval exposure on the dashboard.
+- [ ] **(c) "Assigned To" is not wholly visible at a 1280px window.** After
+      §702 reordered the invoice columns, Status is in view from 1280px and
+      Assigned To from ~1306px (it is ~80% in view at 1280, ellipsised). The
+      region there is ~1004px and the columns before it sum to ~1026px at
+      their locale-driven widths (de "FÄLLIGKEITSDATUM", fr's longest status
+      badge). **Durable fix:** let a status badge wrap in the table so the
+      Status column can drop from 270px to ~200px, re-measuring the six
+      locales in `tests-e2e/reactivity/layout-stability.spec.ts`.
+      **Trigger:** a report from someone on a 1280px screen, or the next
+      invoice-table layout change.
 
 ### Surfaced by session renewal (2026-12-05, issue #808, decisions §681)
 

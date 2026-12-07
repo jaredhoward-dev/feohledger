@@ -36740,6 +36740,68 @@ Logging the API's prose in production with a redactor: a model's echo of a
 vendor or an amount has no shape a redactor can find. A smoke in the ECS
 pipeline: it is disarmed, and there extraction runs in Lambda (followups).
 
+## 702. The dashboard's money total adds only bills someone owes, opens with a to-do list, and the approver panel never contradicts its own refusal (production sandbox findings F06–F08, F10, F15, F16, F18, 2026-12-06)
+
+**Decided** on the 2026-12-06 sandbox journey (a small bookkeeping firm entering
+bills, the client's owner approving them, often from a phone) ·
+`backend/app/services/dashboard_metrics.py` · `backend/app/services/review.py` ·
+`frontend/src/routes/+page.svelte` · `frontend/src/lib/components/modals/InvoiceModal.svelte` ·
+`frontend/src/lib/nav.ts`
+
+**"Total Amount (All Invoices)" became "Total billed".** It summed every row
+(issue #131 chose the "All Invoices" label so it would not read as the CFO's
+spend). A duplicate upload took the sandbox from $2,716 to $4,508, and a failed
+read's $0 draft was in it too: the owner read it as money owed. The total, and
+the `reporting` rollup the KPI shows (with its currency notice), now add only
+`dashboard_metrics.counts_toward_total_billed()`: not `rejected`, not `failed`
+unless the invoice was approved first (a failed ERP push is still an approved
+bill), and not an invoice with an open or escalated `duplicate` exception
+(clearing the flag counts it again). `total_invoices` still counts every row.
+It is still not the CFO `total_spend`: that one is windowed to `period_days`.
+Rejected: excluding every `failed` row, which would drop approved bills whose
+push failed.
+
+**"Pending" became "Payments in progress".** It is the in-flight payment set
+(`PENDING_PAYMENT_STATUSES`), shared with `/payments/summary`; redefining it as
+"bills awaiting review" would break that pairing, so the label changed and the
+waiting bills went to the to-do list instead.
+
+**"To do today" opens the dashboard.** One line per thing waiting, each linking
+to its list: bills awaiting the reader's approval (the `awaiting_my_decision`
+set behind "My Approvals", fetched with the dashboard so the list never pushes
+the charts down), bills in review that only another approver may decide (so a
+bill the reader keyed is never called "yours"), failed bills, and open
+exceptions (for the roles that can open the queue). Months on the volume chart
+are named (`formatPeriod`), the aging empty state says it shows approved bills
+(its population stays §565's), and the currency notices say "no exchange rate
+yet" instead of "book the missing rate".
+
+**The approver panel.** Beside a refusal, the assignee line no longer adds "you
+can still act as an approver"; the refusal leads the card, above the buttons;
+a refused Approve is drawn as a locked, neutral control (the dimmed primary
+still read as clickable), and "Approve and next" is offered only when approving
+is. Assigning a reviewer already wrote `invoice.assigned_for_review`; it now
+notifies first and records `notified` on that row, `POST /assign` answers
+`reviewer_notified`, the toast says when nobody was told, and the Activity list
+reloads to show the row with the assignee and whether they were notified.
+
+**A phone (≤640px).** The three regions stay (§181: decisions on screen when
+the dialog opens, nothing pinned over content), rebalanced: the dialog takes
+the screen's height, the preview 40% of it with a link to open the bill full
+size, the footer up to 65% so the reason and Save fit without their own scroll,
+and a tighter header. Rejected: one scrolling column, which put Approve below
+the activity and chat sections, the problem the footer was built to fix.
+
+**Tables and names.** The invoice table keeps every column (§590) but orders
+them number, vendor, amount, due date, Status, Assigned To, Description, PO #;
+`DataTable` pins its empty-row message to the visible region. The Activity list
+names every diffed column in words and shows an id field as linked / not linked
+(`utils/invoiceChangeLabels.ts`). A sidebar group lands on its first child, so
+Treasury now leads with Bank Reconciliation and Insights with Report Builder.
+
+Open: mobile's dashboard label and to-do list, aging for bills in review, and
+Assigned To at exactly 1280px (`docs/followups.md`).
+
 ## 703. A second workspace is joined only by the account's own act: an invitation it accepts signed in, or a workspace it creates signed in (#614 Phase 3)
 
 **Context.** Phase 2 (§698) made every session act through one membership and

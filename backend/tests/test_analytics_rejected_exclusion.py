@@ -400,22 +400,41 @@ async def test_headline_dpo_uses_the_reporting_rollups(realdb):
 
 @pytest.mark.asyncio
 async def test_dashboard_total_amount_and_cfo_total_spend_are_different_populations(realdb):
-    """Regression test for issue #131 part 2 (ambiguous KPI labels).
+    """Regression test for issue #131 part 2 (ambiguous KPI labels), as amended
+    by decisions §702.
 
-    The dashboard's "Total Amount" KPI (`total_amount`) and the CFO
-    analytics "total spend" figure (`total_spend`) are NOT the same
-    population — this pins down the exact contrast so the two labels never
-    drift back into looking interchangeable: `total_amount` is a naive sum
-    across every invoice regardless of status, while `total_spend` excludes
-    `rejected`. A rejected invoice must inflate the former but not the
-    latter."""
+    The dashboard's "Total billed" KPI (`total_amount`) and the CFO analytics
+    "total spend" figure (`total_spend`) are still NOT the same population:
+    `total_spend` is windowed to `period_days`, the dashboard figure has no
+    date bound. Since §702 both leave a rejected invoice out (the dashboard
+    figure used to count it, labelled "All Invoices"), so a rejected invoice
+    now inflates neither, and an approved invoice dated outside the CFO
+    window counts on the dashboard only."""
     await _seed_vendor_invoices(realdb)
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    async with mk() as s:
+        s.add(
+            Invoice(
+                organization_id=org_id,
+                entity_id=await _default_entity_id(s),
+                invoice_number="REJX-OLD",
+                vendor_name="ZZ Rejection Co",
+                amount=Decimal("500.00"),
+                currency="USD",
+                status=InvoiceStatus.approved,
+                invoice_date=date.today() - timedelta(days=400),
+            )
+        )
+        await s.commit()
     async with realdb.client(key=TENANT, role="admin") as c:
         dashboard_body = (await c.get("/api/dashboard")).json()
     async with realdb.client(key=TENANT, role="cfo") as c:
         cfo_body = (await c.get("/api/analytics/cfo")).json()
 
-    # total_amount (dashboard) counts BOTH invoices: 1000 approved + 9000 rejected.
-    assert Decimal(str(dashboard_body["total_amount"])) == Decimal("10000")
-    # total_spend (CFO analytics) counts only the approved one — rejected excluded.
+    # total_amount (dashboard): 1000 approved + 500 approved-but-old; the 9000
+    # rejected is not a bill anyone owes.
+    assert Decimal(str(dashboard_body["total_amount"])) == Decimal("1500")
+    assert Decimal(str(dashboard_body["reporting"]["total_amount"])) == Decimal("1500")
+    # total_spend (CFO analytics): only the in-window approved one.
     assert Decimal(str(cfo_body["total_spend"])) == Decimal("1000")
