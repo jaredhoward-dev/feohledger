@@ -37102,9 +37102,10 @@ to change the account another relies on (item 5).
     admin is not kept for a leaver: the row says so (`left_without_admin`).
   * *Detach* withdraws the partner's pending invitations before it lists who
     joined, under the child's row lock, which acceptance of a partner
-    invitation also takes (shared) before the invitation's own lock; it is
-    refused only when it would end the child's last admin that the
-    partner's staff did not add themselves; it answers how many it ended.
+    invitation also takes (shared) before the invitation's own lock; it
+    answers how many it ended. (It was refused when it would end the child's
+    last admin the partner's staff did not add themselves; the Owner model
+    below removed that refusal.)
   * *Only a provisioned link lets a partner grant money roles.*
     `organizations.partner_link_via` records how the current link was made
     (`provision` / `attach`, cleared on detach); a re-attach by link code
@@ -37153,10 +37154,10 @@ to change the account another relies on (item 5).
     fresh link and expiry, `DELETE …/{id}` withdraws it (recorded in the child
     first, then in the partner). The partner page shows them.
   * *A detach says what it ends before the click.* `GET /api/partner/children/
-    {id}/detach-preview` counts the staff who would lose access and the
-    pending invitations that would be withdrawn, and whether the detach would
-    be refused for leaving no admin; the confirmation dialog states them, and
-    the detach itself re-counts under its lock.
+    {id}/detach-preview` names the staff who would lose access and counts the
+    pending invitations that would be withdrawn; the confirmation dialog
+    states them, and the detach itself re-counts under its lock. What it says
+    about admins and the owner is under the Owner model below.
   * *The audit view names the partner* on a row that came through one
     (`details.partner_name`, written on the partner invitation, its re-send
     and withdrawal, its acceptance, `partner.members_ended` and the unlink).
@@ -37210,9 +37211,9 @@ to change the account another relies on (item 5).
     deactivation keeps the original end time.
   * *Offboarding differs from detach on purpose.* A firm's leaver loses client
     access at once even as the client's last admin: someone who left the firm
-    keeping admin or CFO is worse than a workspace with no admin. The client's
-    users who manage users and the partner's admins are emailed, and every
-    page of the workspace says it has no admin and who to contact.
+    keeping admin or CFO is worse than a workspace with no admin. Who is
+    told, and what, is under the Owner model below (the no-admin notice and
+    emails).
   * *Accepted residuals.* The shared-account refusals on a rename, a name
     change and a password reset still say the account is shared: the action
     changes the account itself, so it must be refused for a shared one, and a
@@ -37324,9 +37325,33 @@ to change the account another relies on (item 5).
   * *Detach is no longer refused for the last admin* (it was `409
     partner_detach_leaves_no_admin`, above): the owner restores admin access
     themselves, so refusing kept the partner's people in a workspace it was
-    leaving for a risk that no longer exists. The preview still reports
-    `leaves_no_admin`, and an owner who is also the partner's staff keeps
-    their membership through a detach (`kept_owner` on the row).
+    leaving for a risk that no longer exists. An owner who is also the
+    partner's staff keeps their membership through a detach (`kept_owner` on
+    the row).
+  * *What the detach confirmation states.* Who on the partner's team loses
+    access there, by name and address (the child's owner is not among them
+    unless they are its interim owner), how many pending invitations are
+    withdrawn (never a pending owner invitation), that the workspace stands
+    alone with its data and its own users, and, as information that does not
+    block, when no independent admin would be left (`leaves_no_admin`): that
+    the child will have no admin of its own and its owner can restore admin
+    access; or, when it would have no owner either (`leaves_no_owner`: none
+    yet, or the interim owner yields), that the named client owner gets that
+    on accepting and support can set the owner until then.
+  * *The no-admin notice and emails read the independent-admin definition*
+    (below), as recovery and `left_without_admin` do, so a workspace whose
+    remaining admins a partner's team added is told it has no admin of its
+    own. Every page shows every user the notice (`/api/auth/me`
+    `workspace_without_admin`, `no_admin_dependent_only`), naming the owner
+    (`no_admin_owner`), who can restore admin access, and the managing
+    partner (`no_admin_contact`); support is named only while there is no
+    active owner. The owner sees **Restore admin access** instead. The emails
+    (best-effort after the change commits) go once each to the owner (how to
+    restore it), the child's remaining user managers (give one of their own
+    people admin, or the owner restores it) and the partner's admins (the
+    owner can restore it); with no owner yet, to the latter two, saying the
+    named client owner can once they accept, and support can set an owner if
+    that invitation expired.
   * *Leaving takes the account step-up* (`membership_leave`), like transfer
     and recovery: `api/auth.require_account_step_up` asks for the password
     (when the account has one and its workspace allows password sign-in) AND a

@@ -938,12 +938,33 @@ on both trails (`partner.child_detached` / `partner.parent_unlinked`).
 The partner's staff who joined the child through it lose that access, except
 the child's **owner** (decisions §703, Owner model), who keeps their membership
 even when they are also the partner's staff (`kept_owner` on the child's
-`partner.members_ended` row). A detach is **not** refused when it leaves the
-child with no admin: its owner restores their own admin access. The preview
-(`GET /api/partner/children/{child_id}/detach-preview`) still says so
-beforehand (`leaves_no_admin`). A detach concerns one child, so its
+`partner.members_ended` row); an **interim** owner (below) is not kept, and
+ownership yields. The partner's pending invitations into the child are
+withdrawn; a pending invitation that makes the client its owner is not. A
+detach is **not** refused when it leaves the child with no admin of its own:
+its owner restores their own admin access.
+
+**The detach confirmation** reads `GET
+/api/partner/children/{child_id}/detach-preview` before the click and states:
+how many of the partner's staff lose access there, **named** (full name and
+address, the partner's own people; the child's owner is not listed, unless they
+are its interim owner); how many pending invitations are withdrawn; that the
+workspace keeps its data and its own users and stands alone again; and, when
+no independent admin would be left (`leaves_no_admin`), that the child will
+have no admin of its own and its owner can restore their admin access from the
+notice in the workspace. When it would have no owner either
+(`leaves_no_owner`: none yet, or the interim owner yields), the line says the
+client owner the partner named gets that once they accept their invitation,
+and that FeohLedger support can set the owner until then. The detach itself
+re-counts under its lock. A detach concerns one child, so its
 `partner.members_ended` row is still written first and a failure refuses it
 (503).
+
+**When a child is left without an admin of its own** (a detach, or a staffer's
+offboarding below), every page of the child shows a notice naming its owner,
+who can restore their admin access, and the partner; the owner, the child's
+remaining user managers and the partner's admins are emailed
+([`user-management.md`](user-management.md) § The workspace owner).
 
 Removing or deactivating a staffer in the partner workspace (admin delete,
 bulk delete, deactivation, SCIM, the staffer leaving) ends what they hold in
@@ -1058,9 +1079,9 @@ table's empty row (decisions §501). API client: `frontend/src/lib/api/partner.t
 `frontend/src/lib/types/partner.ts`). Built from the shared `ui/` components.
 
 The page also carries the **provisioning** affordances: a **+ Create child tenant** toolbar button opening a `Modal` to
-provision a brand-new tenant under this partner (name / slug / admin email →
-`POST /api/partner/children/provision`; the result view reveals the one-time temp
-password with a copy button, shown only once), an **+ Attach child** toolbar
+provision a brand-new tenant under this partner (name / slug / client owner →
+`POST /api/partner/children/provision`; the result view says the owner was
+emailed a link to join, and when it expires, and never shows a password), an **+ Attach child** toolbar
 button opening a `Modal` to paste a child-issued code (`POST /api/partner/children`),
 and an armed two-click **Detach** `RowAction` per child row
 (`DELETE /api/partner/children/{id}`).

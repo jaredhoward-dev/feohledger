@@ -250,18 +250,42 @@ owner so (`is_owner`).
   (`POST /api/organization/owner/transfer`, `{"user_id", "step_up"}`), with the
   account step-up. Roles stay as they are: the new owner is not made an admin,
   and the old one keeps theirs. Audited `workspace.owner_transferred`.
-* **Recovering admin access.** In a workspace with no active admin (a partner's
-  leaver was its last one, or the owner dropped their own), every page shows a
-  notice, and the owner's offers to restore their admin access
-  (`can_recover_admin` on `/api/auth/me`). It takes the account step-up
+* **Recovering admin access.** In a workspace with no **independent** active
+  admin (below: none at all, or only admins a partner's team added; a
+  partner's leaver was its last one, or the owner dropped their own), the
+  owner can restore their admin access (`can_recover_admin` on
+  `/api/auth/me`). It takes the account step-up
   (`POST /api/organization/owner/recover`, `202`), then a link mailed to the
   owner's own address (single-use, 30 minutes), opened while signed in on that
   workspace (`/owner-recovery`, `POST /api/organization/owner/recover/confirm`):
   the owner gets the system `admin` role. Refused while the workspace has an
-  active admin (`409 workspace_has_admin`); a used, expired or someone else's
-  link is `410 owner_recovery_invalid`. Audited
+  independent admin (`409 workspace_has_admin`); a used, expired or someone
+  else's link is `410 owner_recovery_invalid`. Audited
   `workspace.admin_recovery_requested` and `workspace.admin_recovered`; the
-  workspace's other user managers and its partner's admins are emailed.
+  workspace's other user managers and its partner's admins are emailed that
+  the owner restored their admin access.
+* **The no-admin notice, on every page.** While no independent admin is left,
+  `/api/auth/me` reports `workspace_without_admin` (with
+  `no_admin_dependent_only` when admins remain but a partner's team added all
+  of them) and every user sees a notice at the top of each page
+  (`layout/NoAdminNotice`). It says the workspace has no admin (or none of its
+  own) and names who can act: the **owner** by name (`no_admin_owner`), who
+  can restore their admin access, and the managing **partner**
+  (`no_admin_contact`), if there is one. Only while the workspace has no
+  active owner (a partner's client owner has not joined yet) does it point at
+  the partner and FeohLedger support instead. The owner sees their own
+  version, with **Restore admin access**.
+* **The no-admin emails.** When a partner's leaver leaves a client workspace
+  with no independent admin (offboarding or detach), one email goes to each
+  of: the owner, told how to restore their admin access (the notice's
+  **Restore admin access**, then the mailed link); the workspace's remaining
+  members who manage users, told they can give one of the workspace's own
+  people the admin role and that the owner can restore their access; and the
+  partner's admins, told the owner can restore it. With no owner yet, all of
+  them are told the client owner gets that once they accept their invitation,
+  and that support can set the owner if the invitation has expired
+  (`partner_staff.notify_left_without_admin`, best-effort after the change
+  commits).
 * **The operator** sets an owner when neither can (no owner, a lost account, an
   expired handover): `scripts/set_workspace_owner.py --slug --email --reason`,
   for an active member only, recorded `workspace.owner_set_by_operator` first.
@@ -325,7 +349,10 @@ SSO configuration, provider credentials, webhook subscriptions, custom domains
 and email intake (`services/config_suspension`). A suspended item works as if
 it were not configured (no SSO sign-in, and SSO-only no longer closes the
 password; credentials read as absent; no webhook deliveries; the domain does
-not resolve; intake mail is not ingested). Admins see a banner with the count
+not resolve and is no passkey host or sign-in link; intake mail is not
+ingested). A webhook delivery that was already queued is dead-lettered with
+nothing sent; it stays in the delivery log, and once the subscription is
+re-confirmed an admin can send it with **Redeliver**. Admins see a banner with the count
 (`/api/auth/me` `suspended_config_count`) and the list (`GET
 /api/organization/suspended-config`); the owner or an independent admin
 re-confirms each item (`POST /api/organization/suspended-config/{id}/confirm`,
