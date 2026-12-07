@@ -645,6 +645,7 @@ test.describe('signup happy path (UI + Mailpit)', () => {
 		await page.getByPlaceholder('acme').fill(slug);
 		await page.getByLabel('Your name').fill('Happy Admin');
 		await page.getByLabel('Email').fill(email);
+		await acceptSignupTerms(page);
 		await expect(page.locator('small.hint.ok')).toBeVisible({ timeout: 5_000 });
 		await page.getByRole('button', { name: 'Send verification email' }).click();
 		await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible({
@@ -731,6 +732,7 @@ test.describe('signup happy path (UI + Mailpit)', () => {
 		await page.getByPlaceholder('acme').fill(slug);
 		await page.getByLabel('Your name').fill('Duplicate Admin');
 		await page.getByLabel('Email').fill(email);
+		await acceptSignupTerms(page);
 		await expect(page.locator('small.hint.ok')).toBeVisible({ timeout: 5_000 });
 		await page.getByRole('button', { name: 'Send verification email' }).click();
 		await expect(page.getByRole('heading', { name: 'Check your email' })).toBeVisible({
