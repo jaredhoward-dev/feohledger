@@ -140,22 +140,18 @@ def awaiting_seats(
 
 
 async def _load_candidates(organization_id: uuid.UUID, ids: set[str] | None) -> list:
-    """Active control-plane users of the org, with roles loaded and
-    ``effective_permissions`` computed as ``deps.get_current_user`` does, so
-    ``review.review_refusals`` judges each exactly as it would the signed-in
-    user. ``ids`` limits the load to those users; ``None`` loads the org."""
-    from sqlalchemy import select
-    from sqlalchemy.orm import selectinload
-
+    """Active members of the org, each bound to its membership there and with
+    ``effective_permissions`` computed from THAT membership's roles as
+    ``deps.get_current_user`` does, so ``review.review_refusals`` judges each
+    exactly as it would the signed-in user — never by the account's roles in
+    another workspace (#614 Phase 2, decisions §698). ``ids`` limits the load
+    to those users; ``None`` loads the org."""
     from app.api.permissions import effective_permissions
     from app.database import control_session_factory
     from app.models.user import User
+    from app.services.memberships import bound_members, members_query
 
-    query = (
-        select(User)
-        .options(selectinload(User.roles))
-        .where(User.organization_id == organization_id, User.is_active == True)  # noqa: E712
-    )
+    query = members_query(organization_id)
     if ids is not None:
         uuids = []
         for uid in ids:
@@ -167,7 +163,7 @@ async def _load_candidates(organization_id: uuid.UUID, ids: set[str] | None) -> 
             return []
         query = query.where(User.id.in_(uuids))
     async with control_session_factory() as ctrl_db:
-        users = list((await ctrl_db.execute(query)).scalars().all())
+        users = await bound_members(ctrl_db, query)
         for user in users:
             user.effective_permissions = effective_permissions(user.roles)
     return users
@@ -213,7 +209,9 @@ async def awaiting_approver_ids(
         excluded.add(str(actor_id))
 
     if named:
-        wanted: set[str] | None = set(named) | set((await active_delegates(named)).values())
+        wanted: set[str] | None = set(named) | set(
+            (await active_delegates(named, invoice.organization_id)).values()
+        )
         wanted -= excluded
         if not wanted:
             return []

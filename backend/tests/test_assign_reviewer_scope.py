@@ -195,7 +195,9 @@ async def ooo_users(realdb):
     removed on teardown (control-plane rows persist across tests)."""
     from sqlalchemy import delete
 
-    from app.models.user import Role, UserRole
+    from app.models.membership import Membership
+    from app.models.user import Role
+    from tests.members import add_member
 
     mk = realdb.control_sessionmaker()
     org_id = realdb.info(TENANT).org_id
@@ -228,7 +230,7 @@ async def ooo_users(realdb):
                 .first()
             )
             assert system_role is not None, role
-            s.add(UserRole(user_id=uid, role_id=system_role.id))
+            await add_member(s, await s.get(User, uid), role_ids=[system_role.id])
             await s.commit()
         created.append(uid)
         return uid
@@ -236,7 +238,8 @@ async def ooo_users(realdb):
     yield _make
 
     async with mk() as s:
-        await s.execute(delete(UserRole).where(UserRole.user_id.in_(created)))
+        # A membership's role grants cascade with it.
+        await s.execute(delete(Membership).where(Membership.user_id.in_(created)))
         await s.execute(delete(User).where(User.id.in_(created)))
         await s.commit()
 

@@ -31,6 +31,7 @@ from joserfc import jwt
 from joserfc.jwk import OctKey
 
 from app.config import settings
+from app.utils import jwt_hs256
 
 
 def _mint(payload: dict, *, key: str | None = None, algorithm: str = "HS256") -> str:
@@ -54,6 +55,21 @@ def _employee_payload(*, org_id: uuid.UUID | None = None, exp_offset_s: int = 30
         "jti": str(uuid.uuid4()),
         "exp": datetime.now(UTC) + timedelta(seconds=exp_offset_s),
     }
+
+
+def _resolver_db(user, org_id) -> AsyncMock:
+    """A control session for `get_authenticated_user`: the account read
+    answers ``user``, the session-membership read (#614 Phase 2) an active
+    membership of it in ``org_id``."""
+    membership = SimpleNamespace(
+        id=uuid.uuid4(), user_id=user.id, organization_id=org_id, is_active=True, roles=[]
+    )
+    user_result, membership_result = MagicMock(), MagicMock()
+    user_result.scalar_one_or_none = MagicMock(return_value=user)
+    membership_result.scalar_one_or_none = MagicMock(return_value=membership)
+    db = AsyncMock()
+    db.execute = AsyncMock(side_effect=[user_result, membership_result])
+    return db
 
 
 def _vendor_payload(exp_offset_s: int = 300) -> dict:
@@ -218,13 +234,10 @@ async def test_employee_endpoint_treats_missing_typ_as_user():
     user_id = uuid.UUID(payload["sub"])
     token = _mint(payload)
 
-    # get_current_user computes user.effective_permissions = effective_permissions(
-    # user.roles) for the granular-permissions layer, so the resolved user needs roles.
-    fake_user = SimpleNamespace(id=user_id, is_active=True, organization_id=uuid.uuid4(), roles=[])
-    result = MagicMock()
-    result.scalar_one_or_none = MagicMock(return_value=fake_user)
-    db = AsyncMock()
-    db.execute = AsyncMock(return_value=result)
+    # get_current_user computes user.effective_permissions from the session
+    # membership's roles, so the resolver also reads that membership.
+    fake_user = SimpleNamespace(id=user_id, is_active=True, organization_id=uuid.uuid4())
+    db = _resolver_db(fake_user, uuid.UUID(payload["org"]))
 
     with patch("app.api.deps.is_token_blocked", AsyncMock(return_value=False)):
         u = await get_authenticated_user(authorization=f"Bearer {token}", db=db)
@@ -397,16 +410,19 @@ async def test_mfa_challenge_token_cannot_act_as_access_token():
     from app.api.deps import get_authenticated_user
     from app.services.mfa import create_challenge_token
 
-    user_id = uuid.uuid4()
-    # Use the REAL production helper so the test tracks the live token shape.
-    token = create_challenge_token(user_id)
+    user_id, org_id = uuid.uuid4(), uuid.uuid4()
+    # Use the REAL production helper so the test tracks the live token shape,
+    # plus an `org` claim: a challenge carries none, and since #614 Phase 2 a
+    # claim-less token would also fail the session-membership read. With it,
+    # that read succeeds and only the type check is left to refuse.
+    claims = jwt_hs256.decode(create_challenge_token(user_id, uuid.uuid4()))
+    claims["org"] = str(org_id)
+    token = jwt_hs256.encode(claims)
 
-    # Resolve to a real active user — a regression would now SUCCEED here.
-    fake_user = SimpleNamespace(id=user_id, is_active=True, organization_id=uuid.uuid4(), roles=[])
-    result = MagicMock()
-    result.scalar_one_or_none = MagicMock(return_value=fake_user)
-    db = AsyncMock()
-    db.execute = AsyncMock(return_value=result)
+    # Resolve to a real active user and membership — a regression would now
+    # SUCCEED here.
+    fake_user = SimpleNamespace(id=user_id, is_active=True, organization_id=org_id)
+    db = _resolver_db(fake_user, org_id)
 
     with patch("app.api.deps.is_token_blocked", AsyncMock(return_value=False)):
         with pytest.raises(HTTPException) as exc:
@@ -423,16 +439,14 @@ async def test_vendor_mfa_challenge_token_cannot_act_as_access_token():
     from app.api.deps import get_authenticated_user
     from app.services.mfa import create_vendor_challenge_token
 
-    subject_id = uuid.uuid4()
-    token = create_vendor_challenge_token(subject_id)
+    subject_id, org_id = uuid.uuid4(), uuid.uuid4()
+    # With an `org` claim, as above, so only the type check can refuse.
+    claims = jwt_hs256.decode(create_vendor_challenge_token(subject_id))
+    claims["org"] = str(org_id)
+    token = jwt_hs256.encode(claims)
 
-    fake_user = SimpleNamespace(
-        id=subject_id, is_active=True, organization_id=uuid.uuid4(), roles=[]
-    )
-    result = MagicMock()
-    result.scalar_one_or_none = MagicMock(return_value=fake_user)
-    db = AsyncMock()
-    db.execute = AsyncMock(return_value=result)
+    fake_user = SimpleNamespace(id=subject_id, is_active=True, organization_id=org_id)
+    db = _resolver_db(fake_user, org_id)
 
     with patch("app.api.deps.is_token_blocked", AsyncMock(return_value=False)):
         with pytest.raises(HTTPException) as exc:

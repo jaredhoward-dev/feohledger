@@ -31,6 +31,7 @@ from app.models.user import User
 from app.models.workflow import AuditLog
 from app.services.email_adapters.console_adapter import ConsoleAdapter
 from app.utils.detached_tasks import drain_detached
+from tests.members import add_member
 
 TENANT = "a"
 TEMPLATE = "https://{slug}.feohledger.test"
@@ -55,7 +56,9 @@ async def account(realdb):
     persist across the slot, so nothing here reuses one). Removed afterwards."""
     created: list[uuid.UUID] = []
 
-    async def _make(*, active: bool = True, locale: str | None = None) -> User:
+    async def _make(
+        *, active: bool = True, member_active: bool = True, locale: str | None = None
+    ) -> User:
         user = User(
             id=uuid.uuid4(),
             email=f"lookup-{uuid.uuid4().hex[:10]}@example.test",
@@ -68,6 +71,10 @@ async def account(realdb):
         )
         async with realdb.control_sessionmaker()() as s:
             s.add(user)
+            await s.flush()
+            # Its home membership (#614 Phase 2); the workspace ends THIS to
+            # remove someone, leaving the account switched on.
+            await add_member(s, user, is_active=member_active)
             await s.commit()
         created.append(user.id)
         return user
@@ -139,8 +146,11 @@ async def test_the_email_is_in_the_accounts_own_language_first(realdb, sent, acc
 
 
 @pytest.mark.asyncio
-async def test_a_deactivated_account_is_answered_alike_and_not_emailed(realdb, sent, account):
-    user = await account(active=False)
+@pytest.mark.parametrize("ended", ["account", "membership"])
+async def test_a_deactivated_account_is_answered_alike_and_not_emailed(
+    realdb, sent, account, ended
+):
+    user = await (account(active=False) if ended == "account" else account(member_active=False))
     resp = await _post(realdb, user.email)
     await drain_detached()
     assert resp.status_code == 200

@@ -83,6 +83,7 @@ from app.config import settings
 from app.database import _make_tenant_url, control_session_factory
 from app.db_engine import create_async_engine
 from app.models.invoice import Invoice
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.payment import Payment
 from app.models.user import Role, User, UserRole
@@ -375,10 +376,13 @@ async def _load_users(org_id: uuid.UUID, control_factory) -> _Users | None:
     async with control_factory() as ctrl:
         rows = (
             await ctrl.execute(
+                # Role holders IN this workspace: the grant is on their
+                # membership here (#614 Phase 2), never another workspace's.
                 select(Role.name, User.id, User.full_name)
                 .join(UserRole, UserRole.role_id == Role.id)
-                .join(User, User.id == UserRole.user_id)
-                .where(User.organization_id == org_id, Role.name.in_(_ROLES))
+                .join(Membership, Membership.id == UserRole.membership_id)
+                .join(User, User.id == Membership.user_id)
+                .where(Membership.organization_id == org_id, Role.name.in_(_ROLES))
                 .order_by(User.created_at, User.id)
             )
         ).all()

@@ -59,6 +59,7 @@ pnpm erp:up                   # fake ERP server (fake-erp :12112, opt-in `erp` p
 pnpm test:erp                 # ERP adapter e2e (tests-e2e/erp/) — real HTTP against fake-erp; skips if it's down
 pnpm test:erp:xero-live       # opt-in, read-only contract check against REAL Xero (connected acme tenant); local only, never CI
 pnpm test:erp:qbo-live        # same for REAL QuickBooks Online (acme connected to a sandbox company); read-only, local only, never CI
+pnpm test:extraction:smoke    # the post-deploy extraction smoke (deploy.sh's last step): a synthetic invoice through real platform extraction; mock locally unless your own key is in backend/.env
 pnpm gen:qbo-recordings       # record scrubbed real QuickBooks payment shapes from a SANDBOX company (writes there) into tools/fake-erp/fixtures/qbo_recorded/ for CI's replay
 pnpm commerce:up              # fake commerce platforms (fake-commerce :12113, opt-in `commerce` profile) for the commerce adapters (commerce:down / commerce:logs too)
 pnpm test:commerce            # commerce e2e (tests-e2e/commerce/) — mock path always; provider specs skip if fake-commerce is down

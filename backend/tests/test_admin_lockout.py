@@ -21,12 +21,14 @@ import uuid
 import pytest
 from sqlalchemy import delete, select, text
 
+from app.models.membership import Membership
 from app.models.user import Role, User, UserRole
 from app.services.admin_lockout import (
     LastAdminLockout,
     guard_against_last_admin_lockout,
     removes_active_admin,
 )
+from tests.members import add_member
 
 # --- the pure rule ------------------------------------------------------------
 
@@ -105,19 +107,26 @@ async def test_two_admins_demoting_each_other_cannot_both_succeed(realdb):
 
     b_id = uuid.uuid4()
     async with mk() as s:
-        s.add(
-            User(
-                id=b_id,
-                email=f"race-admin-{b_id}@acme.test",
-                full_name="Race Admin",
-                hashed_password=None,
-                organization_id=org_id,
-                is_active=True,
-                must_change_password=False,
-            )
+        b = User(
+            id=b_id,
+            email=f"race-admin-{b_id}@acme.test",
+            full_name="Race Admin",
+            hashed_password=None,
+            organization_id=org_id,
+            is_active=True,
+            must_change_password=False,
         )
+        s.add(b)
         await s.flush()
-        s.add(UserRole(user_id=b_id, role_id=admin_role_id))
+        # Admin through its membership in the workspace (#614 Phase 2).
+        b_membership_id = (await add_member(s, b, role_ids=[admin_role_id])).id
+        a_membership_id = (
+            await s.execute(
+                select(Membership.id).where(
+                    Membership.user_id == a_id, Membership.organization_id == org_id
+                )
+            )
+        ).scalar_one()
         await s.commit()
 
     try:
@@ -126,7 +135,7 @@ async def test_two_admins_demoting_each_other_cannot_both_succeed(realdb):
             # demotion is applied but NOT committed — the window the old
             # unlocked count raced in.
             await guard_against_last_admin_lockout(first, **_demotion(org_id, b_id))
-            await first.execute(delete(UserRole).where(UserRole.user_id == b_id))
+            await first.execute(delete(UserRole).where(UserRole.membership_id == b_membership_id))
 
             # Second, concurrently: B demotes A. Unlocked, it would count B as
             # an active admin (the first demotion is not visible yet) and pass.
@@ -149,7 +158,7 @@ async def test_two_admins_demoting_each_other_cannot_both_succeed(realdb):
                     await s.execute(
                         select(Role.name)
                         .join(UserRole, UserRole.role_id == Role.id)
-                        .where(UserRole.user_id == a_id)
+                        .where(UserRole.membership_id == a_membership_id)
                     )
                 )
                 .scalars()
@@ -158,7 +167,7 @@ async def test_two_admins_demoting_each_other_cannot_both_succeed(realdb):
         assert "admin" in a_roles
     finally:
         async with mk() as s:
-            await s.execute(delete(UserRole).where(UserRole.user_id == b_id))
+            # The membership and its role grants cascade with the account.
             await s.execute(delete(User).where(User.id == b_id))
             await s.commit()
 

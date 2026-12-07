@@ -480,6 +480,21 @@ def _call_failure(exc: Exception) -> str:
     return f"API call failed: {type(exc).__name__}"
 
 
+def _log_detail(exc: Exception) -> str:
+    """What the server log adds to :func:`_call_failure`: the API's stable
+    ``error.details.error_code``, when it sends one.
+
+    A code from a fixed vocabulary, so PII-free by construction, and it names
+    the cause where ``error.type`` only names the class. The API's prose
+    (``error.message``) still stays out (decisions §638, §699): the request
+    carries the tenant's document, chart of accounts and RAG neighbours, and
+    the prose can echo any of them. ``scripts/smoke_extraction.py`` prints it,
+    because what it sends is synthetic.
+    """
+    code = getattr(exc, "error_code", None) if isinstance(exc, anthropic.APIStatusError) else None
+    return f", error_code={code}" if isinstance(code, str) and code else ""
+
+
 def _call_reason(exc: Exception) -> str:
     """The reader-facing failure reason for a failed call (``base.INVOICE_REASON_*``).
 
@@ -626,7 +641,7 @@ class ClaudeVisionAdapter(ExtractionAdapter):
             message = await _create(self.config, body, label="extraction")
         except Exception as exc:  # never raises: every failure is a coded result
             error = _call_failure(exc)
-            logger.warning("claude_vision extract: %s", error)
+            logger.warning("claude_vision extract: %s%s", error, _log_detail(exc))
             return ExtractionResult(
                 success=False, error=error, provider=self.provider_name, reason=_call_reason(exc)
             )
@@ -745,7 +760,7 @@ class ClaudeVisionAdapter(ExtractionAdapter):
             message = await _create(self.config, body, label="statement extraction")
         except Exception as exc:  # never raises: every failure is a coded result
             error = _call_failure(exc)
-            logger.warning("claude_vision extract_statement: %s", error)
+            logger.warning("claude_vision extract_statement: %s%s", error, _log_detail(exc))
             return StatementExtractionResult(
                 available=True,
                 provider=self.provider_name,

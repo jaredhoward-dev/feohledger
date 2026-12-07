@@ -174,7 +174,7 @@ CHANGELOG: tuple[ChangelogEntry, ...] = (
     # A new § 3 row, not a notice: § 3 lists providers nobody's data reaches
     # until they are switched on, and moving one to § 2 is the notice event
     # (§ 9). Push to phones is an instance-wide switch, so turning it on is
-    # that move and gets its own notice=True entry (decisions §698).
+    # that move and gets its own notice=True entry (decisions §700).
     ChangelogEntry(
         id="2026-12-06-firebase-cloud-messaging",
         published_on=date(2026, 12, 6),

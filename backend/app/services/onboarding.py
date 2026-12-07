@@ -59,6 +59,7 @@ from dataclasses import asdict, dataclass
 from sqlalchemy import exists, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.vendor import Vendor
@@ -175,10 +176,16 @@ async def compute_onboarding(
     """Read every flag for ``org``. A handful of small queries, no writes."""
     settings = org.settings or {}
 
+    # Active MEMBERS of the workspace (#614 Phase 2): an active membership here
+    # on an account that is not switched off.
     active_users = (
         await control_db.execute(
-            select(func.count(User.id)).where(
-                User.organization_id == org.id, User.is_active.is_(True)
+            select(func.count(Membership.id))
+            .join(User, User.id == Membership.user_id)
+            .where(
+                Membership.organization_id == org.id,
+                Membership.is_active.is_(True),
+                User.is_active.is_(True),
             )
         )
     ).scalar_one()

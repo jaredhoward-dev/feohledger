@@ -780,6 +780,51 @@ async def test_the_provider_error_message_stays_out_of_the_result(monkeypatch):
     assert result.error == "Claude API error 400: invalid_request_error, request_id=req_fake"
 
 
+async def test_the_failure_log_line_adds_the_error_code_but_never_the_prose(monkeypatch, caplog):
+    """The server log names the cause by the API's stable ``error_code`` so a
+    failure is diagnosable from logs; the prose stays out (decisions §699)."""
+    import anthropic
+    import httpx2
+
+    body = {
+        "type": "error",
+        "error": {
+            "type": "invalid_request_error",
+            "message": "Acme Corp invoice INV-77 is not a valid PDF",
+            "details": {"error_code": "invalid_pdf"},
+        },
+    }
+    response = httpx2.Response(
+        400,
+        json=body,
+        headers={"request-id": "req_fake"},
+        request=httpx2.Request("POST", "https://claude.invalid/v1/messages"),
+    )
+    _stub(monkeypatch, anthropic.BadRequestError("Error code: 400", response=response, body=body))
+    logger = "app.services.extraction_adapters.claude_vision"
+    with caplog.at_level("WARNING", logger=logger):
+        result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+
+    # The stored failure is unchanged: what an AP user's activity reads.
+    assert result.error == "Claude API error 400: invalid_request_error, request_id=req_fake"
+    lines = [r.getMessage() for r in caplog.records if r.name == logger]
+    assert lines == [
+        "claude_vision extract: Claude API error 400: invalid_request_error, "
+        "request_id=req_fake, error_code=invalid_pdf"
+    ]
+
+
+async def test_a_failure_without_an_error_code_logs_as_before(monkeypatch, caplog):
+    _stub(monkeypatch, api_status_error(400, message="Acme Corp INV-77"))
+    logger = "app.services.extraction_adapters.claude_vision"
+    with caplog.at_level("WARNING", logger=logger):
+        await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    lines = [r.getMessage() for r in caplog.records if r.name == logger]
+    assert lines == [
+        "claude_vision extract: Claude API error 400: invalid_request_error, request_id=req_fake"
+    ]
+
+
 # The 400 every v0.10.0 read got (decisions §696), word for word.
 _GRAMMAR_TOO_LARGE = (
     "The compiled grammar is too large, which would cause performance issues. "

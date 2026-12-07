@@ -564,7 +564,7 @@ async def _identity_gates(
         check_segregation(invoice, actor_id, approval_config)
     except HTTPException as exc:
         if sole_user is None:
-            sole_user = SoleUserLookup(actor_id)
+            sole_user = SoleUserLookup(actor_id, invoice.organization_id)
         if isinstance(exc.detail, dict) and await sole_user():
             # A one-person workspace has no one else to approve: the client
             # appends the way out (decisions §672).
@@ -578,7 +578,11 @@ async def _identity_gates(
                 instance, invoice, approval_config, org_settings=org_settings
             )
             delegates = await chain_conflict_delegates(
-                levels, refused, start=start, approvers=approvers
+                levels,
+                refused,
+                organization_id=invoice.organization_id,
+                start=start,
+                approvers=approvers,
             )
             held = [
                 c
@@ -626,7 +630,9 @@ async def _identity_gates(
         specific_ids = approval_config.get("approver_ids") or (
             [approval_config["approver_id"]] if approval_config.get("approver_id") else []
         )
-        await check_level_approver(specific_ids, actor_id, approvers=approvers)
+        await check_level_approver(
+            specific_ids, actor_id, organization_id=invoice.organization_id, approvers=approvers
+        )
 
 
 async def _named_others(
@@ -743,7 +749,10 @@ async def _chain_level_gate(
     current = chain_state.get("current_level", 0)
     if current < len(levels):
         await check_level_approver(
-            levels[current].get("approver_ids", []), actor_id, approvers=approvers
+            levels[current].get("approver_ids", []),
+            actor_id,
+            organization_id=invoice.organization_id,
+            approvers=approvers,
         )
     return current
 
@@ -917,7 +926,9 @@ async def review_refusals_by_invoice(
     if approvers is None:
         approvers = ApproverLookup()
     # One sole-user answer for the whole page, read only if a row is refused.
-    sole_user = SoleUserLookup(actor.id)
+    # A page is one tenant's invoices, so one workspace: theirs.
+    workspace_id = next((inv.organization_id for inv in invoices), None)
+    sole_user = SoleUserLookup(actor.id, workspace_id)
     return {
         inv.id: await review_refusals(
             db,
@@ -1709,8 +1720,10 @@ async def delegate_refusal(
     named-approver step or chain level) instead of restating them. A delegate
     who would be refused is not handed the invoice (decisions §511).
 
-    ``delegate`` is a control-plane ``User`` with ``roles`` loaded; its
-    effective permissions are derived here, as ``get_current_user`` would.
+    ``delegate`` is a control-plane ``User`` bound to its membership in the
+    invoice's workspace (``delegation.eligible_delegate_of`` loads it that way);
+    its effective permissions are derived here from THAT membership's roles, as
+    ``get_current_user`` would.
     """
     from app.api.permissions import effective_permissions
 
@@ -1802,7 +1815,8 @@ async def assign_reviewer(
     :func:`segregated_from_approving` names.
 
     The delegate is followed only when ``delegation.eligible_delegate_of``
-    passes them TODAY (active, same org, holds ``invoice.approve``) AND
+    passes them TODAY (an active member of the invoice's workspace holding
+    ``invoice.approve`` there) AND
     :func:`delegate_refusal` finds nothing in this invoice's approval gates that
     would refuse them (segregation of duties, the money gates, a named-approver
     step). Otherwise the original reviewer keeps it and the audit row carries no
@@ -1826,7 +1840,7 @@ async def assign_reviewer(
     if control_db is not None:
         from app.services.delegation import eligible_delegate_of
 
-        delegate = await eligible_delegate_of(reviewer_id, control_db)
+        delegate = await eligible_delegate_of(reviewer_id, control_db, invoice.organization_id)
         if delegate is not None and (
             await delegate_refusal(db, invoice, delegate, org_settings=org_settings) is None
         ):

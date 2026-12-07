@@ -18,7 +18,7 @@ from sqlalchemy import delete, select, update
 
 from app.models.organization import Organization
 from app.models.subprocessor_notice import SubprocessorNotice
-from app.models.user import Role, User, UserRole
+from app.models.user import Role, User
 from app.models.workflow import AuditLog
 from app.services import subprocessor_notices as sn
 from app.services.subprocessor_changelog import (
@@ -27,6 +27,7 @@ from app.services.subprocessor_changelog import (
     ChangelogEntry,
 )
 from app.services.sweep_health import SWEEP_ENABLED_FLAGS, SWEEP_SUBPROCESSOR_NOTICES
+from tests.members import add_member
 
 NOW = datetime.now(UTC)
 TODAY = NOW.date()
@@ -236,19 +237,19 @@ async def test_one_unreachable_admin_does_not_stop_the_others(
                 select(Role.id).where(Role.name == "admin", Role.organization_id.is_(None))
             )
         ).scalar_one()
-        s.add(
-            User(
-                id=extra_id,
-                email=extra_email,
-                full_name="Second Admin",
-                hashed_password=None,
-                is_active=True,
-                organization_id=info.org_id,
-                must_change_password=False,
-            )
+        extra = User(
+            id=extra_id,
+            email=extra_email,
+            full_name="Second Admin",
+            hashed_password=None,
+            is_active=True,
+            organization_id=info.org_id,
+            must_change_password=False,
         )
+        s.add(extra)
         await s.flush()
-        s.add(UserRole(user_id=extra_id, role_id=admin_role))
+        # Admin through its membership in the workspace (#614 Phase 2).
+        await add_member(s, extra, role_ids=[admin_role])
         await s.commit()
     try:
         box = _Outbox(fail_for={extra_email})
@@ -272,7 +273,7 @@ async def test_one_unreachable_admin_does_not_stop_the_others(
         assert result.failures == 0
     finally:
         async with realdb.control_sessionmaker()() as s:
-            await s.execute(delete(UserRole).where(UserRole.user_id == extra_id))
+            # The membership and its grant cascade with the account.
             await s.execute(delete(User).where(User.id == extra_id))
             await s.commit()
 
@@ -721,19 +722,19 @@ async def test_a_resend_by_hand_closes_a_partly_delivered_notice(
                 select(Role.id).where(Role.name == "admin", Role.organization_id.is_(None))
             )
         ).scalar_one()
-        s.add(
-            User(
-                id=extra_id,
-                email=extra_email,
-                full_name="Missed Admin",
-                hashed_password=None,
-                is_active=True,
-                organization_id=info.org_id,
-                must_change_password=False,
-            )
+        extra = User(
+            id=extra_id,
+            email=extra_email,
+            full_name="Missed Admin",
+            hashed_password=None,
+            is_active=True,
+            organization_id=info.org_id,
+            must_change_password=False,
         )
+        s.add(extra)
         await s.flush()
-        s.add(UserRole(user_id=extra_id, role_id=admin_role))
+        # Admin through its membership in the workspace (#614 Phase 2).
+        await add_member(s, extra, role_ids=[admin_role])
         await s.commit()
     try:
         box = _Outbox(fail_for={extra_email})
@@ -789,7 +790,7 @@ async def test_a_resend_by_hand_closes_a_partly_delivered_notice(
         assert len(await _manual_rows(realdb, "b", row.id)) == 1
     finally:
         async with realdb.control_sessionmaker()() as s:
-            await s.execute(delete(UserRole).where(UserRole.user_id == extra_id))
+            # The membership and its grant cascade with the account.
             await s.execute(delete(User).where(User.id == extra_id))
             await s.commit()
 
