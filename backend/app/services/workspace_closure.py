@@ -7,7 +7,7 @@ the same address is refused `email_in_other_workspace`, and before this the
 only way out was support, because deleting a tenant was operator-only
 (`scripts/delete_tenant.py`). Closing the abandoned workspace releases the
 address: the deletion removes its user rows, so `identity_provisioning.
-email_holder_org_id` no longer finds the address anywhere.
+email_holder` no longer finds the address anywhere.
 
 The deletion itself is `services/tenant_deletion.delete_tenant` — the tenant
 database, then documents, then the control-plane rows. What this module adds is

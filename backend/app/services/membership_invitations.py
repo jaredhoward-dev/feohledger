@@ -41,6 +41,7 @@ from datetime import UTC, datetime, timedelta
 from urllib.parse import quote
 
 from sqlalchemy import or_, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.membership import Membership
@@ -95,38 +96,54 @@ async def issue(
     roles: Iterable[Role],
     invited_by_id: uuid.UUID | None,
     via: str,
+    partner_org_id: uuid.UUID | None = None,
 ) -> tuple[MembershipInvitation, str]:
     """Write a new invitation (replacing any live one for the same address in
     this workspace) and return it with its raw token. The caller sends the
     email and commits."""
-    now = datetime.now(UTC)
     email = normalize_email(email)
-    await db.execute(
-        update(MembershipInvitation)
-        .where(
-            MembershipInvitation.organization_id == organization_id,
-            email_matches(MembershipInvitation.email, email),
-            _live(),
+    roles = list(roles)
+    # Revoke-then-insert in a savepoint, once more on a lost race: two invites
+    # of the same address at once (a double click) both see no live row, and
+    # the second insert trips `uq_membership_invitations_live`. Retried rather
+    # than surfaced, since a 500 here would be an answer a new address never
+    # gives (code review of #614 Phase 3).
+    for attempt in (1, 2):
+        now = datetime.now(UTC)
+        token = secrets.token_urlsafe(32)
+        invitation = MembershipInvitation(
+            id=uuid.uuid4(),
+            organization_id=organization_id,
+            email=email,
+            full_name=full_name,
+            role_ids=[str(r.id) for r in roles],
+            token_hash=hash_token(token),
+            via=via,
+            partner_org_id=partner_org_id,
+            invited_by_id=invited_by_id,
+            # Set here, not left to the server default, so the caller can
+            # answer with it without a reload.
+            created_at=now,
+            expires_at=now + ttl(),
         )
-        .values(revoked_at=now)
-    )
-    token = secrets.token_urlsafe(32)
-    invitation = MembershipInvitation(
-        id=uuid.uuid4(),
-        organization_id=organization_id,
-        email=email,
-        full_name=full_name,
-        role_ids=[str(r.id) for r in roles],
-        token_hash=hash_token(token),
-        via=via,
-        invited_by_id=invited_by_id,
-        # Set here, not left to the server default, so the caller can answer
-        # with it without a reload.
-        created_at=now,
-        expires_at=now + ttl(),
-    )
-    db.add(invitation)
-    await db.flush()
+        try:
+            async with db.begin_nested():
+                await db.execute(
+                    update(MembershipInvitation)
+                    .where(
+                        MembershipInvitation.organization_id == organization_id,
+                        email_matches(MembershipInvitation.email, email),
+                        _live(),
+                    )
+                    .values(revoked_at=now)
+                )
+                db.add(invitation)
+                await db.flush()
+        except IntegrityError:
+            if attempt == 2:
+                raise
+            continue
+        break
     return invitation, token
 
 
@@ -158,14 +175,22 @@ async def reissue(db: AsyncSession, invitation: MembershipInvitation) -> str:
 async def pending_in(
     db: AsyncSession, organization_id: uuid.UUID, invitation_id: uuid.UUID
 ) -> MembershipInvitation | None:
-    """A pending (live, expired or not) invitation of this workspace by id."""
+    """A pending (live, expired or not) invitation of this workspace by id,
+    LOCKED for the caller's transaction. Every admin change to an invitation
+    loads it through here: acceptance holds the same row lock, and the
+    ``_live()`` filter is re-evaluated once the lock is granted, so an
+    invitation accepted meanwhile comes back as None (404) instead of being
+    edited or withdrawn after it already granted (money-path review of #614
+    Phase 3)."""
     return (
         await db.execute(
-            select(MembershipInvitation).where(
+            select(MembershipInvitation)
+            .where(
                 MembershipInvitation.id == invitation_id,
                 MembershipInvitation.organization_id == organization_id,
                 _live(),
             )
+            .with_for_update()
         )
     ).scalar_one_or_none()
 
@@ -227,6 +252,8 @@ def _usable_by(invitation: MembershipInvitation | None, user: User) -> bool:
         return False
     if invitation.accepted_at is not None or invitation.revoked_at is not None:
         return False
+    if not invitation.is_active:
+        return False
     if invitation.expires_at <= datetime.now(UTC):
         return False
     return normalize_email(invitation.email) == normalize_email(user.email)
@@ -266,6 +293,10 @@ async def accept(
     invitation = await _locked_by_token(db, token)
     if not _usable_by(invitation, user):
         raise InvitationInvalid()
+    # The account row too, as a removal elsewhere takes it first (api/admin
+    # `_lock_account`): an acceptance and a removal of the same person
+    # serialize, so a removal never miscounts the workspaces it shares.
+    await db.execute(select(User.id).where(User.id == user.id).with_for_update())
     org = await db.get(Organization, invitation.organization_id)
     if org is None:  # pragma: no cover - the FK cascades
         raise InvitationInvalid()
@@ -281,6 +312,11 @@ async def accept(
         return invitation, existing, org, list(existing.roles)
 
     roles = await invited_roles(db, invitation)
+    # The grant is the INVITER's, and authority can lapse between sending and
+    # accepting: re-checked now, or the invitation is unusable (security
+    # review of #614 Phase 3).
+    if not await _issuer_still_entitled(db, invitation, org, roles):
+        raise InvitationInvalid()
     membership = add_membership(
         db,
         user_id=user.id,
@@ -294,6 +330,82 @@ async def accept(
     invitation.accepted_user_id = user.id
     await db.flush()
     return invitation, membership, org, roles
+
+
+def partner_may_grant(child: Organization, partner_id: uuid.UUID, roles) -> bool:
+    """Whether a partner may give its own staff ``roles`` in ``child``.
+
+    Any role in a workspace the partner CREATED (``provisioned_by_org_id``);
+    only roles carrying no authority by name (``ap_clerk``, not ``admin`` /
+    ``ap_manager`` / ``cfo``) in one it ADOPTED by link code. That child
+    consented to be managed by the partner (§14, §679), not to hand it its
+    money-moving roles: its own admin decides those, by changing the member's
+    roles after they join (decisions §703)."""
+    from app.api.permissions import ADMIN_ONLY_SYSTEM_ROLES
+
+    gated = any(r.organization_id is None and r.name in ADMIN_ONLY_SYSTEM_ROLES for r in roles)
+    return not gated or child.provisioned_by_org_id == partner_id
+
+
+async def _issuer_still_entitled(
+    db: AsyncSession,
+    invitation: MembershipInvitation,
+    org: Organization,
+    roles: list[Role],
+) -> bool:
+    """Whoever sent ``invitation`` could still send it, with these roles.
+
+    * ``via=admin``: the inviter is still an active member of the workspace
+      and would still pass the grant guard for these roles (``user.manage``,
+      the name-gated roles only from an admin, a custom role only within the
+      inviter's own permissions; ``api/admin._authorize_role_grant``).
+    * ``via=partner``: the partner still parents this workspace and still
+      holds partner access, and the inviter is still an active admin there.
+
+    The step-up the grant needed was proved when it was sent; it is not
+    asked again of the invitee, who holds none of the inviter's factors.
+    """
+    from fastapi import HTTPException
+
+    from app.api.admin import _authorize_role_grant
+    from app.api.deps import ROLE_ADMIN
+    from app.api.permissions import PERM_USER_MANAGE, effective_permissions
+    from app.models.membership_invitation import INVITATION_VIA_ADMIN, INVITATION_VIA_PARTNER
+    from app.services.memberships import load_member
+
+    if invitation.invited_by_id is None:
+        return False
+    try:
+        if invitation.via == INVITATION_VIA_ADMIN:
+            inviter = await load_member(db, invitation.invited_by_id, org.id)
+            if inviter is None or not inviter.is_active:
+                return False
+            inviter.effective_permissions = frozenset(effective_permissions(inviter.roles))
+            if PERM_USER_MANAGE not in inviter.effective_permissions:
+                return False
+            _authorize_role_grant(inviter, roles)
+            return True
+        if invitation.via == INVITATION_VIA_PARTNER:
+            partner_id = invitation.partner_org_id
+            if partner_id is None or org.parent_org_id != partner_id:
+                return False
+            if not partner_may_grant(org, partner_id, roles):
+                return False
+            partner = await db.get(Organization, partner_id)
+            if partner is None or not partner.is_partner:
+                return False
+            inviter = await load_member(db, invitation.invited_by_id, partner_id)
+            if inviter is None or not inviter.is_active:
+                return False
+            return any(r.name == ROLE_ADMIN and r.organization_id is None for r in inviter.roles)
+    except HTTPException:
+        return False
+    except ValueError:
+        # The inviter's account is bound to another workspace on this request
+        # (it is the accepting account itself, acting elsewhere): not the
+        # inviter in that workspace.
+        return False
+    return False
 
 
 async def link_base_for_account(db: AsyncSession, user_id: uuid.UUID) -> str | None:

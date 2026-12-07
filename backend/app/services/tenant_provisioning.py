@@ -615,7 +615,8 @@ async def _provision_into(
             )
 
         await session.commit()
-        logger.info("Provisioned org %s (%s) + admin user %s", slug, org_id, admin_email)
+        # Ids only: the address stays out of log sinks.
+        logger.info("Provisioned org %s (%s) + admin user %s", slug, org_id, user_id)
 
     try:
         await _create_tenant_tables(db_name, organization_id=org_id)

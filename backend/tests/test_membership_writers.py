@@ -119,3 +119,21 @@ def test_only_the_consenting_paths_add_a_second_membership():
                 if isinstance(node, ast.Call) and _called_name(node) == "add_membership":
                     callers.add(str(src.relative_to(BACKEND)))
     assert callers == ADD_MEMBERSHIP_CALLERS, callers
+
+
+def test_only_signup_gives_an_existing_account_a_new_workspace():
+    """`provision_tenant(existing_user_id=...)` makes an existing account the
+    admin of a new workspace; only the signed-in signup continuation may pass
+    it (decisions §703)."""
+    callers = set()
+    for root in ROOTS:
+        for src in sorted(root.rglob("*.py")):
+            tree = ast.parse(src.read_text(), filename=str(src))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and _called_name(node) == "provision_tenant"
+                    and any(k.arg == "existing_user_id" for k in node.keywords)
+                ):
+                    callers.add(str(src.relative_to(BACKEND)))
+    assert callers == {"app/api/signup.py"}, callers

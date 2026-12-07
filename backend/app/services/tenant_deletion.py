@@ -175,10 +175,12 @@ CONTROL_DELETIONS: tuple[tuple[str, str], ...] = (
         "DELETE FROM membership_invitations WHERE organization_id = :org",
     ),
     # Accounts HOMED here (`users.organization_id`, the FK that would refuse
-    # the organisations delete). Exact while every account has one membership;
-    # Phase 3 must decide what happens to an account homed here that still
-    # belongs to another workspace (re-home it rather than delete it), since
-    # this delete would cascade its other memberships away.
+    # the organisations delete). An account homed here that still belongs to
+    # another workspace refuses the whole deletion before anything is touched
+    # (the shared-account check in `delete_tenant`), since this delete would cascade its
+    # other memberships away; removing that person from this workspace first
+    # re-homes the account (`memberships.remove_membership`, #614 Phase 3,
+    # decisions §703), after which the deletion proceeds.
     ("users", "DELETE FROM users WHERE organization_id = :org"),
     # Custom roles only. A system role (admin / ap_manager / ap_clerk / cfo)
     # carries organization_id IS NULL and is shared by every tenant on the
@@ -395,8 +397,10 @@ async def _load_plan(session, slug: str) -> TenantDeletionPlan:
     # Accounts homed here that other workspaces still use would be deleted with
     # it (`DELETE FROM users WHERE organization_id = :org`), taking their other
     # memberships and the ids those workspaces' audit and SoD records key on.
-    # Refused before anything irreversible, until Phase 3 re-homes them
-    # (#614, decisions §698). Today no account has a second membership.
+    # Refused before anything irreversible (#614, decisions §698). Removing
+    # such a person from this workspace first re-homes their account to one
+    # they still belong to (`memberships.remove_membership`, §703); deleting
+    # the workspace does not do it silently, so the operator sees who first.
     shared = (
         await session.execute(
             text(

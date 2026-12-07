@@ -38,13 +38,18 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, status
 from pydantic import BaseModel, Field
-from sqlalchemy import select
+from sqlalchemy import func, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
+from app.api.admin import (
+    _authorize_role_grant,
+    _require_role_grant_step_up,
+    _step_up_gated_roles,
+)
 from app.api.auth import require_sensitive_step_up
-from app.api.deps import ROLE_ADMIN, require_roles
+from app.api.deps import ALL_ROLES, ROLE_ADMIN, require_roles
 from app.api.organization import _resolve_brand
 from app.api.refusals import coded_refusal
 from app.api.set_password_links import (
@@ -56,12 +61,18 @@ from app.api.set_password_links import (
 )
 from app.config import settings
 from app.database import get_control_db
+from app.models.membership_invitation import (
+    INVITATION_VIA_PARTNER,
+    MembershipInvitation,
+)
 from app.models.organization import Organization
-from app.models.user import User
+from app.models.user import Role, User
 from app.schemas.auth import STEP_UP_OPERATION_PARTNER_CHILD_PROVISION, MFAStepUpRequest
 from app.schemas.organization import BrandConfig
+from app.services import membership_invitations
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.billing.entitlements import live_plan_codes
+from app.services.memberships import list_members, load_member, membership_in
 from app.services.partner_capability import child_limit_reached, effective_child_limit
 from app.services.partner_link_notices import notify_partner_linked
 from app.services.partner_link_token import verify_link_code
@@ -852,6 +863,20 @@ async def detach_child(
     child = await _resolve_child(db, partner_id=org.id, child_id=child_id)
 
     child.parent_org_id = None
+    # The partner's pending invitations into the child go with the link
+    # (#614 Phase 3): acceptance would refuse them anyway, and the child's
+    # roster should not keep listing them.
+    await db.execute(
+        update(MembershipInvitation)
+        .where(
+            MembershipInvitation.organization_id == child.id,
+            MembershipInvitation.partner_org_id == org.id,
+            MembershipInvitation.via == INVITATION_VIA_PARTNER,
+            MembershipInvitation.accepted_at.is_(None),
+            MembershipInvitation.revoked_at.is_(None),
+        )
+        .values(revoked_at=func.now())
+    )
     await db.commit()
 
     await dispatch_auth_audit(
@@ -879,6 +904,11 @@ async def detach_child(
 #: The partner member is already a member of the child workspace (in any
 #: state): their roles there are the child's to change, not a new invitation.
 PARTNER_MEMBER_ALREADY_IN_CHILD = "partner_member_already_in_child"
+
+#: A partner giving its staff admin / ap_manager / cfo in a child it adopted by
+#: link code rather than created: that child's own admin decides those
+#: (decisions §703).
+PARTNER_ROLE_NEEDS_CHILD_ADMIN = "partner_role_needs_child_admin"
 
 
 class InviteChildMemberRequest(BaseModel):
@@ -929,21 +959,12 @@ async def invite_child_member(
     Admin-only, partner-capability-gated, scoped to the caller's OWN children
     (``_resolve_child``, the same opaque 404). The member must be an active
     member of the partner workspace (404 otherwise, as for any id this
-    partner cannot see). Granting a name-gated role (``admin``, ``cfo``)
-    needs a second factor, as the child's own admin granting it would
-    (decisions §678). Audited on both trails, PII-free.
+    partner cannot see). A name-gated role (``admin``, ``ap_manager``,
+    ``cfo``) only into a child the partner created, never one it adopted by
+    link code (403 ``partner_role_needs_child_admin``: that child's admin
+    decides), and with a second factor, as the child's own admin granting it
+    would (decisions §678). Audited on both trails, PII-free.
     """
-    from app.api.admin import (
-        _authorize_role_grant,
-        _require_role_grant_step_up,
-        _step_up_gated_roles,
-    )
-    from app.api.deps import ALL_ROLES
-    from app.models.membership_invitation import INVITATION_VIA_PARTNER
-    from app.models.user import Role
-    from app.services import membership_invitations
-    from app.services.memberships import load_member, membership_in
-
     child = await _resolve_child(db, partner_id=org.id, child_id=child_id)
     member = await load_member(db, body.user_id, org.id)
     if member is None or not member.is_active:
@@ -977,6 +998,16 @@ async def invite_child_member(
         .all()
     )
     _authorize_role_grant(user, roles)
+    if not membership_invitations.partner_may_grant(child, org.id, roles):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=coded_refusal(
+                PARTNER_ROLE_NEEDS_CHILD_ADMIN,
+                "This workspace joined your partner account by link code, so its own admin "
+                "decides who holds admin, AP manager or CFO there. Invite this person as an "
+                "AP clerk; that workspace's admin can change their role after they join.",
+            ),
+        )
     proof = await _require_role_grant_step_up(
         user, body.step_up, _step_up_gated_roles(roles), db=db, host=host
     )
@@ -990,6 +1021,7 @@ async def invite_child_member(
         roles=roles,
         invited_by_id=user.id,
         via=INVITATION_VIA_PARTNER,
+        partner_org_id=org.id,
     )
     await membership_invitations.send(
         db, invitation=invitation, token=token, account=member, org=child
@@ -1049,8 +1081,6 @@ async def list_partner_members(
     ``invite_child_member`` can bring into a child (#614 Phase 3). Only this
     workspace's roster, which its admin already sees in Users; pending
     invitations are not members and are not listed."""
-    from app.services.memberships import list_members
-
     members = await list_members(db, org.id)
     return [
         PartnerMember(id=m.id, full_name=m.full_name, email=m.email)

@@ -65,6 +65,8 @@ def upgrade() -> None:
             role_ids jsonb NOT NULL DEFAULT '[]'::jsonb,
             token_hash varchar(64) NOT NULL,
             via varchar(20) NOT NULL,
+            partner_org_id uuid,
+            is_active boolean NOT NULL DEFAULT true,
             invited_by_id uuid,
             created_at timestamptz NOT NULL DEFAULT now(),
             expires_at timestamptz NOT NULL,
@@ -75,6 +77,8 @@ def upgrade() -> None:
             CONSTRAINT membership_invitations_token_hash_key UNIQUE (token_hash),
             CONSTRAINT membership_invitations_organization_id_fkey FOREIGN KEY (organization_id)
                 REFERENCES organizations (id) ON DELETE CASCADE,
+            CONSTRAINT membership_invitations_partner_org_id_fkey FOREIGN KEY (partner_org_id)
+                REFERENCES organizations (id) ON DELETE SET NULL,
             CONSTRAINT membership_invitations_invited_by_id_fkey FOREIGN KEY (invited_by_id)
                 REFERENCES users (id) ON DELETE SET NULL,
             CONSTRAINT membership_invitations_accepted_user_id_fkey

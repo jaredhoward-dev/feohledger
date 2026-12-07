@@ -33,7 +33,9 @@ Columns
 * ``token_hash`` — SHA-256 of the single-use token in the emailed link. The
   token itself is never stored.
 * ``via`` — ``admin`` (``POST /api/admin/users``) or ``partner``
-  (``POST /api/partner/children/{id}/members``).
+  (``POST /api/partner/children/{id}/members``); ``partner_org_id`` names the
+  partner for the latter.
+* ``is_active`` — false while an admin has deactivated the pending row.
 * ``accepted_at`` / ``accepted_user_id`` / ``revoked_at`` — at most one is
   ever set; a live invitation has neither and an unexpired ``expires_at``.
 
@@ -89,6 +91,18 @@ class MembershipInvitation(Base):
     )
     token_hash: Mapped[str] = mapped_column(String(64), nullable=False, unique=True)
     via: Mapped[str] = mapped_column(String(20), nullable=False)
+    # The partner workspace that sent a `via=partner` invitation. Acceptance
+    # re-checks that it still parents this workspace and still holds partner
+    # access; NULL (never set, or the partner is gone) fails that check.
+    partner_org_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("organizations.id", ondelete="SET NULL")
+    )
+    # An admin's "deactivate" on the pending row: it stays on the roster,
+    # inactive, and cannot be accepted until reactivated (as a deactivated
+    # account cannot sign in), so the row behaves like the one it looks like.
+    is_active: Mapped[bool] = mapped_column(
+        nullable=False, default=True, server_default=text("true")
+    )
     invited_by_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )

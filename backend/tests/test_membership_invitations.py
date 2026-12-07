@@ -99,6 +99,29 @@ async def cleanup(realdb):
                 .where(User.id.in_(list(info.users.values())))
                 .values(organization_id=info.org_id, is_active=True)
             )
+            # A test that failed between a removal and its own restore must not
+            # leave a harness account with no home membership for the rest of
+            # the run: put it back with its seeded role.
+            for role_name, uid in info.users.items():
+                has_home = (
+                    await s.execute(
+                        select(Membership.id).where(
+                            Membership.user_id == uid, Membership.organization_id == info.org_id
+                        )
+                    )
+                ).scalar_one_or_none()
+                if has_home is None:
+                    role = (
+                        await s.execute(
+                            select(Role).where(
+                                Role.name == role_name, Role.organization_id.is_(None)
+                            )
+                        )
+                    ).scalar_one()
+                    mid = uuid.uuid4()
+                    s.add(Membership(id=mid, user_id=uid, organization_id=info.org_id))
+                    await s.flush()
+                    s.add(UserRole(membership_id=mid, role_id=role.id))
         await s.commit()
 
 
@@ -401,9 +424,12 @@ async def test_a_pending_invitation_is_managed_like_its_row(realdb, monkeypatch,
         assert patched.json()["full_name"] == "Renamed"
         assert [r["name"] for r in patched.json()["roles"]] == ["ap_manager"]
 
-        moved = await c.patch(f"/api/admin/users/{row_id}", json={"email": "else@example.test"})
-        assert moved.status_code == 409
-        assert moved.json()["detail"]["code"] == "invitation_email_fixed"
+        # Deactivated, it stays on the roster as an inactive row (as an
+        # account would) and cannot be accepted until reactivated.
+        off = await c.patch(f"/api/admin/users/{row_id}", json={"is_active": False})
+        assert off.status_code == 200 and off.json()["is_active"] is False
+        roster = (await c.get("/api/admin/users", params={"page_size": 100})).json()
+        assert {r["id"]: r for r in roster["items"]}[row_id]["is_active"] is False
 
         # "Reset password" on a pending invitation sends it again, and the
         # earlier link stops working.
@@ -418,11 +444,71 @@ async def test_a_pending_invitation_is_managed_like_its_row(realdb, monkeypatch,
         assert (
             await c.post("/api/auth/invitations/accept", json={"token": first_token})
         ).status_code == 410
+        # Deactivated: refused like any unusable invitation.
+        assert (
+            await c.post("/api/auth/invitations/accept", json={"token": second_token})
+        ).status_code == 410
+    async with realdb.client(key="a", role="admin") as c:
+        on = await c.patch(f"/api/admin/users/{row_id}", json={"is_active": True})
+        assert on.status_code == 200 and on.json()["is_active"] is True
+    async with _token_client(realdb, "b", session) as c:
         assert (
             await c.post("/api/auth/invitations/accept", json={"token": second_token})
         ).status_code == 200
     in_a = await _membership(realdb, realdb.info("b").users["ap_clerk"], realdb.info("a").org_id)
     assert sorted(r.name for r in in_a.roles) == ["ap_manager"]
+
+
+async def test_changing_a_pending_invitations_address_behaves_as_a_rename(
+    realdb, monkeypatch, links, cleanup
+):
+    """A new account's address can be corrected before they arrive; so can an
+    invitation's, or the row's kind would show. A free address turns the row
+    into that new account, same id; one held elsewhere is the rename refusal."""
+    sent = capture_outbox(monkeypatch)
+    row_id = (await _invite(realdb)).json()["id"]
+    fresh = f"corrected-{uuid.uuid4().hex[:8]}@example.test"
+    async with realdb.client(key="a", role="admin") as c:
+        elsewhere = await c.patch(
+            f"/api/admin/users/{row_id}", json={"email": realdb.email("b", "admin")}
+        )
+        assert elsewhere.status_code == 409
+        assert elsewhere.json()["detail"]["code"] == "email_in_other_workspace"
+        moved = await c.patch(f"/api/admin/users/{row_id}", json={"email": fresh})
+        assert moved.status_code == 200, moved.text
+        assert moved.json()["id"] == row_id and moved.json()["email"] == fresh
+        try:
+            assert sent[-1].to == fresh
+            async with realdb.control_sessionmaker()() as s:
+                inv = await s.get(MembershipInvitation, uuid.UUID(row_id))
+                assert inv.revoked_at is not None
+            in_a = await _membership(realdb, uuid.UUID(row_id), realdb.info("a").org_id)
+            assert [r.name for r in in_a.roles] == ["ap_manager"]
+        finally:
+            await c.delete(f"/api/admin/users/{row_id}")
+
+
+async def test_an_invitation_lapses_with_its_inviters_authority(
+    realdb, monkeypatch, links, cleanup
+):
+    """The grant is the inviter's: an inviter no longer able to make it (here,
+    their membership ended) leaves the invitation unusable."""
+    sent = capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    assert (await _invite(realdb)).status_code == 201
+    token = _accept_token(sent[-1])
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Membership)
+            .where(Membership.user_id == a.users["admin"], Membership.organization_id == a.org_id)
+            .values(is_active=False)
+        )
+        await s.commit()
+    session = await _home_token(realdb, "b", "ap_clerk")
+    async with _token_client(realdb, "b", session) as c:
+        r = await c.post("/api/auth/invitations/accept", json={"token": token})
+    assert r.status_code == 410
+    assert await _membership(realdb, realdb.info("b").users["ap_clerk"], a.org_id) is None
 
 
 # ---------------------------------------------------------------------------
@@ -691,9 +777,278 @@ async def test_a_partner_member_joins_a_child_with_only_the_role_granted_there(
                 )
                 assert dup.status_code == 409
                 assert dup.json()["detail"]["code"] == "partner_member_already_in_child"
+
+                # Another member invited, then the child detached: the pending
+                # invitation goes with the link.
+                clerk_id = a.users["ap_clerk"]
+                pending = await c.post(
+                    f"/api/partner/children/{b.org_id}/members",
+                    json={"user_id": str(clerk_id), "role_names": ["ap_clerk"]},
+                )
+                assert pending.status_code == 201, pending.text
+                clerk_token = _accept_token(sent[-1])
+                assert (await c.delete(f"/api/partner/children/{b.org_id}")).status_code == 204
+            clerk_session = await _home_token(realdb, "a", "ap_clerk")
+            async with _token_client(realdb, "a", clerk_session) as c:
+                r = await c.post("/api/auth/invitations/accept", json={"token": clerk_token})
+                assert r.status_code == 410
+            assert await _membership(realdb, clerk_id, b.org_id) is None
     finally:
         async with realdb.control_sessionmaker()() as s:
             await s.execute(
                 update(Organization).where(Organization.id == b.org_id).values(parent_org_id=None)
             )
             await s.commit()
+
+
+# ---------------------------------------------------------------------------
+# Review follow-ups: step-up on the invitation paths, a partner's role scope,
+# and a dormant delegation that removal must not wake
+# ---------------------------------------------------------------------------
+
+
+async def test_inviting_or_upgrading_an_invitation_to_a_gated_role_needs_a_second_factor(
+    realdb, monkeypatch, links, cleanup
+):
+    from tests.step_up_totp import admin_totp
+
+    capture_outbox(monkeypatch)
+    body = {
+        "email": realdb.email("b", "ap_clerk"),
+        "full_name": "Typed By The Inviter",
+        "role_names": ["cfo"],
+    }
+    async with admin_totp(realdb, monkeypatch) as totp:
+        async with realdb.client(key="a", role="admin") as c:
+            bare = await c.post("/api/admin/users", json=body)
+            assert bare.status_code == 403
+            assert bare.json()["detail"]["code"] == "sensitive_step_up_required"
+            # Nothing was sent or written by the refusal.
+            async with realdb.control_sessionmaker()() as s:
+                assert (
+                    await s.execute(
+                        select(func.count())
+                        .select_from(MembershipInvitation)
+                        .where(MembershipInvitation.organization_id == realdb.info("a").org_id)
+                    )
+                ).scalar_one() == 0
+
+            clerk = await c.post("/api/admin/users", json={**body, "role_names": ["ap_clerk"]})
+            assert clerk.status_code == 201, clerk.text
+            row_id = clerk.json()["id"]
+            upgrade = await c.patch(
+                f"/api/admin/users/{row_id}", json={"role_names": ["ap_manager"]}
+            )
+            assert upgrade.status_code == 403
+            assert upgrade.json()["detail"]["code"] == "sensitive_step_up_required"
+            ok = await c.patch(
+                f"/api/admin/users/{row_id}",
+                json={"role_names": ["ap_manager"], "step_up": {"code": totp.now()}},
+            )
+            assert ok.status_code == 200, ok.text
+
+
+async def test_a_non_admin_user_manager_cannot_touch_an_admin_invitation(
+    realdb, monkeypatch, links, cleanup
+):
+    """An invitation that would make someone an admin needs the authority
+    modifying an admin needs (`_InvitedTarget`)."""
+    capture_outbox(monkeypatch)
+    resp = await _invite(realdb, roles=["admin"])
+    assert resp.status_code == 201, resp.text
+    row_id = resp.json()["id"]
+    a = realdb.info("a")
+    async with realdb.control_sessionmaker()() as s:
+        custom = Role(
+            id=uuid.uuid4(),
+            name=f"usermgr-{uuid.uuid4().hex[:6]}",
+            organization_id=a.org_id,
+            permissions=["user.manage"],
+        )
+        s.add(custom)
+        mid = (
+            await s.execute(
+                select(Membership.id).where(
+                    Membership.user_id == a.users["ap_clerk"],
+                    Membership.organization_id == a.org_id,
+                )
+            )
+        ).scalar_one()
+        await s.flush()
+        s.add(UserRole(membership_id=mid, role_id=custom.id))
+        await s.commit()
+    try:
+        token = create_access_token(a.users["ap_clerk"], a.org_id, mid)
+        async with _token_client(realdb, "a", token) as c:
+            for call in (
+                c.patch(f"/api/admin/users/{row_id}", json={"role_names": ["ap_clerk"]}),
+                c.delete(f"/api/admin/users/{row_id}"),
+            ):
+                r = await call
+                assert r.status_code == 403, r.text
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(UserRole).where(UserRole.role_id == custom.id))
+            await s.execute(delete(Role).where(Role.id == custom.id))
+            await s.commit()
+
+
+async def test_a_partner_gives_money_roles_only_in_workspaces_it_created(
+    realdb, monkeypatch, links, cleanup
+):
+    """b was adopted (no `provisioned_by_org_id`): the partner may bring its
+    staff in as clerks, and b's own admin decides anything more."""
+    from tests.partner_capability_helpers import granted_partner
+
+    capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Organization).where(Organization.id == b.org_id).values(parent_org_id=a.org_id)
+        )
+        await s.commit()
+    try:
+        async with granted_partner(realdb, "a"):
+            async with realdb.client(key="a", role="admin") as c:
+                r = await c.post(
+                    f"/api/partner/children/{b.org_id}/members",
+                    json={"user_id": str(a.users["ap_clerk"]), "role_names": ["cfo"]},
+                )
+            assert r.status_code == 403, r.text
+            assert r.json()["detail"]["code"] == "partner_role_needs_child_admin"
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Organization).where(Organization.id == b.org_id).values(parent_org_id=None)
+            )
+            await s.commit()
+
+
+async def test_removal_does_not_wake_a_delegation_set_for_another_workspace(
+    realdb, session_redis, cleanup
+):
+    a, b = realdb.info("a"), realdb.info("b")
+    user_id = b.users["ap_clerk"]
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(User)
+            .where(User.id == user_id)
+            .values(
+                delegate_to_id=b.users["ap_manager"],
+                delegate_until=datetime.now(UTC) + timedelta(days=5),
+            )
+        )
+        await s.commit()
+    await _join(realdb, user_id, a.org_id)
+    # Removed from b, its home: sole again, in a.
+    async with realdb.client(key="b", role="admin") as c:
+        assert (await c.delete(f"/api/admin/users/{user_id}")).status_code == 204
+    async with realdb.control_sessionmaker()() as s:
+        account = await s.get(User, user_id)
+        assert account.delegate_to_id is None and account.delegate_until is None
+        assert account.organization_id == a.org_id
+    # Back to its home in b for the harness.
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(delete(Membership).where(Membership.user_id == user_id))
+        await s.commit()
+    await _join(realdb, user_id, b.org_id)
+
+
+async def test_bulk_delete_withdraws_invitations_and_ends_only_shared_memberships(
+    realdb, monkeypatch, links, session_redis, cleanup
+):
+    capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    invited = await _invite(realdb, invitee_role="admin", roles=["ap_clerk"])
+    invitation_id = invited.json()["id"]
+    shared_id = b.users["ap_clerk"]
+    await _join(realdb, shared_id, a.org_id)
+    async with realdb.client(key="b", role=None) as c:
+        login_b = await c.post(
+            "/api/auth/login", json={"email": realdb.email("b", "ap_clerk"), "password": PASSWORD}
+        )
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.post(
+            "/api/admin/users/bulk-delete",
+            json={"user_ids": [invitation_id, str(shared_id)]},
+        )
+    assert r.status_code == 200, r.text
+    assert sorted(r.json()["deleted"]) == sorted([invitation_id, str(shared_id)])
+    assert r.json()["failed"] == []
+    async with realdb.control_sessionmaker()() as s:
+        inv = await s.get(MembershipInvitation, uuid.UUID(invitation_id))
+        assert inv.revoked_at is not None
+        assert (await s.get(User, shared_id)) is not None
+    assert await _membership(realdb, shared_id, a.org_id) is None
+    assert (await _membership(realdb, shared_id, b.org_id)).is_active
+    async with _token_client(realdb, "b", login_b.json()["access_token"]) as c:
+        assert (await c.get("/api/auth/me")).status_code == 200
+
+
+async def test_accepting_when_already_a_member_or_once_removed(realdb, monkeypatch, links, cleanup):
+    """Already an active member there: the invitation is used up and nothing
+    changes. A member that workspace has REMOVED is not brought back by an
+    old invitation: that is the workspace's call."""
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    user_id = b.users["ap_clerk"]
+    assert (await _invite(realdb, roles=["ap_manager"])).status_code == 201
+    token = _accept_token(sent[-1])
+    mid = await _join(realdb, user_id, a.org_id)  # joined meanwhile, as a clerk
+    session = await _home_token(realdb, "b", "ap_clerk")
+    async with _token_client(realdb, "b", session) as c:
+        r = await c.post("/api/auth/invitations/accept", json={"token": token})
+    assert r.status_code == 200, r.text
+    in_a = await _membership(realdb, user_id, a.org_id)
+    assert in_a.id == mid and [r.name for r in in_a.roles] == ["ap_clerk"]
+
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(update(Membership).where(Membership.id == mid).values(is_active=False))
+        await s.commit()
+    # A fresh invitation can't be sent (they are a member here), so one is
+    # written directly, as one sent just before the removal would be.
+    async with realdb.control_sessionmaker()() as s:
+        from app.services import membership_invitations
+
+        role = (await s.execute(select(Role).where(Role.name == "ap_clerk"))).scalar_one()
+        _inv, again = await membership_invitations.issue(
+            s,
+            organization_id=a.org_id,
+            email=realdb.email("b", "ap_clerk"),
+            full_name="X",
+            roles=[role],
+            invited_by_id=a.users["admin"],
+            via="admin",
+        )
+        await s.commit()
+    async with _token_client(realdb, "b", session) as c:
+        r = await c.post("/api/auth/invitations/accept", json={"token": again})
+    assert r.status_code == 410
+    assert not (await _membership(realdb, user_id, a.org_id)).is_active
+
+
+async def test_a_role_deleted_before_acceptance_is_not_granted(realdb, monkeypatch, links, cleanup):
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    async with realdb.control_sessionmaker()() as s:
+        custom = Role(
+            id=uuid.uuid4(),
+            name=f"temp-{uuid.uuid4().hex[:6]}",
+            organization_id=a.org_id,
+            permissions=[],
+        )
+        s.add(custom)
+        await s.commit()
+    resp = await _invite(realdb, roles=["ap_clerk", custom.name])
+    assert resp.status_code == 201, resp.text
+    token = _accept_token(sent[-1])
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(delete(Role).where(Role.id == custom.id))
+        await s.commit()
+    session = await _home_token(realdb, "b", "ap_clerk")
+    async with _token_client(realdb, "b", session) as c:
+        assert (
+            await c.post("/api/auth/invitations/accept", json={"token": token})
+        ).status_code == 200
+    in_a = await _membership(realdb, b.users["ap_clerk"], a.org_id)
+    assert [r.name for r in in_a.roles] == ["ap_clerk"]

@@ -92,7 +92,7 @@ import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -104,6 +104,7 @@ from app.models.data_subject_request import (
     SUBJECT_VENDOR_USER,
 )
 from app.models.membership import Membership
+from app.models.membership_invitation import MembershipInvitation
 from app.models.notification import Notification
 from app.models.positive_pay import PositivePayFile
 from app.models.sanctions_check import SanctionsCheck
@@ -126,6 +127,7 @@ from app.services.privacy_documents import (
 from app.services.sanctions_adjudication import SCREENED_INPUTS_KEY
 from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
 from app.services.session_management import revoke_user_sessions
+from app.utils.emails import email_matches
 
 # Redaction tombstones. Distinct, recognisable, and PII-free. The id suffix
 # keeps formerly-unique columns unique after redaction (email has a UNIQUE
@@ -612,6 +614,25 @@ async def erase_user(
         chat_names_cleared = len(msgs)
     result.notifications_deleted = notifications_deleted
     result.chat_names_cleared = chat_names_cleared
+
+    # The workspace's invitations of this person (#614 Phase 3, decisions
+    # §703): each holds their address and the name the inviter typed, and none
+    # is a financial record. Deleted outright, pending or settled; counted with
+    # the other dropped fields so a re-run that found one is not a no-op.
+    device_fields += int(
+        (
+            await control_db.execute(
+                sa_delete(MembershipInvitation).where(
+                    MembershipInvitation.organization_id == organization_id,
+                    or_(
+                        MembershipInvitation.accepted_user_id == subject_id,
+                        email_matches(MembershipInvitation.email, user.email),
+                    ),
+                )
+            )
+        ).rowcount
+        or 0
+    )
 
     # Idempotency: the User model has no `meta` column, so we detect a prior
     # erasure by the tombstone email we wrote last time. Deleting a leftover

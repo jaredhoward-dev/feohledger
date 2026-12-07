@@ -68,8 +68,9 @@ def add_membership(
 
     Only two callers, each after the account itself proved it is the person
     (a full session of that account): accepting an invitation
-    (``services/membership_invitations.accept``) and a signed-in person
-    creating a new workspace through self-service signup
+    (``services/membership_invitations.accept``) and ``provision_tenant``'s
+    ``existing_user_id``, which only a signed-in person creating a new
+    workspace through self-service signup passes
     (``api/signup.continue_signup``). No workspace admin, SCIM client, IdP or
     partner reaches it directly: they send an invitation and wait.
     ``tests/test_membership_writers.py`` pins that.
@@ -103,6 +104,14 @@ async def remove_membership(db: AsyncSession, user: User, membership: Membership
     from app.models.user import UserRole
 
     left_org = membership.organization_id
+    # An out-of-office delegation is set on the ACCOUNT and lies dormant while
+    # the account is shared (§698, `delegation.eligible_delegate_of`). Leaving
+    # a workspace can make it sole again, which would wake a delegation set
+    # for another workspace in the one that remains, naming a delegate that
+    # workspace never chose. Cleared here, while it is still shared
+    # (money-path review of #614 Phase 3).
+    user.delegate_to_id = None
+    user.delegate_until = None
     await db.execute(delete(UserRole).where(UserRole.membership_id == membership.id))
     await db.execute(delete(Membership).where(Membership.id == membership.id))
     if user.organization_id == left_org:
@@ -110,7 +119,9 @@ async def remove_membership(db: AsyncSession, user: User, membership: Membership
             await db.execute(
                 select(Membership.organization_id)
                 .where(Membership.user_id == user.id, Membership.id != membership.id)
-                .order_by(Membership.created_at, Membership.id)
+                # A workspace the person can still act in first; one that has
+                # ended their membership only when nothing else is left.
+                .order_by(Membership.is_active.desc(), Membership.created_at, Membership.id)
                 .limit(1)
             )
         ).scalar_one_or_none()

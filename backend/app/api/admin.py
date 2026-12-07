@@ -143,15 +143,15 @@ def _invitation_to_response(
     The roster must not tell an admin which addresses already had an account
     somewhere: a new address becomes an account that has not signed in yet, an
     existing one becomes an invitation that has not been accepted yet, and the
-    two rows read alike (``is_active`` true: not deactivated; the name the
-    admin typed; the roles they chose). Nothing of the invited account is read
-    for it.
+    two rows read alike (``is_active``: not deactivated by this workspace;
+    the name the admin typed; the roles they chose). Nothing of the invited
+    account is read for it.
     """
     return AdminUserResponse(
         id=str(invitation.id),
         email=invitation.email,
         full_name=invitation.full_name,
-        is_active=True,
+        is_active=invitation.is_active,
         roles=[_role_to_response(r) for r in roles],
         created_at=invitation.created_at.isoformat() if invitation.created_at else "",
     )
@@ -1340,12 +1340,6 @@ async def update_user(
     return _user_to_response(target)
 
 
-#: `PATCH /admin/users/{id}` changing the address of a pending invitation. The
-#: invitation was sent to one account's address and can only ever be accepted
-#: by that account; inviting a different address is a new invitation.
-INVITATION_EMAIL_FIXED = "invitation_email_fixed"
-
-
 async def _update_invitation(
     db: AsyncSession,
     invitation: MembershipInvitation,
@@ -1355,22 +1349,17 @@ async def _update_invitation(
     org_id: uuid.UUID,
     host: str | None,
 ) -> AdminUserResponse:
-    """`PATCH /admin/users/{id}` on a pending invitation (decisions §703): the
-    name the admin typed and the roles it will grant change in place under the
-    same authority and step-up rules as a member's; `is_active: false`
-    withdraws it. Its address does not change (``invitation_email_fixed``)."""
+    """`PATCH /admin/users/{id}` on a pending invitation (decisions §703),
+    behaving as the same PATCH does on an account just added with a new
+    address, so the row's kind cannot be read off its behaviour: the typed
+    name and the roles change in place under the same authority and step-up
+    rules; `is_active` deactivates and reactivates it (a deactivated invitation
+    stays on the roster and cannot be accepted); a new address runs the same
+    checks a rename does, and a free one turns the row into a new account (same
+    id) emailed its set-password link, the invitation withdrawn."""
     roles = await membership_invitations.invited_roles(db, invitation)
     if body.email is not None or body.is_active is not None or body.role_names is not None:
         _authorize_target_mutation(current_user, _InvitedTarget(invitation, roles))
-    if body.email is not None and normalize_email(body.email) != invitation.email:
-        raise HTTPException(
-            status_code=409,
-            detail=coded_refusal(
-                INVITATION_EMAIL_FIXED,
-                "This person has not joined yet, so their address cannot be changed. "
-                "Remove them and add the new address instead.",
-            ),
-        )
 
     new_roles = roles
     step_up_proof: str | None = None
@@ -1386,6 +1375,22 @@ async def _update_invitation(
             host=host,
         )
 
+    new_email = normalize_email(body.email) if body.email is not None else None
+    if new_email is not None and new_email != invitation.email:
+        # The checks a rename runs, with the same answers and budget.
+        await _refuse_taken_email(db, org_id, new_email)
+        return await _invitation_to_account(
+            db,
+            invitation,
+            email=new_email,
+            full_name=body.full_name if body.full_name is not None else invitation.full_name,
+            roles=new_roles,
+            is_active=body.is_active if body.is_active is not None else invitation.is_active,
+            current_user=current_user,
+            org_id=org_id,
+            step_up_proof=step_up_proof,
+        )
+
     changed: list[str] = []
     previous_role_names = sorted(r.name for r in roles)
     if body.role_names is not None and sorted(r.name for r in new_roles) != previous_role_names:
@@ -1394,9 +1399,8 @@ async def _update_invitation(
     if body.full_name is not None and body.full_name != invitation.full_name:
         invitation.full_name = body.full_name
         changed.append("full_name")
-    revoked = body.is_active is False
-    if revoked:
-        await membership_invitations.revoke(invitation)
+    if body.is_active is not None and body.is_active != invitation.is_active:
+        invitation.is_active = body.is_active
         changed.append("is_active")
     await db.commit()
 
@@ -1404,20 +1408,87 @@ async def _update_invitation(
         await dispatch_auth_audit(
             organization_id=org_id,
             actor_id=current_user.id,
-            action="user.invitation_revoked" if revoked else "user.invitation_updated",
+            action="user.invitation_updated",
             entity_type="membership_invitation",
             entity_id=invitation.id,
             details={
                 "changed_fields": changed,
                 "previous_role_names": previous_role_names,
                 "role_names": sorted(r.name for r in new_roles),
+                "is_active": invitation.is_active,
                 **({"step_up": step_up_proof} if step_up_proof else {}),
             },
         )
-    resp = _invitation_to_response(invitation, new_roles)
-    if revoked:
-        resp.is_active = False
-    return resp
+    return _invitation_to_response(invitation, new_roles)
+
+
+async def _invitation_to_account(
+    db: AsyncSession,
+    invitation: MembershipInvitation,
+    *,
+    email: str,
+    full_name: str,
+    roles: list[Role],
+    is_active: bool,
+    current_user: User,
+    org_id: uuid.UUID,
+    step_up_proof: str | None,
+) -> AdminUserResponse:
+    """A pending invitation's address changed to one no account holds: the row
+    becomes the new account that address would have been added as, keeping
+    its id, and the invitation is withdrawn."""
+    org_row = await _load_org(db, org_id)
+    require_link_base(org_row.slug, org_row.settings)
+    row_id = invitation.id
+    new_user = User(
+        id=row_id,
+        email=email,
+        full_name=full_name,
+        hashed_password=None,
+        organization_id=org_id,
+        must_change_password=False,
+    )
+    try:
+        async with db.begin_nested():
+            db.add(new_user)
+            await db.flush()
+            membership = add_home_membership(db, new_user, invited_by_id=invitation.invited_by_id)
+            membership.is_active = is_active
+            await db.flush()
+    except IntegrityError:
+        await _refuse_held_email(db, org_id, email)
+        raise
+    for role in roles:
+        db.add(UserRole(membership_id=membership.id, role_id=role.id))
+    await membership_invitations.revoke(invitation)
+    await db.flush()
+    await db.refresh(membership, attribute_names=["roles"])
+    new_user = bind_membership(new_user, membership)
+    link = await mint_employee_link(org_row.slug, org_row.settings, new_user.id, set_password=True)
+    await _send_set_password_email(
+        org_row,
+        new_user,
+        link,
+        subject="You've been invited to {org} on FeohLedger",
+        lead=(
+            "An administrator has created an account for you on {org}'s FeohLedger "
+            "workspace. Choose your password with this link:"
+        ),
+    )
+    await db.commit()
+    await dispatch_auth_audit(
+        organization_id=org_id,
+        actor_id=current_user.id,
+        action="user.created",
+        entity_id=row_id,
+        details={
+            "role_names": sorted(r.name for r in roles),
+            "delivery": "set_password_link",
+            "replaces_invitation": True,
+            **({"step_up": step_up_proof} if step_up_proof else {}),
+        },
+    )
+    return _user_to_response(new_user)
 
 
 async def _resend_invitation(
@@ -1748,6 +1819,10 @@ async def delete_user(
     # Deleting an account you couldn't otherwise touch is the bluntest form of
     # the same takeover — same rule as the PATCH branches above.
     _authorize_target_mutation(current_user, target)
+    # The account row locked before its memberships are counted, so two
+    # workspaces removing the same person at once (or an acceptance adding a
+    # membership) serialize: the second sees what the first left.
+    await _lock_account(db, target.id)
     shared = await membership_count(db, target.id) > 1
 
     # Pre-flight safety: refuse if the user is referenced by anything that
@@ -1819,6 +1894,13 @@ async def delete_user(
         await revoke_membership_sessions(user_id, org_id)
     else:
         await revoke_user_sessions(user_id)
+
+
+async def _lock_account(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """``FOR NO KEY UPDATE`` on the account row, held to the commit: the
+    lock every write that changes how many workspaces an account is in takes
+    first (removal here, ``membership_invitations.accept``)."""
+    await db.execute(select(User.id).where(User.id == user_id).with_for_update(key_share=False))
 
 
 async def _delete_member(db: AsyncSession, target: User, *, shared: bool) -> None:
@@ -1916,6 +1998,7 @@ async def bulk_delete_users(
         except HTTPException:
             failed.append(BulkDeleteFailure(user_id=raw_id, reason="forbidden"))
             continue
+        await _lock_account(db, target.id)
         shared = await membership_count(db, target.id) > 1
 
         conflict = await _user_reference_counts(org.db_name, user_uuid)
