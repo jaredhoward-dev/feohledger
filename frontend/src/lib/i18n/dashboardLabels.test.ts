@@ -1,17 +1,23 @@
 import { test, expect } from 'vitest';
 import { en } from './locales/en';
 
-// Regression test for issue #131 part 2: the main dashboard's "Total Amount"
-// KPI (routes/+page.svelte, `data.total_amount` from `GET /api/dashboard` —
-// a naive sum across EVERY invoice regardless of status or date) and the CFO
-// analytics "total spend" figure (`GET /api/analytics/cfo` — a trailing
-// `period_days` window that excludes only rejected invoices) measure
-// different populations under similar-sounding names. The label itself must
-// say "All Invoices" so it can't be misread as the CFO's filtered spend
-// total. See backend/docs/analytics.md and
-// backend/tests/test_analytics_rejected_exclusion.py for the backend-side
-// population contrast.
-test('dashboard "Total Amount" KPI label states its population (all invoices)', () => {
-	expect(en['dashboard.kpi.totalAmount']).toBe('Total Amount (All Invoices)');
-	expect(en['dashboard.kpi.totalAmount']).not.toBe('Total Amount');
+// Issue #131 part 2, as amended by decisions §702. The dashboard's money KPI
+// (routes/+page.svelte, `reporting.total_amount` from `GET /api/dashboard`)
+// and the CFO analytics "total spend" (`GET /api/analytics/cfo`, a trailing
+// `period_days` window) still measure different populations, so the label
+// must not read as a spend total. Since §702 the figure adds only bills
+// someone owes (no rejected, no failed read nobody approved, no suspected
+// duplicate) and is named for that; "All Invoices" would now be false.
+// Backend side: backend/tests/test_dashboard_total_billed.py and
+// test_analytics_rejected_exclusion.py.
+test('dashboard money KPI is named for what it adds up — bills, not all invoices', () => {
+	expect(en['dashboard.kpi.totalAmount']).toBe('Total billed');
+	expect(en['dashboard.kpi.totalAmount']).not.toMatch(/all invoices|spend/i);
+});
+
+// Sandbox finding F06: "Pending" read as "bills pending review" while it is
+// the payments in flight (`PENDING_PAYMENT_STATUSES`), so it sat at $0 beside
+// a bill waiting for approval.
+test('the in-flight payments KPI says it is about payments', () => {
+	expect(en['dashboard.kpi.pending']).toBe('Payments in progress');
 });

@@ -185,8 +185,9 @@ export const NAV: NavEntry[] = [
 	{ kind: 'link', label: 'Vendor Changes', labelKey: 'vendors.changeRequests.navLabel', href: '/vendors/change-requests', icon: 'bankChange', roles: ['admin', 'ap_manager'] },
 	{ kind: 'link', label: 'Exceptions', labelKey: 'nav.exceptions', href: '/exceptions', icon: 'exceptions', roles: ['admin', 'ap_manager'] },
 	// 1099 / W-9 tracking. A top-level row, not a child of Insights: it is the
-	// page a bookkeeper chases W-9s from all year, and filed under Insights —
-	// whose row opens the AI Assistant — nobody found it (sandbox finding F13).
+	// page a bookkeeper chases W-9s from all year, and filed under Insights
+	// (whose row then opened the AI Assistant) nobody found it (sandbox
+	// finding F13).
 	// Same gate as before: `api/tax.py` reads are admin | ap_manager | cfo.
 	{ kind: 'link', label: '1099 Reporting', labelKey: 'nav.taxReporting', href: '/tax', icon: 'tax', roles: ['admin', 'ap_manager', 'cfo'] },
 	{
@@ -253,14 +254,31 @@ export const NAV: NavEntry[] = [
 	// customer's own payables money — memos, discounts, bank files, the bank
 	// reconciliation — and "Billing" read as OUR subscription, which lived here
 	// too and has moved to Settings.
+	//
+	// The group row lands on its FIRST visible child, so the order is the
+	// name's promise: a bookkeeper clicking "Treasury" landed on Contracts
+	// (sandbox finding F18). The bank and payment-file work leads; Expenses and
+	// Contracts, the least treasury-like, come last (decisions §702).
 	{
 		kind: 'group',
 		label: 'Treasury',
 		labelKey: 'nav.group.treasury',
 		icon: 'receipt',
 		children: [
-			{ label: 'Contracts', labelKey: 'nav.contracts', href: '/contracts', roles: ['admin', 'ap_manager', 'ap_clerk', 'cfo'] },
-			{ label: 'Expenses', labelKey: 'nav.expenses', href: '/expenses', roles: ['admin', 'ap_manager', 'ap_clerk', 'cfo'] },
+			// Bank reconciliation — import a bank statement and confirm every
+			// payment we think we made actually cleared. Sits beside Positive Pay
+			// (the other treasury/bank-file surface) deliberately.
+			//
+			// ap_clerk IS included here, unlike Positive Pay: `api/bank_reconciliation
+			// .py::_READ_ROLES` is (ADMIN, AP_MANAGER, AP_CLERK, CFO) — a clerk works
+			// the reconciliation queue. Every mutating control on the page is gated
+			// further on `auth.isManager`, matching that router's `_WRITE_ROLES`
+			// (admin | ap_manager — treasury-adjacent, clerks excluded), so the page
+			// renders read-only for a clerk and hiding the row would be a dead end
+			// rather than a gate.
+			{ label: 'Bank Reconciliation', labelKey: 'bankRecon.navLabel', href: '/bank-reconciliation', roles: ['admin', 'ap_manager', 'ap_clerk', 'cfo'] },
+			{ label: 'Positive Pay', labelKey: 'nav.positivePay', href: '/positive-pay', roles: ['admin', 'ap_manager', 'cfo'] },
+			{ label: 'Statements', labelKey: 'nav.statements', href: '/vendor-statements', roles: ['admin', 'ap_manager', 'ap_clerk', 'cfo'] },
 			// ap_clerk included deliberately: `GET /api/credit-memos` is
 			// require_roles(ADMIN, AP_MANAGER, AP_CLERK, CFO). Create / apply /
 			// void are admin | ap_manager and are gated on the page, so it
@@ -275,20 +293,8 @@ export const NAV: NavEntry[] = [
 			// includes ROLE_AP_CLERK. Create and every row action are behind
 			// `auth.isManager` on the page, matching `_WRITE_ROLES`.
 			{ label: 'Recurring', labelKey: 'nav.recurring', href: '/recurring', roles: ['admin', 'ap_manager', 'ap_clerk', 'cfo'] },
-			{ label: 'Statements', labelKey: 'nav.statements', href: '/vendor-statements', roles: ['admin', 'ap_manager', 'ap_clerk', 'cfo'] },
-			{ label: 'Positive Pay', labelKey: 'nav.positivePay', href: '/positive-pay', roles: ['admin', 'ap_manager', 'cfo'] },
-			// Bank reconciliation — import a bank statement and confirm every
-			// payment we think we made actually cleared. Sits beside Positive Pay
-			// (the other treasury/bank-file surface) deliberately.
-			//
-			// ap_clerk IS included here, unlike Positive Pay: `api/bank_reconciliation
-			// .py::_READ_ROLES` is (ADMIN, AP_MANAGER, AP_CLERK, CFO) — a clerk works
-			// the reconciliation queue. Every mutating control on the page is gated
-			// further on `auth.isManager`, matching that router's `_WRITE_ROLES`
-			// (admin | ap_manager — treasury-adjacent, clerks excluded), so the page
-			// renders read-only for a clerk and hiding the row would be a dead end
-			// rather than a gate.
-			{ label: 'Bank Reconciliation', labelKey: 'bankRecon.navLabel', href: '/bank-reconciliation', roles: ['admin', 'ap_manager', 'ap_clerk', 'cfo'] },
+			{ label: 'Expenses', labelKey: 'nav.expenses', href: '/expenses', roles: ['admin', 'ap_manager', 'ap_clerk', 'cfo'] },
+			{ label: 'Contracts', labelKey: 'nav.contracts', href: '/contracts', roles: ['admin', 'ap_manager', 'ap_clerk', 'cfo'] },
 		],
 	},
 	{
@@ -297,16 +303,20 @@ export const NAV: NavEntry[] = [
 		labelKey: 'nav.group.insights',
 		icon: 'assistant',
 		children: [
-			{ label: 'AI Assistant', labelKey: 'nav.aiAssistant', href: '/assistant', roles: ['admin', 'ap_manager', 'ap_clerk', 'cfo'] },
+			// The group row lands on its first visible child, so a report leads:
+			// "Insights" opened the AI Assistant, a chat (sandbox finding F18,
+			// decisions §702). Report Builder is open to all four roles, so every
+			// reader lands on it.
+			// Ad-hoc / custom Report Builder — read is all four roles (the backend
+			// gates saving/patching/deleting a definition to admin/ap_manager/cfo).
+			{ label: 'Report Builder', labelKey: 'nav.reports', href: '/reports', roles: ['admin', 'ap_manager', 'ap_clerk', 'cfo'] },
 			// "Cash-flow analytics", so it reads as distinct from the Copilot below
 			// it (decisions §314): this is the CFO dashboard, that is a conversation.
 			{ label: 'Cash-flow analytics', labelKey: 'nav.cashFlow', href: '/cfo', roles: ['admin', 'cfo'] },
 			// Conversational cash-flow copilot (finance leaders — mirrors the
 			// /api/cash-flow façade RBAC; distinct from the /cfo analytics dashboard).
 			{ label: 'Cash-Flow Copilot', labelKey: 'nav.cashFlowCopilot', href: '/cash-flow', roles: ['admin', 'ap_manager', 'cfo'] },
-			// Ad-hoc / custom Report Builder — read is all four roles (the backend
-			// gates saving/patching/deleting a definition to admin/ap_manager/cfo).
-			{ label: 'Report Builder', labelKey: 'nav.reports', href: '/reports', roles: ['admin', 'ap_manager', 'ap_clerk', 'cfo'] },
+			{ label: 'AI Assistant', labelKey: 'nav.aiAssistant', href: '/assistant', roles: ['admin', 'ap_manager', 'ap_clerk', 'cfo'] },
 		],
 	},
 	// Workflow authoring + the AI that tunes it. Split out of Settings: these

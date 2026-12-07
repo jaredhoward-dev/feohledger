@@ -50,22 +50,23 @@ test.describe('grouped sidebar navigation', () => {
 		await page.goto('/');
 		await page.locator('aside.sidebar a.nav-item', { hasText: 'Treasury' }).click();
 
-		// Treasury → Contracts (first child).
-		await expect(page).toHaveURL(/\/contracts$/);
+		// Treasury → Bank Reconciliation (first child): the page its name
+		// promises, not Contracts (sandbox finding F18, decisions §702).
+		await expect(page).toHaveURL(/\/bank-reconciliation$/);
 		// Row + More menu, in nav order — all eight are offered whether or not
 		// they fit (Treasury is the widest group and does not, at 1280px).
 		expect(await sectionTabHrefs(page)).toEqual([
-			'/contracts',
-			'/expenses',
+			'/bank-reconciliation',
+			'/positive-pay',
+			'/vendor-statements',
 			'/credit-memos',
 			'/discounts',
 			'/recurring',
-			'/vendor-statements',
-			'/positive-pay',
-			'/bank-reconciliation'
+			'/expenses',
+			'/contracts'
 		]);
 		// The landing tab is the active one.
-		await expect(page.locator('.section-tab.active')).toHaveText('Contracts');
+		await expect(page.locator('.section-tab.active')).toHaveText('Bank Reconciliation');
 		// The sidebar group row reflects the active section.
 		await expect(page.locator('aside.sidebar a.nav-item.active')).toHaveText('Treasury');
 	});

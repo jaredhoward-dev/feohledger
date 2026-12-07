@@ -26,7 +26,7 @@
 		parseMoneyForLayout,
 		type MoneyAmount
 	} from '#lib/utils/money.ts';
-	import { formatDate } from '#lib/utils/time.ts';
+	import { formatDate, formatPeriod } from '#lib/utils/time.ts';
 	import { formatPercent } from '#lib/utils/percent.ts';
 	import { formatList } from '#lib/utils/list.ts';
 	import {
@@ -41,6 +41,8 @@
 	import { firstName, greetingKey, localDateKey } from '#lib/utils/greeting.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 	import { formatCount } from '#lib/utils/count.ts';
+	import { dashboardTodos } from '#lib/utils/dashboardTodos.ts';
+	import { PERM_INVOICE_APPROVE } from '#lib/types/admin.ts';
 
 	// The response shape lives in `#lib/types/analytics.ts` (`DashboardData`,
 	// `ReportingAgingBuckets`, `AgingBuckets`) rather than here. Declared
@@ -57,11 +59,27 @@
 	let data = $state<DashboardData | null>(null);
 	let loading = $state(true);
 	let error = $state(false);
+	// The reader's own approval queue (`/api/invoices/counts?awaiting_my_decision`,
+	// the set the invoices page's "My Approvals" chip lists), for the "To do
+	// today" list. `null` when the reader cannot approve or the read failed:
+	// the list then says "waiting for review" rather than guess a split.
+	let awaitingMine = $state<number | null>(null);
+	const canApprove = $derived(auth.can(PERM_INVOICE_APPROVE));
 
 	function load() {
 		loading = true;
 		error = false;
-		api.get<DashboardData>('/api/dashboard').then((res) => {
+		// Fetched together and applied together, so the to-do list arrives with
+		// the figures it summarises instead of pushing the charts down a moment
+		// later.
+		const mine = canApprove
+			? api
+					.get<{ total: number }>('/api/invoices/counts?awaiting_my_decision=true')
+					.then((res) => res.total)
+					.catch(() => null)
+			: Promise.resolve(null);
+		Promise.all([api.get<DashboardData>('/api/dashboard'), mine]).then(([res, queue]) => {
+			awaitingMine = queue;
 			data = res;
 			loading = false;
 		}).catch(() => {
@@ -71,6 +89,20 @@
 			loading = false;
 		});
 	}
+
+	// "To do today" (sandbox finding F07): what the reader should act on now,
+	// each line a count linking to the list holding those bills.
+	const todos = $derived(
+		data
+			? dashboardTodos({
+					pipeline: data.pipeline,
+					openExceptions: data.open_exceptions,
+					canApprove,
+					awaitingMine,
+					canSeeExceptions: auth.hasAnyRole('admin', 'ap_manager')
+				})
+			: []
+	);
 
 	$effect(() => {
 		load();
@@ -255,7 +287,11 @@
 	let vendorSpendUnconverted = $derived(totalUnconverted(data?.vendor_spend));
 	let vendorSpendPartialNames = $derived(partialLabels(data?.vendor_spend, (v) => v.vendor));
 	let trendUnconverted = $derived(totalUnconverted(data?.monthly_trend));
-	let trendPartialMonths = $derived(partialLabels(data?.monthly_trend, (t) => t.month));
+	// Month names in the reader's language ("Oct 26"), never the bare month
+	// number the chart used to print ("10").
+	let trendPartialMonths = $derived(
+		partialLabels(data?.monthly_trend, (t) => formatPeriod(t.month))
+	);
 
 	// The greeting line: the reader's own clock, re-read each minute so a tab
 	// left open overnight does not still say "Good evening" with yesterday's
@@ -454,6 +490,26 @@
 				{/if}
 			{/if}
 		</div>
+		{#if data && !isEmptyEntity}
+			<!-- What to do today (sandbox finding F07): one line per thing
+			     waiting on someone, each a link to the list holding it. Rendered
+			     with the figures it summarises (one fetch settles both), so it
+			     never pushes the charts down after they drew. -->
+			<section class="todo chart-card" aria-labelledby="dashboard-todo-heading" data-testid="dashboard-todo">
+				<h2 id="dashboard-todo-heading">{m('dashboard.todo.heading')}</h2>
+				{#if todos.length > 0}
+					<ul class="todo-list">
+						{#each todos as todo (todo.id)}
+							<li class:attention={todo.attention} data-testid="dashboard-todo-{todo.id}">
+								<a href={todo.href}>{m(todo.labelKey, { n: todo.count })}</a>
+							</li>
+						{/each}
+					</ul>
+				{:else}
+					<p class="todo-clear" data-testid="dashboard-todo-clear">{m('dashboard.todo.allClear')}</p>
+				{/if}
+			</section>
+		{/if}
 		{#if showSetup}
 			{@render setupCard()}
 		{/if}
@@ -745,7 +801,7 @@
 										})}
 									></div>
 								</div>
-								<span class="trend-label">{month.month.slice(5)}</span>
+								<span class="trend-label">{formatPeriod(month.month)}</span>
 								<span
 									class="trend-value"
 									class:partial-amount={month.unconverted_count > 0}
@@ -795,6 +851,36 @@
 		font-size: 0.85rem;
 		text-align: center;
 		padding: 20px;
+	}
+
+	.todo {
+		margin-bottom: 16px;
+	}
+	.todo-list {
+		list-style: none;
+		margin: 0;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 8px;
+	}
+	.todo-list li {
+		padding-left: 12px;
+		border-left: 3px solid var(--accent);
+		font-size: 0.9rem;
+	}
+	/* Something is wrong, not just waiting. The edge colour is never the only
+	   carrier: each line's words say what it is (WCAG 1.4.1). */
+	.todo-list li.attention {
+		border-left-color: var(--danger);
+	}
+	.todo-list a {
+		color: var(--text);
+	}
+	.todo-clear {
+		margin: 0;
+		color: var(--text-muted);
+		font-size: 0.9rem;
 	}
 
 	.dashboard-skipped {

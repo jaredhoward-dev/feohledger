@@ -526,25 +526,26 @@ export const en = {
 	'dashboard.greeting.afternoon': 'Good afternoon, {name}',
 	'dashboard.greeting.evening': 'Good evening, {name}',
 	'dashboard.kpi.invoices': 'Invoices',
-	// Disambiguated from the CFO analytics "total spend" figure
-	// (`GET /api/analytics/cfo` — a trailing period_days window excluding only
-	// rejected invoices): this KPI is a naive sum across EVERY invoice
-	// regardless of status or date, so the label states that population
-	// explicitly rather than reading like a like-for-like spend total.
-	'dashboard.kpi.totalAmount': 'Total Amount (All Invoices)',
+	// What the bills add up to: every invoice except rejected ones, failed
+	// reads nobody approved and suspected duplicates (decisions §702). It was
+	// "Total Amount (All Invoices)" over every row, which a bookkeeper read as
+	// money owed while it counted a duplicate upload. Still not the CFO
+	// analytics "total spend" (`GET /api/analytics/cfo`, a trailing
+	// period_days window); this one has no date bound.
+	'dashboard.kpi.totalAmount': "Total billed",
 	'dashboard.kpi.paid': 'Paid',
-	'dashboard.kpi.pending': 'Pending',
+	'dashboard.kpi.pending': "Payments in progress",
 	'dashboard.kpi.touchlessRate': 'Touchless Rate',
 	'dashboard.kpi.exceptions': 'Exceptions',
 	'dashboard.kpi.staleApprovals': 'Stale Approvals',
 	'dashboard.kpi.runsAwaitingCfo': 'Runs awaiting CFO approval',
 	'dashboard.kpi.rebatesEarned': 'Rebates Earned',
 	'dashboard.reporting.faceValue':
-		'Partial — {label}: {n, plural, one {# invoice} other {# invoices}} with no exchange rate into {currency}, counted at face value, so that total mixes currencies by that much. Book the missing rate before relying on it.',
+		"Approximate — {label}: {n, plural, one {# bill has} other {# bills have}} no exchange rate into {currency} yet, so {n, plural, one {it is} other {they are}} added at the amount on the bill and this total mixes currencies.",
 	'dashboard.reporting.excluded':
-		'Excluded from {labels}: {n, plural, one {# payment} other {# payments}} with no exchange rate into {currency}, left out rather than counted at face value — so what is shown understates what actually moved. Book the missing rate to see the full picture.',
+		"Excluded from {labels}: {n, plural, one {# payment} other {# payments}} with no exchange rate into {currency} yet, left out rather than guessed, so the figure shown is lower than what actually moved.",
 	'dashboard.vendorSpend.unconverted':
-		'Partial: {n, plural, one {# invoice} other {# invoices}} with no exchange rate into {currency}, counted at face value — so these vendors are not all ranked in the same currency. Affected: {vendors}. Book the missing rate before acting on the order.',
+		"Approximate: {n, plural, one {# bill has} other {# bills have}} no exchange rate into {currency} yet and {n, plural, one {it is} other {they are}} added at the amount on the bill, so these vendors may not be ranked correctly: {vendors}.",
 	'dashboard.aging.unconverted':
 		'Partial: {n, plural, one {# invoice} other {# invoices}} with no exchange rate into {currency}, counted at face value — the bands below mix currencies by that much.',
 	'dashboard.trend.unconverted':
@@ -557,8 +558,15 @@ export const en = {
 	'dashboard.chart.upcoming': 'Upcoming & Overdue',
 	'dashboard.chart.monthlyVolume': 'Monthly Volume',
 	'dashboard.empty.vendors': 'No invoice data yet.',
-	'dashboard.empty.aging': 'No open invoices with due dates.',
+	'dashboard.empty.aging': "No approved bills waiting to be paid. Bills still in review join this chart once approved.",
 	'dashboard.empty.upcoming': 'No upcoming payments this week.',
+	'dashboard.todo.heading': "To do today",
+	'dashboard.todo.awaitingYou': "{n, plural, one {# bill is waiting for your approval} other {# bills are waiting for your approval}}",
+	'dashboard.todo.awaitingOthers': "{n, plural, one {# bill is waiting for another approver} other {# bills are waiting for another approver}}",
+	'dashboard.todo.awaitingReview': "{n, plural, one {# bill is waiting for review} other {# bills are waiting for review}}",
+	'dashboard.todo.failed': "{n, plural, one {# bill could not be read or sent and needs fixing} other {# bills could not be read or sent and need fixing}}",
+	'dashboard.todo.exceptions': "{n, plural, one {# exception needs a decision} other {# exceptions need a decision}}",
+	'dashboard.todo.allClear': "Nothing needs you right now.",
 	// Early-payment discount capture (`GET /api/dashboard`'s `discount_capture`).
 	// Three buckets, not two — a window still open is `pending`, never a miss.
 	'dashboard.kpi.discountsCaptured': 'Discounts captured',
@@ -571,7 +579,7 @@ export const en = {
 	'dashboard.discount.rateUnknown':
 		'No discount window has closed yet — there is no capture rate to report.',
 	'dashboard.discount.unconverted':
-		'Partial: {n, plural, one {# eligible invoice} other {# eligible invoices}} with no exchange rate into {currency}, counted at face value — so the amounts below mix currencies. Book the missing rate before acting on these figures.',
+		"Approximate: {n, plural, one {# eligible bill has} other {# eligible bills have}} no exchange rate into {currency} yet and {n, plural, one {it is} other {they are}} added at the amount on the bill, so the amounts below mix currencies.",
 	'dashboard.discount.unconvertedShort':
 		'{n, plural, one {# invoice} other {# invoices}} counted at face value — no rate into {currency}',
 	'dashboard.empty.discountCapture': 'No invoices carried an early-payment discount.',
@@ -5147,6 +5155,23 @@ export const en = {
 	'invoices.modal.activity.glSuggested': 'GL suggested: {gl}',
 	'invoices.modal.activity.loadError': "Couldn't load this invoice's activity.",
 	'invoices.modal.activity.newVendor': 'New vendor created (unverified)',
+	'invoices.modal.activity.assignedTo': "to {name}",
+	'invoices.modal.activity.notified': "notified",
+	'invoices.modal.activity.notNotified': "not notified",
+	'invoices.modal.activity.linked': "linked",
+	'invoices.modal.activity.notLinked': "not linked",
+	'invoices.modal.activity.field.receivedDate': "Received date",
+	'invoices.modal.activity.field.subtotal': "Subtotal",
+	'invoices.modal.activity.field.taxAmount': "Tax",
+	'invoices.modal.activity.field.discountAmount': "Discount",
+	'invoices.modal.activity.field.shippingAmount': "Shipping",
+	'invoices.modal.activity.field.remitToAddress': "Remit-to address",
+	'invoices.modal.activity.field.billToAddress': "Bill-to address",
+	'invoices.modal.activity.field.notes': "Notes",
+	'invoices.modal.activity.field.vendorRecord': "Vendor record",
+	'invoices.modal.activity.field.lineItemCount': "Number of line items",
+	'invoices.modal.activity.field.lineItemsTotal': "Line items total",
+	'invoices.modal.activity.field.glAccounts': "GL accounts",
 	'invoices.modal.activity.title': 'Activity',
 	'invoices.modal.approverNone': 'No one else can be assigned as reviewer. Submitting sends this invoice to the review queue unassigned. While segregation of duties is on in the approval step, you can\'t approve an invoice you created: invite a second person to approve it.',
 	'invoices.modal.review.soleUserInvite': "Invite a person",
@@ -5154,8 +5179,9 @@ export const en = {
 	'invoices.modal.review.assignLabel': "Assign for review",
 	'invoices.modal.review.assign': "Assign",
 	'invoices.modal.review.assigning': "Assigning…",
-	'invoices.modal.review.assigned': "Assigned to {name} for review.",
+	'invoices.modal.review.assigned': "Assigned to {name} for review. They've been notified.",
 	'invoices.modal.review.assignFailed': "Could not assign the invoice.",
+	'invoices.modal.review.assignedNotNotified': "Assigned to {name} for review, but they were not notified. Let them know yourself.",
 	'invoices.modal.review.noOtherApprover': "No one else in this workspace can approve invoices, and you cannot approve this one: a second person with approval rights must.",
 	'invoices.modal.review.askAdminToInvite': "Ask an administrator to invite one.",
 	'invoices.modal.approverPlaceholder': 'Approver...',
@@ -5290,6 +5316,7 @@ export const en = {
 	'invoices.modal.file.delete': 'Delete File',
 	'invoices.modal.file.deleteConfirm': 'Confirm Delete',
 	'invoices.modal.file.replace': 'Replace',
+	'invoices.modal.file.openFull': "Open the bill full size",
 	'invoices.modal.file.upload': 'Upload File',
 	'invoices.modal.fileLoadError': 'Failed to load file. Try refreshing.',
 	'invoices.modal.financialsLocked.recall': "The amount, payee, invoice number, PO number, payment method and line items cannot be changed once the invoice is approved: they are what the approver signed off and what will be paid. To correct them, recall the approval: the invoice goes back to review.",

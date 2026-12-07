@@ -364,6 +364,20 @@ class InvoiceListResponse(BaseModel):
     page_size: int
 
 
+class AssignReviewerResponse(InvoiceResponse):
+    """`POST /api/invoices/{id}/assign`: the invoice as it now stands, plus
+    whether the reviewer was told. ``reviewer_notified`` is False when their
+    notification preferences turn the event off, they are inactive, or
+    notifications are off for the deployment, so the page can say "they were
+    not notified" instead of implying they know (decisions §702)."""
+
+    reviewer_notified: bool
+
+    @classmethod
+    def from_assignment(cls, inv, *, notified: bool) -> "AssignReviewerResponse":
+        return cls(**InvoiceResponse.from_db(inv).model_dump(), reviewer_notified=notified)
+
+
 class InvoiceCountsResponse(BaseModel):
     """Per-status invoice tallies for the list-page filter chips.
 

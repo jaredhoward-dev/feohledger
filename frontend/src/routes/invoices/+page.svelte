@@ -1546,12 +1546,12 @@
 				<th class="checkbox-col"><input type="checkbox" aria-label={m('invoices.selectAllAria')} checked={allSelected} onchange={toggleSelectAll} /></th>
 				<SortableHeader field="invoice_number" label={m('invoices.col.invoiceNumber')} active={sortField === 'invoice_number'} order={sortOrder} onsort={handleSort} onclear={handleClearSort} />
 				<SortableHeader field="vendor_name" label={m('invoices.col.vendor')} active={sortField === 'vendor_name'} order={sortOrder} onsort={handleSort} onclear={handleClearSort} />
-				<th>{m('invoices.col.description')}</th>
-				<th>{m('invoices.col.poNumber')}</th>
 				<SortableHeader field="amount" label={m('invoices.col.amount')} class="right" active={sortField === 'amount'} order={sortOrder} onsort={handleSort} onclear={handleClearSort} />
 				<SortableHeader field="due_date" label={m('invoices.col.dueDate')} active={sortField === 'due_date'} order={sortOrder} onsort={handleSort} onclear={handleClearSort} />
 				<SortableHeader field="status" label={m('invoices.col.status')} active={sortField === 'status'} order={sortOrder} onsort={handleSort} onclear={handleClearSort} />
 				<th>{m('invoices.col.assignedTo')}</th>
+				<th>{m('invoices.col.description')}</th>
+				<th>{m('invoices.col.poNumber')}</th>
 				<th class="actions-col"></th>
 			</tr>
 		{/snippet}
@@ -1613,12 +1613,12 @@
 							</span>
 						{/if}
 					</td>
-					<td class="description" title={invoice.description}>{invoice.description}</td>
-					<td class="mono">{invoice.po_number}</td>
 					<td class="right mono"><Money amount={invoice.amount} currency={invoice.currency} /></td>
 					<td>{formatDate(invoice.due_date)}</td>
 					<td><StatusBadge status={invoice.status} /></td>
 					<td class="assignee">{invoice.assigned_to || '—'}</td>
+					<td class="description" title={invoice.description}>{invoice.description}</td>
+					<td class="mono">{invoice.po_number}</td>
 					<td class="actions">
 						{#if canManageInvoices && !IMMUTABLE_STATUSES.has(invoice.status)}
 							<RowAction
@@ -1869,18 +1869,25 @@
 	   (frontend/docs/ui-patterns.md § Data tables). Ten columns, so the cells
 	   run 10px of horizontal padding instead of the global 14px (the
 	   /exceptions arrangement): that is what keeps the row inside the 1388px
-	   region a 1666px window gives (tests-e2e/a11y/wide-layout.spec.ts). */
+	   region a 1666px window gives (tests-e2e/a11y/wide-layout.spec.ts).
+
+	   Column ORDER is what a reader needs first (sandbox finding F15): number,
+	   vendor, amount, due date, Status and Assigned to, then Description and
+	   PO #. At a 1280-1440px laptop the region is ~1000-1170px, narrower than
+	   the table's floor, and the columns past it scroll; Status and Assigned
+	   to used to be the 8th and 9th, so they were the ones scrolled away.
+	   Every column is kept (decisions §590). */
 	.inv-table { min-width: 0; }
 	.inv-table :global(table) { min-width: 1380px; }
 	.inv-table :global(th),
 	.inv-table :global(td) { padding-left: 10px; padding-right: 10px; }
 	.inv-table :global(th:nth-child(1)) { width: 40px; }
 	.inv-table :global(th:nth-child(2)) { width: 150px; }
-	.inv-table :global(th:nth-child(5)) { width: 110px; }
-	.inv-table :global(th:nth-child(6)) { width: 132px; }
-	.inv-table :global(th:nth-child(7)) { width: 170px; }
-	.inv-table :global(th:nth-child(8)) { width: 270px; }
-	.inv-table :global(th:nth-child(9)) { width: 140px; }
+	.inv-table :global(th:nth-child(4)) { width: 132px; }
+	.inv-table :global(th:nth-child(5)) { width: 170px; }
+	.inv-table :global(th:nth-child(6)) { width: 270px; }
+	.inv-table :global(th:nth-child(7)) { width: 140px; }
+	.inv-table :global(th:nth-child(9)) { width: 110px; }
 	.inv-table :global(th:nth-child(10)) { width: 120px; }
 
 	.assignee {
