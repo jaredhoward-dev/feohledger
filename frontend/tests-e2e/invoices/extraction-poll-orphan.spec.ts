@@ -283,3 +283,97 @@ test.describe('/invoices opening a row mid-extraction', () => {
 		await expect(modal).toBeHidden();
 	});
 });
+
+/**
+ * A failed extraction says why and takes the reader to it.
+ *
+ * The toast used to say only "Extraction failed — check the activity log", so
+ * the reader had to hunt for the log (a section of the same modal) and was
+ * never told the cause. Now it carries the failure row's reason, localized from
+ * its `details.reason_code`, and a "Show" button that focuses that row in the
+ * Activity list. The row shows the same reason, never the raw `details.error`,
+ * which is provider text that can quote the document (decisions §358).
+ *
+ * The read itself is stubbed: the POST is fulfilled, the failure is written by
+ * SQL (status) and the audit row is appended to the real audit-log response,
+ * the shape `run_extraction` writes.
+ */
+test.describe('/invoices failed extraction toast', () => {
+	let invoiceId: string | null = null;
+
+	test.afterEach(() => {
+		if (!invoiceId) return;
+		tenantPsql(
+			`DELETE FROM workflow_steps WHERE instance_id IN (SELECT id FROM workflow_instances WHERE invoice_id='${invoiceId}')`
+		);
+		tenantPsql(`DELETE FROM workflow_instances WHERE invoice_id='${invoiceId}'`);
+		tenantPsql(`DELETE FROM exceptions WHERE invoice_id='${invoiceId}'`);
+		deleteInvoicesWhere(`id='${invoiceId}'`);
+		invoiceId = null;
+	});
+
+	test('says why, and Show focuses the failure in the Activity list', async ({ page }) => {
+		const number = `E2E-EXTRACT-FAILED-${Date.now()}`;
+		invoiceId = await createInvoiceWithFile(page, number);
+		const detailPath = `/api/invoices/${invoiceId}`;
+		// A failed invoice offers Re-extract: the reported scenario.
+		tenantPsql(`UPDATE invoices SET status = 'failed', updated_at = now() WHERE id = '${invoiceId}'`);
+
+		await page.route(
+			(url) => url.pathname === `${detailPath}/extract`,
+			(route) =>
+				route.fulfill({
+					status: 200,
+					contentType: 'application/json',
+					body: JSON.stringify({ id: invoiceId, status: 'pending' })
+				})
+		);
+		// Once Re-extract is pressed, the audit log carries the new failure row.
+		let failed = false;
+		const rawError = 'Claude API error 529: overloaded_error IBAN DE89370400440532013000';
+		await page.route(
+			(url) => url.pathname === `${detailPath}/audit-log`,
+			async (route) => {
+				const upstream = await route.fetch();
+				const rows = (await upstream.json()) as Record<string, unknown>[];
+				if (failed) {
+					rows.unshift({
+						id: '00000000-0000-4000-8000-00000000fa11',
+						actor_name: null,
+						action: 'invoice.extraction_failed',
+						details: { error: rawError, reason_code: 'timed_out' },
+						created_at: new Date().toISOString()
+					});
+				}
+				await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(rows) });
+			}
+		);
+
+		await page.goto(`/invoices?id=${invoiceId}`);
+		const modal = page.locator('div.modal[role="dialog"]');
+		await expect(modal).toBeVisible();
+		const reExtract = modal.getByRole('button', { name: 'Re-extract', exact: true });
+		await expect(reExtract).toBeVisible();
+		failed = true;
+		await reExtract.click();
+
+		const reason = 'Reading the file took too long and was stopped. Try again in a few minutes.';
+		const toast = page.getByTestId('toast').filter({ hasText: 'Extraction failed.' });
+		await expect(toast).toContainText(reason);
+		const show = toast.getByRole('button', { name: 'Show', exact: true });
+		await expect(show).toBeVisible();
+
+		// Keyboard: the action is a real button, reachable and operable.
+		await show.focus();
+		await page.keyboard.press('Enter');
+
+		const entry = modal.getByTestId('invoice-activity-extraction-failed');
+		await expect(entry).toBeFocused();
+		await expect(entry).toHaveAttribute('data-revealed', '');
+		await expect(entry.getByTestId('invoice-activity-extraction-reason')).toHaveText(`— ${reason}`);
+		await expect(modal.getByText(rawError)).toHaveCount(0);
+		// Used, so gone — and focus stayed on the entry, not handed elsewhere.
+		await expect(toast).toHaveCount(0);
+		await expect(entry).toBeFocused();
+	});
+});

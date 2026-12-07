@@ -27,7 +27,7 @@
 # the one last applied, which is otherwise refused as a possible replay.
 #
 # The last step reads a synthetic invoice through the live API container's real
-# AI extraction (backend/scripts/smoke_extraction.py, docs/decisions.md §695).
+# AI extraction (backend/scripts/smoke_extraction.py, docs/decisions.md §697).
 # Its failure rolls nothing back: by then the release is migrated and serving.
 # It exits EXIT_EXTRACTION_SMOKE (3) instead of 1, so the release workflow can
 # tell "deployed, but extraction is broken" from "not deployed", publish the
@@ -204,7 +204,7 @@ fi
 # Real AI extraction, from inside the container that is now serving, with its
 # own env (the platform key never leaves it; the script prints no secret).
 # Last, and checked only once the stack serves; a failure rolls nothing back
-# (docs/decisions.md §695).
+# (docs/decisions.md §697).
 if [ "$SKIP_EXTRACTION_SMOKE" = 1 ]; then
 	echo "WARN: extraction smoke SKIPPED (--skip-extraction-smoke): this release's real AI extraction is unverified. Run it by hand once the provider is back: deploy/compose.sh exec -T api python scripts/smoke_extraction.py" >&2
 else

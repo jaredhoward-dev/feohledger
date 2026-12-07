@@ -225,7 +225,7 @@ and `.png` (an invented vendor, no person) through the path a platform-mode
 upload takes, checks the invoice number, vendor, amount, currency, date and line
 total, and writes nothing: no invoice, no usage meter, no tenant touched. Two
 reads cost the platform's Anthropic workspace a few cents (`docs/decisions.md`
-§695, `backend/docs/ai-extraction.md` § Post-deploy extraction smoke).
+§697, `backend/docs/ai-extraction.md` § Post-deploy extraction smoke).
 
 A failure looks like this at the end of the deploy log, and so in the release
 run's `deploy.sh output` group and its summary:
