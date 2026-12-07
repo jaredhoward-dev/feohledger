@@ -442,4 +442,9 @@ export const messages = {
 	'audit.extractionReason.aiUnusableAnswer': "AIはこのファイルを正しく読み取れませんでした。もう一度お試しいただくか、手動で入力してください。",
 	'audit.extractionReason.aiNotConfigured': "AIプロバイダーが正しく設定されていません。管理者に抽出設定の確認を依頼してください。",
 	'audit.extractionReason.unknown': "ファイルを読み取れませんでした。もう一度お試しいただくか、手動で入力してください。",
+	'audit.action.workspace.owner_transferred': "ワークスペースのオーナー権限を譲渡",
+	'audit.action.workspace.owner_handed_over': "ワークスペースのオーナー権限をクライアントのオーナーに引き渡し",
+	'audit.action.workspace.owner_set_by_operator': "FeohLedger サポートがワークスペースのオーナーを設定",
+	'audit.action.workspace.admin_recovery_requested': "オーナーが管理者アクセスの復元を請求",
+	'audit.action.workspace.admin_recovered': "オーナーが管理者アクセスを復元",
 } satisfies AuditMessages;

@@ -442,4 +442,9 @@ export const messages = {
 	'audit.extractionReason.aiUnusableAnswer': "A IA não conseguiu uma leitura utilizável deste arquivo. Tente novamente ou insira os dados manualmente.",
 	'audit.extractionReason.aiNotConfigured': "O provedor de IA não está configurado corretamente. Peça a um administrador para verificar as configurações de extração.",
 	'audit.extractionReason.unknown': "Não foi possível ler o arquivo. Tente novamente ou insira os dados manualmente.",
+	'audit.action.workspace.owner_transferred': "Propriedade do espaço de trabalho transferida",
+	'audit.action.workspace.owner_handed_over': "Propriedade do espaço de trabalho entregue ao proprietário do cliente",
+	'audit.action.workspace.owner_set_by_operator': "Proprietário do espaço de trabalho definido pelo suporte da FeohLedger",
+	'audit.action.workspace.admin_recovery_requested': "O proprietário pediu para restaurar o acesso de administrador",
+	'audit.action.workspace.admin_recovered': "O proprietário restaurou o próprio acesso de administrador",
 } satisfies AuditMessages;

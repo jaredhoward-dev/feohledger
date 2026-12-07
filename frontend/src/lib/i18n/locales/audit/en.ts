@@ -447,4 +447,9 @@ export const enAudit = {
 	'audit.extractionReason.aiUnusableAnswer': "The AI could not give a usable reading of this file. Try again, or enter the details by hand.",
 	'audit.extractionReason.aiNotConfigured': "The AI provider is not set up correctly. Ask an admin to check the extraction settings.",
 	'audit.extractionReason.unknown': "The file could not be read. Try again, or enter the details by hand.",
+	'audit.action.workspace.owner_transferred': "Workspace ownership transferred",
+	'audit.action.workspace.owner_handed_over': "Workspace ownership handed to the client's owner",
+	'audit.action.workspace.owner_set_by_operator': "Workspace owner set by FeohLedger support",
+	'audit.action.workspace.admin_recovery_requested': "Owner asked to restore admin access",
+	'audit.action.workspace.admin_recovered': "Owner restored their admin access",
 };

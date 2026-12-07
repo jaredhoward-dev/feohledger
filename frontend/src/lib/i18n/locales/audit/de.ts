@@ -442,4 +442,9 @@ export const messages = {
 	'audit.extractionReason.aiUnusableAnswer': "Die KI konnte diese Datei nicht verwertbar lesen. Versuchen Sie es erneut, oder geben Sie die Angaben manuell ein.",
 	'audit.extractionReason.aiNotConfigured': "Der KI-Anbieter ist nicht richtig eingerichtet. Bitten Sie einen Administrator, die Extraktionseinstellungen zu prüfen.",
 	'audit.extractionReason.unknown': "Die Datei konnte nicht gelesen werden. Versuchen Sie es erneut, oder geben Sie die Angaben manuell ein.",
+	'audit.action.workspace.owner_transferred': "Inhaberschaft des Arbeitsbereichs übertragen",
+	'audit.action.workspace.owner_handed_over': "Inhaberschaft an den Inhaber beim Kunden übergeben",
+	'audit.action.workspace.owner_set_by_operator': "Inhaber des Arbeitsbereichs vom FeohLedger-Support festgelegt",
+	'audit.action.workspace.admin_recovery_requested': "Inhaber hat die Wiederherstellung des Admin-Zugriffs angefordert",
+	'audit.action.workspace.admin_recovered': "Inhaber hat seinen Admin-Zugriff wiederhergestellt",
 } satisfies AuditMessages;

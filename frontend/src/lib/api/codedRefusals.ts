@@ -1095,13 +1095,20 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/partner.py::PARTNER_ROLE_NEEDS_CHILD_ADMIN` — admin / AP manager /
 	// CFO in a child the partner adopted rather than created (decisions §703).
 	partner_role_needs_child_admin: fixed('refusal.partnerRoleNeedsChildAdmin'),
-	// `api/partner.py::PARTNER_DETACH_LEAVES_NO_ADMIN` — detaching would end
-	// the child's only active admins (decisions §703).
-	partner_detach_leaves_no_admin: fixed('refusal.partnerDetachLeavesNoAdmin'),
 	// Decisions §703 (the four reviews of #839).
 	partner_member_removed_by_workspace: fixed('refusal.partnerMemberRemovedByWorkspace'),
 	tenant_url_template_operator_only: fixed('refusal.tenantUrlTemplateOperatorOnly'),
-	partner_admin_email_has_account: fixed('refusal.partnerAdminEmailHasAccount'),
+	// The workspace owner (`services/workspace_owner.py`, decisions §703):
+	// nothing removes, deactivates or demotes the owner but the owner; only the
+	// owner transfers ownership or restores their own admin access, and that
+	// takes the account step-up (`ui/AccountStepUpDialog`, which re-reads the
+	// `needs` list off the same refusal).
+	workspace_owner_protected: fixed('refusal.workspaceOwnerProtected'),
+	workspace_owner_only: fixed('refusal.workspaceOwnerOnly'),
+	workspace_owner_already: fixed('refusal.workspaceOwnerAlready'),
+	workspace_has_admin: fixed('refusal.workspaceHasAdmin'),
+	owner_recovery_invalid: fixed('refusal.ownerRecoveryInvalid'),
+	account_step_up_required: fixed('refusal.accountStepUpRequired'),
 	signup_email_account_removed: fixed('refusal.signupEmailAccountRemoved'),
 	membership_leave_only_workspace: fixed('refusal.membershipLeaveOnlyWorkspace'),
 	// `api/signup.py` — the self-service signup form and `/verify`. The
