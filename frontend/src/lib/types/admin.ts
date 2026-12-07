@@ -51,6 +51,9 @@ export interface AdminUser {
 	invite_expires_at?: string | null;
 	/** The partner whose invitation brought this person in, when one did. */
 	via_partner?: string | null;
+	/** This member owns the workspace (decisions §703). Nobody else can
+	 *  remove, deactivate or demote them; the owner transfers ownership first. */
+	is_owner?: boolean;
 }
 
 /**

@@ -16,6 +16,9 @@
 	import SearchBox from '#lib/components/ui/SearchBox.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
+	import AccountStepUpDialog from '#lib/components/ui/AccountStepUpDialog.svelte';
+	import { transferOwnership } from '#lib/api/workspaceOwner.ts';
+	import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
@@ -134,8 +137,39 @@
 		if (pruned !== selectedIds) selectedIds = pruned;
 	});
 
+	// The workspace owner (decisions §703): nobody removes, deactivates or
+	// demotes the owner, the owner included — the server refuses with
+	// `workspace_owner_protected` — so the owner's row offers none of those
+	// and says why. Only the owner sees "Transfer ownership", on the other
+	// active members' rows.
+	const callerIsOwner = $derived(auth.user?.is_owner === true);
+	let transferTarget = $state<AdminUser | null>(null);
+
+	async function handleTransfer(proof: StepUpProof) {
+		const target = transferTarget;
+		if (!target) return;
+		await transferOwnership(target.id, proof);
+		transferTarget = null;
+		toast(m('admin.users.toast.transferred', { name: target.full_name }), 'success');
+		// Both rows' Owner badge moved, and this account is no longer the
+		// owner: reread the roster and `/me` rather than patching either.
+		await Promise.all([adminStore.fetchUsers({ search }).catch(() => {}), auth.fetchUser()]);
+	}
+
+	/** The owner's admin role, on the owner's row, viewed by someone else. */
+	function adminRoleLocked(role: { name: string }): boolean {
+		return (
+			role.name === 'admin' &&
+			!!editingUser?.is_owner &&
+			!callerIsOwner &&
+			editingUser.roles.some((r) => r.name === 'admin')
+		);
+	}
+
+	// Bulk delete refuses the whole batch when it names the owner, so the
+	// owner's row has no checkbox either.
 	let selectableIds = $derived(
-		adminStore.users.filter((u) => u.id !== auth.user?.id).map((u) => u.id)
+		adminStore.users.filter((u) => u.id !== auth.user?.id && !u.is_owner).map((u) => u.id)
 	);
 	let allSelected = $derived(
 		selectableIds.length > 0 && selectableIds.every((id) => selectedIds.has(id))
@@ -447,7 +481,7 @@
 				}}
 			>
 				<td class="checkbox-col">
-					{#if !isSelf(user.id)}
+					{#if !isSelf(user.id) && !user.is_owner}
 						<input
 							type="checkbox"
 							checked={selectedIds.has(user.id)}
@@ -462,6 +496,11 @@
 					</RowLink>
 					{#if isSelf(user.id)}
 						<span class="you-badge">{m('admin.users.you')}</span>
+					{/if}
+					{#if user.is_owner}
+						<span class="owner-badge" data-testid="owner-badge" title={m('admin.users.ownerTitle')}
+							>{m('admin.users.owner')}</span
+						>
 					{/if}
 				</td>
 				<td class="email-cell" title={user.email}>{user.email}</td>
@@ -503,9 +542,23 @@
 					>{formatDate(user.created_at)}</td
 				>
 				<td class="actions">
-					<RowAction onclick={() => toggleActive(user)}>
-						{user.is_active ? m('admin.users.row.deactivate') : m('admin.users.row.activate')}
-					</RowAction>
+					{#if !user.is_owner}
+						<RowAction onclick={() => toggleActive(user)}>
+							{user.is_active ? m('admin.users.row.deactivate') : m('admin.users.row.activate')}
+						</RowAction>
+					{/if}
+					{#if callerIsOwner && !isSelf(user.id) && user.is_active && !user.pending}
+						<RowAction
+							onclick={(e) => {
+								e.stopPropagation();
+								confirmDeleteId = null;
+								confirmRevokeId = null;
+								transferTarget = user;
+							}}
+						>
+							{m('admin.users.row.transferOwnership')}
+						</RowAction>
+					{/if}
 					<!-- Not on yourself (that is Sign out) nor on an inactive account
 					     (deactivating already ended its sessions). The panel only
 					     mounts for `user.manage`, the route's own permission. -->
@@ -528,7 +581,9 @@
 							{confirmRevokeId === user.id ? m('admin.users.row.confirm') : m('admin.users.row.revokeSessions')}
 						</RowAction>
 					{/if}
-					{#if !isSelf(user.id)}
+					{#if user.is_owner}
+						<span class="sub-note" data-testid="owner-protected">{m('admin.users.ownerProtected')}</span>
+					{:else if !isSelf(user.id)}
 						<RowAction
 							variant="danger"
 							armed={confirmDeleteId === user.id}
@@ -684,13 +739,16 @@
 				<legend>{m('admin.users.roles.legend')}</legend>
 				<p class="modal-hint">{m('admin.users.roles.hint')}</p>
 				{#if anyRoleLocked}<p class="modal-hint">{m('admin.users.roles.adminOnlyHint')}</p>{/if}
+				{#if adminStore.roles.some(adminRoleLocked)}
+					<p class="modal-hint" data-testid="owner-admin-locked">{m('admin.users.ownerAdminLocked')}</p>
+				{/if}
 				<div class="role-checks">
 					{#each adminStore.roles as role}
 						<label class="check-label">
 							<input
 								type="checkbox"
 								checked={editRoles.includes(role.name)}
-								disabled={roleLocked(role)}
+								disabled={roleLocked(role) || adminRoleLocked(role)}
 								onchange={() => (editRoles = toggleRole(role.name, editRoles))}
 							/>
 							{roleLabel(role.name)}
@@ -707,6 +765,25 @@
 		</form>
 	{/if}
 </Modal>
+
+<!-- Transfer ownership: the owner confirms with their account step-up -->
+<AccountStepUpDialog
+	open={transferTarget !== null}
+	operation="workspace_owner_transfer"
+	title={transferTarget ? m('admin.users.transfer.title', { name: transferTarget.full_name }) : ''}
+	confirmLabel={m('admin.users.transfer.confirm')}
+	busyLabel={m('admin.users.transfer.busy')}
+	danger
+	testId="transfer-ownership-dialog"
+	submit={handleTransfer}
+	oncancel={() => (transferTarget = null)}
+>
+	{#if transferTarget}
+		<p class="modal-hint">
+			{m('admin.users.transfer.body', { name: transferTarget.full_name, email: transferTarget.email })}
+		</p>
+	{/if}
+</AccountStepUpDialog>
 
 <style>
 	/* Panel-specific styling; shared design-system CSS lives in app.css. */
@@ -731,18 +808,19 @@
 	   against the real rows, sliding every column sideways as the users
 	   landed. The predictable columns get widths sized to their widest
 	   content in the longest locale (Roles to two badges, actions to es
-	   "Desactivar" + "Cerrar todas las sesiones" + "Eliminar" on one line);
+	   "Desactivar" + "Transferir la propiedad" + "Cerrar todas las sesiones"
+	   + "Quitar del espacio" on one line, the owner's view);
 	   Name and Email share the rest, and the table's
 	   `min-width` keeps them readable — past it the table scrolls inside its
 	   region (frontend/docs/ui-patterns.md § Data tables). */
 	.users-table {
 		min-width: 0;
 	}
-	.users-table :global(table) { min-width: 1280px; }
+	.users-table :global(table) { min-width: 1440px; }
 	.col-roles { width: 220px; }
 	.col-status { width: 110px; }
 	.col-created { width: 130px; }
-	.col-actions { width: 420px; }
+	.col-actions { width: 580px; }
 
 	.email-cell {
 		overflow: hidden;
@@ -775,6 +853,19 @@
 	   the class itself is an e2e hook: three specs locate the current user's
 	   row by it.) Only the colour literals are retired to the palette pair. */
 	.you-badge {
+		margin-left: 8px;
+		vertical-align: middle;
+		font-size: 0.68rem;
+		font-weight: 600;
+		padding: 1px 6px;
+		border-radius: 8px;
+		background: var(--accent-tint);
+		color: var(--accent-on-tint);
+	}
+
+	/* The owner marker: the same tint pill as "You", beside it. Specs find
+	   it by `data-testid="owner-badge"`, not by this class. */
+	.owner-badge {
 		margin-left: 8px;
 		vertical-align: middle;
 		font-size: 0.68rem;
