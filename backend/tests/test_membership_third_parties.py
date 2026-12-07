@@ -1,6 +1,6 @@
 """People other than the caller are resolved as members of the invoice's
 workspace, never through the account's other workspaces (#614 Phase 2,
-decisions §697; money-path review of the branch).
+decisions §698; money-path review of the branch).
 
 The fixture is #614's: one account (the harness's `a` clerk) given an ADMIN
 membership in `b` too. Each check asks a question about workspace `a` and

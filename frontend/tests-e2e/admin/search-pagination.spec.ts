@@ -34,7 +34,7 @@ async function deleteUser(page: import('@playwright/test').Page, id: string) {
  * scope the purge by email suffix to the current worker's tenant slug
  * to avoid stomping on other workers' rows. Deleting the account is
  * enough: its memberships cascade, and their role grants cascade with them
- * (`user_roles` is keyed by membership, decisions §697). ON_ERROR_STOP makes
+ * (`user_roles` is keyed by membership, decisions §698). ON_ERROR_STOP makes
  * a statement the schema no longer accepts fail the test instead of exiting 0.
  */
 function purgeE2EUsers(): void {

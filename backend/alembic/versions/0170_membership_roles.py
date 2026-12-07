@@ -2,7 +2,7 @@
 
 Why
 ---
-``docs/decisions.md`` §682 and §697. Phase 2 makes a session belong to a
+``docs/decisions.md`` §682 and §698. Phase 2 makes a session belong to a
 membership: the signed-in account acts in ONE workspace, with that
 workspace's roles. A role granted on the account (``user_roles(user_id,
 role_id)``) cannot say which workspace it was granted in — the four system
@@ -103,7 +103,7 @@ def upgrade() -> None:
         # The lock-taking DDL below is deliberate: `user_roles` holds one row
         # per role grant (hundreds), so each lock lasts milliseconds, and the
         # re-key has to be atomic with the backfill above (one transaction).
-        # The column drop is the point of the revision (§697: no account-level
+        # The column drop is the point of the revision (§698: no account-level
         # grant may remain), and every reader moves in the same release.
         op.execute(
             "-- squawk-ignore ban-drop-constraint\n"

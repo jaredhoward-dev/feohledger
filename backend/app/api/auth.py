@@ -2806,7 +2806,7 @@ async def get_delegation(
     delegate_name = None
     if user.delegate_to_id:
         # Named only as a member of THIS workspace: a delegate who is not one
-        # is not someone routing here would send work to (#614, §697).
+        # is not someone routing here would send work to (#614, §698).
         delegate = await load_member(db, user.delegate_to_id, user.workspace_id)
         if delegate:
             delegate_name = delegate.full_name
@@ -2927,7 +2927,7 @@ async def set_delegation(
     # who is not an active member here does not exist for this route.
     # The delegation is stored on the ACCOUNT, so for an account several
     # workspaces share it would be followed in all of them: refused (409)
-    # until Phase 3 moves delegation onto the membership (#614, §697).
+    # until Phase 3 moves delegation onto the membership (#614, §698).
     await assert_sole_membership(db, user.id)
     delegate = await load_member(db, delegate_id, user.workspace_id)
     if not delegate or not delegate.is_active:

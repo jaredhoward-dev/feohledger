@@ -361,6 +361,8 @@ export const messages = {
 	'refusal.csvAmountInvalid': "金額 {value} は 0 以上の有効な金額ではないため、この行はインポートされませんでした。",
 	'refusal.csvCurrencyRequired': "currency 列が空のため、この行はインポートされませんでした。この行の 3 文字の通貨コード (USD、EUR など) を入力してください。通貨が空欄の場合に推定されることはありません。",
 	'refusal.csvCurrencyInvalid': "{value} は USD や EUR のような 3 文字の通貨コードではないため、この行はインポートされませんでした。",
+	'refusal.invoiceCurrencyRequired': "請求書には通貨が必要です。USD や EUR のような3文字のコードを入力してください。通貨が推測されることはありません。",
+	'refusal.invoiceCurrencyInvalid': "{value} は USD や EUR のような3文字の通貨コードではありません。",
 	'refusal.csvCardAmountInvalid': "金額 {value} は数値ではないため、この行はインポートされませんでした。",
 	'refusal.csvDateMissing': "date 列が空のため、この行はインポートされませんでした。",
 	'refusal.csvDateInvalid': "日付 {value} はこのインポートで読み取れる日付ではないため、この行はインポートされませんでした。",

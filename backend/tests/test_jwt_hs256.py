@@ -194,7 +194,7 @@ async def test_python_jose_access_token_resolves_through_get_current_user(fixtur
         id=uuid.UUID(USER_ID), is_active=True, organization_id=uuid.UUID(ORG_ID)
     )
     # The literal predates `mid` (#614 Phase 2), so it resolves its membership
-    # by `sub` + `org` (decisions §697): the resolver's second read.
+    # by `sub` + `org` (decisions §698): the resolver's second read.
     membership = SimpleNamespace(
         id=uuid.uuid4(),
         user_id=fake_user.id,
@@ -221,7 +221,7 @@ async def test_python_jose_challenge_tokens_pass_the_mfa_decoders(fixture_key):
     The employee literal predates #614 Phase 2: it verifies (its signature and
     claims decode exactly), but it names no membership (`mid`), so the employee
     decoder refuses it as malformed — a challenge is redeemable only into the
-    workspace it names (decisions §697). Unlike an access token, there is no
+    workspace it names (decisions §698). Unlike an access token, there is no
     `org` to resolve it by, and its holder simply re-enters the password."""
     from app.services import mfa
 

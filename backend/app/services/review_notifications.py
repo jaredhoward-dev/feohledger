@@ -144,7 +144,7 @@ async def _load_candidates(organization_id: uuid.UUID, ids: set[str] | None) -> 
     ``effective_permissions`` computed from THAT membership's roles as
     ``deps.get_current_user`` does, so ``review.review_refusals`` judges each
     exactly as it would the signed-in user — never by the account's roles in
-    another workspace (#614 Phase 2, decisions §697). ``ids`` limits the load
+    another workspace (#614 Phase 2, decisions §698). ``ids`` limits the load
     to those users; ``None`` loads the org."""
     from app.api.permissions import effective_permissions
     from app.database import control_session_factory

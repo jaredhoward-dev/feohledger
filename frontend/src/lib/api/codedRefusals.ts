@@ -1069,11 +1069,11 @@ const BUILDERS: Record<string, Builder> = {
 			: t('refusal.wrongWorkspaceNoLink');
 	},
 	// `api/auth.py::_sign_in_membership` — a sign-in that names no workspace on
-	// an account that belongs to several (#614 Phase 2, decisions §697).
+	// an account that belongs to several (#614 Phase 2, decisions §698).
 	workspace_required: fixed('refusal.workspaceRequired'),
 	// `main.py::_shared_account_refusal` — an account-level change (email,
 	// password reset, delete, erasure, SSO re-link) on an account other
-	// workspaces share (#614, decisions §697).
+	// workspaces share (#614, decisions §698).
 	account_shared_with_other_workspaces: fixed('refusal.accountSharedWithOtherWorkspaces'),
 	// `api/signup.py::_refuse_if_email_has_account` — a verified signup for an
 	// address that already has an account; the link is that account's own
@@ -1410,6 +1410,13 @@ const BUILDERS: Record<string, Builder> = {
 		if (typeof p.value !== 'string') return null;
 		const value = str(p, 'value');
 		return value === null ? t('refusal.csvDateMissing') : t('refusal.csvDateInvalid', { value });
+	},
+	// An invoice create / edit's currency (`api/refusals.invoice_currency`,
+	// decisions §460): the edit form can now change it (§697).
+	invoice_currency_required: fixed('refusal.invoiceCurrencyRequired'),
+	invoice_currency_invalid: (p, t) => {
+		const value = str(p, 'value');
+		return value === null ? null : t('refusal.invoiceCurrencyInvalid', { value });
 	},
 	// A statement upload's one currency field (bank reconciliation, vendor
 	// statements — `api/refusals.statement_currency`, decisions §377).

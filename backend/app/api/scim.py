@@ -496,7 +496,7 @@ def _apply_filter(query, filter_expr: str):
 
 async def _account_is_shared(db: AsyncSession, org: Organization, user: User) -> bool:
     """Whether other workspaces share this account, so this IdP may change
-    only the membership (#614, decisions §697). Logged PII-free when true."""
+    only the membership (#614, decisions §698). Logged PII-free when true."""
     shared = await membership_count(db, user.id) > 1
     if shared:
         logger.warning(
@@ -649,7 +649,7 @@ async def replace_user(
     # userName. Platform-wide — see `_refuse_taken_username`.
     # The address, name and SSO link are the ACCOUNT's: never this
     # workspace's IdP to rewrite while other workspaces share the account
-    # (#614, decisions §697). For a shared account only the membership change
+    # (#614, decisions §698). For a shared account only the membership change
     # (`active`) applies and the account fields are left as they are: refusing
     # the whole request would leave a leaver active whenever an IdP bundles
     # `active: false` with a rename. The response carries the real values.
@@ -754,7 +754,7 @@ async def patch_user(
             logger.debug("Ignoring unsupported SCIM PATCH op: %s %s", action, path)
 
     # Account-level fields of a shared account are left alone; only `active`
-    # applies (#614, decisions §697; see `replace_user`).
+    # applies (#614, decisions §698; see `replace_user`).
     if await _account_is_shared(db, org, user):
         new_email = new_external_id = new_full_name = None
     if new_email is not None and new_email != user.email:

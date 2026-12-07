@@ -100,7 +100,7 @@ async def _load_recipients(
     old unscoped behaviour for callers with no org in hand; every production
     caller goes through ``notify_event``, which always has one.
 
-    "In the org" means an ACTIVE MEMBER of it (#614 Phase 2, decisions §697),
+    "In the org" means an ACTIVE MEMBER of it (#614 Phase 2, decisions §698),
     each returned bound to that membership: an account whose home is
     elsewhere but who is a member here is found, and one this workspace has
     removed is not (the loop below skips an inactive recipient anyway).
@@ -204,7 +204,7 @@ async def resolve_role_user_ids(organization_id: uuid.UUID, role_name: str) -> l
 
     Used to fan a `paid` notification out to every AP manager. Runs against the
     control plane (where Users + Roles live). The grant is the `user_roles`
-    junction, which is keyed by MEMBERSHIP (#614 Phase 2, decisions §697), so
+    junction, which is keyed by MEMBERSHIP (#614 Phase 2, decisions §698), so
     the role is read off the membership in THIS workspace only: an account that
     is ap_manager in another workspace and a clerk here is not an AP manager
     here. System roles have `organization_id IS NULL`, so we match the role by

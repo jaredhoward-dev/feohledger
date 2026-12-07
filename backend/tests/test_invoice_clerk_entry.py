@@ -1022,3 +1022,374 @@ async def test_a_clerk_granted_approval_cannot_approve_what_they_edited(realdb):
     row = await _row(realdb, invoice_id)
     assert row.status == InvoiceStatus.ready_for_review
     assert row.segregation_actor_ids == [str(uid)]
+
+
+# ---------------------------------------------------------------------------
+# A failed read keyed in by hand becomes a draft (decisions §697)
+# ---------------------------------------------------------------------------
+
+
+async def _fail_the_read(realdb, invoice_id) -> None:
+    """The state the extraction failure leaves: `failed`, never approved, the
+    workflow instance marked `failed` (`services/extraction`)."""
+    from app.models.workflow import WorkflowInstance
+
+    await _force(realdb, invoice_id, status=InvoiceStatus.failed, approved_by=None)
+    async with realdb.sessionmaker("a")() as s:
+        instance = (
+            await s.execute(
+                select(WorkflowInstance).where(
+                    WorkflowInstance.invoice_id == uuid.UUID(str(invoice_id))
+                )
+            )
+        ).scalar_one_or_none()
+        if instance is not None:
+            instance.state = "failed"
+            await s.commit()
+
+
+async def test_a_failed_read_keyed_by_hand_becomes_a_draft_the_clerk_can_submit(realdb):
+    """The sandbox blocker: a bill whose AI read failed, completed by hand and
+    saved, stayed `failed` with no way to review. The save that keys it takes
+    it to draft (audited, the instance active again), and Submit for review
+    then works as for any draft — the clerk still cannot approve it."""
+    from app.models.workflow import AuditLog, WorkflowInstance
+
+    clerk_id = realdb.info("a").users["ap_clerk"]
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        invoice_id = await _clerk_create(c, "CLERK-FAILED-READ-1")
+    await _fail_the_read(realdb, invoice_id)
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        verdicts = (await c.get(f"/api/invoices/{invoice_id}/review-actions")).json()
+        assert verdicts["complete"] is not None  # nothing to submit from `failed`
+
+        edit = await c.patch(f"/api/invoices/{invoice_id}", json={"amount": "612.40"})
+        assert edit.status_code == 200, edit.text
+        assert edit.json()["status"] == "new"
+
+        submit = await c.post(f"/api/invoices/{invoice_id}/complete")
+        assert submit.status_code == 200, submit.text
+        assert (await _row(realdb, invoice_id)).status == InvoiceStatus.ready_for_review
+
+        approve = await c.post(f"/api/invoices/{invoice_id}/approve", json={})
+        assert approve.status_code == 403
+
+    row = await _row(realdb, invoice_id)
+    async with realdb.sessionmaker("a")() as s:
+        takeover = (
+            await s.execute(
+                select(AuditLog).where(
+                    AuditLog.correlation_id == row.correlation_id,
+                    AuditLog.action == "invoice.manual_entry_started",
+                )
+            )
+        ).scalar_one()
+        instance = (
+            await s.execute(select(WorkflowInstance).where(WorkflowInstance.invoice_id == row.id))
+        ).scalar_one_or_none()
+    assert takeover.actor_id == clerk_id
+    assert takeover.details["old_status"] == "failed"
+    assert takeover.details["new_status"] == "new"
+    assert takeover.details["via"] == "edit"
+    if instance is not None:
+        assert instance.state == "active"
+
+
+async def test_a_no_op_save_leaves_a_failed_read_where_it_is(realdb):
+    """Only a save that keys something takes the invoice over: opening it and
+    pressing Save with nothing changed is not entering it by hand."""
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        invoice_id = await _clerk_create(c, "CLERK-FAILED-READ-2")
+    await _fail_the_read(realdb, invoice_id)
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        edit = await c.patch(f"/api/invoices/{invoice_id}", json={"amount": "500.00"})
+    assert edit.status_code == 200, edit.text
+    assert (await _row(realdb, invoice_id)).status == InvoiceStatus.failed
+
+
+async def test_bulk_moves_a_failed_read_to_draft_and_skips_a_failed_erp_push(realdb):
+    """`POST /bulk/status → new` from `failed` is the same takeover, for a clerk
+    too; a failed ERP push (approved before) is skipped, never put in draft."""
+    async with realdb.client(key="a", role="ap_manager") as c:
+        read_id = await _clerk_create(c, "BULK-FAILED-READ-1")
+        push_id = await _clerk_create(c, "BULK-FAILED-PUSH-1")
+    await _fail_the_read(realdb, read_id)
+    await _force(realdb, push_id, status=InvoiceStatus.failed, approved_by="Approver")
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        resp = await c.post(
+            "/api/invoices/bulk/status", json={"ids": [read_id, push_id], "status": "new"}
+        )
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["updated"] == 1
+    assert [(s["id"], s["code"]) for s in body["skipped"]] == [
+        (push_id, "invoice_once_approved_not_to_draft")
+    ]
+    assert (await _row(realdb, read_id)).status == InvoiceStatus.new
+    assert (await _row(realdb, push_id)).status == InvoiceStatus.failed
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        clerk_read = await _clerk_create(c, "BULK-FAILED-READ-2")
+    await _fail_the_read(realdb, clerk_read)
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        resp = await c.post(
+            "/api/invoices/bulk/status", json={"ids": [clerk_read], "status": "new"}
+        )
+    assert resp.status_code == 200, resp.text
+    assert resp.json()["updated"] == 1
+    assert (await _row(realdb, clerk_read)).status == InvoiceStatus.new
+
+
+# ---------------------------------------------------------------------------
+# The vendor field suggests existing vendors (sandbox journey F04)
+# ---------------------------------------------------------------------------
+
+
+async def test_the_vendor_field_suggests_matchable_vendors_to_a_clerk(realdb):
+    """`/api/vendors` is closed to a clerk, so the free-text vendor field had no
+    suggestions and one typo minted a duplicate supplier. The suggestion list
+    is open to entry roles, holds names only, and offers what the save-time
+    matcher would consider: never a rejected vendor, never a wildcard."""
+    from app.models.vendor import Vendor
+
+    org_id = realdb.info("a").org_id
+    async with realdb.sessionmaker("a")() as s:
+        for name, status in (
+            ("Bramblecrest Office Supply, LLC", "active"),
+            ("Old Bramblecrest Trading", "unverified"),
+            ("Bramblecrest Rejected Co", "rejected"),
+            ("Ridgeline Produce Co.", "active"),
+        ):
+            s.add(Vendor(name=name, status=status, organization_id=org_id))
+        await s.commit()
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        resp = await c.get("/api/invoices/vendor-suggestions", params={"search": "bramble"})
+        assert resp.status_code == 200, resp.text
+        rows = resp.json()
+        # Prefix match first; the rejected vendor is not offered.
+        assert [r["name"] for r in rows] == [
+            "Bramblecrest Office Supply, LLC",
+            "Old Bramblecrest Trading",
+        ]
+        assert set(rows[0]) == {"id", "name", "status"}
+
+        # One character suggests nothing; a LIKE wildcard is a literal.
+        for term in ("b", "%%", "__"):
+            short = await c.get("/api/invoices/vendor-suggestions", params={"search": term})
+            assert short.status_code == 200
+            assert short.json() == []
+
+
+async def test_whoever_keys_a_failed_read_cannot_approve_it_through_the_floor(realdb):
+    """A failed read from a channel with no uploader (email intake, PEPPOL)
+    keyed in by a manager: the manager is its preparer, so `/complete` does not
+    let the amount floor approve it for them; it lands at review."""
+    manager_id = realdb.info("a").users["ap_manager"]
+    invoice_id = await _intake_shaped(realdb, "FAILED-READ-FLOOR-1")
+    await _patch_snapshot(
+        realdb, invoice_id, config={"auto_approve_below": "5000.00", "require_segregation": True}
+    )
+    await _fail_the_read(realdb, invoice_id)
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        edit = await c.patch(f"/api/invoices/{invoice_id}", json={"amount": "75.00"})
+        assert edit.status_code == 200, edit.text
+        submit = await c.post(f"/api/invoices/{invoice_id}/complete")
+        assert submit.status_code == 200, submit.text
+
+    row = await _row(realdb, invoice_id)
+    assert str(manager_id) in [str(x) for x in (row.segregation_actor_ids or [])]
+    assert row.status == InvoiceStatus.ready_for_review
+    assert violates_segregation(row, manager_id, {"require_segregation": True})
+
+
+async def _floor_failed_intake_read(realdb, number: str) -> str:
+    """The money-path review's shape (decisions §697): a failed read nobody
+    uploaded (email intake, PEPPOL), in an org whose amount floor would
+    auto-approve it and which requires segregation."""
+    invoice_id = await _intake_shaped(realdb, number)
+    await _patch_snapshot(
+        realdb, invoice_id, config={"auto_approve_below": "5000.00", "require_segregation": True}
+    )
+    await _fail_the_read(realdb, invoice_id)
+    return invoice_id
+
+
+def _implicated(row) -> set[str]:
+    return {str(x) for x in (row.segregation_actor_ids or [])}
+
+
+async def test_bulk_to_draft_then_a_manager_keying_it_still_lands_at_review(realdb):
+    """The bulk move keys nothing, and once the bill is `new` the edit's
+    takeover is a no-op, so the keyer used to be stamped by neither: the floor
+    then approved $4,900 only they had seen. Keying a draft that was a failed
+    read stamps whoever keys it, whichever door took it over."""
+    manager_id = realdb.info("a").users["ap_manager"]
+    invoice_id = await _floor_failed_intake_read(realdb, "FAILED-READ-BULK-KEY-1")
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        moved = await c.post(
+            "/api/invoices/bulk/status", json={"ids": [invoice_id], "status": "new"}
+        )
+        assert moved.status_code == 200, moved.text
+        assert moved.json()["updated"] == 1
+        # The move alone makes nobody a preparer.
+        assert _implicated(await _row(realdb, invoice_id)) == set()
+
+        edit = await c.patch(
+            f"/api/invoices/{invoice_id}",
+            json={
+                "vendor_name": "Hand Keyed Supplies",
+                "invoice_number": "HK-4900",
+                "amount": "4900.00",
+            },
+        )
+        assert edit.status_code == 200, edit.text
+        submit = await c.post(f"/api/invoices/{invoice_id}/complete")
+        assert submit.status_code == 200, submit.text
+
+        row = await _row(realdb, invoice_id)
+        assert row.status == InvoiceStatus.ready_for_review
+        assert row.approved_by is None
+        assert _implicated(row) == {str(manager_id)}
+        # And the human door refuses them too.
+        assert (await c.post(f"/api/invoices/{invoice_id}/approve", json={})).status_code == 403
+
+
+async def test_a_second_keyer_of_a_failed_read_is_its_preparer_too(realdb):
+    """One manager takes the bill over with a description, another keys the
+    money fields: both are preparers, so neither can sign it, and the floor
+    does not sign it for the second."""
+    admin_id = realdb.info("a").users["admin"]
+    manager_id = realdb.info("a").users["ap_manager"]
+    invoice_id = await _floor_failed_intake_read(realdb, "FAILED-READ-TWO-KEYERS-1")
+
+    async with realdb.client(key="a", role="admin") as c:
+        edit = await c.patch(f"/api/invoices/{invoice_id}", json={"description": "Keyed by hand"})
+        assert edit.status_code == 200, edit.text
+        assert edit.json()["status"] == "new"
+    async with realdb.client(key="a", role="ap_manager") as c:
+        edit = await c.patch(f"/api/invoices/{invoice_id}", json={"amount": "4900.00"})
+        assert edit.status_code == 200, edit.text
+        submit = await c.post(f"/api/invoices/{invoice_id}/complete")
+        assert submit.status_code == 200, submit.text
+        assert (await c.post(f"/api/invoices/{invoice_id}/approve", json={})).status_code == 403
+    async with realdb.client(key="a", role="admin") as c:
+        assert (await c.post(f"/api/invoices/{invoice_id}/approve", json={})).status_code == 403
+
+    row = await _row(realdb, invoice_id)
+    assert row.status == InvoiceStatus.ready_for_review
+    assert _implicated(row) == {str(admin_id), str(manager_id)}
+
+
+async def test_lines_keyed_into_a_failed_read_take_it_over_and_stamp_the_keyer(realdb):
+    """`PUT /line-items` on a failed read is keying it as much as a header
+    field: it takes the bill to draft and makes the keyer its preparer."""
+    manager_id = realdb.info("a").users["ap_manager"]
+    invoice_id = await _floor_failed_intake_read(realdb, "FAILED-READ-LINES-1")
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        lines = await c.put(
+            f"/api/invoices/{invoice_id}/line-items",
+            json=[{"line_number": 1, "description": "Widgets", "total": "500.00"}],
+        )
+        assert lines.status_code == 200, lines.text
+        row = await _row(realdb, invoice_id)
+        assert row.status == InvoiceStatus.new
+        assert _implicated(row) == {str(manager_id)}
+
+        submit = await c.post(f"/api/invoices/{invoice_id}/complete")
+        assert submit.status_code == 200, submit.text
+    assert (await _row(realdb, invoice_id)).status == InvoiceStatus.ready_for_review
+
+
+async def test_the_floor_never_approves_a_bill_keyed_by_hand(realdb):
+    """Held on the bill, not on who is stamped: moved to draft in bulk and
+    submitted by someone who keyed nothing (so the segregation set is empty),
+    it still goes to a person rather than the amount floor."""
+    invoice_id = await _floor_failed_intake_read(realdb, "FAILED-READ-FLOOR-BILL-1")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        moved = await c.post(
+            "/api/invoices/bulk/status", json={"ids": [invoice_id], "status": "new"}
+        )
+        assert moved.json()["updated"] == 1
+    async with realdb.client(key="a", role="admin") as c:
+        submit = await c.post(f"/api/invoices/{invoice_id}/complete")
+        assert submit.status_code == 200, submit.text
+    row = await _row(realdb, invoice_id)
+    assert _implicated(row) == set()
+    assert row.status == InvoiceStatus.ready_for_review
+    assert row.approved_by is None
+
+
+async def test_an_intake_draft_that_was_read_still_meets_the_floor(realdb):
+    """The control case: a read that worked is not keyed by hand, so the floor
+    approves it as before (no regression for email intake below the floor)."""
+    invoice_id = await _intake_shaped(realdb, "INTAKE-READ-FLOOR-1")
+    await _patch_snapshot(
+        realdb, invoice_id, config={"auto_approve_below": "5000.00", "require_segregation": True}
+    )
+    async with realdb.client(key="a", role="admin") as c:
+        submit = await c.post(f"/api/invoices/{invoice_id}/complete")
+        assert submit.status_code == 200, submit.text
+    assert (await _row(realdb, invoice_id)).status == InvoiceStatus.approved
+
+
+async def test_a_note_on_a_failed_erp_push_leaves_it_failed(realdb):
+    """A once-approved `failed` is a failed ERP push: a metadata edit there is
+    not a takeover, and writes no `invoice.manual_entry_started` row."""
+    from app.models.workflow import AuditLog
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        invoice_id = await _clerk_create(c, "FAILED-PUSH-NOTE-1")
+    await _force(realdb, invoice_id, status=InvoiceStatus.failed, approved_by="Approver")
+    async with realdb.client(key="a", role="ap_manager") as c:
+        edit = await c.patch(f"/api/invoices/{invoice_id}", json={"description": "ERP was down"})
+    assert edit.status_code == 200, edit.text
+    row = await _row(realdb, invoice_id)
+    assert row.status == InvoiceStatus.failed
+    async with realdb.sessionmaker("a")() as s:
+        takeovers = (
+            await s.execute(
+                select(AuditLog).where(
+                    AuditLog.correlation_id == row.correlation_id,
+                    AuditLog.action == "invoice.manual_entry_started",
+                )
+            )
+        ).all()
+    assert takeovers == []
+
+
+async def test_a_read_the_reaper_gave_up_on_never_lands_on_the_keyed_bill(realdb):
+    """The reaper fails a slow read without stopping it; a person then keys the
+    bill. When the read answers late, `run_extraction` finds the row is no
+    longer the `pending` it started on and writes nothing (decisions §697)."""
+    from app.services.extraction import _still_this_read
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        invoice_id = await _clerk_create(c, "LATE-READ-1")
+    async with realdb.sessionmaker("a")() as s:
+        row = (await s.execute(select(Invoice).where(Invoice.id == invoice_id))).scalar_one()
+        row.status = InvoiceStatus.pending
+        await s.commit()
+        started = row.pending_since
+    assert started is not None
+
+    async with realdb.sessionmaker("a")() as s:
+        assert await _still_this_read(s, uuid.UUID(str(invoice_id)), started, started_pending=True)
+
+    await _fail_the_read(realdb, invoice_id)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        assert (
+            await c.patch(f"/api/invoices/{invoice_id}", json={"amount": "612.40"})
+        ).status_code == 200
+    async with realdb.sessionmaker("a")() as s:
+        assert not await _still_this_read(
+            s, uuid.UUID(str(invoice_id)), started, started_pending=True
+        )
+    row = await _row(realdb, invoice_id)
+    assert row.status == InvoiceStatus.new
+    assert row.amount == Decimal("612.40")

@@ -202,7 +202,7 @@ with asymmetric algorithms only (`.claude/hooks/security-patterns.sh` rule
 
 ### A session belongs to one membership
 
-Since #614 Phase 2 ([decisions.md](decisions.md) §697) a sign-in authenticates
+Since #614 Phase 2 ([decisions.md](decisions.md) §698) a sign-in authenticates
 the **account** (password, second factor, passkey, or the workspace's own IdP)
 and then enters one **membership**: the account's place in the workspace whose
 page the request came from. The access token carries `org` (that workspace) and
@@ -552,7 +552,7 @@ Configured by `FEOH_MAX_CONCURRENT_SESSIONS` (default `5`; set to `0` to disable
 
 ### Forced logout on role change
 
-`PATCH /api/admin/users/{id}` snapshots the target's role set before applying changes. If roles change or the membership's `is_active` flips from true to false, the admin path calls `revoke_membership_sessions(user_id, org_id)`, which blocklists every tracked session acting in **this** workspace (each session records its workspace at sign-in; one recorded before that is revoked too) and leaves the same person's sessions in their other workspaces alone (#614 Phase 2, [decisions.md](decisions.md) §697). Account events (a password change or reset, erasure) still end every session with `revoke_user_sessions`. `DELETE /api/admin/users/{id}` does the same on deletion so a tombstoned user can't keep calling the API.
+`PATCH /api/admin/users/{id}` snapshots the target's role set before applying changes. If roles change or the membership's `is_active` flips from true to false, the admin path calls `revoke_membership_sessions(user_id, org_id)`, which blocklists every tracked session acting in **this** workspace (each session records its workspace at sign-in; one recorded before that is revoked too) and leaves the same person's sessions in their other workspaces alone (#614 Phase 2, [decisions.md](decisions.md) §698). Account events (a password change or reset, erasure) still end every session with `revoke_user_sessions`. `DELETE /api/admin/users/{id}` does the same on deletion so a tombstoned user can't keep calling the API.
 
 `POST /api/admin/users/{id}/reset-password` revokes every session the target holds, after its commit (issue #160 — a reset must close the window a leaked token sits in).
 
@@ -957,7 +957,7 @@ the app mints carries `org`; the MFA challenge types
 (`mfa_challenge`, `vendor_mfa_challenge`) are not access tokens and
 stay exempt.
 **And the membership must still be in force** (#614 Phase 2,
-[decisions.md](decisions.md) §697): an access token names a membership (`org`
+[decisions.md](decisions.md) §698): an access token names a membership (`org`
 plus `mid`), and `get_tenant` resolves it through the same
 `deps.resolve_session_membership` the auth resolver uses. A workspace removes
 someone by ending their membership, not their account, so without this a route
@@ -2748,7 +2748,7 @@ ended, `memberships.is_active = false`) or whose account is switched off
 (`users.is_active = false`, erasure) raises `DeactivatedAccount` instead of
 returning the row, so neither SSO callback can mint a session for someone who
 has been offboarded. The match is made only through a membership in the IdP's
-own workspace (#614 Phase 2, [decisions.md](decisions.md) §697) — see
+own workspace (#614 Phase 2, [decisions.md](decisions.md) §698) — see
 [A deactivated account cannot sign in, on any path](#a-deactivated-account-cannot-sign-in-on-any-path).
 The raise happens *before* the email-link branch rebinds `sso_provider_id`, so a
 login attempt against a disabled account can't silently repoint its SSO identity
@@ -2773,7 +2773,7 @@ Offboarding ends the person's **membership** in the workspace
 (`memberships.is_active = false`) — an admin flips it via
 `PATCH /api/admin/users/{id}`, or the IdP deprovisions through SCIM
 (`active: false`, `DELETE /scim/v2/Users/{id}`). Since #614 Phase 2 that is a
-membership fact, not an account one ([decisions.md](decisions.md) §697): the
+membership fact, not an account one ([decisions.md](decisions.md) §698): the
 account's own switch, `users.is_active`, is turned off only by erasure. Every
 sign-in entry point refuses an account with no active membership in the
 workspace it is signing into, and a switched-off account everywhere; the

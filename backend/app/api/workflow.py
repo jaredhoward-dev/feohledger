@@ -590,7 +590,7 @@ async def assign_reviewer(
     # can't enumerate accounts across tenants.
     #
     # "Same org" is an active MEMBERSHIP of the workspace the caller acts in
-    # (#614 Phase 2, decisions §697), not the reviewer's home workspace.
+    # (#614 Phase 2, decisions §698), not the reviewer's home workspace.
     reviewer = await load_member(control_db, reviewer_id, user.workspace_id)
     if not reviewer or not reviewer.is_active:
         raise HTTPException(status_code=404, detail="Reviewer not found")
@@ -1383,7 +1383,9 @@ async def complete_invoice(
 
     An invoice that was ever approved counts as "approval enabled" and never
     meets the amount floor (:func:`approval_applies`, decisions §379): its
-    figures were reopened after a sign-off, so a person signs them again.
+    figures were reopened after a sign-off, so a person signs them again. Nor
+    does a failed read keyed in by hand (decisions §697): a person typed every
+    figure from a document nobody read, so another person signs it.
 
     An entry-only caller (an AP clerk) may take only the first: submitting a
     `new` invoice for review is the end of entry, while closing an invoice with
@@ -1483,6 +1485,7 @@ async def complete_invoice(
             violates_segregation,
         )
         from app.services.extraction import decide_auto_approve, resolve_gate_aggregate
+        from app.services.workflow_engine import keyed_by_hand
 
         # The parsed floor: also what the success message formats, so the figure
         # shown can never diverge from the one compared against (and an unusable
@@ -1525,6 +1528,11 @@ async def complete_invoice(
             # An approval was given once and recalled (or the row predates
             # §379): the corrected figures need a person, never the floor.
             and not once_approved
+            # Keyed by hand from a document the AI could not read (decisions
+            # §697): a person signs it, whoever keyed it and through whichever
+            # door. Every keyer in draft is also in the segregation set
+            # (`record_hand_keying`); this holds the bill even if one was not.
+            and not await keyed_by_hand(db, invoice)
             and not violates_segregation(invoice, user.id, approval_config)
             and not violates_receiving_segregation(
                 user.id, await receipt_recorders(db, invoice), approval_config

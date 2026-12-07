@@ -36442,7 +36442,92 @@ schema, so it confirms structured outputs but not this schema; it was left
 that way because a ping with the full schema and a 10-token cap was not
 verified to be accepted.
 
-## 697. A session belongs to one membership; roles are granted to a membership, and there is no account-level role (#614 Phase 2)
+## 697. A failed read keyed in by hand becomes a draft (sandbox journey F02)
+
+**Context.** When the AI read failed, the invoice went to `failed`, whose only
+human exits were Re-extract (`→ pending`) and, once approved, the ERP retry and
+the recall. A bookkeeper who typed the bill in from the PDF and saved was left
+on `failed` for good: Submit for review (`/complete`) starts from `new` only,
+the status is not editable, and the bulk picker offered just "Extracting",
+which re-ran the read that had failed. Manual entry, the documented fallback
+for a failed read, had no way to reach review.
+
+**Decision.** A new edge `failed → new`, walked by one function,
+`workflow_engine.take_over_failed_read` (`MANUAL_ENTRY_EDGES`, refused at the
+engine to any other action, as the recall and ERP-void edges are). It runs on
+the first `PATCH` that changes a field of a never-approved `failed` invoice
+(`via: "edit"`), on the first `PUT /line-items` that moves a line of one
+(`via: "line_items"`), and on `POST /bulk/status → new` (`via:
+"bulk_status"`, open to an AP clerk, whose entry window already covered a
+never-approved `failed`). It writes `invoice.manual_entry_started` through
+`transition_invoice`, makes the workflow instance the failure marked `failed`
+active again and marks it `state_data.keyed_by_hand`, and closes the upload
+step as `entered_manually`; the approval step opens at the submit, as for any
+draft (§667). A once-approved `failed` is a failed ERP push and keeps its own
+doors: the engine refuses it draft (§379), and bulk reports it as a skip.
+
+**Whoever keys it is its preparer, and the floor never signs it.** The rule
+is held on the bill (the `keyed_by_hand` mark), not on the door that took it
+over, in two places:
+
+- *Every keyer while it is a draft.* `workflow_engine.record_hand_keying`,
+  called by `PATCH` (any field diff) and `PUT /line-items` (any moved line),
+  adds the editor to `segregation_actor_ids` whatever their role, while the
+  invoice is `new` and marked keyed. So the bulk mover who then keys it, a
+  second manager who keys the money after a first took it over with a
+  description, and a keyer who only types lines are all stamped, and none of
+  them can approve it at review or through the floor. The bulk move itself
+  keys nothing and stamps nobody. Once it leaves draft, a manage-role edit at
+  review is approve-with-corrections, as on any invoice
+  (`stamp_entry_editor`).
+- *`/complete`'s amount floor.* An invoice marked keyed never meets the floor
+  (`keyed_by_hand` beside `once_approved` in `floor_fires`), whoever calls it
+  and whether or not anyone was stamped: a person typed every figure from a
+  document nobody read, so another person signs it. This also covers a keying
+  door that does not call `record_hand_keying` (a bulk GL recode, say).
+
+Keying a document nobody read is authoring it, not correcting figures under
+review, and without both a failed read from email intake or PEPPOL (no
+uploader) could be keyed below the amount floor and approved by `/complete`
+"for" the person who typed it (money-path review of this PR: bulk move, then
+a manager's `PATCH`, then `/complete` approved $4,900 only they had seen). The
+mark is never cleared: a later successful re-read of a keyed bill still goes
+to a person.
+
+**Not covered: a read that worked.** A manager who edits an intake draft the
+AI *did* read (no uploader) and then submits it under the floor still has it
+approved for them, as on `main` before this change: a manage-role edit is not
+stamped, and that is the approve-with-corrections rule rather than this one.
+Tracked in `docs/followups.md` (sized-but-unstarted). **A late read writes
+nothing:** the reaper fails a slow read without stopping it, so
+`run_extraction` re-reads the row's `status` and `pending_since` under
+`FOR UPDATE` before applying fields, and on its failure branch, and drops its
+result (keeping the billing meter row) when the row is no longer the `pending`
+it started on. Before this, a late answer could only land on a dead-end
+`failed` row; now that row may be a keyed draft or already in review. The modal stays
+open after that save and says the bill is now a draft, so Submit for review is
+the next click; the bulk picker names each target by the action it takes
+("Retry AI reading", "Move to draft (enter by hand)").
+
+**Currency on the edit form (F03).** The form now shows and edits the
+currency, but an invoice whose currency is unknown (NULL, an unread upload)
+opens with the field blank and the organization's code only suggested, and a
+save sends the code only when it changed. Filling in the org's code would have
+saved a guess as fact and lifted the `currency_unknown` refusal that keeps such
+a bill out of a payment run (§473); the person keying the bill types the
+currency from the document.
+
+**Rejected.** Letting `/complete` submit straight from `failed`: every gate on
+that door (`complete_entry_refusal`, `_completes_to_done`, the amount floor)
+reads `status == new`, and teaching each one that a `failed` read counts as a
+draft would restate the rule in five places. Landing every failed read in
+`new` instead of `failed`: `failed` is what the Failed chip, the exception and
+the reaper report, and a person should see that the read broke. A takeover on
+a no-op save: opening the bill and pressing Save is not entering it.
+Auto-resolving the `extraction_failed` exception on takeover: it records what
+happened, and a successful re-read does not resolve it either.
+
+## 698. A session belongs to one membership; roles are granted to a membership, and there is no account-level role (#614 Phase 2)
 
 **Context.** Phase 1 (§682) gave every account a `memberships` row and left
 every reader on `users`. Phase 2 makes the membership the unit a session acts

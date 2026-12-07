@@ -78,10 +78,12 @@ def implicated_actors(invoice: Invoice) -> set[str]:
 def add_implicated_actor(invoice: Invoice, actor_id: uuid.UUID) -> None:
     """Add ``actor_id`` to ``invoice.segregation_actor_ids`` after construction.
 
-    The two callers are the acts that make someone a preparer of a payable's
+    The callers are the acts that make someone a preparer of a payable's
     figures once it exists: an entry-only caller changing an invoice they did
-    not upload (``api/invoice_entry.stamp_entry_editor``) and a recall of its
-    approval (``services/review.recall_approval``, decisions §374). A no-op when
+    not upload (``api/invoice_entry.stamp_entry_editor``), a recall of its
+    approval (``services/review.recall_approval``, decisions §374), and anyone
+    keying a failed read while it is a draft, whatever their role
+    (``workflow_engine.record_hand_keying``, §697). A no-op when
     :func:`implicated_actors` already names them.
     """
     if str(actor_id) in implicated_actors(invoice):
@@ -120,7 +122,9 @@ def violates_segregation(
       ``intercompany.route_intercompany_invoice`` stamps it. Every other
       creation path has no second actor to name. After creation, an
       entry-only caller (an AP clerk) who changes an invoice they did not
-      upload is added by ``api/invoice_entry.stamp_entry_editor``.
+      upload is added by ``api/invoice_entry.stamp_entry_editor``, and anyone
+      who keys a failed read while it is a draft by
+      ``workflow_engine.record_hand_keying`` (§697).
 
     A single column could only ever hold one of those. Stamping the editor
     *instead* of the author would have moved the exemption rather than closed
@@ -236,7 +240,7 @@ async def is_sole_active_user(actor_id: uuid.UUID, organization_id) -> bool:
     on any lookup error, so the refusal itself is never lost to the hint.
 
     Members are counted by MEMBERSHIP in that workspace (#614 Phase 2,
-    decisions §697): an active membership of an active account. ``False``
+    decisions §698): an active membership of an active account. ``False``
     when ``actor_id`` is not one of them.
 
     A caller refusing many invoices for one actor (a queue page's verdicts,
@@ -1449,7 +1453,7 @@ async def active_approvers(user_ids: Iterable[str], organization_id) -> set[str]
     """The ids among ``user_ids`` (strings) of active members of
     ``organization_id`` who hold ``invoice.approve`` THERE — by that
     workspace's membership roles, never the account's roles in another
-    workspace (#614 Phase 2, decisions §697): the people who could actually
+    workspace (#614 Phase 2, decisions §698): the people who could actually
     sign if asked. One control-plane query, whatever the count. Malformed ids
     are ignored."""
     from app.database import control_session_factory

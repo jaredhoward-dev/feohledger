@@ -1,4 +1,4 @@
-"""The route-inventory isolation matrix #614 requires (Phase 2, decisions §697).
+"""The route-inventory isolation matrix #614 requires (Phase 2, decisions §698).
 
 One account, two workspaces: the harness's ``a`` clerk, given an ADMIN
 membership in ``b``. Every employee route the live app mounts — derived from

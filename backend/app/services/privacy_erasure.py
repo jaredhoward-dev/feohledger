@@ -533,7 +533,7 @@ async def erase_user(
         result.already_erased = True
         return result
     # Refused while other workspaces share the account: one workspace's DSAR
-    # must not erase a person another workspace still employs (#614, §697).
+    # must not erase a person another workspace still employs (#614, §698).
     await assert_sole_membership(control_db, user.id)
 
     # The storage + auth legs run before the tombstone check, so they reach a

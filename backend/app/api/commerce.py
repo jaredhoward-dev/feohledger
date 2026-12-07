@@ -453,7 +453,7 @@ async def complete_oauth_connect(
     spec = erp_oauth.load_providers(erp_oauth.COMMERCE_BLOCK).get(bound["provider"])
     if spec is None:
         return "unknown_provider"
-    # Loaded AS A MEMBER of this workspace (#614 Phase 2, decisions §697):
+    # Loaded AS A MEMBER of this workspace (#614 Phase 2, decisions §698):
     # someone with no active membership here is not authorized, and "admin"
     # is read off THIS membership's roles, never the account's elsewhere.
     user = await load_member(db, uuid.UUID(bound["user_id"]), org.id)

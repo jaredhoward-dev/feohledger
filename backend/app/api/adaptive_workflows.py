@@ -979,7 +979,7 @@ async def _eligible_approver_ids(
     {approver_id: full_name}. Scoped to the caller's org (the routing pool can
     only ever be this org's own approvers), and the role is read off the
     membership in this workspace, never the account's roles in another one
-    (#614 Phase 2, decisions §697)."""
+    (#614 Phase 2, decisions §698)."""
     rows = (
         await ctrl_db.execute(
             select(User.id, User.full_name)

@@ -361,6 +361,8 @@ export const messages = {
 	'refusal.csvAmountInvalid': "O valor {value} não é um valor válido igual ou maior que zero, por isso esta linha não foi importada.",
 	'refusal.csvCurrencyRequired': "A coluna currency está vazia, por isso esta linha não foi importada. Informe o código de moeda de três letras da linha, como USD ou EUR; uma moeda ausente nunca é presumida.",
 	'refusal.csvCurrencyInvalid': "{value} não é um código de moeda de três letras como USD ou EUR, por isso esta linha não foi importada.",
+	'refusal.invoiceCurrencyRequired': "Uma fatura precisa de uma moeda. Digite o código de três letras, como USD ou EUR; ela nunca é presumida.",
+	'refusal.invoiceCurrencyInvalid': "{value} não é um código de moeda de três letras como USD ou EUR.",
 	'refusal.csvCardAmountInvalid': "O valor {value} não é um número, por isso esta linha não foi importada.",
 	'refusal.csvDateMissing': "A coluna date está vazia, por isso esta linha não foi importada.",
 	'refusal.csvDateInvalid': "A data {value} não é uma data que esta importação consiga ler, por isso esta linha não foi importada.",

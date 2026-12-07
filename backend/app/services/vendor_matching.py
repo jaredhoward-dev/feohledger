@@ -111,6 +111,9 @@ def scope_vendor_candidates(query: Select, entity_id: uuid.UUID | None) -> Selec
     unstamped one, oldest first. No HTTP caller reaches that case — both CSV
     endpoints resolve a write entity, and the matcher's ``None`` comes from an
     unstamped invoice, where the pick among equal fuzzy scores is all it decides.
+    The invoice form's vendor suggestions (`GET /invoices/vendor-suggestions`)
+    pass the caller's entity before the invoice exists, so with no entity
+    selected they span the tenant, as every tenant-wide read does.
     """
     query = apply_entity_scope(query, Vendor, entity_id, include_shared=True)
     return query.order_by(Vendor.entity_id.is_(None), Vendor.created_at, Vendor.id)
