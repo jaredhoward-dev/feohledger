@@ -1,7 +1,8 @@
 """Quarterly access-review export — every user × role × organization.
 
 Output is a CSV the security officer hands to the auditor (or attaches to
-the compliance vendor's evidence locker). Each row is one user-role pair;
+the compliance vendor's evidence locker). Each row is one user-role pair in one
+workspace (roles are held per membership, #614 Phase 2);
 users without roles get one row with an empty role column so the report is
 still complete.
 
@@ -43,49 +44,53 @@ if str(Path(__file__).resolve().parent.parent) not in sys.path:
     sys.path.insert(1, str(Path(__file__).resolve().parent.parent))
 
 from app.database import control_engine, control_session_factory
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
 
 
 async def collect_rows(*, include_inactive: bool) -> list[dict]:
-    """One row per user-role pair. Joins org for the report."""
+    """One row per membership-role pair (#614 Phase 2): a person's roles are
+    held per workspace, so an account in two workspaces reviews as two sets of
+    rows, each under the workspace that granted them. Joins org for the report.
+    """
     async with control_session_factory() as session:
-        query = select(User).options(
-            selectinload(User.roles),
-            selectinload(User.organization),
+        query = (
+            select(Membership, User, Organization)
+            .join(User, User.id == Membership.user_id)
+            .join(Organization, Organization.id == Membership.organization_id)
+            .options(selectinload(Membership.roles))
         )
         if not include_inactive:
-            query = query.where(User.is_active.is_(True))
-        query = query.order_by(User.email)
+            query = query.where(Membership.is_active.is_(True), User.is_active.is_(True))
+        query = query.order_by(User.email, Organization.slug)
 
         result = await session.execute(query)
-        users = result.scalars().all()
+        members = result.all()
 
     rows: list[dict] = []
-    for user in users:
-        org: Organization | None = user.organization
-        org_name = org.name if org else ""
-        org_slug = org.slug if org else ""
+    for membership, user, org in members:
         sso = "yes" if user.sso_provider else "no"
         mfa = "yes" if user.mfa_enabled else "no"
+        active = user.is_active and membership.is_active
         common = {
             "user_id": str(user.id),
             "email": user.email,
             "full_name": user.full_name,
-            "is_active": "yes" if user.is_active else "no",
+            "is_active": "yes" if active else "no",
             "must_change_password": "yes" if user.must_change_password else "no",
             "mfa_enabled": mfa,
             "sso_provider": user.sso_provider or "",
-            "organization_id": str(user.organization_id),
-            "organization_name": org_name,
-            "organization_slug": org_slug,
+            "organization_id": str(membership.organization_id),
+            "organization_name": org.name,
+            "organization_slug": org.slug,
             "uses_sso": sso,
             "created_at": user.created_at.isoformat() if user.created_at else "",
         }
-        if not user.roles:
+        if not membership.roles:
             rows.append({**common, "role": ""})
             continue
-        for role in user.roles:
+        for role in membership.roles:
             rows.append({**common, "role": role.name})
 
     return rows

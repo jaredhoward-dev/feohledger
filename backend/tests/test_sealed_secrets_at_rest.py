@@ -16,6 +16,7 @@ from sqlalchemy import text
 
 from app.services import mfa, sealed_values
 from app.services.credential_crypto import CredentialCryptoError
+from tests.members import fake_member
 
 _MIGRATION = Path(__file__).resolve().parent.parent / "alembic" / "versions"
 
@@ -323,7 +324,7 @@ async def test_employee_step_up_with_an_unopenable_seed_is_a_coded_503(auth_audi
 
     user = SimpleNamespace(
         id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
         hashed_password=None,
         mfa_enabled=True,
         # Sealed for ANOTHER user: will not open on this row.
@@ -386,7 +387,7 @@ async def test_enroll_verify_with_an_unopenable_candidate_is_a_coded_503(
     monkeypatch.setattr(auth_api.settings, "mfa_enabled", True)
     monkeypatch.setattr(auth_api.mfa, "read_pending_totp_secret", _broken)
     user = SimpleNamespace(
-        id=uuid.uuid4(), organization_id=uuid.uuid4(), mfa_enabled=False, mfa_secret=None
+        id=uuid.uuid4(), workspace_id=uuid.uuid4(), mfa_enabled=False, mfa_secret=None
     )
     with pytest.raises(HTTPException) as exc:
         await auth_api.enroll_mfa_verify(MFAEnrollVerifyRequest(code="123456"), user, None)
@@ -433,13 +434,14 @@ async def test_login_mfa_with_an_unopenable_seed_is_audited_not_counted(
     from app.api import auth as auth_api
     from app.schemas.auth import MFAVerifyRequest
 
-    user = SimpleNamespace(
-        id=uuid.uuid4(),
-        organization_id=uuid.uuid4(),
+    user = fake_member(
         is_active=True,
         mfa_enabled=True,
         mfa_secret=pyotp.random_base32(),  # a plaintext: will not open
     )
+    membership = user.membership
+    # The account as the challenge loads it: no membership bound yet.
+    user.membership = None
     recorded = AsyncMock()
     monkeypatch.setattr(auth_api.settings, "mfa_enabled", True)
     monkeypatch.setattr(auth_api, "check_rate_limit", AsyncMock())
@@ -449,8 +451,11 @@ async def test_login_mfa_with_an_unopenable_seed_is_audited_not_counted(
     monkeypatch.setattr(
         auth_api.mfa,
         "decode_challenge_token",
-        AsyncMock(return_value=SimpleNamespace(subject_id=user.id, jti="j")),
+        AsyncMock(
+            return_value=SimpleNamespace(subject_id=user.id, jti="j", membership_id=membership.id)
+        ),
     )
+    monkeypatch.setattr(auth_api, "membership_by_id", AsyncMock(return_value=membership))
     result = MagicMock()
     result.scalar_one_or_none.return_value = user
     db = SimpleNamespace(execute=AsyncMock(return_value=result))
@@ -461,4 +466,6 @@ async def test_login_mfa_with_an_unopenable_seed_is_audited_not_counted(
     _assert_one_unavailable_row(
         auth_audit_rows, user, "auth.mfa.verify.failure", method="totp", ip="203.0.113.9"
     )
+    # On the trail of the workspace the challenge's membership is in.
+    assert auth_audit_rows[0]["organization_id"] == membership.organization_id
     recorded.assert_not_awaited()

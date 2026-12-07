@@ -80,6 +80,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.database import control_session_factory
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.subprocessor_notice import SubprocessorNotice
 from app.models.user import Role, User, UserRole
@@ -245,10 +246,15 @@ async def _admins(control_db: AsyncSession, org_id: uuid.UUID) -> list[_Recipien
     rows = (
         await control_db.execute(
             select(User.id, User.email, User.full_name)
-            .join(UserRole, UserRole.user_id == User.id)
+            # The workspace's active admins by MEMBERSHIP (#614 Phase 2): the
+            # admin grant on an active membership here, account not off. An
+            # admin of another workspace is not this one's administrator.
+            .join(Membership, Membership.user_id == User.id)
+            .join(UserRole, UserRole.membership_id == Membership.id)
             .join(Role, Role.id == UserRole.role_id)
             .where(
-                User.organization_id == org_id,
+                Membership.organization_id == org_id,
+                Membership.is_active.is_(True),
                 User.is_active.is_(True),
                 Role.name == ADMIN_ROLE,
                 # The system role only: a custom role that happens to be named

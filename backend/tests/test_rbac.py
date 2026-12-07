@@ -775,9 +775,10 @@ def test_alternate_auth_routes_carry_their_declared_gate():
 
 
 def _fake_user(*roles: str) -> MagicMock:
-    user = MagicMock(spec=["id", "organization_id", "roles"])
+    # The request user acts in one workspace, its membership's (#614 Phase 2).
+    user = MagicMock(spec=["id", "workspace_id", "roles"])
     user.id = uuid.uuid4()
-    user.organization_id = uuid.uuid4()
+    user.workspace_id = uuid.uuid4()
     user.roles = [SimpleNamespace(name=r) for r in roles]
     return user
 

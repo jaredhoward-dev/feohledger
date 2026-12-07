@@ -32,6 +32,7 @@ from app.api.scim import create_user, patch_user, replace_user
 from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.scim import SCIMPatchOp, SCIMPatchRequest, SCIMUserCreate
+from tests.members import add_member
 
 # SCIM provisioning is plan-gated (decisions §258) and the realdb harness orgs hold no
 # subscription (= free), so bind both to Scale.
@@ -62,17 +63,19 @@ async def scim_user(realdb):
         user_id = uuid.uuid4()
         email = f"scim-uniq-{user_id}@example.test"
         async with mk() as s:
-            s.add(
-                User(
-                    id=user_id,
-                    email=email,
-                    full_name="SCIM Uniqueness Probe",
-                    hashed_password=None,
-                    organization_id=realdb.info("a").org_id,
-                    is_active=True,
-                    must_change_password=False,
-                )
+            user = User(
+                id=user_id,
+                email=email,
+                full_name="SCIM Uniqueness Probe",
+                hashed_password=None,
+                organization_id=realdb.info("a").org_id,
+                is_active=True,
+                must_change_password=False,
             )
+            s.add(user)
+            await s.flush()
+            # A member of tenant A (#614 Phase 2): SCIM acts on members only.
+            await add_member(s, user)
             await s.commit()
         created.append(user_id)
         return user_id, email

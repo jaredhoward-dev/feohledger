@@ -197,6 +197,13 @@ async def test_patch_with_a_password_is_refused_and_changes_nothing(realdb, monk
 
     monkeypatch.setattr("app.api.admin.revoke_user_sessions", _fake_revoke)
 
+    async def _fake_revoke_membership(user_id, _organization_id):
+        # Either scope counts: a workspace-scoped revocation (#614 Phase 2)
+        # is still a revocation.
+        return await _fake_revoke(user_id)
+
+    monkeypatch.setattr("app.api.admin.revoke_membership_sessions", _fake_revoke_membership)
+
     async with realdb.client(key="a", role="admin") as c:
         target_id = await _throwaway_clerk(c)
         try:
@@ -301,6 +308,22 @@ async def test_admin_reset_clears_the_password_mails_a_link_and_revokes(realdb, 
             assert token not in str(row.details)
         finally:
             await c.delete(f"/api/admin/users/{target_id}")
+
+
+@pytest.fixture
+def session_redis(monkeypatch):
+    """A role change ends the membership's sessions (#614 Phase 2), which
+    reads each session's metadata: the zset + hash stand-in, not the
+    key/value-only autouse stub."""
+    from tests.test_session_management import FakeRedis
+
+    fake = FakeRedis()
+
+    async def _get_redis():
+        return fake
+
+    monkeypatch.setattr("app.redis.get_redis", _get_redis)
+    return fake
 
 
 @pytest.mark.asyncio
@@ -603,6 +626,13 @@ async def test_admin_update_user_other_field_change_does_not_revoke(realdb, monk
 
     monkeypatch.setattr("app.api.admin.revoke_user_sessions", _fake_revoke)
 
+    async def _fake_revoke_membership(user_id, _organization_id):
+        # Either scope counts: a workspace-scoped revocation (#614 Phase 2)
+        # is still a revocation.
+        return await _fake_revoke(user_id)
+
+    monkeypatch.setattr("app.api.admin.revoke_membership_sessions", _fake_revoke_membership)
+
     target_id = realdb.info("a").users["ap_clerk"]
     async with realdb.client(key="a", role="admin") as c:
         resp = await c.patch(
@@ -859,11 +889,14 @@ async def test_role_update_names_only_the_fields_that_differ(realdb):
 async def test_admin_revoke_sessions_endpoint_forces_logout(realdb, monkeypatch):
     calls: list = []
 
-    async def _fake_revoke(user_id):
+    async def _fake_revoke(user_id, organization_id):
+        # This workspace's sessions only (#614 Phase 2): the admin ends the
+        # membership's sessions, never the account's sessions elsewhere.
+        assert organization_id == realdb.info("a").org_id
         calls.append(user_id)
         return ["jti-1", "jti-2"]
 
-    monkeypatch.setattr("app.api.admin.revoke_user_sessions", _fake_revoke)
+    monkeypatch.setattr("app.api.admin.revoke_membership_sessions", _fake_revoke)
 
     target_id = realdb.info("a").users["ap_clerk"]
     async with realdb.client(key="a", role="admin") as c:
@@ -899,6 +932,13 @@ async def test_admin_revoke_sessions_refuses_a_user_from_another_org(realdb, mon
 
     monkeypatch.setattr("app.api.admin.revoke_user_sessions", _fake_revoke)
 
+    async def _fake_revoke_membership(user_id, _organization_id):
+        # Either scope counts: a workspace-scoped revocation (#614 Phase 2)
+        # is still a revocation.
+        return await _fake_revoke(user_id)
+
+    monkeypatch.setattr("app.api.admin.revoke_membership_sessions", _fake_revoke_membership)
+
     foreign_id = realdb.info("b").users["admin"]
     async with realdb.client(key="a", role="admin") as c:
         resp = await c.post(f"/api/admin/users/{foreign_id}/revoke-sessions")
@@ -918,6 +958,13 @@ async def test_admin_revoke_sessions_requires_user_manage(realdb, monkeypatch):
         return []
 
     monkeypatch.setattr("app.api.admin.revoke_user_sessions", _fake_revoke)
+
+    async def _fake_revoke_membership(user_id, _organization_id):
+        # Either scope counts: a workspace-scoped revocation (#614 Phase 2)
+        # is still a revocation.
+        return await _fake_revoke(user_id)
+
+    monkeypatch.setattr("app.api.admin.revoke_membership_sessions", _fake_revoke_membership)
 
     target_id = realdb.info("a").users["admin"]
     async with realdb.client(key="a", role="ap_clerk") as c:
@@ -1333,7 +1380,7 @@ async def test_sole_admin_cannot_self_demote_and_deactivate_together(realdb):
 
 
 @pytest.mark.asyncio
-async def test_admin_can_self_demote_when_another_active_admin_exists(realdb):
+async def test_admin_can_self_demote_when_another_active_admin_exists(realdb, session_redis):
     """The guard only blocks the LAST admin — with a second active admin in
     place, self-demotion is a legitimate handoff and must succeed."""
     from app.api.deps import create_access_token
@@ -1506,10 +1553,10 @@ async def test_bulk_delete_keeps_a_row_whose_record_cannot_be_written(realdb):
 
 @pytest.mark.asyncio
 async def test_user_updated_records_roles_active_and_email_before_and_after(realdb, monkeypatch):
-    async def _fake_revoke(_user_id):
+    async def _fake_revoke(_user_id, _organization_id):
         return []
 
-    monkeypatch.setattr("app.api.admin.revoke_user_sessions", _fake_revoke)
+    monkeypatch.setattr("app.api.admin.revoke_membership_sessions", _fake_revoke)
     async with realdb.client(key="a", role="admin") as c:
         target_id, email = await _invite(c, roles=["ap_clerk"])
         new_email = f"renamed-{uuid.uuid4().hex[:8]}@acme.test"
@@ -1579,19 +1626,14 @@ async def _users_by_email(realdb, email: str) -> list:
 
 
 async def _role_names(realdb, user_id) -> list[str]:
-    from sqlalchemy.orm import selectinload
-
-    from app.models.user import User
+    """The roles of the user's membership in tenant A (#614 Phase 2)."""
+    from app.services.memberships import membership_in
 
     async with realdb.control_sessionmaker()() as s:
-        row = (
-            await s.execute(
-                select(User)
-                .where(User.id == uuid.UUID(str(user_id)))
-                .options(selectinload(User.roles))
-            )
-        ).scalar_one()
-        return sorted(r.name for r in row.roles)
+        membership = await membership_in(
+            s, uuid.UUID(str(user_id)), realdb.info("a").org_id, active_only=False
+        )
+        return sorted(r.name for r in membership.roles)
 
 
 async def _user_audit(realdb, action: str, user_id) -> list:
@@ -1662,7 +1704,9 @@ async def test_creating_a_clerk_needs_no_step_up(realdb, monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_adding_a_name_gated_role_on_update_needs_a_second_factor(realdb, monkeypatch):
+async def test_adding_a_name_gated_role_on_update_needs_a_second_factor(
+    realdb, monkeypatch, session_redis
+):
     from tests.step_up_totp import admin_totp
 
     async with admin_totp(realdb, monkeypatch) as totp:
@@ -1732,7 +1776,9 @@ async def _drop_role(realdb, role_id) -> None:
 
 
 @pytest.mark.asyncio
-async def test_granting_a_custom_role_with_permissions_needs_a_second_factor(realdb, monkeypatch):
+async def test_granting_a_custom_role_with_permissions_needs_a_second_factor(
+    realdb, monkeypatch, session_redis
+):
     """A custom role holding catalog permissions is a gated grant like the
     three system roles (decisions §678): otherwise a custom "Payments" role
     would hand out `payment.execute` on an admin token alone. Only a grant the
@@ -1779,7 +1825,9 @@ async def test_granting_a_custom_role_with_permissions_needs_a_second_factor(rea
 
 
 @pytest.mark.asyncio
-async def test_granting_a_permissionless_custom_role_needs_no_step_up(realdb, monkeypatch):
+async def test_granting_a_permissionless_custom_role_needs_no_step_up(
+    realdb, monkeypatch, session_redis
+):
     """An inert custom label confers nothing, so assigning it asks for nothing."""
     from tests.step_up_totp import admin_totp
 

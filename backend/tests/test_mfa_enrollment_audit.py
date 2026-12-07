@@ -37,12 +37,14 @@ from tests.sealed_fakes import sealed_user_seed, sealed_vendor_seed
 
 
 def _fake_user(*, mfa_secret: str | None = None, mfa_enabled: bool = False):
-    user_id = uuid.uuid4()
+    user_id, org_id = uuid.uuid4(), uuid.uuid4()
     return SimpleNamespace(
         id=user_id,
         email="user@acme.test",
         full_name="Test User",
-        organization_id=uuid.uuid4(),
+        organization_id=org_id,
+        # The request user acts in its home membership's workspace (#614).
+        workspace_id=org_id,
         is_active=True,
         hashed_password=(
             "$bcrypt-sha256$v=2,t=2b,r=12$Jl.B.u9pD6kCuDNdO0nFfu$cK3Jg2DYkqzysEPJ0Q1opQpBVRQtyka"

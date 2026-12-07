@@ -45,7 +45,9 @@ from app.api.auth import (
     list_delegate_candidates,
     set_delegation,
 )
-from app.models.user import Role, User, UserRole
+from app.models.user import Role, User
+from app.services.memberships import bind_membership, load_member
+from tests.members import add_member
 
 pytestmark = pytest.mark.asyncio
 
@@ -74,6 +76,7 @@ async def delegation_users(realdb, monkeypatch):
         is_active: bool = True,
         org: uuid.UUID | None = None,
         role: str | None = "ap_manager",
+        member_active: bool = True,
     ) -> User:
         user_id = uuid.uuid4()
         async with mk() as s:
@@ -88,6 +91,7 @@ async def delegation_users(realdb, monkeypatch):
             )
             s.add(row)
             await s.flush()
+            role_ids = []
             if role is not None:
                 system_role = (
                     (
@@ -99,18 +103,27 @@ async def delegation_users(realdb, monkeypatch):
                     .first()
                 )
                 assert system_role is not None, role
-                s.add(UserRole(user_id=user_id, role_id=system_role.id))
+                role_ids.append(system_role.id)
+            # The role is granted on the membership in the workspace (#614).
+            await add_member(s, row, role_ids=role_ids, is_active=member_active)
             await s.commit()
         created.append(user_id)
         async with mk() as s:
-            return (await s.execute(select(User).where(User.id == user_id))).scalar_one()
+            # Bound to that membership, as the request user is.
+            return await load_member(s, user_id, org or org_id, active_only=False)
 
     yield mk, _make, audits
 
     async with mk() as s:
-        await s.execute(delete(UserRole).where(UserRole.user_id.in_(created)))
+        # Memberships and their role grants cascade with the accounts.
         await s.execute(delete(User).where(User.id.in_(created)))
         await s.commit()
+
+
+async def _as_member(s, caller: User) -> User:
+    """``caller`` re-read in session ``s``, acting through the same membership
+    (the request user is always bound to one, #614 Phase 2)."""
+    return bind_membership(await s.get(User, caller.id), caller.membership)
 
 
 def _future() -> str:
@@ -148,7 +161,7 @@ async def test_delegate_who_cannot_approve_is_refused(delegation_users):
     caller = await make()
     clerk = await make(role="ap_clerk")
     async with mk() as s:
-        stored = await s.get(User, caller.id)
+        stored = await _as_member(s, caller)
         with pytest.raises(HTTPException) as exc:
             await set_delegation(
                 SetDelegateRequest(delegate_to_id=str(clerk.id), until=_future()), s, stored
@@ -220,6 +233,23 @@ async def test_deactivated_delegate_is_refused(delegation_users):
     assert exc.value.detail["code"] == "delegation_delegate_not_found"
 
 
+async def test_a_delegate_this_workspace_removed_is_refused(delegation_users):
+    """#614 Phase 2: removal ends the MEMBERSHIP and leaves the account on, so
+    the delegate check must read the membership in the caller's workspace."""
+    mk, make, _ = delegation_users
+    caller = await make()
+    delegate = await make(member_active=False)
+    async with mk() as s:
+        with pytest.raises(HTTPException) as exc:
+            await set_delegation(
+                SetDelegateRequest(delegate_to_id=str(delegate.id), until=_future()), s, caller
+            )
+        rows = await list_delegate_candidates(s, caller)
+    assert exc.value.status_code == 404
+    assert exc.value.detail["code"] == "delegation_delegate_not_found"
+    assert str(delegate.id) not in {r.id for r in rows}
+
+
 async def test_cross_org_delegate_is_refused(delegation_users, realdb):
     mk, make, _ = delegation_users
     caller = await make()
@@ -240,7 +270,7 @@ async def test_naive_until_is_stored_as_utc_and_audited(delegation_users):
     naive = (datetime.now(UTC) + timedelta(days=2)).replace(tzinfo=None).isoformat()
 
     async with mk() as s:
-        stored = await s.get(User, caller.id)
+        stored = await _as_member(s, caller)
         resp = await set_delegation(
             SetDelegateRequest(delegate_to_id=str(delegate.id), until=naive), s, stored
         )
@@ -263,12 +293,12 @@ async def test_clearing_delegation_is_audited(delegation_users):
     caller, delegate = await make(), await make()
 
     async with mk() as s:
-        stored = await s.get(User, caller.id)
+        stored = await _as_member(s, caller)
         await set_delegation(
             SetDelegateRequest(delegate_to_id=str(delegate.id), until=_future()), s, stored
         )
     async with mk() as s:
-        stored = await s.get(User, caller.id)
+        stored = await _as_member(s, caller)
         await clear_delegation(s, stored)
 
     async with mk() as s:

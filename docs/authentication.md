@@ -200,6 +200,23 @@ with asymmetric algorithms only (`.claude/hooks/security-patterns.sh` rule
 
 `POST /api/auth/login` — accepts email and password, verifies against the hashed password in the **control-plane database**. Returns either a signed JWT (`{access_token, ...}`) or, when MFA is in play, a short-lived challenge token (`{mfa_required: true, mfa_challenge_token, methods, must_enroll}`). See the **MFA** section below for the full flow. This endpoint uses `get_control_db` (not the tenant DB).
 
+### A session belongs to one membership
+
+Since #614 Phase 2 ([decisions.md](decisions.md) §698) a sign-in authenticates
+the **account** (password, second factor, passkey, or the workspace's own IdP)
+and then enters one **membership**: the account's place in the workspace whose
+page the request came from. The access token carries `org` (that workspace) and
+`mid` (the membership's id); the MFA challenge token carries `mid` too, so a
+second factor completes the sign-in into the workspace the first step resolved
+and no other. `deps.get_authenticated_user` loads the membership on every
+request and binds it to the user: `user.workspace_id`, `user.roles` and
+`user.effective_permissions` all come from it. There are no account-level
+roles. A request that names no workspace (an API client) enters the account's
+only one, or is refused `400 workspace_required` when it has several. An
+account with no active membership anywhere is refused like a deactivated one,
+before the password is checked. Today every account has exactly one membership,
+so this changes no outcome; Phase 3 adds the paths that create a second.
+
 ### Signing in on another workspace's page is refused
 
 An email names one account in one organization, so login used to mint that
@@ -535,7 +552,7 @@ Configured by `FEOH_MAX_CONCURRENT_SESSIONS` (default `5`; set to `0` to disable
 
 ### Forced logout on role change
 
-`PATCH /api/admin/users/{id}` snapshots the target's role set before applying changes. If roles change or `is_active` flips from true to false, the admin path calls `revoke_user_sessions(user_id)`, which blocklists every tracked JTI and clears the set. `DELETE /api/admin/users/{id}` does the same on deletion so a tombstoned user can't keep calling the API.
+`PATCH /api/admin/users/{id}` snapshots the target's role set before applying changes. If roles change or the membership's `is_active` flips from true to false, the admin path calls `revoke_membership_sessions(user_id, org_id)`, which blocklists every tracked session acting in **this** workspace (each session records its workspace at sign-in; one recorded before that is revoked too) and leaves the same person's sessions in their other workspaces alone (#614 Phase 2, [decisions.md](decisions.md) §698). Account events (a password change or reset, erasure) still end every session with `revoke_user_sessions`. `DELETE /api/admin/users/{id}` does the same on deletion so a tombstoned user can't keep calling the API.
 
 `POST /api/admin/users/{id}/reset-password` revokes every session the target holds, after its commit (issue #160 — a reset must close the window a leaked token sits in).
 
@@ -939,6 +956,14 @@ otherwise open whichever tenant the header named. Every access token
 the app mints carries `org`; the MFA challenge types
 (`mfa_challenge`, `vendor_mfa_challenge`) are not access tokens and
 stay exempt.
+**And the membership must still be in force** (#614 Phase 2,
+[decisions.md](decisions.md) §698): an access token names a membership (`org`
+plus `mid`), and `get_tenant` resolves it through the same
+`deps.resolve_session_membership` the auth resolver uses. A workspace removes
+someone by ending their membership, not their account, so without this a route
+that reads the tenant before (or without) resolving the user would still serve
+a removed member's live token. No membership, an ended one, or a `mid` naming a
+different row → `401`, the same answer as a deleted account.
 Vendor-portal tokens (`typ="vendor"`) are exempt because `VendorUser`
 rows live in the per-tenant DB and a cross-tenant attempt fails
 naturally on the user-lookup query in
@@ -2718,9 +2743,12 @@ which this IdP's admin must not be able to write into. Reasoning:
 and `backend/tests/test_saml_acs_integration.py` (the ACS → bridge → exchange
 round trip).
 
-A match that lands on a **deactivated** account (`users.is_active = false`) raises
-`DeactivatedAccount` instead of returning the row, so neither SSO callback can
-mint a session for someone who has been offboarded — see
+A match that lands on someone this workspace has removed (their membership here
+ended, `memberships.is_active = false`) or whose account is switched off
+(`users.is_active = false`, erasure) raises `DeactivatedAccount` instead of
+returning the row, so neither SSO callback can mint a session for someone who
+has been offboarded. The match is made only through a membership in the IdP's
+own workspace (#614 Phase 2, [decisions.md](decisions.md) §698) — see
 [A deactivated account cannot sign in, on any path](#a-deactivated-account-cannot-sign-in-on-any-path).
 The raise happens *before* the email-link branch rebinds `sso_provider_id`, so a
 login attempt against a disabled account can't silently repoint its SSO identity
@@ -2741,10 +2769,16 @@ lock a tenant out of its workspace over a cosmetic rule. See
 
 ### A deactivated account cannot sign in, on any path
 
-`users.is_active = false` is how offboarding is expressed — an admin flips it via
+Offboarding ends the person's **membership** in the workspace
+(`memberships.is_active = false`) — an admin flips it via
 `PATCH /api/admin/users/{id}`, or the IdP deprovisions through SCIM
-(`active: false`, `DELETE /scim/v2/Users/{id}`). Every sign-in entry point
-refuses such an account:
+(`active: false`, `DELETE /scim/v2/Users/{id}`). Since #614 Phase 2 that is a
+membership fact, not an account one ([decisions.md](decisions.md) §698): the
+account's own switch, `users.is_active`, is turned off only by erasure. Every
+sign-in entry point refuses an account with no active membership in the
+workspace it is signing into, and a switched-off account everywhere; the
+password reset (request, link check and redeem) refuses one with no active
+membership anywhere:
 
 | Path | Behaviour |
 |---|---|
@@ -2754,8 +2788,9 @@ refuses such an account:
 | `POST /api/auth/saml/acs` | The router's single generic error; audits `auth.saml.login.failure` with `reason: "inactive"`. |
 | `POST /api/portal/auth/login` | Opaque `401`; audits `portal.login.failure` with `reason: "inactive"`. |
 
-`get_current_user` refuses an inactive user regardless, so a token minted for one
-was always inert. The reason these entry points check anyway: without it the
+`get_current_user` (and `get_tenant`) refuse a token whose membership has ended,
+or whose account is switched off, regardless, so a token minted for one is
+inert. The reason these entry points check anyway: without it the
 caller was told the sign-in SUCCEEDED — the SPA stored a token and then 401'd on
 every call, the session counted against `FEOH_MAX_CONCURRENT_SESSIONS`, and the
 SOX trail recorded an `auth.login.success` for a terminated employee.

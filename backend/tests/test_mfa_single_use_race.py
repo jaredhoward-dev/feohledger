@@ -146,23 +146,37 @@ async def test_a_challenge_token_is_consumed_exactly_once(yielding_redis):
 
 
 def _user(secret: str) -> SimpleNamespace:
-    user_id = uuid.uuid4()
+    user_id, org_id = uuid.uuid4(), uuid.uuid4()
     return SimpleNamespace(
         id=user_id,
         email="race@acme.test",
-        organization_id=uuid.uuid4(),
+        organization_id=org_id,
         is_active=True,
         must_change_password=False,
         mfa_enabled=True,
         mfa_secret=sealed_user_seed(user_id, secret),
+        # The membership the challenge names (#614 Phase 2).
+        membership=SimpleNamespace(
+            id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True, roles=[]
+        ),
     )
 
 
 def _db_returning(user) -> AsyncMock:
-    result = MagicMock()
-    result.scalar_one_or_none = MagicMock(return_value=user)
+    """Answers the account read with ``user`` and the membership read with its
+    membership."""
+    from app.models.membership import Membership
+
+    async def _execute(stmt, *args, **kwargs):
+        entity = stmt.column_descriptions[0].get("entity")
+        result = MagicMock()
+        result.scalar_one_or_none = MagicMock(
+            return_value=user.membership if entity is Membership else user
+        )
+        return result
+
     db = AsyncMock()
-    db.execute = AsyncMock(return_value=result)
+    db.execute = AsyncMock(side_effect=_execute)
     return db
 
 
@@ -183,7 +197,7 @@ async def test_one_challenge_redeemed_with_two_factors_mints_one_session(yieldin
 
     secret = pyotp.random_base32()
     user = _user(secret)
-    challenge = mfa.create_challenge_token(user.id)
+    challenge = mfa.create_challenge_token(user.id, user.membership.id)
     email_code = await mfa.issue_email_otp(user.id)
     totp_code = pyotp.TOTP(secret).now()
     sessions: list[str] = []

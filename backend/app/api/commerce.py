@@ -49,6 +49,7 @@ from app.services.commerce_adapters import (
 from app.services.commerce_adapters import catalog as commerce_catalog
 from app.services.commerce_adapters.registry import adapter_class
 from app.services.credential_crypto import CredentialCryptoError
+from app.services.memberships import load_member
 from app.services.provider_credentials import (
     CREDENTIALS_UNAVAILABLE_DETAIL,
     config_for_connection_test,
@@ -445,8 +446,6 @@ async def complete_oauth_connect(
     configured keeps its configuration; one to another platform replaces the
     block and drops the old platform's sealed secrets.
     """
-    from sqlalchemy.orm import selectinload
-
     if bound.get("block") != erp_oauth.COMMERCE_BLOCK:
         return "invalid_state"
     if params.get("error"):
@@ -454,19 +453,11 @@ async def complete_oauth_connect(
     spec = erp_oauth.load_providers(erp_oauth.COMMERCE_BLOCK).get(bound["provider"])
     if spec is None:
         return "unknown_provider"
-    user = (
-        await db.execute(
-            select(User)
-            .options(selectinload(User.roles))
-            .where(User.id == uuid.UUID(bound["user_id"]))
-        )
-    ).scalar_one_or_none()
-    if (
-        user is None
-        or not user.is_active
-        or user.organization_id != org.id
-        or ROLE_ADMIN not in {r.name for r in (user.roles or [])}
-    ):
+    # Loaded AS A MEMBER of this workspace (#614 Phase 2, decisions §698):
+    # someone with no active membership here is not authorized, and "admin"
+    # is read off THIS membership's roles, never the account's elsewhere.
+    user = await load_member(db, uuid.UUID(bound["user_id"]), org.id)
+    if user is None or not user.is_active or ROLE_ADMIN not in {r.name for r in (user.roles or [])}:
         return "not_authorized"
     code = params.get("code") or ""
     if not code:

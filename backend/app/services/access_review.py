@@ -39,7 +39,6 @@ from datetime import UTC, datetime
 
 from sqlalchemy import func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.api.deps import ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_CFO
 from app.api.permissions import (
@@ -53,6 +52,7 @@ from app.api.permissions import (
 )
 from app.models.user import User
 from app.models.workflow import AuditLog
+from app.services.memberships import list_members
 
 # The roles whose holders are subject to a periodic access review. These are the
 # "elevated" roles — they carry mutate / approve / payment / admin authority.
@@ -120,20 +120,10 @@ async def compute_access_review(
     """
     now = now or datetime.now(UTC)
 
-    # 1) Elevated users in this org (control plane). selectinload avoids an N+1
-    #    on `.roles`.
-    users = (
-        (
-            await control_db.execute(
-                select(User)
-                .where(User.organization_id == organization_id)
-                .where(User.is_active.is_(True))
-                .options(selectinload(User.roles))
-            )
-        )
-        .scalars()
-        .all()
-    )
+    # 1) Elevated members of this workspace (control plane): active membership
+    #    here, account not switched off, each bound to that membership so the
+    #    roles reviewed are this workspace's, never another one's (#614 Phase 2).
+    users = await list_members(control_db, organization_id)
     elevated: list[tuple[User, list[str]]] = []
     for u in users:
         held = sorted(r.name for r in u.roles)

@@ -72,7 +72,6 @@ from typing import Any
 
 from sqlalchemy import Select, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.models.assistant import AssistantUserUsage
 from app.models.contract import Contract
@@ -84,6 +83,7 @@ from app.models.data_subject_request import (
 from app.models.expense import Expense, ExpenseReport
 from app.models.invoice import Invoice
 from app.models.legal_acceptance import LegalAcceptance
+from app.models.membership import Membership
 from app.models.notification import Notification
 from app.models.payment import Payment
 from app.models.sanctions_adjudication import SanctionsAdjudication
@@ -97,6 +97,7 @@ from app.models.vendor_user_legal_acceptance import VendorUserLegalAcceptance
 from app.models.virtual_card import VirtualCard
 from app.models.webauthn_credential import WebAuthnCredential
 from app.models.workflow import AuditLog
+from app.services.memberships import load_member
 from app.services.privacy_documents import collect_subject_documents, documents_manifest
 from app.services.sanctions_categories import categories_from_raw_response
 from app.utils.bank_masking import mask_bank_details, mask_beneficial_owner_data
@@ -312,11 +313,15 @@ async def resolve_subject_id(
     a Vendor/VendorUser in another tenant's DB, never resolves here.
     """
     if subject_type == SUBJECT_USER:
+        # A MEMBER of this workspace (#614 Phase 2), current or removed: an
+        # account whose only tie to it is another workspace's never resolves.
         row = (
             await control_db.execute(
-                select(User.id).where(
+                select(User.id)
+                .join(Membership, Membership.user_id == User.id)
+                .where(
                     func.lower(User.email) == identifier.strip().lower(),
-                    User.organization_id == organization_id,
+                    Membership.organization_id == organization_id,
                 )
             )
         ).scalar_one_or_none()
@@ -502,13 +507,10 @@ async def _plan_user(
     tenant_db: AsyncSession,
 ) -> _BundlePlan:
     """PII + roles for a control-plane User, plus the CONTENT of their activity."""
-    user = (
-        await control_db.execute(
-            select(User)
-            .where(User.id == subject_id, User.organization_id == organization_id)
-            .options(selectinload(User.roles))
-        )
-    ).scalar_one_or_none()
+    # The subject AS A MEMBER of this workspace (#614 Phase 2), current or
+    # removed, bound to that membership: the roles exported are this
+    # workspace's grants, never another workspace's.
+    user = await load_member(control_db, subject_id, organization_id, active_only=False)
     if user is None:
         raise SubjectNotFound("user not found in this organization")
 
@@ -566,13 +568,14 @@ async def _plan_user(
             "full_name": user.full_name,
             "sso_provider": user.sso_provider,
             "sso_provider_id": user.sso_provider_id,
-            "is_active": user.is_active,
+            # Active in this workspace: membership in force, account not off.
+            "is_active": user.is_active and user.membership.is_active,
             "mfa_enabled": user.mfa_enabled,
             "mfa_enrolled_at": _jsonable(user.mfa_enrolled_at),
             "notification_prefs": user.notification_prefs,
             "locale": user.locale,
             "created_at": _jsonable(user.created_at),
-            "organization_id": str(user.organization_id),
+            "organization_id": str(user.workspace_id),
         },
         # Mobile push registrations, one per platform. The token itself is
         # withheld for the same reason a passkey's credential id is: it is a

@@ -14,7 +14,6 @@ from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy.orm import selectinload
 
 from app.api.deps import (
     create_access_token_with_jti,
@@ -82,6 +81,15 @@ from app.services.email_adapters import (
     EmailMessage,
     get_email_adapter,
     is_supported_locale,
+)
+from app.services.memberships import (
+    active_memberships,
+    assert_sole_membership,
+    bind_membership,
+    bound_members,
+    load_member,
+    members_query,
+    membership_by_id,
 )
 from app.services.rate_limit import (
     EMAIL_OTP_PER_ACCOUNT_PER_HOUR,
@@ -173,10 +181,11 @@ async def _relying_party(db: AsyncSession, org_id, host: str | None) -> webauthn
     — a mismatch would surface as an opaque signature failure). The org is
     loaded ONLY when the host could actually change the answer: an absent Host,
     or one already under the platform RP ID, resolves with no extra query. The
-    org whose registered custom domains are consulted is the one that owns the
-    ACCOUNT, which is what makes another tenant's vanity domain unusable here —
-    it simply isn't in this org's list, so the resolver falls back to the
-    platform RP rather than trusting the header. See `services/webauthn_rp`.
+    org whose registered custom domains are consulted is the workspace the
+    caller acts in (its membership's, #614 Phase 2), which is what makes
+    another tenant's vanity domain unusable here — it simply isn't in this
+    org's list, so the resolver falls back to the platform RP rather than
+    trusting the header. See `services/webauthn_rp`.
     """
     if not webauthn_rp.requires_tenant_domain_lookup(host):
         return webauthn_rp.platform_relying_party()
@@ -184,23 +193,24 @@ async def _relying_party(db: AsyncSession, org_id, host: str | None) -> webauthn
     return webauthn_rp.resolve_relying_party(host=host, org_settings=org.settings if org else None)
 
 
-async def _relying_party_for_subject(
-    db: AsyncSession, user_id, host: str | None
+async def _relying_party_for_challenge(
+    db: AsyncSession, claims: mfa.ChallengeTokenClaims, host: str | None
 ) -> webauthn_rp.RelyingParty:
-    """`_relying_party` for a caller we only know by user id (the passkey LOGIN
-    ceremony, which runs before an access token exists — the MFA challenge
-    token is the credential there).
+    """`_relying_party` for the passkey LOGIN ceremony, which runs before an
+    access token exists (the MFA challenge token is the credential there).
 
-    Same lazy shape: the user row is fetched only when the host could change the
-    answer, so the ordinary subdomain login path adds no query.
+    The workspace whose custom domains are consulted is the one being signed
+    INTO — the challenge's membership (#614 Phase 2) — so a passkey bound to
+    one workspace's vanity host is offered only on that workspace's sign-in.
+    Same lazy shape: the membership is read only when the host could change
+    the answer, so the ordinary subdomain login path adds no query.
     """
     if not webauthn_rp.requires_tenant_domain_lookup(host):
         return webauthn_rp.platform_relying_party()
-    result = await db.execute(select(User).where(User.id == user_id))
-    subject = result.scalar_one_or_none()
-    if subject is None:
+    membership = await membership_by_id(db, claims.membership_id, claims.subject_id)
+    if membership is None:
         return webauthn_rp.platform_relying_party()
-    return await _relying_party(db, subject.organization_id, host)
+    return await _relying_party(db, membership.organization_id, host)
 
 
 def _usable_passkeys(
@@ -303,12 +313,12 @@ async def _user_response(
     # The org's plan entitlements (decisions §253/§258): read twice below — the
     # SSO-only verdict depends on the plan, and the SPA reads the granted
     # feature keys to show an upgrade prompt instead of a control that 402s.
-    entitlements = await get_entitlements(db, user.organization_id)
+    entitlements = await get_entitlements(db, user.workspace_id)
     return UserResponse(
         id=str(user.id),
         email=user.email,
         full_name=user.full_name,
-        organization_id=str(user.organization_id),
+        organization_id=str(user.workspace_id),
         is_active=user.is_active,
         must_change_password=user.must_change_password,
         mfa_enabled=user.mfa_enabled,
@@ -392,6 +402,7 @@ async def _reject_login(
     email: str,
     ip: str | None,
     reason: str,
+    organization_id,
 ) -> HTTPException:
     """The ONE credential-rejection path for `/auth/login`.
 
@@ -418,8 +429,9 @@ async def _reject_login(
     queue_auth_audit(
         # `None` for an address with no account: there is no tenant DB to
         # route the row to. Passed rather than branched on, so this call site
-        # is reached identically from both rejections.
-        organization_id=user.organization_id if user is not None else None,
+        # is reached identically from both rejections. The caller names the
+        # workspace (#614 Phase 2): the account's oldest active membership's.
+        organization_id=organization_id,
         actor_id=None,
         action="auth.login.failure",
         details={"email": email, "ip": ip, "reason": reason},
@@ -437,16 +449,60 @@ WRONG_WORKSPACE = "wrong_workspace"
 _ATTEMPTED_WORKSPACE_MAX = 63
 
 
-async def _refuse_other_workspace(
+#: Signing in with no workspace named (an API client, no `X-Tenant-Slug` and no
+#: vanity host) on an account that belongs to more than one.
+WORKSPACE_REQUIRED = "workspace_required"
+
+
+async def _sign_in_membership(
     db: AsyncSession,
-    org,
+    memberships: list,
     *,
     x_tenant_slug: str | None,
     host: str | None,
     email: str,
     ip: str | None,
-) -> None:
-    """403 when the page the sign-in came from belongs to another workspace.
+):
+    """The membership a verified sign-in enters, and its workspace (#614 Phase 2).
+
+    The ACCOUNT is already authenticated (the password verified); this picks
+    the MEMBERSHIP. The page names its workspace by `X-Tenant-Slug`, or on a
+    vanity domain by its Host, exactly as `tenant.get_tenant_slug` reads it,
+    and the account must hold an active membership there. A request naming
+    none (an API client) enters the account's only workspace, and is refused
+    `workspace_required` when there are several. Anything else is the
+    `wrong_workspace` refusal (`_refuse_other_workspace`).
+    """
+    by_org = {m.organization_id: m for m in memberships}
+    requested = x_tenant_slug or await resolve_tenant_slug_by_custom_domain(db, host)
+    if requested:
+        org = (
+            await db.execute(select(Organization).where(Organization.slug == requested))
+        ).scalar_one_or_none()
+        if org is not None and org.id in by_org:
+            return by_org[org.id], org
+        await _refuse_other_workspace(db, memberships, requested=requested, email=email, ip=ip)
+    if len(memberships) == 1:
+        return memberships[0], await _load_user_org(db, memberships[0].organization_id)
+    raise HTTPException(
+        status_code=status.HTTP_400_BAD_REQUEST,
+        detail=coded_refusal(
+            WORKSPACE_REQUIRED,
+            "This account belongs to more than one workspace. Sign in on the workspace's own page.",
+        ),
+    )
+
+
+async def _refuse_other_workspace(
+    db: AsyncSession,
+    memberships: list,
+    *,
+    requested: str,
+    email: str,
+    ip: str | None,
+) -> NoReturn:
+    """403 when the page the sign-in came from is a workspace the account has
+    no active membership in.
 
     An email names one account in one organization, and login used to mint that
     organization's token whichever workspace's page the form was on. The SPA
@@ -459,13 +515,13 @@ async def _refuse_other_workspace(
 
     Checked only after the password verified, so the account's own sign-in
     link it returns tells nobody anything they could not already learn by
-    signing in.
+    signing in. With one membership the refusal links to it, as before
+    Phase 2; with several it names none of them (the Phase 4 picker will list
+    them), so the message is the same whichever workspaces they are.
     """
-    if org is None:
-        return
-    requested = x_tenant_slug or await resolve_tenant_slug_by_custom_domain(db, host)
-    if not requested or requested == org.slug:
-        return
+    # The account's event goes to the log of its OLDEST active workspace: with
+    # one membership that is the account's own workspace, exactly as before.
+    org = await _load_user_org(db, memberships[0].organization_id)
     # Audited in the ACCOUNT's workspace only, and with what an auditor needs to
     # tell a confused user from a stuffer who already holds the password: which
     # workspace's page it was, and that the password DID verify (a wrong one
@@ -478,7 +534,7 @@ async def _refuse_other_workspace(
     # would turn that workspace's audit log into an oracle for "this address
     # has an account, and someone typed its password on our page".
     await dispatch_auth_audit(
-        organization_id=org.id,
+        organization_id=memberships[0].organization_id,
         actor_id=None,
         action="auth.login.failure",
         details={
@@ -490,7 +546,11 @@ async def _refuse_other_workspace(
             "password_verified": True,
         },
     )
-    url = sign_in_url(org.slug, org.settings, email=email, prefer_custom_domain=True)
+    url = (
+        sign_in_url(org.slug, org.settings, email=email, prefer_custom_domain=True)
+        if org is not None and len(memberships) == 1
+        else None
+    )
     # The sentence names the workspace by host only: the URL carries the
     # address as a percent-encoded `?email=`, which is unreadable in prose and
     # is the link's job (`params.sign_in_url`), not the message's.
@@ -543,8 +603,13 @@ async def login(
     )
     ip = _client_ip(request)
     user = await _user_by_email(db, body.email)
+    # The workspaces this account may enter (#614 Phase 2). An account every
+    # workspace has removed it from is refused exactly like a deactivated one.
+    # Queried for an unknown address too (a random id matches nothing), so
+    # both rejections cost the same round trips (enumeration parity).
+    memberships = await active_memberships(db, user.id if user is not None else uuid.uuid4())
 
-    if not user or not user.hashed_password or not user.is_active:
+    if not user or not user.hashed_password or not user.is_active or not memberships:
         # `is_active` belongs HERE, beside "no such account", not after the
         # password check: a deactivated account must be indistinguishable from
         # one that never existed, and the failure must still burn the per-account
@@ -570,10 +635,22 @@ async def login(
                 if user is None
                 else ("no_password" if not user.hashed_password else "inactive")
             ),
+            # A removed member's failure still lands in the workspace that
+            # removed them: their account's own, while each has one (Phase 2).
+            organization_id=(
+                memberships[0].organization_id
+                if memberships
+                else (user.organization_id if user is not None else None)
+            ),
         )
     if not await verify_password(body.password, user.hashed_password):
         raise await _reject_login(
-            identity, user, email=normalize_email(body.email), ip=ip, reason="bad_password"
+            identity,
+            user,
+            email=normalize_email(body.email),
+            ip=ip,
+            reason="bad_password",
+            organization_id=memberships[0].organization_id,
         )
 
     # The password checked out — wipe the budget so earlier typos (or someone
@@ -582,9 +659,13 @@ async def login(
     # deliberately lands after this.
     await clear_auth_failures("auth_login", identity)
 
-    org = await _load_user_org(db, user.organization_id)
-    await _refuse_other_workspace(
-        db, org, x_tenant_slug=x_tenant_slug, host=host, email=normalize_email(body.email), ip=ip
+    membership, org = await _sign_in_membership(
+        db,
+        memberships,
+        x_tenant_slug=x_tenant_slug,
+        host=host,
+        email=normalize_email(body.email),
+        ip=ip,
     )
 
     # SSO-only enforcement. When the tenant requires SSO, password login is
@@ -597,7 +678,7 @@ async def login(
     entitlements = await _sso_only_entitlements(db, org)
     if _org_closes_password_sign_in(org, entitlements):
         await dispatch_auth_audit(
-            organization_id=user.organization_id,
+            organization_id=membership.organization_id,
             actor_id=None,
             action="auth.login.failure",
             details={"email": normalize_email(body.email), "ip": ip, "reason": "sso_only"},
@@ -640,7 +721,7 @@ async def login(
     # trips the gate.
     passkeys = await _user_passkeys(db, user.id) if settings.mfa_enabled else []
     if settings.mfa_enabled and (user.mfa_enabled or org_required or passkeys):
-        challenge_token = mfa.create_challenge_token(user.id)
+        challenge_token = mfa.create_challenge_token(user.id, membership.id)
         # If the org enforces MFA but the user hasn't enrolled, only `email`
         # is offered as a method — and the verify path returns an "enroll
         # required" response. The browser routes them to the enrollment page.
@@ -669,7 +750,7 @@ async def login(
         # ownership of the inbox before we let them enroll.
         methods.append("email")
         await dispatch_auth_audit(
-            organization_id=user.organization_id,
+            organization_id=membership.organization_id,
             actor_id=user.id,
             action="auth.mfa.challenge_issued",
             entity_id=user.id,
@@ -685,10 +766,19 @@ async def login(
             must_enroll=org_required and not user.mfa_enabled,
         )
 
-    token, jti = create_access_token_with_jti(user.id, user.organization_id)
-    await register_session(user.id, jti, ip=ip, user_agent=_user_agent(request), method="password")
+    token, jti = create_access_token_with_jti(
+        user.id, membership.organization_id, membership_id=membership.id
+    )
+    await register_session(
+        user.id,
+        jti,
+        ip=ip,
+        user_agent=_user_agent(request),
+        method="password",
+        organization_id=membership.organization_id,
+    )
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=membership.organization_id,
         actor_id=user.id,
         action="auth.login.success",
         entity_id=user.id,
@@ -824,12 +914,19 @@ async def forgot_password(
     )
 
     user = await _user_by_email(db, body.email)
+    # A reset is only for an account some workspace still has as a member
+    # (#614 Phase 2): removing someone ends their membership, not the
+    # account, so `is_active` alone would let a removed employee set a
+    # password. Queried for an unknown address too, so both cost the same.
+    memberships = await active_memberships(db, user.id if user is not None else uuid.uuid4())
 
-    if user is not None and user.is_active:
+    if user is not None and user.is_active and memberships:
         spawn_detached(
             _issue_and_send_reset(
                 user_id=user.id,
-                org_id=user.organization_id,
+                # The link opens on the account's oldest active workspace: its
+                # own, while each account has one membership.
+                org_id=memberships[0].organization_id,
                 to=user.email,
                 full_name=user.full_name,
                 ip=_client_ip(request),
@@ -864,7 +961,7 @@ async def check_reset_token(
     user = None
     if user_id is not None:
         user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
-    if user is None or not user.is_active:
+    if user is None or not user.is_active or not await active_memberships(db, user.id):
         raise HTTPException(status_code=400, detail="Invalid or expired reset link.")
     return ResetPasswordCheckResponse(
         email=user.email,
@@ -931,8 +1028,12 @@ async def reset_password(
 
     result = await db.execute(select(User).where(User.id == user_id))
     user = result.scalar_one_or_none()
-    if user is None or not user.is_active:
+    memberships = await active_memberships(db, user.id) if user is not None else []
+    if user is None or not user.is_active or not memberships:
         raise HTTPException(status_code=400, detail="Invalid or expired reset link.")
+    # Where the reset's audit and acceptance rows go: the account's oldest
+    # active workspace (its own, while each account has one membership).
+    workspace_id = memberships[0].organization_id
 
     user.hashed_password = await hash_password(body.new_password)
     user.must_change_password = False
@@ -940,7 +1041,7 @@ async def reset_password(
         await legal_acceptance.record_acceptances(
             db,
             user_id=user.id,
-            organization_id=user.organization_id,
+            organization_id=workspace_id,
             versions=legal_acceptance.CURRENT_LEGAL_VERSIONS,
             source=legal_acceptance.SOURCE_SET_PASSWORD,
         )
@@ -948,7 +1049,7 @@ async def reset_password(
 
     if accepted:
         await dispatch_auth_audit(
-            organization_id=user.organization_id,
+            organization_id=workspace_id,
             actor_id=user.id,
             action="auth.legal.accepted",
             entity_id=user.id,
@@ -966,7 +1067,7 @@ async def reset_password(
     await revoke_user_sessions(user.id)
 
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=workspace_id,
         actor_id=user.id,
         action="auth.password_reset.completed",
         entity_id=user.id,
@@ -995,8 +1096,14 @@ async def request_email_otp(
         raise _challenge_refused(exc) from exc
 
     user = (await db.execute(select(User).where(User.id == claims.subject_id))).scalar_one_or_none()
-    if not user:
-        # Don't leak which UUIDs exist — return 204 anyway.
+    if (
+        not user
+        or not user.is_active
+        or await membership_by_id(db, claims.membership_id, user.id) is None
+    ):
+        # Don't leak which UUIDs exist — return 204 anyway. A switched-off
+        # account, or a member removed since the password step, gets no code
+        # either (`/mfa/verify` would refuse them anyway).
         return
 
     # The per-IP cap above can't protect the inbox the comment claims to
@@ -1038,6 +1145,15 @@ async def verify_mfa(
     user = (await db.execute(select(User).where(User.id == claims.subject_id))).scalar_one_or_none()
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="Invalid challenge")
+    # The membership the password step resolved (#614 Phase 2), still active:
+    # a member removed between the two steps gets no session.
+    membership = await membership_by_id(db, claims.membership_id, user.id)
+    if membership is None:
+        raise HTTPException(status_code=401, detail="Invalid challenge")
+    # Act through it from here on: the MFA trail rows below (an unopenable
+    # seed's `credentials_unavailable` row included) read `user.workspace_id`,
+    # which raises on an unbound account and turned that coded 503 into a 500.
+    bind_membership(user, membership)
 
     # Per-ACCOUNT brake on the second factor. The per-IP cap above is the wrong
     # axis here: an attacker at this point already holds the password, so they
@@ -1064,7 +1180,7 @@ async def verify_mfa(
                 "auth_mfa", mfa_identity, window_seconds=MFA_FAILURE_WINDOW_SECONDS
             )
             await dispatch_auth_audit(
-                organization_id=user.organization_id,
+                organization_id=membership.organization_id,
                 actor_id=user.id,
                 action="auth.mfa.verify.failure",
                 entity_id=user.id,
@@ -1077,7 +1193,7 @@ async def verify_mfa(
                 "auth_mfa", mfa_identity, window_seconds=MFA_FAILURE_WINDOW_SECONDS
             )
             await dispatch_auth_audit(
-                organization_id=user.organization_id,
+                organization_id=membership.organization_id,
                 actor_id=user.id,
                 action="auth.mfa.verify.failure",
                 entity_id=user.id,
@@ -1094,23 +1210,26 @@ async def verify_mfa(
     if not await mfa.consume_challenge_token(claims.jti):
         raise HTTPException(status_code=401, detail="MFA challenge token already used")
 
-    token, jti = create_access_token_with_jti(user.id, user.organization_id)
+    token, jti = create_access_token_with_jti(
+        user.id, membership.organization_id, membership_id=membership.id
+    )
     await register_session(
         user.id,
         jti,
         ip=ip,
         user_agent=_user_agent(request),
         method=f"password+mfa:{body.method}",
+        organization_id=membership.organization_id,
     )
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=membership.organization_id,
         actor_id=user.id,
         action="auth.mfa.verify.success",
         entity_id=user.id,
         details={"method": body.method, "ip": ip},
     )
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=membership.organization_id,
         actor_id=user.id,
         action="auth.login.success",
         entity_id=user.id,
@@ -1160,7 +1279,7 @@ async def _audit_mfa_event(user: User, *, action: str, details: dict) -> None:
     never fails the request that changed the factor.
     """
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action=action,
         entity_id=user.id,
@@ -1267,7 +1386,7 @@ def _org_closes_password_sign_in(org: Organization | None, entitlements: dict) -
 
 async def _password_sign_in_closed(db: AsyncSession, user: User) -> bool:
     """`_org_closes_password_sign_in` for `user`'s organization, loaded here."""
-    org = await _load_user_org(db, user.organization_id)
+    org = await _load_user_org(db, user.workspace_id)
     return _org_closes_password_sign_in(org, await _sso_only_entitlements(db, org))
 
 
@@ -1498,7 +1617,7 @@ async def require_sensitive_step_up(
         raise HTTPException(status_code=403, detail=SENSITIVE_STEP_UP_REQUIRED_DETAIL)
 
     await _throttle_step_up(user.id)
-    rp = await _relying_party(db, user.organization_id, host)
+    rp = await _relying_party(db, user.workspace_id, host)
     if code and await _step_up_satisfied(
         db, user, MFAStepUpRequest(code=code), operation=operation, rp=rp
     ):
@@ -1532,7 +1651,7 @@ async def enroll_mfa_start(
         raise HTTPException(status_code=400, detail="MFA is disabled on this deployment")
 
     existing = await _user_passkeys(db, user.id)
-    rp = await _relying_party(db, user.organization_id, host)
+    rp = await _relying_party(db, user.workspace_id, host)
     await _require_mfa_step_up(
         user, body, db=db, operation="totp_enroll", rp=rp, has_passkey=bool(existing)
     )
@@ -1594,7 +1713,7 @@ async def enroll_mfa_verify(
     await _audit_mfa_event(
         user, action="auth.mfa.enrolled", details={"factor": "totp", "replaced": replaced}
     )
-    org = await _load_user_org(db, user.organization_id)
+    org = await _load_user_org(db, user.workspace_id)
     return await _user_response(db, user, org)
 
 
@@ -1615,12 +1734,12 @@ async def disable_mfa(
     failure like the rest — and, since a factor coming off is at least as
     audit-worthy as one going on, audited on success too.
     """
-    rp = await _relying_party(db, user.organization_id, host)
+    rp = await _relying_party(db, user.workspace_id, host)
     await _throttle_step_up(user.id)
     if not await _step_up_satisfied(db, user, body, operation="totp_disable", rp=rp):
         await _refuse_step_up(db, user, operation="totp_disable")
 
-    org = await _load_user_org(db, user.organization_id)
+    org = await _load_user_org(db, user.workspace_id)
     if mfa.org_requires_mfa(org.settings if org else None):
         raise HTTPException(
             status_code=400,
@@ -1686,7 +1805,7 @@ async def passkey_register_start(
     if not settings.mfa_enabled:
         raise HTTPException(status_code=400, detail="MFA is disabled on this deployment")
     existing = await _user_passkeys(db, user.id)
-    rp = await _relying_party(db, user.organization_id, host)
+    rp = await _relying_party(db, user.workspace_id, host)
     # Step-up gates on ANY live factor, not just the ones usable on this host:
     # a passkey registered elsewhere is still a second factor on this account,
     # so adding another must still be re-proved. (It can't be proved WITH that
@@ -1724,7 +1843,7 @@ async def passkey_register_finish(
     """
     if not settings.mfa_enabled:
         raise HTTPException(status_code=400, detail="MFA is disabled on this deployment")
-    rp = await _relying_party(db, user.organization_id, host)
+    rp = await _relying_party(db, user.workspace_id, host)
     try:
         fields = await webauthn.finish_registration(
             user_id=user.id,
@@ -1780,7 +1899,7 @@ async def passkey_list(
     must be able to remove a passkey from wherever they happen to be signed in.
     """
     creds = await _user_passkeys(db, user.id)
-    rp = await _relying_party(db, user.organization_id, host)
+    rp = await _relying_party(db, user.workspace_id, host)
     return [_credential_to_response(c, rp) for c in creds]
 
 
@@ -1822,12 +1941,12 @@ async def passkey_delete(
     # doesn't burn the account's step-up throttle. The credential is the
     # caller's own either way — `GET /mfa/passkey` already lists it — so this
     # ordering leaks nothing new.
-    rp = await _relying_party(db, user.organization_id, host)
+    rp = await _relying_party(db, user.workspace_id, host)
     await _require_mfa_step_up(
         user, body, db=db, operation="passkey_delete", rp=rp, has_passkey=True
     )
 
-    org = await _load_user_org(db, user.organization_id)
+    org = await _load_user_org(db, user.workspace_id)
     if mfa.org_requires_mfa(org.settings if org else None):
         # Don't let the user delete their last second factor under enforcement.
         remaining = await _user_passkeys(db, user.id)
@@ -1875,7 +1994,7 @@ async def passkey_authenticate_start(
     if not creds:
         # No passkeys registered — opaque error (don't enumerate factors).
         raise HTTPException(status_code=400, detail=NO_PASSKEY_DETAIL)
-    rp = await _relying_party_for_subject(db, claims.subject_id, host)
+    rp = await _relying_party_for_challenge(db, claims, host)
     usable = _usable_passkeys(creds, rp)
     if not usable:
         raise HTTPException(status_code=400, detail=_wrong_host_detail(creds, rp))
@@ -1931,7 +2050,7 @@ async def passkey_step_up_start(
     creds = await _user_passkeys(db, user.id)
     if not creds:
         raise HTTPException(status_code=400, detail=NO_PASSKEY_DETAIL)
-    rp = await _relying_party(db, user.organization_id, host)
+    rp = await _relying_party(db, user.workspace_id, host)
     usable = _usable_passkeys(creds, rp)
     if not usable:
         # The account HAS a passkey, just not one this host can challenge. Say
@@ -1971,10 +2090,17 @@ async def passkey_authenticate_finish(
     user = (await db.execute(select(User).where(User.id == claims.subject_id))).scalar_one_or_none()
     if not user or not user.is_active:
         raise HTTPException(status_code=401, detail="Invalid challenge")
+    # The membership the password step resolved, still active (#614 Phase 2).
+    membership = await membership_by_id(db, claims.membership_id, user.id)
+    if membership is None:
+        raise HTTPException(status_code=401, detail="Invalid challenge")
+    # Act through it from here on, as the TOTP verify does: nothing below may
+    # read `user.workspace_id` off an unbound account (it raises).
+    bind_membership(user, membership)
 
     # Same resolver the `authenticate` start call used, so this verify runs
     # against the RP ID the browser was asked to sign for.
-    rp = await _relying_party(db, user.organization_id, host)
+    rp = await _relying_party(db, membership.organization_id, host)
     try:
         # `purpose=login` pins which Redis challenge slot this assertion must
         # match — a step-up assertion signs a challenge from a different slot and
@@ -1988,7 +2114,7 @@ async def passkey_authenticate_finish(
         )
     except webauthn.WebAuthnError as exc:
         await dispatch_auth_audit(
-            organization_id=user.organization_id,
+            organization_id=membership.organization_id,
             actor_id=user.id,
             action="auth.mfa.verify.failure",
             entity_id=user.id,
@@ -2004,23 +2130,26 @@ async def passkey_authenticate_finish(
     if not await mfa.consume_challenge_token(claims.jti):
         raise HTTPException(status_code=401, detail="MFA challenge token already used")
 
-    token, jti = create_access_token_with_jti(user.id, user.organization_id)
+    token, jti = create_access_token_with_jti(
+        user.id, membership.organization_id, membership_id=membership.id
+    )
     await register_session(
         user.id,
         jti,
         ip=ip,
         user_agent=_user_agent(request),
         method="password+mfa:passkey",
+        organization_id=membership.organization_id,
     )
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=membership.organization_id,
         actor_id=user.id,
         action="auth.mfa.verify.success",
         entity_id=user.id,
         details={"method": "passkey", "ip": ip},
     )
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=membership.organization_id,
         actor_id=user.id,
         action="auth.login.success",
         entity_id=user.id,
@@ -2140,7 +2269,7 @@ async def _renewal_refusal(db: AsyncSession, user: User, method: str | None) -> 
       IdP is the authority on it (`docs/authentication.md` § SSO + MFA).
     """
     method = method or "password"
-    org = await _load_user_org(db, user.organization_id)
+    org = await _load_user_org(db, user.workspace_id)
     if is_sso_method(method):
         if org is None:
             return "sso_sign_in_unavailable"
@@ -2195,7 +2324,7 @@ async def _refuse_renewal(request: Request, user: User, reason: str) -> NoReturn
     never a token or the raw User-Agent.
     """
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action="auth.session.renewal_refused",
         entity_id=user.id,
@@ -2245,9 +2374,10 @@ async def renew_session(
     jti = getattr(user, "session_jti", None)
     claims = getattr(user, "session_claims", None) or {}
     # The `org` claim is what `tenant.get_tenant` cross-checks every tenant
-    # call against. The renewed token takes the account's own organization,
-    # and a presented token naming any other is refused rather than repaired.
-    if not jti or claims.get("org") != str(user.organization_id):
+    # call against. The renewed token keeps the session's membership (#614
+    # Phase 2: the one the resolver bound from this token's `org` / `mid`), and
+    # a presented token naming any other is refused rather than repaired.
+    if not jti or claims.get("org") != str(user.workspace_id):
         await _meter_refused_renewal(request)
         raise _session_ended()
     session = await renewable_session(user.id, jti, claims.get("sxp"))
@@ -2291,7 +2421,7 @@ async def renew_session(
     # shows where a session was kept alive from. IP and the coarse device label
     # only — never the token, never the raw User-Agent.
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action="auth.session.renewed",
         entity_id=user.id,
@@ -2299,7 +2429,8 @@ async def renew_session(
     )
     token, _ = create_access_token_with_jti(
         user.id,
-        user.organization_id,
+        user.workspace_id,
+        membership_id=user.membership.id,
         jti=jti,
         session_expires_at=session.session_expires_at,
         issued_at=now,
@@ -2362,7 +2493,7 @@ async def revoke_my_session(jti: str, user: User = Depends(get_current_user)):
     if not await revoke_one_session(user.id, jti):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action="auth.session.revoked",
         entity_id=user.id,
@@ -2380,7 +2511,7 @@ async def revoke_my_other_sessions(user: User = Depends(get_current_user)):
     """
     revoked = await revoke_other_sessions(user.id, getattr(user, "session_jti", None))
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action="auth.session.revoked",
         entity_id=user.id,
@@ -2394,7 +2525,7 @@ async def get_me(
     user: User = Depends(get_authenticated_user),
     db: AsyncSession = Depends(get_control_db),
 ):
-    org = await _load_user_org(db, user.organization_id)
+    org = await _load_user_org(db, user.workspace_id)
     return await _user_response(db, user, org)
 
 
@@ -2439,14 +2570,14 @@ async def accept_legal_documents(
     await legal_acceptance.record_acceptances(
         db,
         user_id=user.id,
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         versions=legal_acceptance.CURRENT_LEGAL_VERSIONS,
         source=legal_acceptance.SOURCE_REPROMPT,
     )
     await db.commit()
     if missing:
         await dispatch_auth_audit(
-            organization_id=user.organization_id,
+            organization_id=user.workspace_id,
             actor_id=user.id,
             action="auth.legal.accepted",
             entity_id=user.id,
@@ -2456,7 +2587,7 @@ async def accept_legal_documents(
                 "ip": _client_ip(request),
             },
         )
-    org = await _load_user_org(db, user.organization_id)
+    org = await _load_user_org(db, user.workspace_id)
     return await _user_response(db, user, org)
 
 
@@ -2505,7 +2636,7 @@ async def _audit_password_changed(user: User, *, via: str, forced: bool) -> None
     swallows its own failures, so an audit blip never fails the change.
     """
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action="auth.password.changed",
         entity_id=user.id,
@@ -2542,7 +2673,7 @@ async def _revoke_other_sessions_after(user: User, *, reason: str) -> None:
     """
     revoked = await revoke_other_sessions(user.id, getattr(user, "session_jti", None))
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action="auth.session.revoked",
         entity_id=user.id,
@@ -2595,7 +2726,7 @@ async def update_me(
     if body.password is not None:
         await _audit_password_changed(user, via="profile", forced=forced)
         await _revoke_sessions_after_password_change(user)
-    org = await _load_user_org(db, user.organization_id)
+    org = await _load_user_org(db, user.workspace_id)
     return await _user_response(db, user, org)
 
 
@@ -2626,7 +2757,7 @@ async def change_password(
     await db.commit()
     await _audit_password_changed(user, via="change_password", forced=forced)
     await _revoke_sessions_after_password_change(user)
-    org = await _load_user_org(db, user.organization_id)
+    org = await _load_user_org(db, user.workspace_id)
     return await _user_response(db, user, org)
 
 
@@ -2674,10 +2805,13 @@ async def get_delegation(
     )
     delegate_name = None
     if user.delegate_to_id:
-        result = await db.execute(select(User).where(User.id == user.delegate_to_id))
-        delegate = result.scalar_one_or_none()
+        # Named only as a member of THIS workspace: a delegate who is not one
+        # is not someone routing here would send work to (#614, §698).
+        delegate = await load_member(db, user.delegate_to_id, user.workspace_id)
         if delegate:
             delegate_name = delegate.full_name
+        else:
+            is_active = False
 
     return DelegationResponse(
         delegate_to_id=str(user.delegate_to_id) if user.delegate_to_id else None,
@@ -2701,19 +2835,13 @@ async def list_delegate_candidates(
     approve, and the list is a roster of every approver in the org — not
     something to hand a clerk or a read-only role (decisions §511). It carries
     only id and display name."""
-    rows = await db.execute(
-        select(User)
-        .options(selectinload(User.roles))
-        .where(
-            User.organization_id == user.organization_id,
-            User.is_active.is_(True),
-            User.id != user.id,
-        )
-        .order_by(User.full_name)
+    candidates = await bound_members(
+        db,
+        members_query(user.workspace_id).where(User.id != user.id).order_by(User.full_name),
     )
     return [
         DelegateCandidateResponse(id=str(candidate.id), full_name=candidate.full_name)
-        for candidate in rows.scalars().all()
+        for candidate in candidates
         if is_eligible_delegate(user, candidate)
     ]
 
@@ -2795,11 +2923,14 @@ async def set_delegation(
     # `review.assign_reviewer` reassigns the invoice to them unconditionally, so
     # every routed approval would land on an account that can never open it, and
     # the invoice sits in the queue owned by nobody.
-    result = await db.execute(
-        select(User).options(selectinload(User.roles)).where(User.id == delegate_id)
-    )
-    delegate = result.scalar_one_or_none()
-    if not delegate or delegate.organization_id != user.organization_id or not delegate.is_active:
+    # Loaded AS A MEMBER of the caller's workspace (#614 Phase 2): someone
+    # who is not an active member here does not exist for this route.
+    # The delegation is stored on the ACCOUNT, so for an account several
+    # workspaces share it would be followed in all of them: refused (409)
+    # until Phase 3 moves delegation onto the membership (#614, §698).
+    await assert_sole_membership(db, user.id)
+    delegate = await load_member(db, delegate_id, user.workspace_id)
+    if not delegate or not delegate.is_active:
         raise HTTPException(
             status_code=404,
             detail=coded_refusal(DELEGATION_DELEGATE_NOT_FOUND, "Delegate user not found."),
@@ -2821,7 +2952,7 @@ async def set_delegation(
     await db.commit()
 
     await dispatch_auth_audit(
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action="auth.delegation.set",
         entity_id=user.id,
@@ -2849,7 +2980,7 @@ async def clear_delegation(
 
     if had_delegate:
         await dispatch_auth_audit(
-            organization_id=user.organization_id,
+            organization_id=user.workspace_id,
             actor_id=user.id,
             action="auth.delegation.cleared",
             entity_id=user.id,

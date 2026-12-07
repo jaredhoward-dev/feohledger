@@ -31,13 +31,28 @@ def _mint(payload: dict) -> str:
     return jwt_hs256.encode(payload)
 
 
-def _ctrl_db_returning(org):
-    """Mock the control-plane session whose first execute() yields
-    the Organization row (or None for the 404 path)."""
-    result = MagicMock()
-    result.scalar_one_or_none = MagicMock(return_value=org)
+_IN_FORCE = object()
+
+
+def _ctrl_db_returning(org, *, membership=_IN_FORCE):
+    """Mock the control-plane session: the slug lookup yields the
+    Organization row (or None for the 404 path); the session-membership read
+    (#614 Phase 2) yields ``membership`` — by default one in force."""
+    from app.models.membership import Membership
+
+    if membership is _IN_FORCE:
+        membership = SimpleNamespace(id=uuid.uuid4(), is_active=True)
+
+    async def _execute(stmt, *args, **kwargs):
+        entity = stmt.column_descriptions[0].get("entity")
+        result = MagicMock()
+        result.scalar_one_or_none = MagicMock(
+            return_value=membership if entity is Membership else org
+        )
+        return result
+
     db = AsyncMock()
-    db.execute = AsyncMock(return_value=result)
+    db.execute = AsyncMock(side_effect=_execute)
     return db
 
 
@@ -86,6 +101,27 @@ async def test_get_tenant_allows_matching_org_claim():
         authorization=f"Bearer {token}",
     )
     assert org.id == acme_id
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ended", ["removed", "never_a_member"])
+async def test_get_tenant_refuses_a_matching_org_claim_without_a_live_membership(ended):
+    """#614 Phase 2: a workspace removes someone by ending the membership, so
+    the org match alone is no longer enough — the token's membership must
+    still be in force, or the tenant is not resolved (401, as `deps`)."""
+    from app.tenant import get_tenant
+
+    acme_id = uuid.uuid4()
+    token = _mint({"sub": str(uuid.uuid4()), "org": str(acme_id), "typ": "user", "jti": "j2"})
+    membership = SimpleNamespace(id=uuid.uuid4(), is_active=False) if ended == "removed" else None
+
+    with pytest.raises(HTTPException) as exc:
+        await get_tenant(
+            slug="acme",
+            db=_ctrl_db_returning(_fake_org(acme_id, "acme"), membership=membership),
+            authorization=f"Bearer {token}",
+        )
+    assert exc.value.status_code == 401
 
 
 @pytest.mark.asyncio
