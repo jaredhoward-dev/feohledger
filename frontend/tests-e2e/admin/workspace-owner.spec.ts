@@ -19,7 +19,8 @@ import {
  *     account step-up the server asks for.
  *
  * The roster's `is_owner` flags come from the real backend (the worker
- * workspace's owner is its earliest admin, by the backfill). Who the SIGNED-IN
+ * workspace's owner is its seeded admin: `scripts/seed.py` sets it, as
+ * `provision_tenant` does for the account that signs up). Who the SIGNED-IN
  * account is to the page (`/api/auth/me`'s `is_owner`) is set per test, and
  * the transfer itself is answered here so the shared workspace keeps its
  * owner; the server rules (owner only, step-up, the lock, the audit row) are
@@ -57,7 +58,7 @@ async function searchRoster(page: Page, text: string) {
 test.describe('/admin roster — the workspace owner', () => {
 	test("the owner's row is badged and cannot be removed or deactivated", async ({ page }) => {
 		const email = ownerEmail();
-		expect(email, 'the worker workspace has an owner (the backfill)').toContain('@');
+		expect(email, 'the worker workspace has an owner (scripts/seed.py)').toContain('@');
 		await meAs(page, { is_owner: false });
 		await page.goto('/admin');
 		await searchRoster(page, email);

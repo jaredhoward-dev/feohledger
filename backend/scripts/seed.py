@@ -97,6 +97,7 @@ from app.services.legal_acceptance import CURRENT_LEGAL_VERSIONS, record_accepta
 from app.services.memberships import add_home_membership
 from app.services.portal_legal_acceptance import record_acknowledgement
 from app.services.tenant_provisioning import CONTROL_TABLES
+from app.services.workspace_owner import set_owner
 from app.utils.dates import utc_today
 from app.utils.passwords import pwd_context
 
@@ -110,6 +111,8 @@ ACME_ORG_ID = uuid.UUID("00000000-0000-0000-0000-000000000001")
 ACME_USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000010")
 TECH_ORG_ID = uuid.UUID("00000000-0000-0000-0000-000000000002")
 TECH_USER_ID = uuid.UUID("00000000-0000-0000-0000-000000000020")
+#: Each demo workspace's first admin, who owns it (decisions §703).
+DEMO_FIRST_ADMINS = {ACME_ORG_ID: ACME_USER_ID, TECH_ORG_ID: TECH_USER_ID}
 
 # Per-worker e2e tenants. Playwright workers map (workerIndex % N) → e2eN, so
 # each parallel worker owns its own tenant DB and can mutate freely without
@@ -393,6 +396,37 @@ async def ensure_seeded_users_accepted_legal(
         )
 
 
+async def ensure_seeded_workspaces_owned(
+    session: AsyncSession, first_admins: dict[uuid.UUID, uuid.UUID]
+) -> None:
+    """Make each seeded workspace's first admin its owner (decisions §703,
+    Owner model), as ``provision_tenant`` does for the account that signs up.
+
+    ``first_admins`` maps an org id to its seeded admin account. Only a
+    workspace with no owner yet is touched, through ``workspace_owner.set_owner``
+    (the one writer), so a re-run keeps any owner a test or a transfer set.
+    Runs on the already-seeded path too: a workspace seeded after migration
+    0171's backfill has no owner otherwise. Caller commits.
+    """
+    from app.models.membership import Membership
+
+    for org_id, admin_user_id in first_admins.items():
+        org = await session.get(Organization, org_id)
+        if org is None or org.owner_membership_id is not None:
+            continue
+        membership_id = (
+            await session.execute(
+                select(Membership.id).where(
+                    Membership.organization_id == org_id,
+                    Membership.user_id == admin_user_id,
+                    Membership.is_active.is_(True),
+                )
+            )
+        ).scalar_one_or_none()
+        if membership_id is not None:
+            set_owner(org, membership_id)
+
+
 async def ensure_seeded_portal_users_acknowledged_privacy(session: AsyncSession) -> None:
     """Record the Privacy Policy acknowledgement in force for every supplier-portal
     user in this TENANT database, so the portal's blocking re-prompt
@@ -454,6 +488,7 @@ async def seed_control_plane():
             )
             await ensure_demo_billing_baseline(session)
             await ensure_seeded_users_accepted_legal(session, [ACME_ORG_ID, TECH_ORG_ID])
+            await ensure_seeded_workspaces_owned(session, DEMO_FIRST_ADMINS)
             await session.commit()
             return
 
@@ -614,6 +649,8 @@ async def seed_control_plane():
         # documented on ACME_PLAN_CODE / TECHFLOW_PLAN_CODE above.
         await ensure_demo_billing_baseline(session)
         await ensure_seeded_users_accepted_legal(session, [ACME_ORG_ID, TECH_ORG_ID])
+        await session.flush()
+        await ensure_seeded_workspaces_owned(session, DEMO_FIRST_ADMINS)
 
         await session.commit()
         print(
@@ -2061,6 +2098,15 @@ async def seed_e2e_control_plane(roles: dict[str, "Role"]) -> list[tuple[str, uu
         # existed (the `continue` above): the step would block every spec.
         await ensure_seeded_users_accepted_legal(
             session, [e2e_org_id for _db, e2e_org_id, _label in created]
+        )
+        # Each worker workspace's admin owns it, backfilling one seeded before.
+        await session.flush()
+        await ensure_seeded_workspaces_owned(
+            session,
+            {
+                e2e_org_id: _e2e_user_id(i, "admin")
+                for i, (_db, e2e_org_id, _label) in enumerate(created, start=1)
+            },
         )
 
         await session.commit()
