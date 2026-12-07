@@ -36919,6 +36919,46 @@ to change the account another relies on (item 5).
   deactivated account cannot sign in); changing its address runs the rename
   checks, and a free address turns the row into that new account under the
   same id. So a follow-up edit does not tell the two kinds apart either.
+* **An invitation whose roles are all gone is unusable.** Acceptance re-reads
+  the roles against what still exists; when none is left (every invited role
+  deleted since), it is the same `410 invitation_invalid`, never a membership
+  with no role, which is the state the add form refuses to create
+  (`user_roles_required`). The workspace sends a new invitation.
+* **Acceptance needs the workspace to be open.** A workspace being closed (a
+  `workspace_closures` row exists) or gone refuses acceptance with the same
+  410, so no membership is written that the closure must then sweep, or that
+  outlives a failed, retried closure.
+* **Detaching a child ends the memberships the partner's staff joined
+  through it.** The memberships an accepted partner invitation created in the
+  child are ended (`is_active = false`, kept on the roster so the child can
+  reactivate someone it wants to keep), their sessions in the child are
+  revoked, and the child's trail records `partner.members_ended` with the
+  ids. The partner's standing in the child was the reason they were there; a
+  detached partner's people should not keep the access it brought. The detach
+  is refused (`409 partner_detach_leaves_no_admin`) when they are the child's
+  only active admins, so a detach never leaves a workspace with no way to
+  administer itself. Someone the child added itself, or reactivates after the
+  detach, is the child's member and is untouched.
+* **An account every workspace has removed gets its new workspace by mail.**
+  With no active membership it can sign in nowhere, so the signed-in
+  continuation is impossible and would be a dead end. `/signup/complete`
+  then creates the workspace for THAT account (a membership with `admin`, no
+  second account) and the response and welcome email carry its set-password
+  link, as forgot-password would reach the same mailbox. This grants no more
+  than the mailbox already could: the account's own second factor still
+  guards every sign-in, and no other workspace is touched (each one that
+  removed the person still has them removed). An account that is switched off
+  (`users.is_active = false`) is still refused.
+* **SCIM still states that an address is taken.** The admin add answers the
+  same for a new and an existing address because it can invite; SCIM cannot:
+  an invitation needs the person, and a SCIM `POST /Users` that answered 201
+  for an account it did not create would hand the IdP a resource id every
+  later GET, PATCH and DELETE then 404s, which IdPs treat as drift and retry
+  forever. So SCIM keeps the §291 `409 uniqueness`, unbudgeted for the reasons
+  §291 gives (a reconciling IdP repeats it; the surface needs the plan-gated
+  feature and a provisioned bearer token). Its sentence now says the account
+  exists and how the person is added (an admin invites them), which tells an
+  IdP admin nothing the 409 itself did not; it names no workspace.
 * **Audit rows stay in the workspace they are about.** `user.invited`,
   `user.invitation_*` and `user.workspace_created` are written in the inviting
   or new workspace; acceptance writes `user.invitation_accepted` there and

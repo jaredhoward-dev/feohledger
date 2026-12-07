@@ -220,6 +220,9 @@ add it again creates a new account and withdraws the old invitation. Every
 change locks the invitation row, so one made while the person is accepting
 waits, and an invitation accepted meanwhile is no longer there to change.
 
+**An invitation also stops working** when every role it named has been
+deleted, or while the workspace is being closed (`410 invitation_invalid`).
+
 **The grant is the inviter's, re-checked at acceptance.** If the person who
 sent it is no longer an active member able to grant those roles, the
 invitation can no longer be accepted (`410 invitation_invalid`); send a new
