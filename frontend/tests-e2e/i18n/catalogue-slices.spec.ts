@@ -73,7 +73,7 @@ test.describe('route-scoped catalogue slices', () => {
 		await page.addInitScript(() => localStorage.setItem('feoh_locale', 'ja'));
 		await page.goto('/portal/login');
 		// `portal.login.subtitle` and `portal.login.signIn` live only in the portal slice.
-		await expect(page.getByText('サインインして請求書を送信し、支払いを確認します')).toBeVisible();
+		await expect(page.getByText('サプライヤーの方へ：サインインして請求書の提出、W-9 のアップロード、支払状況の確認を行えます。')).toBeVisible();
 		await expect(page.getByRole('button', { name: 'サインイン', exact: true })).toBeVisible();
 	});
 });

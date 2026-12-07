@@ -38,6 +38,7 @@ from __future__ import annotations
 import re
 from collections import Counter
 from dataclasses import dataclass
+from dataclasses import field as dc_field
 from decimal import ROUND_HALF_UP, Decimal
 
 __all__ = [
@@ -341,7 +342,12 @@ class SubScore:
     name: str  # "on_time" | "accuracy" | "dispute"
     score: Decimal | None  # 0..100, quantized 0.1; None == N/A (excluded)
     sample_size: int
-    detail: str  # explainable one-liner
+    detail: str  # explainable one-liner (English; the API's fallback)
+    # What the browser localizes on: a stable code naming the sentence, and
+    # its COUNTS (never a name or an amount). `detail` is the same sentence in
+    # English for API callers and logs.
+    code: str = ""
+    params: dict[str, int] = dc_field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -360,7 +366,11 @@ def _accuracy_subscore(approved_count: int, corrected_count: int) -> SubScore:
     ``details.changes``)."""
     if approved_count <= 0:
         return SubScore(
-            name="accuracy", score=None, sample_size=0, detail="No approved invoices yet"
+            name="accuracy",
+            score=None,
+            sample_size=0,
+            detail="No approved invoices yet",
+            code="accuracy_none",
         )
     rate = Decimal(corrected_count) / Decimal(approved_count)
     score = _q1((Decimal(1) - rate) * _HUNDRED)
@@ -370,6 +380,8 @@ def _accuracy_subscore(approved_count: int, corrected_count: int) -> SubScore:
         score=score,
         sample_size=approved_count,
         detail=f"{clean} of {approved_count} approved invoices needed no corrections",
+        code="accuracy_ratio",
+        params={"clean": clean, "total": approved_count},
     )
 
 
@@ -378,14 +390,25 @@ def _dispute_subscore(total_invoices: int, exception_invoices: int) -> SubScore:
     fraction of the vendor's invoices (any status) that raised a vendor-facing
     exception (status-agnostic — friction that *happened* counts)."""
     if total_invoices <= 0:
-        return SubScore(name="dispute", score=None, sample_size=0, detail="No invoices yet")
+        return SubScore(
+            name="dispute",
+            score=None,
+            sample_size=0,
+            detail="No invoices yet",
+            code="dispute_none",
+        )
     rate = Decimal(exception_invoices) / Decimal(total_invoices)
     score = _q1((Decimal(1) - rate) * _HUNDRED)
     return SubScore(
         name="dispute",
         score=score,
         sample_size=total_invoices,
-        detail=f"{exception_invoices} of {total_invoices} invoices raised an exception",
+        detail=(
+            f"{exception_invoices} of {total_invoices} invoices had a problem on the "
+            "supplier's side"
+        ),
+        code="dispute_ratio",
+        params={"n": exception_invoices, "total": total_invoices},
     )
 
 
@@ -415,17 +438,25 @@ def _ontime_subscore(ontime_input: dict | None) -> SubScore:
             score=None,
             sample_size=0,
             detail="No POs with an expected delivery date and a goods receipt to compare",
+            code="on_time_none_expected",
         )
     gr_count = int(ontime_input.get("gr_count", 0))
     on_time_count = int(ontime_input.get("on_time_count", 0))
     source = ontime_input.get("source", "expected_date")
     if gr_count <= 0:
+        expected = source == "expected_date"
         detail = (
             "No POs with an expected delivery date and a goods receipt to compare"
-            if source == "expected_date"
+            if expected
             else "No goods receipts with a comparable invoice due date"
         )
-        return SubScore(name="on_time", score=None, sample_size=0, detail=detail)
+        return SubScore(
+            name="on_time",
+            score=None,
+            sample_size=0,
+            detail=detail,
+            code="on_time_none_expected" if expected else "on_time_none_proxy",
+        )
     score = _q1(Decimal(on_time_count) / Decimal(gr_count) * _HUNDRED)
     if source == "expected_date":
         detail = (
@@ -436,7 +467,14 @@ def _ontime_subscore(ontime_input: dict | None) -> SubScore:
             f"{on_time_count} of {gr_count} receipts on or before the invoice due "
             f"date (due-date proxy)"
         )
-    return SubScore(name="on_time", score=score, sample_size=gr_count, detail=detail)
+    return SubScore(
+        name="on_time",
+        score=score,
+        sample_size=gr_count,
+        detail=detail,
+        code="on_time_expected" if source == "expected_date" else "on_time_proxy",
+        params={"n": on_time_count, "total": gr_count},
+    )
 
 
 def compute_vendor_score(

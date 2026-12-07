@@ -79,6 +79,45 @@ def validate_bank_routing_fields(details: dict) -> dict:
     return details
 
 
+def _display_last4(details: dict, full_key: str, last4_key: str) -> str | None:
+    """The last 4 a vendor response shows for one bank number: from the full
+    number when one is stored, else the stored display-only `*_last4` (a
+    processor-held account carries only that). Never the full number."""
+    full = "".join(str(details.get(full_key) or "").split()).replace("-", "")
+    if len(full) >= 4:
+        return full[-4:]
+    stored = details.get(last4_key)
+    return str(stored) if stored else None
+
+
+# The keys that say which bank an account number is at. A full account number
+# without one of them, or one of them without the account number, leaves the
+# other half of the old account in place once merged.
+_ACCOUNT_BANK_KEYS: tuple[str, ...] = (ACH_ROUTING_FIELD, "sort_code", "swift_bic")
+
+
+def validate_account_pair(details: dict) -> None:
+    """An AP-staged change that sets an account number names its bank, and one
+    that names a new bank sets the account number (decisions §701).
+
+    `_merge_bank_details` merges, so ``{"account_number": new}`` alone keeps
+    the OLD bank's routing number beside the new account, and
+    ``{"routing_number": new}`` alone points the old account number at another
+    bank: either is a payment to an account nobody gave us. An IBAN is a
+    whole account on its own and needs neither. Checked at the AP staging
+    chokepoint only; the supplier portal enforces the stricter per-country
+    rule (`schemas/portal.portal_bank_field_errors`, §671). Raises naming the
+    FIELDS, never a value."""
+    has_account = bool(details.get("account_number"))
+    has_bank = any(details.get(k) for k in _ACCOUNT_BANK_KEYS)
+    if has_account and not has_bank:
+        raise ValueError(
+            "account_number needs the bank it is at: routing_number, sort_code or swift_bic"
+        )
+    if has_bank and not has_account and not details.get("iban"):
+        raise ValueError("a new routing_number, sort_code or swift_bic needs its account_number")
+
+
 def is_masked_tax_id(value) -> bool:
     """True when a caller echoed back the ``***<last4>`` masked value we return
     in responses. Real tax ids are digits/separators and never start ``***``."""
@@ -104,11 +143,15 @@ class VendorMailingAddress(BaseModel):
 class VendorBankDetails(BaseModel):
     """Subset of `Vendor.bank_details` JSONB the UI is allowed to set.
 
-    The processor's counterparty / external ID is the bridge to live
-    payment rails — Modern Treasury and friends key payment-orders off
-    that. Last4s of routing + account number are stored alongside for
-    display, never the full account numbers (those live with the
-    processor).
+    The response shape — last-4s only. The stored JSONB may also hold the
+    FULL `account_number` / `routing_number` / `wire_routing_number` /
+    `iban`: the NACHA bank file of a record-only tenant (decisions §251) and
+    the payee-readiness check read them, and both the AP bank form and the
+    supplier portal stage them through the dual-control gate. They are never
+    returned here; each `*_last4` is derived from the full number when one is
+    stored (`_display_last4`). `counterparty_id` is the optional bridge to a
+    connected payment processor (Modern Treasury and friends key
+    payment-orders off it); a tenant without one never needs it.
 
     International fields:
       - `iban_last4`: the last 4 chars of the IBAN, displayed in the UI.
@@ -301,8 +344,15 @@ class VendorResponse(BaseModel):
             iban_last4 = full_iban[-4:] if len(full_iban) >= 4 else None
             bank_details = VendorBankDetails(
                 counterparty_id=v.bank_details.get("counterparty_id"),
-                account_last4=v.bank_details.get("account_last4"),
-                routing_last4=v.bank_details.get("routing_last4"),
+                # The full number wins over a stored `*_last4`: a change
+                # carrying full numbers (the AP form or the supplier portal)
+                # applies them without rewriting the display key, so the
+                # stored last-4 can be the PREVIOUS account's.
+                account_last4=_display_last4(v.bank_details, "account_number", "account_last4"),
+                routing_last4=_display_last4(v.bank_details, ACH_ROUTING_FIELD, "routing_last4"),
+                wire_routing_last4=_display_last4(
+                    v.bank_details, WIRE_ROUTING_FIELD, "wire_routing_last4"
+                ),
                 bank_name=v.bank_details.get("bank_name"),
                 iban_last4=iban_last4,
                 swift_bic=v.bank_details.get("swift_bic"),

@@ -69,6 +69,10 @@ test.describe('/vendors create + portal invite (acme admin)', () => {
 				name: 'Invite vendor to the supplier portal'
 			});
 			await expect(inviteModal).toBeVisible();
+			// It says what the supplier will be asked for (finding F12): a
+			// bookkeeper sends this invite to collect the W-9 and bank details.
+			await expect(inviteModal).toContainText('upload their W-9');
+			await expect(inviteModal).toContainText('tax ID and bank details');
 			await inviteModal.getByLabel('Contact name').fill('E2E Portal Contact');
 			await inviteModal.getByLabel('Email').fill(contactEmail);
 

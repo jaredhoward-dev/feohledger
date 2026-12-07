@@ -57,7 +57,10 @@ class SubScoreOut(BaseModel):
     name: str
     score: str | None = None
     sample_size: int
+    # English, for API callers. The browser renders `code` + `params` instead.
     detail: str
+    code: str = ""
+    params: dict[str, int] = {}
 
 
 class VendorScoreResponse(BaseModel):

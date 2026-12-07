@@ -30,7 +30,8 @@ const sections: GuideSection[] = [
 				type: 'steps',
 				items: [
 					'On [[page:/vendors]], select the vendor\'s {ui:vendors.row.bank} action.',
-					'Enter the new details: {ui:vendors.bank.counterpartyId}, {ui:vendors.bank.bankName}, {ui:vendors.bank.destinationCountry}, {ui:vendors.bank.accountLast4} and the routing digits the form asks for. Add a {ui:vendors.bank.mailingAddressSection} if you pay this vendor by check.',
+					'Choose the {ui:vendors.bank.destinationCountry}, then enter the {ui:vendors.bank.bankName} and the numbers that country uses: for a US bank, the {ui:vendors.bank.routingNumber} and the full {ui:vendors.bank.accountNumber}. Afterwards only the last 4 digits are ever shown. Add a {ui:vendors.bank.mailingAddressSection} if you pay this vendor by check.',
+					'Only if you pay through a connected payment processor: open {ui:vendors.bank.advanced} and enter the {ui:vendors.bank.counterpartyId}.',
 					'Select {ui:common.save}. The change is submitted for approval, and the vendor\'s current details stay in force until it is approved.'
 				]
 			},

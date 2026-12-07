@@ -23,8 +23,9 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException
-from sqlalchemy import distinct, func, select
+from sqlalchemy import and_, distinct, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import aliased
 
 from app.api.deps import (
     ROLE_ADMIN,
@@ -353,6 +354,65 @@ async def _accuracy_input(
     return {"approved_count": len(approved_ids), "corrected_count": len(corrected_ids)}
 
 
+def _vendor_caused_exception():
+    """The exceptions the dispute-free signal charges to the VENDOR.
+
+    The signal scores the supplier, so an exception counts only when the
+    supplier's own document or conduct caused it (``DISPUTE_EXCEPTION_TYPES``),
+    never our side of the pipeline:
+
+    * ``missing_data`` is "required fields missing after extraction". On an
+      invoice whose extraction FAILED those fields are missing because our
+      reader returned nothing, not because the bill lacked them, so it does
+      not count there.
+    * ``duplicate`` is raised on BOTH copies (the check is symmetric and runs
+      again on every save) and whoever sent the second copy is not recorded on
+      the flag. It counts only on the LATER copy, and only when that copy came
+      through a supplier channel (email intake, PEPPOL, the portal: no
+      ``uploaded_by_id``). A copy one of our own staff uploaded or keyed is our
+      double entry; the original is never the vendor's resend.
+
+    * ``fraud_flag`` does not count when a person raised it
+      (``raised_by_user_id`` set): that is the precautionary hold approving a
+      bank-detail change puts on every open invoice (``api/vendors``), our own
+      control, raised whoever asked for the change. A detector's flag counts.
+
+    ``po_mismatch`` counts as before. Reasoning: ``docs/decisions.md`` §701."""
+    earlier = aliased(Invoice)
+    failed = aliased(APException)
+    resent_later = (
+        select(earlier.id)
+        .where(
+            earlier.id != Invoice.id,
+            earlier.vendor_id == Invoice.vendor_id,
+            func.lower(func.trim(earlier.invoice_number))
+            == func.lower(func.trim(Invoice.invoice_number)),
+            earlier.created_at < Invoice.created_at,
+        )
+        .exists()
+    )
+    extraction_failed = (
+        select(failed.id)
+        .where(
+            failed.invoice_id == APException.invoice_id,
+            failed.exception_type == "extraction_failed",
+        )
+        .exists()
+    )
+    special = ("missing_data", "duplicate", "fraud_flag")
+    other = tuple(t for t in DISPUTE_EXCEPTION_TYPES if t not in special)
+    return or_(
+        APException.exception_type.in_(other),
+        and_(APException.exception_type == "fraud_flag", APException.raised_by_user_id.is_(None)),
+        and_(APException.exception_type == "missing_data", ~extraction_failed),
+        and_(
+            APException.exception_type == "duplicate",
+            Invoice.uploaded_by_id.is_(None),
+            resent_later,
+        ),
+    )
+
+
 async def _dispute_input(
     db: AsyncSession, *, vendor_id: uuid.UUID, entity_id: uuid.UUID | None
 ) -> dict:
@@ -369,10 +429,7 @@ async def _dispute_input(
         select(func.count(distinct(APException.invoice_id)))
         .select_from(APException)
         .join(Invoice, Invoice.id == APException.invoice_id)
-        .where(
-            Invoice.vendor_id == vendor_id,
-            APException.exception_type.in_(DISPUTE_EXCEPTION_TYPES),
-        )
+        .where(Invoice.vendor_id == vendor_id, _vendor_caused_exception())
     )
     exc_q = apply_entity_scope(exc_q, Invoice, entity_id)
     exception_invoices = (await db.execute(exc_q)).scalar_one()
@@ -478,6 +535,8 @@ async def vendor_score(
                 "score": None if s.score is None else str(s.score),
                 "sample_size": s.sample_size,
                 "detail": s.detail,
+                "code": s.code,
+                "params": s.params,
             }
             for s in score.sub_scores
         ],

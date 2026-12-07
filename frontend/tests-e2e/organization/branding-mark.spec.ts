@@ -193,7 +193,10 @@ test.describe('supplier portal brand mark', () => {
 		await page.goto('/portal/login');
 
 		const card = page.locator('.login-card');
-		await expect(card.getByRole('heading', { name: 'FeohLedger' })).toBeVisible();
+		// It says it is the SUPPLIER portal, not the staff sign-in (finding F12).
+		await expect(
+			card.getByRole('heading', { name: 'FeohLedger supplier portal', exact: true })
+		).toBeVisible();
 		await expect(card.locator('img.brand-mark')).toBeVisible();
 	});
 
@@ -202,7 +205,9 @@ test.describe('supplier portal brand mark', () => {
 		await page.goto('/portal/login');
 
 		const card = page.locator('.login-card');
-		await expect(card.getByRole('heading', { name: 'Acme Payables' })).toBeVisible();
+		await expect(
+			card.getByRole('heading', { name: 'Acme Payables supplier portal', exact: true })
+		).toBeVisible();
 		await expect(card.locator('img.brand-mark')).toHaveCount(0);
 	});
 

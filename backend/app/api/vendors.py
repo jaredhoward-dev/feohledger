@@ -106,6 +106,7 @@ from app.schemas.vendor import (
     VendorResponse,
     VendorStatusCounts,
     VendorUpdate,
+    validate_account_pair,
     validate_bank_routing_fields,
 )
 from app.services import password_reset, sanctions_adjudication
@@ -226,6 +227,14 @@ _AUDITABLE_SCALAR_FIELDS = (
 )
 
 
+# Each full bank number and the display last-4 a vendor read derives from it.
+_FULL_NUMBER_LAST4_KEYS: tuple[tuple[str, str], ...] = (
+    ("account_number", "account_last4"),
+    ("routing_number", "routing_last4"),
+    ("wire_routing_number", "wire_routing_last4"),
+)
+
+
 async def _stage_ap_bank_change(
     db: AsyncSession,
     *,
@@ -266,7 +275,16 @@ async def _stage_ap_bank_change(
             detail="A bank-details change is already pending approval for this vendor.",
         )
 
-    incoming = incoming or {}
+    incoming = dict(incoming or {})
+    # A display last-4 cannot stand in for a full number on file: the vendor
+    # read shows the full number's digits, but the approver's masked queue
+    # falls back to `account_last4`, so an edited last-4 would show the
+    # approver an account the money is not going to (decisions §701). Ignore
+    # it unless the same change touches the full number.
+    stored = vendor.bank_details or {}
+    for full_key, last4_key in _FULL_NUMBER_LAST4_KEYS:
+        if last4_key in incoming and full_key not in incoming and stored.get(full_key):
+            incoming.pop(last4_key)
     # Structural check on whatever routing coordinates the payload actually
     # carries (ABA / wire ABA / UK sort code) — an international payee has none
     # of them and is untouched. Deliberately NOT a Pydantic field validator:
@@ -278,6 +296,7 @@ async def _stage_ap_bank_change(
     # AP entry points (create, PATCH, POST /bank-change) in one place.
     try:
         validate_bank_routing_fields(incoming)
+        validate_account_pair(incoming)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from exc
     last4 = _last4(incoming.get("account_number") or incoming.get("account_last4"))
@@ -1616,7 +1635,9 @@ async def request_bank_change(
     )
     await db.commit()
     await db.refresh(req)
-    return VendorChangeRequestResponse.from_db(req, vendor_name=vendor.name, reveal=True)
+    # Masked: the proposer just typed the numbers and gets back only last-4s.
+    # The full value is the approver's, on the review path (decisions §701).
+    return VendorChangeRequestResponse.from_db(req, vendor_name=vendor.name, reveal=False)
 
 
 @router.delete("/{vendor_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -2754,6 +2775,9 @@ async def invite_vendor_portal_user(
     template_base = tenant_base_url(org.slug, org.settings)
     portal_url = f"{template_base}/portal" if template_base else None
     link = await mint_portal_link(org.slug, org.settings, vu.id, set_password=True)
+    # The body says what the portal will ask for (the W-9, tax ID and bank
+    # details), so a supplier is not surprised by it after signing in
+    # (sandbox finding F12, decisions §701).
     await send_set_password_email(
         EmailMessage(
             to=vu.email,
@@ -2762,7 +2786,10 @@ async def invite_vendor_portal_user(
                 f"Hi {body.full_name},\n\n"
                 f"{org.name} has set up a supplier-portal account for "
                 f"{vendor.name}. Use it to submit invoices and track "
-                "payment status. Choose your password with this link:\n\n"
+                "payment status. Once you sign in, you will be asked to "
+                "upload your W-9 (or W-8 if you are outside the US) and to "
+                f"send {org.name} your tax ID and bank details for approval. "
+                "Choose your password with this link:\n\n"
                 f"  {link}\n\n"
                 + expiry_sentence()
                 + f" If it has expired, ask {org.name} to send a new one.\n\n"

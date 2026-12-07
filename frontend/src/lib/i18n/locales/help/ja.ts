@@ -164,7 +164,7 @@ export const messages = {
 	'help.term.vendor-risk': '取引先リスクスコア',
 	'help.term.vendor-risk.short': '制裁、不正、支払履歴のリスクを0〜100でまとめた取引先のスコアです。',
 	'help.term.supplier-portal': 'サプライヤーポータル',
-	'help.term.supplier-portal.short': '取引先が請求書を提出し、支払状況を確認し、自社情報を更新する専用の入口です。',
+	'help.term.supplier-portal.short': "取引先が請求書の提出、支払状況の確認、W-9 のアップロード、納税者番号と銀行口座情報の送信を行う専用の入口です。",
 	'help.term.form-1099': 'Form 1099',
 	'help.term.form-1099.short': '請負業者など法人以外の取引先への支払いをIRSに報告する米国の税務書式です。',
 	'help.term.exception': '例外',
