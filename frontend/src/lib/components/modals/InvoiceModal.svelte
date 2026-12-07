@@ -13,6 +13,7 @@
 	} from '#lib/types/invoice.ts';
 	import { formatMoney, isNegativeAmount, isPositiveAmount, moneyInputText, type MoneyAmount } from '#lib/utils/money.ts';
 	import { INVOICE_FILE_ACCEPT } from '#lib/utils/invoiceFiles.ts';
+	import { fieldConfidences, type FieldConfidence } from '#lib/utils/extractionConfidence.ts';
 	import { invoiceStore } from '#lib/stores/invoices.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import ErpOrphanBill from '#lib/components/erp/ErpOrphanBill.svelte';
@@ -2050,7 +2051,6 @@
 	}
 
 	// Per-field confidence from extraction
-	type FieldConfidence = Record<string, number>;
 	let fieldConfidence = $state<FieldConfidence>({});
 	let erpInfo = $derived.by(() => {
 		const erpActions = auditLog.filter(e =>
@@ -2274,25 +2274,7 @@
 			const raw = latest.raw_result;
 			if (!raw) return;
 
-			const conf: FieldConfidence = {};
-			for (const [key, val] of Object.entries(raw)) {
-				if (!val || typeof val !== 'object') continue;
-				if (!('confidence' in val) || !('value' in val)) continue;
-				const field = val as { value: unknown; confidence: number };
-				// Don't record confidence for fields the model didn't actually
-				// extract — many adapters emit a "0% / Very low" confidence on
-				// blank fields, which would render a misleading dot next to an
-				// empty input. Treat null / empty string / zero-length as
-				// "no extraction" for dot-rendering purposes.
-				const v = field.value;
-				const hasValue =
-					v !== null &&
-					v !== undefined &&
-					!(typeof v === 'string' && v.trim() === '');
-				if (!hasValue) continue;
-				conf[key] = field.confidence;
-			}
-			fieldConfidence = conf;
+			fieldConfidence = fieldConfidences(raw);
 		} catch {
 			// non-critical
 		}

@@ -3,10 +3,14 @@
 Three pieces, all pure and free of adapter imports (so the vision adapters can
 import this without a cycle — ``ollama`` already imports ``claude_vision``):
 
-* :data:`STATEMENT_EXTRACTION_PROMPT` — the one prompt every model-backed
-  adapter sends, so Claude and a local Ollama model are asked for the SAME
-  shape and a fix to the wording lands in both.
-* :func:`parse_statement_payload` — the model's JSON → a
+* :data:`STATEMENT_EXTRACTION_PROMPT` (a local Ollama model) and
+  :data:`CLAUDE_STATEMENT_EXTRACTION_PROMPT` (Claude) — one wording built from
+  one function, so a fix to the rules lands in both. They differ only in the
+  answer shape: Ollama answers each field as a ``{value, confidence}`` object;
+  Claude answers each field as a plain string with the confidences in a
+  sibling ``confidence`` object, the shape its JSON Schema can hold
+  (``claude_vision.STATEMENT_OUTPUT_SCHEMA``, decisions §696).
+* :func:`parse_statement_payload` — the model's JSON, in either shape → a
   :class:`StatementExtractionResult`, tolerant of a missing / malformed field
   and never raising.
 * :func:`scan_statement_text` — a deterministic, offline reader for a
@@ -34,23 +38,37 @@ from app.services.extraction_adapters.base import (
 )
 from app.utils.currency_code import known_iso_currency_or_none
 
-STATEMENT_EXTRACTION_PROMPT = """You are reading a SUPPLIER STATEMENT OF OPEN \
+_FIELD_OBJECT_ROW = """\
+    {
+      "invoice_number": {"value": "string", "confidence": 0.95},
+      "invoice_date": {"value": "YYYY-MM-DD or \\"\\" when absent", "confidence": 0.9},
+      "amount": {"value": "decimal string", "confidence": 0.95},
+      "status": {"value": "string or \\"\\" when absent", "confidence": 0.5}
+    }"""
+
+_CONFIDENCE_MAP_ROW = """\
+    {
+      "invoice_number": "string",
+      "invoice_date": "YYYY-MM-DD or \\"\\" when absent",
+      "amount": "decimal string",
+      "status": "string or \\"\\" when absent",
+      "confidence": {"invoice_number": 0.95, "invoice_date": 0.9, "amount": 0.95, "status": 0.5}
+    }"""
+
+
+def _statement_prompt(row_example: str, confidence_rule: str) -> str:
+    return f"""You are reading a SUPPLIER STATEMENT OF OPEN \
 ITEMS — the list of invoices one supplier believes are still unpaid, as of a \
 statement date. This is NOT a single invoice: extract every open-item ROW.
 
 Return a JSON object with exactly this structure:
 
 ```json
-{
+{{
   "lines": [
-    {
-      "invoice_number": {"value": "string", "confidence": 0.95},
-      "invoice_date": {"value": "YYYY-MM-DD or \"\" when absent", "confidence": 0.9},
-      "amount": {"value": "decimal string", "confidence": 0.95},
-      "status": {"value": "string or \"\" when absent", "confidence": 0.5}
-    }
+{row_example}
   ]
-}
+}}
 ```
 
 Rules:
@@ -62,7 +80,7 @@ Rules:
   ("250.00 CR"). Do not convert it or drop the symbol, code or marker. A
   credit is negative — a parenthesised figure such as (250.00) means
   -250.00 — unless it is printed with a CR marker, which already says so.
-- Confidence is per field, between 0.0 and 1.0. Be honest about uncertainty:
+- {confidence_rule} Be honest about uncertainty:
   0.95-1.0 clearly printed, 0.8-0.94 legible, 0.5-0.79 partially obscured or
   guessed, an empty string "" with 0.0 when the field is not present.
 - NEVER invent a row that is not printed on the document. Return an empty
@@ -71,24 +89,47 @@ Rules:
 Return ONLY the JSON object, no other text."""
 
 
+#: The free-text prompt (``ollama``): each field a ``{value, confidence}`` object.
+STATEMENT_EXTRACTION_PROMPT = _statement_prompt(
+    _FIELD_OBJECT_ROW, "Confidence is per field, between 0.0 and 1.0."
+)
+
+#: Claude's prompt: the answer shape of ``claude_vision.STATEMENT_OUTPUT_SCHEMA``.
+CLAUDE_STATEMENT_EXTRACTION_PROMPT = _statement_prompt(
+    _CONFIDENCE_MAP_ROW,
+    "Each field's value is a string; its confidence, between 0.0 and 1.0, goes "
+    'under the same name in the row\'s "confidence" object.',
+)
+
+
 def _field(item: dict, name: str) -> tuple[str | None, float]:
-    """Read one ``{"value": ..., "confidence": ...}`` field, tolerating a bare
-    scalar (some models drop the wrapper) and any junk shape."""
+    """Read one field of a row, in either answer shape.
+
+    Claude's: a plain value, its confidence under the same name in the row's
+    ``confidence`` object (missing → 0.0). Ollama's: a ``{"value": ...,
+    "confidence": ...}`` object. A bare scalar with no ``confidence`` object
+    beside it (some models drop the wrapper) is read at 0.5; any junk shape is
+    tolerated."""
     if name not in item:
         return None, 0.0
     raw = item[name]
+    confidences = item.get("confidence")
+    # Same 0.0-1.0 contract the invoice path enforces: a model answering on a
+    # 0-100 scale would otherwise put "9500% confident" on the run's
+    # provenance panel, and a junk shape would raise.
     if isinstance(raw, dict):
         value = raw.get("value")
-        # Same 0.0-1.0 contract the invoice path enforces: a model answering on
-        # a 0-100 scale would otherwise put "9500% confident" on the run's
-        # provenance panel, and a junk shape would raise.
         confidence = coerce_confidence(raw.get("confidence"))
+    elif isinstance(confidences, dict):
+        value, confidence = raw, coerce_confidence(confidences.get(name))
     else:
         value, confidence = raw, 0.5
     if value is None:
         return None, 0.0
     text = str(value).strip()
-    return (text or None), confidence
+    if not text:
+        return None, 0.0
+    return text, confidence
 
 
 def parse_statement_payload(data: object, provider: str) -> StatementExtractionResult:

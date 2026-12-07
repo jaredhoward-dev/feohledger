@@ -776,6 +776,8 @@ API's prose (`error.message`) can echo request content and is dropped:
 | `ClaudeDeadlineExceeded` (the read's whole budget spent) | `API call failed: timed out (read budget spent)` |
 | `APITimeoutError` | `API call failed: timed out` |
 | `APIConnectionError` | `API call failed: connection error` |
+| `BadRequestError` whose text says the compiled grammar is too large | `SCHEMA_TOO_LARGE_ERROR`, `, request_id=<id>` |
+| `BadRequestError` whose text names the response format | `STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR` |
 | `APIStatusError` and its subclasses (`RateLimitError`, `AuthenticationError`, `OverloadedError`, …) | `Claude API error <status>: <error.type>, request_id=<id>` |
 | anything else | `API call failed: <class name>` |
 
@@ -863,8 +865,45 @@ text that is not one JSON object, the adapter reports
 `SCHEMA_VIOLATION_ERROR` ("Claude response did not match the requested JSON
 schema"), a broken contract to investigate, not a model whim to paper over.
 
-The schema's shape is the prompt's (`{"value", "confidence"}` per field, the
-line items as an array), with two constraints of structured outputs:
+**The answer shape: plain values, confidences beside them.** Each field is a
+plain string at its own level; its confidence sits under the same name in a
+sibling `confidence` object of numbers, at the header and again inside each
+line item (`line_number` is an integer). A statement row has the same shape:
+
+```json
+{
+  "invoice_number": "INV-77", "amount": "1200.00", "due_date": "", "…": "…",
+  "confidence": {"invoice_number": 0.97, "amount": 0.96, "due_date": 0.0, "…": 0.0},
+  "line_items": [
+    {"line_number": 1, "description": "Widget", "total": "1200.00", "…": "…",
+     "confidence": {"description": 0.88, "total": 0.95, "…": 0.0}}
+  ]
+}
+```
+
+It is not the `{"value", "confidence"}` object per field the free-text
+adapters use, because the API compiles the schema into a decoding grammar and
+refuses one that is too large: that shape, which v0.10.0 shipped, was answered
+on every read with `400 invalid_request_error` "The compiled grammar is too
+large, which would cause performance issues", so every AI extraction failed
+in production (decisions §696, which lists the shapes probed). Keep the
+schema's leaves bare (`{"type": "string"}`, no descriptions) and its nesting
+at two levels; a schema change is re-checked against the real API before it
+ships, since no local test can see the limit (`tests/test_claude_vision_request_shape.py`
+pins the shape so the per-field object cannot quietly return).
+
+Claude is sent its own prompt for this shape (`_EXTRACTION_PROMPT_TEMPLATE`,
+`statement_extraction.CLAUDE_STATEMENT_EXTRACTION_PROMPT`); `openai_vision`
+and `ollama` keep `EXTRACTION_PROMPT` / `STATEMENT_EXTRACTION_PROMPT` with the
+per-field objects. Both prompts are built from one field table and one
+wording, and one reader reads both shapes (`_parse_field`,
+`statement_extraction._field`): a value with no entry in its `confidence`
+object reads as confidence 0.0. The stored `raw_result` keeps the shape the
+model answered in, so the invoice modal's confidence dots read both
+(`frontend/src/lib/utils/extractionConfidence.ts`), including reads stored
+before the change.
+
+Two constraints of structured outputs shape every value:
 
 - **Every value is a string, `""` when the document does not show it.** A
   nullable value is a union type, and the API caps how many one schema may
@@ -873,9 +912,8 @@ line items as an array), with two constraints of structured outputs:
 - **Every property is required and every object closed**
   (`additionalProperties: false`), since optional properties are capped too.
 
-The prompt states the same convention (`""` with confidence 0.0 for an absent
-field, never `null`), since `openai_vision` and `ollama` share it and parse
-free text. `_parse_field` reads `""`, `null` and the cleaners' sentinels
+Both prompts state the same convention (`""` with confidence 0.0 for an absent
+field, never `null`); `openai_vision` and `ollama` parse free text. `_parse_field` reads `""`, `null` and the cleaners' sentinels
 (`extraction._NULL_SENTINELS`: `"null"`, `"none"`, `"n/a"`, a prompt leak…)
 alike, case-insensitively: absent with confidence 0.0, so a literal `"null"`
 can lift neither `overall_confidence` nor the provenance panel.
@@ -889,7 +927,14 @@ not support structured outputs…") instead of a bare "Claude API error 400".
 There is no save-time model check: the extraction settings are stored as
 JSONB without one. The settings page's **Test connection** is where a model
 is checked, and its ping now asks for a JSON Schema answer too, so such a
-model fails the test rather than the first invoice. Pinned in `tests/test_claude_vision_request_shape.py`
+model fails the test rather than the first invoice.
+
+**A schema too large to compile.** The 400 "The compiled grammar is too
+large…" is the adapter's own request at fault, the same for every read and
+every model. It is reported as `SCHEMA_TOO_LARGE_ERROR` ("The answer schema
+is too large for the Claude API to compile…", then the request id), recognised
+the same way and never storing the API's sentence (decisions §696). The
+connection test pings with a tiny schema, so it does not catch this one. Pinned in `tests/test_claude_vision_request_shape.py`
 (the request carries the schema; prose, fence and trailing-remark shapes are a
 named contract breach, never "Failed to parse JSON", as is bare prose with no
 JSON; a cut-off answer is named by its `max_tokens` stop reason; a model
@@ -999,6 +1044,16 @@ invoice fields on a real tenant's document. That is strictly worse than the loud
 keeps failing loudly. (`extract_statement` is different: `mock` reads the
 document's own text layer there, which is why the PDF-statement path is
 genuinely exercisable offline.)
+
+**`mock` fails on request.** A file whose name contains `mock-unreadable`
+(`mock_adapter.UNREADABLE_FILE_MARKER`, case-insensitive, matched on the last
+segment of `file_key` only) comes back `success=False` with no fields, so the
+invoice lands in `failed` with its `extraction_failed` exception exactly as an
+unreadable scan does under a real provider. It is how the e2e journey
+(`frontend/tests-e2e/journeys/`) and a contributor walk the failure path and
+the hand-keyed recovery after it; every other name still reads the fixture.
+Since `mock` never runs deployed (rule 4), no customer document can trip it.
+Pinned in `tests/test_mock_extraction_unreadable_marker.py`.
 
 **Visibility.** Rules 3 and 4 each log a PII-free `WARNING` naming the provider
 and why, and the resolved config carries `platform_provider_reason`. The chosen

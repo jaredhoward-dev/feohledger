@@ -30,8 +30,10 @@ from app.services.extraction_adapters.base import (
     ExtractionTokenUsage,
 )
 from app.services.extraction_adapters.claude_vision import (
+    _EXTRACTION_PROMPT_TEMPLATE,
     EXTRACTION_PROMPT,
     INVOICE_OUTPUT_SCHEMA,
+    SCHEMA_TOO_LARGE_ERROR,
     SCHEMA_VIOLATION_ERROR,
     STATEMENT_OUTPUT_SCHEMA,
     STRUCTURED_OUTPUTS_UNSUPPORTED_ERROR,
@@ -49,7 +51,25 @@ from tests.claude_fakes import (
 
 _CLAUDE_VISION_LOGGER = "app.services.claude_client"
 
+# Claude's answer shape (``INVOICE_OUTPUT_SCHEMA``): plain values, their
+# confidences in a sibling object under the same names.
 _INVOICE_JSON = {
+    "invoice_number": "INV-77",
+    "vendor_name": "Acme Corp",
+    "amount": "1200.00",
+    "invoice_date": "2026-09-30",
+    "confidence": {
+        "invoice_number": 0.97,
+        "vendor_name": 0.95,
+        "amount": 0.96,
+        "invoice_date": 0.9,
+    },
+    "line_items": [],
+}
+
+# The free-text adapters' answer shape (``EXTRACTION_PROMPT``): each field an
+# object. ``_parse_field`` reads it too.
+_FIELD_OBJECT_JSON = {
     "invoice_number": {"value": "INV-77", "confidence": 0.97},
     "vendor_name": {"value": "Acme Corp", "confidence": 0.95},
     "amount": {"value": "1200.00", "confidence": 0.96},
@@ -272,27 +292,121 @@ def test_the_invoice_schema_is_the_prompts_shape_and_strict():
         "unit_price",
         "tax",
         "total",
+        "confidence",
     }
+
+
+def _assert_values_beside_a_confidence_object(node: dict, *, also: set[str] = frozenset()):
+    fields = set(node["properties"]) - {"confidence"} - also
+    for name in fields:
+        assert node["properties"][name] == {"type": "string"}, name
+    confidence = node["properties"]["confidence"]
+    assert confidence["type"] == "object"
+    assert confidence["additionalProperties"] is False
+    assert confidence["properties"] == {name: {"type": "number"} for name in fields}
+    assert set(confidence["required"]) == fields
+
+
+def test_the_schema_keeps_values_flat_and_confidences_beside_them():
+    """The shape the API can compile (decisions §696). Pinned because the
+    v0.10.0 shape, each field an object ``{value, confidence}``, was refused
+    on every read with 400 invalid_request_error "The compiled grammar is too
+    large, which would cause performance issues" — and nothing local saw it.
+    A per-field object anywhere in the schema reintroduces that 400."""
+
+    def no_per_field_objects(node: dict):
+        if node.get("type") == "object":
+            assert set(node["properties"]) != {"value", "confidence"}, node
+            for child in node["properties"].values():
+                no_per_field_objects(child)
+        elif node.get("type") == "array":
+            no_per_field_objects(node["items"])
+
+    no_per_field_objects(INVOICE_OUTPUT_SCHEMA)
+    no_per_field_objects(STATEMENT_OUTPUT_SCHEMA)
+
+    _assert_values_beside_a_confidence_object(INVOICE_OUTPUT_SCHEMA, also={"line_items"})
+    line = INVOICE_OUTPUT_SCHEMA["properties"]["line_items"]["items"]
+    assert line["properties"]["line_number"] == {"type": "integer"}
+    _assert_values_beside_a_confidence_object(line, also={"line_number"})
+    row = STATEMENT_OUTPUT_SCHEMA["properties"]["lines"]["items"]
+    _assert_values_beside_a_confidence_object(row)
+    # Each leaf is a bare type (no description, no format): each extra
+    # keyword is more grammar, and the size limit is close.
+
+
+def test_claudes_prompt_shows_the_schemas_shape():
+    """The prompt's example answer is the schema's shape, not the free-text
+    adapters' per-field objects."""
+    assert '"confidence": {"invoice_number": 0.95' in _EXTRACTION_PROMPT_TEMPLATE
+    assert '{"value":' not in _EXTRACTION_PROMPT_TEMPLATE
+    # The free-text adapters keep the shape they parse.
+    assert '"invoice_number": {"value": "string", "confidence": 0.95}' in EXTRACTION_PROMPT
 
 
 async def test_a_schema_constrained_answer_with_blank_fields_parses(monkeypatch):
     """Under the schema an absent field is "" — read as absent, not as a value."""
-    payload = {
-        name: {"value": "", "confidence": 0.0}
-        for name in INVOICE_OUTPUT_SCHEMA["properties"]
-        if name != "line_items"
-    }
-    payload.update(
-        invoice_number={"value": "INV-77", "confidence": 0.97},
-        amount={"value": "1200.00", "confidence": 0.96},
-        line_items=[],
-    )
+    names = [
+        n for n in INVOICE_OUTPUT_SCHEMA["properties"] if n not in ("line_items", "confidence")
+    ]
+    payload = {name: "" for name in names}
+    payload["confidence"] = {name: 0.0 for name in names}
+    payload.update(invoice_number="INV-77", amount="1200.00", line_items=[])
+    payload["confidence"].update(invoice_number=0.97, amount=0.96)
     _stub(monkeypatch, _answer(content=[{"type": "text", "text": json.dumps(payload)}]))
     result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
     assert result.success is True
     assert result.invoice_number.value == "INV-77"
     assert result.due_date.value is None and result.due_date.confidence == 0.0
     assert result.shipping_amount.value is None
+    assert result.invoice_number.confidence == 0.97
+
+
+async def test_line_items_read_their_own_confidence_object(monkeypatch):
+    payload = {
+        **_INVOICE_JSON,
+        "line_items": [
+            {
+                "line_number": 1,
+                "item_code": "",
+                "description": "Widget",
+                "quantity": "2",
+                "unit_price": "600.00",
+                "tax": "",
+                "total": "1200.00",
+                "confidence": {
+                    "item_code": 0.0,
+                    "description": 0.88,
+                    "quantity": 0.9,
+                    "unit_price": 0.91,
+                    "tax": 0.0,
+                    "total": 0.95,
+                },
+            }
+        ],
+    }
+    _stub(monkeypatch, _answer(content=[{"type": "text", "text": json.dumps(payload)}]))
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    [line] = result.line_items
+    assert line.line_number == 1
+    assert (line.description.value, line.description.confidence) == ("Widget", 0.88)
+    assert (line.total.value, line.total.confidence) == ("1200.00", 0.95)
+    assert (line.item_code.value, line.item_code.confidence) == (None, 0.0)
+    assert (line.tax.value, line.tax.confidence) == (None, 0.0)
+    assert result.overall_confidence == pytest.approx((0.97 + 0.95 + 0.96 + 0.9) / 4)
+
+
+def test_a_value_missing_from_the_confidence_object_reads_as_zero():
+    data = {"po_number": "PO-1", "amount": "5.00", "confidence": {"amount": 0.9}}
+    assert _parse_field(data, "po_number").value == "PO-1"
+    assert _parse_field(data, "po_number").confidence == 0.0
+    assert _parse_field(data, "amount").confidence == 0.9
+    assert _parse_field(data, "due_date").value is None
+
+
+def test_a_confidence_off_the_scale_is_coerced_in_the_new_shape_too():
+    field = _parse_field({"amount": "5.00", "confidence": {"amount": 95}}, "amount")
+    assert 0.0 <= field.confidence <= 1.0
 
 
 @pytest.mark.parametrize("shape", sorted(_FREE_TEXT_SHAPES))
@@ -666,6 +780,33 @@ async def test_the_provider_error_message_stays_out_of_the_result(monkeypatch):
     assert result.error == "Claude API error 400: invalid_request_error, request_id=req_fake"
 
 
+# The 400 every v0.10.0 read got (decisions §696), word for word.
+_GRAMMAR_TOO_LARGE = (
+    "The compiled grammar is too large, which would cause performance issues. "
+    "Simplify your tool schemas or reduce the number of strict tools."
+)
+
+
+async def test_a_schema_too_large_to_compile_is_named(monkeypatch, caplog):
+    """It is the adapter's own request at fault, so it gets a fixed code; the
+    API's sentence itself still never reaches the result or the log (§638)."""
+    _stub(monkeypatch, api_status_error(400, message=_GRAMMAR_TOO_LARGE))
+    with caplog.at_level("WARNING"):
+        result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
+    assert result.success is False
+    assert result.error == f"{SCHEMA_TOO_LARGE_ERROR}, request_id=req_fake"
+    assert "compiled grammar" not in result.error
+    assert SCHEMA_TOO_LARGE_ERROR in caplog.text
+    assert "compiled grammar" not in caplog.text
+
+
+async def test_a_statement_schema_too_large_is_named_too(monkeypatch):
+    _stub(monkeypatch, api_status_error(400, message=_GRAMMAR_TOO_LARGE))
+    result = await ClaudeVisionAdapter({"api_key": "k"}).extract_statement(b"%PDF-1.4")
+    assert result.reason == STATEMENT_REASON_PROVIDER_ERROR
+    assert result.error.startswith(SCHEMA_TOO_LARGE_ERROR)
+
+
 async def test_a_failed_ping_is_false_not_a_raise(monkeypatch):
     _stub(monkeypatch, api_status_error(401))
     assert await ClaudeVisionAdapter({"api_key": "bad"}).test_connection() is False
@@ -742,7 +883,7 @@ async def test_openai_vision_reports_usage_on_its_result(monkeypatch):
 
     payload = {
         "model": "gpt-4o",
-        "choices": [{"message": {"content": json.dumps(_INVOICE_JSON)}}],
+        "choices": [{"message": {"content": json.dumps(_FIELD_OBJECT_JSON)}}],
         "usage": {"prompt_tokens": 1500, "completion_tokens": 200},
     }
     client = _OpenAIClient(_OpenAIResp(200, payload))
@@ -845,17 +986,29 @@ async def test_a_read_primed_with_a_similar_past_invoice_is_still_schema_constra
 def test_the_prompt_asks_for_an_empty_string_never_null():
     """The schema's values are strings; a prompt asking for null contradicted it."""
     from app.services.extraction_adapters.statement_extraction import (
+        CLAUDE_STATEMENT_EXTRACTION_PROMPT,
         STATEMENT_EXTRACTION_PROMPT,
     )
 
-    for prompt in (EXTRACTION_PROMPT, STATEMENT_EXTRACTION_PROMPT):
+    for prompt in (
+        EXTRACTION_PROMPT,
+        _EXTRACTION_PROMPT_TEMPLATE,
+        STATEMENT_EXTRACTION_PROMPT,
+        CLAUDE_STATEMENT_EXTRACTION_PROMPT,
+    ):
         assert "null" not in prompt.casefold()
         assert '""' in prompt
 
 
 @pytest.mark.parametrize("sentinel", ["", "  ", "null", "NULL", "None", "n/a", "N/A"])
-def test_a_null_sentinel_value_is_absent_with_no_confidence(sentinel):
-    field = _parse_field({"po_number": {"value": sentinel, "confidence": 0.9}}, "po_number")
+@pytest.mark.parametrize("shape", ["claude", "field_object"])
+def test_a_null_sentinel_value_is_absent_with_no_confidence(sentinel, shape):
+    data = (
+        {"po_number": sentinel, "confidence": {"po_number": 0.9}}
+        if shape == "claude"
+        else {"po_number": {"value": sentinel, "confidence": 0.9}}
+    )
+    field = _parse_field(data, "po_number")
     assert field.value is None
     assert field.confidence == 0.0
 
@@ -863,7 +1016,8 @@ def test_a_null_sentinel_value_is_absent_with_no_confidence(sentinel):
 async def test_a_literal_null_cannot_lift_overall_confidence(monkeypatch):
     payload = {
         **_INVOICE_JSON,
-        "due_date": {"value": "null", "confidence": 1.0},
+        "due_date": "null",
+        "confidence": {**_INVOICE_JSON["confidence"], "due_date": 1.0},
     }
     _stub(monkeypatch, _answer(content=[{"type": "text", "text": json.dumps(payload)}]))
     result = await ClaudeVisionAdapter({"api_key": "k"}).extract(b"%PDF-1.4")
