@@ -292,16 +292,49 @@ backend moves to ECS, that publish step moves with it.
 
 `.github/workflows/mobile-release.yml` builds the mobile artifacts on a `mobile-v*`
 tag (`git tag mobile-v1.0.0 && git push origin mobile-v1.0.0`) or a manual run —
-**not** on a web release, which deploys the VM through `vm-deploy.yml`. Neither
-artifact can go to a store yet: the APK is not release-signed and the iOS build
-is unsigned; store accounts, signing keys and listings are operator work. It uses
-no GitHub Environment (nothing in it is secret, so there is nothing to approve)
-and restores no dependency cache.
+**not** on a web release, which deploys the VM through `vm-deploy.yml`. Its two
+proof builds hold no secret and use no GitHub Environment: a debug-signed APK
+and an unsigned iOS build, neither of which can go to a store. The signed
+Android release (decisions §707) is two more jobs, armed by the repository
+variable `ANDROID_SIGNING_CERT_SHA256` and run only on a tag:
 
 | Job | Target | Steps |
 |---|---|---|
-| `mobile-android` | APK artifact | `flutter build apk --release` → upload artifact |
+| `mobile-android` | APK artifact (debug-signed) | `scripts/build_android_release.sh apk web` → upload artifact |
 | `mobile-ios` | iOS build | `flutter build ios --release --no-codesign` |
+| `release-android` | the `mobile-release` environment | tag = pubspec version → decode the app signing key to the runner's temp dir → `build_android_release.sh apk web` + `aab play` (both refuse `REQUEST_INSTALL_PACKAGES`) → delete the key → both certificates' SHA-256 must equal `ANDROID_SIGNING_CERT_SHA256` → `feohledger-<version>.apk`, its `.sha256` and `latest.json` as one artifact, the `.aab` as another |
+| `publish-android` | GitHub Release + `mobile-releases` branch | `contents: write`, no key: `gh release create <tag>` with the APK and its checksum (never "latest") → `mobile/scripts/publish_android_manifest.sh` writes `android/latest.json`, refusing a version_code that is not above the published one |
+
+**The website APK.** The APK is a release asset at
+`https://github.com/jaredhoward-dev/feohledger/releases/download/mobile-v<version>/feohledger-<version>.apk`;
+which version is current is `android/latest.json` on the `mobile-releases`
+branch, served at
+`https://raw.githubusercontent.com/jaredhoward-dev/feohledger/mobile-releases/android/latest.json`.
+The website's `/download` page and the website build's update prompt both read
+that one file, so a release appears on the page within GitHub's five-minute
+cache, with no web deploy. The website build is `FEOH_DISTRIBUTION=web`; the
+Play bundle is `play` and never prompts (Play policy). To ship one:
+
+1. Bump `version:` in `mobile/pubspec.yaml` (`X.Y.Z+N`, N always above the last
+   release's) in a PR, and merge it.
+2. Tag the merge commit `mobile-vX.Y.Z` and push the tag. A tag that does not
+   match the pubspec fails the release job.
+3. Approve the `release-android` job if the environment has a reviewer; the
+   release and the manifest follow without another approval.
+
+**One-time setup (owner).** The app signing key and its backup:
+`~/claude-steps/feohledger-android-signing-key.sh` and
+`feohledger-android-signing-backup.sh` on the owner's machine (#446, PR #843).
+Then the `mobile-release` environment (Settings → Environments; deployment
+tags `mobile-v*`) with four secrets — `ANDROID_KEYSTORE_BASE64`,
+`ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD` — and,
+last, the repository variable `ANDROID_SIGNING_CERT_SHA256` (the key
+certificate's fingerprint, colons optional), which arms the jobs. The same key
+goes to Play App Signing as "use my own key" on the first Play release; letting
+Google generate one would leave every website install unable to update from
+Play. From 2027 a website install also needs `com.feohledger.mobile`
+registered under Android developer verification, which the Play Console app
+record provides (decisions §706, §707).
 
 > The web frontend's old **GitHub Pages** deploy has been **retired** — AWS
 > S3 + CloudFront is now the single production frontend. (Pages could never use
@@ -430,4 +463,4 @@ a release won't turn it red before the infrastructure exists. To go live:
 
 Until step 5, the AWS jobs (`backend`, `lambdas`, `smoke`) skip via the kill
 switch — `backend` on its `if:` guard, the other two because they `needs:` it. (`mobile-release.yml` does not run on a release at all — it
-builds on a `mobile-v*` tag or by hand, with no approval: it holds no secret.)
+builds on a `mobile-v*` tag or by hand; only its signed Android job, in the `mobile-release` environment, holds a secret, and `vm-deploy.yml` skips a `mobile-v*` release.)
