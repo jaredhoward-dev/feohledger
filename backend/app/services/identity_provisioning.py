@@ -26,8 +26,8 @@ from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.services.memberships import (
     add_home_membership,
-    assert_sole_membership,
     bind_membership,
+    membership_count,
 )
 from app.utils.emails import (
     email_matches,
@@ -89,30 +89,48 @@ class EmailInOtherWorkspace(ValueError):
         super().__init__("This email address already has an account in another workspace.")
 
 
-async def email_holder_org_id(
-    db: AsyncSession, email: str, *, exclude_user_id: uuid.UUID | None = None
-) -> uuid.UUID | None:
-    """The organization whose account holds ``email``, or ``None`` when free.
+#: :func:`email_holder` answers: the address names a member of this workspace
+#: (in any membership state), or an account with no membership here.
+HELD_HERE = "here"
+HELD_ELSEWHERE = "elsewhere"
 
-    Platform-wide and case-insensitive, matching what the global UNIQUE on
-    `users.email` (plus `utils/emails` normalization) actually enforces. Every
-    path that creates or renames an account asks this before writing, so a
-    collision becomes a stated refusal rather than an IntegrityError at flush:
-    SSO/SAML JIT (here), `POST`/`PATCH /api/admin/users`, and SCIM's
-    `_email_taken`. The org id lets a caller tell "already in this workspace"
-    from "belongs to another workspace" without ever naming the other one.
 
-    A HOME read (#614 Phase 2): the address names one ACCOUNT platform-wide,
-    and the account's home workspace is the one it was created in. While every
-    account has exactly one membership (its home) that is also "the workspace
-    it belongs to"; Phase 3, which lets an existing address join a second
-    workspace, replaces the "already in this workspace" reading with a
-    membership check.
+async def email_holder(
+    db: AsyncSession,
+    email: str,
+    organization_id: uuid.UUID,
+    *,
+    exclude_user_id: uuid.UUID | None = None,
+) -> str | None:
+    """Who holds ``email``, seen from one workspace: :data:`HELD_HERE`,
+    :data:`HELD_ELSEWHERE`, or ``None`` when no account has it.
+
+    Platform-wide and case-insensitive, matching what `uq_users_email_lower`
+    enforces: an address names one ACCOUNT. Since #614 Phase 3 an account can
+    belong to several workspaces, so "here" means the account holds a
+    membership in ``organization_id`` (active or ended, so a removed member is
+    found and handled as one), whichever workspace it was created in. Every
+    path that creates or renames an account asks this before writing: SSO/SAML
+    JIT (here), `POST`/`PATCH /api/admin/users`, and SCIM's
+    `_refuse_taken_username`. It never says WHICH other workspace (§291).
     """
-    stmt = select(User.organization_id).where(email_matches(User.email, email))
+    stmt = select(User.id).where(email_matches(User.email, email))
     if exclude_user_id is not None:
         stmt = stmt.where(User.id != exclude_user_id)
-    return (await db.execute(stmt.limit(1))).scalar_one_or_none()
+    account_id = (await db.execute(stmt.limit(1))).scalar_one_or_none()
+    if account_id is None:
+        return None
+    member_here = (
+        await db.execute(
+            select(Membership.id)
+            .where(
+                Membership.user_id == account_id,
+                Membership.organization_id == organization_id,
+            )
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    return HELD_HERE if member_here is not None else HELD_ELSEWHERE
 
 
 class UnsafeEmailAddress(ValueError):
@@ -302,6 +320,8 @@ async def jit_provision(
        otherwise ap_clerk (least-privilege default) — unless the address
        already names an account in ANOTHER workspace, which raises
        `EmailInOtherWorkspace` (branches 1 and 2 searched only this org).
+       An invitation into this workspace changes nothing here: only the
+       person, signed in as the account, accepts one (decisions §703).
 
     ``email`` must be one the IdP vouches for: branches 2 and 3 act on it.
     The OIDC caller passes only `oidc_verified_email` (or, with none, the
@@ -338,15 +358,25 @@ async def jit_provision(
         user = await _member_by_email(db, org, email)
         if user is not None:
             _refuse_if_inactive(user)
-            # The SSO link is on the ACCOUNT: once an account can hold a
-            # second membership, this workspace's IdP rebinding it would be an
-            # account-level write, so it is refused (409) until Phase 3
-            # decides the flow (#614 Security item 1, decisions §698).
+            # The SSO link is on the ACCOUNT. For an account other workspaces
+            # share, this workspace's IdP signs the person in to THIS
+            # workspace's membership and leaves the account's link as it is:
+            # rebinding it would let one workspace's IdP take over how the
+            # person is matched everywhere (#614 Security item 1, decisions
+            # §703). The sign-in itself only ever enters this workspace.
             if user.sso_provider_id != sub or user.sso_provider != provider:
-                await assert_sole_membership(db, user.id)
-            user.sso_provider = provider
-            user.sso_provider_id = sub
-            logger.info("Linked SSO (%s) to existing user %s", provider, email)
+                if await membership_count(db, user.id) > 1:
+                    logger.info(
+                        "SSO (%s) signed in a shared account by email without relinking it: "
+                        "org=%s user=%s",
+                        provider,
+                        org.id,
+                        user.id,
+                    )
+                else:
+                    user.sso_provider = provider
+                    user.sso_provider_id = sub
+                    logger.info("Linked SSO (%s) to existing user %s", provider, user.id)
 
     # 3. Create new
     if user is None:
@@ -356,8 +386,13 @@ async def jit_provision(
         # Compared with `org.id` rather than "any holder", like the race path
         # below, so a future change to branch 2's matching cannot turn an
         # address in THIS workspace into an "other workspace" refusal.
-        holder = await email_holder_org_id(db, email)
-        if holder is not None and holder != org.id:
+        #
+        # An account elsewhere is never joined to this workspace by its IdP,
+        # not even when this workspace has invited it: an invitation is
+        # accepted by the person signing in as that account, and this IdP is
+        # this workspace's admin's to configure (#614 Security item 1,
+        # decisions §703).
+        if await email_holder(db, email, org.id) == HELD_ELSEWHERE:
             raise EmailInOtherWorkspace()
         full_name = (
             claims.get("name")
@@ -390,8 +425,7 @@ async def jit_provision(
                 membership = add_home_membership(db, user)
                 await db.flush()
         except IntegrityError:
-            holder = await email_holder_org_id(db, email)
-            if holder is not None and holder != org.id:
+            if await email_holder(db, email, org.id) == HELD_ELSEWHERE:
                 raise EmailInOtherWorkspace() from None
             # Taken in THIS workspace meanwhile — a parallel first sign-in of
             # the same person (two tabs). Their row is the one to use.

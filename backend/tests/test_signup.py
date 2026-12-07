@@ -1222,17 +1222,21 @@ async def test_complete_refuses_an_address_that_already_has_an_account(
     assert url.startswith(f"http://{realdb.info('a').slug}.")
     assert "/login?email=" in url
     assert slug not in url
-    assert url in detail["message"]
+    # The way on (#614 Phase 3, decisions §703): sign in to that account, on
+    # its own workspace, and continue there. Proving the mailbox is not
+    # proving the account, so nothing was provisioned yet.
+    continue_url = detail["params"]["continue_url"]
+    assert continue_url.startswith(f"http://{realdb.info('a').slug}.")
+    assert continue_url.endswith(f"/signup/continue?token={token}")
     provision.assert_not_awaited()
     assert capture.sent == []
 
-    # The link is spent, so it can never run provisioning again…
+    # The link is NOT spent: the continuation spends it.
     row = await _verification_row(realdb, token)
-    assert row.consumed_at is not None
-    assert row.meta["outcome"] == "email_has_workspace"
+    assert row.consumed_at is None
 
-    # …and re-opening it (a reload, a second tab) states the same refusal
-    # rather than "invalid link, sign up again".
+    # Re-opening it (a reload, a second tab) states the same answer rather
+    # than "invalid link, sign up again".
     async with realdb.client(key="a", role=None) as c:
         again = await c.post("/api/signup/complete", json={"token": token})
     assert again.status_code == 409
@@ -1284,7 +1288,9 @@ async def test_an_account_created_mid_provisioning_leaves_no_database_and_a_code
     assert signup_logs, "the refusal is logged (slug only)"
     assert email.lower() not in signup_logs.lower()
     assert not any(r.exc_info for r in caplog.records if r.name == "app.api.signup")
-    assert (await _verification_row(realdb, token)).consumed_at is not None
+    # Unspent, so the person can sign in to that account and continue
+    # (#614 Phase 3, decisions §703).
+    assert (await _verification_row(realdb, token)).consumed_at is None
 
     conn = await asyncpg.connect(**tenant_provisioning._parse_maintenance_dsn())
     try:
@@ -1759,3 +1765,89 @@ async def test_signup_still_completes_when_the_grant_fails_for_any_reason(
     assert resp.json()["partner_access"] is False
     assert resp.json()["set_password_url"]
     assert await _b_is_partner(realdb) is False
+
+
+# ---------------------------------------------------------------------------
+# POST /api/signup/continue — an existing account creates another workspace
+# (#614 Phase 3, decisions §703)
+# ---------------------------------------------------------------------------
+
+
+async def _session_for(realdb, key: str, role: str) -> str:
+    from app.api.deps import create_access_token
+    from app.models.membership import Membership
+
+    info = realdb.info(key)
+    async with realdb.control_sessionmaker()() as s:
+        mid = (
+            await s.execute(
+                select(Membership.id).where(
+                    Membership.user_id == info.users[role],
+                    Membership.organization_id == info.org_id,
+                )
+            )
+        ).scalar_one()
+    return create_access_token(info.users[role], info.org_id, mid)
+
+
+async def test_continue_requires_the_signed_in_account_the_signup_is_for(
+    realdb, monkeypatch, cleanup_signup
+):
+    """Proving the mailbox is not proving the account: no session, or a session
+    of ANY other account, is the uniform 410 and nothing is provisioned."""
+    from app.api import signup as signup_mod
+
+    slugs, _ = cleanup_signup
+    slug = _unique_slug()
+    slugs.append(slug)
+    token = await _seed_verification(realdb, slug=slug, email=realdb.email("a", "ap_clerk"))
+    provision = AsyncMock()
+    monkeypatch.setattr(signup_mod, "provision_tenant", provision)
+
+    async with realdb.client(key="a", role=None) as c:
+        anon = await c.post("/api/signup/continue", json={"token": token})
+    assert anon.status_code == 401
+
+    other = await _session_for(realdb, "a", "admin")
+    async with realdb.client(key="a", role=None) as c:
+        c.headers["Authorization"] = f"Bearer {other}"
+        wrong = await c.post("/api/signup/continue", json={"token": token})
+    assert wrong.status_code == 410
+    provision.assert_not_awaited()
+    assert (await _verification_row(realdb, token)).consumed_at is None
+
+
+async def test_continue_creates_the_workspace_as_a_membership_of_the_account(
+    realdb, monkeypatch, cleanup_signup
+):
+    from app.api import signup as signup_mod
+
+    slugs, _ = cleanup_signup
+    slug = _unique_slug()
+    slugs.append(slug)
+    user_id = realdb.info("a").users["ap_clerk"]
+    token = await _seed_verification(realdb, slug=slug, email=realdb.email("a", "ap_clerk"))
+    provision = _provision_mock(user_id, realdb.info("b").org_id)
+    monkeypatch.setattr(signup_mod, "provision_tenant", provision)
+
+    session = await _session_for(realdb, "a", "ap_clerk")
+    async with realdb.client(key="a", role=None) as c:
+        c.headers["Authorization"] = f"Bearer {session}"
+        resp = await c.post("/api/signup/continue", json={"token": token})
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["slug"] == slug
+        # No credential: the account already has its own.
+        assert body["set_password_url"] is None
+        assert resp.headers["cache-control"] == "no-store"
+        # Spent: a second continuation is the uniform 410.
+        again = await c.post("/api/signup/continue", json={"token": token})
+        assert again.status_code == 410
+
+    provision.assert_awaited_once()
+    kwargs = provision.await_args.kwargs
+    assert kwargs["existing_user_id"] == user_id
+    assert kwargs["slug"] == slug
+    row = await _verification_row(realdb, token)
+    assert row.consumed_at is not None
+    assert row.meta["outcome"] == "existing_account"

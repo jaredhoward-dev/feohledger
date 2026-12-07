@@ -48,11 +48,13 @@ import re
 import secrets
 import uuid
 from datetime import UTC, datetime, timedelta
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from sqlalchemy import delete, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.deps import get_current_user
 from app.api.refusals import coded_refusal
 from app.config import settings
 from app.database import control_session_factory, get_control_db
@@ -82,12 +84,19 @@ from app.services.email_adapters.layout import (
     email_note,
     email_paragraph,
 )
+from app.services.memberships import active_memberships, membership_in
 from app.services.rate_limit import check_rate_limit, resolve_client_ip
 from app.services.tenant_provisioning import provision_tenant
+from app.tenant import get_tenant
 from app.utils.emails import email_matches, exact_email_first, looks_like_email
 from app.utils.hcaptcha import CaptchaError, verify_captcha
 from app.utils.slug import SlugError, ensure_slug_available, validate_slug_format
-from app.utils.tenant_urls import password_reset_url, sign_in_url, tenant_base_url
+from app.utils.tenant_urls import (
+    password_reset_url,
+    sign_in_base_url,
+    sign_in_url,
+    tenant_base_url,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -416,13 +425,18 @@ async def signup_complete(
     if verification.consumed_at is not None:
         return await _answer_spent_link(db, verification, response)
 
-    # 2. An address that already has an account cannot be provisioned:
-    #    `users.email` is unique across every organization. Refused HERE, not
-    #    at /start — the visitor has now proven they read this mailbox, so
-    #    naming the workspace tells nobody anything new; /start is public and
-    #    must answer every address alike (decisions §292). Checked before the
-    #    slug, so someone signing up again for their own workspace is pointed
-    #    at it rather than told the name is taken.
+    # 2. An address that already has an account is not given a SECOND
+    #    account: the new workspace becomes a membership of the existing one,
+    #    once that account has signed in (#614 Phase 3, decisions §703). Proving
+    #    the mailbox is not proving the account. So /complete answers the coded
+    #    409 with a `continue_url` on a workspace the account can sign in to;
+    #    signed in there, `POST /signup/continue` creates the workspace. The
+    #    link stays unspent for that. Decided HERE, not at /start — the visitor
+    #    has now proven they read this mailbox, so naming their own workspace
+    #    tells nobody anything new; /start is public and must answer every
+    #    address alike (decisions §292). Checked before the slug, so someone
+    #    signing up again for their own workspace is pointed at it rather than
+    #    told the name is taken.
     await _refuse_if_email_has_account(db, verification)
 
     # 2a. Re-check slug availability in case another signup raced ahead.
@@ -591,6 +605,143 @@ async def signup_complete(
     )
 
 
+@router.post("/continue", response_model=SignupCompleteResponse)
+async def continue_signup(
+    body: SignupCompleteRequest,
+    request: Request,
+    response: Response,
+    user: User = Depends(get_current_user),
+    # The page's workspace must be the session's, as on every employee route.
+    _org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+):
+    """Create the workspace a verified signup asked for, as a membership of the
+    SIGNED-IN existing account (#614 Phase 3, decisions §703).
+
+    ``/complete`` sends an address that already has an account here (its
+    ``continue_url``): the visitor proved the mailbox with the link, and now
+    proves the ACCOUNT by signing in to a workspace it belongs to, with every
+    factor that workspace requires. Only then is the workspace provisioned,
+    with that account as its admin; no second account, no password, no
+    set-password link. The account's name, address and credentials are not
+    touched.
+
+    Every token this account may not use (unknown, expired, spent, or a
+    signup for a different address) is the same uniform 410 as ``/complete``'s,
+    so a session cannot probe other people's signups. The slug and
+    unavailable-service refusals are ``/complete``'s too.
+    """
+    await check_rate_limit(
+        "signup_complete",
+        request,
+        limit=settings.signup_rate_limit_per_hour,
+        window_seconds=3600,
+    )
+    user_id = user.id
+    verification = (
+        await db.execute(
+            select(EmailVerification).where(EmailVerification.token == body.token).with_for_update()
+        )
+    ).scalar_one_or_none()
+    if (
+        verification is None
+        or verification.expires_at < datetime.now(UTC)
+        or verification.consumed_at is not None
+    ):
+        raise _invalid_link()
+    account = await _account_for(db, verification.email)
+    if account is None or account.id != user_id:
+        raise _invalid_link()
+
+    try:
+        await ensure_slug_available(verification.slug, db)
+    except SlugError as exc:
+        raise _slug_refusal(409, exc, verification.slug) from exc
+    if not tenant_base_url(verification.slug):
+        raise HTTPException(
+            status_code=503,
+            detail=coded_refusal(
+                SIGNUP_UNAVAILABLE,
+                "Workspace creation is temporarily unavailable. Please try again later.",
+            ),
+        )
+
+    try:
+        provisioned = await provision_tenant(
+            company_name=verification.company_name,
+            slug=verification.slug,
+            admin_email=verification.email,
+            admin_name=verification.admin_name,
+            admin_password=None,
+            plan="free",
+            must_change_password=False,
+            existing_user_id=user_id,
+        )
+    except Exception as exc:  # noqa: BLE001
+        # As in /complete: nothing half-made is left, and a slug lost to a
+        # race since the check is the slug refusal, not a 500.
+        slug = verification.slug
+        await db.rollback()
+        try:
+            await ensure_slug_available(slug, db)
+        except SlugError as slug_exc:
+            logger.warning("Provisioning lost a slug race (slug=%s)", slug)
+            raise _slug_refusal(409, slug_exc, slug) from exc
+        logger.exception("Provisioning failed for slug=%s", slug)
+        raise HTTPException(
+            status_code=500,
+            detail=coded_refusal(
+                SIGNUP_PROVISIONING_FAILED,
+                "Something went wrong while creating your workspace. Please contact support.",
+            ),
+        ) from exc
+
+    verification = (
+        await db.execute(
+            select(EmailVerification).where(EmailVerification.token == body.token).with_for_update()
+        )
+    ).scalar_one()
+    verification.consumed_at = datetime.now(UTC)
+    verification.meta = {**(verification.meta or {}), "outcome": "existing_account"}
+    accepted_versions = await _record_signup_acceptance(db, verification, provisioned)
+    await db.commit()
+
+    # The new workspace's own trail, and only it: the account's other
+    # workspaces are not told about this one (#614 Security item 7).
+    await dispatch_auth_audit(
+        organization_id=provisioned.organization_id,
+        actor_id=user_id,
+        action="user.workspace_created",
+        entity_id=user_id,
+        details={"via": "signup", "ip": resolve_client_ip(request) or ""},
+    )
+    if accepted_versions:
+        await dispatch_auth_audit(
+            organization_id=provisioned.organization_id,
+            actor_id=user_id,
+            action="auth.legal.accepted",
+            entity_id=user_id,
+            details={
+                "versions": accepted_versions,
+                "source": legal_acceptance.SOURCE_SIGNUP,
+                "ip": (verification.meta or {}).get("ip", ""),
+            },
+        )
+    partner_access = False
+    if (verification.meta or {}).get(PARTNER_ACCESS_META_KEY) is True:
+        partner_access = await _grant_partner_access_on_signup(provisioned)
+
+    response.headers["Cache-Control"] = "no-store"
+    return SignupCompleteResponse(
+        slug=verification.slug,
+        tenant_url=_tenant_url(verification.slug),
+        admin_email=verification.email,
+        set_password_url=None,
+        sign_in_url=sign_in_url(verification.slug, email=verification.email),
+        partner_access=partner_access,
+    )
+
+
 async def _grant_partner_access_on_signup(provisioned) -> bool:
     """Grant the new workspace partner access, its admin the actor
     (``organization.partner_capability_granted``, ``source: self_service``,
@@ -680,33 +831,41 @@ async def _account_for(db: AsyncSession, address: str) -> User | None:
 async def _refuse_if_email_has_account(db: AsyncSession, verification: EmailVerification) -> None:
     """409 ``signup_email_has_workspace`` when the address already has an account.
 
-    The link is spent before the refusal is raised — committed, because the
-    request's session rolls back on an exception — so it never runs
-    provisioning again; re-opening it re-derives this same answer through
-    `_answer_spent_link`. ``params.sign_in_url`` is the existing account's own
-    sign-in page, built as the wrong-workspace login refusal builds it
-    (`api/auth._refuse_other_workspace`).
+    ``params.sign_in_url`` is the existing account's own sign-in page (its
+    oldest active workspace), built as the wrong-workspace login refusal builds
+    it (`api/auth._refuse_other_workspace`). While the link is unspent,
+    ``params.continue_url`` is that workspace's ``/signup/continue?token=…``
+    page: the person signs in there as the account, and the new workspace is
+    created as a membership of it (`continue_signup`, #614 Phase 3, decisions
+    §703). The link is NOT spent here, since the continuation spends it; a
+    spent link (a continuation already used it) answers without
+    ``continue_url``.
     """
     user = await _account_for(db, verification.email)
     if user is None:
         return
-    # The account's HOME workspace (pre-auth, no session; #614 Phase 2).
-    org = await db.get(Organization, user.organization_id)
+    memberships = await active_memberships(db, user.id)
+    org = await db.get(Organization, memberships[0].organization_id) if memberships else None
     url = sign_in_url(org.slug, org.settings, email=verification.email) if org else None
-    slug = verification.slug
-    if verification.consumed_at is None:
-        verification.consumed_at = datetime.now(UTC)
-        verification.meta = {**(verification.meta or {}), "outcome": "email_has_workspace"}
-        await db.commit()
+    continue_url = None
+    if org is not None and verification.consumed_at is None:
+        base = sign_in_base_url(org.slug, org.settings)
+        if base:
+            continue_url = f"{base}/signup/continue?token={quote(verification.token)}"
     # The requested slug only — never the address (PII stays out of log sinks).
-    logger.info("Signup refused: the address already has an account (slug=%s)", slug)
+    logger.info("Signup paused: the address already has an account (slug=%s)", verification.slug)
     raise HTTPException(
         status_code=409,
         detail=coded_refusal(
             SIGNUP_EMAIL_HAS_WORKSPACE,
-            "This email address already has a FeohLedger workspace."
-            + (f" Sign in at {url}." if url else " Sign in on your workspace's own page."),
+            "This email address already has a FeohLedger account."
+            + (
+                " Sign in to it to create this workspace with the same account."
+                if continue_url
+                else (f" Sign in at {url}." if url else " Sign in on your workspace's own page.")
+            ),
             sign_in_url=url,
+            continue_url=continue_url,
         ),
     )
 
@@ -728,9 +887,14 @@ async def _answer_spent_link(
         await db.execute(select(Organization).where(Organization.slug == verification.slug))
     ).scalar_one_or_none()
     user = await _account_for(db, verification.email)
-    # A HOME read (#614 Phase 2): the account this link created was created in
-    # (homed at) the workspace it created.
-    if org is not None and user is not None and user.organization_id == org.id:
+    # The link's account is a member of the workspace the link created: it
+    # created that account there, or (#614 Phase 3) joined an existing account
+    # to it through `continue_signup`.
+    if (
+        org is not None
+        and user is not None
+        and await membership_in(db, user.id, org.id, load_roles=False) is not None
+    ):
         response.headers["Cache-Control"] = "no-store"
         return SignupCompleteResponse(
             slug=org.slug,

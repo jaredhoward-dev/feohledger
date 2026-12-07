@@ -287,10 +287,10 @@ async def test_sso_jit_parallel_first_sign_in_in_the_same_workspace_uses_that_ro
     org_a = await _org_a(realdb)
     email = f"tabs.{uuid.uuid4().hex[:10]}@example.test"
     other_tab_id = uuid.uuid4()
-    real_lookup = identity_provisioning.email_holder_org_id
+    real_lookup = identity_provisioning.email_holder
     calls = {"n": 0}
 
-    async def _other_tab_wins(db, address, **kw):
+    async def _other_tab_wins(db, address, *a, **kw):
         calls["n"] += 1
         if calls["n"] == 1:
             async with realdb.control_sessionmaker()() as other:
@@ -310,9 +310,9 @@ async def test_sso_jit_parallel_first_sign_in_in_the_same_workspace_uses_that_ro
                 await add_member(other, other_tab)
                 await other.commit()
             return None  # the pre-check ran before that commit
-        return await real_lookup(db, address, **kw)
+        return await real_lookup(db, address, *a, **kw)
 
-    monkeypatch.setattr(identity_provisioning, "email_holder_org_id", _other_tab_wins)
+    monkeypatch.setattr(identity_provisioning, "email_holder", _other_tab_wins)
     try:
         async with realdb.control_sessionmaker()() as s:
             user = await jit_provision(s, org_a, email, "sub-tabs", "oidc", {})
@@ -335,16 +335,16 @@ async def test_sso_jit_concurrent_insert_is_still_a_refusal(realdb, mixed_case_u
     user_id, email = await mixed_case_user()
     org_b = await _org_b(realdb)
 
-    real_lookup = identity_provisioning.email_holder_org_id
+    real_lookup = identity_provisioning.email_holder
     calls = {"n": 0}
 
-    async def _first_says_free(db, address, **kw):
+    async def _first_says_free(db, address, *a, **kw):
         calls["n"] += 1
         if calls["n"] == 1:
             return None  # the pre-check, before the other writer committed
-        return await real_lookup(db, address, **kw)
+        return await real_lookup(db, address, *a, **kw)
 
-    monkeypatch.setattr(identity_provisioning, "email_holder_org_id", _first_says_free)
+    monkeypatch.setattr(identity_provisioning, "email_holder", _first_says_free)
 
     async with realdb.control_sessionmaker()() as s:
         with pytest.raises(EmailInOtherWorkspace):
@@ -433,11 +433,15 @@ async def test_oidc_callback_refuses_and_audits_in_the_idp_workspace(
     assert len(await _accounts_for(realdb, email)) == 1
 
 
-async def test_admin_create_says_which_workspace_holds_the_address(realdb, mixed_case_user):
-    """Same workspace and other workspace are different refusals, each coded
-    and stated — never the bare "Email already in use" — and neither names
-    the other workspace."""
-    _user_id, email = await mixed_case_user()  # held in A
+async def test_admin_create_refuses_this_workspace_and_invites_another(realdb, mixed_case_user):
+    """An address already in THIS workspace is the coded refusal. One held by an
+    account elsewhere is invited (#614 Phase 3, decisions §703): the answer is a
+    new row like any other add, nothing is granted, no second account is made,
+    and nothing names the other workspace."""
+    from app.models.membership import Membership
+    from app.models.membership_invitation import MembershipInvitation
+
+    user_id, email = await mixed_case_user()  # held in A
 
     async with realdb.client(key="a", role="admin") as c:
         same = await c.post(
@@ -452,12 +456,29 @@ async def test_admin_create_says_which_workspace_holds_the_address(realdb, mixed
             "/api/admin/users",
             json={"email": email.lower(), "full_name": "Elsewhere", "role_names": ["ap_clerk"]},
         )
-    assert other.status_code == 409
-    detail = other.json()["detail"]
-    assert detail["code"] == "email_in_other_workspace"
-    assert detail["params"] == {}
-    assert realdb.info("a").slug not in detail["message"]
-    assert len(await _accounts_for(realdb, email)) == 1
+    try:
+        assert other.status_code == 201, other.text
+        assert realdb.info("a").slug not in other.text
+        assert other.json()["full_name"] == "Elsewhere"
+        assert len(await _accounts_for(realdb, email)) == 1
+        async with realdb.control_sessionmaker()() as s:
+            in_b = (
+                await s.execute(
+                    select(Membership).where(
+                        Membership.user_id == user_id,
+                        Membership.organization_id == realdb.info("b").org_id,
+                    )
+                )
+            ).scalar_one_or_none()
+            assert in_b is None
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                delete(MembershipInvitation).where(
+                    MembershipInvitation.organization_id == realdb.info("b").org_id
+                )
+            )
+            await s.commit()
 
 
 async def test_admin_rename_onto_another_workspaces_address_is_coded(realdb, mixed_case_user):
@@ -479,35 +500,46 @@ async def test_admin_rename_onto_another_workspaces_address_is_coded(realdb, mix
             await c.delete(f"/api/admin/users/{target}")
 
 
-async def test_other_workspace_refusals_are_budgeted_per_workspace(
+async def test_other_workspace_invitations_are_budgeted_per_workspace(
     realdb, mixed_case_user, session_redis, monkeypatch
 ):
-    """The other-workspace refusal is an unavoidable existence signal while an
-    address is global; a per-workspace budget bounds sweeping it. Once spent,
-    even a free address is throttled — the 429 comes before the lookup, so a
-    throttled caller learns nothing."""
+    """Inviting an address that has an account elsewhere answers like adding a
+    new one, but the workspace's own records then differ, so each such
+    invitation still spends the per-workspace budget the old refusal did
+    (decisions §291, §703). Once spent, even a free address is throttled: the
+    429 comes before the lookup, so a throttled caller learns nothing."""
     from app.api import admin as admin_api
     from app.config import settings as app_settings
+    from app.models.membership_invitation import MembershipInvitation
 
     _user_id, email = await mixed_case_user()  # held in A
     monkeypatch.setattr(app_settings, "rate_limit_enabled", True)
     monkeypatch.setattr(admin_api, "EMAIL_COLLISION_LIMIT", 2)
 
     body = {"email": email.lower(), "full_name": "Sweep", "role_names": ["ap_clerk"]}
-    async with realdb.client(key="b", role="admin") as c:
-        first = await c.post("/api/admin/users", json=body)
-        second = await c.post("/api/admin/users", json=body)
-        third = await c.post("/api/admin/users", json=body)
-        fourth = await c.post(
-            "/api/admin/users",
-            json={**body, "email": f"free.{uuid.uuid4().hex[:8]}@example.test"},
-        )
-    assert [first.status_code, second.status_code] == [409, 409]
-    assert third.status_code == 429
-    assert fourth.status_code == 429
-    # Stated, so an admin onboarding people knows why and that it lifts.
-    assert fourth.json()["detail"]["code"] == "email_check_throttled"
-    assert fourth.headers.get("retry-after")
+    try:
+        async with realdb.client(key="b", role="admin") as c:
+            first = await c.post("/api/admin/users", json=body)
+            second = await c.post("/api/admin/users", json=body)
+            third = await c.post("/api/admin/users", json=body)
+            fourth = await c.post(
+                "/api/admin/users",
+                json={**body, "email": f"free.{uuid.uuid4().hex[:8]}@example.test"},
+            )
+        assert [first.status_code, second.status_code] == [201, 201]
+        assert third.status_code == 429
+        assert fourth.status_code == 429
+        # Stated, so an admin onboarding people knows why and that it lifts.
+        assert fourth.json()["detail"]["code"] == "email_check_throttled"
+        assert fourth.headers.get("retry-after")
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                delete(MembershipInvitation).where(
+                    MembershipInvitation.organization_id == realdb.info("b").org_id
+                )
+            )
+            await s.commit()
 
 
 @pytest.mark.plan("scale")
@@ -521,7 +553,7 @@ async def test_scim_create_says_the_address_is_in_another_workspace(realdb, mixe
 
     assert exc.value.status_code == 409
     assert exc.value.detail["scimType"] == "uniqueness"
-    assert "another workspace" in exc.value.detail["detail"]
+    assert "cannot add an existing account" in exc.value.detail["detail"]
     assert realdb.info("a").slug not in exc.value.detail["detail"]
 
 
@@ -594,10 +626,23 @@ async def test_admin_create_that_loses_the_race_is_the_coded_409(
 
     _user_id, email = await mixed_case_user()  # held in A, stored mixed-case
 
-    async def _check_passed(*_a, **_kw):
-        return None  # the pre-check ran before the other writer committed
+    from app.services import membership_invitations
 
-    monkeypatch.setattr(admin, "_refuse_taken_email", _check_passed)
+    real_holder = admin.email_holder
+    real_account = membership_invitations.account_for_email
+    calls = {"holder": 0, "account": 0}
+
+    # Both pre-checks ran before the other writer committed.
+    async def _holder_free_once(*a, **kw):
+        calls["holder"] += 1
+        return None if calls["holder"] == 1 else await real_holder(*a, **kw)
+
+    async def _account_free_once(*a, **kw):
+        calls["account"] += 1
+        return None if calls["account"] == 1 else await real_account(*a, **kw)
+
+    monkeypatch.setattr(admin, "email_holder", _holder_free_once)
+    monkeypatch.setattr(membership_invitations, "account_for_email", _account_free_once)
     async with realdb.client(key="a", role="admin") as c:
         resp = await c.post(
             "/api/admin/users",

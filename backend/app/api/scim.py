@@ -53,7 +53,7 @@ from app.services.admin_lockout import (
     role_names_for,
 )
 from app.services.audit_dispatch import dispatch_auth_audit
-from app.services.identity_provisioning import email_holder_org_id
+from app.services.identity_provisioning import HELD_HERE, email_holder
 from app.services.memberships import (
     add_home_membership,
     bind_membership,
@@ -220,24 +220,28 @@ async def _refuse_taken_username(
 
     The detail says which case it is, because the IdP admin reading it in their
     provisioning log needs different actions: a user already in this workspace
-    is a matching problem, one in ANOTHER workspace is a dead end until the
-    person is provisioned with a different address. Neither names the other
+    is a matching problem; an account with no membership here is one SCIM may
+    not add, since only the person can accept an invitation into a second
+    workspace (#614 Phase 3, decisions §703). Neither names the other
     workspace or account (`docs/decisions.md` §291). Case-insensitive too: an
     IdP pushing `jane@acme.com` for an admin-created `Jane@Acme.com` is the same
     person, and missing that provisioned a duplicate whose later deprovision
     left the original active.
     """
-    holder = await email_holder_org_id(db, email, exclude_user_id=exclude_user_id)
+    holder = await email_holder(db, email, org.id, exclude_user_id=exclude_user_id)
     if holder is None:
         return
-    if holder == org.id:
+    if holder == HELD_HERE:
         raise _scim_http_error(
             409, f"A user with userName {email} already exists in this workspace.", "uniqueness"
         )
+    # An account elsewhere is never joined to this workspace by SCIM: the
+    # person accepts an invitation by signing in (#614 Phase 3, decisions §703).
     raise _scim_http_error(
         409,
-        f"userName {email} already has an account in another workspace. An address can "
-        "belong to only one workspace, so provision this person with a different address.",
+        f"userName {email} already has a FeohLedger account. SCIM cannot add an existing "
+        "account to this workspace: an administrator invites the person from the Users "
+        "page, and they join by accepting it.",
         "uniqueness",
     )
 
@@ -797,7 +801,9 @@ async def delete_user(
     db: AsyncSession = Depends(get_control_db),
 ):
     """Soft delete — SCIM DELETE deactivates rather than hard-deletes, so
-    we preserve the audit trail. It is the same deactivation a PATCH
+    we preserve the audit trail. It ends the person's membership in THIS
+    workspace only: never the account, and never its memberships or sessions
+    in any other workspace (#614 Phase 3, Security item 5). It is the same deactivation a PATCH
     `active: false` makes: last-admin guarded, sessions revoked, and audited
     `user.updated` with `operation: "delete"`."""
     user = await _load_scim_member(db, org, user_id)

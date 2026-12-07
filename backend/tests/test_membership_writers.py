@@ -97,3 +97,25 @@ def test_every_function_creating_an_account_writes_its_membership():
         "account needs its home membership in the transaction that creates it "
         "(#614 Phase 1, decisions §682)."
     )
+
+
+#: The only modules that may give an EXISTING account a membership in another
+#: workspace (``memberships.add_membership``, #614 Phase 3, decisions §703):
+#: accepting an invitation, and self-service signup by the signed-in account.
+#: A workspace admin, SCIM client, IdP or partner reaching it directly would
+#: put an account into a workspace without the person's consent.
+ADD_MEMBERSHIP_CALLERS = {
+    "app/services/membership_invitations.py",
+    "app/services/tenant_provisioning.py",
+}
+
+
+def test_only_the_consenting_paths_add_a_second_membership():
+    callers = set()
+    for root in ROOTS:
+        for src in sorted(root.rglob("*.py")):
+            tree = ast.parse(src.read_text(), filename=str(src))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and _called_name(node) == "add_membership":
+                    callers.add(str(src.relative_to(BACKEND)))
+    assert callers == ADD_MEMBERSHIP_CALLERS, callers

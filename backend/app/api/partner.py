@@ -870,3 +870,189 @@ async def detach_child(
         entity_id=child.id,
         details={"partner_org_id": str(org.id)},
     )
+
+
+# ---------------------------------------------------------------------------
+# A partner's staff in its child workspaces (#614 Phase 3, decisions §703)
+# ---------------------------------------------------------------------------
+
+#: The partner member is already a member of the child workspace (in any
+#: state): their roles there are the child's to change, not a new invitation.
+PARTNER_MEMBER_ALREADY_IN_CHILD = "partner_member_already_in_child"
+
+
+class InviteChildMemberRequest(BaseModel):
+    """Invite one of the partner workspace's own members into a child.
+
+    The member is named by id, from the partner's own roster, never by a typed
+    address: the partner can only bring its own people, and this endpoint can
+    never be used to ask whether an arbitrary address has an account.
+    """
+
+    user_id: uuid.UUID
+    #: System roles only (``admin``, ``ap_manager``, ``ap_clerk``, ``cfo``): a
+    #: child's custom roles are the child's. At least one.
+    role_names: list[str] = Field(min_length=1, max_length=4)
+    step_up: MFAStepUpRequest | None = None
+
+
+class InviteChildMemberResponse(BaseModel):
+    invitation_id: uuid.UUID
+    child_id: uuid.UUID
+    user_id: uuid.UUID
+    role_names: list[str]
+    expires_at: datetime
+
+
+@router.post(
+    "/children/{child_id}/members",
+    response_model=InviteChildMemberResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def invite_child_member(
+    child_id: uuid.UUID,
+    body: InviteChildMemberRequest,
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(require_partner_capability),
+    db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
+) -> InviteChildMemberResponse:
+    """Invite a member of the partner workspace into one of its children, with
+    the roles chosen here (#614 Phase 3, decisions §703).
+
+    The same invitation the child's own admin would send: emailed to the
+    member's own address, it grants NOTHING until the member, signed in as
+    their account, accepts it. Then they hold a membership in the child with
+    exactly these roles, and only there: their roles in the partner workspace
+    never carry over, and entering the child is a sign-in on the child's page.
+
+    Admin-only, partner-capability-gated, scoped to the caller's OWN children
+    (``_resolve_child``, the same opaque 404). The member must be an active
+    member of the partner workspace (404 otherwise, as for any id this
+    partner cannot see). Granting a name-gated role (``admin``, ``cfo``)
+    needs a second factor, as the child's own admin granting it would
+    (decisions §678). Audited on both trails, PII-free.
+    """
+    from app.api.admin import (
+        _authorize_role_grant,
+        _require_role_grant_step_up,
+        _step_up_gated_roles,
+    )
+    from app.api.deps import ALL_ROLES
+    from app.models.membership_invitation import INVITATION_VIA_PARTNER
+    from app.models.user import Role
+    from app.services import membership_invitations
+    from app.services.memberships import load_member, membership_in
+
+    child = await _resolve_child(db, partner_id=org.id, child_id=child_id)
+    member = await load_member(db, body.user_id, org.id)
+    if member is None or not member.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    if await membership_in(db, member.id, child.id, active_only=False, load_roles=False):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                PARTNER_MEMBER_ALREADY_IN_CHILD,
+                "This person is already a member of that workspace. Their roles there are "
+                "changed by that workspace's admin.",
+            ),
+        )
+
+    names = sorted(set(body.role_names))
+    unknown = [n for n in names if n not in ALL_ROLES]
+    if unknown:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unknown role(s): {', '.join(unknown)}",
+        )
+    roles = list(
+        (
+            await db.execute(
+                select(Role)
+                .where(Role.name.in_(names), Role.organization_id.is_(None))
+                .order_by(Role.name)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    _authorize_role_grant(user, roles)
+    proof = await _require_role_grant_step_up(
+        user, body.step_up, _step_up_gated_roles(roles), db=db, host=host
+    )
+    require_link_base(child.slug, child.settings)
+
+    invitation, token = await membership_invitations.issue(
+        db,
+        organization_id=child.id,
+        email=member.email,
+        full_name=member.full_name,
+        roles=roles,
+        invited_by_id=user.id,
+        via=INVITATION_VIA_PARTNER,
+    )
+    await membership_invitations.send(
+        db, invitation=invitation, token=token, account=member, org=child
+    )
+    child_id_, invitation_id, expires_at = child.id, invitation.id, invitation.expires_at
+    member_id, partner_id = member.id, org.id
+    await db.commit()
+
+    await dispatch_auth_audit(
+        organization_id=partner_id,
+        actor_id=user.id,
+        action="partner.member_invited",
+        entity_type="organization",
+        entity_id=child_id_,
+        details={
+            "child_org_id": str(child_id_),
+            "user_id": str(member_id),
+            "role_names": names,
+            **({"step_up": proof} if proof else {}),
+        },
+    )
+    await dispatch_auth_audit(
+        organization_id=child_id_,
+        actor_id=user.id,
+        action="user.invited",
+        entity_type="membership_invitation",
+        entity_id=invitation_id,
+        details={
+            "role_names": names,
+            "delivery": "invitation",
+            "via": INVITATION_VIA_PARTNER,
+            "partner_org_id": str(partner_id),
+        },
+    )
+    return InviteChildMemberResponse(
+        invitation_id=invitation_id,
+        child_id=child_id_,
+        user_id=member_id,
+        role_names=names,
+        expires_at=expires_at,
+    )
+
+
+class PartnerMember(BaseModel):
+    id: uuid.UUID
+    full_name: str
+    email: str
+
+
+@router.get("/members", response_model=list[PartnerMember])
+async def list_partner_members(
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(require_partner_capability),
+    db: AsyncSession = Depends(get_control_db),
+) -> list[PartnerMember]:
+    """The partner workspace's own active members: who
+    ``invite_child_member`` can bring into a child (#614 Phase 3). Only this
+    workspace's roster, which its admin already sees in Users; pending
+    invitations are not members and are not listed."""
+    from app.services.memberships import list_members
+
+    members = await list_members(db, org.id)
+    return [
+        PartnerMember(id=m.id, full_name=m.full_name, email=m.email)
+        for m in sorted(members, key=lambda m: (m.full_name.lower(), m.email))
+    ]

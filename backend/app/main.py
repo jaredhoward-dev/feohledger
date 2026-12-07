@@ -46,6 +46,7 @@ from app.api import (
     health,
     inspections,
     intake,
+    invitations,
     invoices,
     notifications,
     organization,
@@ -721,6 +722,8 @@ app.include_router(public_v1_router, prefix="/api")
 app.include_router(public_v1_openapi_router, prefix="/api")
 app.include_router(audit.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
+# Accepting an invitation to another workspace (#614 Phase 3, decisions §703).
+app.include_router(invitations.router, prefix="/api")
 app.include_router(cards.router, prefix="/api")
 app.include_router(cash_flow.router, prefix="/api")
 app.include_router(contracts.router, prefix="/api")
