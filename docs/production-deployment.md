@@ -296,7 +296,10 @@ tag (`git tag mobile-v1.0.0 && git push origin mobile-v1.0.0`) or a manual run �
 proof builds hold no secret and use no GitHub Environment: a debug-signed APK
 and an unsigned iOS build, neither of which can go to a store. The signed
 Android release (decisions §707) is two more jobs, armed by the repository
-variable `ANDROID_SIGNING_CERT_SHA256` and run only on a tag:
+variable `ANDROID_SIGNING_CERT_SHA256` and run only on a tag. How the apps
+reach phones (App Store first, then Google Play, on the owner's existing
+developer accounts; the website APK as a bridge while Play's closed test runs)
+is decisions §706; the store steps are tracked on #446.
 
 | Job | Target | Steps |
 |---|---|---|
