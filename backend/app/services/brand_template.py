@@ -58,13 +58,13 @@ def check_operator_url(url: str) -> str:
     from urllib.parse import urlsplit
 
     from app.schemas.organization import looks_like_http_url
-    from app.utils.tenant_urls import is_under_platform_domain
+    from app.utils.tenant_urls import is_under_platform_domain, template_hostname
 
     candidate = url.strip()
-    parts = urlsplit(candidate)
-    if not looks_like_http_url(candidate) or parts.scheme != "https" or not parts.hostname:
+    host = template_hostname(candidate)
+    if not looks_like_http_url(candidate) or urlsplit(candidate).scheme != "https" or not host:
         raise OperatorTemplateRefused("Not an https URL.")
-    if is_under_platform_domain(parts.hostname.replace("{slug}", "slug")):
+    if is_under_platform_domain(host):
         raise OperatorTemplateRefused("That host is under the platform's own domain.")
     return candidate
 

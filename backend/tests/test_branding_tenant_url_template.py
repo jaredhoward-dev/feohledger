@@ -435,3 +435,30 @@ async def test_the_operator_setter_records_first_and_refuses_bad_hosts(realdb, m
         assert row.details == {"source": "operator", "tenant_url_template_set": True}
     finally:
         await _reset_brand(realdb, "a")
+
+
+@pytest.mark.parametrize(
+    ("url", "refused"),
+    [
+        ("https://ap.acmecorp.test/", False),
+        ("https://{slug}.acmecorp.test", False),
+        ("http://ap.acmecorp.test/", True),
+        ("https://acme.app.feohledger.test", True),
+        # A slug-shaped template on the platform's own domain is refused too:
+        # the host check reads the template through the resolver's own
+        # `template_hostname`, so `{slug}` parses as a label.
+        ("https://{slug}.app.feohledger.test", True),
+        ("https://app.feohledger.test", True),
+    ],
+)
+def test_operator_url_check(monkeypatch, url, refused):
+    from app.services.brand_template import OperatorTemplateRefused, check_operator_url
+
+    monkeypatch.setattr(
+        app_settings, "tenant_url_template", "https://{slug}.app.feohledger.test", raising=True
+    )
+    if refused:
+        with pytest.raises(OperatorTemplateRefused):
+            check_operator_url(url)
+    else:
+        assert check_operator_url(url) == url

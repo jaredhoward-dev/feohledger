@@ -270,6 +270,16 @@ def sign_in_url(
     return f"{base}/login{query}"
 
 
+def template_hostname(template: str) -> str | None:
+    """The host a URL template names, its ``{slug}`` label (if any) filled
+    with a probe label so the host parses, or ``None`` when it names none.
+
+    For checking where a template points (the platform-domain guards), never
+    for building a link: links come from :func:`tenant_base_url`.
+    """
+    return urlsplit((template or "").strip().replace(_SLUG_PLACEHOLDER, _PROBE_LABEL)).hostname
+
+
 def platform_domain() -> str | None:
     """The registrable host the platform routes tenants under, or ``None``.
 
@@ -281,7 +291,7 @@ def platform_domain() -> str | None:
     template = (settings.tenant_url_template or "").strip()
     if not template:
         return None
-    host = urlsplit(template.replace(_SLUG_PLACEHOLDER, _PROBE_LABEL)).hostname
+    host = template_hostname(template)
     if not host:
         return None
     labels = host.split(".")
