@@ -6,7 +6,9 @@ plugins {
 
 android {
     namespace = "com.feohledger.mobile"
-    compileSdk = flutter.compileSdkVersion
+    // Plugins (flutter_local_notifications and its AndroidX deps) require
+    // compiling against API 37, above Flutter 3.50's default of 36.
+    compileSdk = 37
     ndkVersion = flutter.ndkVersion
 
     compileOptions {
