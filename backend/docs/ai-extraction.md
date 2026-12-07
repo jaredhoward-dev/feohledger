@@ -1045,6 +1045,16 @@ keeps failing loudly. (`extract_statement` is different: `mock` reads the
 document's own text layer there, which is why the PDF-statement path is
 genuinely exercisable offline.)
 
+**`mock` fails on request.** A file whose name contains `mock-unreadable`
+(`mock_adapter.UNREADABLE_FILE_MARKER`, case-insensitive, matched on the last
+segment of `file_key` only) comes back `success=False` with no fields, so the
+invoice lands in `failed` with its `extraction_failed` exception exactly as an
+unreadable scan does under a real provider. It is how the e2e journey
+(`frontend/tests-e2e/journeys/`) and a contributor walk the failure path and
+the hand-keyed recovery after it; every other name still reads the fixture.
+Since `mock` never runs deployed (rule 4), no customer document can trip it.
+Pinned in `tests/test_mock_extraction_unreadable_marker.py`.
+
 **Visibility.** Rules 3 and 4 each log a PII-free `WARNING` naming the provider
 and why, and the resolved config carries `platform_provider_reason`. The chosen
 provider also travels on the persisted result — `InvoiceExtractionResult.method`
