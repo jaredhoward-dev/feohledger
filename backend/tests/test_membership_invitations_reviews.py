@@ -604,6 +604,11 @@ async def test_the_workspace_audit_trail_reads_alike_for_a_new_and_an_existing_a
     assert kinds == {ids[0]: "new", ids[1]: "existing"}
 
 
+async def _org_name(realdb, org_id) -> str:
+    async with realdb.control_sessionmaker()() as s:
+        return (await s.get(Organization, org_id)).name
+
+
 # --- The partner's sent invitations (admin review U5) ------------------------
 
 
@@ -662,6 +667,24 @@ async def test_a_partner_lists_resends_and_withdraws_its_sent_invitations(
             assert inv.revoked_at is not None
         assert await _audit_actions(realdb, "b", "user.invitation_revoked") >= 1
         assert await _audit_actions(realdb, "a", "partner.invitation_withdrawn") >= 1
+        # The child's rows name the partner, for the audit view (admin review U3).
+        from app.models.workflow import AuditLog
+
+        partner_name = await _org_name(realdb, a.org_id)
+        async with realdb.sessionmaker("b")() as s:
+            for action in ("user.invited", "user.invitation_resent", "user.invitation_revoked"):
+                row = (
+                    await s.execute(
+                        select(AuditLog)
+                        .where(
+                            AuditLog.action == action,
+                            AuditLog.entity_id == uuid.UUID(inv_id),
+                        )
+                        .order_by(AuditLog.created_at.desc())
+                        .limit(1)
+                    )
+                ).scalar_one()
+                assert row.details["partner_name"] == partner_name, action
 
 
 # --- What a detach would end, before the click (admin review U4) -------------
