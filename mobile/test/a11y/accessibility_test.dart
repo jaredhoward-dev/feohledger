@@ -36,6 +36,7 @@ import 'package:feohledger_mobile/screens/notifications_screen.dart';
 import 'package:feohledger_mobile/screens/workflows_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/stores/adaptive_store.dart';
+import 'package:feohledger_mobile/stores/app_update_store.dart';
 import 'package:feohledger_mobile/stores/admin_user_store.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/cash_flow_store.dart';
@@ -63,6 +64,7 @@ import 'package:feohledger_mobile/widgets/notification_list_tile.dart';
 import 'package:feohledger_mobile/widgets/partial_conversion_note.dart';
 import 'package:feohledger_mobile/widgets/record_payment_dialog.dart';
 import 'package:feohledger_mobile/widgets/status_badge.dart';
+import 'package:feohledger_mobile/widgets/update_available_banner.dart';
 import 'package:feohledger_mobile/widgets/vendor_list_tile.dart';
 import 'package:feohledger_mobile/widgets/vendor_status_badge.dart';
 
@@ -2248,6 +2250,48 @@ void main() {
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
       // Covers both severity tints (error red.shade900, warning brown.shade800).
       await expectLater(tester, meetsGuideline(textContrastGuideline));
+      handle.dispose();
+    });
+  });
+
+  group('UpdateAvailableBanner', () {
+    tearDown(AppUpdateStore.instance.resetForTesting);
+
+    testWidgets('meets tap-target, label + contrast guidelines',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.runAsync(() async {
+        AppUpdateStore.instance.configureForTesting(
+          buildNumber: 4,
+          manifestUrl: 'https://releases.example.test/android/latest.json',
+          client: MockClient(
+            (req) async => http.Response(
+              jsonEncode({
+                'schema': 1,
+                'version': '1.2.0',
+                'version_code': 5,
+                'apk_url': 'https://example.test/feohledger-1.2.0.apk',
+              }),
+              200,
+            ),
+          ),
+        );
+        await AppUpdateStore.instance.checkIfDue();
+      });
+
+      await tester.pumpWidget(_host(const UpdateAvailableBanner()));
+      await tester.pumpAndSettle();
+      expect(find.text(_en.updateAvailableTitle), findsOneWidget);
+
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+      expect(
+        find.bySemanticsLabel(_en.updateAvailableDownloadLabel('1.2.0')),
+        findsOneWidget,
+      );
+      expect(find.bySemanticsLabel(_en.updateAvailableLater), findsOneWidget);
       handle.dispose();
     });
   });

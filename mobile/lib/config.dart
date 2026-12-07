@@ -27,6 +27,38 @@ class AppConfig {
   /// sender ships. Read through `PushService.live`, the one gate.
   static const bool pushLive = bool.fromEnvironment('FEOH_PUSH_LIVE');
 
+  /// Which channel this build is distributed through: `web` for the signed
+  /// APK offered on the website, `play` for the Google Play bundle, empty for
+  /// dev, CI and iOS builds. Set per build with
+  /// `--dart-define=FEOH_DISTRIBUTION=web`. Only `web` turns on the in-app
+  /// new-version prompt (`AppUpdateStore`, decisions §707): a website install
+  /// never updates itself, while Play forbids an app updating itself outside
+  /// Play. A build missing the flag never prompts — the fail-safe direction.
+  static const String distribution = String.fromEnvironment(
+    'FEOH_DISTRIBUTION',
+  );
+
+  /// This build's own Android versionCode (the `+N` of `pubspec.yaml`'s
+  /// `version`), passed by the release job as
+  /// `--dart-define=FEOH_BUILD_NUMBER=N`. The new-version check compares the
+  /// published manifest's `version_code` against it; 0 means unknown, and an
+  /// unknown build never checks.
+  static const int buildNumber = int.fromEnvironment('FEOH_BUILD_NUMBER');
+
+  /// The release manifest the website build polls for a newer version — the
+  /// same file the website's download page reads. Plain https, fetched with no
+  /// credentials, tenant or identifiers. Override per build with
+  /// `--dart-define=FEOH_ANDROID_MANIFEST_URL=https://...`.
+  static const String androidReleaseManifestUrl = String.fromEnvironment(
+    'FEOH_ANDROID_MANIFEST_URL',
+    defaultValue:
+        'https://raw.githubusercontent.com/jaredhoward-dev/feohledger/mobile-releases/android/latest.json',
+  );
+
   static String get termsUrl => '$publicWebUrl/legal/terms';
   static String get privacyUrl => '$publicWebUrl/legal/privacy';
+
+  /// The website's download page, where the new-version prompt sends the
+  /// reader (the page verifies and offers the signed APK).
+  static String get downloadPageUrl => '$publicWebUrl/download';
 }

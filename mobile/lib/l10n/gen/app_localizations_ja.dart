@@ -5335,4 +5335,23 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'この操作には二要素認証が必要ですが、この環境では有効になっていません。';
+
+  @override
+  String get updateAvailableTitle => '新しいバージョンがあります';
+
+  @override
+  String updateAvailableMessage(String version) {
+    return 'FeohLedger のバージョン $version をダウンロードできます。';
+  }
+
+  @override
+  String get updateAvailableLater => '後で';
+
+  @override
+  String get updateAvailableDownload => 'ダウンロード';
+
+  @override
+  String updateAvailableDownloadLabel(String version) {
+    return 'バージョン $version をダウンロード';
+  }
 }

@@ -5605,4 +5605,23 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'Esta acción requiere la verificación en dos pasos, que no está habilitada en esta instalación.';
+
+  @override
+  String get updateAvailableTitle => 'Hay una nueva versión disponible';
+
+  @override
+  String updateAvailableMessage(String version) {
+    return 'La versión $version de FeohLedger está lista para descargar.';
+  }
+
+  @override
+  String get updateAvailableLater => 'Más tarde';
+
+  @override
+  String get updateAvailableDownload => 'Descargar';
+
+  @override
+  String updateAvailableDownloadLabel(String version) {
+    return 'Descargar la versión $version';
+  }
 }

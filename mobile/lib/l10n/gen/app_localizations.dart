@@ -7967,6 +7967,36 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This action needs two-factor authentication, which is not enabled on this deployment.'**
   String get codedRefusalSensitiveStepUpUnavailable;
+
+  /// Website (sideloaded APK) build only: heading of the non-blocking banner saying a newer app version is published (decisions §707).
+  ///
+  /// In en, this message translates to:
+  /// **'A new version is available'**
+  String get updateAvailableTitle;
+
+  /// New-version banner body. {version} is the published version string, e.g. 1.0.1.
+  ///
+  /// In en, this message translates to:
+  /// **'Version {version} of FeohLedger is ready to download.'**
+  String updateAvailableMessage(String version);
+
+  /// New-version banner: hides the banner for this version until the app is next launched.
+  ///
+  /// In en, this message translates to:
+  /// **'Later'**
+  String get updateAvailableLater;
+
+  /// New-version banner: opens the website's download page in the browser.
+  ///
+  /// In en, this message translates to:
+  /// **'Download'**
+  String get updateAvailableDownload;
+
+  /// Screen-reader label of the new-version banner's Download button. {version} is the published version string.
+  ///
+  /// In en, this message translates to:
+  /// **'Download version {version}'**
+  String updateAvailableDownloadLabel(String version);
 }
 
 class _AppLocalizationsDelegate

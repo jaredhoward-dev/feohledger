@@ -1461,5 +1461,10 @@
   "codedRefusalSensitiveStepUpRequired": "続行するには、認証アプリの現在のコードまたは登録済みのパスキーで確認してください。",
   "codedRefusalSensitiveStepUpFailed": "そのコードまたはパスキーを確認できませんでした。続行するには、認証アプリの現在のコードまたは登録済みのパスキーで確認してください。",
   "codedRefusalSensitiveStepUpNoFactor": "この操作には第2要素が必要です。先にプロフィールで認証アプリまたはパスキーを設定してください。パスワードだけでは承認できません。",
-  "codedRefusalSensitiveStepUpUnavailable": "この操作には二要素認証が必要ですが、この環境では有効になっていません。"
+  "codedRefusalSensitiveStepUpUnavailable": "この操作には二要素認証が必要ですが、この環境では有効になっていません。",
+  "updateAvailableTitle": "新しいバージョンがあります",
+  "updateAvailableMessage": "FeohLedger のバージョン {version} をダウンロードできます。",
+  "updateAvailableLater": "後で",
+  "updateAvailableDownload": "ダウンロード",
+  "updateAvailableDownloadLabel": "バージョン {version} をダウンロード"
 }

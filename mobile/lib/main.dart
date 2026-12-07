@@ -11,10 +11,12 @@ import 'package:feohledger_mobile/screens/legal_accept_screen.dart';
 import 'package:feohledger_mobile/screens/login_screen.dart';
 import 'package:feohledger_mobile/services/biometric_service.dart';
 import 'package:feohledger_mobile/services/push_service.dart';
+import 'package:feohledger_mobile/stores/app_update_store.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/locale_store.dart';
 import 'package:feohledger_mobile/utils/format_locale.dart';
 import 'package:feohledger_mobile/widgets/brand_mark.dart';
+import 'package:feohledger_mobile/widgets/update_available_banner.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -60,9 +62,15 @@ class APApp extends StatelessWidget {
           // and `utils/dates.dart` at the locale MaterialApp just resolved, so
           // the picker changes `1,234.50` / `Mar 4, 2026` as well as the copy
           // around them. Under `Localizations`, and above everything that
-          // formats.
-          builder: (context, child) =>
-              FormatLocaleScope(child: child ?? const SizedBox.shrink()),
+          // formats. The website build's new-version prompt (decisions §707)
+          // sits above the navigator, so it shows over the login screen and
+          // the signed-in shell alike; every other build renders it as
+          // nothing.
+          builder: (context, child) => FormatLocaleScope(
+            child: UpdateBannerHost(
+              child: child ?? const SizedBox.shrink(),
+            ),
+          ),
           theme: buildAppTheme(),
           home: const AuthGate(),
         );
@@ -114,6 +122,9 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     AuthStore.instance.addListener(_onAuthChanged);
     PushService.instance.pendingInvoiceLink.addListener(_openPendingDeepLink);
+    // The website build asks whether a newer APK is out (decisions §707); a
+    // no-op on every other build. Signed in or not: it carries no session.
+    unawaited(AppUpdateStore.instance.checkIfDue());
     _boot();
   }
 
@@ -163,10 +174,13 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
 
   /// Back in the foreground: re-read the profile, so a Terms / Privacy version
   /// bump while the app sat in the background puts the accept step in front
-  /// of the shell (decisions §498).
+  /// of the shell (decisions §498). The website build also re-checks for a
+  /// newer APK (throttled inside the store; decisions §707).
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    if (state != AppLifecycleState.resumed || _booting) return;
+    if (state != AppLifecycleState.resumed) return;
+    unawaited(AppUpdateStore.instance.checkIfDue());
+    if (_booting) return;
     if (!AuthStore.instance.loggedIn) return;
     unawaited(AuthStore.instance.refreshProfile());
   }
