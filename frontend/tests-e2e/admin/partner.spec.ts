@@ -79,7 +79,8 @@ test.describe('/admin/partner (admin of a partner workspace)', () => {
 		await page.goto('/admin/partner');
 		await expect(page.getByRole('heading', { name: 'Partner Admin' })).toBeVisible();
 		await expect(page.getByTestId('attach-child-btn')).toBeVisible();
-		await expect(page.getByTestId('table-empty')).toHaveText(/No child tenants/, {
+		// The children table's own empty row (the page also lists sent invitations).
+		await expect(page.locator('.partner-table').getByTestId('table-empty')).toHaveText(/No child tenants/, {
 			timeout: 10_000
 		});
 		// Consenting to be adopted is no longer here: it is in Organization settings.
