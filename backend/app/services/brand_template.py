@@ -45,3 +45,57 @@ def guard_brand_write(prior_brand: Mapping[str, Any] | None, new_brand: Mapping[
     if new_value and isinstance(prior_brand, Mapping) and prior_brand.get(MARKER) is True:
         out[MARKER] = True
     return out
+
+
+class OperatorTemplateRefused(ValueError):
+    """The operator script's input is not a host links may be built on."""
+
+
+def check_operator_url(url: str) -> str:
+    """``url`` as the operator may set it: https, a real host, and not one
+    under the platform's own domain (that host already routes by slug, and
+    may be another workspace's)."""
+    from urllib.parse import urlsplit
+
+    from app.schemas.organization import looks_like_http_url
+    from app.utils.tenant_urls import is_under_platform_domain
+
+    candidate = url.strip()
+    parts = urlsplit(candidate)
+    if not looks_like_http_url(candidate) or parts.scheme != "https" or not parts.hostname:
+        raise OperatorTemplateRefused("Not an https URL.")
+    if is_under_platform_domain(parts.hostname.replace("{slug}", "slug")):
+        raise OperatorTemplateRefused("That host is under the platform's own domain.")
+    return candidate
+
+
+async def set_operator_template(db, org, url: str | None) -> None:
+    """Set (or, with None, clear) ``org``'s confirmed link URL, recorded first
+    in the workspace's own trail (`organization.branding_updated`, source
+    operator); the caller commits. Raises :class:`OperatorTemplateRefused`."""
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from app.services.audit_dispatch import record_auth_audit_or_raise
+    from app.tenant import lock_organization
+
+    checked = check_operator_url(url) if url is not None else None
+    org = await lock_organization(db, org)
+    await record_auth_audit_or_raise(
+        organization_id=org.id,
+        actor_id=None,
+        action="organization.branding_updated",
+        entity_type="organization",
+        entity_id=org.id,
+        details={"source": "operator", "tenant_url_template_set": checked is not None},
+    )
+    settings = dict(org.settings or {})
+    brand = dict(settings.get("brand") or {})
+    if checked is None:
+        brand.pop(TEMPLATE_KEY, None)
+        brand.pop(MARKER, None)
+    else:
+        brand[TEMPLATE_KEY] = checked
+        brand[MARKER] = True
+    settings["brand"] = brand
+    org.settings = settings
+    flag_modified(org, "settings")

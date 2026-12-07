@@ -3538,3 +3538,11 @@ broken by renaming the real one.
 - **Segregation of duties (SoD)** — *Done.* The classic AP invariant ("approver ≠ creator") ships as `services/approval_chain.check_segregation`, enforced in `services/review.approve_invoice` and default-ON (`require_segregation: true`). It keys on `Invoice.uploaded_by_id` **plus** `Invoice.segregation_actor_ids` (a recurring template's author and its material editors), so its correctness depends on every employee-facing creation path recording the creator — see § Segregation of duties on a workflow's approval step above, and its "NULL uploader" subsection for what NULL means and which paths legitimately produce it. The same set (plus the flag's recorded raiser) also governs **clearing a payment-blocking exception**, which is the other money-path sign-off an implicated actor could otherwise give themselves — see § Segregation of duties on the exception queue.
 - **Per-org custom roles with teeth** — *Done.* Custom roles now grant access via the granular permission layer (`roles.permissions` + `require_permission`) — see § Granular permissions / segregation of duties above. A custom role granted, say, only `invoice.approve` can approve invoices but is 403'd on payment execution. Permission CRUD itself stays admin-only on purpose.
 - **Audit log of denied requests** — denials are logged via Python `logging.warning` for now, not persisted to the `audit_log` table. If oncall wants to query historical denials, surface them via centralized log shipping (planned under SOC 2 readiness).
+
+### A shared account without a password and a first second factor
+
+Enrolling the first TOTP or passkey on an account several workspaces share
+asks for the account's password (decisions §703). An account with no password
+(created by SSO or SCIM in its home workspace) cannot pass that, so enrolment
+is refused (fail-closed). The way forward: set a password with Forgot
+password on the workspace's sign-in page, then enrol.

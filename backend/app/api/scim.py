@@ -714,6 +714,8 @@ async def replace_user(
         user.full_name = _extract_full_name(body.name, email)
         if body.externalId is not None:
             user.sso_provider_id = body.externalId
+    if body.active and not user.membership.is_active:
+        await partner_staff.restore_partner_path(db, organization_id=org.id, user_ids=[user.id])
     user.membership.is_active = body.active
     # Savepoint: a concurrent writer taking `email` after the check above trips
     # `uq_users_email_lower` (§475); answer the same 409 `uniqueness`, not a 500.
@@ -812,6 +814,8 @@ async def patch_user(
         await _refuse_if_last_admin(db, org, user, operation="patch")
 
     if new_active is not None:
+        if new_active and not user.membership.is_active:
+            await partner_staff.restore_partner_path(db, organization_id=org.id, user_ids=[user.id])
         user.membership.is_active = new_active
     if new_external_id is not None:
         user.sso_provider_id = new_external_id

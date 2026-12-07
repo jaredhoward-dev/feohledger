@@ -255,6 +255,28 @@ async def end_memberships(
     return ended
 
 
+async def restore_partner_path(
+    db: AsyncSession, *, organization_id: uuid.UUID, user_ids: Iterable[uuid.UUID]
+) -> None:
+    """The workspace reactivated these people: a membership a partner
+    invitation created is partner-held again, so the partner's offboarding
+    still ends it. A deactivate-then-reactivate never takes someone out of
+    the partner's control (fraudster re-review N6)."""
+    ids = list(user_ids)
+    if not ids:
+        return
+    await db.execute(
+        update(MembershipInvitation)
+        .where(
+            MembershipInvitation.organization_id == organization_id,
+            MembershipInvitation.via == INVITATION_VIA_PARTNER,
+            MembershipInvitation.accepted_user_id.in_(ids),
+            MembershipInvitation.membership_ended_by == ENDED_BY_WORKSPACE,
+        )
+        .values(membership_ended_at=None, membership_ended_by=None)
+    )
+
+
 async def mark_ended_by_workspace(
     db: AsyncSession, *, organization_id: uuid.UUID, user_ids: Iterable[uuid.UUID]
 ) -> None:

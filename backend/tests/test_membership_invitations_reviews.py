@@ -1067,3 +1067,86 @@ async def test_the_detach_preview_names_who_would_lose_access(
         assert [m["email"] for m in preview["members"]] == [realdb.email("a", "ap_clerk")]
         async with realdb.client(key="a", role="admin") as c:
             assert (await c.delete(f"/api/partner/children/{b.org_id}")).status_code == 200
+
+
+# --- Joined at the first signed-in request, even a read (security N7) -------
+
+
+async def test_a_read_only_first_request_marks_the_membership_joined(
+    realdb, monkeypatch, links, cleanup
+):
+    from app.api.deps import create_access_token
+
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    async with realdb.client(key="a", role="admin") as c:
+        made = await c.post(
+            "/api/admin/users",
+            json={
+                "email": f"joins-{uuid.uuid4().hex[:8]}@example.test",
+                "full_name": "Joins",
+                "role_names": ["ap_clerk"],
+            },
+        )
+    user_id = uuid.UUID(made.json()["id"])
+    membership = await _membership(realdb, user_id, a.org_id)
+    assert membership.accepted_at is None
+    token = create_access_token(user_id, a.org_id, membership.id)
+    async with _token_client(realdb, "a", token) as c:
+        assert (await c.get("/api/auth/me")).status_code == 200
+    joined = await _membership(realdb, user_id, a.org_id)
+    assert joined.accepted_at is not None
+    assert joined.invite_expires_at is None
+    async with realdb.client(key="a", role="admin") as c:
+        assert (await c.delete(f"/api/admin/users/{user_id}")).status_code == 204
+
+
+# --- Reactivation and repeated deactivation (fraudster re-review N6, N11) ---
+
+
+async def test_reactivating_a_partner_staffer_keeps_them_under_the_partner(
+    realdb, monkeypatch, links, session_redis, cleanup
+):
+    """The client deactivating and reactivating a partner staffer does not
+    take them out of the partner's offboarding."""
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    async with _b_child_of_a(realdb, provisioned=True):
+        staffer = await _staff_joins_child(realdb, sent, role="ap_clerk")
+        async with realdb.client(key="b", role="admin") as c:
+            for active in (False, True):
+                r = await c.patch(f"/api/admin/users/{staffer}", json={"is_active": active})
+                assert r.status_code == 200, r.text
+        assert (await _membership(realdb, staffer, b.org_id)).is_active
+        # The firm removes them: their client access still ends.
+        async with realdb.client(key="a", role="admin") as c:
+            r = await c.patch(f"/api/admin/users/{staffer}", json={"is_active": False})
+            assert r.status_code == 200, r.text
+        assert not (await _membership(realdb, staffer, b.org_id)).is_active
+        async with realdb.client(key="a", role="admin") as c:
+            r = await c.patch(f"/api/admin/users/{staffer}", json={"is_active": True})
+            assert r.status_code == 200, r.text
+
+
+@pytest.mark.plan("scale")
+async def test_a_repeated_scim_deactivation_keeps_the_original_end(
+    realdb, monkeypatch, session_redis, cleanup
+):
+    a = realdb.info("a")
+    target = a.users["ap_clerk"]
+    token = await _scim_token(realdb, "a")
+    patch = {
+        "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+        "Operations": [{"op": "replace", "path": "active", "value": False}],
+    }
+    async with _scim_client(realdb, token) as c:
+        assert (await c.patch(f"/api/scim/v2/Users/{target}", json=patch)).status_code == 200
+    first = (await _membership(realdb, target, a.org_id)).ended_at
+    assert first is not None
+    async with _scim_client(realdb, token) as c:
+        assert (await c.patch(f"/api/scim/v2/Users/{target}", json=patch)).status_code == 200
+    assert (await _membership(realdb, target, a.org_id)).ended_at == first
+    patch["Operations"][0]["value"] = True
+    async with _scim_client(realdb, token) as c:
+        assert (await c.patch(f"/api/scim/v2/Users/{target}", json=patch)).status_code == 200
+    assert (await _membership(realdb, target, a.org_id)).ended_at is None

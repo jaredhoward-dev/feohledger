@@ -367,3 +367,71 @@ async def test_a_legitimate_vanity_host_still_passes(realdb, monkeypatch):
         assert resp.json()["custom_domains"] == ["ap.acmecorp.test", "notapp.example.com"]
     finally:
         await _reset_domains(realdb, "a")
+
+
+@pytest.mark.asyncio
+async def test_the_branding_answer_says_whether_the_link_url_is_confirmed(realdb):
+    """A value an admin saved before the lock-down is shown, flagged as not
+    confirmed, so the panel never claims emails use it (admin re-review 1)."""
+    try:
+        cmk = realdb.control_sessionmaker()
+        async with cmk() as s:
+            org = await s.get(Organization, realdb.info("a").org_id)
+            settings = dict(org.settings or {})
+            settings["brand"] = {
+                **(settings.get("brand") or {}),
+                "tenant_url_template": "https://old.acmecorp.test",
+            }
+            org.settings = settings
+            await s.commit()
+        async with realdb.client(key="a", role="admin") as c:
+            body = (await c.get("/api/organization/branding")).json()
+        assert body["tenant_url_template"] == "https://old.acmecorp.test"
+        assert body["tenant_url_template_confirmed"] is False
+        await _operator_sets(realdb, "a", "https://ap.acmecorp.test")
+        async with realdb.client(key="a", role="admin") as c:
+            body = (await c.get("/api/organization/branding")).json()
+        assert body["tenant_url_template_confirmed"] is True
+    finally:
+        await _reset_brand(realdb, "a")
+
+
+@pytest.mark.asyncio
+async def test_the_operator_setter_records_first_and_refuses_bad_hosts(realdb, monkeypatch):
+    """`scripts/set_tenant_url_template.py`'s work: https only, never a host
+    under the platform's own domain, and a row in the workspace's trail
+    (security re-review N5)."""
+    from app.services.brand_template import OperatorTemplateRefused, set_operator_template
+
+    monkeypatch.setattr(app_settings, "tenant_url_template", "https://{slug}.app.example.com")
+    cmk = realdb.control_sessionmaker()
+    try:
+        for bad in (
+            "http://ap.acmecorp.test",
+            "ap.acmecorp.test",
+            "https://other.app.example.com",
+            "https://app.example.com",
+        ):
+            async with cmk() as s:
+                org = await s.get(Organization, realdb.info("a").org_id)
+                with pytest.raises(OperatorTemplateRefused):
+                    await set_operator_template(s, org, bad)
+        async with cmk() as s:
+            org = await s.get(Organization, realdb.info("a").org_id)
+            await set_operator_template(s, org, "https://ap.acmecorp.test")
+            await s.commit()
+        brand = await _stored_brand(realdb, "a")
+        assert brand["tenant_url_template"] == "https://ap.acmecorp.test"
+        assert brand["tenant_url_template_operator_set"] is True
+        async with realdb.sessionmaker("a")() as ts:
+            row = (
+                await ts.execute(
+                    select(AuditLog)
+                    .where(AuditLog.action == "organization.branding_updated")
+                    .order_by(AuditLog.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one()
+        assert row.details == {"source": "operator", "tenant_url_template_set": True}
+    finally:
+        await _reset_brand(realdb, "a")

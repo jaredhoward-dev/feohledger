@@ -1348,6 +1348,8 @@ async def update_user(
     if body.is_active is not None and body.is_active != membership.is_active:
         membership.is_active = body.is_active
         changed_fields.append("is_active")
+        if body.is_active:
+            await partner_staff.restore_partner_path(db, organization_id=org_id, user_ids=[user_id])
 
     roles_changed = False
     if body.role_names is not None:

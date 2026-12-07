@@ -90,7 +90,13 @@ class Membership(Base):
 
     @validates("is_active")
     def _stamp_end(self, _key, value):
-        self.ended_at = None if value else datetime.now(UTC)
+        # Stamped on the change only: a repeated deactivation (an IdP
+        # re-sending `active: false`) keeps the original end (fraudster
+        # re-review N11).
+        if value:
+            self.ended_at = None
+        elif self.is_active is not False or self.ended_at is None:
+            self.ended_at = datetime.now(UTC)
         return value
 
     # The account (Phase 2): loaded with the membership by the auth resolver.

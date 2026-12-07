@@ -37178,6 +37178,51 @@ to change the account another relies on (item 5).
     workspaces rely on. `remove_membership` clearing a dormant delegation is
     an account-level write by a workspace: the delegation was already
     inactive, and leaving it would revive it elsewhere.
+* **Second round of review hardening.**
+  * *One lock order for joining and leaving.* Acceptance locks the account
+    row, then a partner invitation's workspace row (shared), then the
+    invitation; every removal (delete, bulk delete, deactivation, leave, SCIM)
+    takes the account row first, and offboarding withdraws pending
+    invitations before it lists memberships, as detach does. A partner
+    invitation is accepted only by someone still on the partner's staff. The
+    lock-order tests hold a row in a separate session and show the other side
+    waits; they fail with the earlier order.
+  * *Whoever chose the roles, exactly.* `roles_set_by_id` is set at issue and
+    on every edit; when that account is gone, acceptance refuses rather than
+    falling back to the original inviter.
+  * *The budget counts distinct addresses, atomically.* One member per
+    `(workspace, lower(address))`, reserved in one Redis transaction before
+    the lookup and given back when the answer did not depend on another
+    workspace (`services/email_budget`); a repeated SCIM 409 or SSO attempt
+    spends nothing more, and a parallel burst cannot pass the limit. Shared by
+    add, rename, SCIM, SSO/SAML and partner provisioning.
+  * *Joined at the first signed-in request, on its own commit*, so a
+    read-only request marks it too.
+  * *The `restricted` block is the operator's only*: the model refuses any
+    other content under that key (`user_audit.guard_restricted`), and a
+    drift test fails on a reader that returns raw audit details.
+  * *The link URL is operator-set.* A value an admin saved earlier is kept,
+    shown as "saved, not used yet", and used by no link; clearing it is
+    confirmed first. The operator's script takes https only, refuses a host
+    under the platform's domain, and records the change in the workspace's
+    trail first.
+  * *Reactivation keeps a partner staffer partner-held*, and a repeated
+    deactivation keeps the original end time.
+  * *Offboarding differs from detach on purpose.* A firm's leaver loses client
+    access at once even as the client's last admin: someone who left the firm
+    keeping admin or CFO is worse than a workspace with no admin. The client's
+    users who manage users and the partner's admins are emailed, and every
+    page of the workspace says it has no admin and who to contact.
+  * *Accepted residuals.* The shared-account refusals on a rename, a name
+    change and a password reset still say the account is shared: the action
+    changes the account itself, so it must be refused for a shared one, and a
+    refusal only for shared accounts tells the two apart whatever its words.
+    A partner staffer's acceptance is visible to the child only after the
+    staffer acts. A shared account with no password (SSO-only in its home)
+    cannot enroll a first second factor, which asks for the password: it sets
+    one through Forgot password first.
+  * *0171 was edited in place* while unreleased; local and CI databases built
+    from an earlier copy are rebuilt (drop the invitations table, re-run).
 * **Audit rows stay in the workspace they are about.** `user.invited`,
   `user.invitation_*` and `user.workspace_created` are written in the inviting
   or new workspace; acceptance writes `user.invitation_accepted` there and
