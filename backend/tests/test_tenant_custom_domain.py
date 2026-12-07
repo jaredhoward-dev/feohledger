@@ -15,6 +15,7 @@ session and a real-signed JWT so the decode path runs end-to-end — mirroring
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -22,6 +23,10 @@ import pytest
 from fastapi import HTTPException
 
 from app.utils import jwt_hs256
+
+#: A membership its person has already signed in through (#614 Phase 3: the
+#: first sign-in stamps `accepted_at`, which the auth resolver reads).
+_JOINED = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def _mint(payload: dict) -> str:
@@ -37,7 +42,7 @@ def _ctrl_db_returning(org):
     Organization, the session-membership read (#614 Phase 2) one in force."""
     from app.models.membership import Membership
 
-    membership = SimpleNamespace(id=uuid.uuid4(), is_active=True)
+    membership = SimpleNamespace(id=uuid.uuid4(), is_active=True, accepted_at=_JOINED)
 
     async def _execute(stmt, *args, **kwargs):
         entity = stmt.column_descriptions[0].get("entity")

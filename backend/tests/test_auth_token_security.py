@@ -33,6 +33,10 @@ from joserfc.jwk import OctKey
 from app.config import settings
 from app.utils import jwt_hs256
 
+#: A membership its person has already signed in through (#614 Phase 3: the
+#: first sign-in stamps `accepted_at`, which the auth resolver reads).
+_JOINED = datetime(2026, 1, 1, tzinfo=UTC)
+
 
 def _mint(payload: dict, *, key: str | None = None, algorithm: str = "HS256") -> str:
     """Sign a JWT — defaults to the app's real secret + HS256 so a
@@ -62,7 +66,12 @@ def _resolver_db(user, org_id) -> AsyncMock:
     answers ``user``, the session-membership read (#614 Phase 2) an active
     membership of it in ``org_id``."""
     membership = SimpleNamespace(
-        id=uuid.uuid4(), user_id=user.id, organization_id=org_id, is_active=True, roles=[]
+        id=uuid.uuid4(),
+        user_id=user.id,
+        organization_id=org_id,
+        is_active=True,
+        roles=[],
+        accepted_at=_JOINED,
     )
     user_result, membership_result = MagicMock(), MagicMock()
     user_result.scalar_one_or_none = MagicMock(return_value=user)

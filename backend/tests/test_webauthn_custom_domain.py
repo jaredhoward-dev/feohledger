@@ -38,6 +38,17 @@ from sqlalchemy import text
 
 from tests.test_webauthn import RP_ID, SoftAuthenticator, _challenge_from_options
 
+
+@pytest.fixture(autouse=True)
+def _sole_workspace_account(monkeypatch):
+    """These accounts belong to one workspace. The fake session cannot count
+    memberships, and a first factor on a shared account asks for the
+    password first (#614 Phase 3, decisions §703), so answer the count."""
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr("app.api.auth.membership_count", AsyncMock(return_value=1))
+
+
 PLATFORM_ORIGIN = "http://localhost:7777"
 VANITY_HOST = "ap.acmecorp.com"
 VANITY_ORIGIN = f"https://{VANITY_HOST}"

@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import base64
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -42,6 +43,11 @@ _SAML_READY = {
     "idp_sso_url": "https://idp.example.com/saml/sso",
     "idp_x509_cert": base64.b64encode(b"fake-but-valid-base64-der-bytes").decode(),
 }
+
+
+#: A membership its person has already signed in through (#614 Phase 3: the
+#: first sign-in stamps `accepted_at`, which the auth resolver reads).
+_JOINED = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 def _without(block: dict, *keys: str) -> dict:
@@ -166,7 +172,12 @@ def _user_with_password(pw: str):
     # Its home membership (#614 Phase 2): what login enters, and what a
     # resolved request user acts through (`workspace_id`).
     membership = SimpleNamespace(
-        id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True, roles=[]
+        id=uuid.uuid4(),
+        user_id=user_id,
+        organization_id=org_id,
+        is_active=True,
+        roles=[],
+        accepted_at=_JOINED,
     )
     return SimpleNamespace(
         id=user_id,

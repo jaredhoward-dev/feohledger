@@ -27,6 +27,7 @@ import base64
 import json
 import time
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -118,7 +119,14 @@ def _account(**overrides):
     # The membership the session acts through: in the account's home, as
     # every Phase 2 account has.
     account.home_membership = SimpleNamespace(
-        id=uuid.uuid4(), user_id=account_id, organization_id=ORG_ID, is_active=True, roles=[]
+        id=uuid.uuid4(),
+        user_id=account_id,
+        organization_id=ORG_ID,
+        is_active=True,
+        roles=[],
+        # Joined: the person has signed in through it before (#614 Phase 3).
+        accepted_at=datetime(2026, 1, 1, tzinfo=UTC),
+        invite_expires_at=None,
     )
     account.membership = None
     return account

@@ -38,6 +38,11 @@ pytestmark = pytest.mark.usefixtures("no_auth_audit_write")
 ORG_ID = uuid.uuid4()
 
 
+#: A membership its person has already signed in through (#614 Phase 3: the
+#: first sign-in stamps `accepted_at`, which the auth resolver reads).
+_JOINED = datetime(2026, 1, 1, tzinfo=UTC)
+
+
 @pytest.fixture
 def fake_redis(monkeypatch):
     """Rich (zset + hash) Redis stand-in — the autouse conftest fake is
@@ -138,7 +143,12 @@ async def test_get_current_user_stashes_the_requesting_jti():
     # The token's membership (#614 Phase 2), answered for the resolver's
     # second read.
     membership = SimpleNamespace(
-        id=uuid.uuid4(), user_id=fake_user.id, organization_id=ORG_ID, is_active=True, roles=[]
+        id=uuid.uuid4(),
+        user_id=fake_user.id,
+        organization_id=ORG_ID,
+        is_active=True,
+        roles=[],
+        accepted_at=_JOINED,
     )
     user_result, membership_result = MagicMock(), MagicMock()
     user_result.scalar_one_or_none = MagicMock(return_value=fake_user)

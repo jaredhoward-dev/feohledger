@@ -16,7 +16,10 @@ import asyncio
 import sys
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+# Anchor THIS checkout's `backend/` on sys.path before `app` is imported (the
+# prologue `scripts/seed.py` explains; guarded by test_script_checkout_anchor).
+if str(Path(__file__).resolve().parent.parent) not in sys.path:
+    sys.path.insert(1, str(Path(__file__).resolve().parent.parent))
 
 from sqlalchemy import select  # noqa: E402
 from sqlalchemy.orm.attributes import flag_modified  # noqa: E402

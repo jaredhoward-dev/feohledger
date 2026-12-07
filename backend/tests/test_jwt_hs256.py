@@ -32,6 +32,7 @@ import hmac
 import json
 import time
 import uuid
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -123,6 +124,11 @@ JOSE_TOKENS = [
 ]
 
 
+#: A membership its person has already signed in through (#614 Phase 3: the
+#: first sign-in stamps `accepted_at`, which the auth resolver reads).
+_JOINED = datetime(2026, 1, 1, tzinfo=UTC)
+
+
 @pytest.fixture
 def fixture_key(monkeypatch):
     """Verify under the key the python-jose literals were minted with."""
@@ -201,6 +207,7 @@ async def test_python_jose_access_token_resolves_through_get_current_user(fixtur
         organization_id=uuid.UUID(ORG_ID),
         is_active=True,
         roles=[],
+        accepted_at=_JOINED,
     )
     user_result, membership_result = MagicMock(), MagicMock()
     user_result.scalar_one_or_none = MagicMock(return_value=fake_user)
