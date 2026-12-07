@@ -13,6 +13,7 @@ import 'package:feohledger_mobile/config.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/contracts_screen.dart';
+import 'package:feohledger_mobile/screens/goods_receipt_record_screen.dart';
 import 'package:feohledger_mobile/screens/more_screen.dart';
 import 'package:feohledger_mobile/screens/settings_screen.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
@@ -139,6 +140,14 @@ void main() {
     await tester.pumpWidget(const SizedBox());
     await tester.pumpWidget(wrap(opener: opener));
     await tester.pump();
+  }
+
+  /// Fixed frames through a route's push or pop transition (never
+  /// pumpAndSettle: a screen's spinner may animate forever).
+  Future<void> settleRoute(WidgetTester tester) async {
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
   }
 
   /// The rows, by key, in screen order.
@@ -433,14 +442,45 @@ void main() {
 
   // Recording a receipt pops the form with its number, and the More list
   // says which one was recorded (the behaviour the Settings row had).
-  testWidgets('Record a goods receipt opens the form', (tester) async {
+  testWidgets('a recorded goods receipt is named in a snackbar on More',
+      (tester) async {
     await _loginAs(['ap_clerk']);
     await pumpMore(tester);
 
     await tester.tap(find.byKey(const Key('more-record-goods-receipt')));
-    await tester.pump();
-    await tester.pump(const Duration(milliseconds: 400));
+    await settleRoute(tester);
+    expect(find.byType(GoodsReceiptRecordScreen), findsOneWidget);
 
-    expect(find.byType(BackButton), findsOneWidget);
+    // What the form does once POST /api/goods-receipts has answered: pop
+    // with the new receipt's number.
+    tester
+        .state<NavigatorState>(find.byType(Navigator))
+        .pop<String>('GR-0042');
+    await settleRoute(tester);
+
+    expect(find.byType(GoodsReceiptRecordScreen), findsNothing);
+    expect(find.byType(MoreScreen), findsOneWidget);
+    expect(
+      find.widgetWithText(
+        SnackBar,
+        lookupAppLocalizations(const Locale('en')).grRecordRecorded('GR-0042'),
+      ),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('a form closed without recording shows no snackbar',
+      (tester) async {
+    await _loginAs(['ap_clerk']);
+    await pumpMore(tester);
+
+    await tester.tap(find.byKey(const Key('more-record-goods-receipt')));
+    await settleRoute(tester);
+    tester.state<NavigatorState>(find.byType(Navigator)).pop();
+    await settleRoute(tester);
+    expect(find.byType(GoodsReceiptRecordScreen), findsNothing);
+
+    expect(find.byType(MoreScreen), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
   });
 }

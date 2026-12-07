@@ -11,9 +11,6 @@ class AppLocalizationsFr extends AppLocalizations {
   AppLocalizationsFr([String locale = 'fr']) : super(locale);
 
   @override
-  String get navDashboard => 'Tableau de bord';
-
-  @override
   String get navInvoices => 'Factures';
 
   @override
@@ -23,16 +20,10 @@ class AppLocalizationsFr extends AppLocalizations {
   String get navApprovals => 'Valider';
 
   @override
-  String get navExceptions => 'Exceptions';
-
-  @override
   String get navVendors => 'Fournisseurs';
 
   @override
   String get navPay => 'Payer';
-
-  @override
-  String get navPayments => 'Paiements';
 
   @override
   String get navSettings => 'Paramètres';
@@ -105,9 +96,6 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get settingsLanguageSystem => 'Paramètre du système';
-
-  @override
-  String get dashboardTitle => 'Tableau de bord';
 
   @override
   String get dashboardTotalInvoices => 'Total des factures';
@@ -227,9 +215,6 @@ class AppLocalizationsFr extends AppLocalizations {
     );
     return '$_temp0';
   }
-
-  @override
-  String get invoicesTitle => 'Factures';
 
   @override
   String get invoicesSearchHint => 'Rechercher des factures…';
@@ -426,9 +411,6 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String get exceptionsTitle => 'Exceptions';
-
-  @override
   String get exceptionsFilterOpen => 'Ouvertes';
 
   @override
@@ -469,9 +451,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get exceptionActionFailed => 'Échec de l\'action';
 
   @override
-  String get paymentsTitle => 'Paiements';
-
-  @override
   String get paymentsEmpty => 'Aucun paiement';
 
   @override
@@ -493,9 +472,6 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get paymentStatusCancelled => 'Annulé';
-
-  @override
-  String get approvalsTitle => 'Approbations en attente';
 
   @override
   String get approvalsAllCaughtUp => 'Tout est à jour !';
@@ -2832,47 +2808,6 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String get settingsProcurement => 'Approvisionnement';
-
-  @override
-  String get settingsInspections => 'Inspections qualité';
-
-  @override
-  String get settingsInspectionsHint =>
-      'Enregistrer et consulter les inspections du rapprochement à 4 volets';
-
-  @override
-  String get settingsAdministration => 'Administration';
-
-  @override
-  String get settingsAdminUsers => 'Gestion des utilisateurs';
-
-  @override
-  String get settingsAdminUsersHint =>
-      'Rôles, activer / désactiver des utilisateurs';
-
-  @override
-  String get settingsAdminOrg => 'Paramètres de l’organisation';
-
-  @override
-  String get settingsAdminOrgHint =>
-      'Profil de l’entreprise, valeurs par défaut des factures';
-
-  @override
-  String get settingsAdminWorkflows => 'Flux de travail';
-
-  @override
-  String get settingsAdminWorkflowsHint =>
-      'Consulter les définitions de workflow et leurs étapes';
-
-  @override
-  String get settingsAdaptive => 'Workflows adaptatifs';
-
-  @override
-  String get settingsAdaptiveHint =>
-      'Schémas d’approbation, anomalies, suggestions';
-
-  @override
   String get settingsHelp => 'Aide';
 
   @override
@@ -4806,9 +4741,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get grRecordFailed => 'Échec de l\'enregistrement de la réception';
 
   @override
-  String get settingsGoodsReceipt => 'Enregistrer une réception';
-
-  @override
   String codedRefusalGoodsReceiptPoCancelled(String poNumber) {
     return 'Le bon de commande $poNumber est annulé ; rien ne peut être réceptionné à son titre.';
   }
@@ -4837,10 +4769,6 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get codedRefusalGoodsReceiptIdempotencyReused =>
       'Cette demande a déjà servi pour un autre bon de commande. Rouvrez le formulaire et réessayez.';
-
-  @override
-  String get settingsGoodsReceiptHint =>
-      'Réceptionner une livraison au titre d\'un bon de commande';
 
   @override
   String get grRecordSegregationNote =>

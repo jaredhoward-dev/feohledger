@@ -39,7 +39,20 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  int _currentIndex = 0;
+  /// The selected tab, by identity, never by position: a tab set that
+  /// changes under a profile refresh must not turn "the third tab" into a
+  /// different screen.
+  HomeTab _selected = HomeTab.home;
+
+  /// One key per tab, held for the shell's lifetime. [IndexedStack] wraps
+  /// each child in an unkeyed scope, so when a tab ahead of another appears
+  /// or disappears the wrappers are re-matched by position and an ordinary
+  /// key on the screen would drop every later tab's state (its scroll, its
+  /// filters, its half-filled search). A [GlobalKey] moves the subtree, state
+  /// and all, to its new position instead.
+  final Map<HomeTab, GlobalKey> _tabKeys = {
+    for (final tab in HomeTab.values) tab: GlobalKey(debugLabel: tab.name),
+  };
 
   @override
   void initState() {
@@ -58,54 +71,57 @@ class _HomeScreenState extends State<HomeScreen> {
   /// Overdue quick view.
   void _showOverdueInvoices() {
     InvoiceStore.instance.showOverdue();
-    final index = HomeScreen.tabsFor(AuthStore.instance)
-        .indexOf(HomeTab.invoices);
-    setState(() => _currentIndex = index);
+    setState(() => _selected = HomeTab.invoices);
   }
 
   Widget _screenFor(HomeTab tab) {
-    // Keyed by tab, so a tab set that changes under a role change never
-    // hands one tab's state to another's screen.
-    final key = ValueKey(tab);
-    return switch (tab) {
-      HomeTab.home => DashboardScreen(
-        key: key,
-        onShowOverdue: _showOverdueInvoices,
-      ),
-      HomeTab.invoices => InvoicesScreen(key: key),
-      HomeTab.approvals => ApprovalsTabScreen(key: key),
-      HomeTab.pay => PaymentQueueScreen(key: key, tabRoot: true),
-      HomeTab.more => MoreScreen(key: key),
+    final screen = switch (tab) {
+      HomeTab.home => DashboardScreen(onShowOverdue: _showOverdueInvoices),
+      HomeTab.invoices => const InvoicesScreen(),
+      HomeTab.approvals => const ApprovalsTabScreen(),
+      HomeTab.pay => const PaymentQueueScreen(tabRoot: true),
+      HomeTab.more => const MoreScreen(),
     };
+    return KeyedSubtree(key: _tabKeys[tab], child: screen);
   }
 
-  void _selectTab(List<HomeTab> tabs, int i) {
+  void _selectTab(HomeTab tab) {
     // The queue lives in an IndexedStack and is built once: selecting its tab
     // refetches it, so an approver never acts on a list from hours ago.
-    if (tabs[i] == HomeTab.approvals &&
-        i != _currentIndex &&
+    if (tab == HomeTab.approvals &&
+        tab != _selected &&
         AuthStore.instance.canApproveInvoice) {
       InvoiceStore.instance.fetchPending();
     }
-    setState(() => _currentIndex = i);
+    setState(() => _selected = tab);
   }
 
   @override
   Widget build(BuildContext context) {
-    final tabs = HomeScreen.tabsFor(AuthStore.instance);
-    // A role change can shrink the tab set under the selected index.
-    final safeIndex = _currentIndex.clamp(0, tabs.length - 1);
-
-    return Scaffold(
-      body: IndexedStack(
-        index: safeIndex,
-        children: [for (final tab in tabs) _screenFor(tab)],
-      ),
-      bottomNavigationBar: HomeNavBar(
-        tabs: tabs,
-        selectedIndex: safeIndex,
-        onSelected: (i) => _selectTab(tabs, i),
-      ),
+    // The gate builds this shell as a const widget, so it would not rebuild
+    // on its own when a profile refresh changes the reader's permissions:
+    // listen to the auth store here.
+    return ListenableBuilder(
+      listenable: AuthStore.instance,
+      builder: (context, _) {
+        final tabs = HomeScreen.tabsFor(AuthStore.instance);
+        // The selected tab went away (a permission was withdrawn): Home, not
+        // whichever tab slid into its position. Recorded, not just shown, so
+        // the tab coming back later does not reopen it unasked.
+        if (!tabs.contains(_selected)) _selected = HomeTab.home;
+        final index = tabs.indexOf(_selected);
+        return Scaffold(
+          body: IndexedStack(
+            index: index,
+            children: [for (final tab in tabs) _screenFor(tab)],
+          ),
+          bottomNavigationBar: HomeNavBar(
+            tabs: tabs,
+            selectedIndex: index,
+            onSelected: (i) => _selectTab(tabs[i]),
+          ),
+        );
+      },
     );
   }
 }

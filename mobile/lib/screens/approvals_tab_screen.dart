@@ -4,6 +4,8 @@ import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/approvals_screen.dart';
 import 'package:feohledger_mobile/screens/exceptions_screen.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
+import 'package:feohledger_mobile/stores/exception_store.dart';
+import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
 /// A page of the Approvals tab.
 enum ApprovalsSegment {
@@ -23,6 +25,13 @@ enum ApprovalsSegment {
 /// ([AuthStore.canApprove]). A reader who may open only one gets that list
 /// with no control. Both pages stay mounted, so a filter or a scroll position
 /// survives switching between them.
+///
+/// The tab owns the ONE app bar over both pages, and the control lives in it,
+/// outside the [IndexedStack]. Drawn inside each page instead, the control a
+/// user activated would sit on the page being hidden — and an [IndexedStack]
+/// drops a hidden child's focus and semantics, so keyboard and screen-reader
+/// focus fell back to the top of the screen on every switch. Kept here, the
+/// same segment widget stays mounted across the switch and keeps its focus.
 class ApprovalsTabScreen extends StatefulWidget {
   const ApprovalsTabScreen({super.key});
 
@@ -43,36 +52,60 @@ class _ApprovalsTabScreenState extends State<ApprovalsTabScreen> {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    final segments = ApprovalsTabScreen.segmentsFor(AuthStore.instance);
-    if (segments.isEmpty) return const SizedBox.shrink();
-    // A role change can take the chosen page away: fall back to the first.
-    final selected = segments.contains(_selected) ? _selected! : segments.first;
-    final control = segments.length < 2
-        ? null
-        : _SegmentBar(
-            segments: segments,
-            selected: selected,
-            onSelected: (s) => setState(() => _selected = s),
-            labelOf: (s) => switch (s) {
-              ApprovalsSegment.toApprove => l.approvalsSegmentToApprove,
-              ApprovalsSegment.exceptions => l.approvalsSegmentExceptions,
-            },
-          );
-    return IndexedStack(
-      index: segments.indexOf(selected),
-      children: [
-        for (final s in segments)
-          switch (s) {
-            ApprovalsSegment.toApprove => ApprovalsScreen(
-              key: const ValueKey('approvals-segment-to-approve'),
-              segments: control,
-            ),
-            ApprovalsSegment.exceptions => ExceptionsScreen(
-              key: const ValueKey('approvals-segment-exceptions'),
-              segments: control,
+    // The bar follows the exception queue's selection mode, and the page set
+    // follows the reader's permissions.
+    return ListenableBuilder(
+      listenable: Listenable.merge([
+        AuthStore.instance,
+        ExceptionStore.instance,
+      ]),
+      builder: (context, _) {
+        final segments = ApprovalsTabScreen.segmentsFor(AuthStore.instance);
+        if (segments.isEmpty) return const SizedBox.shrink();
+        // A role change can take the chosen page away: fall back to the
+        // first.
+        final selected = segments.contains(_selected)
+            ? _selected!
+            : segments.first;
+        final control = segments.length < 2
+            ? null
+            : _SegmentBar(
+                segments: segments,
+                selected: selected,
+                onSelected: (s) => setState(() => _selected = s),
+                labelOf: (s) => switch (s) {
+                  ApprovalsSegment.toApprove => l.approvalsSegmentToApprove,
+                  ApprovalsSegment.exceptions => l.approvalsSegmentExceptions,
+                },
+              );
+        return Scaffold(
+          appBar: switch (selected) {
+            ApprovalsSegment.toApprove => WorkspaceAppBar(bottom: control),
+            // The queue's own bar: its select-multiple action, and while a
+            // selection is open its count bar, without the control.
+            ApprovalsSegment.exceptions => ExceptionsScreen.appBarFor(
+              l,
+              bottom: control,
             ),
           },
-      ],
+          body: IndexedStack(
+            index: segments.indexOf(selected),
+            children: [
+              for (final s in segments)
+                switch (s) {
+                  ApprovalsSegment.toApprove => const ApprovalsScreen(
+                    key: ValueKey('approvals-segment-to-approve'),
+                    embedded: true,
+                  ),
+                  ApprovalsSegment.exceptions => const ExceptionsScreen(
+                    key: ValueKey('approvals-segment-exceptions'),
+                    embedded: true,
+                  ),
+                },
+            ],
+          ),
+        );
+      },
     );
   }
 }

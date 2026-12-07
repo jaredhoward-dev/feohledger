@@ -14,15 +14,14 @@ import 'package:feohledger_mobile/widgets/invoice_list_tile.dart';
 import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
 /// The approvals queue: the invoices awaiting the caller's decision. It is a
-/// root of the Approvals tab (`ApprovalsTabScreen`), so it carries the
-/// workspace bar; [segments] is the tab's To approve / Exceptions switch,
-/// shown under it when the caller may open both.
+/// page of the Approvals tab (`ApprovalsTabScreen`), which owns the one app
+/// bar over both of its pages; [embedded] leaves the bar to it. Alone, the
+/// screen carries the workspace bar itself.
 class ApprovalsScreen extends StatefulWidget {
-  /// The Approvals tab's segment switch, or null when this list is the tab's
-  /// only page.
-  final PreferredSizeWidget? segments;
+  /// Whether a host draws the app bar instead of this screen.
+  final bool embedded;
 
-  const ApprovalsScreen({super.key, this.segments});
+  const ApprovalsScreen({super.key, this.embedded = false});
 
   @override
   State<ApprovalsScreen> createState() => _ApprovalsScreenState();
@@ -102,7 +101,7 @@ class _ApprovalsScreenState extends State<ApprovalsScreen>
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return Scaffold(
-      appBar: WorkspaceAppBar(bottom: widget.segments),
+      appBar: widget.embedded ? null : const WorkspaceAppBar(),
       body: ListenableBuilder(
         listenable: InvoiceStore.instance,
         builder: (context, _) {

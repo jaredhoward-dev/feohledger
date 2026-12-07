@@ -10,6 +10,7 @@ import 'package:http/testing.dart';
 import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
+import 'package:feohledger_mobile/main.dart';
 import 'package:feohledger_mobile/screens/approvals_tab_screen.dart';
 import 'package:feohledger_mobile/screens/home_screen.dart';
 import 'package:feohledger_mobile/screens/payment_queue_screen.dart';
@@ -85,6 +86,9 @@ Future<void> _pumpNarrow(
   addTearDown(tester.view.reset);
   await tester.pumpWidget(
     MaterialApp(
+      // The app's own theme, as `main.dart` builds it: what ships is what
+      // is measured.
+      theme: buildAppTheme(),
       locale: locale,
       localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
@@ -147,6 +151,7 @@ void main() {
 
         await tester.pumpWidget(
           MaterialApp(
+            theme: buildAppTheme(),
             locale: locale,
             localizationsDelegates: appLocalizationsDelegates,
             supportedLocales: AppLocalizations.supportedLocales,

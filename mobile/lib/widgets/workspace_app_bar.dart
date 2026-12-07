@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import 'package:feohledger_mobile/config.dart';
+import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/stores/org_currency_store.dart';
 import 'package:feohledger_mobile/widgets/notification_bell.dart';
 
@@ -14,8 +15,10 @@ import 'package:feohledger_mobile/widgets/notification_bell.dart';
 /// loaded once per session start by the home shell). Until it lands, and if
 /// the read fails or the app is offline, the bar shows the session's tenant
 /// slug instead — never an empty title and never a spinner — and swaps to the
-/// display name when it arrives. The avatar's letter follows whichever is
-/// shown. The bar itself starts no read.
+/// display name when it arrives. With neither (no session tenant, which a
+/// signed-in shell should never meet), it names the app rather than leave a
+/// blank title beside a "?". The avatar's letter follows whichever is shown.
+/// The bar itself starts no read.
 ///
 /// The title is not tappable and shows no dropdown arrow: there is no
 /// workspace switcher yet, and a control that does nothing is a dead end.
@@ -33,11 +36,13 @@ class WorkspaceAppBar extends StatelessWidget implements PreferredSizeWidget {
 
   const WorkspaceAppBar({super.key, this.actions = const [], this.bottom});
 
-  /// The workspace name shown as the title: the organization's display name
-  /// once loaded, else the session's tenant slug (empty only when signed out,
-  /// where no tab root is shown).
-  static String get workspaceName =>
-      OrgCurrencyStore.instance.name ?? AppConfig.tenantSlug ?? '';
+  /// The workspace name: the organization's display name once loaded, else
+  /// the session's tenant slug, else `null` (no session tenant).
+  static String? get workspaceName {
+    final slug = AppConfig.tenantSlug?.trim();
+    return OrgCurrencyStore.instance.name ??
+        (slug == null || slug.isEmpty ? null : slug);
+  }
 
   /// The avatar's letter: the name's first character, uppercased, or `?` for
   /// no name (the placeholder the settings profile avatar uses too).
@@ -61,7 +66,8 @@ class WorkspaceAppBar extends StatelessWidget implements PreferredSizeWidget {
       title: ListenableBuilder(
         listenable: OrgCurrencyStore.instance,
         builder: (context, _) {
-          final name = workspaceName;
+          final name =
+              workspaceName ?? AppLocalizations.of(context).shellAppName;
           return Row(
             children: [
               // The letter repeats the name beside it, so it is not announced.

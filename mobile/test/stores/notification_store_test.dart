@@ -191,6 +191,50 @@ void main() {
       expect(reads, 3);
     });
 
+    test('a re-read queued behind a read in flight is dropped with the '
+        'session too', () async {
+      var reads = 0;
+      final gate = Completer<void>();
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          reads++;
+          await gate.future;
+          return http.Response(jsonEncode({'unread': 9}), 200,
+              headers: {'content-type': 'application/json'});
+        }),
+      );
+      final first = store.refreshUnreadCount();
+      // Arrives while the first is in flight, so a second read is queued.
+      final queued = store.refreshUnreadCount();
+
+      store.reset();
+      gate.complete();
+      await Future.wait([first, queued]);
+
+      expect(reads, 1, reason: 'the queued re-read never starts');
+      expect(store.unread, 0);
+    });
+
+    test('a failed read does not hold up or poison the next call', () async {
+      var reads = 0;
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          reads++;
+          if (reads == 1) throw Exception('offline');
+          return http.Response(jsonEncode({'unread': 5}), 200,
+              headers: {'content-type': 'application/json'});
+        }),
+      );
+
+      await store.refreshUnreadCount();
+      expect(store.unread, 0, reason: 'nothing known yet, nothing set');
+
+      await store.refreshUnreadCount();
+
+      expect(reads, 2, reason: 'the next call reads afresh');
+      expect(store.unread, 5);
+    });
+
     test('a count still in flight when the session ends sets no badge',
         () async {
       final gate = Completer<void>();

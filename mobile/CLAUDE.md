@@ -209,24 +209,31 @@ The mobile app talks to the same FastAPI backend as the web frontend:
 
 The bottom bar is a Material 3 `NavigationBar`, **Home · Invoices · Approvals ·
 Pay · More** in fixed order (`home_screen.dart`). A tab the role cannot use is
-**left out, never greyed, and nothing takes its place**; look a tab's index up
-from the built list (`HomeScreen.tabsFor`), never a literal:
+**left out, never greyed, and nothing takes its place**. The shell keeps the
+selected **`HomeTab`**, never an index, and derives the index from the built
+list (`HomeScreen.tabsFor`) at build; it listens to `AuthStore`, so a
+permission change re-forms the bar, and a selected tab that disappears falls
+back to Home. Each tab's subtree carries a `GlobalKey`: `IndexedStack` wraps
+its children in unkeyed scopes, so without one a tab-set change rebuilds every
+tab after it from scratch:
 
 | Tab | Visible to |
 |-----|-----------|
 | Home (dashboard) | All roles |
 | Invoices | All roles |
-| Approvals | `canApproveInvoice \|\| canApprove`. Its two segments carry their own gates: **To approve** on `canApproveInvoice` — anyone holding `invoice.approve` (Admin, AP Manager, CFO by default, or a custom role, read from `/auth/me`'s `permissions`); **Exceptions** on `canApprove` (Admin, AP Manager). One permitted segment shows alone, with no control. The gate is for the tab only: Approve / Reject on an invoice come from the server's verdict, never this gate — the detail bar from `GET /api/invoices/{id}/review-actions` (a placeholder while it loads, "couldn't check" when the read fails), the queue swipe from the list's `review_actions` |
+| Approvals | `canApproveInvoice \|\| canApprove`. Its two segments carry their own gates: **To approve** on `canApproveInvoice` — anyone holding `invoice.approve` (Admin, AP Manager, CFO by default, or a custom role, read from `/auth/me`'s `permissions`); **Exceptions** on `canApprove` (Admin, AP Manager). One permitted segment shows alone, with no control. The control is one widget in the tab's own bar, outside the `IndexedStack` of pages (a control inside a page loses focus when its page is hidden). The gate is for the tab only: Approve / Reject on an invoice come from the server's verdict, never this gate — the detail bar from `GET /api/invoices/{id}/review-actions` (a placeholder while it loads, "couldn't check" when the read fails), the queue swipe from the list's `review_actions` |
 | Pay (Queue · Runs · History) | Admin, AP Manager, CFO (`canViewPayments`) |
 | More | All roles |
 
 **Every tab root's app bar is `WorkspaceAppBar`** (`lib/widgets/`): the
 workspace name as the title — the organization's display name
 (`OrgCurrencyStore.name`, read once per session by `HomeScreen`), the tenant
-slug until it loads or when it can't — no page title, the screen's own actions, then the
-`NotificationBell`. A screen **pushed** as a route keeps a plain `AppBar` with
-its own title and back arrow; a screen used both ways says which with a
-constructor flag (`PaymentQueueScreen.tabRoot`). Bottom-bar labels, Pay's tabs
+slug until it loads or when it can't, the app's name with neither — no page
+title, the screen's own actions, then the `NotificationBell`. A screen
+**pushed** as a route keeps a plain `AppBar` with its own title and back
+arrow; a screen used both ways says which with a constructor flag
+(`PaymentQueueScreen.tabRoot`; `ApprovalsScreen` / `ExceptionsScreen`
+`embedded`, where the Approvals tab draws the bar). Bottom-bar labels, Pay's tabs
 and the Approvals segments must fit on one line at 360dp, text ×1.3, in every
 catalogue — `test/screens/home_nav_fit_test.dart` measures them with the real
 Roboto faces; a label that does not fit gets a shorter correct word, never

@@ -11,9 +11,6 @@ class AppLocalizationsEs extends AppLocalizations {
   AppLocalizationsEs([String locale = 'es']) : super(locale);
 
   @override
-  String get navDashboard => 'Panel';
-
-  @override
   String get navInvoices => 'Facturas';
 
   @override
@@ -23,16 +20,10 @@ class AppLocalizationsEs extends AppLocalizations {
   String get navApprovals => 'Aprobar';
 
   @override
-  String get navExceptions => 'Excepciones';
-
-  @override
   String get navVendors => 'Proveedores';
 
   @override
   String get navPay => 'Pagar';
-
-  @override
-  String get navPayments => 'Pagos';
 
   @override
   String get navSettings => 'Ajustes';
@@ -104,9 +95,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get settingsLanguageSystem => 'Predeterminado del sistema';
-
-  @override
-  String get dashboardTitle => 'Panel';
 
   @override
   String get dashboardTotalInvoices => 'Total de facturas';
@@ -226,9 +214,6 @@ class AppLocalizationsEs extends AppLocalizations {
     );
     return '$_temp0';
   }
-
-  @override
-  String get invoicesTitle => 'Facturas';
 
   @override
   String get invoicesSearchHint => 'Buscar facturas…';
@@ -424,9 +409,6 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get exceptionsTitle => 'Excepciones';
-
-  @override
   String get exceptionsFilterOpen => 'Abiertas';
 
   @override
@@ -466,9 +448,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get exceptionActionFailed => 'Acción fallida';
 
   @override
-  String get paymentsTitle => 'Pagos';
-
-  @override
   String get paymentsEmpty => 'No hay pagos';
 
   @override
@@ -490,9 +469,6 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get paymentStatusCancelled => 'Cancelado';
-
-  @override
-  String get approvalsTitle => 'Aprobaciones pendientes';
 
   @override
   String get approvalsAllCaughtUp => '¡Todo al día!';
@@ -2832,46 +2808,6 @@ class AppLocalizationsEs extends AppLocalizations {
   }
 
   @override
-  String get settingsProcurement => 'Compras';
-
-  @override
-  String get settingsInspections => 'Inspecciones de calidad';
-
-  @override
-  String get settingsInspectionsHint =>
-      'Registrar y consultar inspecciones del cotejo de 4 vías';
-
-  @override
-  String get settingsAdministration => 'Administración';
-
-  @override
-  String get settingsAdminUsers => 'Gestión de usuarios';
-
-  @override
-  String get settingsAdminUsersHint => 'Roles, activar / desactivar usuarios';
-
-  @override
-  String get settingsAdminOrg => 'Ajustes de la organización';
-
-  @override
-  String get settingsAdminOrgHint =>
-      'Perfil de la empresa, valores por defecto de facturas';
-
-  @override
-  String get settingsAdminWorkflows => 'Flujos de trabajo';
-
-  @override
-  String get settingsAdminWorkflowsHint =>
-      'Ver definiciones de flujo y sus pasos';
-
-  @override
-  String get settingsAdaptive => 'Flujos adaptativos';
-
-  @override
-  String get settingsAdaptiveHint =>
-      'Patrones de aprobación, anomalías, sugerencias';
-
-  @override
   String get settingsHelp => 'Ayuda';
 
   @override
@@ -4794,9 +4730,6 @@ class AppLocalizationsEs extends AppLocalizations {
   String get grRecordFailed => 'Error al registrar la recepción';
 
   @override
-  String get settingsGoodsReceipt => 'Registrar recepción';
-
-  @override
   String codedRefusalGoodsReceiptPoCancelled(String poNumber) {
     return 'La orden de compra $poNumber está cancelada; no se puede recibir nada contra ella.';
   }
@@ -4825,10 +4758,6 @@ class AppLocalizationsEs extends AppLocalizations {
   @override
   String get codedRefusalGoodsReceiptIdempotencyReused =>
       'Esta solicitud ya se usó para otra orden de compra. Vuelva a abrir el formulario e inténtelo de nuevo.';
-
-  @override
-  String get settingsGoodsReceiptHint =>
-      'Registrar una entrega contra una orden de compra';
 
   @override
   String get grRecordSegregationNote =>

@@ -1,5 +1,4 @@
 {
-  "navDashboard": "Dashboard",
   "navInvoices": "Invoices",
   "@navInvoices": {
     "description": "The Invoices tab's label in the bottom bar. Five tabs share a 360dp-wide bar (about 72dp each) and the label must fit on one line at 1.3x text: test/screens/home_nav_fit_test.dart measures it. A shorter correct word beats a longer exact one."
@@ -9,13 +8,11 @@
   "@navApprovals": {
     "description": "The Approvals tab's label in the bottom bar (invoices to approve, and exceptions). A verb, like Pay: 'Approvals' is 2dp too wide at 1.3x text on a 360dp phone. Same width limit as navInvoices."
   },
-  "navExceptions": "Exceptions",
   "navVendors": "Vendors",
   "navPay": "Pay",
   "@navPay": {
     "description": "The Pay tab's label in the bottom bar. Same width limit as navInvoices."
   },
-  "navPayments": "Payments",
   "navSettings": "Settings",
   "shellAppName": "FeohLedger",
   "commonSave": "Save",
@@ -39,7 +36,6 @@
   "settingsLanguage": "Language",
   "settingsLanguageHint": "Choose the language used across the app. Your choice is saved on this device.",
   "settingsLanguageSystem": "System default",
-  "dashboardTitle": "Dashboard",
   "dashboardTotalInvoices": "Total Invoices",
   "dashboardUpcoming": "Upcoming",
   "dashboardForReview": "For Review",
@@ -118,7 +114,6 @@
       }
     }
   },
-  "invoicesTitle": "Invoices",
   "invoicesSearchHint": "Search invoices...",
   "invoicesSearchAria": "Search invoices",
   "invoicesAdvancedSearch": "Advanced Search",
@@ -227,7 +222,6 @@
       }
     }
   },
-  "exceptionsTitle": "Exceptions",
   "exceptionsFilterOpen": "Open",
   "exceptionsFilterEscalated": "Escalated",
   "exceptionsFilterResolved": "Resolved",
@@ -241,7 +235,6 @@
   "exceptionEscalated": "Exception escalated",
   "exceptionDismissed": "Exception dismissed",
   "exceptionActionFailed": "Action failed",
-  "paymentsTitle": "Payments",
   "paymentsEmpty": "No payments",
   "paymentsLoadErrorPrefix": "Couldn't load payments: {error}",
   "@paymentsLoadErrorPrefix": {
@@ -257,7 +250,6 @@
   "paymentStatusCompleted": "Completed",
   "paymentStatusFailed": "Failed",
   "paymentStatusCancelled": "Cancelled",
-  "approvalsTitle": "Pending Approvals",
   "approvalsAllCaughtUp": "All caught up!",
   "approvalsNoneWaiting": "No invoices waiting for approval",
   "approvalsPendingCount": "{count, plural, one {{count} invoice pending} other {{count} invoices pending}}",
@@ -2305,18 +2297,6 @@
       }
     }
   },
-  "settingsProcurement": "Procurement",
-  "settingsInspections": "Quality Inspections",
-  "settingsInspectionsHint": "Record and review 4-way match inspections",
-  "settingsAdministration": "Administration",
-  "settingsAdminUsers": "User Management",
-  "settingsAdminUsersHint": "Roles, activate / deactivate users",
-  "settingsAdminOrg": "Organization Settings",
-  "settingsAdminOrgHint": "Company profile, invoice defaults",
-  "settingsAdminWorkflows": "Workflows",
-  "settingsAdminWorkflowsHint": "View workflow definitions and steps",
-  "settingsAdaptive": "Adaptive Workflows",
-  "settingsAdaptiveHint": "Approval patterns, anomalies, suggestions",
   "settingsHelp": "Help",
   "settingsHelpHint": "Guides for your workspace, opened in your browser",
   "settingsHelpUnavailable": "Couldn't open the help centre. Sign in to your workspace on the web and open Help there.",
@@ -4378,10 +4358,6 @@
   "@grRecordFailed": {
     "description": "Goods-receipt record form; mirrors web `goodsReceipts.toast.recordFailed`."
   },
-  "settingsGoodsReceipt": "Record receipt",
-  "@settingsGoodsReceipt": {
-    "description": "Goods-receipt record form; mirrors web `goodsReceipts.record.action`."
-  },
   "codedRefusalGoodsReceiptPoCancelled": "Purchase order {poNumber} is cancelled; nothing can be received against it.",
   "@codedRefusalGoodsReceiptPoCancelled": {
     "description": "Goods-receipt record form; mirrors web `refusal.goodsReceiptPoCancelled`.",
@@ -4419,10 +4395,6 @@
   "codedRefusalGoodsReceiptIdempotencyReused": "This request was already used for a different purchase order. Reopen the form and try again.",
   "@codedRefusalGoodsReceiptIdempotencyReused": {
     "description": "Goods-receipt record form; mirrors web `refusal.goodsReceiptIdempotencyReused`."
-  },
-  "settingsGoodsReceiptHint": "Count a delivery in against a purchase order",
-  "@settingsGoodsReceiptHint": {
-    "description": "Settings → Procurement: subtitle of the record-goods-receipt entry."
   },
   "grRecordSegregationNote": "Segregation of duties: once you record this receipt, you can't approve an invoice billed against this purchase order, and a receipt you record after approving one doesn't release it.",
   "@grRecordSegregationNote": {

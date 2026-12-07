@@ -108,12 +108,6 @@ abstract class AppLocalizations {
     Locale('pt', 'BR'),
   ];
 
-  /// No description provided for @navDashboard.
-  ///
-  /// In en, this message translates to:
-  /// **'Dashboard'**
-  String get navDashboard;
-
   /// The Invoices tab's label in the bottom bar. Five tabs share a 360dp-wide bar (about 72dp each) and the label must fit on one line at 1.3x text: test/screens/home_nav_fit_test.dart measures it. A shorter correct word beats a longer exact one.
   ///
   /// In en, this message translates to:
@@ -132,12 +126,6 @@ abstract class AppLocalizations {
   /// **'Approve'**
   String get navApprovals;
 
-  /// No description provided for @navExceptions.
-  ///
-  /// In en, this message translates to:
-  /// **'Exceptions'**
-  String get navExceptions;
-
   /// No description provided for @navVendors.
   ///
   /// In en, this message translates to:
@@ -149,12 +137,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Pay'**
   String get navPay;
-
-  /// No description provided for @navPayments.
-  ///
-  /// In en, this message translates to:
-  /// **'Payments'**
-  String get navPayments;
 
   /// No description provided for @navSettings.
   ///
@@ -293,12 +275,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'System default'**
   String get settingsLanguageSystem;
-
-  /// No description provided for @dashboardTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Dashboard'**
-  String get dashboardTitle;
 
   /// No description provided for @dashboardTotalInvoices.
   ///
@@ -449,12 +425,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{count, plural, one {{count} at face value} other {{count} at face value}}'**
   String dashboardVendorFaceValueCount(int count);
-
-  /// No description provided for @invoicesTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Invoices'**
-  String get invoicesTitle;
 
   /// No description provided for @invoicesSearchHint.
   ///
@@ -774,12 +744,6 @@ abstract class AppLocalizations {
   /// **'ERP sync failed: {error}'**
   String vendorSyncFailed(String error);
 
-  /// No description provided for @exceptionsTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Exceptions'**
-  String get exceptionsTitle;
-
   /// No description provided for @exceptionsFilterOpen.
   ///
   /// In en, this message translates to:
@@ -858,12 +822,6 @@ abstract class AppLocalizations {
   /// **'Action failed'**
   String get exceptionActionFailed;
 
-  /// No description provided for @paymentsTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Payments'**
-  String get paymentsTitle;
-
   /// No description provided for @paymentsEmpty.
   ///
   /// In en, this message translates to:
@@ -905,12 +863,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Cancelled'**
   String get paymentStatusCancelled;
-
-  /// No description provided for @approvalsTitle.
-  ///
-  /// In en, this message translates to:
-  /// **'Pending Approvals'**
-  String get approvalsTitle;
 
   /// No description provided for @approvalsAllCaughtUp.
   ///
@@ -4338,78 +4290,6 @@ abstract class AppLocalizations {
   /// **'Assigned to {name}'**
   String exceptionDetailAssignedTo(String name);
 
-  /// No description provided for @settingsProcurement.
-  ///
-  /// In en, this message translates to:
-  /// **'Procurement'**
-  String get settingsProcurement;
-
-  /// No description provided for @settingsInspections.
-  ///
-  /// In en, this message translates to:
-  /// **'Quality Inspections'**
-  String get settingsInspections;
-
-  /// No description provided for @settingsInspectionsHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Record and review 4-way match inspections'**
-  String get settingsInspectionsHint;
-
-  /// No description provided for @settingsAdministration.
-  ///
-  /// In en, this message translates to:
-  /// **'Administration'**
-  String get settingsAdministration;
-
-  /// No description provided for @settingsAdminUsers.
-  ///
-  /// In en, this message translates to:
-  /// **'User Management'**
-  String get settingsAdminUsers;
-
-  /// No description provided for @settingsAdminUsersHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Roles, activate / deactivate users'**
-  String get settingsAdminUsersHint;
-
-  /// No description provided for @settingsAdminOrg.
-  ///
-  /// In en, this message translates to:
-  /// **'Organization Settings'**
-  String get settingsAdminOrg;
-
-  /// No description provided for @settingsAdminOrgHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Company profile, invoice defaults'**
-  String get settingsAdminOrgHint;
-
-  /// No description provided for @settingsAdminWorkflows.
-  ///
-  /// In en, this message translates to:
-  /// **'Workflows'**
-  String get settingsAdminWorkflows;
-
-  /// No description provided for @settingsAdminWorkflowsHint.
-  ///
-  /// In en, this message translates to:
-  /// **'View workflow definitions and steps'**
-  String get settingsAdminWorkflowsHint;
-
-  /// No description provided for @settingsAdaptive.
-  ///
-  /// In en, this message translates to:
-  /// **'Adaptive Workflows'**
-  String get settingsAdaptive;
-
-  /// No description provided for @settingsAdaptiveHint.
-  ///
-  /// In en, this message translates to:
-  /// **'Approval patterns, anomalies, suggestions'**
-  String get settingsAdaptiveHint;
-
   /// No description provided for @settingsHelp.
   ///
   /// In en, this message translates to:
@@ -6937,12 +6817,6 @@ abstract class AppLocalizations {
   /// **'Failed to record the goods receipt'**
   String get grRecordFailed;
 
-  /// Goods-receipt record form; mirrors web `goodsReceipts.record.action`.
-  ///
-  /// In en, this message translates to:
-  /// **'Record receipt'**
-  String get settingsGoodsReceipt;
-
   /// Goods-receipt record form; mirrors web `refusal.goodsReceiptPoCancelled`.
   ///
   /// In en, this message translates to:
@@ -6984,12 +6858,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'This request was already used for a different purchase order. Reopen the form and try again.'**
   String get codedRefusalGoodsReceiptIdempotencyReused;
-
-  /// Settings → Procurement: subtitle of the record-goods-receipt entry.
-  ///
-  /// In en, this message translates to:
-  /// **'Count a delivery in against a purchase order'**
-  String get settingsGoodsReceiptHint;
 
   /// Note on the goods-receipt form: the receiver may not approve invoices on this PO (backend decisions §267, §389).
   ///

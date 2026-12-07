@@ -152,7 +152,7 @@ String _runStatusLabel(AppLocalizations l, PaymentRun run) =>
 /// server's execution mode (`GET /api/payments/execution-mode`) decides
 /// whether Execute is offered at all — failing closed while unknown — and a
 /// confirmed record-only tenant gets a one-sentence note saying so, leading
-/// each tab's list and scrolling away with it (so it does not hold height
+/// the Queue and Runs lists and scrolling away with them (so it does not hold height
 /// above the rows at large text sizes). "Record as paid" is offered in BOTH
 /// modes, as on the web: per queue row from the row's own
 /// `record_outside_refusal`, and per run from the run detail's

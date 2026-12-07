@@ -11,10 +11,12 @@ import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/approvals_screen.dart';
+import 'package:feohledger_mobile/screens/dashboard_screen.dart';
 import 'package:feohledger_mobile/screens/exceptions_screen.dart';
 import 'package:feohledger_mobile/screens/home_screen.dart';
 import 'package:feohledger_mobile/screens/invoices_screen.dart';
 import 'package:feohledger_mobile/screens/more_screen.dart';
+import 'package:feohledger_mobile/screens/payment_queue_screen.dart';
 import 'package:feohledger_mobile/screens/payments_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
@@ -571,6 +573,107 @@ void main() {
 
     expect(find.byType(PaymentsScreen).hitTestable(), findsOneWidget);
     expect(find.text('No payments'), findsOneWidget);
+  });
+
+  // ── A permission change under the shell ──────────────────────────────
+  //
+  // `/auth/me` is re-read while the app runs (resume, the legal step), and a
+  // role edited on the web changes the tab set under a user who is already
+  // somewhere. The shell tracks the selected tab, not a position.
+
+  /// Re-reads the profile as [roles] / [permissions], the way a resume does.
+  Future<void> refreshAs(
+    WidgetTester tester,
+    List<String> roles, {
+    List<String>? permissions,
+  }) async {
+    ApiClient().debugConfigure(
+      client: _homeClient(roles, permissions: permissions),
+    );
+    await AuthStore.instance.refreshProfile();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+
+  String selectedLabel(WidgetTester tester) =>
+      navLabels(tester)[selectedIndex(tester)];
+
+  testWidgets('gaining Approvals while on More stays on More',
+      (tester) async {
+    await loginAs(['ap_clerk']);
+    await pumpHome(tester);
+    await tester.tap(navItem('More'));
+    await tester.pump();
+    expect(selectedLabel(tester), 'More');
+
+    // Granted invoice.approve: a tab appears ahead of More.
+    await refreshAs(tester, ['ap_clerk', 'approver'],
+        permissions: ['invoice.approve']);
+
+    expect(navLabels(tester), ['Home', 'Invoices', 'Approve', 'More']);
+    expect(selectedLabel(tester), 'More');
+    expect(find.byType(MoreScreen).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('losing Pay while on Pay goes to Home, not whatever slid into '
+      'its place', (tester) async {
+    await loginAs(['cfo']);
+    await pumpHome(tester);
+    await tester.tap(navItem('Pay'));
+    await tester.pump();
+    expect(selectedLabel(tester), 'Pay');
+
+    await refreshAs(tester, ['ap_clerk']);
+
+    expect(navLabels(tester), ['Home', 'Invoices', 'More']);
+    expect(selectedLabel(tester), 'Home');
+    expect(find.byType(DashboardScreen).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('a tab that survives a tab-set change keeps its state',
+      (tester) async {
+    // A CFO holding invoice.approve: Home, Invoices, Approve, Pay, More.
+    await loginAs(['cfo'], permissions: ['invoice.approve']);
+    await pumpHome(tester);
+    await tester.tap(navItem('Pay'));
+    await tester.pump(const Duration(milliseconds: 50));
+    // Leave Pay on its Runs tab: state a rebuild would lose.
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('pay-tabs')),
+        matching: find.text('Runs'),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    // More is a hidden tab (offstage) but mounted.
+    final payState = tester.state(find.byType(PaymentQueueScreen));
+    final moreState = tester.state(
+      find.byType(MoreScreen, skipOffstage: false),
+    );
+
+    // invoice.approve withdrawn: Approve, AHEAD of Pay and More, goes away,
+    // so both move down a position.
+    await refreshAs(tester, ['cfo'], permissions: <String>[]);
+
+    expect(navLabels(tester), ['Home', 'Invoices', 'Pay', 'More']);
+    expect(selectedLabel(tester), 'Pay');
+    expect(
+      tester.state(find.byType(PaymentQueueScreen)),
+      same(payState),
+      reason: 'Pay was moved, not rebuilt',
+    );
+    expect(
+      tester.state(find.byType(MoreScreen, skipOffstage: false)),
+      same(moreState),
+    );
+    expect(
+      tester
+          .widget<TabBar>(find.byKey(const ValueKey('pay-tabs')))
+          .controller!
+          .index,
+      PaymentQueueScreen.runsTab,
+      reason: 'still on Runs',
+    );
   });
 
   // ── The Overdue tap-through ──────────────────────────────────────────

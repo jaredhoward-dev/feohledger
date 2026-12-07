@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -10,9 +11,16 @@ import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/config.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
+import 'package:feohledger_mobile/main.dart';
+import 'package:feohledger_mobile/screens/invoices_screen.dart';
+import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/services/session.dart';
+import 'package:feohledger_mobile/stores/auth_store.dart';
+import 'package:feohledger_mobile/stores/invoice_store.dart';
 import 'package:feohledger_mobile/stores/org_currency_store.dart';
 import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
+
+import '../support/real_fonts.dart';
 
 http.Response _org({String name = 'Northwind Traders'}) => http.Response(
   jsonEncode({
@@ -130,4 +138,143 @@ void main() {
     expect(title(tester), 'acme');
     expect(initial(tester), 'A');
   });
+
+  testWidgets('with neither a name nor a slug it names the app, not a blank', (
+    tester,
+  ) async {
+    AppConfig.tenantSlug = null;
+
+    await pumpBar(tester);
+
+    expect(title(tester), 'FeohLedger');
+    expect(initial(tester), 'F');
+  });
+
+  testWidgets('the app-name fallback is the localized one', (tester) async {
+    AppConfig.tenantSlug = null;
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('ja'),
+        localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const Scaffold(appBar: WorkspaceAppBar()),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      title(tester),
+      lookupAppLocalizations(const Locale('ja')).shellAppName,
+    );
+  });
+
+  // The Invoices tab carries the most actions (select multiple, advanced
+  // search, capture, then the bell). A long workspace name may ellipsize, but
+  // it must not push an action off the screen or squeeze one below 48dp, and
+  // a screen reader still gets the whole name.
+  group('a long name on the Invoices tab at 360dp', () {
+    const longName =
+        'Consolidated Northwestern Agricultural Equipment '
+        'Distributors of America Limited';
+
+    setUpAll(() async {
+      await loadRealRobotoFonts();
+      OfflineStore.instance.debugUseMemory();
+    });
+
+    for (final scale in [1.0, 1.3]) {
+      testWidgets('text x$scale', (tester) async {
+        final handle = tester.ensureSemantics();
+        tester.view.devicePixelRatio = 1.0;
+        tester.view.physicalSize = const Size(360, 800);
+        addTearDown(tester.view.reset);
+        InvoiceStore.instance.reset();
+        await OfflineStore.instance.clear();
+        FlutterSecureStorage.setMockInitialValues({});
+        ApiClient().debugConfigure(
+          client: MockClient((req) async {
+            final path = req.url.path;
+            if (path == '/api/auth/login') {
+              return _json({'access_token': 'tok'});
+            }
+            if (path == '/api/auth/me') {
+              return _json({
+                'id': 'u1',
+                'email': 'a@acme.com',
+                'full_name': 'A',
+                'organization_id': 'org1',
+                'roles': ['admin'],
+                'permissions': ['invoice.approve'],
+              });
+            }
+            if (path == '/api/organization') return _org(name: longName);
+            if (path == '/api/invoices') {
+              return _json({'items': <Object>[], 'total': 0});
+            }
+            return http.Response('not found', 404);
+          }),
+        );
+        await AuthStore.instance.login('a@acme.com', 'pw', 'acme');
+        addTearDown(AuthStore.instance.reset);
+        await OrgCurrencyStore.instance.ensureLoaded();
+
+        await tester.pumpWidget(
+          MaterialApp(
+            theme: buildAppTheme(),
+            localizationsDelegates: appLocalizationsDelegates,
+            supportedLocales: AppLocalizations.supportedLocales,
+            builder: (context, child) => MediaQuery(
+              data: MediaQuery.of(context)
+                  .copyWith(textScaler: TextScaler.linear(scale)),
+              child: child!,
+            ),
+            home: const InvoicesScreen(),
+          ),
+        );
+        for (var i = 0; i < 5; i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+
+        // A RenderFlex overflow is reported as an exception.
+        expect(tester.takeException(), isNull);
+        expect(title(tester), longName);
+
+        final bar = find.byKey(const ValueKey('workspace-app-bar'));
+        final actions = find.descendant(
+          of: bar,
+          matching: find.byType(IconButton),
+        );
+        // Select multiple, advanced search, capture, notifications.
+        expect(actions, findsNWidgets(4));
+        for (final action in actions.evaluate()) {
+          final rect = tester.getRect(find.byWidget(action.widget));
+          expect(rect.width, greaterThanOrEqualTo(48), reason: '$rect');
+          expect(rect.height, greaterThanOrEqualTo(48), reason: '$rect');
+          expect(rect.left, greaterThanOrEqualTo(0), reason: '$rect');
+          expect(rect.right, lessThanOrEqualTo(360), reason: '$rect');
+        }
+        // The name gave way, not the actions; the avatar is whole.
+        final nameRect = tester.getRect(
+          find.byKey(const ValueKey('workspace-name')),
+        );
+        expect(
+          nameRect.right,
+          lessThanOrEqualTo(tester.getRect(actions.first).left),
+        );
+        expect(
+          tester.getSize(find.byKey(const ValueKey('workspace-avatar'))),
+          const Size(32, 32),
+        );
+        // Ellipsized on screen, whole for a screen reader.
+        expect(find.bySemanticsLabel(longName), findsOneWidget);
+        handle.dispose();
+      });
+    }
+  });
 }
+
+http.Response _json(Object body) => http.Response(
+  jsonEncode(body),
+  200,
+  headers: {'content-type': 'application/json'},
+);
