@@ -132,6 +132,23 @@ class Organization(Base, TimestampMixin):
         UUID(as_uuid=True), nullable=True, default=None
     )
 
+    # The workspace's OWNER: one membership, and nothing but the owner's own
+    # act (a transfer), the operator's script or a partner handover changes
+    # it (decisions §703, Owner model). Every read and write goes through
+    # `services/workspace_owner`. Not a foreign key: the guards there keep the
+    # membership from being removed while it owns the workspace. NULL for a
+    # workspace with no owner (none had an active admin at migration 0171, or
+    # a partner's interim owner left before the named owner joined).
+    owner_membership_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True, default=None
+    )
+    # A partner-created workspace whose named owner already had an account and
+    # has not accepted their invitation yet: that address becomes the owner
+    # when it does (`membership_invitations.makes_owner`). NULL otherwise.
+    owner_handover_email: Mapped[str | None] = mapped_column(
+        String(320), nullable=True, default=None
+    )
+
     # Relationships (only users live in control-plane DB alongside orgs)
     users: Mapped[list["User"]] = relationship(back_populates="organization")  # noqa: F821
     children: Mapped[list["Organization"]] = relationship(

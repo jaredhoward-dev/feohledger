@@ -136,3 +136,11 @@ class MembershipInvitation(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Accepting it makes the person the workspace's OWNER (decisions §703,
+    # Owner model): the invitation a partner's provisioning sends the client
+    # it named as owner when that address already had an account. Honoured
+    # only while ``organizations.owner_handover_email`` still names its
+    # address (``services/workspace_owner``).
+    makes_owner: Mapped[bool] = mapped_column(
+        nullable=False, default=False, server_default=text("false")
+    )

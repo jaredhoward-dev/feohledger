@@ -53,9 +53,28 @@ async def _exists(engine) -> bool:
         ).scalar() is not None
 
 
+async def _owners(engine) -> dict:
+    async with engine.connect() as conn:
+        return dict(
+            (await conn.execute(text("SELECT id, owner_membership_id FROM organizations"))).all()
+        )
+
+
+async def _restore_owners(engine, owners: dict) -> None:
+    """The backfill gives the harness workspaces an owner; the rest of the run
+    expects what they had (none), so put each value back."""
+    async with engine.begin() as conn:
+        for org_id, owner in owners.items():
+            await conn.execute(
+                text("UPDATE organizations SET owner_membership_id = :o WHERE id = :id"),
+                {"o": owner, "id": org_id},
+            )
+
+
 async def test_0171_builds_the_table_its_index_and_keys_and_downgrades(realdb):
     mig = _load()
     engine = create_async_engine(realdb.control_db_url())
+    owners = await _owners(engine)
     try:
         await _run(engine, mig.downgrade)
         assert not await _exists(engine)
@@ -145,6 +164,94 @@ async def test_0171_builds_the_table_its_index_and_keys_and_downgrades(realdb):
         assert not await _exists(engine)
     finally:
         await _run(engine, mig.upgrade)
+        await _restore_owners(engine, owners)
+        await engine.dispose()
+
+
+async def test_0171_backfills_each_workspace_owner_to_its_earliest_active_admin(realdb):
+    """The owner model (§703): each workspace's owner is the membership of
+    its earliest-created active admin (active membership, active account,
+    the system admin role); a workspace with none stays NULL; a re-run keeps
+    what is set."""
+    mig = _load()
+    a, b = realdb.info("a"), realdb.info("b")
+    engine = create_async_engine(realdb.control_db_url())
+    owners = await _owners(engine)
+
+    async def _membership_of(conn, user_id, org_id):
+        return (
+            await conn.execute(
+                text("SELECT id FROM memberships WHERE user_id = :u AND organization_id = :o"),
+                {"u": user_id, "o": org_id},
+            )
+        ).scalar_one()
+
+    second_admin = uuid.uuid4()
+    second_membership = uuid.uuid4()
+    try:
+        async with engine.begin() as conn:
+            a_admin = await _membership_of(conn, a.users["admin"], a.org_id)
+            b_admin = await _membership_of(conn, b.users["admin"], b.org_id)
+            admin_role = (
+                await conn.execute(
+                    text("SELECT id FROM roles WHERE name = 'admin' AND organization_id IS NULL")
+                )
+            ).scalar_one()
+            # b's only admin deactivated: b has no active admin, so no owner.
+            await conn.execute(
+                text("UPDATE memberships SET is_active = false WHERE id = :m"), {"m": b_admin}
+            )
+        # A second, LATER admin of a: not the owner.
+        from app.models.membership import Membership
+        from app.models.user import User, UserRole
+
+        async with realdb.control_sessionmaker()() as s:
+            s.add(
+                User(
+                    id=second_admin,
+                    email=f"later-{second_admin.hex[:8]}@example.test",
+                    full_name="Later",
+                    is_active=True,
+                    organization_id=a.org_id,
+                )
+            )
+            await s.flush()
+            s.add(
+                Membership(
+                    id=second_membership,
+                    user_id=second_admin,
+                    organization_id=a.org_id,
+                    created_at=datetime.now(UTC) + timedelta(days=1),
+                    accepted_at=datetime.now(UTC),
+                )
+            )
+            await s.flush()
+            s.add(UserRole(membership_id=second_membership, role_id=admin_role))
+            await s.commit()
+        await _run(engine, mig.downgrade)
+        await _run(engine, mig.upgrade)
+        after = await _owners(engine)
+        assert after[a.org_id] == a_admin
+        assert after[b.org_id] is None
+        # Idempotent, and a set owner is kept.
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE organizations SET owner_membership_id = :m WHERE id = :o"),
+                {"m": second_membership, "o": a.org_id},
+            )
+        await _run(engine, mig.upgrade)
+        assert (await _owners(engine))[a.org_id] == second_membership
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "UPDATE memberships SET is_active = true "
+                    "WHERE user_id = :u AND organization_id = :o"
+                ),
+                {"u": b.users["admin"], "o": b.org_id},
+            )
+            await conn.execute(text("DELETE FROM users WHERE id = :id"), {"id": second_admin})
+        await _restore_owners(engine, owners)
         await engine.dispose()
 
 

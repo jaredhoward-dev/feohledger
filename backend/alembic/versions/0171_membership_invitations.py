@@ -16,6 +16,14 @@ membership already ended, so an invitation sent after the deploy can bring
 the person back and none sent before can) and ``invite_expires_at``; and
 ``organizations.partner_link_via``, backfilled from ``provisioned_by_org_id``.
 
+The workspace owner (§703, "Owner model"): ``organizations.owner_membership_id``
+(no foreign key; ``services/workspace_owner`` guards it) backfilled to the
+membership of each workspace's earliest-created active admin (active
+membership, active account, the system ``admin`` role; by
+``memberships.created_at, memberships.id``), NULL where there is none;
+``organizations.owner_handover_email`` (a partner-created workspace whose named
+owner has not joined yet) and ``membership_invitations.makes_owner``.
+
 Revision ID: 0171_membership_invitations
 Revises: 0170_membership_roles
 Create Date: 2026-12-07
@@ -81,6 +89,7 @@ def upgrade() -> None:
             accepted_at timestamptz,
             accepted_user_id uuid,
             revoked_at timestamptz,
+            makes_owner boolean NOT NULL DEFAULT false,
             CONSTRAINT membership_invitations_pkey PRIMARY KEY (id),
             CONSTRAINT membership_invitations_token_hash_key UNIQUE (token_hash),
             CONSTRAINT ck_membership_invitations_via CHECK (via IN ('admin', 'partner')),
@@ -131,12 +140,42 @@ def upgrade() -> None:
         "ON membership_invitations (organization_id, lower(email)) "
         "WHERE accepted_at IS NULL AND revoked_at IS NULL"
     )
+    # The workspace owner (decisions §703, Owner model). A table built by an
+    # earlier copy of this revision gains the invitation column too.
+    op.execute(
+        "ALTER TABLE membership_invitations "
+        "ADD COLUMN IF NOT EXISTS makes_owner boolean NOT NULL DEFAULT false"
+    )
+    op.execute("ALTER TABLE organizations ADD COLUMN IF NOT EXISTS owner_membership_id uuid")
+    op.execute(
+        "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS owner_handover_email varchar(320)"
+    )
+    # Each workspace's earliest-created active admin owns it; none, NULL.
+    op.execute(
+        """
+        UPDATE organizations o SET owner_membership_id = first_admin.membership_id
+        FROM (
+            SELECT DISTINCT ON (m.organization_id)
+                m.organization_id, m.id AS membership_id
+            FROM memberships m
+            JOIN users u ON u.id = m.user_id
+            JOIN user_roles ur ON ur.membership_id = m.id
+            JOIN roles r ON r.id = ur.role_id
+            WHERE m.is_active AND u.is_active
+              AND r.name = 'admin' AND r.organization_id IS NULL
+            ORDER BY m.organization_id, m.created_at, m.id
+        ) AS first_admin
+        WHERE o.id = first_admin.organization_id AND o.owner_membership_id IS NULL
+        """
+    )
 
 
 def downgrade() -> None:
     if not _is_control_db():
         return
     op.execute("DROP TABLE IF EXISTS membership_invitations")
+    op.execute("ALTER TABLE organizations DROP COLUMN IF EXISTS owner_handover_email")
+    op.execute("ALTER TABLE organizations DROP COLUMN IF EXISTS owner_membership_id")
     op.execute("ALTER TABLE organizations DROP COLUMN IF EXISTS partner_link_via")
     op.execute("ALTER TABLE organizations DROP COLUMN IF EXISTS scim_token_minted_by_id")
     op.execute("ALTER TABLE api_keys DROP COLUMN IF EXISTS created_by_id")
