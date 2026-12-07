@@ -50,14 +50,16 @@ router = APIRouter(prefix="/organization/close", tags=["organization"])
 
 
 def _require_own_workspace(user: User, org: Organization) -> None:
-    """The caller's account must belong to the workspace being closed.
+    """The caller must be acting through a membership of the workspace being
+    closed.
 
     `tenant.get_tenant` already refuses a token whose `org` claim names another
     workspace, or that carries none; for a route that drops a database, the
-    account's own `organization_id` is checked here too.
+    workspace of the membership the session resolved (#614 Phase 2) is
+    checked here too.
     A 403 coded like `get_tenant`'s, so the SPA ends that session the same way.
     """
-    if user.organization_id != org.id:
+    if user.workspace_id != org.id:
         raise HTTPException(status_code=403, detail=TOKEN_TENANT_MISMATCH_DETAIL)
 
 

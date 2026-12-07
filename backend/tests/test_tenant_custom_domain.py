@@ -33,11 +33,22 @@ def _fake_org(org_id: uuid.UUID, slug: str = "acme") -> SimpleNamespace:
 
 
 def _ctrl_db_returning(org):
-    """Mock the control-plane session whose execute() yields the Organization."""
-    result = MagicMock()
-    result.scalar_one_or_none = MagicMock(return_value=org)
+    """Mock the control-plane session: the slug lookup yields the
+    Organization, the session-membership read (#614 Phase 2) one in force."""
+    from app.models.membership import Membership
+
+    membership = SimpleNamespace(id=uuid.uuid4(), is_active=True)
+
+    async def _execute(stmt, *args, **kwargs):
+        entity = stmt.column_descriptions[0].get("entity")
+        result = MagicMock()
+        result.scalar_one_or_none = MagicMock(
+            return_value=membership if entity is Membership else org
+        )
+        return result
+
     db = AsyncMock()
-    db.execute = AsyncMock(return_value=result)
+    db.execute = AsyncMock(side_effect=_execute)
     return db
 
 

@@ -55,6 +55,7 @@ from app.services.exception_lifecycle import (
     workflow_instance_for,
     workflow_instances_for,
 )
+from app.services.memberships import load_member
 from app.tenant import apply_entity_scope, get_entity_id, get_tenant, get_tenant_db
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.search import ilike_contains
@@ -1228,15 +1229,10 @@ async def assign_exception(
             target_uuid = uuid.UUID(body.user_id)
         except ValueError as exc_:
             raise HTTPException(status_code=400, detail="Invalid user_id") from exc_
-        # Lookup in the control plane: user must be in this org.
-        u = (
-            await ctrl_db.execute(
-                select(User).where(
-                    User.id == target_uuid,
-                    User.organization_id == user.organization_id,
-                )
-            )
-        ).scalar_one_or_none()
+        # Lookup in the control plane: user must be a member of the workspace
+        # the caller acts in (#614 Phase 2), as before including one it has
+        # deactivated.
+        u = await load_member(ctrl_db, target_uuid, user.workspace_id, active_only=False)
         if u is None:
             raise HTTPException(status_code=404, detail="User not found in this organization")
         exc.assigned_to_user_id = u.id

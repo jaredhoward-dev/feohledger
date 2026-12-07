@@ -49,7 +49,7 @@ def _user(*, totp: bool = True):
     user_id = uuid.uuid4()
     return SimpleNamespace(
         id=user_id,
-        organization_id=uuid.uuid4(),
+        workspace_id=uuid.uuid4(),
         hashed_password="$bcrypt-sha256$irrelevant",
         mfa_enabled=totp,
         mfa_secret=sealed_user_seed(user_id, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP") if totp else None,

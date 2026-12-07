@@ -30,11 +30,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.config import settings
 from app.models import Base
 from app.models.billing import Subscription
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.services import tenant_provisioning
@@ -46,6 +47,7 @@ from app.services.tenant_provisioning import (
 )
 from app.utils.passwords import pwd_context
 from app.utils.slug import SlugError
+from tests.members import add_member
 
 # ---------------------------------------------------------------------------
 # Pure / structural — slug mapping + the control/tenant table split
@@ -434,7 +436,7 @@ async def _cleanup_org(slug: str) -> None:
                     .all()
                 )
                 for u in users:
-                    await s.execute(UserRole.__table__.delete().where(UserRole.user_id == u.id))
+                    # Its memberships and their role grants cascade with it.
                     await s.delete(u)
                 # provision_tenant now binds every org to a baseline "free"
                 # Subscription (issue #180) — drop it before the org, or the
@@ -528,12 +530,16 @@ async def test_provision_tenant_creates_org_user_and_tenant_tables(
                 admin_role = (
                     await s.execute(select(Role).where(Role.name == "admin"))
                 ).scalar_one()
+                # Granted on the admin's membership in the new workspace
+                # (#614 Phase 2: roles belong to a membership).
                 ur_count = (
                     await s.execute(
                         select(func.count())
                         .select_from(UserRole)
+                        .join(Membership, Membership.id == UserRole.membership_id)
                         .where(
-                            UserRole.user_id == result.user_id,
+                            Membership.user_id == result.user_id,
+                            Membership.organization_id == result.organization_id,
                             UserRole.role_id == admin_role.id,
                         )
                     )
@@ -1081,7 +1087,8 @@ async def test_an_org_custom_role_named_admin_is_never_the_one_granted(realdb, t
                 await s.execute(
                     select(Role)
                     .join(UserRole, UserRole.role_id == Role.id)
-                    .where(UserRole.user_id == result.user_id)
+                    .join(Membership, Membership.id == UserRole.membership_id)
+                    .where(Membership.user_id == result.user_id)
                 )
             ).scalar_one()
         assert granted.name == "admin"
@@ -1089,9 +1096,7 @@ async def test_an_org_custom_role_named_admin_is_never_the_one_granted(realdb, t
     finally:
         async with factory() as s:
             if result is not None:
-                await s.execute(
-                    UserRole.__table__.delete().where(UserRole.user_id == result.user_id)
-                )
+                # The membership and its role grant cascade with the account.
                 await s.execute(User.__table__.delete().where(User.id == result.user_id))
                 await s.execute(
                     Subscription.__table__.delete().where(
@@ -1576,13 +1581,15 @@ async def test_resend_link_target_refuses_what_it_must(
         engine, mk = await _control_mk()
         try:
             async with mk() as s:
-                s.add(
-                    User(
-                        email=f"clerk@{slug}.test",
-                        full_name="Clerk",
-                        organization_id=result.organization_id,
-                    )
+                clerk = User(
+                    email=f"clerk@{slug}.test",
+                    full_name="Clerk",
+                    organization_id=result.organization_id,
                 )
+                s.add(clerk)
+                await s.flush()
+                # A member of the tenant with no admin role (#614 Phase 2).
+                await add_member(s, clerk)
                 await s.commit()
             assert await _refused(slug, f"clerk@{slug}.test") == "not_an_admin"
 
@@ -1595,6 +1602,22 @@ async def test_resend_link_target_refuses_what_it_must(
             async with mk() as s:
                 user = await s.get(User, result.user_id)
                 user.is_active = False
+                await s.commit()
+            assert await _refused(slug, email) == "admin_inactive"
+
+            # The workspace ending the admin's membership, with the account
+            # left on, is the same refusal (#614 Phase 2).
+            async with mk() as s:
+                user = await s.get(User, result.user_id)
+                user.is_active = True
+                await s.execute(
+                    update(Membership)
+                    .where(
+                        Membership.user_id == result.user_id,
+                        Membership.organization_id == result.organization_id,
+                    )
+                    .values(is_active=False)
+                )
                 await s.commit()
             assert await _refused(slug, email) == "admin_inactive"
         finally:

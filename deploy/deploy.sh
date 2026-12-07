@@ -5,13 +5,15 @@
 # secrets → build the backend → run migrations BEFORE the new code serves
 # traffic (control plane + every tenant DB — same ordering contract as the
 # future ECS pipeline) → roll containers and wait for the API healthcheck →
-# reload Caddy → smoke-check the API through this VM's own Caddy.
+# reload Caddy → smoke-check the API through this VM's own Caddy → read a
+# synthetic invoice through the live container's real AI extraction.
 #
 # The VM builds and serves no SPA (docs/decisions.md §364). The release
 # workflow builds it in CI and publishes it to S3 + CloudFront after this
 # script succeeds (.github/workflows/vm-deploy.yml, deploy/publish-frontend.sh).
 #
 # Usage: deploy.sh [--no-pull | --ref <sha>] [--backend-only] [--allow-secrets-rollback]
+#                  [--skip-extraction-smoke]
 #
 # --ref <sha> deploys exactly that commit, which must be on origin/main — what a
 # published release runs over SSM (.github/workflows/vm-deploy.yml,
@@ -23,6 +25,14 @@
 # §591): the ciphertext infra-secrets' CI uploaded is fetched under the deploy
 # lock before it is decrypted. --allow-secrets-rollback accepts a file OLDER than
 # the one last applied, which is otherwise refused as a possible replay.
+#
+# The last step reads a synthetic invoice through the live API container's real
+# AI extraction (backend/scripts/smoke_extraction.py, docs/decisions.md §699).
+# Its failure rolls nothing back: by then the release is migrated and serving.
+# It exits EXIT_EXTRACTION_SMOKE (3) instead of 1, so the release workflow can
+# tell "deployed, but extraction is broken" from "not deployed", publish the
+# SPA, and still fail the run. --skip-extraction-smoke is for an emergency
+# only (the provider is down and a fix must ship): it is said loudly in the log.
 set -euo pipefail
 cd "$(dirname "$0")"
 REPO_ROOT=$(cd .. && pwd)
@@ -35,8 +45,11 @@ die() {
 	exit 1
 }
 
-USAGE="usage: deploy.sh [--no-pull | --ref <sha>] [--backend-only] [--allow-secrets-rollback]"
-DO_PULL=1 REF="" ALLOW_SECRETS_ROLLBACK=0
+USAGE="usage: deploy.sh [--no-pull | --ref <sha>] [--backend-only] [--allow-secrets-rollback] [--skip-extraction-smoke]"
+DO_PULL=1 REF="" ALLOW_SECRETS_ROLLBACK=0 SKIP_EXTRACTION_SMOKE=0
+# Read by .github/workflows/vm-deploy.yml together with the marker line below.
+EXIT_EXTRACTION_SMOKE=3
+EXTRACTION_SMOKE_MARKER="FEOH-EXTRACTION-SMOKE-FAILED"
 SCOPE=() # the flags handed on unchanged when the script re-runs itself
 while [ $# -gt 0 ]; do
 	case "$1" in
@@ -50,6 +63,10 @@ while [ $# -gt 0 ]; do
 	--backend-only) SCOPE+=("$1") ;;
 	--allow-secrets-rollback)
 		ALLOW_SECRETS_ROLLBACK=1
+		SCOPE+=("$1")
+		;;
+	--skip-extraction-smoke)
+		SKIP_EXTRACTION_SMOKE=1
 		SCOPE+=("$1")
 		;;
 	--frontend-only)
@@ -183,5 +200,19 @@ fi
 # against CloudFront (deploy/smoke-frontend.sh).
 ./smoke.sh --vm ||
 	die "post-deploy smoke check failed (above) — the stack is up but not serving as configured."
+
+# Real AI extraction, from inside the container that is now serving, with its
+# own env (the platform key never leaves it; the script prints no secret).
+# Last, and checked only once the stack serves; a failure rolls nothing back
+# (docs/decisions.md §699).
+if [ "$SKIP_EXTRACTION_SMOKE" = 1 ]; then
+	echo "WARN: extraction smoke SKIPPED (--skip-extraction-smoke): this release's real AI extraction is unverified. Run it by hand once the provider is back: deploy/compose.sh exec -T api python scripts/smoke_extraction.py" >&2
+else
+	echo "==> extraction smoke (a synthetic invoice through the live API's real AI extraction)"
+	if ! "${COMPOSE[@]}" exec -T api python scripts/smoke_extraction.py; then
+		echo "${EXTRACTION_SMOKE_MARKER}: deployed and serving, but real AI extraction failed (diagnosis above). Nothing was rolled back; deploy/README.md § Extraction smoke." >&2
+		exit "$EXIT_EXTRACTION_SMOKE"
+	fi
+fi
 
 echo "deploy complete — API healthcheck and smoke check passed."

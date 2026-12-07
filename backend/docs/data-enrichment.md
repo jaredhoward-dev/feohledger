@@ -134,7 +134,7 @@ vendor's total invoice count (any status, status-agnostic — friction that
 *happened* counts). `total_invoices == 0` → N/A.
 
 Only what the **supplier** caused counts (`api/enrichment._vendor_caused_exception`,
-decisions §698):
+decisions §701):
 
 | Type | Counts when |
 |---|---|

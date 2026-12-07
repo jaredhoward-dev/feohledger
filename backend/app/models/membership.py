@@ -48,7 +48,7 @@ from datetime import datetime
 
 from sqlalchemy import DateTime, ForeignKey, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column
+from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base
 
@@ -78,3 +78,10 @@ class Membership(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    # The account (Phase 2): loaded with the membership by the auth resolver.
+    user: Mapped["User"] = relationship(foreign_keys=[user_id])  # noqa: F821
+    # This membership's roles (`user_roles` is keyed by membership, §698).
+    roles: Mapped[list["Role"]] = relationship(  # noqa: F821
+        secondary="user_roles", back_populates="memberships"
+    )

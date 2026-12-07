@@ -477,13 +477,21 @@ async def sso_callback(
         raise HTTPException(status_code=403, detail=SSO_EMAIL_IN_OTHER_WORKSPACE_DETAIL) from exc
 
     method = f"sso:{config.provider}"
-    token, jti = create_access_token_with_jti(user.id, user.organization_id, method=method)
+    # The session acts through the account's membership in THIS IdP's
+    # workspace, which `jit_provision` bound (and refused if ended): an IdP
+    # only ever signs someone into its own workspace (#614 Phase 2, Security
+    # item 1), never into the account's home or any other membership.
+    membership = user.membership
+    token, jti = create_access_token_with_jti(
+        user.id, membership.organization_id, membership_id=membership.id, method=method
+    )
     await register_session(
         user.id,
         jti,
         ip=ip,
         user_agent=request.headers.get("user-agent"),
         method=method,
+        organization_id=membership.organization_id,
     )
     await dispatch_auth_audit(
         organization_id=org.id,

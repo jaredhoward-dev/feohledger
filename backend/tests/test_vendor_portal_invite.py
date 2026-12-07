@@ -89,7 +89,7 @@ async def test_portal_invite_email_uses_real_tenant_url(realdb, monkeypatch):
     # The set-password link lands on the same real host.
     assert f"{expected_url}/reset-password?token=" in msg.body_text
     # It says what the portal will ask for, the W-9 first (sandbox finding
-    # F12, decisions §698).
+    # F12, decisions §701).
     assert "upload your W-9 (or W-8" in msg.body_text
     assert "tax ID and bank details" in msg.body_text
 

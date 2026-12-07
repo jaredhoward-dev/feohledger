@@ -137,10 +137,10 @@ async def test_bulk_approve_reads_the_sole_user_hint_once_per_batch(realdb, monk
     `params.sole_user`, a control-plane read. The batch resolves it once
     (`approval_chain.SoleUserLookup`), not once per refused row, and a batch
     whose skips are not segregation refusals never reads it."""
-    calls: list[uuid.UUID] = []
+    calls: list[tuple[uuid.UUID, uuid.UUID]] = []
 
-    async def _sole(actor_id):
-        calls.append(actor_id)
+    async def _sole(actor_id, organization_id):
+        calls.append((actor_id, organization_id))
         return True
 
     monkeypatch.setattr("app.services.approval_chain.is_sole_active_user", _sole)
@@ -164,7 +164,7 @@ async def test_bulk_approve_reads_the_sole_user_hint_once_per_batch(realdb, monk
     for skip in skipped:
         assert skip["code"] == "approval_segregation"
         assert skip["params"]["sole_user"] is True
-    assert calls == [actor_id]
+    assert calls == [(actor_id, info.org_id)]
 
     calls.clear()
     done_id = await _seed(mk, info.org_id, number=f"BULK-SOLE-{tag}-D", status=InvoiceStatus.done)

@@ -411,11 +411,11 @@ async def export_audit_trail(
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action="audit.exported",
         entity_type="audit",
-        entity_id=invoice_id or user.organization_id,
+        entity_id=invoice_id or user.workspace_id,
         details={"scope": scope, "count": total, "format": export_format},
     )
     await db.commit()
@@ -438,7 +438,7 @@ async def export_audit_trail(
         # Nothing below reads the tenant DB, and the layout runs off the event
         # loop — releasing here keeps the render out of the connection's hold.
         await db.close()
-        org = await control_db.get(Organization, user.organization_id)
+        org = await control_db.get(Organization, user.workspace_id)
         ctx = AuditReportContext(
             org_name=(org.name if org else "Organization"),
             scope=scope,
@@ -575,9 +575,9 @@ async def verify_signatures_for_period(
     await log_access(
         db,
         user=user,
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         entity_type="audit",
-        entity_id=user.organization_id,
+        entity_id=user.workspace_id,
         extra={
             "scope": "range",
             "verify_signatures": checked,
@@ -639,7 +639,7 @@ async def get_invoice_audit_trail(
     await log_access(
         db,
         user=user,
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         entity_type="audit",
         entity_id=invoice_id,
         correlation_id=correlation_id,
@@ -725,7 +725,7 @@ async def verify_invoice_signatures(
     await log_access(
         db,
         user=user,
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         entity_type="audit",
         entity_id=invoice_id,
         correlation_id=invoice.correlation_id,

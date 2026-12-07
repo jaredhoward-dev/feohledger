@@ -1,11 +1,13 @@
-"""Workspace memberships — the one writer (#614 Phase 1, ``docs/decisions.md`` §682).
+"""Workspace memberships: the one writer and the readers (#614, ``docs/decisions.md``
+§682, §698).
 
-In Phase 1 every account has exactly one membership, in its home workspace
-(``User.organization_id``), and nothing reads it yet. What has to be true is
-that the membership exists for EVERY account, so the Phase 2 switch can trust
-the table: the backfill (migration 0169) covers accounts that predate it, and
-this module covers every account created since, in the transaction that
-creates it.
+Every account has a membership in its home workspace (``User.organization_id``),
+written in the transaction that creates the account (migration 0169 backfilled
+the rest). Since Phase 2 the membership is the authority a session acts
+through: its roles (``user_roles`` is keyed by membership), its workspace, and
+whether the workspace still has the person (``is_active``). The readers below
+load a person AS A MEMBER of one workspace; the guards refuse account-level
+changes on an account other workspaces share.
 
 ``tests/test_membership_writers.py`` holds every function that constructs a
 ``User(...)`` under ``app/`` and ``scripts/`` to a call of
@@ -18,7 +20,9 @@ from __future__ import annotations
 import uuid
 from datetime import UTC, datetime
 
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models.membership import Membership
 from app.models.user import User
@@ -39,6 +43,9 @@ def add_home_membership(
     if user.id is None or user.organization_id is None:
         raise ValueError("add_home_membership needs a flushed user with a home workspace")
     membership = Membership(
+        # Set here, not at flush, so the caller can grant this membership's
+        # roles (`UserRole(membership_id=...)`) in the same flush.
+        id=uuid.uuid4(),
         user_id=user.id,
         organization_id=user.organization_id,
         is_active=True,
@@ -47,3 +54,180 @@ def add_home_membership(
     )
     db.add(membership)
     return membership
+
+
+class SharedAccountError(Exception):
+    """An ACCOUNT-level change was attempted by a workspace on an account that
+    belongs to more than one workspace (#614 Security items 5 and 8).
+
+    The account's address, password, sign-in links and existence are the
+    person's, shared by every workspace they belong to, so no one workspace's
+    admin, SCIM client or IdP may change them. Mapped to a coded 409 by the
+    app-wide handler in ``app/main.py``. Raised by
+    :func:`assert_sole_membership`; until Phase 3 creates a second membership
+    it cannot fire, which is the point: Phase 3 fails loudly at each such site
+    instead of silently letting workspace A rewrite an account B relies on.
+    """
+
+
+#: The coded refusal ``SharedAccountError`` maps to.
+SHARED_ACCOUNT = "account_shared_with_other_workspaces"
+
+
+async def membership_count(db: AsyncSession, user_id: uuid.UUID) -> int:
+    """How many memberships the account holds, in any state."""
+    from sqlalchemy import func
+
+    return (
+        await db.execute(select(func.count()).where(Membership.user_id == user_id))
+    ).scalar_one()
+
+
+async def assert_sole_membership(db: AsyncSession, user_id: uuid.UUID) -> None:
+    """Raise :class:`SharedAccountError` unless the account has at most one
+    membership (in any state). Call it before every account-level write a
+    workspace can trigger: email change, admin password reset, account delete,
+    SSO re-link, erasure."""
+    if await membership_count(db, user_id) > 1:
+        raise SharedAccountError(str(user_id))
+
+
+# ---------------------------------------------------------------------------
+# Readers (#614 Phase 2, ``docs/decisions.md`` §698)
+# ---------------------------------------------------------------------------
+
+
+def bind_membership(user: User, membership: Membership) -> User:
+    """Make ``user`` act through ``membership`` (``User.workspace_id`` /
+    ``User.roles``). Refuses a membership of another account, and refuses to
+    re-bind an account already acting in a DIFFERENT workspace.
+
+    The second refusal is the guard against identity-map bleed: a request's
+    control session holds one ``User`` object per account, so loading the
+    signed-in person as a member of another workspace (``load_member(db,
+    caller.id, other_org)``, possible once Phase 3 gives an account a second
+    membership) would otherwise silently switch the caller's own
+    ``workspace_id`` and roles for the rest of the request (security review of
+    #614 Phase 2). Re-binding to the same workspace is harmless and allowed.
+    """
+    if membership.user_id != user.id:
+        raise ValueError("bind_membership: the membership belongs to another account")
+    bound = user.membership
+    if bound is not None and bound.organization_id != membership.organization_id:
+        raise ValueError(
+            "bind_membership: this account is already acting in another workspace on this "
+            "session; load the other workspace's member on a separate session"
+        )
+    user.membership = membership
+    return user
+
+
+async def membership_in(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    *,
+    active_only: bool = True,
+    load_roles: bool = True,
+) -> Membership | None:
+    """The account's membership in one workspace, its roles loaded (unless
+    ``load_roles=False``, for a caller that reads only who and whether), or
+    None."""
+    stmt = select(Membership).where(
+        Membership.user_id == user_id, Membership.organization_id == organization_id
+    )
+    if load_roles:
+        stmt = stmt.options(selectinload(Membership.roles))
+    if active_only:
+        stmt = stmt.where(Membership.is_active.is_(True))
+    return (await db.execute(stmt)).scalar_one_or_none()
+
+
+async def membership_by_id(
+    db: AsyncSession, membership_id: uuid.UUID, user_id: uuid.UUID
+) -> Membership | None:
+    """An ACTIVE membership by id, only if it belongs to ``user_id``."""
+    return (
+        await db.execute(
+            select(Membership)
+            .where(
+                Membership.id == membership_id,
+                Membership.user_id == user_id,
+                Membership.is_active.is_(True),
+            )
+            .options(selectinload(Membership.roles))
+        )
+    ).scalar_one_or_none()
+
+
+async def active_memberships(db: AsyncSession, user_id: uuid.UUID) -> list[Membership]:
+    """Every workspace the account may act in, oldest first."""
+    return list(
+        (
+            await db.execute(
+                select(Membership)
+                .where(Membership.user_id == user_id, Membership.is_active.is_(True))
+                .options(selectinload(Membership.roles))
+                .order_by(Membership.created_at, Membership.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def load_member(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    *,
+    active_only: bool = True,
+    load_roles: bool = True,
+) -> User | None:
+    """A person AS A MEMBER of ``organization_id``: the account with that
+    workspace's membership bound, or None when they are not a member there.
+
+    The way to load anyone other than the caller in a workspace context
+    (a delegate, an approver, a target of an admin action): their roles and
+    their workspace then come from this workspace's membership, never from
+    another one or from the account's home.
+    """
+    membership = await membership_in(
+        db, user_id, organization_id, active_only=active_only, load_roles=load_roles
+    )
+    if membership is None:
+        return None
+    user = await db.get(User, user_id)
+    if user is None:
+        return None
+    return bind_membership(user, membership)
+
+
+def members_query(organization_id: uuid.UUID, *, active_only: bool = True):
+    """``select(Membership, User)`` for the members of one workspace, roles
+    loaded. Add your own ``.where(User...)`` / ``.order_by`` and pass the
+    result to :func:`bound_members`. Active means BOTH the membership (the
+    workspace has not removed them) and the account (not switched off)."""
+    stmt = (
+        select(Membership, User)
+        .join(User, User.id == Membership.user_id)
+        .where(Membership.organization_id == organization_id)
+        .options(selectinload(Membership.roles))
+    )
+    if active_only:
+        stmt = stmt.where(Membership.is_active.is_(True), User.is_active.is_(True))
+    return stmt
+
+
+async def bound_members(db: AsyncSession, stmt) -> list[User]:
+    """Run a :func:`members_query` and return each account with its
+    membership in that workspace bound."""
+    rows = (await db.execute(stmt)).all()
+    return [bind_membership(user, membership) for membership, user in rows]
+
+
+async def list_members(
+    db: AsyncSession, organization_id: uuid.UUID, *, active_only: bool = True
+) -> list[User]:
+    """Every member of the workspace, each bound to its membership there."""
+    return await bound_members(db, members_query(organization_id, active_only=active_only))

@@ -43,6 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
 from app.models.billing import Plan
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
 from app.services.billing.ai_invoice_meter import allowance_for_plan
@@ -188,11 +189,14 @@ async def _first_admin_email(control_db: AsyncSession, organization_id) -> str |
     is still created (email is optional). The user's email is the only field
     sent, never tax/bank data.
     """
+    # The workspace's earliest member (#614 Phase 2: by membership, not by the
+    # account's home), as the earliest account was.
     email = (
         await control_db.execute(
             select(User.email)
-            .where(User.organization_id == organization_id)
-            .order_by(User.created_at.asc())
+            .join(Membership, Membership.user_id == User.id)
+            .where(Membership.organization_id == organization_id)
+            .order_by(Membership.created_at.asc(), User.created_at.asc())
             .limit(1)
         )
     ).scalar_one_or_none()

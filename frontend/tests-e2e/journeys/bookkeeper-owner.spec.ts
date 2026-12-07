@@ -710,7 +710,7 @@ test('8a. the bookkeeper invites the supplier to the portal', async () => {
 });
 
 // F12: the invitation once never said the supplier would be asked for a W-9
-// (fixed by PR #829, decisions §698).
+// (fixed by PR #829, decisions §701).
 test('8b. the invitation tells the supplier a W-9 is needed (F12)', async () => {
 	const mail = await awaitEmail(supplier, MAILPIT, SUPPLIER_EMAIL, /supplier portal/);
 	expect(mail.text).toMatch(/W-9/);

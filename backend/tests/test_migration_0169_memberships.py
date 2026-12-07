@@ -21,11 +21,15 @@ import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import create_async_engine
 
-REVISION = Path(__file__).resolve().parents[1] / "alembic/versions/0169_memberships.py"
+VERSIONS = Path(__file__).resolve().parents[1] / "alembic/versions"
+REVISION = VERSIONS / "0169_memberships.py"
+# 0170 re-keys user_roles by membership (Phase 2); this test steps back over
+# it to reach 0169's schema, and forward again when done.
+NEXT_REVISION = VERSIONS / "0170_membership_roles.py"
 
 
-def _load():
-    spec = importlib.util.spec_from_file_location("_mig_0169", REVISION)
+def _load(path: Path = REVISION):
+    spec = importlib.util.spec_from_file_location(f"_mig_{path.stem}", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -72,7 +76,9 @@ async def _roles_by_user(engine) -> dict:
 @pytest.mark.asyncio
 async def test_0169_creates_the_table_and_gives_every_account_one_membership(realdb):
     mig = _load()
+    nxt = _load(NEXT_REVISION)
     engine = create_async_engine(realdb.control_db_url())
+    await _run(engine, nxt.downgrade)
     # A deactivated account: its membership is still active, because Phase 1
     # never ends a membership (deactivation stays on users.is_active, §682).
     inactive_id = uuid.uuid4()
@@ -160,10 +166,12 @@ async def test_0169_creates_the_table_and_gives_every_account_one_membership(rea
         await _run(engine, mig.downgrade)  # idempotent
         assert not await _table_exists(engine)
     finally:
-        # Re-created and backfilled, as a migrated control plane is.
+        # Re-created and backfilled, as a migrated control plane is, then
+        # re-keyed by 0170 so later tests see the current schema.
         await _run(engine, mig.upgrade)
         async with engine.begin() as conn:
             await conn.execute(text("DELETE FROM users WHERE id = :id"), {"id": inactive_id})
+        await _run(engine, nxt.upgrade)
         await engine.dispose()
 
 

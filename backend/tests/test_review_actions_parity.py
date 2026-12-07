@@ -914,10 +914,10 @@ async def test_a_page_of_segregation_refusals_reads_the_sole_user_hint_once(real
     `params.sole_user`, a control-plane read. The page resolves it once
     (`approval_chain.SoleUserLookup`), not once per refused row, and a page
     with no refusal never reads it."""
-    calls: list[uuid.UUID] = []
+    calls: list[tuple[uuid.UUID, uuid.UUID]] = []
 
-    async def _sole(actor_id):
-        calls.append(actor_id)
+    async def _sole(actor_id, organization_id):
+        calls.append((actor_id, organization_id))
         return True
 
     monkeypatch.setattr("app.services.approval_chain.is_sole_active_user", _sole)
@@ -931,7 +931,7 @@ async def test_a_page_of_segregation_refusals_reads_the_sole_user_hint_once(real
     for verdict in listed.values():
         assert verdict["approve"]["code"] == "approval_segregation"
         assert verdict["approve"]["params"]["sole_user"] is True
-    assert len(calls) == 1, calls
+    assert calls == [(me, realdb.info(TENANT).org_id)], calls
 
     calls.clear()
     clean = f"ListSoleClean-{uuid.uuid4().hex[:8]}"
@@ -954,8 +954,9 @@ async def test_an_unknown_include_is_refused(realdb):
 
 async def _add_ap_manager(realdb, *, is_active: bool) -> uuid.UUID:
     """One more control-plane ap_manager in tenant A (holds invoice.approve)."""
-    from app.models.user import Role, User, UserRole
+    from app.models.user import Role, User
     from app.utils.passwords import pwd_context
+    from tests.members import add_member
 
     org_id = realdb.info(TENANT).org_id
     async with realdb.control_sessionmaker()() as s:
@@ -972,19 +973,18 @@ async def _add_ap_manager(realdb, *, is_active: bool) -> uuid.UUID:
             .first()
         )
         uid = uuid.uuid4()
-        s.add(
-            User(
-                id=uid,
-                email=f"{uuid.uuid4().hex[:10]}@named-others.test",
-                full_name="Named Others",
-                hashed_password=pwd_context.hash("Passw0rd!xyz"),
-                is_active=is_active,
-                organization_id=org_id,
-                must_change_password=False,
-            )
+        user = User(
+            id=uid,
+            email=f"{uuid.uuid4().hex[:10]}@named-others.test",
+            full_name="Named Others",
+            hashed_password=pwd_context.hash("Passw0rd!xyz"),
+            is_active=is_active,
+            organization_id=org_id,
+            must_change_password=False,
         )
+        s.add(user)
         await s.flush()
-        s.add(UserRole(user_id=uid, role_id=role.id))
+        await add_member(s, user, role_ids=[role.id])
         await s.commit()
     return uid
 

@@ -604,7 +604,9 @@ async def custom_role_reviewer(realdb):
     Control-plane rows (users / roles / user_roles) persist across tests, so
     everything created here is torn down on exit.
     """
-    from app.models.user import Role, User, UserRole
+    from app.models.membership import Membership
+    from app.models.user import Role, User
+    from tests.members import add_member
 
     mk = realdb.control_sessionmaker()
     created: list[tuple[uuid.UUID, uuid.UUID]] = []
@@ -633,7 +635,7 @@ async def custom_role_reviewer(realdb):
                 )
             )
             await s.flush()
-            s.add(UserRole(user_id=user_id, role_id=role_id))
+            await add_member(s, await s.get(User, user_id), role_ids=[role_id])
             await s.commit()
         created.append((user_id, role_id))
         return user_id
@@ -644,7 +646,8 @@ async def custom_role_reviewer(realdb):
 
     async with mk() as s:
         for user_id, role_id in created:
-            await s.execute(delete(UserRole).where(UserRole.user_id == user_id))
+            # A membership's role grants cascade with it.
+            await s.execute(delete(Membership).where(Membership.user_id == user_id))
             await s.execute(delete(User).where(User.id == user_id))
             await s.execute(delete(Role).where(Role.id == role_id))
         await s.commit()
