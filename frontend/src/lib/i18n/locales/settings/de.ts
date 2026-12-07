@@ -1614,7 +1614,7 @@ export const messages = {
 	'org.signupContinue.goToWorkspace': "Zum neuen Arbeitsbereich",
 	'org.signupContinue.noToken': "Öffnen Sie diese Seite über den Link in Ihrer Registrierungs-E-Mail.",
 	'org.signupContinue.failed': "Der Arbeitsbereich konnte nicht angelegt werden. Versuchen Sie es erneut.",
-	'admin.partner.row.addMember': "Teammitglied hinzufügen",
+	'admin.partner.row.addMember': "Mitglied hinzufügen",
 	'admin.partner.member.aria': "Ein Teammitglied zu einem Kunden-Arbeitsbereich hinzufügen",
 	'admin.partner.member.title': "Ein Teammitglied zu {name} hinzufügen",
 	'admin.partner.member.hint': "Die Person erhält eine Einladung per E-Mail und tritt bei, wenn sie sie angemeldet annimmt. In {name} hat sie nur die hier gewählte Rolle.",

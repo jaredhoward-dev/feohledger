@@ -91,7 +91,7 @@ test.describe('/admin user lifecycle', () => {
 			expect(body).not.toHaveProperty('temporary_password');
 			const sentModal = page.locator('div.modal[role="dialog"][aria-label="Invitation sent"]');
 			await expect(sentModal).toBeVisible();
-			await expect(sentModal).toContainText(`We emailed ${email} a link to set their password.`);
+			await expect(sentModal).toContainText(`We emailed ${email} an invitation.`);
 			await expect(sentModal.locator('code, input')).toHaveCount(0);
 			await sentModal.getByRole('button', { name: /^Done$/ }).click();
 

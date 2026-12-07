@@ -1023,8 +1023,11 @@ async def invite_child_member(
         via=INVITATION_VIA_PARTNER,
         partner_org_id=org.id,
     )
-    await membership_invitations.send(
-        db, invitation=invitation, token=token, account=member, org=child
+    await send_set_password_email(
+        await membership_invitations.build_email(
+            db, invitation=invitation, token=token, account=member, org=child
+        ),
+        log_ref=f"invitation={invitation.id}",
     )
     child_id_, invitation_id, expires_at = child.id, invitation.id, invitation.expires_at
     member_id, partner_id = member.id, org.id

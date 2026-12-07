@@ -89,6 +89,7 @@ from app.services.rate_limit import (
     check_auth_failures,
     record_auth_failure,
 )
+from app.services.role_grants import admin_only_system_roles, grant_refusal, holds_admin
 from app.services.session_management import revoke_membership_sessions, revoke_user_sessions
 from app.services.user_audit import user_deleted_details, user_updated_details
 from app.utils.emails import normalize_email
@@ -507,18 +508,9 @@ async def delete_role(
     return None
 
 
-def _admin_only_system_roles(roles: object) -> frozenset[str]:
-    """The ``ADMIN_ONLY_SYSTEM_ROLES`` names among ``roles`` (system rows only).
-
-    A custom role can never carry a system role's name (``create_role`` refuses
-    the four), but the ``organization_id is None`` check keeps that true here
-    without relying on it.
-    """
-    return frozenset(
-        r.name
-        for r in (roles or ())
-        if r.organization_id is None and r.name in ADMIN_ONLY_SYSTEM_ROLES
-    )
+# The grant rule lives in `services/role_grants` (shared with the invitation
+# acceptance, #614 Phase 3); these names stay for the callers here.
+_admin_only_system_roles = admin_only_system_roles
 
 
 def _step_up_gated_roles(roles: object) -> frozenset[str]:
@@ -541,53 +533,15 @@ def _step_up_gated_roles(roles: object) -> frozenset[str]:
     return frozenset(out)
 
 
-def _holds_admin(user: object) -> bool:
-    return ROLE_ADMIN in _admin_only_system_roles(getattr(user, "roles", None))
+_holds_admin = holds_admin
 
 
 def _authorize_role_grant(caller: User, roles_to_grant: list[Role]) -> None:
-    """Refuse a privilege-escalating role assignment (issue #158).
-
-    A ``user.manage`` holder must not be able to grant a role that carries more
-    authority than the caller themselves holds — otherwise a custom "User Admin"
-    role scoped to *only* ``user.manage`` could grant itself (or anyone) the
-    system ``admin`` role and take over the org.
-
-    Two guards, both must pass:
-
-    * A system role in ``ADMIN_ONLY_SYSTEM_ROLES`` (``admin``, ``ap_manager``,
-      ``cfo``) may only be granted by an admin. Each carries authority by role
-      NAME (``require_roles`` gates — the CFO run sign-off, the review path's CFO
-      gate, exception decisions, org settings) that the permission subset check
-      below can't see. Only the baseline ``ap_clerk`` stays grantable by any
-      ``user.manage`` holder (``docs/decisions.md`` §661).
-    * The union of the *catalog* permissions the granted roles would confer must
-      be a subset of the caller's own effective permissions — you can never hand
-      out a sensitive permission you don't hold.
-    """
-    granting = _admin_only_system_roles(roles_to_grant)
-    if granting and not _holds_admin(caller):
-        if ROLE_ADMIN in granting:
-            detail = "Only an admin may grant the admin role."
-        else:
-            detail = f"Only an admin may grant the {', '.join(sorted(granting))} role."
+    """Refuse a privilege-escalating role assignment (issue #158): the rule is
+    `services/role_grants.grant_refusal`, answered here as the 403."""
+    detail = grant_refusal(caller, roles_to_grant)
+    if detail is not None:
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
-
-    granted_perms: set[str] = set()
-    for role in roles_to_grant:
-        granted_perms |= permissions_for_role(
-            name=role.name,
-            organization_id=role.organization_id,
-            permissions=role.permissions,
-        )
-    caller_perms = getattr(caller, "effective_permissions", None)
-    if caller_perms is None:
-        caller_perms = effective_permissions(caller.roles)
-    if not granted_perms <= set(caller_perms):
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="You cannot grant permissions you do not hold.",
-        )
 
 
 async def _require_role_grant_step_up(
@@ -1118,8 +1072,11 @@ async def _invite_existing_account(
     )
     # Sent before the commit, as a new account's link is: a failed send is the
     # same 502 and leaves no invitation behind.
-    await membership_invitations.send(
-        db, invitation=invitation, token=token, account=account, org=org_row
+    await send_set_password_email(
+        await membership_invitations.build_email(
+            db, invitation=invitation, token=token, account=account, org=org_row
+        ),
+        log_ref=f"invitation={invitation.id}",
     )
     await db.commit()
     # One unit of the §291 budget, as the refusal this replaces spent.
@@ -1508,8 +1465,11 @@ async def _resend_invitation(
     account = await membership_invitations.account_for_email(db, invitation.email)
     token = await membership_invitations.reissue(db, invitation)
     if account is not None:
-        await membership_invitations.send(
-            db, invitation=invitation, token=token, account=account, org=org_row
+        await send_set_password_email(
+            await membership_invitations.build_email(
+                db, invitation=invitation, token=token, account=account, org=org_row
+            ),
+            log_ref=f"invitation={invitation.id}",
         )
     # No account any more (erased or renamed since): the invitation can never
     # be accepted, and the answer stays the same as for any re-send.
@@ -1983,7 +1943,7 @@ async def bulk_delete_users(
                 await savepoint.rollback()
                 failed.append(BulkDeleteFailure(user_id=raw_id, reason="forbidden"))
                 continue
-            except Exception:
+            except Exception:  # noqa: BLE001 — its record failed: this row only, reported
                 await savepoint.rollback()
                 failed.append(BulkDeleteFailure(user_id=raw_id, reason="audit_unavailable"))
                 continue

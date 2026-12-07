@@ -1604,7 +1604,7 @@ export const messages = {
 	'org.signupContinue.goToWorkspace': "新しいワークスペースへ",
 	'org.signupContinue.noToken': "登録メールのリンクからこのページを開いてください。",
 	'org.signupContinue.failed': "ワークスペースを作成できませんでした。もう一度お試しください。",
-	'admin.partner.row.addMember': "チームメンバーを追加",
+	'admin.partner.row.addMember': "メンバーを追加",
 	'admin.partner.member.aria': "クライアントのワークスペースにチームメンバーを追加",
 	'admin.partner.member.title': "{name} にチームメンバーを追加",
 	'admin.partner.member.hint': "招待メールが届き、サインインした状態で承諾すると参加します。{name} では、ここで選んだロールのみを持ちます。",

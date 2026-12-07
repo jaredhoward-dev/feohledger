@@ -711,7 +711,7 @@
 	.partner-table.wide :global(table) { min-width: 1000px; }
 	.partner-table.wide :global(th.col-slug) { width: 200px; }
 	.partner-table.wide :global(th.col-plan) { width: 110px; }
-	.partner-table.wide :global(th.actions-col) { width: 280px; }
+	.partner-table.wide :global(th.actions-col) { width: 380px; }
 
 	.mono {
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;

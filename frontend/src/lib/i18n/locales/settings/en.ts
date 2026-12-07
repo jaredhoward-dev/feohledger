@@ -1631,7 +1631,7 @@ export const enSettings = {
 	'org.signupContinue.goToWorkspace': "Go to the new workspace",
 	'org.signupContinue.noToken': "Open this page from the link in your signup email.",
 	'org.signupContinue.failed': "The workspace could not be created. Try again.",
-	'admin.partner.row.addMember': "Add team member",
+	'admin.partner.row.addMember': "Add member",
 	'admin.partner.member.aria': "Add a team member to a client workspace",
 	'admin.partner.member.title': "Add a team member to {name}",
 	'admin.partner.member.hint': "They get an invitation by email and join when they accept it while signed in. In {name} they hold only the role you choose here.",

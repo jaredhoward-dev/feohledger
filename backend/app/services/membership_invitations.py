@@ -51,6 +51,7 @@ from app.models.user import Role, User, UserRole
 from app.services import password_reset
 from app.services.email_adapters import EmailMessage
 from app.services.memberships import active_memberships, add_membership, membership_in
+from app.services.role_grants import grant_refusal
 from app.utils.emails import email_matches, normalize_email
 from app.utils.tenant_urls import sign_in_base_url, sign_in_url
 
@@ -365,9 +366,6 @@ async def _issuer_still_entitled(
     The step-up the grant needed was proved when it was sent; it is not
     asked again of the invitee, who holds none of the inviter's factors.
     """
-    from fastapi import HTTPException
-
-    from app.api.admin import _authorize_role_grant
     from app.api.deps import ROLE_ADMIN
     from app.api.permissions import PERM_USER_MANAGE, effective_permissions
     from app.models.membership_invitation import INVITATION_VIA_ADMIN, INVITATION_VIA_PARTNER
@@ -383,8 +381,7 @@ async def _issuer_still_entitled(
             inviter.effective_permissions = frozenset(effective_permissions(inviter.roles))
             if PERM_USER_MANAGE not in inviter.effective_permissions:
                 return False
-            _authorize_role_grant(inviter, roles)
-            return True
+            return grant_refusal(inviter, roles) is None
         if invitation.via == INVITATION_VIA_PARTNER:
             partner_id = invitation.partner_org_id
             if partner_id is None or org.parent_org_id != partner_id:
@@ -398,8 +395,6 @@ async def _issuer_still_entitled(
             if inviter is None or not inviter.is_active:
                 return False
             return any(r.name == ROLE_ADMIN and r.organization_id is None for r in inviter.roles)
-    except HTTPException:
-        return False
     except ValueError:
         # The inviter's account is bound to another workspace on this request
         # (it is the accepting account itself, acting elsewhere): not the
@@ -481,22 +476,22 @@ async def account_for_email(db: AsyncSession, email: str) -> User | None:
     ).scalar_one_or_none()
 
 
-async def send(
+async def build_email(
     db: AsyncSession,
     *,
     invitation: MembershipInvitation,
     token: str,
     account: User,
     org: Organization,
-) -> None:
-    """Mail the invitation to the invited account's own address, or raise 502
-    (``set_password_email_failed``, the same refusal a new account's invite
-    gives, so the two answers cannot be told apart)."""
-    from app.api.set_password_links import send_set_password_email
+) -> EmailMessage:
+    """The invitation to the invited account's own address. The router sends it
+    through `set_password_links.send_set_password_email`, so a failed send is
+    the same 502 (`set_password_email_failed`) a new account's invite gives,
+    and the two answers cannot be told apart."""
     from app.config import settings
 
     base = await link_base_for_account(db, account.id)
-    message = invitation_email(
+    return invitation_email(
         to=account.email,
         full_name=invitation.full_name,
         org_name=org.name,
@@ -506,4 +501,3 @@ async def send(
             org.slug, org.settings, email=account.email, prefer_custom_domain=True
         ),
     )
-    await send_set_password_email(message, log_ref=f"invitation={invitation.id}")

@@ -1614,7 +1614,7 @@ export const messages = {
 	'org.signupContinue.goToWorkspace': "Ir al nuevo espacio de trabajo",
 	'org.signupContinue.noToken': "Abra esta página desde el enlace de su correo de registro.",
 	'org.signupContinue.failed': "No se pudo crear el espacio de trabajo. Inténtelo de nuevo.",
-	'admin.partner.row.addMember': "Añadir miembro del equipo",
+	'admin.partner.row.addMember': "Añadir miembro",
 	'admin.partner.member.aria': "Añadir un miembro del equipo a un espacio de cliente",
 	'admin.partner.member.title': "Añadir un miembro del equipo a {name}",
 	'admin.partner.member.hint': "Recibe una invitación por correo y se une al aceptarla con la sesión iniciada. En {name} solo tiene el rol que elija aquí.",
