@@ -37234,3 +37234,44 @@ refused, accept, sign in on the second workspace),
 `admin/roster-invitation-states.spec.ts` (invited with expiry, expired, a new
 link, via partner), `admin/partner-invite-staff.spec.ts` (the detach
 confirmation, the sent invitations) and `organization/tenant-url.spec.ts`.
+
+## 706. The phone apps ship through the App Store and Google Play on the owner's existing developer accounts; the web app is the launch surface, and a signed APK on the website is only a bridge
+
+**Decided:** 2026-12-07 · `.github/workflows/mobile-release.yml`, `docs/production-deployment.md` § Mobile, issue #446
+
+The ideal customer does not need the phone app to start: the bookkeeper works
+on a laptop, and the client owner approves from the emailed link or the web app
+at phone width (both checked locally on 2026-12-07). So neither store is a
+launch blocker. The apps follow, in this order.
+
+- **Same developer accounts, one app record each.** FeohLedger is published
+  under the owner's existing Apple Developer membership and Google Play
+  developer account as its own app (`com.feohledger.mobile` on both), not under
+  a new account. One account per vendor, one app per project, is the owner's
+  standing rule for every vendor; it costs nothing extra (Apple's membership
+  covers any number of apps, Play's fee was one-time). The trade-off: the store
+  names the account holder as the seller. If a legal entity is formed later,
+  Apple converts the membership with the apps in place.
+- **iOS first.** Outside the EU an iPhone installs only from the App Store
+  (or TestFlight), so there is no web route to weigh. Review needs a working
+  demo login, which the production `sandbox` workspace provides.
+- **Google Play next.** The Play account is a personal account opened after
+  November 2023, so Google's closed-test rule (12 testers opted in for 14
+  days before production) may apply to the new app. The Play Console dashboard
+  says whether it does when the app is created; the answer goes on #446.
+- **A website APK is a bridge, not the channel.** An app installed from a
+  website shows install warnings, never updates itself, and from 2027 installs
+  on certified Android devices worldwide only if a verified developer
+  registered its package name (enforced in four countries since 2026-09-30).
+  Registering `com.feohledger.mobile` under the Play account's verified
+  identity keeps a website download installable after that. It is offered only
+  while Play review is pending or as a fallback, with an in-app "new version"
+  prompt; once the Play listing is live, the website links to it.
+
+Rejected: a separate business developer account now (needs a legal entity and a
+D-U-N-S number, and buys nothing the existing accounts lack today); the website
+APK as the main Android channel (no updates, warning screens, and it still
+needs the same verified developer).
+
+Push uses FeohLedger's own Firebase project, never another app's (#824).
+Signing keys, store listings and submissions are tracked step by step on #446.
