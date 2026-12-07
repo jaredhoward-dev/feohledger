@@ -674,7 +674,7 @@ own browser context for the whole run.
 | 2a | A bill emailed to the intake address shown on Organization → Email Intake is read and waits for review |
 | 2b | A scanned bill uploaded from the invoice list is read and waits for review |
 | 3a | A bill the reader cannot read lands in Failed, with its exception |
-| 3b | The bookkeeper keys it by hand and submits it (**fixme F02**) |
+| 3b | The bookkeeper keys it by hand and submits it for approval (F02, fixed in #827) |
 | 4a | The bookkeeper corrects the vendor, and is shown why they cannot approve their own bill |
 | 4b | Assigning it to the owner emails them, with Open and Approve links (Mailpit) |
 | 4c | The panel after assigning does not contradict itself (**fixme F08**) |
@@ -684,7 +684,7 @@ own browser context for the whole run.
 | 4g | One resolve keeps the flag cleared (**fixme J01**, found by this suite: the vendor correction voided the flag's stamp, so it is raised again; step 5 clears the second one until it is fixed) |
 | 5a-5c | Send to ERP posts it to QuickBooks; paid there, Intuit's signed webhook brings it back as Paid |
 | 6a | The same bill keyed again is flagged as a duplicate on the bill |
-| 6b | The flag names the original (**fixme F05**) |
+| 6b | The flag names and links the original (F05, fixed in #827) |
 | 6c | Neither the duplicate nor the unreadable bill is in the dashboard total (**fixme F06**) |
 | 7 | A bank-detail change waits for a second approver; the requester is told they cannot approve it |
 | 8a | The supplier is invited; the invitation arrives |
