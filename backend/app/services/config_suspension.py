@@ -171,6 +171,37 @@ async def suspended_keys(db: AsyncSession, org_id: uuid.UUID, kind: str) -> set[
     )
 
 
+async def suspended_org_ids(db: AsyncSession, kind: str) -> set[uuid.UUID]:
+    """Every workspace with a suspended item of ``kind`` (the email-intake
+    resolver scans every workspace at once)."""
+    return set(
+        (
+            await db.execute(
+                select(WorkspaceConfigWrite.organization_id).where(
+                    WorkspaceConfigWrite.kind == kind,
+                    WorkspaceConfigWrite.suspended_at.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def custom_domain_suspended(db: AsyncSession, host: str) -> bool:
+    """Whether ``host`` is suspended in the workspace that registered it (a
+    host belongs to one workspace: registration is cross-org unique)."""
+    return (
+        await db.execute(
+            select(WorkspaceConfigWrite.id).where(
+                WorkspaceConfigWrite.kind == KIND_CUSTOM_DOMAIN,
+                WorkspaceConfigWrite.item_key == host,
+                WorkspaceConfigWrite.suspended_at.is_not(None),
+            )
+        )
+    ).first() is not None
+
+
 async def suspended_count(db: AsyncSession, org_id: uuid.UUID) -> int:
     return (
         await db.execute(
@@ -199,8 +230,18 @@ async def list_suspended(db: AsyncSession, org_id: uuid.UUID) -> list[WorkspaceC
     )
 
 
-def describe(row: WorkspaceConfigWrite) -> dict:
-    """The audit / banner shape of an item: never a secret."""
+#: Kinds whose key and label stay out of the audit trail: a custom domain's
+#: host and a webhook's target host are infrastructure the trail records only
+#: by count or id (the custom-domains and webhook audit rows' own posture).
+_AUDIT_REDACTED_KINDS = frozenset({KIND_CUSTOM_DOMAIN, KIND_WEBHOOK})
+
+
+def describe(row: WorkspaceConfigWrite, *, for_audit: bool = False) -> dict:
+    """An item's shape for the admin list or (``for_audit``) the trail: never
+    a secret, and in the trail no host."""
+    if for_audit and row.kind in _AUDIT_REDACTED_KINDS:
+        key = row.item_key if row.kind == KIND_WEBHOOK else None
+        return {"id": str(row.id), "kind": row.kind, "item_key": key, "label": None}
     return {"id": str(row.id), "kind": row.kind, "item_key": row.item_key, "label": row.label}
 
 
@@ -240,7 +281,7 @@ async def suspend_written_by(
         row.suspended_reason = reason[:50]
         row.suspended_by_event = event[:100]
     await db.flush()
-    return [describe(r) for r in rows]
+    return [describe(r, for_audit=True) for r in rows]
 
 
 async def get_item(

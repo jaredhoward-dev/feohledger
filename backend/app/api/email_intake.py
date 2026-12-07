@@ -28,6 +28,7 @@ from app.config import settings
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
+from app.services import config_suspension
 from app.services.email_intake import (
     intake_address_for,
     process_inbound_email,
@@ -206,6 +207,14 @@ async def rotate_intake_token(
     # Serialise with every other settings writer (`lock_organization`).
     org = await lock_organization(ctrl_db, org)
     provision_intake_token(org)
+    await config_suspension.record_write(
+        ctrl_db,
+        org_id=org.id,
+        kind=config_suspension.KIND_EMAIL_INTAKE,
+        item_key=config_suspension.EMAIL_INTAKE_KEY,
+        writer=user,
+        label="email_intake",
+    )
     await ctrl_db.commit()
     await ctrl_db.refresh(org)
     return {"address": intake_address_for(org)}

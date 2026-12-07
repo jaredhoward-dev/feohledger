@@ -1,0 +1,334 @@
+"""Suspending what a partner's leaver last configured (#614 Phase 3, decisions §703).
+
+When a partner's staffer is offboarded, or the partner detaches the client,
+every item the staffer last wrote in the client is suspended in the same
+transaction, and its one reader treats it as absent until the client's owner
+or an independent admin re-confirms it:
+
+* SSO: no sign-in through the IdP, and ``sso_only`` closes nothing, so the
+  owner's password works; the owner's re-confirmation restores it; a
+  dependent admin cannot re-confirm;
+* a provider credential reads as absent;
+* a webhook subscription delivers nothing;
+* a custom domain does not resolve;
+* email intake takes no mail;
+* detach suspends too, and an item an independent admin wrote is untouched;
+* a dependent admin's new write keeps the suspension, an independent one's
+  clears it.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+import pytest
+from sqlalchemy import select, update
+
+from app.models.membership import Membership
+from app.models.organization import Organization
+from app.models.webhook import WebhookDelivery, WebhookSubscription
+from app.models.workspace_config_write import WorkspaceConfigWrite
+from app.services import admin_independence, config_suspension
+from tests.test_admin_independence import (  # noqa: F401 — fixtures and helpers
+    _as_admin,
+    _staffer_in_b,
+    independence,
+)
+from tests.test_membership_invitations import (  # noqa: F401 — fixtures
+    PASSWORD,
+    _b_child_of_a,
+    cleanup,
+    links,
+    session_redis,
+)
+from tests.test_plan_feature_gates import OIDC_READY
+from tests.test_workspace_owner import _code, _last_audit, _set_owner, owners  # noqa: F401
+
+pytestmark = pytest.mark.asyncio
+
+
+@pytest.fixture(autouse=True)
+def _mfa_off(monkeypatch):
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "mfa_enabled", False)
+
+
+async def _write_settings(realdb, org_id, **values) -> None:
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, org_id)
+        org.settings = {**(org.settings or {}), **values}
+        await s.commit()
+
+
+async def _written_by(realdb, org_id, kind, key, writer_id, label=None) -> None:
+    """Record ``writer_id`` as the item's last writer (as its endpoint does)."""
+    async with realdb.control_sessionmaker()() as s:
+        row = await config_suspension.record_write(
+            s, org_id=org_id, kind=kind, item_key=key, writer=None, label=label
+        )
+        row.written_by_id = writer_id
+        await s.commit()
+
+
+async def _suspended(realdb, org_id, kind, key) -> bool:
+    async with realdb.control_sessionmaker()() as s:
+        return await config_suspension.is_suspended(s, org_id, kind, key)
+
+
+async def _offboard(realdb, staffer) -> None:
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.patch(f"/api/admin/users/{staffer}", json={"is_active": False})
+        assert r.status_code == 200, r.text
+
+
+async def _restore(realdb, *user_ids) -> None:
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Membership).where(Membership.user_id.in_(user_ids)).values(is_active=True)
+        )
+        await s.commit()
+
+
+# ---------------------------------------------------------------------------
+# SSO
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("cleanup", "independence", "owners", "links", "session_redis")
+async def test_sso_written_by_a_leaver_is_suspended_and_the_owner_restores_it(realdb):
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer, owner, client = a.users["ap_clerk"], b.users["cfo"], b.users["ap_manager"]
+    await realdb.subscribe("b", "scale")
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _staffer_in_b(realdb, staffer)
+        await _set_owner(realdb, b.org_id, owner)
+        await _write_settings(realdb, b.org_id, sso=dict(OIDC_READY))
+        sso = (config_suspension.KIND_SSO, config_suspension.SSO_KEY)
+        await _written_by(realdb, b.org_id, *sso, staffer, label="oidc")
+        login = {"email": realdb.email("b", "cfo"), "password": PASSWORD}
+        async with realdb.client(key="b", role=None) as c:
+            config = (await c.get(f"/api/auth/sso/config?slug={b.slug}")).json()
+            assert config["enabled"] is True and config["sso_only"] is True
+            assert (await c.post("/api/auth/login", json=login)).status_code == 403
+
+        try:
+            await _offboard(realdb, staffer)
+            assert await _suspended(realdb, b.org_id, *sso)
+            row = await _last_audit(realdb, "b", "partner.members_ended")
+            assert [(i["kind"], i["item_key"]) for i in row.details["suspended"]] == [sso]
+
+            async with realdb.client(key="b", role=None) as c:
+                config = (await c.get(f"/api/auth/sso/config?slug={b.slug}")).json()
+                assert config["enabled"] is False and config["sso_only"] is False
+                authorize = await c.get(
+                    f"/api/auth/sso/authorize?slug={b.slug}", follow_redirects=False
+                )
+                assert authorize.status_code == 400
+                assert authorize.json()["detail"] == "SSO is not configured for this tenant."
+                # SSO-only closes nothing now: the owner's password works.
+                r = await c.post("/api/auth/login", json=login)
+                assert r.status_code == 200, r.text
+
+            async with realdb.client(key="b", role="admin") as c:
+                me = (await c.get("/api/auth/me")).json()
+                assert me["suspended_config_count"] == 1
+                listing = (await c.get("/api/organization/suspended-config")).json()
+                (item,) = listing["items"]
+                assert item["kind"] == "sso" and item["written_by_id"] == str(staffer)
+
+            # A dependent admin (granted by the staffer) cannot re-confirm.
+            async with _as_admin(
+                realdb,
+                client,
+                b.org_id,
+                granted_by=staffer,
+                via=admin_independence.GRANT_VIA_MEMBER,
+            ):
+                async with realdb.client(key="b", role="ap_manager") as c:
+                    r = await c.post(
+                        f"/api/organization/suspended-config/{item['id']}/confirm",
+                        json={"step_up": {"password": PASSWORD}},
+                    )
+                    assert r.status_code == 403, r.text
+                    assert _code(r) == config_suspension.RECONFIRM_REQUIRES_INDEPENDENT
+            assert await _suspended(realdb, b.org_id, *sso)
+
+            # The owner (no admin role needed) re-confirms it.
+            async with realdb.client(key="b", role="cfo") as c:
+                r = await c.post(
+                    f"/api/organization/suspended-config/{item['id']}/confirm",
+                    json={"step_up": {"password": PASSWORD}},
+                )
+                assert r.status_code == 200, r.text
+                assert r.json()["items"] == []
+            assert not await _suspended(realdb, b.org_id, *sso)
+            audit = await _last_audit(realdb, "b", "config.reconfirmed")
+            assert audit is not None and audit.details["kind"] == "sso"
+            async with realdb.client(key="b", role=None) as c:
+                config = (await c.get(f"/api/auth/sso/config?slug={b.slug}")).json()
+                assert config["enabled"] is True and config["sso_only"] is True
+        finally:
+            await _restore(realdb, staffer)
+
+
+# ---------------------------------------------------------------------------
+# The other kinds, at their one reader
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("cleanup", "independence", "owners", "links", "session_redis")
+async def test_credential_webhook_domain_and_intake_written_by_a_leaver_are_suspended(
+    realdb, monkeypatch
+):
+    from app.services import provider_credentials
+    from app.services.email_intake import provision_intake_token, resolve_tenants_from_recipient
+    from app.services.webhooks import dispatch
+    from app.tenant import resolve_tenant_slug_by_custom_domain
+
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer = a.users["ap_clerk"]
+    await realdb.subscribe("b", "scale")
+    host = f"ap-{uuid.uuid4().hex[:6]}.client.test"
+    sub_id = uuid.uuid4()
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _staffer_in_b(realdb, staffer)
+        async with realdb.control_sessionmaker()() as s:
+            await provider_credentials.update_secrets(s, b.org_id, "erp", {"api_key": "k-123"}, [])
+            org = await s.get(Organization, b.org_id)
+            token = provision_intake_token(org)
+            org.settings = {**org.settings, "brand": {"custom_domains": [host]}}
+            s.add(
+                WebhookSubscription(
+                    id=sub_id,
+                    organization_id=b.org_id,
+                    name="hook",
+                    target_url="https://hooks.example.com/in",
+                    event_types=["invoice.approved"],
+                    signing_secret="sealed-placeholder",
+                    secret_prefix="whsec_x",
+                    active=True,
+                )
+            )
+            await s.commit()
+        for kind, key in (
+            (config_suspension.KIND_CREDENTIAL, "erp"),
+            (config_suspension.KIND_CUSTOM_DOMAIN, host),
+            (config_suspension.KIND_EMAIL_INTAKE, config_suspension.EMAIL_INTAKE_KEY),
+            (config_suspension.KIND_WEBHOOK, str(sub_id)),
+        ):
+            await _written_by(realdb, b.org_id, kind, key, staffer)
+        to = f"invoices+{token}@intake.example.com"
+
+        async def _readers():
+            async with realdb.control_sessionmaker()() as s:
+                return (
+                    await provider_credentials.load_secrets(b.org_id, "erp", db=s),
+                    await resolve_tenant_slug_by_custom_domain(s, host),
+                    [o.id for o in await resolve_tenants_from_recipient(s, to)],
+                )
+
+        assert await _readers() == ({"api_key": "k-123"}, b.slug, [b.org_id])
+        from app.config import settings as cfg
+
+        monkeypatch.setattr(cfg, "webhooks_enabled", True)
+        monkeypatch.setattr(dispatch, "_spawn_immediate_attempt", lambda _id: None)
+        try:
+            await _offboard(realdb, staffer)
+            assert await _readers() == ({}, None, [])
+            await dispatch.emit_event(
+                organization_id=b.org_id,
+                event_type="invoice.approved",
+                event_key=str(uuid.uuid4()),
+                data={"id": "x"},
+            )
+            async with realdb.control_sessionmaker()() as s:
+                queued = (
+                    (
+                        await s.execute(
+                            select(WebhookDelivery).where(WebhookDelivery.subscription_id == sub_id)
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            assert queued == []
+            row = await _last_audit(realdb, "b", "partner.members_ended")
+            kinds = sorted(i["kind"] for i in row.details["suspended"])
+            assert kinds == ["credential", "custom_domain", "email_intake", "webhook"]
+            # The trail names no host.
+            assert host not in str(row.details)
+        finally:
+            await _restore(realdb, staffer)
+            async with realdb.control_sessionmaker()() as s:
+                sub = await s.get(WebhookSubscription, sub_id)
+                if sub is not None:
+                    await s.delete(sub)
+                await s.commit()
+
+
+@pytest.mark.usefixtures("cleanup", "independence", "owners", "links", "session_redis")
+async def test_detach_suspends_and_an_independent_admins_item_is_untouched(realdb):
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer, b_admin = a.users["ap_clerk"], b.users["admin"]
+    host = f"ap-{uuid.uuid4().hex[:6]}.client.test"
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _staffer_in_b(realdb, staffer)
+        sso = (config_suspension.KIND_SSO, config_suspension.SSO_KEY)
+        domain = (config_suspension.KIND_CUSTOM_DOMAIN, host)
+        await _written_by(realdb, b.org_id, *sso, staffer)
+        await _written_by(realdb, b.org_id, *domain, b_admin)
+        async with realdb.client(key="a", role="admin") as c:
+            r = await c.delete(f"/api/partner/children/{b.org_id}")
+            assert r.status_code == 200, r.text
+        assert await _suspended(realdb, b.org_id, *sso)
+        assert not await _suspended(realdb, b.org_id, *domain)
+        row = await _last_audit(realdb, "b", "partner.members_ended")
+        assert [i["kind"] for i in row.details["suspended"]] == ["sso"]
+
+
+@pytest.mark.usefixtures("cleanup", "independence", "owners")
+async def test_a_dependent_write_keeps_the_suspension_and_an_independent_one_clears_it(realdb):
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer, client, b_admin = a.users["ap_clerk"], b.users["ap_manager"], b.users["admin"]
+    sso = (config_suspension.KIND_SSO, config_suspension.SSO_KEY)
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _staffer_in_b(realdb, staffer)
+        await _written_by(realdb, b.org_id, *sso, staffer)
+        async with realdb.control_sessionmaker()() as s:
+            await config_suspension.suspend_written_by(
+                s, org_id=b.org_id, user_ids=[staffer], reason="partner_staff_removed"
+            )
+            await s.commit()
+
+        async def _write_as(user_id):
+            async with realdb.control_sessionmaker()() as s:
+                m = (
+                    await s.execute(
+                        select(Membership).where(
+                            Membership.user_id == user_id, Membership.organization_id == b.org_id
+                        )
+                    )
+                ).scalar_one()
+                writer = type("W", (), {"id": user_id, "membership": m})()
+                await config_suspension.record_write(
+                    s, org_id=b.org_id, kind=sso[0], item_key=sso[1], writer=writer
+                )
+                await s.commit()
+
+        async with _as_admin(
+            realdb, client, b.org_id, granted_by=staffer, via=admin_independence.GRANT_VIA_MEMBER
+        ):
+            await _write_as(client)
+            assert await _suspended(realdb, b.org_id, *sso)
+        await _write_as(b_admin)
+        assert not await _suspended(realdb, b.org_id, *sso)
+        async with realdb.control_sessionmaker()() as s:
+            row = (
+                await s.execute(
+                    select(WorkspaceConfigWrite).where(
+                        WorkspaceConfigWrite.organization_id == b.org_id
+                    )
+                )
+            ).scalar_one()
+            assert row.written_by_id == b_admin and row.confirmed_by_id == b_admin

@@ -1052,6 +1052,15 @@ async def _ensure_test_tenants() -> dict:
             await s.execute(
                 delete(ProviderCredential).where(ProviderCredential.organization_id.in_(org_ids))
             )
+            # Who last wrote those settings, and their suspensions (#614
+            # Phase 3, `services/config_suspension`): the same state's record.
+            from app.models.workspace_config_write import WorkspaceConfigWrite
+
+            await s.execute(
+                delete(WorkspaceConfigWrite).where(
+                    WorkspaceConfigWrite.organization_id.in_(org_ids)
+                )
+            )
             # The seeded users' second factors are the same kind of state: a
             # test that enrols TOTP or a passkey on the harness admin (e.g.
             # `test_mfa_enrollment_audit`) otherwise leaves every later test in
@@ -1417,7 +1426,6 @@ class RealDB:
 _ENTITLEMENT_LOOKUPS = (
     "app.services.billing.entitlements.get_entitlements",
     "app.api.auth.get_entitlements",
-    "app.api.organization_sso.get_entitlements",
     "app.services.sso_plan.get_entitlements",
     "app.services.webhooks.dispatch.get_entitlements",
 )
@@ -1445,6 +1453,13 @@ def all_plan_features(monkeypatch, request):
 
     for target in _ENTITLEMENT_LOOKUPS:
         monkeypatch.setattr(target, _every_feature)
+
+    async def _not_suspended(db, organization_id):  # noqa: ARG001 - signature parity
+        return False
+
+    # Sign-in also asks whether the SSO configuration is suspended (§703); a
+    # mocked control session cannot answer that either.
+    monkeypatch.setattr("app.services.sso_plan.sso_config_suspended", _not_suspended)
 
 
 @pytest.fixture

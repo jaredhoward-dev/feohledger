@@ -479,17 +479,32 @@ async def sealed_paths(db: AsyncSession, org_id: uuid.UUID, block: str) -> froze
 async def load_secrets(
     org_id: uuid.UUID, block: str, *, db: AsyncSession | None = None
 ) -> dict[str, object]:
-    """The decrypted secrets of one block (``{}`` when none are stored)."""
+    """The decrypted secrets of one block (``{}`` when none are stored).
+
+    A block whose keys were last set by a partner's staffer who has since
+    left is SUSPENDED until the workspace re-confirms it (decisions §703,
+    ``services/config_suspension``): it reads as absent here, so every
+    adapter fails closed exactly as with no credential."""
     if block not in SECRET_FIELDS:
         raise CredentialPathError(f"{block} has no stored credentials.")
     if db is not None:
-        row = await _row(db, org_id, block)
+        row, suspended = await _row_unless_suspended(db, org_id, block)
     else:
         from app.database import control_session_factory
 
         async with control_session_factory() as session:
-            row = await _row(session, org_id, block)
+            row, suspended = await _row_unless_suspended(session, org_id, block)
+    if suspended:
+        return {}
     return await _open_row(row) if row is not None else {}
+
+
+async def _row_unless_suspended(db: AsyncSession, org_id: uuid.UUID, block: str):
+    from app.services import config_suspension
+
+    if await config_suspension.is_suspended(db, org_id, config_suspension.KIND_CREDENTIAL, block):
+        return None, True
+    return await _row(db, org_id, block), False
 
 
 async def resolve_block(

@@ -29,6 +29,20 @@ from app.utils import jwt_hs256
 _JOINED = datetime(2026, 1, 1, tzinfo=UTC)
 
 
+@pytest.fixture(autouse=True)
+def _no_suspended_config(monkeypatch):
+    """The resolver also asks whether the item is suspended (decisions §703);
+    this file's mocked control session cannot answer that query, so nothing
+    is suspended here. The suspended branch runs against a real database in
+    `tests/test_config_suspension.py`."""
+    from app.services import config_suspension
+
+    async def _none(*_a, **_k):
+        return False
+
+    monkeypatch.setattr(config_suspension, "custom_domain_suspended", _none)
+
+
 def _mint(payload: dict) -> str:
     return jwt_hs256.encode(payload)
 

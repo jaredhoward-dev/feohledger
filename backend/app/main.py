@@ -57,6 +57,7 @@ from app.api import (
     organization_match_rules,
     organization_partner_link,
     organization_sso,
+    organization_suspended_config,
     partner,
     payments,
     peppol_inbound,
@@ -819,6 +820,7 @@ app.include_router(organization_match_rules.router, prefix="/api")
 # Hangs off /api/organization/close — an administrator closing an unused
 # workspace (services/workspace_closure, decisions §306).
 app.include_router(organization_close.router, prefix="/api")
+app.include_router(organization_suspended_config.router, prefix="/api")
 # Hangs off /api/organization/partner-link-code — any admin consenting to be
 # adopted by a partner; no partner capability needed (decisions §574).
 app.include_router(organization_partner_link.router, prefix="/api")

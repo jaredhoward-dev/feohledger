@@ -41,8 +41,8 @@ from app.models.organization import Organization
 from app.models.user import Role, User
 from app.schemas.auth import STEP_UP_OPERATION_SSO_SETTINGS_UPDATE
 from app.schemas.organization import SSOSettingsStatus, UpdateSSOSettingsRequest
+from app.services import config_suspension
 from app.services.audit_dispatch import record_auth_audit_or_raise
-from app.services.billing.entitlements import get_entitlements
 from app.services.billing.plan_catalog import (
     FEATURE_SCIM,
     FEATURE_SSO,
@@ -51,6 +51,7 @@ from app.services.billing.plan_catalog import (
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.provider_credentials import update_secrets
 from app.services.sso import SSOConfigError, check_sso_idp_config, sso_only_requested
+from app.services.sso_plan import sign_in_entitlements
 from app.services.sso_settings import (
     SCIM_GROUP_ROLE_MAP_KEY,
     TEXT_KEYS,
@@ -140,7 +141,7 @@ async def _refuse_unknown_roles(db: AsyncSession, org_id, role_map: dict | None)
 
 
 async def _status(db: AsyncSession, org: Organization) -> SSOSettingsStatus:
-    entitlements = await get_entitlements(db, org.id)
+    entitlements = await sign_in_entitlements(db, org.id)
     return SSOSettingsStatus(
         **sso_status(org.settings, tenant_slug=org.slug, entitlements=entitlements)
     )
@@ -331,6 +332,16 @@ async def update_sso_settings(
             detail="The credential store is unavailable, so nothing was saved.",
         ) from None
     changed = sorted(set(changed) | set(secret_changed))
+    # Who configured sign-in, for the partner-leaver suspension (decisions
+    # §703): a dependent admin's save keeps a suspended block suspended.
+    await config_suspension.record_write(
+        db,
+        org_id=locked.id,
+        kind=config_suspension.KIND_SSO,
+        item_key=config_suspension.SSO_KEY,
+        writer=user,
+        label=str(block.get("protocol") or "oidc"),
+    )
 
     # The row before the commit, and no change without it: this is a sign-in
     # policy (and, with `client_secret`, a credential) change, and an

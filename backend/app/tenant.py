@@ -92,6 +92,14 @@ async def resolve_tenant_slug_by_custom_domain(db: AsyncSession, host: str | Non
         # 500 tenant resolution — fall back to the header path.
         return None
     slug = result.scalars().first()
+    if slug is None:
+        return None
+    from app.services import config_suspension
+
+    # A host a partner's leaver last registered resolves to nothing until the
+    # workspace re-confirms it (decisions §703).
+    if await config_suspension.custom_domain_suspended(db, normalized):
+        return None
     return slug
 
 

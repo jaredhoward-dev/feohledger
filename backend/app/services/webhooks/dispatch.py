@@ -178,6 +178,15 @@ async def _emit(
         # row to show for it. That fired on exactly the replay the dedupe exists
         # to make safe (a re-emitted occurrence).
         target_ids = [sub.id for sub in subs if event_type in (sub.event_types or [])]
+        if target_ids:
+            # A subscription a partner's leaver last configured delivers
+            # nothing until the workspace re-confirms it (decisions §703).
+            from app.services import config_suspension
+
+            suspended = await config_suspension.suspended_keys(
+                db, organization_id, config_suspension.KIND_WEBHOOK
+            )
+            target_ids = [i for i in target_ids if str(i) not in suspended]
 
         # Outbound webhooks are part of the public-API feature (decisions §253).
         # A tenant that downgraded keeps its subscriptions — re-upgrading

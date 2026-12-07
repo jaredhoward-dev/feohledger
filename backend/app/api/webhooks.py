@@ -34,6 +34,7 @@ from app.models.webhook import (
     WebhookDelivery,
     WebhookSubscription,
 )
+from app.services import config_suspension
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.billing.plan_catalog import FEATURE_PUBLIC_API
 from app.services.webhooks.rotation import (
@@ -181,6 +182,17 @@ class DeliveryResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+def _target_label(url: str | None) -> str | None:
+    """A subscription's on-screen name in the suspended-settings list: the
+    target's host only (a URL's path or query may carry a token)."""
+    from urllib.parse import urlsplit
+
+    try:
+        return urlsplit(url or "").hostname
+    except ValueError:
+        return None
+
+
 @router.post("", response_model=SubscriptionCreatedResponse, status_code=status.HTTP_201_CREATED)
 async def create_subscription(
     body: CreateSubscriptionRequest,
@@ -206,6 +218,16 @@ async def create_subscription(
         active=True,
     )
     db.add(row)
+    await db.flush()
+    # Who pointed deliveries here, for the partner-leaver suspension (§703).
+    await config_suspension.record_write(
+        db,
+        org_id=org.id,
+        kind=config_suspension.KIND_WEBHOOK,
+        item_key=str(sub_id),
+        writer=user,
+        label=_target_label(body.target_url),
+    )
     await db.commit()
     await db.refresh(row)
 
@@ -312,6 +334,17 @@ async def update_subscription(
         row.active = body.active
         changed["active"] = body.active
     if changed:
+        if set(changed) != {"active"} or body.active:
+            # Anything but switching it off is a write of where and what it
+            # delivers (§703): its writer is this caller now.
+            await config_suspension.record_write(
+                db,
+                org_id=org.id,
+                kind=config_suspension.KIND_WEBHOOK,
+                item_key=str(row.id),
+                writer=user,
+                label=_target_label(row.target_url),
+            )
         await db.commit()
         await db.refresh(row)
         await dispatch_auth_audit(
@@ -392,6 +425,14 @@ async def rotate_subscription_secret(
     row.secret_prefix = result.secret_prefix
     row.previous_signing_secret = result.previous_secret
     row.previous_secret_expires_at = result.previous_expires_at
+    await config_suspension.record_write(
+        db,
+        org_id=org.id,
+        kind=config_suspension.KIND_WEBHOOK,
+        item_key=str(row.id),
+        writer=user,
+        label=_target_label(row.target_url),
+    )
     await db.commit()
     await db.refresh(row)
 
@@ -427,6 +468,9 @@ async def delete_subscription(
 ) -> None:
     row = await _get_owned_subscription(db, sub_id, org.id)
     await db.delete(row)  # CASCADE removes its deliveries
+    await config_suspension.record_removed(
+        db, org_id=org.id, kind=config_suspension.KIND_WEBHOOK, item_key=str(row.id)
+    )
     await db.commit()
     await dispatch_auth_audit(
         organization_id=org.id,

@@ -135,6 +135,9 @@ class UserResponse(BaseModel):
     # restore their own admin access because it has no active admin.
     is_owner: bool = False
     can_recover_admin: bool = False
+    #: For admins: how many settings are suspended because a partner's
+    #: staffer who last wrote them left (decisions §703). 0 for everyone else.
+    suspended_config_count: int = 0
 
     model_config = {"from_attributes": True}
 

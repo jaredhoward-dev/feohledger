@@ -34,6 +34,7 @@ from app.schemas.organization import (
     OrganizationResponse,
     UpdateOrganizationRequest,
 )
+from app.services import config_suspension
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.billing.entitlements import live_plan_codes
 from app.services.billing.plan_catalog import FEATURE_SCIM
@@ -794,6 +795,16 @@ async def update_organization(
             except HTTPException:
                 await db.rollback()
                 raise
+    if body.settings is not None and "email_intake" in body.settings:
+        # Who configured email intake, for the partner-leaver suspension (§703).
+        await config_suspension.record_write(
+            db,
+            org_id=org.id,
+            kind=config_suspension.KIND_EMAIL_INTAKE,
+            item_key=config_suspension.EMAIL_INTAKE_KEY,
+            writer=user,
+            label="email_intake",
+        )
     await db.commit()
     # Admin-only endpoint, so the response is the admin projection.
     plan = (await live_plan_codes(db, [org.id]))[org.id]
@@ -1170,6 +1181,23 @@ async def update_custom_domains(
     org.settings = existing
     # Mutating a nested dict in-place doesn't mark JSONB dirty on its own.
     flag_modified(org, "settings")
+    # Who added each host, for the partner-leaver suspension (§703); a host
+    # taken off the list is no longer tracked.
+    for host in normalized:
+        if host not in before:
+            await config_suspension.record_write(
+                db,
+                org_id=org.id,
+                kind=config_suspension.KIND_CUSTOM_DOMAIN,
+                item_key=host,
+                writer=user,
+                label=host,
+            )
+    for host in before:
+        if host not in normalized:
+            await config_suspension.record_removed(
+                db, org_id=org.id, kind=config_suspension.KIND_CUSTOM_DOMAIN, item_key=host
+            )
 
     await db.commit()
 

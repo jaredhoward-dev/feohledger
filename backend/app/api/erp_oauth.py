@@ -55,7 +55,7 @@ from app.config import settings
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import browser_binding, erp_oauth, provider_credentials
+from app.services import browser_binding, config_suspension, erp_oauth, provider_credentials
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_connection_health import expiring_soon
@@ -1266,6 +1266,15 @@ async def _link(
                 },
             )
 
+    # The connecting person wrote the ERP's credential (§703).
+    await config_suspension.record_write(
+        db,
+        org_id=org.id,
+        kind=config_suspension.KIND_CREDENTIAL,
+        item_key="erp",
+        writer=user,
+        label="erp",
+    )
     await provider_credentials.update_secrets(
         db, org.id, "erp", sealed, to_clear, before_write=_audit_first
     )

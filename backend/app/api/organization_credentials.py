@@ -43,6 +43,7 @@ from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.auth import STEP_UP_OPERATION_PROVIDER_CREDENTIALS_UPDATE, MFAStepUpRequest
+from app.services import config_suspension
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.provider_credentials import (
@@ -248,6 +249,16 @@ async def update_provider_credentials(
                 detail="The change could not be recorded in the audit trail, so it was not saved.",
             ) from None
 
+    if to_set:
+        # Who set these keys, for the partner-leaver suspension (§703).
+        await config_suspension.record_write(
+            db,
+            org_id=locked.id,
+            kind=config_suspension.KIND_CREDENTIAL,
+            item_key=block,
+            writer=user,
+            label=block,
+        )
     try:
         await update_secrets(db, locked.id, block, to_set, to_clear, before_write=_audit_first)
     except StoredCredentialUnopenableError:

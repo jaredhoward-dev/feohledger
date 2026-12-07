@@ -121,7 +121,7 @@ from app.services.session_management import (
     user_agent_digest,
 )
 from app.services.sso import SAML_PROTOCOL, is_sso_only, sso_only_requested, sso_sign_in_available
-from app.services.sso_plan import plan_scoped_settings
+from app.services.sso_plan import plan_scoped_settings, sign_in_entitlements
 from app.tenant import resolve_tenant_slug_by_custom_domain
 from app.utils.detached_tasks import spawn_detached
 from app.utils.emails import email_matches, exact_email_first, normalize_email
@@ -346,7 +346,22 @@ async def _user_response(
         locale=user.locale,
         legal_acceptance_required=bool(await legal_acceptance.missing_documents(db, user.id)),
         **(await _no_admin_notice(db, org, user)),
+        suspended_config_count=await _suspended_config_count(db, org, user),
     )
+
+
+async def _suspended_config_count(
+    db: AsyncSession, org: Organization | None, user: User | None
+) -> int:
+    """For an admin: the workspace's suspended settings (§703), for the banner."""
+    from app.api.deps import ROLE_ADMIN
+    from app.services.config_suspension import suspended_count
+
+    if org is None or user is None:
+        return 0
+    if not any(r.name == ROLE_ADMIN and r.organization_id is None for r in user.roles):
+        return 0
+    return await suspended_count(db, org.id)
 
 
 async def _no_admin_notice(
@@ -1402,7 +1417,8 @@ async def _sso_only_entitlements(db: AsyncSession, org: Organization | None) -> 
     """
     if org is None or not sso_only_requested(org.settings):
         return {}
-    return await get_entitlements(db, org.id)
+    # Through the SSO suspension too (decisions §703, `sso_plan`).
+    return await sign_in_entitlements(db, org.id)
 
 
 def _org_closes_password_sign_in(org: Organization | None, entitlements: dict) -> bool:
@@ -2429,7 +2445,7 @@ async def _renewal_refusal(db: AsyncSession, user: User, method: str | None) -> 
         if org is None:
             return "sso_sign_in_unavailable"
         protocol = SAML_PROTOCOL if method.startswith("saml:") else "oidc"
-        scoped = plan_scoped_settings(org.settings, await get_entitlements(db, org.id))
+        scoped = plan_scoped_settings(org.settings, await sign_in_entitlements(db, org.id))
         return None if sso_sign_in_available(scoped, protocol) else "sso_sign_in_unavailable"
     if not method.startswith("password"):
         return None
