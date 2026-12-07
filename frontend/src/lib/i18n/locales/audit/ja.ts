@@ -447,4 +447,6 @@ export const messages = {
 	'audit.action.workspace.owner_set_by_operator': "FeohLedger サポートがワークスペースのオーナーを設定",
 	'audit.action.workspace.admin_recovery_requested': "オーナーが管理者アクセスの復元を請求",
 	'audit.action.workspace.admin_recovered': "オーナーが管理者アクセスを復元",
+	'audit.action.config.reconfirmed': "停止中の設定を再確認",
+	'audit.action.user.independence_confirmed': "管理者をワークスペース自身の管理者として確認",
 } satisfies AuditMessages;

@@ -360,6 +360,8 @@ export const messages = {
 		"Los permisos que añada a una función los recibe todo aquel que la tenga. Introduzca un código actual de su aplicación de autenticación o use una clave de acceso registrada.",
 	'stepUpPrompt.hint.partnerAccessGrant':
 		"El acceso de socio permite a los administradores de este espacio crear y gestionar espacios de cliente. Introduzca un código actual de su aplicación de autenticación o use una clave de acceso registrada.",
+	'stepUpPrompt.hint.adminIndependenceConfirm': "Confirmar a alguien como administrador propio de este espacio de trabajo requiere un segundo factor. Introduce un código actual de tu app de autenticación o usa una llave de acceso registrada.",
+	'stepUpPrompt.hint.configReconfirm': "Volver a activar un ajuste suspendido requiere un segundo factor. Introduce un código actual de tu app de autenticación o usa una llave de acceso registrada.",
 	'stepUpPrompt.hint.partnerChildProvision':
 		"Su primer espacio de cliente requiere un segundo factor, para que un registro nuevo no baste para crear espacios. Introduzca un código actual de su aplicación de autenticación o use una clave de acceso registrada.",
 	'privacyDsar.includeBanking':

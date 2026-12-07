@@ -488,4 +488,7 @@ export const messages = {
 	'refusal.workspaceOwnerHandoverPending': "このワークスペースは、指定されたオーナーが招待を承諾するのを待っています。承諾するとオーナー権限がその人に移ります。",
 	'refusal.workspaceOwnerInvitationProtected': "この招待は受け取った人をワークスペースのオーナーにするため、取り消したり別のアドレスに変更したりできません。代わりに再送してください。",
 	'refusal.partnerOwnerEmailIsCaller': "ご自身ではなく、クライアント側のオーナーを指定してください。",
+	'refusal.independentAdminRequired': "これを確認できるのは、ワークスペースのオーナーまたはワークスペース自身の管理者だけです。パートナーのチームが追加した管理者はできません。",
+	'refusal.adminAlreadyIndependent': "この人はすでにワークスペース自身の管理者として扱われています。",
+	'refusal.configReconfirmRequiresIndependent': "この設定を再確認できるのは、ワークスペースのオーナーまたはワークスペース自身の管理者だけです。",
 } satisfies RefusalMessages;

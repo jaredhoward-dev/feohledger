@@ -256,6 +256,23 @@ function createAdminStore() {
 		return api.post<{ revoked: number }>(`/api/admin/users/${id}/revoke-sessions`, {});
 	}
 
+	/**
+	 * Confirm a member as the client's own person (decisions §703): an admin a
+	 * partner's team onboarded then counts as independent. Only the owner or an
+	 * independent admin may (`403 independent_admin_required`); the second
+	 * factor is collected by the root step-up prompt. The row is replaced.
+	 */
+	async function confirmIndependent(id: string): Promise<AdminUser> {
+		const row = await withSensitiveStepUp('admin_independence_confirm', (stepUp) =>
+			api.post<AdminUser>(
+				`/api/admin/users/${id}/confirm-independent`,
+				stepUp ? { step_up: stepUp } : {}
+			)
+		);
+		users = users.map((u) => (u.id === id ? row : u));
+		return row;
+	}
+
 	async function deleteUser(id: string): Promise<void> {
 		await api.delete(`/api/admin/users/${id}`);
 		usersSequence.supersedeInFlight();
@@ -355,6 +372,7 @@ function createAdminStore() {
 		updateUser,
 		resetUserPassword,
 		revokeUserSessions,
+		confirmIndependent,
 		deleteUser,
 		bulkDeleteUsers,
 		createRole,

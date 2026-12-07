@@ -38,7 +38,9 @@ export type StepUpOperation =
 	| 'partner_child_provision'
 	| 'workspace_owner_transfer'
 	| 'workspace_admin_recovery'
-	| 'membership_leave';
+	| 'membership_leave'
+	| 'admin_independence_confirm'
+	| 'config_reconfirm';
 
 /** Re-proof of account control, sent with any change to an existing second
  * factor. Any ONE of the three satisfies the server: the account password, a
@@ -123,6 +125,10 @@ interface User {
 	// The owner, in a workspace with no active admin: `layout/NoAdminNotice`
 	// offers "Restore admin access" (`POST /api/organization/owner/recover`).
 	can_recover_admin?: boolean;
+	// For admins: settings suspended because a partner's team member who last
+	// wrote them left (decisions §703). `layout/SuspendedConfigNotice` shows
+	// it. Absent reads as none.
+	suspended_config_count?: number;
 }
 
 interface TokenResponse {

@@ -486,4 +486,7 @@ export const enRefusal = {
 	'refusal.workspaceOwnerHandoverPending': "This workspace is waiting for its named owner to accept. Ownership moves to them when they do.",
 	'refusal.workspaceOwnerInvitationProtected': "This invitation makes the person the workspace's owner, so it can't be withdrawn or moved to another address. Send it again instead.",
 	'refusal.partnerOwnerEmailIsCaller': "Name the client's own owner, not yourself.",
+	'refusal.independentAdminRequired': "Only the workspace's owner or one of its own admins can confirm this. An admin added by a partner's team cannot.",
+	'refusal.adminAlreadyIndependent': "This person already counts as one of the workspace's own admins.",
+	'refusal.configReconfirmRequiresIndependent': "Only the workspace's owner or one of its own admins can confirm this setting again.",
 };

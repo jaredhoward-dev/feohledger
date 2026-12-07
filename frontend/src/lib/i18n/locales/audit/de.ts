@@ -447,4 +447,6 @@ export const messages = {
 	'audit.action.workspace.owner_set_by_operator': "Inhaber des Arbeitsbereichs vom FeohLedger-Support festgelegt",
 	'audit.action.workspace.admin_recovery_requested': "Inhaber hat die Wiederherstellung des Admin-Zugriffs angefordert",
 	'audit.action.workspace.admin_recovered': "Inhaber hat seinen Admin-Zugriff wiederhergestellt",
+	'audit.action.config.reconfirmed': "Ausgesetzte Einstellung erneut bestätigt",
+	'audit.action.user.independence_confirmed': "Admin als eigener Admin des Arbeitsbereichs bestätigt",
 } satisfies AuditMessages;

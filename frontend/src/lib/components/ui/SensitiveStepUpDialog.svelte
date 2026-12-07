@@ -17,7 +17,9 @@
 		api_key_create: 'stepUpPrompt.hint.apiKeyCreate',
 		role_permissions_update: 'stepUpPrompt.hint.rolePermissionsUpdate',
 		partner_access_grant: 'stepUpPrompt.hint.partnerAccessGrant',
-		partner_child_provision: 'stepUpPrompt.hint.partnerChildProvision'
+		partner_child_provision: 'stepUpPrompt.hint.partnerChildProvision',
+		admin_independence_confirm: 'stepUpPrompt.hint.adminIndependenceConfirm',
+		config_reconfirm: 'stepUpPrompt.hint.configReconfirm'
 	};
 
 	const operation = $derived(sensitiveStepUp.operation ?? 'api_key_create');

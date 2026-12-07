@@ -447,4 +447,6 @@ export const messages = {
 	'audit.action.workspace.owner_set_by_operator': "Propietario del espacio de trabajo asignado por el soporte de FeohLedger",
 	'audit.action.workspace.admin_recovery_requested': "El propietario pidió restablecer el acceso de administrador",
 	'audit.action.workspace.admin_recovered': "El propietario restableció su acceso de administrador",
+	'audit.action.config.reconfirmed': "Ajuste suspendido confirmado de nuevo",
+	'audit.action.user.independence_confirmed': "Administrador confirmado como propio del espacio de trabajo",
 } satisfies AuditMessages;

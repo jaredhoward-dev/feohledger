@@ -362,6 +362,8 @@ export const messages = {
 		"As permissões adicionadas a uma função valem para todos que a possuem. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
 	'stepUpPrompt.hint.partnerAccessGrant':
 		"O acesso de parceiro permite que os administradores deste espaço criem e gerenciem espaços de cliente. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
+	'stepUpPrompt.hint.adminIndependenceConfirm': "Confirmar alguém como administrador próprio deste espaço de trabalho exige um segundo fator. Digite um código atual do seu app autenticador ou use uma chave de acesso registrada.",
+	'stepUpPrompt.hint.configReconfirm': "Reativar uma configuração suspensa exige um segundo fator. Digite um código atual do seu app autenticador ou use uma chave de acesso registrada.",
 	'stepUpPrompt.hint.partnerChildProvision':
 		"Seu primeiro espaço de cliente exige um segundo fator, para que um cadastro novo sozinho não consiga criar espaços. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
 	'privacyDsar.includeBanking':

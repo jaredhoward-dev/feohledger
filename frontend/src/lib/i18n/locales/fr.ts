@@ -361,6 +361,8 @@ export const messages = {
 		"Les autorisations ajoutées à un rôle sont accordées à tous ceux qui le détiennent. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
 	'stepUpPrompt.hint.partnerAccessGrant':
 		"L’accès partenaire permet aux administrateurs de cet espace de créer et de gérer des espaces clients. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
+	'stepUpPrompt.hint.adminIndependenceConfirm': "Confirmer quelqu'un comme administrateur de cet espace de travail nécessite un second facteur. Saisissez un code actuel de votre application d'authentification ou utilisez une clé d'accès enregistrée.",
+	'stepUpPrompt.hint.configReconfirm': "Réactiver un paramètre suspendu nécessite un second facteur. Saisissez un code actuel de votre application d'authentification ou utilisez une clé d'accès enregistrée.",
 	'stepUpPrompt.hint.partnerChildProvision':
 		"Votre premier espace client demande un second facteur, pour qu'une simple inscription ne suffise pas à créer des espaces. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
 	'privacyDsar.includeBanking':

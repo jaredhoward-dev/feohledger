@@ -400,6 +400,8 @@ export const en = {
 		"Adding permissions to a role gives them to everyone who holds it. Enter a current code from your authenticator app, or use a registered passkey.",
 	'stepUpPrompt.hint.partnerAccessGrant':
 		"Partner access lets this workspace’s admins create and manage client workspaces. Enter a current code from your authenticator app, or use a registered passkey.",
+	'stepUpPrompt.hint.adminIndependenceConfirm': "Confirming someone as one of this workspace's own admins needs a second factor. Enter a current code from your authenticator app, or use a registered passkey.",
+	'stepUpPrompt.hint.configReconfirm': "Turning a suspended setting back on needs a second factor. Enter a current code from your authenticator app, or use a registered passkey.",
 	'stepUpPrompt.hint.partnerChildProvision':
 		"Your first client workspace needs a second factor, so that a new sign-up alone can't create workspaces. Enter a current code from your authenticator app, or use a registered passkey.",
 	'privacyDsar.includeBanking':

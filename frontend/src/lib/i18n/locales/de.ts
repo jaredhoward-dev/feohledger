@@ -358,6 +358,8 @@ export const messages = {
 		"Berechtigungen, die Sie einer Rolle hinzufügen, erhalten alle, die diese Rolle innehaben. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'stepUpPrompt.hint.partnerAccessGrant':
 		"Mit dem Partnerzugang können die Administratoren dieses Arbeitsbereichs Mandanten-Arbeitsbereiche anlegen und verwalten. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
+	'stepUpPrompt.hint.adminIndependenceConfirm': "Um jemanden als eigenen Admin dieses Arbeitsbereichs zu bestätigen, ist ein zweiter Faktor nötig. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
+	'stepUpPrompt.hint.configReconfirm': "Um eine ausgesetzte Einstellung wieder einzuschalten, ist ein zweiter Faktor nötig. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'stepUpPrompt.hint.partnerChildProvision':
 		"Ihr erster Mandanten-Arbeitsbereich erfordert einen zweiten Faktor, damit eine neue Registrierung allein keine Arbeitsbereiche anlegen kann. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'privacyDsar.includeBanking':

@@ -21,6 +21,8 @@
 	import { transferOwnership } from '#lib/api/workspaceOwner.ts';
 	import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
+	import { isStepUpCancelled } from '#lib/utils/sensitiveStepUp.ts';
+	import { apiErrorMessage } from '#lib/utils/apiError.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 
@@ -145,6 +147,40 @@
 	// active, joined member's edit dialog: a rare, step-up-confirmed act, so
 	// it does not take a row action slot every row would have to make room for.
 	const callerIsOwner = $derived(auth.user?.is_owner === true);
+	// Who may confirm a partner-granted admin as the client's own (decisions
+	// §703): the owner, or an admin who is independent themselves.
+	const callerCanConfirm = $derived(
+		callerIsOwner || adminStore.users.some((u) => u.id === auth.user?.id && u.independent === true)
+	);
+
+	/** An active admin a partner's team made admin and nobody has confirmed. */
+	function dependentAdmin(user: AdminUser): boolean {
+		return (
+			user.is_active &&
+			!user.pending &&
+			user.independent !== true &&
+			user.roles.some((r) => r.name === 'admin')
+		);
+	}
+
+	let confirmingId = $state<string | null>(null);
+	async function handleConfirmIndependent(user: AdminUser) {
+		if (confirmingId) return;
+		confirmingId = user.id;
+		try {
+			await adminStore.confirmIndependent(user.id);
+			toast(m('admin.users.toast.independenceConfirmed', { name: user.full_name }), 'success');
+		} catch (err) {
+			if (!isStepUpCancelled(err)) {
+				toast(
+					apiErrorMessage(err, m('admin.users.toast.independenceFailed')),
+					'error'
+				);
+			}
+		} finally {
+			confirmingId = null;
+		}
+	}
 	let transferTarget = $state<AdminUser | null>(null);
 
 	function canTransferTo(user: AdminUser): boolean {
@@ -548,6 +584,11 @@
 					{#if user.via_partner}
 						<span class="sub-note" data-testid="user-via-partner">{m('admin.users.viaPartner', { partner: user.via_partner })}</span>
 					{/if}
+					{#if dependentAdmin(user)}
+						<span class="sub-note" data-testid="user-dependent-admin" title={m('admin.users.dependentAdminTitle')}
+							>{m('admin.users.dependentAdmin')}</span
+						>
+					{/if}
 				</td>
 				<td
 					class="date-cell"
@@ -555,6 +596,18 @@
 					>{formatDate(user.created_at)}</td
 				>
 				<td class="actions">
+					{#if callerCanConfirm && dependentAdmin(user)}
+						<RowAction
+							busy={confirmingId === user.id}
+							disabled={confirmingId !== null && confirmingId !== user.id}
+							onclick={(e) => {
+								e.stopPropagation();
+								handleConfirmIndependent(user);
+							}}
+						>
+							{m('admin.users.row.confirmIndependent')}
+						</RowAction>
+					{/if}
 					{#if !user.is_owner}
 						<RowAction onclick={() => toggleActive(user)}>
 							{user.is_active ? m('admin.users.row.deactivate') : m('admin.users.row.activate')}

@@ -488,4 +488,7 @@ export const messages = {
 	'refusal.workspaceOwnerHandoverPending': "Dieser Arbeitsbereich wartet darauf, dass sein benannter Inhaber die Einladung annimmt. Dann geht die Inhaberschaft auf ihn über.",
 	'refusal.workspaceOwnerInvitationProtected': "Diese Einladung macht die Person zum Inhaber des Arbeitsbereichs, daher kann sie nicht zurückgezogen oder an eine andere Adresse verschoben werden. Senden Sie sie stattdessen erneut.",
 	'refusal.partnerOwnerEmailIsCaller': "Nennen Sie den eigenen Inhaber des Kunden, nicht sich selbst.",
+	'refusal.independentAdminRequired': "Nur der Inhaber des Arbeitsbereichs oder einer seiner eigenen Admins kann dies bestätigen. Ein vom Team eines Partners hinzugefügter Admin kann es nicht.",
+	'refusal.adminAlreadyIndependent': "Diese Person zählt bereits als eigener Admin des Arbeitsbereichs.",
+	'refusal.configReconfirmRequiresIndependent': "Nur der Inhaber des Arbeitsbereichs oder einer seiner eigenen Admins kann diese Einstellung erneut bestätigen.",
 } satisfies RefusalMessages;

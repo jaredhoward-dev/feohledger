@@ -16,8 +16,10 @@
 	import { formatDate } from '#lib/utils/time.ts';
 
 	let ready = $state(false);
-	const show = $derived(auth.user?.workspace_without_admin === true);
 	const canRecover = $derived(auth.user?.can_recover_admin === true);
+	// The owner is offered recovery whenever no INDEPENDENT admin is left, even
+	// while admins a partner's team granted remain (decisions §703).
+	const show = $derived(auth.user?.workspace_without_admin === true || canRecover);
 
 	let dialogOpen = $state(false);
 	/** Where the confirmation link went and until when; or that it did not go. */
@@ -46,7 +48,11 @@
 {#if show && ready}
 	<div class="no-admin-notice" role="status" data-testid="no-admin-notice">
 		{#if canRecover}
-			<p>{m('org.noAdmin.ownerNotice')}</p>
+			<p>
+				{auth.user?.workspace_without_admin
+					? m('org.noAdmin.ownerNotice')
+					: m('org.noAdmin.ownerNoticeDependent')}
+			</p>
 			{#if sent === 'not_sent'}
 				<p class="sent" data-testid="owner-recovery-not-sent">{m('org.noAdmin.restoreNotSent')}</p>
 			{:else if sent}

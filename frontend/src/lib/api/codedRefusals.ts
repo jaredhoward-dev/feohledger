@@ -1116,6 +1116,12 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/partner.py::PARTNER_OWNER_EMAIL_IS_CALLER` — provisioning names the
 	// caller as the client's owner.
 	partner_owner_email_is_caller: fixed('refusal.partnerOwnerEmailIsCaller'),
+	// Admin independence and suspended settings (decisions §703,
+	// `services/admin_independence.py`, `services/config_suspension.py`): only
+	// the owner or one of the workspace's own admins confirms either.
+	independent_admin_required: fixed('refusal.independentAdminRequired'),
+	admin_already_independent: fixed('refusal.adminAlreadyIndependent'),
+	config_reconfirm_requires_independent: fixed('refusal.configReconfirmRequiresIndependent'),
 	signup_email_account_removed: fixed('refusal.signupEmailAccountRemoved'),
 	membership_leave_only_workspace: fixed('refusal.membershipLeaveOnlyWorkspace'),
 	// `api/signup.py` — the self-service signup form and `/verify`. The

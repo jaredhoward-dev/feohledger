@@ -488,4 +488,7 @@ export const messages = {
 	'refusal.workspaceOwnerHandoverPending': "Cet espace de travail attend que son propriétaire désigné accepte. La propriété lui revient dès qu'il le fait.",
 	'refusal.workspaceOwnerInvitationProtected': "Cette invitation fait de la personne le propriétaire de l'espace de travail : elle ne peut être ni retirée ni déplacée vers une autre adresse. Renvoyez-la plutôt.",
 	'refusal.partnerOwnerEmailIsCaller': "Indiquez le propriétaire du client lui-même, pas vous.",
+	'refusal.independentAdminRequired': "Seul le propriétaire de l'espace de travail ou l'un de ses propres administrateurs peut confirmer ceci. Un administrateur ajouté par l'équipe d'un partenaire ne le peut pas.",
+	'refusal.adminAlreadyIndependent': "Cette personne compte déjà comme administrateur de l'espace de travail.",
+	'refusal.configReconfirmRequiresIndependent': "Seul le propriétaire de l'espace de travail ou l'un de ses propres administrateurs peut confirmer à nouveau ce paramètre.",
 } satisfies RefusalMessages;

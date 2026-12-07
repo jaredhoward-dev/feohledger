@@ -452,4 +452,6 @@ export const enAudit = {
 	'audit.action.workspace.owner_set_by_operator': "Workspace owner set by FeohLedger support",
 	'audit.action.workspace.admin_recovery_requested': "Owner asked to restore admin access",
 	'audit.action.workspace.admin_recovered': "Owner restored their admin access",
+	'audit.action.config.reconfirmed': "Suspended setting confirmed again",
+	'audit.action.user.independence_confirmed': "Admin confirmed as the workspace's own",
 };
