@@ -83,7 +83,7 @@ def add_implicated_actor(invoice: Invoice, actor_id: uuid.UUID) -> None:
     not upload (``api/invoice_entry.stamp_entry_editor``), a recall of its
     approval (``services/review.recall_approval``, decisions §374), and anyone
     keying a failed read while it is a draft, whatever their role
-    (``workflow_engine.record_hand_keying``, §694). A no-op when
+    (``workflow_engine.record_hand_keying``, §697). A no-op when
     :func:`implicated_actors` already names them.
     """
     if str(actor_id) in implicated_actors(invoice):
@@ -124,7 +124,7 @@ def violates_segregation(
       entry-only caller (an AP clerk) who changes an invoice they did not
       upload is added by ``api/invoice_entry.stamp_entry_editor``, and anyone
       who keys a failed read while it is a draft by
-      ``workflow_engine.record_hand_keying`` (§694).
+      ``workflow_engine.record_hand_keying`` (§697).
 
     A single column could only ever hold one of those. Stamping the editor
     *instead* of the author would have moved the exemption rather than closed

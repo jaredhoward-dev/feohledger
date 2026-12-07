@@ -84,7 +84,7 @@ VALID_TRANSITIONS: dict[InvoiceStatus, set[InvoiceStatus]] = {
         # same door and gate as from `approved`; a never-approved `failed`
         # extraction is refused there (`review.holds_recallable_approval`).
         InvoiceStatus.ready_for_review,
-        # A failed extraction taken over by hand (decisions §694): only as
+        # A failed extraction taken over by hand (decisions §697): only as
         # `take_over_failed_read` (`MANUAL_ENTRY_EDGES`), never once approved.
         InvoiceStatus.new,
     },
@@ -217,7 +217,7 @@ ERP_VOID_EDGES: frozenset[tuple[InvoiceStatus, InvoiceStatus]] = frozenset(
 )
 
 #: The audit action of the one transition allowed to walk
-#: :data:`MANUAL_ENTRY_EDGES` (:func:`take_over_failed_read`, decisions §694).
+#: :data:`MANUAL_ENTRY_EDGES` (:func:`take_over_failed_read`, decisions §697).
 MANUAL_ENTRY_ACTION = "invoice.manual_entry_started"
 
 #: `failed → new`: a document the AI could not read, taken over by a person
@@ -233,7 +233,7 @@ MANUAL_ENTRY_EDGES: frozenset[tuple[InvoiceStatus, InvoiceStatus]] = frozenset(
 #: moved this invoice's failed read to draft for a person to key in. Marks the
 #: BILL, not the door that keyed it: every content edit while it is a draft
 #: makes its author a preparer (:func:`record_hand_keying`), and `/complete`'s
-#: amount floor never approves it (decisions §694). Never cleared: figures
+#: amount floor never approves it (decisions §697). Never cleared: figures
 #: once keyed from a document nobody read stay keyed.
 KEYED_BY_HAND_KEY = "keyed_by_hand"
 
@@ -884,7 +884,7 @@ async def take_over_failed_read(
 
     The AI could not read the document, so a person keys it in; the invoice
     then needs the ordinary draft exits (Submit for review, `/complete`), which
-    start from `new` only (decisions §694). Called through
+    start from `new` only (decisions §697). Called through
     :func:`record_hand_keying` by the doors that key figures (`PATCH
     /invoices/{id}` and `PUT /invoices/{id}/line-items`, ``via="edit"`` /
     ``"line_items"``) and by `POST /bulk/status → new` (``via="bulk_status"``).
@@ -922,7 +922,7 @@ async def take_over_failed_read(
 
 async def keyed_by_hand(db: AsyncSession, invoice: Invoice) -> bool:
     """True when this invoice's figures were keyed in by hand after its AI read
-    failed (:data:`KEYED_BY_HAND_KEY`, decisions §694)."""
+    failed (:data:`KEYED_BY_HAND_KEY`, decisions §697)."""
     instance = await get_workflow_instance(db, invoice.id)
     return bool(instance is not None and (instance.state_data or {}).get(KEYED_BY_HAND_KEY))
 
@@ -934,7 +934,7 @@ async def record_hand_keying(
     actor_id: uuid.UUID | None,
     via: str,
 ) -> None:
-    """A content edit's part in a failed read keyed by hand (decisions §694).
+    """A content edit's part in a failed read keyed by hand (decisions §697).
 
     Called by every door that changes the figures a person keys from the
     document (`PATCH /invoices/{id}` with a field diff, `PUT /line-items` that

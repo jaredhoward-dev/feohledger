@@ -1405,7 +1405,7 @@ const BUILDERS: Record<string, Builder> = {
 		return value === null ? t('refusal.csvDateMissing') : t('refusal.csvDateInvalid', { value });
 	},
 	// An invoice create / edit's currency (`api/refusals.invoice_currency`,
-	// decisions §460): the edit form can now change it (§694).
+	// decisions §460): the edit form can now change it (§697).
 	invoice_currency_required: fixed('refusal.invoiceCurrencyRequired'),
 	invoice_currency_invalid: (p, t) => {
 		const value = str(p, 'value');

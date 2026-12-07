@@ -9,7 +9,7 @@ import {
 
 /**
  * A bill the AI could not read, keyed in by hand, reaches review (sandbox
- * journey F02, decisions §694).
+ * journey F02, decisions §697).
  *
  * It used to stay `failed` for good: the save went through, Submit for review
  * starts from a draft only, and the status field is read-only. The save that
@@ -73,7 +73,7 @@ test.describe('invoice modal — a failed read keyed in by hand', () => {
 		await modal.getByRole('button', { name: 'Save', exact: true }).click();
 		const body = (await patch).postDataJSON() as Record<string, unknown>;
 		expect(body.invoice_date).toBe('2026-11-30');
-		// The stored currency is not echoed back (decisions §694: an echo is no edit).
+		// The stored currency is not echoed back (decisions §697: an echo is no edit).
 		expect(body).not.toHaveProperty('currency');
 		const response = await saved;
 		expect(response.status()).toBe(200);

@@ -1023,7 +1023,7 @@ async def test_a_clerk_granted_approval_cannot_approve_what_they_edited(realdb):
 
 
 # ---------------------------------------------------------------------------
-# A failed read keyed in by hand becomes a draft (decisions §694)
+# A failed read keyed in by hand becomes a draft (decisions §697)
 # ---------------------------------------------------------------------------
 
 
@@ -1205,7 +1205,7 @@ async def test_whoever_keys_a_failed_read_cannot_approve_it_through_the_floor(re
 
 
 async def _floor_failed_intake_read(realdb, number: str) -> str:
-    """The money-path review's shape (decisions §694): a failed read nobody
+    """The money-path review's shape (decisions §697): a failed read nobody
     uploaded (email intake, PEPPOL), in an org whose amount floor would
     auto-approve it and which requires segregation."""
     invoice_id = await _intake_shaped(realdb, number)
@@ -1364,7 +1364,7 @@ async def test_a_note_on_a_failed_erp_push_leaves_it_failed(realdb):
 async def test_a_read_the_reaper_gave_up_on_never_lands_on_the_keyed_bill(realdb):
     """The reaper fails a slow read without stopping it; a person then keys the
     bill. When the read answers late, `run_extraction` finds the row is no
-    longer the `pending` it started on and writes nothing (decisions §694)."""
+    longer the `pending` it started on and writes nothing (decisions §697)."""
     from app.services.extraction import _still_this_read
 
     async with realdb.client(key="a", role="ap_manager") as c:

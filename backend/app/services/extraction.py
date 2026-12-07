@@ -719,7 +719,7 @@ async def _still_this_read(
 
     A pass that began on a `pending` row is superseded once that row has left
     `pending` (the reaper failed it, and a person may have keyed it in since,
-    decisions §694) or re-entered it for a newer read (a later
+    decisions §697) or re-entered it for a newer read (a later
     ``pending_since``): a late answer must overwrite neither. A pass started
     on any other status (a direct call) and a vanished row keep the earlier
     behaviour.
@@ -859,7 +859,7 @@ async def run_extraction(
     read_file_key = invoice.file_key
     # Which read this is: the reaper can give up on a slow read (`pending →
     # failed`) without stopping it, and a person may then key the bill by hand
-    # (`failed → new`, decisions §694). The pass writes nothing unless the row
+    # (`failed → new`, decisions §697). The pass writes nothing unless the row
     # is still `pending` from this same entry into it (`_still_this_read`).
     read_pending_since = getattr(invoice, "pending_since", None)
     read_started_pending = invoice.status == InvoiceStatus.pending

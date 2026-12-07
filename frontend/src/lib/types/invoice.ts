@@ -173,7 +173,7 @@ export const VALID_TRANSITIONS: Record<InvoiceStatus, InvoiceStatus[]> = {
 	done: [],
 	// Backend allows failed → {pending, sending_to_erp, ready_for_review, new}.
 	// `pending` retries the AI read; `new` takes a failed read to draft for
-	// entry by hand (decisions §694). `sending_to_erp` and `ready_for_review`
+	// entry by hand (decisions §697). `sending_to_erp` and `ready_for_review`
 	// have their own doors (Retry ERP, Recall approval). A failed ERP push
 	// refuses both bulk targets server-side (it was approved).
 	failed: ['pending', 'new'],

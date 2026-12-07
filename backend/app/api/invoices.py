@@ -1504,7 +1504,7 @@ async def save_invoice_line_items(
     lines_changed = _canonical_lines(before_rows) != _canonical_lines(after_rows)
     if lines_changed:
         # Lines keyed into a failed read are keying it as much as a header
-        # field is (decisions §694): the same takeover and preparer stamp as
+        # field is (decisions §697): the same takeover and preparer stamp as
         # `PATCH`. Before the refresh below, so it judges the draft.
         from app.services.workflow_engine import record_hand_keying
 
@@ -2035,7 +2035,7 @@ async def update_invoice(
         )
         # Keying in a document the AI could not read takes it out of `failed`
         # and into draft, where Submit for review lives, and makes whoever keys
-        # it a preparer while it is a draft (decisions §694). A no-op for every
+        # it a preparer while it is a draft (decisions §697). A no-op for every
         # other invoice.
         from app.services.workflow_engine import record_hand_keying
 
@@ -3330,7 +3330,7 @@ async def bulk_status_change(
             )
             continue
         if inv.status == DBInvoiceStatus.failed and target == DBInvoiceStatus.new:
-            # A failed read taken over by hand (decisions §694): its owner also
+            # A failed read taken over by hand (decisions §697): its owner also
             # reopens the workflow instance the failure closed. A once-approved
             # `failed` (a failed ERP push) is refused, as the engine would.
             from app.services.workflow_engine import (

@@ -116,7 +116,7 @@ def test_the_only_edges_back_before_approval_are_the_recalls():
     (`workflow_engine._refuse_outside_the_recall`); `failed → new` is the
     takeover of a failed read (`take_over_failed_read`, `MANUAL_ENTRY_EDGES`),
     which the same guard confines to its own action and refuses for an invoice
-    that was ever approved (decisions §379, §694); no other approved-or-beyond
+    that was ever approved (decisions §379, §697); no other approved-or-beyond
     status has an edge into the pre-approval statuses."""
     back = {
         (status, nxt)
