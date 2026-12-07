@@ -1,6 +1,7 @@
 <script lang="ts">
 	import '../app.css';
 	import Sidebar from '#lib/components/layout/Sidebar.svelte';
+	import NoAdminNotice from '#lib/components/layout/NoAdminNotice.svelte';
 	import SectionTabs from '#lib/components/layout/SectionTabs.svelte';
 	import Toast from '#lib/components/ui/Toast.svelte';
 	import UnsavedChangesDialog from '#lib/components/ui/UnsavedChangesDialog.svelte';
@@ -278,6 +279,7 @@
 			style="margin-left: {sidebar.collapsed || sidebar.narrow ? 60 : 220}px"
 		>
 			<SectionTabs />
+			<NoAdminNotice />
 			{@render children()}
 		</main>
 	</div>

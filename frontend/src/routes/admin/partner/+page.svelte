@@ -597,10 +597,22 @@
 		{:else if !detachPreview}
 			<LoadingState />
 		{:else if detachPreview.leaves_no_admin}
-			<p class="modal-hint" data-testid="detach-no-admin">{m('admin.partner.detach.noAdmin')}</p>
+			<p class="modal-hint" data-testid="detach-no-admin">
+				{m('admin.partner.detach.noAdmin', { name: detachTarget?.name ?? '' })}
+			</p>
 		{:else}
 			<ul class="detach-consequences" data-testid="detach-consequences">
-				<li>{m('admin.partner.detach.members', { n: detachPreview.members_ending })}</li>
+				<li>
+					{m('admin.partner.detach.members', { n: detachPreview.members_ending })}
+					{#if detachPreview.members.length > 0}
+						<span class="visually-hidden">{m('admin.partner.detach.membersList')}</span>
+						<ul class="detach-people" data-testid="detach-people">
+							{#each detachPreview.members as person (person.email)}
+								<li>{person.full_name} ({person.email})</li>
+							{/each}
+						</ul>
+					{/if}
+				</li>
 				<li>{m('admin.partner.detach.invitations', { n: detachPreview.invitations_pending })}</li>
 				<li>{m('admin.partner.detach.standalone')}</li>
 			</ul>

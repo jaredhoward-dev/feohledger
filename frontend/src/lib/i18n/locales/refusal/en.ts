@@ -208,7 +208,7 @@ export const enRefusal = {
 	'refusal.signupEmailHasAccountContinue': "This email address already has a FeohLedger account. Sign in to it to create this workspace with the same account.",
 	'refusal.invitationInvalid': "This invitation can't be used. It may have expired, been withdrawn or already been accepted, or it was sent to a different address than the one you're signed in with.",
 	'refusal.partnerRoleNeedsChildAdmin': "This workspace joined your partner account by link code, so its own admin decides who holds admin, AP manager or CFO there. Invite this person as an AP clerk; that workspace's admin can change their role after they join.",
-	'refusal.partnerDetachLeavesNoAdmin': "Your team holds the only admin access to this workspace. Before you detach it, sign in to it as its admin, open Users, and give the admin role to one of its own people.",
+	'refusal.partnerDetachLeavesNoAdmin': "Your team holds the only admin access to this client workspace. Ask the client's owner which of their own people should be its admin; then a member of your team who is its admin signs in to it, opens Users and gives that person the admin role. Detach afterwards.",
 	'refusal.partnerMemberRemovedByWorkspace': "That workspace removed this person itself, so only its admin can add them back.",
 	'refusal.tenantUrlTemplateOperatorOnly': "The address your emailed links use is set by FeohLedger support once your domain is confirmed. Contact support to change it, or clear it to use the platform address.",
 	'refusal.partnerAdminEmailHasAccount': "That address already has a FeohLedger account, so it can't be the new workspace's first admin. Use another address for the first admin, then invite this person from the workspace's Users page.",

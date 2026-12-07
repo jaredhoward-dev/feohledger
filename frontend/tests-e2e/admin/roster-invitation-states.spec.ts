@@ -47,6 +47,12 @@ test.describe('/admin roster — invitation states', () => {
 			await page.reload();
 			await expect(row.getByTestId('user-pending')).toHaveText('Invitation expired');
 			await expect(row).not.toContainText('Link expires');
+			// Why, without saying more than the roster knows (admin re-review 6).
+			await expect(row.getByTestId('user-pending')).toHaveAttribute(
+				'title',
+				'The person never accepted. Send a new link, or contact them.'
+			);
+			await expect(row.locator('td.date-cell')).toHaveAttribute('title', /^Invited on /);
 
 			// Send a new sign-in link from the edit dialog (an armed confirm).
 			await row.getByRole('button', { name: 'Edit' }).click();
@@ -94,4 +100,47 @@ test.describe('/admin roster — invitation states', () => {
 			controlPsql(`DELETE FROM membership_invitations WHERE id = '${id}'`);
 		}
 	});
+
+	test('the Remove confirm step states what removing does', async ({ page }) => {
+		const headers = await authedTenantHeaders(page);
+		const email = `e2e-roster-remove-${Date.now()}@test.local`;
+		const created = (await (
+			await page.request.post(`${API_BASE}/api/admin/users`, {
+				headers,
+				data: { full_name: 'Remove Me', email, role_names: ['ap_clerk'] }
+			})
+		).json()) as { id: string };
+		try {
+			await page.reload();
+			const row = page.locator('table tbody tr', { hasText: email });
+			await expect(row.getByTestId('remove-consequence')).toHaveCount(0);
+			await row.getByRole('button', { name: 'Remove from workspace' }).click();
+			await expect(row.getByTestId('remove-consequence')).toHaveText(
+				'Removes them from this workspace and ends their sessions here. Their sign-in elsewhere is unaffected.'
+			);
+		} finally {
+			await page.request.delete(`${API_BASE}/api/admin/users/${created.id}`, { headers });
+		}
+	});
+
+	test('a workspace with no admin tells its users who to contact', async ({ page }) => {
+		// `/api/auth/me` reports it (pinned server-side by
+		// `test_membership_invitations_reviews.py`); the page shows the notice.
+		await page.route(
+			(url) => url.pathname === '/api/auth/me',
+			async (route) => {
+				const real = await route.fetch();
+				const body = await real.json();
+				await route.fulfill({
+					response: real,
+					json: { ...body, workspace_without_admin: true, no_admin_contact: 'Northwind Bookkeeping' }
+				});
+			}
+		);
+		await page.reload();
+		await expect(page.getByTestId('no-admin-notice')).toContainText(
+			'Contact Northwind Bookkeeping, who manages it with you, or FeohLedger support.'
+		);
+	});
 });
+

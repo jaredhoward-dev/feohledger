@@ -478,7 +478,11 @@
 					<!-- Added but not yet joined reads the same for a new account and an
 					     invitation (decisions §703); with the link's expiry, or Expired. -->
 					{#if user.pending && user.is_active}
-						<span class="status-dot pending" data-testid="user-pending">
+						<span
+							class="status-dot pending"
+							data-testid="user-pending"
+							title={isExpired(user) ? m('admin.users.expiredHint') : undefined}
+						>
 							{isExpired(user) ? m('admin.users.statusExpired') : m('admin.users.statusInvited')}
 						</span>
 						{#if user.invite_expires_at && !isExpired(user)}
@@ -493,7 +497,11 @@
 						<span class="sub-note" data-testid="user-via-partner">{m('admin.users.viaPartner', { partner: user.via_partner })}</span>
 					{/if}
 				</td>
-				<td class="date-cell">{formatDate(user.created_at)}</td>
+				<td
+					class="date-cell"
+					title={user.pending ? m('admin.users.invitedOn', { date: formatDate(user.created_at) }) : undefined}
+					>{formatDate(user.created_at)}</td
+				>
 				<td class="actions">
 					<RowAction onclick={() => toggleActive(user)}>
 						{user.is_active ? m('admin.users.row.deactivate') : m('admin.users.row.activate')}
@@ -538,6 +546,13 @@
 						>
 							{confirmDeleteId === user.id ? m('admin.users.row.confirm') : m('admin.users.row.remove')}
 						</RowAction>
+						{#if confirmDeleteId === user.id}
+							<!-- True whatever the row is (a member, an account other
+							     workspaces share, an invitation): §703. -->
+							<span class="sub-note remove-consequence" role="status" data-testid="remove-consequence"
+								>{m('admin.users.removeConsequence')}</span
+							>
+						{/if}
 					{/if}
 				</td>
 			</tr>

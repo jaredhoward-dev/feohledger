@@ -642,6 +642,7 @@
 				branding.supportUrl = (brandCfg.support_url as string) || '';
 				branding.legalUrl = (brandCfg.legal_url as string) || '';
 				branding.tenantUrlTemplate = (brandCfg.tenant_url_template as string) || '';
+				branding.tenantUrlConfirmed = brandCfg.tenant_url_template_operator_set === true;
 				branding.ssoCallbackBaseUrl = (brandCfg.sso_callback_base_url as string) || '';
 			}
 		} catch {
@@ -1121,6 +1122,7 @@
 		supportUrl: '',
 		legalUrl: '',
 		tenantUrlTemplate: '',
+		tenantUrlConfirmed: false,
 		ssoCallbackBaseUrl: ''
 	});
 	let savingBranding = $state(false);

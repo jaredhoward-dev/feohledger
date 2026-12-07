@@ -8,6 +8,7 @@
 	 * panel derives only what it displays from them.
 	 */
 	import FieldWarning from '#lib/components/ui/FieldWarning.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { accentStrongContrast, accentTextContrast, THEME_NAMES } from '#lib/stores/brandTheme.ts';
 	import { formatRatio, WCAG_AA_NORMAL } from '#lib/a11y/contrast.ts';
@@ -43,6 +44,8 @@
 	const effectiveTenantUrl = $derived(
 		resolveTenantUrl(fields.tenantUrlTemplate) || defaultTenantUrl
 	);
+	// Clearing is a confirmed step: setting an address again is support's.
+	let confirmClear = $state(false);
 
 	// Default accent tokens (mirror src/app.css :root) so the color pickers show
 	// the live default when the org hasn't set one — without writing it back.
@@ -177,7 +180,7 @@
 				<button
 					type="button"
 					class="btn btn-secondary btn-sm"
-					onclick={() => (fields.tenantUrlTemplate = '')}
+					onclick={() => (confirmClear = true)}
 				>
 					{m('org.branding.tenantUrlClear')}
 				</button>
@@ -185,8 +188,15 @@
 			<p class="field-hint" id="brand-tenant-url-hint">
 				{m('org.branding.tenantUrlHint')}
 				<span class="tenant-url-effective" data-testid="tenant-url-effective">
-					{#if fields.tenantUrlTemplate.trim()}
+					{#if fields.tenantUrlTemplate.trim() && fields.tenantUrlConfirmed}
 						{m('org.branding.tenantUrlEffective', { url: effectiveTenantUrl })}
+					{:else if fields.tenantUrlTemplate.trim()}
+						<!-- Stored but not confirmed by support: no emailed link uses it. -->
+						<span data-testid="tenant-url-unconfirmed"
+							>{m('org.branding.tenantUrlUnconfirmed', {
+								url: defaultTenantUrl || m('org.branding.tenantUrlPlatformAddress')
+							})}</span
+						>
 					{:else if defaultTenantUrl}
 						{m('org.branding.tenantUrlDefault', { url: defaultTenantUrl })}
 					{:else}
@@ -222,6 +232,36 @@
 		</button>
 	</div>
 </section>
+
+<Modal
+	open={confirmClear}
+	ariaLabel={m('org.branding.tenantUrlClearTitle')}
+	title={m('org.branding.tenantUrlClearTitle')}
+	width="sm"
+	onclose={() => (confirmClear = false)}
+>
+	<div data-testid="tenant-url-clear-confirm">
+		<p class="modal-hint">
+			{m('org.branding.tenantUrlClearBody', {
+				url: defaultTenantUrl || m('org.branding.tenantUrlPlatformAddress')
+			})}
+		</p>
+		<div class="modal-footer">
+			<button type="button" class="btn-cancel" onclick={() => (confirmClear = false)}
+				>{m('common.cancel')}</button
+			>
+			<button
+				type="button"
+				class="btn-danger"
+				onclick={() => {
+					fields.tenantUrlTemplate = '';
+					fields.tenantUrlConfirmed = false;
+					confirmClear = false;
+				}}>{m('org.branding.tenantUrlClearConfirm')}</button
+			>
+		</div>
+	</div>
+</Modal>
 
 <style>
 	.card {

@@ -153,7 +153,18 @@ test.describe('/admin/partner — detach confirmation and sent invitations', () 
 		await page.route(
 			(url) => url.pathname === `/api/partner/children/${CHILD.id}/detach-preview`,
 			(route) =>
-				route.fulfill({ json: { members_ending: 2, invitations_pending: 1, leaves_no_admin: false } })
+				route.fulfill({
+					json: {
+						members_ending: 2,
+						members: [
+							{ full_name: MEMBERS[0].full_name, email: MEMBERS[0].email },
+							{ full_name: MEMBERS[1].full_name, email: MEMBERS[1].email }
+						],
+						child_name: CHILD.name,
+						invitations_pending: 1,
+						leaves_no_admin: false
+					}
+				})
 		);
 		let detached = 0;
 		await page.route(
@@ -172,6 +183,12 @@ test.describe('/admin/partner — detach confirmation and sent invitations', () 
 		const consequences = dialog.getByTestId('detach-consequences');
 		await expect(consequences).toContainText('2 people on your team lose access there.');
 		await expect(consequences).toContainText('1 pending invitation is withdrawn.');
+		// Named, not only counted (admin re-review 4).
+		const people = dialog.getByTestId('detach-people').getByRole('listitem');
+		await expect(people).toHaveText([
+			`${MEMBERS[0].full_name} (${MEMBERS[0].email})`,
+			`${MEMBERS[1].full_name} (${MEMBERS[1].email})`
+		]);
 		expect(detached).toBe(0);
 
 		await dialog.getByRole('button', { name: 'Confirm detach' }).click();
@@ -193,13 +210,24 @@ test.describe('/admin/partner — detach confirmation and sent invitations', () 
 		await page.route(
 			(url) => url.pathname === `/api/partner/children/${CHILD.id}/detach-preview`,
 			(route) =>
-				route.fulfill({ json: { members_ending: 1, invitations_pending: 0, leaves_no_admin: true } })
+				route.fulfill({
+					json: {
+						members_ending: 1,
+						members: [{ full_name: MEMBERS[0].full_name, email: MEMBERS[0].email }],
+						child_name: CHILD.name,
+						invitations_pending: 0,
+						leaves_no_admin: true
+					}
+				})
 		);
 		await signInAndWait(page);
 		await page.goto('/admin/partner');
 		await page.getByRole('button', { name: `Detach for ${CHILD.name}` }).click();
 		const dialog = page.getByRole('dialog');
-		await expect(dialog.getByTestId('detach-no-admin')).toContainText('only admin access');
+		const noAdmin = dialog.getByTestId('detach-no-admin');
+		await expect(noAdmin).toContainText(`only admin access to ${CHILD.name}`);
+		// A way forward the partner can take: ask the client's owner, then grant.
+		await expect(noAdmin).toContainText(`Ask ${CHILD.name}'s owner`);
 		await expect(dialog.getByRole('button', { name: 'Confirm detach' })).toBeDisabled();
 	});
 

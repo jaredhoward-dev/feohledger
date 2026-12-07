@@ -503,7 +503,16 @@ const PAGE_FIXTURES: Record<string, (page: Page) => Promise<void>> = {
 			(url) => url.pathname.endsWith('/detach-preview'),
 			(route) =>
 				route.fulfill({
-					json: { members_ending: 2, invitations_pending: 1, leaves_no_admin: false }
+					json: {
+						members_ending: 2,
+						members: [
+							{ full_name: 'Bea Bookkeeper', email: 'bea@firm.test' },
+							{ full_name: 'Carl Clerk', email: 'carl@firm.test' }
+						],
+						child_name: 'Client',
+						invitations_pending: 1,
+						leaves_no_admin: false
+					}
 				})
 		);
 	}

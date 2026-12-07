@@ -109,6 +109,10 @@ interface User {
 	// `acceptLegal()` clears it (§497). Optional: an older response omits it,
 	// which reads as nothing to accept.
 	legal_acceptance_required?: boolean;
+	// The workspace has no active admin (decisions §703); `no_admin_contact`
+	// names its managing partner, if any. `layout/NoAdminNotice` shows it.
+	workspace_without_admin?: boolean;
+	no_admin_contact?: string | null;
 }
 
 interface TokenResponse {

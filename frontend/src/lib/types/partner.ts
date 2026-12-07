@@ -110,6 +110,9 @@ export interface PartnerInvitation {
 /** What a detach would end, stated before it is confirmed (admin review U4). */
 export interface DetachPreview {
 	members_ending: number;
+	/** Who would lose access (the partner's own staff). */
+	members: { full_name: string; email: string }[];
+	child_name: string;
 	invitations_pending: number;
 	leaves_no_admin: boolean;
 }
