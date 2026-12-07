@@ -80,15 +80,28 @@ jobs:
       - name: Install dependencies
         run: flutter pub get
 
-      - name: Build APK (debug-signed proof build)
-        # The same script as the signed release and CI's Android job, without
-        # the key: Gradle falls back to the debug key.
-        run: scripts/build_android_release.sh apk web
+      - name: Build APK
+        # The API and public-site origins come from the same repository
+        # variables the web deploy uses; without them the app would talk to
+        # localhost (mobile/lib/config.dart). Passed through env, never
+        # interpolated into the script.
+        env:
+          FEOH_API_URL: ${{ vars.PUBLIC_API_URL }}
+          FEOH_PUBLIC_WEB_URL: ${{ vars.APP_URL }}
+        run: |
+          if [ -z "$FEOH_API_URL" ] || [ -z "$FEOH_PUBLIC_WEB_URL" ]; then
+            echo "::error::PUBLIC_API_URL and APP_URL repository variables must be set."
+            exit 1
+          fi
+          flutter build apk --release \
+            --dart-define=FEOH_API_URL="$FEOH_API_URL" \
+            --dart-define=FEOH_PUBLIC_WEB_URL="$FEOH_PUBLIC_WEB_URL"
 
       - name: Upload APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: android-apk-${{ github.ref_name }}
+          # run_id, not ref_name: a branch name holds "/", which artifact names refuse.
+          name: android-apk-${{ github.run_id }}
           path: mobile/build/app/outputs/flutter-apk/app-release.apk
 
   mobile-ios:
@@ -119,7 +132,21 @@ jobs:
         run: flutter pub get
 
       - name: Build iOS (no codesign)
-        run: flutter build ios --release --no-codesign
+        # The API and public-site origins come from the same repository
+        # variables the web deploy uses; without them the app would talk to
+        # localhost (mobile/lib/config.dart). Passed through env, never
+        # interpolated into the script.
+        env:
+          FEOH_API_URL: ${{ vars.PUBLIC_API_URL }}
+          FEOH_PUBLIC_WEB_URL: ${{ vars.APP_URL }}
+        run: |
+          if [ -z "$FEOH_API_URL" ] || [ -z "$FEOH_PUBLIC_WEB_URL" ]; then
+            echo "::error::PUBLIC_API_URL and APP_URL repository variables must be set."
+            exit 1
+          fi
+          flutter build ios --release --no-codesign \
+            --dart-define=FEOH_API_URL="$FEOH_API_URL" \
+            --dart-define=FEOH_PUBLIC_WEB_URL="$FEOH_PUBLIC_WEB_URL"
 
   # The signed Android release (decisions §707). One app signing key signs the
   # website APK and the Play bundle, so an install from either channel updates

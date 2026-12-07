@@ -1,5 +1,14 @@
 class AppConfig {
-  static const String defaultApiUrl = 'http://localhost:8000';
+  /// The API origin the app talks to. Local dev keeps the loopback default
+  /// (guard rail 7); a build for real users passes
+  /// `--dart-define=FEOH_API_URL=https://...`, which `mobile-release.yml` sets
+  /// from the repository's `PUBLIC_API_URL`, the same origin the web app uses.
+  /// The sign-in screen has no server field, so this is the only way a build
+  /// reaches a deployed backend.
+  static const String defaultApiUrl = String.fromEnvironment(
+    'FEOH_API_URL',
+    defaultValue: 'http://localhost:8000',
+  );
   static const String apiPrefix = '/api';
 
   // Set via login screen or env
