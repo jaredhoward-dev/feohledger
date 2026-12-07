@@ -74,7 +74,10 @@ def _mock_db(exc, invoice):
     no_chain = MagicMock()
     no_chain.scalars.return_value.all.return_value = []
     db = AsyncMock()
-    db.execute = AsyncMock(side_effect=[exc_res, inv_res, no_chain])
+    # First the invoice lock the coordinator takes before the row (decisions
+    # §705: the invoice, then the exception); its result is not read.
+    invoice_lock = MagicMock()
+    db.execute = AsyncMock(side_effect=[invoice_lock, exc_res, inv_res, no_chain])
     db.add = MagicMock()
     db.savepoint = _FakeSavepoint()
     db.begin_nested = MagicMock(return_value=db.savepoint)

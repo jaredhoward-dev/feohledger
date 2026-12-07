@@ -389,8 +389,11 @@ reads are unchanged. `_ensure_exception` stamps every row it raises with
 a caller that already holds those facts (the line-total sum, the priced lines,
 the compliance findings) passes the stamp in. The per-type table and the
 binding rules are in [exception-lifecycle.md](exception-lifecycle.md); the
-reasoning is decisions §286 and §366. The warning itself stays on the invoice,
-so the reviewer still reads it at approval.
+reasoning is decisions §286 and §366. An open row whose facts moved before
+anyone decided it is replaced at the next refresh that still finds it, by a
+row raised on the invoice as it stands, so the one resolve a reviewer gives
+holds (decisions §705). The warning itself stays on the invoice, so the
+reviewer still reads it at approval.
 
 Both columns stay **NULL** for a human-authored description (a rejection
 reason) and for every row raised before 0103 — no backfill, because the

@@ -4944,6 +4944,7 @@ export const messages = {
 	'invoices.modal.action.erpAutoSendRefused': 'Nicht automatisch an ERP gesendet',
 	'invoices.modal.action.exceptionAssigned': 'Ausnahme zugewiesen',
 	'invoices.modal.action.exceptionDismissed': 'Ausnahme verworfen',
+	'invoices.modal.action.exceptionSuperseded': 'Ausnahme für die geänderte Rechnung erneut ausgelöst',
 	'invoices.modal.action.exceptionEscalated': 'Ausnahme eskaliert',
 	'invoices.modal.action.exceptionRaised': 'Ausnahme gemeldet',
 	'invoices.modal.action.exceptionResolved': 'Ausnahme behoben',

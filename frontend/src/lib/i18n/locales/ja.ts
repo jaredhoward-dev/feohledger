@@ -4875,6 +4875,7 @@ export const messages = {
 	'invoices.modal.action.erpAutoSendRefused': 'ERP への自動送信を保留',
 	'invoices.modal.action.exceptionAssigned': '例外を担当者に割り当て',
 	'invoices.modal.action.exceptionDismissed': '例外を却下',
+	'invoices.modal.action.exceptionSuperseded': '変更後の請求書で例外を再度検出',
 	'invoices.modal.action.exceptionEscalated': '例外をエスカレーション',
 	'invoices.modal.action.exceptionRaised': '例外を検出',
 	'invoices.modal.action.exceptionResolved': '例外を解決',

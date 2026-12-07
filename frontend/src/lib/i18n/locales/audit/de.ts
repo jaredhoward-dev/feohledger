@@ -120,6 +120,7 @@ export const messages = {
 	'audit.action.exception.escalated': "Ausnahme eskaliert",
 	'audit.action.exception.raised': "Ausnahme ausgelöst",
 	'audit.action.exception.resolved': "Ausnahme gelöst",
+	'audit.action.exception.superseded': "Ausnahme nach Änderung der Rechnung ersetzt",
 	'audit.action.expense.bulk_gl_coded': "Ausgaben gesammelt kontiert",
 	'audit.action.expense.card_matched': "Ausgabe Kartentransaktion zugeordnet",
 	'audit.action.expense.card_unmatched': "Zuordnung Ausgabe–Kartentransaktion aufgehoben",

@@ -120,6 +120,7 @@ export const messages = {
 	'audit.action.exception.escalated': "Exceção escalada",
 	'audit.action.exception.raised': "Exceção registrada",
 	'audit.action.exception.resolved': "Exceção resolvida",
+	'audit.action.exception.superseded': "Exceção substituída após alteração da fatura",
 	'audit.action.expense.bulk_gl_coded': "Despesas codificadas em lote",
 	'audit.action.expense.card_matched': "Despesa conciliada com transação de cartão",
 	'audit.action.expense.card_unmatched': "Despesa desvinculada da transação de cartão",
