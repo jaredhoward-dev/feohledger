@@ -974,7 +974,8 @@ async def test_the_retired_row_cannot_be_decided_and_says_what_replaced_it(reald
     assert res.json()["detail"] == "Cannot resolve from 'dismissed' status"
 
     _stale, fresh = await _rows(mk, inv_id, "fraud_flag")
-    (dismissed,) = await _audit(mk, raised.id, "exception.dismissed")
+    assert await _audit(mk, raised.id, "exception.dismissed") == [], "nobody dismissed it"
+    (dismissed,) = await _audit(mk, raised.id, "exception.superseded")
     assert dismissed.actor_id is None
     assert dismissed.details["exception_id"] == str(raised.id)
     assert dismissed.details["via"] == "finding_refresh"
@@ -1174,6 +1175,95 @@ async def test_two_stale_rows_carry_the_escalation_and_the_earliest_deadline(rea
     assert (fresh.status, fresh.resolution) == ("escalated", "Ask the controller.")
     assert fresh.assigned_to_user_id == info.users["cfo"]
     assert fresh.due_at == soon
+
+
+async def _stale_flag(realdb, number: str):
+    """A raised round-amount flag on a bill then edited by a writer that runs
+    no refresh, so the open row's facts have moved and the next save retires
+    it."""
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id = await _seed(mk, info.org_id, number=number, amount="1500.00")
+    await _refresh(mk, inv_id)
+    (row,) = await _rows(mk, inv_id, "fraud_flag")
+    async with mk() as s:
+        await s.execute(
+            update(Invoice).where(Invoice.id == inv_id).values(vendor_name="Northwind Traders")
+        )
+        await s.commit()
+    return info, mk, inv_id, row
+
+
+async def test_a_resolve_holding_the_row_makes_the_retiring_save_wait(realdb):
+    """The reviewer's door locks the invoice, then the row, and decides it; the
+    save that would retire the row queues behind it (on the lock, not past
+    it). Once the decision commits the save finds the row closed, leaves it as
+    the reviewer decided it, and raises the finding on the bill as it stands:
+    the verdict was given on the stale row, so it binds nothing."""
+    from app.api.exceptions import lock_invoice_then_exception
+    from app.services.exception_lifecycle import record_decision
+
+    info, mk, inv_id, row = await _stale_flag(realdb, "J01-RACE-1")
+    async with mk() as s1:
+        exc, inv = await lock_invoice_then_exception(
+            s1, select(APException).where(APException.id == row.id)
+        )
+        await record_decision(
+            s1,
+            exception=exc,
+            action="resolve",
+            resolution="Checked.",
+            actor_id=info.users["ap_manager"],
+            actor_name="Reviewer",
+            invoice=inv,
+            org_settings={},
+        )
+        save = asyncio.create_task(_refresh(mk, inv_id))
+        queued = await _a_backend_waits_on_a_lock(mk)
+        await s1.commit()
+    await save
+
+    assert queued, "the save must queue on the reviewer's locks, not read past them"
+    rows = {r.id: r for r in await _rows(mk, inv_id, "fraud_flag")}
+    decided = rows.pop(row.id)
+    assert (decided.status, decided.decided_by_user_id) == ("resolved", info.users["ap_manager"])
+    assert decided.finding_fingerprint is None, "a verdict on the stale row binds nothing"
+    assert await _audit(mk, row.id, "exception.superseded") == []
+    (fresh,) = rows.values()
+    assert fresh.status == "open" and fresh.finding_fingerprint not in (None, "stale")
+
+
+async def test_a_resolve_made_while_the_save_retires_the_row_waits_and_is_refused(realdb):
+    """The other order: the save has retired the row and raised its
+    replacement, uncommitted. The reviewer's click queues on the lock, then
+    reads the row as the save left it and answers 409; it never overwrites the
+    retirement."""
+    from app.services.invoice_warnings import refresh_warnings
+
+    _info, mk, inv_id, row = await _stale_flag(realdb, "J01-RACE-2")
+    async with mk() as s2:
+        inv = await s2.get(Invoice, inv_id)
+        await refresh_warnings(s2, inv, org_settings={})
+        await s2.flush()
+        async with realdb.client(key=TENANT, role="ap_manager") as c:
+            click = asyncio.create_task(
+                c.post(
+                    f"/api/exceptions/{row.id}/resolve",
+                    json={"action": "resolve", "resolution": "Checked."},
+                )
+            )
+            queued = await _a_backend_waits_on_a_lock(mk)
+            await s2.commit()
+            res = await click
+
+    assert queued, "the click must queue on the save's locks, not read past them"
+    assert res.status_code == 409, res.text
+    rows = {r.id: r for r in await _rows(mk, inv_id, "fraud_flag")}
+    retired = rows.pop(row.id)
+    assert (retired.status, retired.decided_by_user_id) == ("dismissed", None)
+    assert await _audit(mk, row.id, "exception.resolved") == []
+    (fresh,) = rows.values()
+    assert fresh.status == "open"
 
 
 async def blocked_invoice_ids_for(mk, inv_id) -> bool:

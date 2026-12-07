@@ -604,8 +604,12 @@ async def test_the_uploader_cannot_release_their_invoice_by_cancelling_a_receipt
     async with realdb.client(key=TENANT, role="ap_clerk") as c:
         resp = await c.post(f"/api/goods-receipts/{receipt['id']}/cancel")
     assert resp.status_code == 200
-    (row,) = await _po_mismatch_rows(realdb, inv_id)
-    assert row.status == "open"
+    # The cancel moved the shortfall (4 short, now 10), so the hold was raised
+    # again on the PO as it stands and the earlier row retired (decisions §705):
+    # still held, by the clerk's own act never released.
+    rows = await _po_mismatch_rows(realdb, inv_id)
+    assert sorted(r.status for r in rows) == ["dismissed", "open"]
+    assert all(r.decided_by_user_id is None for r in rows)
     assert await _blocked(realdb, inv_id)
 
 

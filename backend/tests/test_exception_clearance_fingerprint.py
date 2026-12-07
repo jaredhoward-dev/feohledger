@@ -445,6 +445,9 @@ async def test_a_line_edit_reverted_before_the_dismissal_binds_nothing(realdb):
             lines[1].total = Decimal(total)
             await s.commit()
             await _refresh(s, inv)
+            # Never unblocked between the moves: the replacement is raised
+            # before the stale row is retired.
+            assert await blocked_invoice_ids(s, [inv.id]) == {inv.id}
         # Each save that moved the facts retired the row for one raised on the
         # invoice as it stands (decisions §705); the row the reviewer read is
         # closed, with no decider, so a verdict on it can never be given.
@@ -534,6 +537,71 @@ async def test_a_dismissed_po_variance_survives_a_refresh_and_reopens_on_a_po_ch
 
 
 @pytest.mark.asyncio
+async def test_a_receipt_that_moves_a_shortfall_renews_the_hold_in_that_save(realdb):
+    """Customer journey J01 on a PO hold (decisions §705). Billed for 10 with 6
+    received; a receipt for 2 more leaves the hold firing (2 short, not 4). The
+    stale-stamp check at the start of that save reads the match the previous
+    save persisted, so it is the raise, judging the match as it stands, that
+    must see the row's facts moved and renew it. Then the reviewer's one
+    dismissal is a verdict on the PO as it stands, and the next save keeps it."""
+    info = realdb.info(TENANT)
+    mk = realdb.sessionmaker(TENANT)
+    number = f"PO-SHORT-{uuid.uuid4().hex[:6]}"
+    async with mk() as s:
+        ent = await _default_entity_id(s)
+        po, _ = await _add_po(
+            s, info.org_id, ent, po_number=number, total="1000.00", qty="10", received="6"
+        )
+        inv = await _add_invoice(s, info.org_id, ent, amount="1000.00", po_number=number)
+        await s.commit()
+        await _refresh(s, inv)
+        (raised,) = await _rows(s, inv.id, "po_mismatch")
+
+        gr = GoodsReceipt(
+            gr_number=f"GR-{uuid.uuid4().hex[:8]}",
+            po_id=po.id,
+            status="received",
+            organization_id=info.org_id,
+            entity_id=ent,
+        )
+        s.add(gr)
+        await s.flush()
+        s.add(GRLineItem(gr_id=gr.id, description="Widget", quantity_received=Decimal("2")))
+        await s.commit()
+        await _refresh(s, inv)  # the receipt's save: 2 short now
+        assert await _statuses(s, inv.id, "po_mismatch") == ["dismissed", "open"]
+        await s.refresh(raised)
+        assert (raised.status, raised.decided_by_user_id) == ("dismissed", None)
+        assert await blocked_invoice_ids(s, [inv.id]) == {inv.id}
+
+        await _person_dismisses(s, inv, "po_mismatch", info.users["ap_manager"])
+        await _refresh(s, inv)  # the next save, nothing changed
+        assert await _statuses(s, inv.id, "po_mismatch") == ["dismissed", "dismissed"]
+
+
+def test_the_type_keyed_set_is_every_type_hashed_on_its_own_facts():
+    """`_row_is_stale` trusts the raise's fingerprint only for a type hashed on
+    its own facts whatever the row's code; any other type is re-hashed per row,
+    or a second finding folding into the row would read as a change and retire
+    it every save. The set must name exactly the types
+    `current_finding_fingerprint` branches on."""
+    import inspect
+
+    from app.services import invoice_warnings
+    from app.services.invoice_warnings import (
+        _TYPE_KEYED_FINGERPRINT_TYPES,
+        PO_MATCH_EXCEPTION_TYPES,
+    )
+
+    source = inspect.getsource(invoice_warnings.current_finding_fingerprint)
+    branched = {t for t in _TYPE_KEYED_FINGERPRINT_TYPES if f'"{t}"' in source}
+    assert branched | set(PO_MATCH_EXCEPTION_TYPES) == set(_TYPE_KEYED_FINGERPRINT_TYPES)
+    assert "PO_MATCH_EXCEPTION_TYPES" in source
+    for header in ("duplicate", "fraud_flag", "missing_data"):
+        assert header not in _TYPE_KEYED_FINGERPRINT_TYPES
+
+
+@pytest.mark.asyncio
 async def test_a_po_change_reverted_before_the_dismissal_binds_nothing(realdb):
     """The PO-side timed variant. Raised at match M1; the PO total moves (the
     refresh persists M2, keeping the stamp, since the void reads the match the
@@ -558,19 +626,26 @@ async def test_a_po_change_reverted_before_the_dismissal_binds_nothing(realdb):
             po.total = Decimal(total)
             await s.commit()
             await _refresh(s, inv)
-        assert await _statuses(s, inv.id, "po_mismatch") == ["dismissed", "open"]
+        # Each move renewed the row in its own save (decisions §705): M1's row
+        # for M2's, M2's for M1's. The row the reviewer read is closed with no
+        # decider; the open one is M1's.
+        assert await _statuses(s, inv.id, "po_mismatch") == ["dismissed", "dismissed", "open"]
         await s.refresh(read)
         assert (read.status, read.decided_by_user_id) == ("dismissed", None)
 
         await _person_dismisses(s, inv, "po_mismatch", info.users["ap_manager"])
         await _refresh(s, inv)
-        assert await _statuses(s, inv.id, "po_mismatch") == ["dismissed", "dismissed"]
+        assert await _statuses(s, inv.id, "po_mismatch") == ["dismissed"] * 3
 
 
 @pytest.mark.asyncio
-async def test_a_dismissal_between_a_po_change_and_its_revert_binds_nothing(realdb):
-    """A decision taken after the refresh that persisted M2 compares against M2,
-    not the M1 the row was raised on, so it binds nothing either."""
+async def test_a_dismissal_after_a_po_change_is_on_the_changed_po_and_its_revert_re_raises(
+    realdb,
+):
+    """The PO change's own save renews the hold on M2 (decisions §705), so a
+    decision taken after it is a verdict on M2 and binds: the next save keeps
+    it. Reverting to M1 moves the facts again, a finding nobody judged, and the
+    hold is raised again (the §286 timed variant stays closed)."""
     info = realdb.info(TENANT)
     mk = realdb.sessionmaker(TENANT)
     number = f"PO-CLR-{uuid.uuid4().hex[:6]}"
@@ -585,11 +660,17 @@ async def test_a_dismissal_between_a_po_change_and_its_revert_binds_nothing(real
         po.total = Decimal("900.00")
         await s.commit()
         await _refresh(s, inv)
+        assert await _statuses(s, inv.id, "po_mismatch") == ["dismissed", "open"]
 
         row = await _person_dismisses(s, inv, "po_mismatch", info.users["ap_manager"])
-        assert row.finding_fingerprint is None
+        assert row.finding_fingerprint, "a verdict on the PO as it stands binds"
         await _refresh(s, inv)
-        assert await _statuses(s, inv.id, "po_mismatch") == ["dismissed", "open"]
+        assert await _statuses(s, inv.id, "po_mismatch") == ["dismissed", "dismissed"]
+
+        po.total = Decimal("1000.00")
+        await s.commit()
+        await _refresh(s, inv)
+        assert await _statuses(s, inv.id, "po_mismatch") == ["dismissed", "dismissed", "open"]
 
 
 @pytest.mark.asyncio

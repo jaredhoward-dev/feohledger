@@ -167,9 +167,16 @@ def test_ensure_exception_no_op_when_already_open():
 
     inv = _invoice()
     db = AsyncMock()
-    # One open row, stamped with live facts (not `STALE_FINDING_STAMP`, which
-    # would retire it for a fresh row, decisions §705).
-    open_row = MagicMock(finding_fingerprint="0" * 64)
+    # One open row stamped with the facts as they stand (a row whose facts
+    # moved would be retired for a fresh one, decisions §705).
+    from app.services.invoice_warnings import finding_fingerprint
+
+    open_row = MagicMock(
+        exception_type="fraud_flag",
+        description_code=_FINDING["code"],
+        description_params=_FINDING.get("params"),
+        finding_fingerprint=finding_fingerprint(inv, _FINDING["code"], _FINDING.get("params")),
+    )
     result = MagicMock()
     result.scalars = MagicMock(return_value=MagicMock(all=MagicMock(return_value=[open_row])))
     db.execute = AsyncMock(return_value=result)

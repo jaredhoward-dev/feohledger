@@ -330,6 +330,7 @@ async def test_price_variance_idempotent_when_exception_exists(monkeypatch):
         return "stamp"
 
     monkeypatch.setattr(invoice_warnings, "current_finding_fingerprint", _unchanged)
+    monkeypatch.setattr(invoice_warnings, "price_variance_fingerprint", lambda *_a: "stamp")
 
     draft = [_line(item_code="WIDGET-A", unit_price=Decimal("15.00"))]
     history = [
