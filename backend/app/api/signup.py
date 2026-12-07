@@ -437,7 +437,13 @@ async def signup_complete(
     #    address alike (decisions §292). Checked before the slug, so someone
     #    signing up again for their own workspace is pointed at it rather than
     #    told the name is taken.
-    await _refuse_if_email_has_account(db, verification)
+    # An account that can sign in to NO workspace (every one has removed it)
+    # cannot prove itself with a session, so it is not refused into a dead
+    # end: the workspace is created as a membership of that account, and the
+    # account is reached the way its mailbox already reaches it (the
+    # set-password link, as forgot-password would; its own second factor still
+    # guards every sign-in). See `_refuse_if_email_has_account`.
+    orphan_account_id = await _refuse_if_email_has_account(db, verification)
 
     # 2a. Re-check slug availability in case another signup raced ahead.
     try:
@@ -476,6 +482,7 @@ async def signup_complete(
             admin_password=None,
             plan="free",
             must_change_password=False,
+            existing_user_id=orphan_account_id,
         )
     except Exception as exc:  # noqa: BLE001
         # `provision_tenant` has already dropped the database it created and
@@ -828,7 +835,9 @@ async def _account_for(db: AsyncSession, address: str) -> User | None:
     ).scalar_one_or_none()
 
 
-async def _refuse_if_email_has_account(db: AsyncSession, verification: EmailVerification) -> None:
+async def _refuse_if_email_has_account(
+    db: AsyncSession, verification: EmailVerification
+) -> uuid.UUID | None:
     """409 ``signup_email_has_workspace`` when the address already has an account.
 
     ``params.sign_in_url`` is the existing account's own sign-in page (its
@@ -840,11 +849,20 @@ async def _refuse_if_email_has_account(db: AsyncSession, verification: EmailVeri
     §703). The link is NOT spent here, since the continuation spends it; a
     spent link (a continuation already used it) answers without
     ``continue_url``.
+
+    Returns the account's id, without refusing, when the account is switched
+    on but holds NO active membership (every workspace removed it): with no
+    workspace to sign in to it could never continue, so the caller creates the
+    workspace for that account instead (decisions §703), and its mailbox's
+    set-password link is how it gets in. ``None`` when no account has the
+    address.
     """
     user = await _account_for(db, verification.email)
     if user is None:
-        return
+        return None
     memberships = await active_memberships(db, user.id)
+    if not memberships and user.is_active and verification.consumed_at is None:
+        return user.id
     org = await db.get(Organization, memberships[0].organization_id) if memberships else None
     url = sign_in_url(org.slug, org.settings, email=verification.email) if org else None
     continue_url = None

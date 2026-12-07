@@ -61,12 +61,13 @@ from app.api.set_password_links import (
 )
 from app.config import settings
 from app.database import get_control_db
+from app.models.membership import Membership
 from app.models.membership_invitation import (
     INVITATION_VIA_PARTNER,
     MembershipInvitation,
 )
 from app.models.organization import Organization
-from app.models.user import Role, User
+from app.models.user import Role, User, UserRole
 from app.schemas.auth import STEP_UP_OPERATION_PARTNER_CHILD_PROVISION, MFAStepUpRequest
 from app.schemas.organization import BrandConfig
 from app.services import membership_invitations
@@ -76,6 +77,7 @@ from app.services.memberships import list_members, load_member, membership_in
 from app.services.partner_capability import child_limit_reached, effective_child_limit
 from app.services.partner_link_notices import notify_partner_linked
 from app.services.partner_link_token import verify_link_code
+from app.services.session_management import revoke_membership_sessions
 from app.services.tenant_provisioning import provision_tenant
 from app.tenant import get_tenant, lock_organization
 from app.utils.emails import looks_like_email
@@ -861,6 +863,28 @@ async def detach_child(
     a second detach is a clean 404 (the link is already gone) — never a 500.
     """
     child = await _resolve_child(db, partner_id=org.id, child_id=child_id)
+    # Serialize with the child's own admin changes (the last-admin guard
+    # locks the same row) before counting who would be left.
+    child = await lock_organization(db, child)
+
+    # The partner's staff who joined the child THROUGH the partner (an
+    # accepted partner invitation) leave with the link (decisions §703): they
+    # were there as the partner's people, and a detached partner has no
+    # standing in the child. Refused when that would leave the child with no
+    # active admin, so a detach can never lock a workspace out of itself.
+    ending = await _partner_path_memberships(db, child_id=child.id, partner_id=org.id)
+    if ending and not await _admins_left(db, child.id, excluding={m.id for m in ending}):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                PARTNER_DETACH_LEAVES_NO_ADMIN,
+                "Your team's admins are the only admins of this workspace. Ask it to make "
+                "one of its own people an admin first, then detach it.",
+            ),
+        )
+    for membership in ending:
+        membership.is_active = False
+    ended_user_ids = [m.user_id for m in ending]
 
     child.parent_org_id = None
     # The partner's pending invitations into the child go with the link
@@ -895,6 +919,29 @@ async def detach_child(
         entity_id=child.id,
         details={"partner_org_id": str(org.id)},
     )
+    if ended_user_ids:
+        revoked = 0
+        for ended in ended_user_ids:
+            try:
+                revoked += len(await revoke_membership_sessions(ended, child.id))
+            except Exception:  # noqa: BLE001 — the memberships are ended; a failed revoke is recorded
+                logger.exception(
+                    "Session revoke after partner detach failed (child_org=%s)", child.id
+                )
+                revoked = -1
+                break
+        await dispatch_auth_audit(
+            organization_id=child.id,
+            actor_id=user.id,
+            action="partner.members_ended",
+            entity_type="organization",
+            entity_id=child.id,
+            details={
+                "partner_org_id": str(org.id),
+                "user_ids": [str(u) for u in ended_user_ids],
+                "sessions_revoked": revoked if revoked >= 0 else None,
+            },
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -904,6 +951,57 @@ async def detach_child(
 #: The partner member is already a member of the child workspace (in any
 #: state): their roles there are the child's to change, not a new invitation.
 PARTNER_MEMBER_ALREADY_IN_CHILD = "partner_member_already_in_child"
+
+#: Detaching would end the only active admins of the child (decisions §703).
+PARTNER_DETACH_LEAVES_NO_ADMIN = "partner_detach_leaves_no_admin"
+
+
+async def _partner_path_memberships(
+    db: AsyncSession, *, child_id: uuid.UUID, partner_id: uuid.UUID
+) -> list[Membership]:
+    """The child's active memberships that came through this partner's
+    accepted invitations."""
+    joined = select(MembershipInvitation.accepted_user_id).where(
+        MembershipInvitation.organization_id == child_id,
+        MembershipInvitation.partner_org_id == partner_id,
+        MembershipInvitation.via == INVITATION_VIA_PARTNER,
+        MembershipInvitation.accepted_at.is_not(None),
+        MembershipInvitation.accepted_user_id.is_not(None),
+    )
+    return list(
+        (
+            await db.execute(
+                select(Membership).where(
+                    Membership.organization_id == child_id,
+                    Membership.user_id.in_(joined),
+                    Membership.is_active.is_(True),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def _admins_left(db: AsyncSession, org_id: uuid.UUID, *, excluding: set) -> bool:
+    """Whether the workspace keeps an active admin once ``excluding`` ends."""
+    stmt = (
+        select(Membership.id)
+        .join(User, User.id == Membership.user_id)
+        .join(UserRole, UserRole.membership_id == Membership.id)
+        .join(Role, Role.id == UserRole.role_id)
+        .where(
+            Membership.organization_id == org_id,
+            Membership.is_active.is_(True),
+            User.is_active.is_(True),
+            Role.name == ROLE_ADMIN,
+            Role.organization_id.is_(None),
+        )
+    )
+    if excluding:
+        stmt = stmt.where(Membership.id.not_in(excluding))
+    return (await db.execute(stmt.limit(1))).scalar_one_or_none() is not None
+
 
 #: A partner giving its staff admin / ap_manager / cfo in a child it adopted by
 #: link code rather than created: that child's own admin decides those

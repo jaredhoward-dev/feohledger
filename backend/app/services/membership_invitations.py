@@ -260,6 +260,23 @@ def _usable_by(invitation: MembershipInvitation | None, user: User) -> bool:
     return normalize_email(invitation.email) == normalize_email(user.email)
 
 
+async def _workspace_open(db: AsyncSession, org: Organization | None) -> bool:
+    """The inviting workspace still exists and is not being closed. A closure
+    in progress (`workspace_closures`, status `started`) is deleting it; an
+    invitation into it must not write a membership the deletion then has to
+    sweep, or one that outlives a failed, retried closure."""
+    if org is None:
+        return False
+    from app.models.workspace_closure import WorkspaceClosure
+
+    closing = (
+        await db.execute(
+            select(WorkspaceClosure.id).where(WorkspaceClosure.organization_id == org.id)
+        )
+    ).scalar_one_or_none()
+    return closing is None
+
+
 async def check(db: AsyncSession, *, token: str, user: User) -> Organization:
     """The workspace a token invites the signed-in account to, without using
     it. Raises :class:`InvitationInvalid` exactly where :func:`accept` would."""
@@ -271,7 +288,7 @@ async def check(db: AsyncSession, *, token: str, user: User) -> Organization:
     if not _usable_by(invitation, user):
         raise InvitationInvalid()
     org = await db.get(Organization, invitation.organization_id)
-    if org is None:  # pragma: no cover - the FK cascades
+    if not await _workspace_open(db, org):
         raise InvitationInvalid()
     existing = await membership_in(db, user.id, org.id, active_only=False, load_roles=False)
     if existing is not None and not existing.is_active:
@@ -299,7 +316,7 @@ async def accept(
     # serialize, so a removal never miscounts the workspaces it shares.
     await db.execute(select(User.id).where(User.id == user.id).with_for_update())
     org = await db.get(Organization, invitation.organization_id)
-    if org is None:  # pragma: no cover - the FK cascades
+    if not await _workspace_open(db, org):
         raise InvitationInvalid()
     existing = await membership_in(db, user.id, org.id, active_only=False, load_roles=False)
     now = datetime.now(UTC)
@@ -313,6 +330,12 @@ async def accept(
         return invitation, existing, org, list(existing.roles)
 
     roles = await invited_roles(db, invitation)
+    # Every role it named is gone (deleted since): a membership with no role
+    # is one where every page refuses the person, the state the "add user"
+    # form refuses to create (`user_roles_required`). Refused like any
+    # unusable invitation; the workspace sends a new one (decisions §703).
+    if not roles:
+        raise InvitationInvalid()
     # The grant is the INVITER's, and authority can lapse between sending and
     # accepting: re-checked now, or the invitation is unusable (security
     # review of #614 Phase 3).
