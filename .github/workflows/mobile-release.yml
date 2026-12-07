@@ -62,7 +62,21 @@ jobs:
         run: flutter pub get
 
       - name: Build APK
-        run: flutter build apk --release
+        # The API and public-site origins come from the same repository
+        # variables the web deploy uses; without them the app would talk to
+        # localhost (mobile/lib/config.dart). Passed through env, never
+        # interpolated into the script.
+        env:
+          FEOH_API_URL: ${{ vars.PUBLIC_API_URL }}
+          FEOH_PUBLIC_WEB_URL: ${{ vars.APP_URL }}
+        run: |
+          if [ -z "$FEOH_API_URL" ] || [ -z "$FEOH_PUBLIC_WEB_URL" ]; then
+            echo "::error::PUBLIC_API_URL and APP_URL repository variables must be set."
+            exit 1
+          fi
+          flutter build apk --release \
+            --dart-define=FEOH_API_URL="$FEOH_API_URL" \
+            --dart-define=FEOH_PUBLIC_WEB_URL="$FEOH_PUBLIC_WEB_URL"
 
       - name: Upload APK
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -98,4 +112,18 @@ jobs:
         run: flutter pub get
 
       - name: Build iOS (no codesign)
-        run: flutter build ios --release --no-codesign
+        # The API and public-site origins come from the same repository
+        # variables the web deploy uses; without them the app would talk to
+        # localhost (mobile/lib/config.dart). Passed through env, never
+        # interpolated into the script.
+        env:
+          FEOH_API_URL: ${{ vars.PUBLIC_API_URL }}
+          FEOH_PUBLIC_WEB_URL: ${{ vars.APP_URL }}
+        run: |
+          if [ -z "$FEOH_API_URL" ] || [ -z "$FEOH_PUBLIC_WEB_URL" ]; then
+            echo "::error::PUBLIC_API_URL and APP_URL repository variables must be set."
+            exit 1
+          fi
+          flutter build ios --release --no-codesign \
+            --dart-define=FEOH_API_URL="$FEOH_API_URL" \
+            --dart-define=FEOH_PUBLIC_WEB_URL="$FEOH_PUBLIC_WEB_URL"
