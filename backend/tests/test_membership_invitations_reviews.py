@@ -661,7 +661,7 @@ async def test_a_member_can_leave_a_workspace_but_not_their_only_one(
     user_id = b.users["ap_clerk"]
     only = await _home_token(realdb, "b", "ap_clerk")
     async with _token_client(realdb, "b", only) as c:
-        r = await c.post("/api/auth/memberships/leave")
+        r = await c.post("/api/auth/memberships/leave", json={"step_up": {"password": PASSWORD}})
         assert r.status_code == 409
         assert r.json()["detail"]["code"] == "membership_leave_only_workspace"
     mid = await _join(realdb, user_id, a.org_id)
@@ -669,7 +669,8 @@ async def test_a_member_can_leave_a_workspace_but_not_their_only_one(
 
     in_a = create_access_token(user_id, a.org_id, mid)
     async with _token_client(realdb, "a", in_a) as c:
-        assert (await c.post("/api/auth/memberships/leave")).status_code == 204
+        left = await c.post("/api/auth/memberships/leave", json={"step_up": {"password": PASSWORD}})
+        assert left.status_code == 204
     assert await _membership(realdb, user_id, a.org_id) is None
     assert (await _membership(realdb, user_id, b.org_id)).is_active
 
@@ -695,23 +696,9 @@ async def test_an_invitation_is_bound_to_the_account_it_was_sent_to(
 
 
 # --- Partner provision with an existing address (fraudster L4) ---------------
-
-
-async def test_partner_provision_with_an_existing_address_says_so(realdb, cleanup):
-    from tests.partner_capability_helpers import granted_partner
-
-    async with granted_partner(realdb, "a"):
-        async with realdb.client(key="a", role="admin") as c:
-            r = await c.post(
-                "/api/partner/children/provision",
-                json={
-                    "name": "New Co",
-                    "slug": f"np{uuid.uuid4().hex[:8]}",
-                    "admin_email": realdb.email("b", "admin"),
-                },
-            )
-    assert r.status_code == 409
-    assert r.json()["detail"]["code"] == "partner_admin_email_has_account"
+#
+# No longer refused: the staffer is the interim owner and the client owner is
+# invited (decisions §703, Owner model); `test_workspace_owner.py` covers it.
 
 
 # --- A first factor on a shared account (security M3) ------------------------

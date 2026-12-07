@@ -1,0 +1,750 @@
+"""The workspace owner (#614 Phase 3, ``docs/decisions.md`` §703, Owner model).
+
+* the owner is set where a workspace is created (signup and partner
+  provisioning both go through ``provision_tenant``);
+* nothing removes the owner: another admin's deactivation, demotion or delete,
+  a bulk delete, SCIM deactivation / delete / group reconciliation, leaving,
+  partner detach, an erasure; the owner may demote themselves;
+* transfer takes the account step-up and is the owner's alone;
+* recovery: refused while an admin exists; otherwise the step-up AND the
+  emailed single-use link restore the owner's admin role, the workspace's
+  user managers and its partner's admins are told;
+* a partner provisioning for a client whose address already has an account:
+  the staffer is the interim owner, the client accepts and owns it; an interim
+  owner offboarded first yields, and the client's acceptance still makes them
+  the owner;
+* leaving takes the account step-up.
+
+The harness workspaces have no owner (``create_all`` builds them, nothing
+backfills); each test sets the one it needs and ``owners`` puts NULL back.
+"""
+
+from __future__ import annotations
+
+import uuid
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlsplit
+
+import asyncpg
+import pytest
+from fastapi import HTTPException
+from sqlalchemy import delete, select, update
+from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+from app.api.deps import create_access_token
+from app.config import settings
+from app.database import _make_tenant_url
+from app.models.billing import Subscription
+from app.models.membership import Membership
+from app.models.membership_invitation import MembershipInvitation
+from app.models.organization import Organization
+from app.models.user import Role, User, UserRole
+from app.models.workflow import AuditLog
+from app.services.tenant_provisioning import _parse_maintenance_dsn
+from tests.set_password_mail import capture_outbox
+from tests.test_membership_invitations import (  # noqa: F401 — fixtures
+    PASSWORD,
+    _accept_token,
+    _b_child_of_a,
+    _home_token,
+    _join,
+    _membership,
+    _partner_invite,
+    _scim_client,
+    _scim_token,
+    _token_client,
+    cleanup,
+    links,
+    session_redis,
+)
+from tests.test_session_management import FakeRedis
+
+pytestmark = pytest.mark.asyncio
+
+
+class _RecoveryRedis(FakeRedis):
+    """FakeRedis plus the string reads the recovery token uses."""
+
+    async def get(self, key):
+        return self.strings.get(key)
+
+    async def getdel(self, key):
+        return self.strings.pop(key, None)
+
+
+@pytest.fixture
+def redis(monkeypatch):
+    fake = _RecoveryRedis()
+
+    async def _get_redis():
+        return fake
+
+    monkeypatch.setattr("app.redis.get_redis", _get_redis)
+    return fake
+
+
+@pytest.fixture(autouse=True)
+def _mfa_off(monkeypatch):
+    """The step-up asks for the password alone (MFA switched off, local)."""
+    monkeypatch.setattr(settings, "mfa_enabled", False)
+
+
+@pytest.fixture
+async def owners(realdb):
+    """Put every harness workspace back to no owner, no handover."""
+    yield
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Organization)
+            .where(Organization.id.in_([realdb.info("a").org_id, realdb.info("b").org_id]))
+            .values(owner_membership_id=None, owner_handover_email=None)
+        )
+        await s.commit()
+
+
+async def _mid(realdb, user_id, org_id) -> uuid.UUID:
+    async with realdb.control_sessionmaker()() as s:
+        return (
+            await s.execute(
+                select(Membership.id).where(
+                    Membership.user_id == user_id, Membership.organization_id == org_id
+                )
+            )
+        ).scalar_one()
+
+
+async def _set_owner(realdb, org_id, user_id) -> uuid.UUID:
+    mid = await _mid(realdb, user_id, org_id)
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Organization).where(Organization.id == org_id).values(owner_membership_id=mid)
+        )
+        await s.commit()
+    return mid
+
+
+async def _owner_mid(realdb, org_id):
+    async with realdb.control_sessionmaker()() as s:
+        return (
+            await s.execute(
+                select(Organization.owner_membership_id).where(Organization.id == org_id)
+            )
+        ).scalar_one()
+
+
+async def _roles_of(realdb, user_id, org_id) -> set[str]:
+    m = await _membership(realdb, user_id, org_id)
+    return {r.name for r in m.roles} if m else set()
+
+
+@asynccontextmanager
+async def _grant(realdb, user_id, org_id, role_name="admin"):
+    """Give a harness member an extra system role for the block."""
+    async with realdb.control_sessionmaker()() as s:
+        role = (
+            await s.execute(
+                select(Role).where(Role.name == role_name, Role.organization_id.is_(None))
+            )
+        ).scalar_one()
+        mid = (
+            await s.execute(
+                select(Membership.id).where(
+                    Membership.user_id == user_id, Membership.organization_id == org_id
+                )
+            )
+        ).scalar_one()
+        existing = (
+            await s.execute(
+                select(UserRole).where(UserRole.membership_id == mid, UserRole.role_id == role.id)
+            )
+        ).scalar_one_or_none()
+        if existing is None:
+            s.add(UserRole(membership_id=mid, role_id=role.id))
+        await s.commit()
+    try:
+        yield
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                delete(UserRole).where(UserRole.membership_id == mid, UserRole.role_id == role.id)
+            )
+            await s.commit()
+
+
+async def _restore_role(realdb, user_id, org_id, role_name) -> None:
+    async with realdb.control_sessionmaker()() as s:
+        role = (
+            await s.execute(
+                select(Role).where(Role.name == role_name, Role.organization_id.is_(None))
+            )
+        ).scalar_one()
+        mid = (
+            await s.execute(
+                select(Membership.id).where(
+                    Membership.user_id == user_id, Membership.organization_id == org_id
+                )
+            )
+        ).scalar_one()
+        await s.execute(delete(UserRole).where(UserRole.membership_id == mid))
+        s.add(UserRole(membership_id=mid, role_id=role.id))
+        await s.commit()
+
+
+async def _set_active(realdb, user_id, org_id, value: bool) -> None:
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Membership)
+            .where(Membership.user_id == user_id, Membership.organization_id == org_id)
+            .values(is_active=value)
+        )
+        await s.commit()
+
+
+async def _last_audit(realdb, key, action) -> AuditLog | None:
+    async with realdb.sessionmaker(key)() as s:
+        return (
+            await s.execute(
+                select(AuditLog)
+                .where(AuditLog.action == action)
+                .order_by(AuditLog.created_at.desc())
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+
+
+def _code(resp) -> str | None:
+    detail = resp.json().get("detail")
+    return detail.get("code") if isinstance(detail, dict) else None
+
+
+# ---------------------------------------------------------------------------
+# Who becomes owner
+# ---------------------------------------------------------------------------
+
+
+async def test_provisioning_makes_the_first_admin_the_owner(realdb):
+    from app.services.tenant_provisioning import provision_tenant
+
+    slug = f"own{uuid.uuid4().hex[:10]}"
+    try:
+        result = await provision_tenant(
+            company_name="Owned Co",
+            slug=slug,
+            admin_email=f"admin@{slug}.test",
+            admin_name="Owner",
+            admin_password=None,
+            must_change_password=False,
+        )
+        assert await _owner_mid(realdb, result.organization_id) == await _mid(
+            realdb, result.user_id, result.organization_id
+        )
+    finally:
+        await _drop_child(realdb, slug)
+
+
+# ---------------------------------------------------------------------------
+# Nothing removes the owner
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("session_redis")
+async def test_another_admin_cannot_deactivate_demote_or_delete_the_owner(realdb, owners):
+    a = realdb.info("a")
+    owner = a.users["cfo"]
+    await _set_owner(realdb, a.org_id, owner)
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.patch(f"/api/admin/users/{owner}", json={"is_active": False})
+        assert r.status_code == 409 and _code(r) == "workspace_owner_protected"
+        r = await c.delete(f"/api/admin/users/{owner}")
+        assert r.status_code == 409 and _code(r) == "workspace_owner_protected"
+        # The owner anywhere in a batch refuses the batch.
+        r = await c.post(
+            "/api/admin/users/bulk-delete",
+            json={"user_ids": [str(a.users["ap_clerk"]), str(owner)]},
+        )
+        assert r.status_code == 409 and _code(r) == "workspace_owner_protected"
+        async with _grant(realdb, owner, a.org_id):
+            r = await c.patch(f"/api/admin/users/{owner}", json={"role_names": ["cfo"]})
+            assert r.status_code == 409 and _code(r) == "workspace_owner_protected"
+            assert "admin" in await _roles_of(realdb, owner, a.org_id)
+            # The roster says who owns it.
+            listing = (await c.get("/api/admin/users", params={"limit": 100})).json()
+            flags = {row["id"]: row["is_owner"] for row in listing["items"]}
+            assert flags[str(owner)] is True
+            assert flags[str(a.users["admin"])] is False
+    assert (await _membership(realdb, owner, a.org_id)).is_active
+    assert (await _membership(realdb, a.users["ap_clerk"], a.org_id)).is_active
+
+
+@pytest.mark.usefixtures("session_redis")
+async def test_the_owner_may_drop_their_own_admin_role(realdb, owners):
+    a = realdb.info("a")
+    owner = a.users["cfo"]
+    await _set_owner(realdb, a.org_id, owner)
+    try:
+        async with _grant(realdb, owner, a.org_id):
+            async with realdb.client(key="a", role="cfo") as c:
+                r = await c.patch(f"/api/admin/users/{owner}", json={"role_names": ["cfo"]})
+            assert r.status_code == 200, r.text
+            assert r.json()["is_owner"] is True
+            assert await _roles_of(realdb, owner, a.org_id) == {"cfo"}
+    finally:
+        await _restore_role(realdb, owner, a.org_id, "cfo")
+
+
+@pytest.mark.plan("scale")
+@pytest.mark.usefixtures("session_redis")
+async def test_scim_cannot_deactivate_delete_or_ungroup_the_owner(realdb, owners):
+    from app.api.scim import patch_group
+
+    a = realdb.info("a")
+    owner = a.users["admin"]
+    await _set_owner(realdb, a.org_id, owner)
+    token = await _scim_token(realdb, "a")
+    async with _scim_client(realdb, token) as c:
+        r = await c.patch(
+            f"{settings.scim_url_path}/Users/{owner}",
+            json={
+                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                "Operations": [{"op": "replace", "path": "active", "value": False}],
+            },
+        )
+        assert r.status_code == 400, r.text
+        assert r.json()["detail"]["scimType"] == "mutability"
+        r = await c.delete(f"{settings.scim_url_path}/Users/{owner}")
+        assert r.status_code == 400 and r.json()["detail"]["scimType"] == "mutability"
+    assert (await _membership(realdb, owner, a.org_id)).is_active
+    row = await _last_audit(realdb, "a", "user.deactivation_refused")
+    assert row.details["reason"] == "workspace_owner"
+
+    # A group change that would take the owner's admin role is refused too,
+    # even with another admin left.
+    group_id = str(uuid.uuid4())
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, a.org_id)
+        saved = org.settings
+        org.settings = {
+            **(org.settings or {}),
+            "sso": {
+                **((org.settings or {}).get("sso") or {}),
+                "scim_group_role_map": {"Admins": "admin"},
+                "scim_groups": {group_id: {"displayName": "Admins", "members": [str(owner)]}},
+            },
+        }
+        await s.commit()
+    try:
+        async with _grant(realdb, a.users["ap_manager"], a.org_id):
+            async with realdb.control_sessionmaker()() as s:
+                org = await s.get(Organization, a.org_id)
+                from app.schemas.scim import SCIMPatchOp, SCIMPatchRequest
+
+                with pytest.raises(HTTPException) as exc:
+                    await patch_group(
+                        group_id,
+                        SCIMPatchRequest(
+                            Operations=[
+                                SCIMPatchOp(op="remove", path=f'members[value eq "{owner}"]')
+                            ]
+                        ),
+                        SimpleNamespace(base_url="http://testserver/"),
+                        org,
+                        s,
+                    )
+        assert exc.value.status_code == 400
+        assert "admin" in await _roles_of(realdb, owner, a.org_id)
+        row = await _last_audit(realdb, "a", "auth.scim.role_revoke_refused")
+        assert row.details["reason"] == "workspace_owner"
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, a.org_id)
+            org.settings = saved
+            await s.commit()
+
+
+@pytest.mark.usefixtures("cleanup", "session_redis")
+async def test_the_owner_cannot_leave_and_leaving_takes_the_step_up(realdb, owners):
+    a, b = realdb.info("a"), realdb.info("b")
+    clerk = b.users["ap_clerk"]
+    mid = await _join(realdb, clerk, a.org_id)
+    in_a = create_access_token(clerk, a.org_id, mid)
+    async with _token_client(realdb, "a", in_a) as c:
+        missing = await c.post("/api/auth/memberships/leave")
+        assert missing.status_code == 403
+        assert missing.json()["detail"]["code"] == "account_step_up_required"
+        assert missing.json()["detail"]["needs"] == ["password"]
+        wrong = await c.post(
+            "/api/auth/memberships/leave", json={"step_up": {"password": "not-it-at-all"}}
+        )
+        assert wrong.status_code == 400
+        await _set_owner(realdb, a.org_id, clerk)
+        owner = await c.post(
+            "/api/auth/memberships/leave", json={"step_up": {"password": PASSWORD}}
+        )
+        assert owner.status_code == 409 and _code(owner) == "workspace_owner_protected"
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Organization)
+                .where(Organization.id == a.org_id)
+                .values(owner_membership_id=None)
+            )
+            await s.commit()
+        ok = await c.post("/api/auth/memberships/leave", json={"step_up": {"password": PASSWORD}})
+        assert ok.status_code == 204, ok.text
+    assert await _membership(realdb, clerk, a.org_id) is None
+
+
+async def test_an_owner_is_not_erased(realdb, owners):
+    from app.services.privacy_erasure import erase_user
+    from app.services.workspace_owner import WorkspaceOwnerProtected
+
+    a = realdb.info("a")
+    owner = a.users["cfo"]
+    await _set_owner(realdb, a.org_id, owner)
+    async with realdb.control_sessionmaker()() as s:
+        with pytest.raises(WorkspaceOwnerProtected):
+            await erase_user(subject_id=owner, organization_id=a.org_id, control_db=s)
+        await s.rollback()
+    async with realdb.control_sessionmaker()() as s:
+        assert (await s.get(User, owner)).is_active
+
+
+# ---------------------------------------------------------------------------
+# Transfer
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("session_redis")
+async def test_transfer_takes_the_step_up_and_is_the_owners_alone(realdb, owners):
+    a = realdb.info("a")
+    owner, to = a.users["cfo"], a.users["ap_manager"]
+    await _set_owner(realdb, a.org_id, owner)
+    url = "/api/organization/owner/transfer"
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.post(url, json={"user_id": str(to), "step_up": {"password": PASSWORD}})
+        assert r.status_code == 403 and _code(r) == "workspace_owner_only"
+    async with realdb.client(key="a", role="cfo") as c:
+        r = await c.post(url, json={"user_id": str(to)})
+        assert r.status_code == 403 and _code(r) == "account_step_up_required"
+        r = await c.post(url, json={"user_id": str(to), "step_up": {"password": "wrong-one!"}})
+        assert r.status_code == 400
+        r = await c.post(
+            url, json={"user_id": str(uuid.uuid4()), "step_up": {"password": PASSWORD}}
+        )
+        assert r.status_code == 404
+        r = await c.post(url, json={"user_id": str(owner), "step_up": {"password": PASSWORD}})
+        assert r.status_code == 409 and _code(r) == "workspace_owner_already"
+        assert await _owner_mid(realdb, a.org_id) == await _mid(realdb, owner, a.org_id)
+        r = await c.post(url, json={"user_id": str(to), "step_up": {"password": PASSWORD}})
+        assert r.status_code == 200, r.text
+        assert r.json() == {"owner_user_id": str(to)}
+    assert await _owner_mid(realdb, a.org_id) == await _mid(realdb, to, a.org_id)
+    # Roles do not move with ownership.
+    assert await _roles_of(realdb, owner, a.org_id) == {"cfo"}
+    assert await _roles_of(realdb, to, a.org_id) == {"ap_manager"}
+    row = await _last_audit(realdb, "a", "workspace.owner_transferred")
+    assert row.details["from_user_id"] == str(owner)
+    assert row.details["to_user_id"] == str(to)
+    assert row.details["step_up"] == ["password"]
+
+
+# ---------------------------------------------------------------------------
+# Self-service admin recovery
+# ---------------------------------------------------------------------------
+
+
+def _recovery_token(message) -> str:
+    (link,) = [u for u in message.links if "/owner-recovery?token=" in u]
+    return parse_qs(urlsplit(link).query)["token"][0]
+
+
+@pytest.mark.usefixtures("cleanup", "links")
+async def test_recovery_after_the_partner_offboards_the_last_admin(
+    realdb, monkeypatch, redis, owners
+):
+    """b is a's client; a's clerk is b's only admin (through the partner) and
+    b's CFO owns it. a removes its clerk: b is left with no admin, and its
+    owner restores their own admin access with the step-up and the link."""
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    clerk, owner, b_admin = a.users["ap_clerk"], b.users["cfo"], b.users["admin"]
+    await _set_owner(realdb, b.org_id, owner)
+    url = "/api/organization/owner/recover"
+    async with _b_child_of_a(realdb, provisioned=True):
+        # While b has an admin there is nothing to recover.
+        async with realdb.client(key="b", role="cfo") as c:
+            r = await c.post(url, json={"step_up": {"password": PASSWORD}})
+            assert r.status_code == 409 and _code(r) == "workspace_has_admin"
+            me = (await c.get("/api/auth/me")).json()
+            assert me["is_owner"] is True and me["can_recover_admin"] is False
+
+        assert (await _partner_invite(realdb, "ap_clerk", ["admin"])).status_code == 201
+        session = await _home_token(realdb, "a", "ap_clerk")
+        async with _token_client(realdb, "a", session) as c:
+            r = await c.post(
+                "/api/auth/invitations/accept", json={"token": _accept_token(sent[-1])}
+            )
+            assert r.status_code == 200, r.text
+        await _set_active(realdb, b_admin, b.org_id, False)
+        try:
+            async with realdb.client(key="a", role="admin") as c:
+                r = await c.patch(f"/api/admin/users/{clerk}", json={"is_active": False})
+                assert r.status_code == 200, r.text
+            assert not (await _membership(realdb, clerk, b.org_id)).is_active
+
+            sent.clear()
+            async with realdb.client(key="b", role="cfo") as c:
+                me = (await c.get("/api/auth/me")).json()
+                assert me["workspace_without_admin"] is True
+                assert me["can_recover_admin"] is True
+                r = await c.post(url, json={})
+                assert r.status_code == 403 and _code(r) == "account_step_up_required"
+                r = await c.post(url, json={"step_up": {"password": PASSWORD}})
+                assert r.status_code == 202, r.text
+                assert r.json()["email_sent"] is True and r.json()["expires_at"]
+                (mail,) = [m for m in sent if m.to == realdb.email("b", "cfo")]
+                token = _recovery_token(mail)
+                # Not the owner: the link is not theirs.
+            async with realdb.client(key="b", role="ap_clerk") as c:
+                r = await c.post(f"{url}/confirm", json={"token": token})
+                assert r.status_code == 410 and _code(r) == "owner_recovery_invalid"
+            # That attempt spent it; a new one.
+            async with realdb.client(key="b", role="cfo") as c:
+                r = await c.post(url, json={"step_up": {"password": PASSWORD}})
+                assert r.status_code == 202
+                token = _recovery_token([m for m in sent if m.to == realdb.email("b", "cfo")][-1])
+                sent.clear()
+                r = await c.post(f"{url}/confirm", json={"token": token})
+                assert r.status_code == 200, r.text
+                assert r.json() == {"recovered": True}
+                replay = await c.post(f"{url}/confirm", json={"token": token})
+                assert replay.status_code == 410 and _code(replay) == "owner_recovery_invalid"
+            assert "admin" in await _roles_of(realdb, owner, b.org_id)
+            assert await _last_audit(realdb, "b", "workspace.admin_recovery_requested")
+            row = await _last_audit(realdb, "b", "workspace.admin_recovered")
+            assert row.details["user_id"] == str(owner)
+            # The partner's admins are told.
+            assert realdb.email("a", "admin") in {m.to for m in sent}
+        finally:
+            await _set_active(realdb, b_admin, b.org_id, True)
+            await _restore_role(realdb, owner, b.org_id, "cfo")
+            await _set_active(realdb, clerk, a.org_id, True)
+
+
+# ---------------------------------------------------------------------------
+# Partner offboarding and detach keep the owner
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_detach_keeps_an_owner_who_is_partner_staff(realdb, monkeypatch, owners):
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    clerk = a.users["ap_clerk"]
+    async with _b_child_of_a(realdb, provisioned=True):
+        assert (await _partner_invite(realdb, "ap_clerk", ["admin"])).status_code == 201
+        session = await _home_token(realdb, "a", "ap_clerk")
+        async with _token_client(realdb, "a", session) as c:
+            r = await c.post(
+                "/api/auth/invitations/accept", json={"token": _accept_token(sent[-1])}
+            )
+            assert r.status_code == 200
+        await _set_owner(realdb, b.org_id, clerk)
+        async with realdb.client(key="a", role="admin") as c:
+            preview = (await c.get(f"/api/partner/children/{b.org_id}/detach-preview")).json()
+            assert preview["members_ending"] == 0
+            r = await c.delete(f"/api/partner/children/{b.org_id}")
+            assert r.status_code == 200, r.text
+            assert r.json()["members_ended"] == 0
+    assert (await _membership(realdb, clerk, b.org_id)).is_active
+    assert await _owner_mid(realdb, b.org_id) == await _mid(realdb, clerk, b.org_id)
+
+
+# ---------------------------------------------------------------------------
+# Partner provisioning for a client that already has an account
+# ---------------------------------------------------------------------------
+
+
+async def _drop_child(realdb, slug: str) -> None:
+    async with realdb.control_sessionmaker()() as s:
+        org = (
+            await s.execute(select(Organization).where(Organization.slug == slug))
+        ).scalar_one_or_none()
+        if org is not None:
+            mids = select(Membership.id).where(Membership.organization_id == org.id)
+            await s.execute(delete(UserRole).where(UserRole.membership_id.in_(mids)))
+            homed = (
+                (await s.execute(select(User.id).where(User.organization_id == org.id)))
+                .scalars()
+                .all()
+            )
+            await s.execute(delete(Membership).where(Membership.organization_id == org.id))
+            if homed:
+                await s.execute(delete(User).where(User.id.in_(homed)))
+            await s.execute(
+                delete(MembershipInvitation).where(MembershipInvitation.organization_id == org.id)
+            )
+            await s.execute(delete(Subscription).where(Subscription.organization_id == org.id))
+            await s.execute(delete(Organization).where(Organization.id == org.id))
+            await s.commit()
+    conn = await asyncpg.connect(**_parse_maintenance_dsn())
+    try:
+        await conn.execute(
+            f'DROP DATABASE IF EXISTS "{settings.tenant_db_prefix}{slug}" WITH (FORCE)'
+        )
+    finally:
+        await conn.close()
+
+
+async def _provision_for_existing(realdb, slug: str, *, caller_role: str = "admin"):
+    async with realdb.client(key="a", role=caller_role) as c:
+        return await c.post(
+            "/api/partner/children/provision",
+            json={
+                "name": "Client Co",
+                "slug": slug,
+                "owner_email": realdb.email("b", "admin"),
+                "owner_name": "Client Owner",
+            },
+        )
+
+
+async def _accept_in_b_admin(realdb, message):
+    session = await _home_token(realdb, "b", "admin")
+    async with _token_client(realdb, "b", session) as c:
+        return await c.post("/api/auth/invitations/accept", json={"token": _accept_token(message)})
+
+
+async def _child(realdb, slug) -> Organization:
+    async with realdb.control_sessionmaker()() as s:
+        return (await s.execute(select(Organization).where(Organization.slug == slug))).scalar_one()
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_partner_provision_for_an_existing_account_hands_over_on_acceptance(
+    realdb, monkeypatch
+):
+    from tests.partner_capability_helpers import granted_partner
+
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    slug = f"ho{uuid.uuid4().hex[:10]}"
+    try:
+        async with granted_partner(realdb, "a"):
+            r = await _provision_for_existing(realdb, slug)
+            assert r.status_code == 201, r.text
+            body = r.json()
+            assert body["owner_email"] == realdb.email("b", "admin")
+            assert body["admin_email"] == realdb.email("b", "admin")
+            assert body["set_password_email_sent"] is True
+            assert body["set_password_link_expires_at"]
+            child = await _child(realdb, slug)
+            # The staffer is the interim owner and first admin.
+            staffer_mid = await _mid(realdb, a.users["admin"], child.id)
+            assert child.owner_membership_id == staffer_mid
+            assert child.owner_handover_email == realdb.email("b", "admin")
+            assert await _roles_of(realdb, a.users["admin"], child.id) == {"admin"}
+            # The client owner has an invitation, nothing more, until they accept.
+            assert await _membership(realdb, b.users["admin"], child.id) is None
+            invitation = [m for m in sent if m.to == realdb.email("b", "admin")][-1]
+
+            r = await _accept_in_b_admin(realdb, invitation)
+            assert r.status_code == 200, r.text
+            child = await _child(realdb, slug)
+            assert child.owner_membership_id == await _mid(realdb, b.users["admin"], child.id)
+            assert child.owner_handover_email is None
+            assert await _roles_of(realdb, b.users["admin"], child.id) == {"admin"}
+            engine = create_async_engine(_make_tenant_url(child.db_name))
+            try:
+                async with async_sessionmaker(engine)() as s:
+                    row = (
+                        await s.execute(
+                            select(AuditLog).where(AuditLog.action == "workspace.owner_handed_over")
+                        )
+                    ).scalar_one()
+            finally:
+                await engine.dispose()
+            assert row.details["from_user_id"] == str(a.users["admin"])
+            assert row.details["to_user_id"] == str(b.users["admin"])
+    finally:
+        await _drop_child(realdb, slug)
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_an_interim_owner_offboarded_first_yields_and_the_client_still_owns_it(
+    realdb, monkeypatch
+):
+    """a's AP manager (an admin of a for this test) provisions the client;
+    a then removes them before the client joins: their access to the child
+    ends, the child has no owner, and the client's acceptance makes the client
+    the owner."""
+    from tests.partner_capability_helpers import granted_partner
+
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer = a.users["ap_manager"]
+    slug = f"hy{uuid.uuid4().hex[:10]}"
+    try:
+        async with granted_partner(realdb, "a"), _grant(realdb, staffer, a.org_id):
+            r = await _provision_for_existing(realdb, slug, caller_role="ap_manager")
+            assert r.status_code == 201, r.text
+            child = await _child(realdb, slug)
+            assert child.owner_membership_id == await _mid(realdb, staffer, child.id)
+            invitation = [m for m in sent if m.to == realdb.email("b", "admin")][-1]
+
+            async with realdb.client(key="a", role="admin") as c:
+                r = await c.patch(f"/api/admin/users/{staffer}", json={"is_active": False})
+                assert r.status_code == 200, r.text
+            assert not (await _membership(realdb, staffer, child.id)).is_active
+            child = await _child(realdb, slug)
+            assert child.owner_membership_id is None
+            assert child.owner_handover_email == realdb.email("b", "admin")
+
+            r = await _accept_in_b_admin(realdb, invitation)
+            assert r.status_code == 200, r.text
+            child = await _child(realdb, slug)
+            assert child.owner_membership_id == await _mid(realdb, b.users["admin"], child.id)
+            assert child.owner_handover_email is None
+    finally:
+        await _set_active(realdb, staffer, a.org_id, True)
+        await _drop_child(realdb, slug)
+
+
+# ---------------------------------------------------------------------------
+# The operator's script
+# ---------------------------------------------------------------------------
+
+
+async def test_the_operator_sets_an_active_member_as_owner(realdb, owners):
+    from app.services.workspace_owner import OperatorOwnerRefused, set_owner_by_operator
+
+    a = realdb.info("a")
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Organization)
+            .where(Organization.id == a.org_id)
+            .values(owner_handover_email="someone@example.test")
+        )
+        await s.commit()
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, a.org_id)
+        with pytest.raises(OperatorOwnerRefused):
+            await set_owner_by_operator(s, org, "nobody-here@example.test", "verified")
+        await s.rollback()
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, a.org_id)
+        with pytest.raises(OperatorOwnerRefused):
+            await set_owner_by_operator(s, org, realdb.email("a", "cfo"), "  ")
+        await s.rollback()
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, a.org_id)
+        await set_owner_by_operator(s, org, realdb.email("a", "cfo").upper(), "Ticket 1")
+        await s.commit()
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, a.org_id)
+        assert org.owner_membership_id == await _mid(realdb, a.users["cfo"], a.org_id)
+        assert org.owner_handover_email is None
+    row = await _last_audit(realdb, "a", "workspace.owner_set_by_operator")
+    assert row.actor_id is None
+    assert row.details["to_user_id"] == str(a.users["cfo"])
+    assert row.details["reason"] == "Ticket 1"

@@ -7,6 +7,12 @@ ended) without anyone else's help and without touching the others.
 ``POST /api/auth/memberships/leave`` ends the membership the session acts
 through:
 
+* the account's step-up first (password, plus a second factor when it has
+  one; ``api/auth.require_account_step_up``): the session alone may have been
+  signed in by this workspace's own identity provider, and leaving is the
+  account's act (decisions §703, Owner model);
+* refused for the workspace's owner, who transfers ownership first:
+  ``409 workspace_owner_protected``;
 * refused when it is the account's only workspace (that is closing the
   workspace or the account, not leaving it): ``409 membership_leave_only_workspace``;
 * refused when the person is that workspace's last active admin, the same
@@ -19,16 +25,21 @@ through:
 
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
+from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.api.auth import require_account_step_up
 from app.api.deps import get_current_user
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import partner_staff
+from app.schemas.auth import STEP_UP_OPERATION_MEMBERSHIP_LEAVE, MFAStepUpRequest
+from app.services import partner_staff, workspace_owner
 from app.services.admin_lockout import (
     LAST_ADMIN_MESSAGE,
     LastAdminLockout,
@@ -46,17 +57,46 @@ router = APIRouter(prefix="/auth/memberships", tags=["auth"])
 MEMBERSHIP_LEAVE_ONLY_WORKSPACE = "membership_leave_only_workspace"
 
 
+class LeaveRequest(BaseModel):
+    #: The account's step-up (`require_account_step_up`): the password, and a
+    #: code or passkey assertion when the account has a second factor.
+    step_up: MFAStepUpRequest | None = None
+
+
 @router.post("/leave", status_code=204)
 async def leave_workspace(
     request: Request,
+    body: LeaveRequest | None = None,
     user: User = Depends(get_current_user),
     org: Organization = Depends(get_tenant),
     db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
 ) -> None:
     await check_rate_limit("membership_leave", request, limit=10, window_seconds=60)
+    # Before any lock: a passkey proof commits this session (its counter).
+    proofs = await require_account_step_up(
+        user,
+        body.step_up if body else None,
+        db=db,
+        operation=STEP_UP_OPERATION_MEMBERSHIP_LEAVE,
+        host=host,
+    )
     user_id, org_id, email = user.id, org.id, user.email
     membership = user.membership
     await db.execute(select(User.id).where(User.id == user_id).with_for_update())
+    try:
+        await workspace_owner.guard_owner(
+            db,
+            org_id,
+            target_user_id=user_id,
+            actor_user_id=user_id,
+            ends_membership=True,
+            drops_admin=False,
+        )
+    except workspace_owner.WorkspaceOwnerProtected:
+        raise HTTPException(
+            status_code=409, detail=workspace_owner.protected_detail(self_target=True)
+        ) from None
     if await membership_count(db, user_id) <= 1:
         raise HTTPException(
             status_code=409,
@@ -90,7 +130,7 @@ async def leave_workspace(
             actor_id=user_id,
             action="user.left_workspace",
             entity_id=user_id,
-            details={"email": email, "role_names": sorted(roles)},
+            details={"email": email, "role_names": sorted(roles), "step_up": proofs},
         )
     except Exception:
         await db.rollback()
