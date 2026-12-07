@@ -39,6 +39,7 @@ import { E2E_TENANT_COUNT, tenantPsql } from './helpers';
 interface WorkflowStepShape {
 	type: string;
 	enabled: boolean;
+	config?: { auto_send_on_approval?: unknown } | null;
 }
 
 interface WorkflowDefinitionRow {
@@ -114,6 +115,21 @@ function verifyTenantWorkflowShape(slug: string): string[] {
 						`pattern as above (a mutating spec didn't restore step.enabled).`
 				);
 			}
+		}
+		// The seed never turns auto-send on (its ERP step's config is
+		// `{erp_system: "default"}`); `erp/xero.spec.ts` turns it on for one
+		// test and puts it back. Left on, every approval sends the bill to the
+		// ERP itself, so each spec's own `send-to-erp` answers 409 because the
+		// invoice is already on its way: a local run measured 72 `erp/`
+		// failures, all reading as an application 409.
+		const erpExport = steps.find((s) => s.type === 'erp_export');
+		if (erpExport?.config?.auto_send_on_approval === true) {
+			problems.push(
+				`${slug}: default workflow ${label} has auto_send_on_approval=true on its "erp_export" ` +
+					`step — the seed never sets it, so a spec that turned it on did not turn it off. ` +
+					`Every approval then sends the bill itself and each spec's send-to-erp answers 409. ` +
+					`Fix: set that step's config back to the seed's {"erp_system": "default"}.`
+			);
 		}
 	}
 

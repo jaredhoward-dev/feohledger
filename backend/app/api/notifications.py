@@ -154,9 +154,8 @@ async def register_device_token(
 ):
     """Register (or re-register) the caller's current push device token.
 
-    Registration only — there is no server-side push-SENDING adapter yet (no
-    Firebase Admin SDK integration exists in this codebase). This just
-    persists the token so a future dispatch feature has something to read.
+    The notification dispatcher's push leg sends to what is stored here
+    (``services/push_adapters``; docs/notifications.md § Mobile push).
 
     Upsert semantics: a user has at most one stored token per platform. FCM
     tokens rotate (app reinstall, OS-level refresh), so a fresh registration

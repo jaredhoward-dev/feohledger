@@ -1,7 +1,7 @@
 <script lang="ts">
 	import { portalCompany, type PortalChangeRequest } from '#lib/stores/portalCompany.svelte.ts';
 	import { portalAuth } from '#lib/stores/portalAuth.svelte.ts';
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { currentLocale, m } from '#lib/i18n/store.svelte.ts';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import { authErrorMessage } from '#lib/api/authRefusals.ts';
@@ -161,6 +161,23 @@
 	let downloadingForm = $state(false);
 
 	const info = $derived(portalCompany.info);
+
+	// The Overview's "Finish setting up" links land on one section
+	// (`#bank-details`, `#tax-id`, `#tax-form`). The sections render only once
+	// the company has loaded, after the browser's own jump to the fragment, so
+	// take the reader there (and move focus to its heading) when they appear.
+	const SETUP_SECTIONS = new Set(['bank-details', 'tax-id', 'tax-form']);
+	let fragmentHandled = false;
+	$effect(() => {
+		if (!info || fragmentHandled) return;
+		fragmentHandled = true;
+		const target = window.location.hash.slice(1);
+		if (!SETUP_SECTIONS.has(target)) return;
+		void tick().then(() => {
+			document.getElementById(target)?.scrollIntoView({ block: 'start' });
+			document.getElementById(`${target}-title`)?.focus({ preventScroll: true });
+		});
+	});
 	const pending = $derived(portalCompany.info?.pending_change ?? null);
 	const taxForm = $derived(portalCompany.taxForm);
 
@@ -383,8 +400,8 @@
 		</section>
 
 		<!-- Staged: bank details -->
-		<section class="card">
-			<h2>{m('portal.company.bank.title')}</h2>
+		<section class="card" id="bank-details" aria-labelledby="bank-details-title">
+			<h2 id="bank-details-title" tabindex="-1">{m('portal.company.bank.title')}</h2>
 			<p class="note">
 				{m('portal.company.bank.note')}
 				{#if info?.has_bank_details}<span class="tag">{m('portal.company.bank.onFile')}</span>{/if}
@@ -447,8 +464,8 @@
 		</section>
 
 		<!-- Staged: tax ID -->
-		<section class="card">
-			<h2>{m('portal.company.tax.title')}</h2>
+		<section class="card" id="tax-id" aria-labelledby="tax-id-title">
+			<h2 id="tax-id-title" tabindex="-1">{m('portal.company.tax.title')}</h2>
 			<p class="note">
 				{m('portal.company.tax.note')}
 				{#if info?.tax_id_last4}<span class="tag">{m('portal.company.tax.ending', { last4: info.tax_id_last4 })}</span>{/if}
@@ -470,8 +487,8 @@
 		</section>
 
 		<!-- Tax forms: W-9 (US) / W-8 (foreign) — uploaded live -->
-		<section class="card">
-			<h2>{m('portal.company.taxForm.title')}</h2>
+		<section class="card" id="tax-form" aria-labelledby="tax-form-title">
+			<h2 id="tax-form-title" tabindex="-1">{m('portal.company.taxForm.title')}</h2>
 			<p class="note">
 				{m('portal.company.taxForm.note')}
 				{#if taxForm?.on_file}

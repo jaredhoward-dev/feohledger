@@ -630,8 +630,8 @@
 			<tbody>
 				<tr>
 					<th scope="row">Slack (Salesforce)</th>
-					<td>Posting an approval request into your own workspace, with buttons that approve or reject from the message.</td>
-					<td>The invoice number, the supplier's name, the amount and currency, the status, and a deep link back into the application. No line-item descriptions and no contact details. The approve and reject buttons carry a single-use token, which is signed rather than encrypted: anyone able to read the button's data can decode it, and it decodes to three identifiers — your organisation, the invoice, and the person the button was issued to. Identifiers, not names: no name of an approver is sent.</td>
+					<td>Posting a notice into your own workspace when an invoice is assigned for review, approved, rejected or paid. The message is read-only: approving and rejecting happen in the application.</td>
+					<td>The invoice number, the supplier's name, the amount and currency, the status, and a link back into the application. No line-item descriptions, no contact details and no approver's name.</td>
 					<td>Your workspace's region</td>
 				</tr>
 				<tr>
@@ -699,6 +699,30 @@
 					<td>Sending and receiving structured invoices over the PEPPOL network.</td>
 					<td>The full structured invoice — both parties' names, addresses and registration identifiers, every line item, the tax breakdown and the payment terms.</td>
 					<td>Determined by the operator you appoint, typically the EU</td>
+				</tr>
+			</tbody>
+		</table>
+	</div>
+
+	<h3 id="push">3.11 Mobile push notifications</h3>
+
+	<div class="table-scroll" tabindex="0" role="region" aria-labelledby="push">
+		<table>
+			<caption class="visually-hidden">Mobile push notification providers</caption>
+			<thead>
+				<tr>
+					<th scope="col">Provider</th>
+					<th scope="col">What it is used for</th>
+					<th scope="col">Data it receives</th>
+					<th scope="col">Location</th>
+				</tr>
+			</thead>
+			<tbody>
+				<tr>
+					<th scope="row">Google (Firebase Cloud Messaging)</th>
+					<td>Showing a notice on the phone of someone who uses the mobile app, when something arrives in their notifications. For an iPhone, Google passes it on to Apple's push service.</td>
+					<td>The identifier the app registered for that phone, the notice's one-line title (an invoice number and the supplier's name), the kind of event and the record's internal identifier. No amount, no message body, no bank, tax or contact details.</td>
+					<td>Google's global network</td>
 				</tr>
 			</tbody>
 		</table>

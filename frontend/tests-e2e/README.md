@@ -192,8 +192,11 @@ move. Change a value in the JSON, never at a reader.
 Runs once, in the main process, before any test/worker starts (wired via
 `playwright.config.ts`'s `globalSetup`). It asserts every tenant (`acme`,
 `techflow`, `e2e1..N`) has exactly one `is_default=true` workflow definition,
-`is_active=true`, with its `approval` + `erp_export` steps enabled — the
-shape `backend/scripts/seed.py` creates.
+`is_active=true`, with its `approval` + `erp_export` steps enabled and the
+`erp_export` step's `auto_send_on_approval` not on — the shape
+`backend/scripts/seed.py` creates. Auto-send left on (from `erp/xero.spec.ts`,
+which turns it on for one test) makes every approval send the bill itself, so
+each `erp/` spec's own send-to-erp answers 409.
 
 This exists because the workflow-mutating specs (`workflows/*.spec.ts`,
 `workflow-builder.spec.ts`) flip a definition's `is_active` / step `enabled`
@@ -579,6 +582,7 @@ container is up.
 |---|---|---|
 | `sso/login.spec.ts` | Keycloak + acme SSO seeded | `pnpm idp:up && pnpm idp:seed` |
 | `email/signup-email.spec.ts` | Mailpit + backend on `FEOH_EMAIL_PROVIDER=smtp` | `pnpm mail:up`, restart backend with smtp |
+| `signup/flow.spec.ts` › signup happy path (UI + Mailpit) | Mailpit + backend on `FEOH_EMAIL_PROVIDER=smtp` | `pnpm mail:up`, restart backend with smtp (CI: the `service-e2e` job, the only one with Mailpit) |
 | `erp/` (merge-dev / netsuite (+ netsuite-status-sync) / dynamics / quickbooks-online (+ the recorded QBO sandbox company) / xero / sage-accounting / blackbaud-fe-nxt / sage-intacct / syspro / sage-accounting-za + erp-webhook + fake-erp-hardening specs) | fake-erp on :12112 + backend on the committed `.env.development` `FEOH_ERP_*` base URLs | `pnpm erp:up`, then `pnpm test:erp` |
 | `commerce/` provider specs (cin7 / lightspeed / shopify / square / woocommerce) | fake-commerce on :12113 + backend on the committed `.env.development` `FEOH_COMMERCE_API_BASE_OVERRIDE` | `pnpm commerce:up`, then `pnpm test:commerce` |
 | `journeys/` | Mailpit + fake-erp + MinIO, and a backend on smtp with QuickBooks status sync and an intake domain | see [The journey suite](#the-journey-suite-journeys) |

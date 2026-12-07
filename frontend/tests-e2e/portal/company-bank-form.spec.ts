@@ -183,4 +183,59 @@ test.describe('/portal — finish setting up', () => {
 		await panel.getByRole('link', { name: 'Go to company details' }).click();
 		await expect(page).toHaveURL(/\/portal\/company/);
 	});
+
+	test('each missing item links to the section that does it', async ({ page }) => {
+		await stubSetup(page, {
+			has_bank_details: false,
+			has_tax_id: true,
+			has_tax_form: false,
+			bank_change_pending: true,
+			tax_id_change_pending: false
+		});
+		await portalSignIn(page);
+
+		// Done or waiting for approval: nothing to do, so no link.
+		await expect(page.getByTestId('portal-home-setup-bank').getByRole('link')).toHaveCount(0);
+		await expect(page.getByTestId('portal-home-setup-taxId').getByRole('link')).toHaveCount(0);
+
+		await page
+			.getByTestId('portal-home-setup-taxForm')
+			.getByRole('link', { name: 'Upload your W-9 or W-8' })
+			.click();
+		await expect(page).toHaveURL(/\/portal\/company#tax-form$/);
+		const heading = page.locator('#tax-form-title');
+		await expect(heading).toBeFocused();
+		await expect(heading).toBeInViewport();
+	});
+
+	test('the panel is gone once bank details, tax ID and tax form are on file', async ({
+		page
+	}) => {
+		await stubSetup(page, {
+			has_bank_details: true,
+			has_tax_id: true,
+			has_tax_form: true,
+			bank_change_pending: false,
+			tax_id_change_pending: false
+		});
+		await portalSignIn(page);
+		// The KPIs (or, with no invoices, the empty state) render from the same
+		// summary the panel reads, so once one shows, the panel's absence is the
+		// page's answer rather than a load still in flight.
+		await expect(
+			page.getByTestId('portal-home-kpis').or(page.getByTestId('portal-home-empty'))
+		).toBeVisible();
+		await expect(page.getByTestId('portal-home-setup')).toHaveCount(0);
+	});
 });
+
+async function stubSetup(page: Page, setup: Record<string, boolean>) {
+	await page.route(
+		(url) => url.pathname === '/api/portal/summary',
+		async (route) => {
+			const response = await route.fetch();
+			const body = await response.json();
+			await route.fulfill({ response, json: { ...body, setup } });
+		}
+	);
+}

@@ -319,6 +319,13 @@ test.describe('light theme — the public no-tenant origin', () => {
 	test('a stored Light choice paints the landing light from the first frame under a dark OS', async ({
 		page
 	}) => {
+		// Leave the landing the `page` fixture pre-navigated to first. It is
+		// still live, on System with nothing stored, so the dark OS emulated
+		// next flips it to dark and its ornament fetches the dark render: that
+		// request lands in `ornamentRequests` below and failed this test about
+		// one run in four under `vite preview` (CDP showed it on the earlier
+		// document's loader, with no script of this document setting it).
+		await page.goto('about:blank');
 		await page.emulateMedia({ colorScheme: 'dark', reducedMotion: 'reduce' });
 		await storeTheme(page, 'light');
 		await recordFirstFrameTheme(page);

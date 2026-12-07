@@ -124,6 +124,7 @@ class InvoiceApi {
     DateTime? dueDateTo,
     bool overdue = false,
     bool includeReviewActions = false,
+    bool awaitingMyDecision = false,
     int page = 1,
     int pageSize = 20,
   }) async {
@@ -157,6 +158,10 @@ class InvoiceApi {
     // `review-actions` read per row. Opt-in: the server runs the approval
     // gates for the page only when asked.
     if (includeReviewActions) params['include'] = 'review_actions';
+    // Only the invoices whose review is the caller's turn now and that the
+    // approve door would accept them on (`services/approval_queue`, decisions
+    // §673) — the web's "My Approvals", and the mobile Approvals tab.
+    if (awaitingMyDecision) params['awaiting_my_decision'] = 'true';
 
     final result = await _api.getPage('/invoices', params);
     return result.map((e) => Invoice.fromJson(e as Map<String, dynamic>));
