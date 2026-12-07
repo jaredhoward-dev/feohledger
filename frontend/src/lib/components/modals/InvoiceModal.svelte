@@ -77,6 +77,7 @@
 	import { PERM_USER_MANAGE } from '#lib/types/admin.ts';
 	import RefusalNote from '#lib/components/ui/RefusalNote.svelte';
 	import { assignedElsewhere } from '#lib/utils/reviewAssignment.ts';
+	import { invoiceChangeFieldLabel, invoiceChangeValue } from '#lib/utils/invoiceChangeLabels.ts';
 	import RecallApprovalModal from '#lib/components/modals/RecallApprovalModal.svelte';
 	import VoidErpBillModal from '#lib/components/modals/VoidErpBillModal.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
@@ -177,27 +178,51 @@
 	]);
 
 	// Render-side helper: extract the per-field before/after diff (SOX change
-	// history) the backend writes onto details.changes for edit/approve events.
+	// history) the backend writes onto details.changes for edit/approve events,
+	// each side already in the words the list prints: an id field reads
+	// "linked" / "not linked", never the id (sandbox finding F18,
+	// `utils/invoiceChangeLabels.ts`).
 	function fieldChanges(entry: AuditEntry): [string, AuditFieldChange][] {
 		const changes = entry.details?.changes;
 		if (!changes || typeof changes !== 'object') return [];
-		return Object.entries(changes as Record<string, AuditFieldChange>);
+		return Object.entries(changes as Record<string, AuditFieldChange>).map(([field, change]) => [
+			field,
+			{
+				old: invoiceChangeValue(field, change?.old, m),
+				new: invoiceChangeValue(field, change?.new, m)
+			}
+		]);
 	}
 
-	// Field + action labels are looked up reactively (via m()) so they switch
-	// with the active locale. The maps below carry the i18n key per code value;
-	// an unknown value falls back to the raw value (mirrors the prior ?? raw).
-	const FIELD_LABEL_KEYS: Record<string, MessageKey> = {
-		vendor_name: 'invoices.modal.field.vendorName',
-		amount: 'invoices.modal.field.amountLabel',
-		invoice_number: 'invoices.modal.field.invoiceNumberLabel',
-		invoice_date: 'invoices.modal.field.invoiceDate',
-		due_date: 'invoices.modal.field.dueDateLabel',
-		gl_account: 'invoices.modal.field.glAccountLabel'
-	};
+	// Field labels are looked up reactively (via m()) so they switch with the
+	// active locale; every column the backend diffs has one
+	// (`utils/invoiceChangeLabels.ts`, held complete by its test).
 	function fieldLabel(field: string): string {
-		const key = FIELD_LABEL_KEYS[field];
-		return key ? m(key) : field;
+		return invoiceChangeFieldLabel(field, m);
+	}
+
+	// An assignment row's detail: who it went to and whether they were told
+	// (sandbox finding F08 — the list said "Assigned for review" and nothing
+	// else). The name comes from the reviewer lists the modal already holds;
+	// an id it cannot name is left out rather than printed.
+	function assignmentDetail(entry: AuditEntry): string | null {
+		if (entry.action !== 'invoice.assigned_for_review') return null;
+		const details = entry.details ?? {};
+		const id = typeof details.reviewer_id === 'string' ? details.reviewer_id : null;
+		const name = id
+			? id === liveAssignedToId && liveAssignedTo
+				? liveAssignedTo
+				: [...(invoiceReviewers ?? []), ...adminStore.assignableReviewers].find((u) => u.id === id)
+						?.full_name
+			: undefined;
+		const parts: string[] = [];
+		if (name) parts.push(m('invoices.modal.activity.assignedTo', { name }));
+		if (typeof details.notified === 'boolean') {
+			parts.push(
+				m(details.notified ? 'invoices.modal.activity.notified' : 'invoices.modal.activity.notNotified')
+			);
+		}
+		return parts.length > 0 ? parts.join(' · ') : null;
 	}
 
 	// Timeline labels: invoice-voice overrides, then the /audit console's
@@ -671,16 +696,24 @@
 		if (!assignChoice) return;
 		assigning = true;
 		try {
-			const updated = await api.post<Invoice>(`/api/invoices/${invoice.id}/assign`, {
-				user_id: assignChoice
-			});
+			const updated = await api.post<Invoice & { reviewer_notified: boolean }>(
+				`/api/invoices/${invoice.id}/assign`,
+				{ user_id: assignChoice }
+			);
 			adoptServerInvoice(updated);
 			assignChoice = '';
-			toast(
-				m('invoices.modal.review.assigned', { name: updated.assigned_to ?? '' }),
-				'success'
-			);
+			// Says whether the reviewer was told, from the server's own answer
+			// (sandbox finding F08): "assigned" alone let the assigner assume
+			// they knew.
+			const name = updated.assigned_to ?? '';
+			if (updated.reviewer_notified) {
+				toast(m('invoices.modal.review.assigned', { name }), 'success');
+			} else {
+				toast(m('invoices.modal.review.assignedNotNotified', { name }), 'warning');
+			}
 			void loadVerdicts();
+			// The assignment is an audit row: show it now, not on the next open.
+			void loadAuditLog();
 		} catch (err) {
 			toast(err instanceof Error ? err.message : m('invoices.modal.review.assignFailed'), 'error');
 		} finally {
@@ -912,12 +945,15 @@
 	// What each decision button's `aria-describedby` names: the assignee note
 	// (so a screen-reader user hears whose invoice it is before acting), and
 	// for Approve its refusal when disabled.
+	// The note renders unless the reader is refused AND the assignee has no
+	// name to give (then there is nothing true to add beside the refusal).
+	let assignedNoteShown = $derived(!!assignedTo && (!approveRefusal || !!assignedTo.name));
 	let approveDescribedBy = $derived(
-		[approveRefusal ? 'approve-refusal' : null, assignedTo ? 'review-assigned-elsewhere' : null]
+		[approveRefusal ? 'approve-refusal' : null, assignedNoteShown ? 'review-assigned-elsewhere' : null]
 			.filter(Boolean)
 			.join(' ') || undefined
 	);
-	let rejectDescribedBy = $derived(assignedTo ? 'review-assigned-elsewhere' : undefined);
+	let rejectDescribedBy = $derived(assignedNoteShown ? 'review-assigned-elsewhere' : undefined);
 	// The verdict for an invoice in review is still on its way: the footer's
 	// review region shows that, rather than the "Assigned to X for review."
 	// line it would swap for the buttons a moment later. Fail closed: nothing
@@ -2398,6 +2434,18 @@
 					{refusalText(verdicts?.manage_file ?? null, m)}
 				</p>
 			{/if}
+			{#if currentFileUrl && fileBlobUrl && !fileLoadError}
+				<!-- On a phone the preview is a strip of the screen; the bill is read
+				     properly in the browser's own viewer, full size (sandbox finding
+				     F10). Shown at the phone step only (see the stylesheet). -->
+				<a
+					class="open-full"
+					href={fileBlobUrl}
+					target="_blank"
+					rel="noopener"
+					data-testid="invoice-open-full">{m('invoices.modal.file.openFull')}</a
+				>
+			{/if}
 			{#if currentFileUrl}
 				{@const isImage = /\.(png|jpg|jpeg|tiff?)$/i.test(currentFileUrl)}
 				{#if fileLoadError}
@@ -3354,6 +3402,9 @@
 												{/each}
 											</ul>
 										{/if}
+										{#if assignmentDetail(entry)}
+											<span class="activity-detail" data-testid="activity-assignment">— {assignmentDetail(entry)}</span>
+										{/if}
 									</div>
 									<span class="activity-time">{formatAuditDate(entry.created_at)}</span>
 								</div>
@@ -3563,19 +3614,32 @@
 							<div class="review-title">{m('invoices.modal.review.title')}</div>
 							<HelpTip term="segregation-of-duties" />
 						</div>
-						{#if assignedTo}
+						{#if assignedTo && assignedNoteShown}
 							<!-- Non-blocking: any approver the server accepts may act; this
-							     only keeps them from taking a colleague's invoice unawares. -->
+							     only keeps them from taking a colleague's invoice unawares.
+							     "You can still act as an approver" only when the server says
+							     the reader CAN approve: beside a refusal it contradicted the
+							     line under it (sandbox finding F08). -->
 							<p
 								class="review-assigned-hint review-assigned-note"
 								id="review-assigned-elsewhere"
 								data-testid="review-assigned-elsewhere"
 							>
-								{#if assignedTo.name}
+								{#if approveRefusal}
+									{m('invoices.modal.review.assignedHintPre')}<strong>{assignedTo.name}</strong>{m('invoices.modal.review.assignedHintPost')}
+								{:else if assignedTo.name}
 									{m('invoices.modal.review.assignedElsewherePre')}<strong>{assignedTo.name}</strong>{m('invoices.modal.review.assignedElsewherePost')}
 								{:else}
 									{m('invoices.modal.review.assignedElsewhereUnnamed')}
 								{/if}
+							</p>
+						{/if}
+						{#if approveRefusal && !showRejectForm}
+							<!-- The server's own reason, localized from its code, ABOVE the
+							     buttons: the reader learns WHO must approve before meeting
+							     an Approve they cannot use (sandbox finding F08). -->
+							<p class="review-refusal review-refusal-lead" id="approve-refusal" data-testid="approve-refusal">
+								<ApprovalRefusal refusal={approveRefusal} />
 							</p>
 						{/if}
 						{#if showRejectForm}
@@ -3602,14 +3666,22 @@
 						{:else}
 							<div class="review-actions">
 								{#if isOffered(verdicts?.approve)}
+									<!-- Refused, it is drawn as a locked control, not a dimmed
+									     blue one: at half opacity the primary fill still read as a
+									     button that did nothing when pressed (sandbox finding F08). -->
 									<button
 										type="button"
 										class="btn-primary review-choice"
+										class:review-choice-locked={!isAllowed(verdicts?.approve)}
 										disabled={reviewing || !isAllowed(verdicts?.approve)}
 										aria-describedby={approveDescribedBy}
 										onclick={() => handleApprove()}
 									>
-										<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+										{#if isAllowed(verdicts?.approve)}
+											<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+										{:else}
+											<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="5" y="11" width="14" height="10" rx="2"/><path d="M8 11V7a4 4 0 0 1 8 0v4"/></svg>
+										{/if}
 										{reviewing ? m('invoices.modal.review.approving') : m('invoices.modal.review.approve')}
 									</button>
 								{/if}
@@ -3625,14 +3697,17 @@
 										{m('invoices.modal.review.reject')}
 									</button>
 								{/if}
-								{#if onnext && isOffered(verdicts?.approve)}
+								{#if onnext && isAllowed(verdicts?.approve)}
 									<!-- After Reject, not beside Approve: the two decisions take
 									     the first rows when the row wraps (a 320px dialog stacks
-									     all three), so neither falls below the footer's fold. -->
+									     all three), so neither falls below the footer's fold.
+									     Only when Approve itself is open: refused, the locked
+									     Approve and its reason already say it, and a second locked
+									     button cost a phone's footer a whole row (sandbox F10). -->
 									<button
 										type="button"
 										class="btn-secondary review-choice"
-										disabled={reviewing || !isAllowed(verdicts?.approve)}
+										disabled={reviewing}
 										aria-describedby={approveDescribedBy}
 										onclick={() => handleApprove(true)}
 										data-testid="approve-and-next"
@@ -3641,14 +3716,6 @@
 									</button>
 								{/if}
 							</div>
-							{#if approveRefusal}
-								<!-- The server's own reason, localized from its code: the
-								     reader learns WHO must approve instead of meeting a
-								     403 after the click. -->
-								<p class="review-refusal" id="approve-refusal" data-testid="approve-refusal">
-									<ApprovalRefusal refusal={approveRefusal} />
-								</p>
-							{/if}
 						{/if}
 						{#if canAssignReviewer && assignOptions.length > 0}
 							<!-- Route an invoice already in review: one that never
@@ -5316,6 +5383,24 @@
 		margin: 0.5rem 0 0;
 	}
 
+	/* The refusal leads the card, above the buttons it explains. */
+	.review-refusal-lead {
+		margin: 0 0 0.5rem;
+		color: var(--text);
+	}
+
+	/* A decision the reader may not take: a locked, neutral control rather
+	   than the primary fill at half opacity, which still read as clickable.
+	   Disabled controls are exempt from 1.4.3; the muted text is chosen to
+	   stay legible anyway, and the padlock plus the reason above say why. */
+	.review-choice.review-choice-locked:disabled {
+		opacity: 1;
+		background: var(--surface);
+		border: 1px dashed var(--border-strong);
+		color: var(--text-muted);
+		box-shadow: none;
+	}
+
 	.save-error {
 		background: color-mix(in srgb, var(--danger) 10%, transparent);
 		border: 1px solid color-mix(in srgb, var(--danger) 30%, transparent);
@@ -5357,6 +5442,61 @@
 
 		.resize-handle {
 			display: none;
+		}
+	}
+
+	.open-full {
+		display: none;
+	}
+
+	/* A phone (sandbox finding F10: at 390px the preview was a ~110px strip,
+	   the review card took half the screen and hid Save / Cancel in its own
+	   scroll). Still three regions, the decisions still on screen when the
+	   dialog opens and nothing pinned over content (decisions §181), but
+	   rebalanced for reading a bill on a phone:
+	   - the dialog takes the screen's height, less the backdrop's gutter;
+	   - the preview gets 40% of it, and a link opens the bill full size in
+	     the browser's own viewer;
+	   - the action footer may take up to 65% (from 50%) so the review card's
+	     reason and Save / Cancel fit without a scroll of their own; the
+	     fields keep at least the remaining 35% of the pane;
+	   - the header is tighter, since a long invoice number wraps it. */
+	@media (max-width: 640px) {
+		:global(.modal.invoice-dialog:not(.modal-fullscreen)) {
+			height: calc(100vh - 2 * var(--backdrop-pad, 20px));
+			height: calc(100dvh - 2 * var(--backdrop-pad, 20px));
+		}
+
+		.pdf-pane {
+			height: 40%;
+		}
+
+		.open-full {
+			display: block;
+			flex-shrink: 0;
+			padding: 8px 14px;
+			font-size: 0.85rem;
+			border-bottom: 1px solid var(--border);
+			background: var(--surface);
+		}
+
+		.form-actions {
+			max-height: 65%;
+			gap: 8px;
+		}
+
+		.form-actions .review-title {
+			margin-bottom: 4px;
+		}
+
+		/* A long invoice number wraps the title onto several lines; a tighter
+		   header gives that height back to the bill and the decisions. */
+		header {
+			padding: 10px 14px;
+		}
+
+		h2 {
+			font-size: 0.95rem;
 		}
 	}
 
