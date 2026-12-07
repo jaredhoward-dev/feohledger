@@ -485,4 +485,7 @@ export const messages = {
 	'refusal.workspaceHasAdmin': "Este espacio de trabajo ya tiene un administrador, así que el acceso de administrador no se puede restablecer de esta forma. Pida a un administrador el acceso que necesite.",
 	'refusal.ownerRecoveryInvalid': "Este enlace de confirmación no se puede usar. Ha caducado, ya se usó o es para otro espacio de trabajo u otra cuenta.",
 	'refusal.accountStepUpRequired': "Confirme que es usted para continuar: su contraseña y, si su cuenta lo tiene, un código actual de autenticación o una llave de acceso.",
+	'refusal.workspaceOwnerHandoverPending': "Este espacio de trabajo está esperando a que su propietario designado acepte. La propiedad pasa a esa persona cuando lo haga.",
+	'refusal.workspaceOwnerInvitationProtected': "Esta invitación convierte a la persona en propietaria del espacio de trabajo, así que no se puede retirar ni pasar a otra dirección. Vuelva a enviarla en su lugar.",
+	'refusal.partnerOwnerEmailIsCaller': "Indique al propietario del propio cliente, no a usted.",
 } satisfies RefusalMessages;

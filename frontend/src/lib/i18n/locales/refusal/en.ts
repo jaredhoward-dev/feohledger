@@ -483,4 +483,7 @@ export const enRefusal = {
 	'refusal.workspaceHasAdmin': "This workspace already has an admin, so admin access can't be restored this way. Ask an admin for the access you need.",
 	'refusal.ownerRecoveryInvalid': "This confirmation link can't be used. It has expired, was already used, or is for another workspace or account.",
 	'refusal.accountStepUpRequired': "Confirm it's you to continue: your password, and a current authenticator code or a passkey if your account has one.",
+	'refusal.workspaceOwnerHandoverPending': "This workspace is waiting for its named owner to accept. Ownership moves to them when they do.",
+	'refusal.workspaceOwnerInvitationProtected': "This invitation makes the person the workspace's owner, so it can't be withdrawn or moved to another address. Send it again instead.",
+	'refusal.partnerOwnerEmailIsCaller': "Name the client's own owner, not yourself.",
 };

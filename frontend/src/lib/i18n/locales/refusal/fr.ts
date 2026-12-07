@@ -485,4 +485,7 @@ export const messages = {
 	'refusal.workspaceHasAdmin': "Cet espace de travail a déjà un administrateur : l'accès administrateur ne peut pas être rétabli de cette façon. Demandez à un administrateur l'accès dont vous avez besoin.",
 	'refusal.ownerRecoveryInvalid': "Ce lien de confirmation ne peut pas être utilisé. Il a expiré, a déjà été utilisé ou concerne un autre espace de travail ou un autre compte.",
 	'refusal.accountStepUpRequired': "Confirmez qu'il s'agit bien de vous pour continuer : votre mot de passe et, si votre compte en a un, un code d'authentification actuel ou une clé d'accès.",
+	'refusal.workspaceOwnerHandoverPending': "Cet espace de travail attend que son propriétaire désigné accepte. La propriété lui revient dès qu'il le fait.",
+	'refusal.workspaceOwnerInvitationProtected': "Cette invitation fait de la personne le propriétaire de l'espace de travail : elle ne peut être ni retirée ni déplacée vers une autre adresse. Renvoyez-la plutôt.",
+	'refusal.partnerOwnerEmailIsCaller': "Indiquez le propriétaire du client lui-même, pas vous.",
 } satisfies RefusalMessages;

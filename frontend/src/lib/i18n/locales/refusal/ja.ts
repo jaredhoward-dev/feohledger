@@ -485,4 +485,7 @@ export const messages = {
 	'refusal.workspaceHasAdmin': "このワークスペースには既に管理者がいるため、この方法で管理者アクセスを復元することはできません。必要なアクセスは管理者に依頼してください。",
 	'refusal.ownerRecoveryInvalid': "この確認リンクは使用できません。期限切れか使用済みであるか、別のワークスペースまたはアカウント用のリンクです。",
 	'refusal.accountStepUpRequired': "続行するには本人確認が必要です。パスワードと、アカウントに設定されていれば認証アプリの現在のコードまたはパスキーを使用してください。",
+	'refusal.workspaceOwnerHandoverPending': "このワークスペースは、指定されたオーナーが招待を承諾するのを待っています。承諾するとオーナー権限がその人に移ります。",
+	'refusal.workspaceOwnerInvitationProtected': "この招待は受け取った人をワークスペースのオーナーにするため、取り消したり別のアドレスに変更したりできません。代わりに再送してください。",
+	'refusal.partnerOwnerEmailIsCaller': "ご自身ではなく、クライアント側のオーナーを指定してください。",
 } satisfies RefusalMessages;

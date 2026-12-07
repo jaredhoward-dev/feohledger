@@ -1109,6 +1109,13 @@ const BUILDERS: Record<string, Builder> = {
 	workspace_has_admin: fixed('refusal.workspaceHasAdmin'),
 	owner_recovery_invalid: fixed('refusal.ownerRecoveryInvalid'),
 	account_step_up_required: fixed('refusal.accountStepUpRequired'),
+	// A partner handover in progress (decisions §703): ownership moves when
+	// the named client owner accepts, and their invitation is only re-sent.
+	workspace_owner_handover_pending: fixed('refusal.workspaceOwnerHandoverPending'),
+	workspace_owner_invitation_protected: fixed('refusal.workspaceOwnerInvitationProtected'),
+	// `api/partner.py::PARTNER_OWNER_EMAIL_IS_CALLER` — provisioning names the
+	// caller as the client's owner.
+	partner_owner_email_is_caller: fixed('refusal.partnerOwnerEmailIsCaller'),
 	signup_email_account_removed: fixed('refusal.signupEmailAccountRemoved'),
 	membership_leave_only_workspace: fixed('refusal.membershipLeaveOnlyWorkspace'),
 	// `api/signup.py` — the self-service signup form and `/verify`. The

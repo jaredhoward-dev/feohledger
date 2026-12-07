@@ -485,4 +485,7 @@ export const messages = {
 	'refusal.workspaceHasAdmin': "Dieser Arbeitsbereich hat bereits einen Admin, daher kann der Admin-Zugriff nicht auf diesem Weg wiederhergestellt werden. Bitten Sie einen Admin um den Zugriff, den Sie brauchen.",
 	'refusal.ownerRecoveryInvalid': "Dieser Bestätigungslink kann nicht verwendet werden. Er ist abgelaufen, wurde bereits verwendet oder gilt für einen anderen Arbeitsbereich oder ein anderes Konto.",
 	'refusal.accountStepUpRequired': "Bestätigen Sie, dass Sie es sind: mit Ihrem Passwort und, falls Ihr Konto einen hat, einem aktuellen Authenticator-Code oder einem Passkey.",
+	'refusal.workspaceOwnerHandoverPending': "Dieser Arbeitsbereich wartet darauf, dass sein benannter Inhaber die Einladung annimmt. Dann geht die Inhaberschaft auf ihn über.",
+	'refusal.workspaceOwnerInvitationProtected': "Diese Einladung macht die Person zum Inhaber des Arbeitsbereichs, daher kann sie nicht zurückgezogen oder an eine andere Adresse verschoben werden. Senden Sie sie stattdessen erneut.",
+	'refusal.partnerOwnerEmailIsCaller': "Nennen Sie den eigenen Inhaber des Kunden, nicht sich selbst.",
 } satisfies RefusalMessages;
