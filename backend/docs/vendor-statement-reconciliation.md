@@ -517,13 +517,14 @@ meant smuggling the invoice number into `item_code`, and losing the date.
 | Adapter | `extract_statement` |
 |---|---|
 | `mock` | Deterministic offline reader — no network, no credential. Pulls the document's text layer (`pdf_reader.pdf_text`, on a worker thread so the upload never blocks the event loop) and scans `number [date] amount` rows (`statement_extraction.scan_statement_text`). One money column per row, or it skips the row — see below. |
-| `claude_vision` | Sends the shared statement prompt down the same document channel `extract` uses. |
+| `claude_vision` | Sends the statement prompt down the same document channel `extract` uses, in the answer shape its JSON Schema can hold: plain values, each row's confidences in a sibling `confidence` object (`CLAUDE_STATEMENT_EXTRACTION_PROMPT`, decisions §696). |
 | `ollama` | Same prompt against a **local** model — text mode when the PDF has a text layer, page images when it doesn't (both read through `pdf_reader`, off the event loop). The no-cloud path for a scanned statement. |
 | `openai_vision`, `aws_textract`, `einvoice` | Inherit the honest `not_supported` default. |
 
-The prompt and the JSON→dataclass parser are shared
+The prompt wording and the JSON→dataclass parser are shared
 (`extraction_adapters/statement_extraction.py`), so the hosted and the local
-reader can't drift.
+reader can't drift: both prompts come from one function that differs only in
+the answer shape, and `parse_statement_payload` reads both shapes.
 
 #### The offline reader skips rather than guesses
 

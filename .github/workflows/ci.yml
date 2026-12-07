@@ -1393,8 +1393,15 @@ jobs:
   # FEOH_ERP_D365_API_BASE / FEOH_ERP_D365_TOKEN_URL), and `python main.py`
   # loads that file — so the only ERP env set here is status sync (below). Single runner, not
   # sharded: the suite is three small spec files.
+  #
+  # The customer journey (tests-e2e/journeys/) runs here too, after the ERP
+  # specs: it is the one suite that needs fake-erp AND Mailpit AND MinIO at
+  # once (the approval email, the supplier invitation, the uploaded bills, the
+  # QuickBooks push and its paid-back webhook), and this job already had the
+  # ERP half and status sync. So this job also starts Mailpit and MinIO, sends
+  # email over smtp to Mailpit, and gives the intake address a domain.
   erp-e2e:
-    name: ERP e2e (fake-erp)
+    name: ERP + journey e2e (fake-erp / Mailpit / MinIO)
     runs-on: ubuntu-latest
     needs: [changes, compose-images]
     if: needs.changes.outputs.e2e == 'true'
@@ -1442,6 +1449,14 @@ jobs:
       # QuickBooks status sync-back on (decisions §295): a QuickBooks push lands
       # payable at `posted_in_erp` and erp/quickbooks-status-sync.spec.ts runs.
       FEOH_ERP_STATUS_SYNC_ENABLED: "true"
+      # For the journey: email to Mailpit (the approval email and the supplier
+      # invitation are read from its inbox), and an intake domain so the
+      # Organization page shows the address a supplier emails bills to. Harmless
+      # to the ERP specs, which read no email.
+      FEOH_EMAIL_PROVIDER: smtp
+      FEOH_SMTP_HOST: localhost
+      FEOH_SMTP_PORT: "1025"
+      FEOH_EMAIL_INTAKE_DOMAIN: ap.feohledger.test
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1474,22 +1489,20 @@ jobs:
           wait $PIP_PID || { echo "::error::backend pip install failed"; exit 1; }
           wait $PNPM_PID || { echo "::error::frontend pnpm install failed"; exit 1; }
 
-      - name: Start fake-erp container
-        # Only fake-erp starts — not the compose core Postgres/Redis, which
-        # would collide with the GitHub `services:` above.
-        run: docker compose -f backend/docker-compose.yml --profile erp up -d --build fake-erp
+      - name: Start fake-erp, Mailpit and MinIO containers
+        # Only these three start — not the compose core Postgres/Redis, which
+        # would collide with the GitHub `services:` above. MinIO and Mailpit are
+        # the journey's (uploads, emails); MinIO's ref is the compose file's,
+        # like every other image here (§203).
+        run: docker compose -f backend/docker-compose.yml --profile erp --profile mail up -d --build fake-erp mailpit minio
 
-      - name: Wait for fake-erp health
+      - name: Wait for fake-erp, Mailpit and MinIO health
         run: |
-          for i in $(seq 1 60); do
-            if curl -fsS http://localhost:12112/health >/dev/null 2>&1; then
-              echo "fake-erp up"; exit 0
-            fi
-            sleep 2
-          done
-          echo "::error::fake-erp not ready"
-          docker compose -f backend/docker-compose.yml logs fake-erp || true
-          exit 1
+          set -euo pipefail
+          wait_http() { for i in $(seq 1 60); do curl -fsS "$1" >/dev/null 2>&1 && { echo "$2 up"; return 0; }; sleep 2; done; echo "::error::$2 not ready"; docker compose -f backend/docker-compose.yml logs "$2" || true; return 1; }
+          wait_http http://localhost:12112/health fake-erp
+          wait_http http://localhost:8025/api/v1/info mailpit
+          wait_http http://localhost:9000/minio/health/live minio
 
       - name: Seed database (lean)
         working-directory: backend
@@ -1566,6 +1579,18 @@ jobs:
           FEOH_REQUIRE_INTEGRATION: "1"
         run: pnpm exec playwright test --config=tests-e2e/playwright.config.ts erp/
 
+      # After the ERP specs, which reset fake-erp and leave the tenant with no
+      # ERP configured: the journey connects QuickBooks itself.
+      - name: Run the customer journey (bookkeeper and owner, end to end)
+        working-directory: frontend
+        env:
+          PUBLIC_API_URL: http://localhost:8000
+          PLAYWRIGHT_WORKERS: "1"
+          # Every service it needs is started above, so a skip would be lost
+          # coverage on a green job. Fail instead.
+          FEOH_REQUIRE_INTEGRATION: "1"
+        run: pnpm exec playwright test --config=tests-e2e/playwright.config.ts journeys/
+
       - name: Upload Playwright report on failure
         if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -1580,7 +1605,7 @@ jobs:
         if: failure()
         run: |
           echo "===== backend.log =====" && tail -200 /tmp/backend.log || true
-          docker compose -f backend/docker-compose.yml logs fake-erp || true
+          docker compose -f backend/docker-compose.yml logs fake-erp mailpit minio || true
 
   # Commerce e2e (#800 C2): the commerce/ provider specs (cin7, lightspeed,
   # shopify, square, woocommerce) exercising the REAL commerce adapters against
