@@ -82,6 +82,7 @@ from app.services.contract_controls import (
     contract_transition_refusal,
 )
 from app.services.contract_spend import compute_spend_summary
+from app.services.memberships import load_member
 from app.services.report_export import csv_safe_cell
 from app.services.storage import upload_contract_file, upload_refusal_detail
 from app.services.vendor_matching import get_vendor_in_scope
@@ -220,16 +221,10 @@ async def _resolve_owner(
     """
     if owner_id is None:
         return None
-    found = (
-        await control_db.execute(
-            select(User.id).where(
-                User.id == owner_id,
-                User.organization_id == org_id,
-                User.is_active.is_(True),
-            )
-        )
-    ).scalar_one_or_none()
-    if found is None:
+    # An active MEMBER of this workspace (#614 Phase 2): an active membership
+    # of an active account, whatever the account's home workspace.
+    found = await load_member(control_db, owner_id, org_id)
+    if found is None or not found.is_active:
         raise HTTPException(
             status_code=422,
             detail="owner_user_id does not name an active user in this organisation",
@@ -520,7 +515,7 @@ async def get_contract_file(
     missing file (``api/file_proxy``, ``docs/decisions.md`` §226).
     """
     return await serve_owned_file(
-        db, file_key, org_id=user.organization_id, entity_id=entity_id, kind="contract"
+        db, file_key, org_id=user.workspace_id, entity_id=entity_id, kind="contract"
     )
 
 

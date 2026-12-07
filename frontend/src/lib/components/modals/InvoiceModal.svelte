@@ -30,6 +30,11 @@
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import Money from '#lib/components/ui/Money.svelte';
+	import CurrencyInput from '#lib/components/ui/CurrencyInput.svelte';
+	import { withEditedFigure } from '#lib/utils/invoiceLineTotal.ts';
+	import VendorNameInput from '#lib/components/ui/VendorNameInput.svelte';
+	import { orgCurrency } from '#lib/stores/orgSettings.svelte.ts';
+	import { DEFAULT_CURRENCY } from '#lib/utils/money.ts';
 	import Badge from '#lib/components/ui/Badge.svelte';
 	import type { BadgeTone } from '#lib/components/ui/badgeTone.ts';
 	import { ensureSlices, m } from '#lib/i18n/store.svelte.ts';
@@ -308,6 +313,22 @@
 	// 77.10 (`utils/money.ts::moneyInputText`).
 	let amount = $state<MoneyAmount>(moneyInputText(invoice.amount, invoice.currency));
 	let due_date = $state(invoice.due_date);
+	let invoice_date = $state(invoice.invoice_date ?? '');
+	// An invoice nothing has read yet holds no currency (NULL = unknown, which
+	// every money path refuses, decisions §473). The field then starts blank
+	// with the organization's code as the first suggestion, never filled in:
+	// a guessed currency saved as fact is the wrong-currency payment §473
+	// exists to stop. Whatever is typed is saved (sandbox journey F03).
+	let currency = $state(invoice.currency ?? '');
+	let currencyTouched = $state(true);
+	// The header totals behind the amount: a bookkeeper keying a bill in by
+	// hand needs them, and correcting one is how a header the read got wrong
+	// stops saying "Amounts don't add up" (`invoice_warnings`).
+	let subtotal = $state<MoneyAmount>(moneyInputText(invoice.subtotal, invoice.currency));
+	let tax_amount = $state<MoneyAmount>(moneyInputText(invoice.tax_amount, invoice.currency));
+	let shipping_amount = $state<MoneyAmount>(moneyInputText(invoice.shipping_amount, invoice.currency));
+	let discount_amount = $state<MoneyAmount>(moneyInputText(invoice.discount_amount, invoice.currency));
+	let vendorExisting = $state(false);
 	let status = $state(invoice.status);
 	let currentFileUrl = $state(invoice.file_url);
 	let po_number = $state(invoice.po_number);
@@ -516,7 +537,8 @@
 			vendor, invoice_number, String(amount ?? ''), due_date, po_number, description,
 			vendor_address, vendor_tax_id, ship_to_address, String(tax_rate ?? ''),
 			payment_method, reference_number, gl_account, cost_center, payment_terms,
-			department, project
+			department, project, invoice_date, currency, String(subtotal ?? ''),
+			String(tax_amount ?? ''), String(shipping_amount ?? ''), String(discount_amount ?? '')
 		]);
 	}
 	// What the server holds, as last loaded into the form: the open snapshot,
@@ -783,6 +805,16 @@
 	let canWrite = $derived(
 		canEnterInvoice && (canManageInvoice || inEntryWindow)
 	);
+	// A document the AI could not read, never approved: keying it in and saving
+	// takes it to draft (decisions §697). A failed ERP push carries an approval.
+	let failedRead = $derived(status === 'failed' && !invoice.approved_by && !invoice.approval_date);
+	let tookOverFailedRead = $state(false);
+	// The save just made this bill a duplicate of an earlier one: the dialog
+	// stays open on the warning that names it (sandbox journey F05).
+	let savedAsNewDuplicate = $state(false);
+	function isFlaggedDuplicate(warnings: Invoice['warnings']): boolean {
+		return (warnings ?? []).some((w) => w.code === 'duplicate_invoice_number');
+	}
 	let isDone = $derived(status === 'done' || status === 'sent_to_erp');
 	let isExtracting = $derived(status === 'pending');
 	let resettingExtraction = $state(false);
@@ -1069,14 +1101,21 @@
 			? ''
 			: vendorLinked
 				? m('invoices.modal.vendor.linked')
-				: fieldsEditable && !financiallyLocked
-					? m('invoices.modal.vendor.matchOnSave')
-					: ''
+				: !(fieldsEditable && !financiallyLocked)
+					? ''
+					: vendorExisting
+						? m('invoices.modal.vendor.existing')
+						: m('invoices.modal.vendor.matchOnSave')
 	);
+
+	function blankToNull(value: MoneyAmount): MoneyAmount {
+		return value === '' || value === undefined ? null : value;
+	}
 
 	function invoiceFieldPayload(): Record<string, unknown> {
 		const payload: Record<string, unknown> = {
 			due_date,
+			invoice_date: invoice_date || null,
 			description: description || null,
 			vendor_address: vendor_address || null,
 			vendor_tax_id: vendor_tax_id || null,
@@ -1107,6 +1146,17 @@
 			payload.vendor = vendor;
 			payload.amount = amount;
 			payload.tax_rate = tax_rate;
+			// Blank is NULL, never `0`: an unstated subtotal is not a zero one.
+			payload.subtotal = blankToNull(subtotal);
+			payload.tax_amount = blankToNull(tax_amount);
+			payload.shipping_amount = blankToNull(shipping_amount);
+			payload.discount_amount = blankToNull(discount_amount);
+			// Sent only when it says something new: the PATCH may change the
+			// currency, never clear it (decisions §460), and echoing the stored
+			// code back is no edit (an echo on a failed read would otherwise
+			// count as keying it, §697).
+			const code = currency.trim().toUpperCase();
+			if (code && code !== (invoice.currency ?? '').toUpperCase()) payload.currency = code;
 		}
 		return payload;
 	}
@@ -1151,15 +1201,36 @@
 		loadedVersion = updated.updated_at;
 		liveVendorId = updated.vendor_id;
 		savedVendor = updated.vendor;
+		const wasDuplicate = isFlaggedDuplicate(liveWarnings);
+		liveWarnings = updated.warnings;
+		savedAsNewDuplicate = !wasDuplicate && isFlaggedDuplicate(updated.warnings);
 		headerBaseline = headerSnapshot();
+		// Keying a failed read takes it to draft on the server (decisions §697):
+		// follow it, so Submit for review is offered on the next verdict.
+		if (status === 'failed' && updated.status === 'new') {
+			status = 'new' as typeof status;
+			tookOverFailedRead = true;
+		}
 		if (lineItemsDirty && canEditLines) return saveLineItems({ announce: false });
 		return true;
 	}
 
 	async function save() {
 		saving = true;
+		tookOverFailedRead = false;
 		try {
 			if (!(await saveAllEdits())) return;
+			if (savedAsNewDuplicate) {
+				toast(m('invoices.modal.toast.savedDuplicate'), 'warning');
+				void refreshList();
+				return;
+			}
+			if (tookOverFailedRead) {
+				// Stay open: the next step (Submit for review) is in this footer.
+				toast(m('invoices.modal.toast.savedAsDraft'), 'success');
+				void refreshList();
+				return;
+			}
 			toast(m('invoices.modal.toast.saved'), 'success');
 			onclose();
 		} catch (err) {
@@ -1409,6 +1480,15 @@
 					invoice_number = updated.invoice_number || invoice_number;
 					amount = updated.amount ? moneyInputText(updated.amount, updated.currency) : amount;
 					due_date = updated.due_date || due_date;
+					invoice_date = updated.invoice_date || invoice_date;
+					if (updated.currency) {
+						currency = updated.currency;
+						currencyTouched = true;
+					}
+					subtotal = updated.subtotal != null ? moneyInputText(updated.subtotal, updated.currency) : subtotal;
+					tax_amount = updated.tax_amount != null ? moneyInputText(updated.tax_amount, updated.currency) : tax_amount;
+					shipping_amount = updated.shipping_amount != null ? moneyInputText(updated.shipping_amount, updated.currency) : shipping_amount;
+					discount_amount = updated.discount_amount != null ? moneyInputText(updated.discount_amount, updated.currency) : discount_amount;
 					po_number = updated.po_number || po_number;
 					description = updated.description || description;
 					status = updated.status as typeof status;
@@ -1811,7 +1891,15 @@
 	}
 
 	function updateLineItem(idx: number, field: string, value: unknown) {
-		lineItems = lineItems.map((li, i) => i === idx ? { ...li, [field]: value } : li);
+		lineItems = lineItems.map((li, i) => {
+			if (i !== idx) return li;
+			// Quantity, price and tax carry a following total with them
+			// (`utils/invoiceLineTotal`); a total typed or read is kept.
+			if (field === 'quantity' || field === 'unit_price' || field === 'tax' || field === 'total') {
+				return withEditedFigure(li, field, value as MoneyAmount);
+			}
+			return { ...li, [field]: value };
+		});
 		markLineItemsDirty();
 	}
 
@@ -2454,6 +2542,8 @@
 					</p>
 				{:else if readOnlyNote}
 					<p class="read-only-note" data-testid="invoice-read-only">{readOnlyNote}</p>
+				{:else if failedRead && fieldsEditable}
+					<p class="read-only-note" data-testid="failed-read-hint">{m('invoices.modal.failedRead.hint')}</p>
 				{/if}
 				{#if financialsLockedNote}
 					<p class="financials-locked" data-testid="financials-locked">{financialsLockedNote}</p>
@@ -2465,7 +2555,15 @@
 				<div class="form-grid">
 					<label class:field-error={submitOffered && !vendor.trim()}>
 						<span>{m('invoices.modal.field.vendor')} <em class="required">*</em> {#if dot('vendor_name', vendor)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.vendor_name)}" data-tip="{Math.round(fieldConfidence.vendor_name * 100)}% — {confidenceLabel(fieldConfidence.vendor_name)}"></span>{/if}</span>
-						<input type="text" bind:value={vendor} required disabled={financiallyLocked} aria-describedby={vendorHint ? 'vendor-link-hint' : undefined} />
+						<VendorNameInput
+							bind:value={vendor}
+							bind:existing={vendorExisting}
+							invoiceId={invoice.id}
+							required
+							disabled={financiallyLocked}
+							describedby={vendorHint ? 'vendor-link-hint' : undefined}
+							testid="invoice-vendor"
+						/>
 						<!-- aria-hidden keeps the hint out of the label's NAME (the label
 						     wraps it); the input still reads it as its description. -->
 						{#if vendorHint}
@@ -2479,8 +2577,23 @@
 						<input type="text" bind:value={invoice_number} required disabled={financiallyLocked} />
 					</label>
 					<label class:field-error={submitOffered && !isPositiveAmount(amount)}>
-						<span>{m('invoices.modal.field.amount')} <em class="required">*</em> {#if dot('amount', amount)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.amount)}" data-tip="{Math.round(fieldConfidence.amount * 100)}% — {confidenceLabel(fieldConfidence.amount)}"></span>{/if}</span>
+						<span>{m('invoices.modal.field.amount')}{#if currency.trim()} <span class="field-unit" data-testid="invoice-amount-currency">({currency.trim().toUpperCase()})</span>{/if} <em class="required">*</em> {#if dot('amount', amount)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.amount)}" data-tip="{Math.round(fieldConfidence.amount * 100)}% — {confidenceLabel(fieldConfidence.amount)}"></span>{/if}</span>
 						<input type="number" step="0.01" bind:value={amount} required disabled={financiallyLocked} />
+					</label>
+					<label>
+						<span>{m('invoices.modal.field.currency')} <em class="required">*</em></span>
+						<CurrencyInput
+							bind:value={currency}
+							bind:touched={currencyTouched}
+							preferred={orgCurrency.currency ?? DEFAULT_CURRENCY}
+							allowBlank
+							disabled={financiallyLocked}
+							testid="invoice-currency"
+						/>
+					</label>
+					<label>
+						<span>{m('invoices.modal.field.invoiceDate')} {#if dot('invoice_date', invoice_date)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.invoice_date)}" data-tip="{Math.round(fieldConfidence.invoice_date * 100)}% — {confidenceLabel(fieldConfidence.invoice_date)}"></span>{/if}</span>
+						<input type="date" bind:value={invoice_date} data-testid="invoice-date" />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.dueDate')} {#if dot('due_date', due_date)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.due_date)}" data-tip="{Math.round(fieldConfidence.due_date * 100)}% — {confidenceLabel(fieldConfidence.due_date)}"></span>{/if}</span>
@@ -2528,6 +2641,22 @@
 					<label>
 						<span>{m('invoices.modal.field.taxRate')} {#if dot('tax_rate', tax_rate)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.tax_rate)}" data-tip="{Math.round(fieldConfidence.tax_rate * 100)}% — {confidenceLabel(fieldConfidence.tax_rate)}"></span>{/if}</span>
 						<input type="number" step="0.01" min="0" max="100" bind:value={tax_rate} disabled={financiallyLocked} />
+					</label>
+					<label>
+						<span>{m('invoices.modal.field.subtotal')}</span>
+						<input type="number" step="0.01" min="0" bind:value={subtotal} disabled={financiallyLocked} data-testid="invoice-subtotal" />
+					</label>
+					<label>
+						<span>{m('invoices.modal.field.taxAmount')}</span>
+						<input type="number" step="0.01" min="0" bind:value={tax_amount} disabled={financiallyLocked} data-testid="invoice-tax-amount" />
+					</label>
+					<label>
+						<span>{m('invoices.modal.field.shippingAmount')}</span>
+						<input type="number" step="0.01" min="0" bind:value={shipping_amount} disabled={financiallyLocked} data-testid="invoice-shipping-amount" />
+					</label>
+					<label>
+						<span>{m('invoices.modal.field.discountAmount')}</span>
+						<input type="number" step="0.01" min="0" bind:value={discount_amount} disabled={financiallyLocked} data-testid="invoice-discount-amount" />
 					</label>
 					<label>
 						<span>{m('invoices.modal.field.vendorTaxId')} {#if dot('vendor_tax_id', vendor_tax_id)}<span class="confidence-dot" style="background:{confidenceColor(fieldConfidence.vendor_tax_id)}" data-tip="{Math.round(fieldConfidence.vendor_tax_id * 100)}% — {confidenceLabel(fieldConfidence.vendor_tax_id)}"></span>{/if}</span>
@@ -2712,9 +2841,13 @@
 					{/if}
 					{#if lineItemsDirty && canEditLines}
 						<div class="line-items-actions">
-							<button type="button" class="btn-primary" disabled={savingLines} onclick={() => saveLineItems()}>
+							<!-- Secondary: the footer's Save also saves line changes
+							     (`saveAllEdits`); this one saves the lines alone and keeps
+							     the dialog open on the reconciliation verdict below. -->
+							<button type="button" class="btn-secondary" disabled={savingLines} onclick={() => saveLineItems()}>
 								{savingLines ? m('invoices.modal.lineItems.saving') : m('invoices.modal.lineItems.save')}
 							</button>
+							<span class="line-items-save-hint">{m('invoices.modal.lineItems.saveHint')}</span>
 						</div>
 					{/if}
 					{#if lineTotalMismatch}
@@ -2779,6 +2912,19 @@
 							     read as German in the list and English in the tooltip. -->
 							{invoiceWarningText(w, m)}
 							{#if w.type === 'duplicate'}<HelpTip term="duplicate-invoice" />{/if}
+							{#if w.type === 'duplicate' && w.related_invoices?.length}
+								<!-- The earlier bill itself, so the person keying this one can
+								     open it (sandbox journey F05). -->
+								<span class="duplicate-originals" data-testid="duplicate-originals">
+									{#each w.related_invoices as r (r.invoice_id ?? r.invoice_number ?? 'x')}
+										{#if r.invoice_id}
+											<a href="/invoices?id={r.invoice_id}">{m('invoices.modal.duplicateOf', { number: r.invoice_number ?? '—' })}</a>
+										{:else}
+											<span>{m('invoices.modal.duplicateOtherEntity')}</span>
+										{/if}
+									{/each}
+								</span>
+							{/if}
 						</div>
 						{/each}
 					</div>
@@ -3978,8 +4124,26 @@
 		color: var(--text-muted);
 	}
 
+	.duplicate-originals {
+		display: inline-flex;
+		flex-wrap: wrap;
+		gap: 4px 10px;
+		margin-left: 6px;
+	}
+
+	.duplicate-originals a {
+		color: var(--accent);
+		text-decoration: underline;
+	}
+
 	.vendor-link-hint {
 		font-size: 0.75rem;
+		color: var(--text-muted);
+	}
+
+	/* The currency beside the Amount label: part of the label, not shouted. */
+	.field-unit {
+		font-weight: 500;
 		color: var(--text-muted);
 	}
 
@@ -4090,9 +4254,13 @@
 		border-radius: 6px;
 	}
 
+	/* Wide enough that, under the fixed layout below, Description keeps
+	   ~190px after the fixed columns: at 520px it was squeezed to ~60px and
+	   its header ran into QTY in the default pane (sandbox journey F17). A
+	   narrower pane scrolls the table sideways instead. */
 	.line-items-table {
 		width: 100%;
-		min-width: 520px;
+		min-width: 680px;
 		border-collapse: collapse;
 		font-size: 0.8rem;
 	}
@@ -4108,6 +4276,8 @@
 		border-bottom: 1px solid var(--border);
 		text-align: left;
 		white-space: nowrap;
+		overflow: hidden;
+		text-overflow: ellipsis;
 	}
 
 	.line-items-table td {
@@ -4200,7 +4370,7 @@
 	/* Qty */
 	.line-items-table th:nth-child(3),
 	.line-items-table td:nth-child(3) {
-		width: 60px;
+		width: 64px;
 	}
 
 	/* Unit Price */
@@ -4221,10 +4391,10 @@
 		width: 90px;
 	}
 
-	/* GL */
+	/* GL: room for a code and the start of its name */
 	.line-items-table th:nth-child(7),
 	.line-items-table td:nth-child(7) {
-		width: 90px;
+		width: 120px;
 	}
 
 	/* × delete button */
@@ -4286,8 +4456,16 @@
 	}
 	.line-items-actions {
 		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 8px 12px;
 		justify-content: flex-start;
 		margin-top: 8px;
+	}
+
+	.line-items-save-hint {
+		font-size: 0.75rem;
+		color: var(--text-muted);
 	}
 
 	/* Line-total reconciliation failure. Styled like the `error`-severity

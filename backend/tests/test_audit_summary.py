@@ -287,6 +287,23 @@ def test_template_summary_no_events():
     assert summary.confidence_context is None
 
 
+def test_template_summary_of_an_unread_invoice_states_only_what_it_holds():
+    """A failed read has no number, vendor or amount. The sentence used to
+    read "Invoice this invoice from an unknown vendor for 0.00 was uploaded"
+    (sandbox journey F03); each part now appears only when the invoice holds it."""
+    blank = _invoice(invoice_number=None, vendor_name=None, amount=Decimal("0.00"))
+    text = build_template_summary(blank, [], None).text
+    assert text.startswith("This invoice ")
+    assert "this invoice from" not in text.lower()
+    assert "unknown vendor" not in text
+    assert "0.00" not in text
+
+    partial = _invoice(invoice_number="  ", vendor_name="Acme Hosting", amount=None)
+    assert build_template_summary(partial, [], None).text.startswith(
+        "This invoice from Acme Hosting "
+    )
+
+
 def test_template_summary_uses_humanized_exception_label():
     """The generated sentence must read the same humanized label the
     exception queue UI shows (`api.exceptions.EXCEPTION_TYPE_LABELS`), not

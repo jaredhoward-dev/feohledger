@@ -35,10 +35,12 @@ from sqlalchemy import delete, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ROLE_ADMIN
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.services.admin_lockout import guard_admin_removal
 from app.services.audit_dispatch import dispatch_auth_audit
+from app.services.memberships import membership_in
 
 logger = logging.getLogger(__name__)
 
@@ -190,6 +192,10 @@ async def reconcile_user_roles(
 
     Only roles named in the map are added/removed; every other role the user
     holds (manual, JIT default) is left alone. Idempotent.
+
+    The roles reconciled are those of the user's membership in ``org_id`` (the
+    SCIM token's workspace, #614 Phase 2), active or not; a user with no
+    membership there is not this IdP's to change, and is skipped.
     """
     managed = managed_role_names(role_map)
     if not managed:
@@ -201,12 +207,15 @@ async def reconcile_user_roles(
         uid = user_id if isinstance(user_id, uuid.UUID) else uuid.UUID(str(user_id))
     except (ValueError, AttributeError):
         return
+    membership = await membership_in(db, uid, org_id, active_only=False)
+    if membership is None:
+        return
     desired = desired_role_names_for_user(groups, role_map, str(uid))
 
     current = await db.execute(
         select(Role.name, Role.id)
         .join(UserRole, UserRole.role_id == Role.id)
-        .where(UserRole.user_id == uid)
+        .where(UserRole.membership_id == membership.id)
     )
     current_by_name = {name: rid for name, rid in current.all()}
 
@@ -216,7 +225,7 @@ async def reconcile_user_roles(
         if want and not has:
             role = await _resolve_role(db, org_id, role_name)
             if role is not None:
-                db.add(UserRole(user_id=uid, role_id=role.id))
+                db.add(UserRole(membership_id=membership.id, role_id=role.id))
                 logger.info("SCIM groups: granted role %s to user %s", role_name, uid)
                 await dispatch_auth_audit(
                     organization_id=org_id,
@@ -228,7 +237,7 @@ async def reconcile_user_roles(
         elif has and not want:
             await db.execute(
                 delete(UserRole).where(
-                    UserRole.user_id == uid,
+                    UserRole.membership_id == membership.id,
                     UserRole.role_id == current_by_name[role_name],
                 )
             )
@@ -263,13 +272,17 @@ async def admins_losing_admin(
             candidates.append(uid)
     if not candidates:
         return []
+    # Active admins of THIS workspace: the admin grant on their active
+    # membership here, account not switched off (#614 Phase 2).
     rows = await db.execute(
         select(User.id)
-        .join(UserRole, UserRole.user_id == User.id)
+        .join(Membership, Membership.user_id == User.id)
+        .join(UserRole, UserRole.membership_id == Membership.id)
         .join(Role, Role.id == UserRole.role_id)
         .where(
             User.id.in_(candidates),
-            User.organization_id == org_id,
+            Membership.organization_id == org_id,
+            Membership.is_active.is_(True),
             User.is_active.is_(True),
             Role.name == ROLE_ADMIN,
             Role.organization_id.is_(None),

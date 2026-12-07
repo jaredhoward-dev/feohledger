@@ -127,7 +127,7 @@ async def test_sole_user_segregation_refusal_carries_the_hint(realdb, monkeypatc
     the approve door and on its pre-click verdict alike, so the client can
     offer the way out (invite a second approver / turn segregation off)."""
 
-    async def _sole(_actor_id):
+    async def _sole(_actor_id, _organization_id):
         return True
 
     monkeypatch.setattr("app.services.approval_chain.is_sole_active_user", _sole)
@@ -138,7 +138,8 @@ async def test_sole_user_segregation_refusal_carries_the_hint(realdb, monkeypatc
 
 
 async def test_is_sole_active_user_counts_the_actors_workspace(realdb):
-    """The harness org has several active users; an unknown id is never sole."""
+    """The harness org has several active users; an unknown id is never sole,
+    nor is anyone in a workspace they are not a member of."""
     from app.models.user import User
     from app.services.approval_chain import is_sole_active_user
 
@@ -147,8 +148,10 @@ async def test_is_sole_active_user_counts_the_actors_workspace(realdb):
             select(User.id).where(User.email == realdb.email("a", "ap_manager"))
         )
     assert user_id is not None
-    assert await is_sole_active_user(user_id) is False
-    assert await is_sole_active_user(uuid.uuid4()) is False
+    org_a, org_b = realdb.info("a").org_id, realdb.info("b").org_id
+    assert await is_sole_active_user(user_id, org_a) is False
+    assert await is_sole_active_user(uuid.uuid4(), org_a) is False
+    assert await is_sole_active_user(user_id, org_b) is False
 
 
 async def test_manual_create_runs_duplicate_detection(realdb):

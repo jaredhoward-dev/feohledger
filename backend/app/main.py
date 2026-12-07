@@ -89,6 +89,7 @@ from app.api.v1 import router as public_v1_router
 from app.api.v1_openapi import router as public_v1_openapi_router
 from app.config import settings
 from app.services.erp_adapters import log_redaction as erp_log_redaction
+from app.services.memberships import SHARED_ACCOUNT, SharedAccountError
 from app.utils import access_log
 
 # The stdlib root logger has no handler until something configures one —
@@ -513,6 +514,27 @@ install_security_schemes(app)
 # Document a handler's own 422 refusal (`{"detail": text | coded refusal}`)
 # beside FastAPI's validation body (decisions §676).
 install_refusal_responses(app)
+
+
+@app.exception_handler(SharedAccountError)
+async def _shared_account_refusal(_request: Request, _exc: SharedAccountError):
+    """A workspace tried an account-level change on an account other workspaces
+    share (#614 Phase 2, decisions §698). PII-free: the account id stays out of
+    the body."""
+    from fastapi.responses import JSONResponse
+
+    from app.api.refusals import coded_refusal
+
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": coded_refusal(
+                SHARED_ACCOUNT,
+                "This person's sign-in is shared with another workspace, so only they "
+                "can change it.",
+            )
+        },
+    )
 
 
 # The API's default Content-Security-Policy. `default-src 'none'` covers every

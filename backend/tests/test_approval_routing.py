@@ -431,15 +431,18 @@ async def test_escalating_an_unrestricted_level_never_locks_out_an_eligible_appr
 
     inst = _overdue_unrestricted_instance("any")
     actor = uuid.uuid4()
+    org = uuid.uuid4()
 
     level = inst.state_data["approval_levels"]["levels"][0]
-    await check_level_approver(level.get("approver_ids", []), actor)  # no raise
+    await check_level_approver(
+        level.get("approver_ids", []), actor, organization_id=org
+    )  # no raise
 
     apply_escalation(inst)
 
     level = inst.state_data["approval_levels"]["levels"][0]
     # Would raise HTTPException(403) if the escalation had narrowed the level.
-    await check_level_approver(level.get("approver_ids", []), actor)
+    await check_level_approver(level.get("approver_ids", []), actor, organization_id=org)
 
 
 # ---------------------------------------------------------------------------

@@ -36442,6 +36442,304 @@ schema, so it confirms structured outputs but not this schema; it was left
 that way because a ping with the full schema and a 10-token cap was not
 verified to be accepted.
 
+## 697. A failed read keyed in by hand becomes a draft (sandbox journey F02)
+
+**Context.** When the AI read failed, the invoice went to `failed`, whose only
+human exits were Re-extract (`→ pending`) and, once approved, the ERP retry and
+the recall. A bookkeeper who typed the bill in from the PDF and saved was left
+on `failed` for good: Submit for review (`/complete`) starts from `new` only,
+the status is not editable, and the bulk picker offered just "Extracting",
+which re-ran the read that had failed. Manual entry, the documented fallback
+for a failed read, had no way to reach review.
+
+**Decision.** A new edge `failed → new`, walked by one function,
+`workflow_engine.take_over_failed_read` (`MANUAL_ENTRY_EDGES`, refused at the
+engine to any other action, as the recall and ERP-void edges are). It runs on
+the first `PATCH` that changes a field of a never-approved `failed` invoice
+(`via: "edit"`), on the first `PUT /line-items` that moves a line of one
+(`via: "line_items"`), and on `POST /bulk/status → new` (`via:
+"bulk_status"`, open to an AP clerk, whose entry window already covered a
+never-approved `failed`). It writes `invoice.manual_entry_started` through
+`transition_invoice`, makes the workflow instance the failure marked `failed`
+active again and marks it `state_data.keyed_by_hand`, and closes the upload
+step as `entered_manually`; the approval step opens at the submit, as for any
+draft (§667). A once-approved `failed` is a failed ERP push and keeps its own
+doors: the engine refuses it draft (§379), and bulk reports it as a skip.
+
+**Whoever keys it is its preparer, and the floor never signs it.** The rule
+is held on the bill (the `keyed_by_hand` mark), not on the door that took it
+over, in two places:
+
+- *Every keyer while it is a draft.* `workflow_engine.record_hand_keying`,
+  called by `PATCH` (any field diff) and `PUT /line-items` (any moved line),
+  adds the editor to `segregation_actor_ids` whatever their role, while the
+  invoice is `new` and marked keyed. So the bulk mover who then keys it, a
+  second manager who keys the money after a first took it over with a
+  description, and a keyer who only types lines are all stamped, and none of
+  them can approve it at review or through the floor. The bulk move itself
+  keys nothing and stamps nobody. Once it leaves draft, a manage-role edit at
+  review is approve-with-corrections, as on any invoice
+  (`stamp_entry_editor`).
+- *`/complete`'s amount floor.* An invoice marked keyed never meets the floor
+  (`keyed_by_hand` beside `once_approved` in `floor_fires`), whoever calls it
+  and whether or not anyone was stamped: a person typed every figure from a
+  document nobody read, so another person signs it. This also covers a keying
+  door that does not call `record_hand_keying` (a bulk GL recode, say).
+
+Keying a document nobody read is authoring it, not correcting figures under
+review, and without both a failed read from email intake or PEPPOL (no
+uploader) could be keyed below the amount floor and approved by `/complete`
+"for" the person who typed it (money-path review of this PR: bulk move, then
+a manager's `PATCH`, then `/complete` approved $4,900 only they had seen). The
+mark is never cleared: a later successful re-read of a keyed bill still goes
+to a person.
+
+**Not covered: a read that worked.** A manager who edits an intake draft the
+AI *did* read (no uploader) and then submits it under the floor still has it
+approved for them, as on `main` before this change: a manage-role edit is not
+stamped, and that is the approve-with-corrections rule rather than this one.
+Tracked in `docs/followups.md` (sized-but-unstarted). **A late read writes
+nothing:** the reaper fails a slow read without stopping it, so
+`run_extraction` re-reads the row's `status` and `pending_since` under
+`FOR UPDATE` before applying fields, and on its failure branch, and drops its
+result (keeping the billing meter row) when the row is no longer the `pending`
+it started on. Before this, a late answer could only land on a dead-end
+`failed` row; now that row may be a keyed draft or already in review. The modal stays
+open after that save and says the bill is now a draft, so Submit for review is
+the next click; the bulk picker names each target by the action it takes
+("Retry AI reading", "Move to draft (enter by hand)").
+
+**Currency on the edit form (F03).** The form now shows and edits the
+currency, but an invoice whose currency is unknown (NULL, an unread upload)
+opens with the field blank and the organization's code only suggested, and a
+save sends the code only when it changed. Filling in the org's code would have
+saved a guess as fact and lifted the `currency_unknown` refusal that keeps such
+a bill out of a payment run (§473); the person keying the bill types the
+currency from the document.
+
+**Rejected.** Letting `/complete` submit straight from `failed`: every gate on
+that door (`complete_entry_refusal`, `_completes_to_done`, the amount floor)
+reads `status == new`, and teaching each one that a `failed` read counts as a
+draft would restate the rule in five places. Landing every failed read in
+`new` instead of `failed`: `failed` is what the Failed chip, the exception and
+the reaper report, and a person should see that the read broke. A takeover on
+a no-op save: opening the bill and pressing Save is not entering it.
+Auto-resolving the `extraction_failed` exception on takeover: it records what
+happened, and a successful re-read does not resolve it either.
+
+## 698. A session belongs to one membership; roles are granted to a membership, and there is no account-level role (#614 Phase 2)
+
+**Context.** Phase 1 (§682) gave every account a `memberships` row and left
+every reader on `users`. Phase 2 makes the membership the unit a session acts
+through, so Phase 3 can give an account a second membership (an accounting
+firm's bookkeeper in each client's workspace) without any reader treating it
+as the account's home. #614's Security section names the two failures this has
+to make impossible: role bleed (admin in A and clerk in B must be a clerk in B
+on every route) and a token for one workspace reaching another.
+
+**Decision.**
+
+* **Roles are keyed by membership.** Migration 0170 re-keys `user_roles` from
+  `(user_id, role_id)` to `(membership_id, role_id)` (backfilled through the
+  one Phase 1 membership per account, `ON DELETE CASCADE`) and drops
+  `user_id`, the form §682 chose. `User.roles` is no longer a relationship: it
+  is a read-only property returning the BOUND membership's roles, and it raises
+  when no membership is bound. So there is no account-level grant left for any
+  code path to read, and a writer that still assigns `user.roles` fails at
+  once instead of granting in the wrong place.
+* **The request user acts through one bound membership.** `deps.
+  get_authenticated_user` resolves the membership from the token
+  (`resolve_session_membership`: `sub` + `org`, and `mid` when present must
+  name the same row), refuses with the same 401 as a missing account when there
+  is none or the workspace has ended it, and binds it: `user.membership`,
+  `user.workspace_id` (the workspace acted in; raises unbound, never falls
+  back to the home), `user.roles` and `user.effective_permissions` (derived
+  from the membership's roles). `User.organization_id` now means only the
+  account's home workspace, read by the pre-auth flows (forgot / reset
+  password) and the writers; `tests/test_user_organization_id_readers.py`
+  pins what is left.
+* **Tokens carry `mid`.** Every sign-in (password, MFA verify, passkey, SSO,
+  SAML) mints `org` = the membership's workspace and `mid` = its id; a renewal
+  keeps both. The MFA challenge token carries `mid` too, so a challenge started
+  on A's page can only be redeemed into A, and a member removed between the two
+  steps gets no session. A token without `mid` (minted before this release, at
+  most one absolute session limit old) still resolves by `sub` + `org`, which
+  names the same unique row. A challenge token without `mid` is refused: it
+  carries no `org` to fall back on and lives minutes, so a sign-in in flight
+  at deploy simply starts again.
+* **`get_tenant` checks the membership as well as the org.** Since a workspace
+  now removes someone by ending the membership rather than the account, the
+  `org` cross-check alone would let a route that reads the tenant without
+  resolving the user serve a removed member. `get_tenant` calls the same
+  resolver and answers the same 401.
+* **Deactivation is a membership fact.** 0170 copies `users.is_active` onto the
+  home membership once; from then on a workspace removing someone sets
+  `memberships.is_active = false`, and an active member is one whose
+  membership AND account are active. `users.is_active` stays as the account's
+  own switch, which no workspace admin flips (#614 Security item 5). 0170 then
+  turns it back on for every account except an erased one (tombstone address):
+  every earlier deactivation was a workspace removal, now carried by the
+  membership, and an account left off could never be reactivated, since
+  reactivation now flips only the membership.
+* **Revocation is per membership; the concurrent-session cap per account.**
+  Each tracked session records its workspace. `revoke_membership_sessions`
+  ends one workspace's sessions (removal, a role change) and leaves the same
+  person's other workspaces alone; a session recorded before the workspace was
+  stored is revoked too (the safe direction). Account events (password change
+  or reset, erasure) keep `revoke_user_sessions`. The cap still counts every
+  session of the account: it bounds what one credential can hold.
+* **Sign-in authenticates the account, then picks the membership.** The page
+  names its workspace (`X-Tenant-Slug`, or the vanity Host) and the account
+  must hold an active membership there; otherwise `wrong_workspace`, which
+  links to the account's workspace only when it has exactly one (with several
+  it names none; the Phase 4 picker lists them). A request naming no workspace
+  enters the only one, or is refused `workspace_required`. An account with no
+  active membership anywhere is refused before the password check, like a
+  deactivated one, and the membership query runs for unknown addresses too so
+  the two cost the same round trips.
+* **The passkey Relying Party follows the workspace being signed into** (the
+  challenge's membership), the input #614 Phase 5 needs for its rpId decision.
+
+* **Account-level writes refuse a shared account.** A workspace admin's email
+  or name change, password reset and delete (single and bulk), setting an
+  out-of-office delegation, an IdP re-linking `sso_provider_id`, a DSAR
+  erasure, and deleting a workspace whose home accounts other workspaces use
+  all change the ACCOUNT, which every workspace the person belongs to
+  relies on (#614 Security items 1, 5, 8). Each calls
+  `memberships.assert_sole_membership` first; an account with more than one
+  membership is refused with a coded 409 `account_shared_with_other_workspaces`
+  (bulk delete: per-row reason `shared_account`), checked after the caller's
+  authority over the target so the 409 reveals nothing to someone who may not
+  touch them. SCIM is the exception: for a shared account it applies the
+  membership change (`active`) and leaves the account's name, address and
+  `externalId` as they are, because refusing the whole request would leave a
+  leaver active when an IdP bundles `active: false` with a rename. Today it cannot fire; it
+  makes Phase 3 fail loudly at each site instead of silently letting
+  workspace A rewrite or delete an account B employs. Phase 3 replaces each
+  refusal with its real flow (end the membership; the person's own change).
+* **A request's account is bound to one workspace for the whole request.**
+  The control session identity-maps one `User` per account, so loading the
+  caller as a member of another workspace would switch their own
+  `workspace_id` and roles mid-request; `bind_membership` refuses a re-bind to
+  a different workspace.
+* **0170 needs a short maintenance window.** It drops `user_roles.user_id`,
+  which the running (pre-Phase 2) containers read on every authenticated
+  request, and the deploy migrates before it rolls the containers
+  (`deploy/deploy.sh`). Between the two, signed-in calls fail closed (500) and
+  no one is let in who should not be; the window is the container roll. An
+  expand/contract split was rejected: the old code cannot honour a
+  membership-keyed grant at all, so a compatible intermediate state does not
+  exist.
+
+**What Phase 3 must decide before it creates a second membership** (from the
+security, money-path, admin and fraudster reviews of this phase; each is
+fail-closed or harmless today because no account has two):
+
+* Each `assert_sole_membership` refusal (email, name, password reset, delete,
+  SSO re-link, erasure, delegation) needs its real flow: end the membership
+  instead of deleting the account; account changes made only by the person;
+  the guard taking a row lock against a concurrent invite acceptance; and
+  whether an ENDED membership still counts as sharing the account (it does
+  today, the conservative reading).
+* Delegation (`users.delegate_to_id` / `delegate_until`) moves onto the
+  membership; until then a shared account's delegation routes nowhere and
+  setting one is refused.
+* Workspace deletion re-homes accounts that other workspaces still use
+  (refused today, `tenant_deletion.delete_tenant`).
+* Account recovery: a reset link and email codes go to the account's oldest
+  workspace and its audit log; a workspace requiring MFA or SSO must be able to
+  refuse email-only recovery for its membership (Phase 5's per-membership MFA).
+* Login-failure and wrong-workspace audit rows go to the oldest workspace;
+  decide which workspace an account-level event belongs to.
+* A workspace's DSAR export of a shared person must not carry account facts
+  from other workspaces (passkey hosts, SSO subject, acceptances).
+* Refused account-level attempts are not audited yet; SCIM's last-admin
+  refusal is the model.
+* The concurrent-session cap is per account, so sign-ins in one workspace can
+  evict another's sessions.
+
+**Behaviour for today's data is unchanged.** Every account has exactly one
+membership, its home, until Phase 3 creates a second, so every route resolves
+the same workspace and roles it did before; the rewrite moves the readers, not
+the outcomes.
+
+**Rejected.** Overriding `User.organization_id` and `User.roles` per request
+with `set_committed_value`: no diff to the readers, but one attribute would mean
+the home on a freshly loaded row and the acting workspace on the request user,
+and a `refresh()` would silently switch it back. A `membership_roles` table
+beside `user_roles` (§682). Rejecting tokens without `mid` at once: it would
+sign out every session at deploy for no isolation gain, since `sub` + `org`
+already name one row.
+
+## 699. A release proves its real AI extraction works; a failure fails the run loudly and rolls nothing back
+
+**Context.** Production AI extraction failed on every upload from the v0.10.0
+deploy on (a Claude API 400 `invalid_request_error`), and nothing noticed: CI
+runs every provider as its `mock` adapter (guard rail 7), and the deploy's
+smoke checks ask the API's health and public config, never a model. The stored
+failure said only `Claude API error 400: invalid_request_error, request_id=…`,
+because the API's prose is dropped from logs and results (§638). The cause, an
+answer schema too large to compile, and its fix are §696; this section is the
+guard that would have caught it at release.
+
+**Decision.** `deploy/deploy.sh` ends by running
+`backend/scripts/smoke_extraction.py` inside the API container that is now
+serving (`compose exec -T api`, so the real image, env and platform key). It
+reads two committed synthetic invoices (`scripts/fixtures/smoke_invoice.pdf`
+and `.png`: an invented vendor, no person) through the path a platform-mode
+upload takes: `extraction.platform_extraction_config` (the platform half of
+`_resolve_extraction_config`, split out so the smoke, which prints its adapter
+header to a public log, never holds the BYOK dict with a tenant's opened key),
+`extraction.adapter_input` (factored
+out of `run_extraction` for this, so the smoke cannot send a different mime type
+than an upload does), `get_extraction_adapter`, `adapter.extract`. It checks the
+invoice number, vendor, amount, currency, date and the line total through
+`run_extraction`'s own cleaners, tolerating only the vendor's case, spacing and
+punctuation and the number's case and spacing. It writes nothing: no invoice,
+no `ExtractionUsage` row, no tenant read; two reads cost the platform's own
+workspace a few cents. A `mock` resolution passes on a laptop with the values
+unchecked and fails in a deployed environment.
+
+On failure it prints the adapter, model, HTTP status, the API's error type,
+`error_code`, **message** and request id. Printing the message here does not
+reopen §638: what this script sends is synthetic, so the prose can echo nothing
+of a tenant's. UUIDs are masked (a rate-limit message names the Anthropic
+organization, and the run log is public) and the platform key is scrubbed from
+every line. The server log does **not** gain the prose: a real read carries the
+tenant's document, chart of accounts and RAG neighbours, and the message can
+echo any of them. It gains the API's `error.details.error_code` instead (a fixed
+vocabulary, PII-free by construction), on the `claude_vision` failure line only;
+the stored error an AP user sees is unchanged. Running the smoke by hand is how
+a production failure gets its prose.
+
+**A failed smoke fails loudly and rolls nothing back.** By the time it runs the
+release is migrated, rolled and serving. A container rollback cannot undo a
+migration: the previous image would run against the new schema, which is only
+safe if every migration since is backward compatible, and nothing checks that;
+an automatic `alembic downgrade` across every tenant is the one deploy step
+this project will not automate. Most causes are also not in the code (a revoked
+key, a spend limit, a retired model, a provider outage), and rolling back would
+not fix them while it would take the release's other fixes with it. Extraction
+failing degrades one feature: uploads land in `failed` and can be keyed by hand.
+So `deploy.sh` exits **3** with the line `FEOH-EXTRACTION-SMOKE-FAILED: …`;
+`vm-deploy.yml` reads the SSM invocation's `ResponseCode` and requires that
+line too (another step's stray exit 3 must not read as "deployed"), lets the
+job publish the SPA so backend and UI match, writes the diagnosis to the run
+summary, and the `smoke` job's last step fails the run. Rollback stays the
+operator's call: run the workflow from an older release tag.
+
+`--skip-extraction-smoke` exists for an emergency only (the provider is down
+and a fix must ship); `deploy.sh` says so on stderr, which the deploy log keeps.
+The SSM document passes only a sha, so a released deploy always runs the smoke.
+
+*Rejected.* Automatic rollback (above). A smoke from the GitHub runner: the
+platform key must never leave the VM, and the deploy role can run only the one
+document. A hand-built Messages request in the script: it would prove the key
+and the model but not the request the adapter builds, which is what broke.
+Logging the API's prose in production with a redactor: a model's echo of a
+vendor or an amount has no shape a redactor can find. A smoke in the ECS
+pipeline: it is disarmed, and there extraction runs in Lambda (followups).
+
 ## 702. The dashboard's money total adds only bills someone owes, opens with a to-do list, and the approver panel never contradicts its own refusal (production sandbox findings F06–F08, F10, F15, F16, F18, 2026-12-06)
 
 **Decided** on the 2026-12-06 sandbox journey (a small bookkeeping firm entering

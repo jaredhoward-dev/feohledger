@@ -82,7 +82,8 @@ def _make_db(
 
     Queries ``refresh_warnings`` issues that we care about:
       - vendor lookup                          → scalar_one_or_none()
-      - duplicate count / generic counts       → scalar()
+      - generic counts                         → scalar()
+      - exact-duplicate lookup, other rows     → all() == []
       - open exception rows / person-cleared count → .scalars().all() / scalar()
       - draft line items (this invoice)        → .all() rows w/ _mapping
       - history line items (vendor, joined)    → .all() rows w/ _mapping
@@ -135,9 +136,12 @@ def _make_db(
             )
             return r
         if "count(" in q:
-            return _scalar_result(0)  # duplicate count etc.
-        # historical amounts (stat anomaly) etc.
+            return _scalar_result(0)
+        # The exact-duplicate lookup (it reads the earlier bills' rows, so a
+        # bare MagicMock's truthy `.all()` would read as a duplicate),
+        # historical amounts (stat anomaly) etc.: no rows.
         r = MagicMock()
+        r.all = MagicMock(return_value=[])
         r.scalar = MagicMock(return_value=0)
         r.scalar_one_or_none = MagicMock(return_value=None)
         r.scalars = MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))

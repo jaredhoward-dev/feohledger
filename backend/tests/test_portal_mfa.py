@@ -737,7 +737,7 @@ async def test_email_otp_request_rejects_employee_challenge(mfa_on, monkeypatch)
     an employee challenge token is a 401."""
     db = _mock_db()
     monkeypatch.setattr("app.api.portal_auth.check_rate_limit", AsyncMock(return_value=None))
-    employee_challenge = mfa.create_challenge_token(uuid.uuid4())
+    employee_challenge = mfa.create_challenge_token(uuid.uuid4(), uuid.uuid4())
     with pytest.raises(HTTPException) as exc:
         await portal_request_email_otp(
             body=PortalMFAEmailChallengeRequest(challenge_token=employee_challenge),
@@ -886,7 +886,7 @@ def test_vendor_challenge_token_distinct_typ():
 @pytest.mark.asyncio
 async def test_employee_challenge_token_not_accepted_as_vendor_challenge():
     """An employee MFA challenge token must NOT decode as a vendor challenge."""
-    employee_challenge = mfa.create_challenge_token(uuid.uuid4())
+    employee_challenge = mfa.create_challenge_token(uuid.uuid4(), uuid.uuid4())
     with pytest.raises(ValueError):
         await mfa.decode_vendor_challenge_token(employee_challenge)
 
@@ -905,7 +905,7 @@ async def test_challenge_endpoint_rejects_employee_challenge_token(mfa_on, monke
     is a 401 — the typ check blocks the cross-surface confusion."""
     db = _mock_db()
     monkeypatch.setattr("app.api.portal_auth.check_rate_limit", AsyncMock(return_value=None))
-    employee_challenge = mfa.create_challenge_token(uuid.uuid4())
+    employee_challenge = mfa.create_challenge_token(uuid.uuid4(), uuid.uuid4())
     code = "123456"
     with pytest.raises(HTTPException) as exc:
         await portal_mfa_challenge(

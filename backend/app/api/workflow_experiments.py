@@ -276,7 +276,7 @@ async def list_experiments(
     entity_id: uuid.UUID | None = Depends(get_entity_id),
     user: User = Depends(require_roles(*_READ_ROLES)),
 ):
-    q = select(WorkflowExperiment).where(WorkflowExperiment.organization_id == user.organization_id)
+    q = select(WorkflowExperiment).where(WorkflowExperiment.organization_id == user.workspace_id)
     q = apply_entity_scope(q, WorkflowExperiment, entity_id)
     if status:
         q = q.where(WorkflowExperiment.status == status)
@@ -312,7 +312,7 @@ async def create_experiment(
         await db.execute(
             select(WorkflowDefinition).where(
                 WorkflowDefinition.id == body.workflow_definition_id,
-                WorkflowDefinition.organization_id == user.organization_id,
+                WorkflowDefinition.organization_id == user.workspace_id,
             )
         )
     ).scalar_one_or_none()
@@ -320,7 +320,7 @@ async def create_experiment(
         raise HTTPException(status_code=404, detail="Workflow definition not found.")
 
     exp = WorkflowExperiment(
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         name=body.name,
         description=body.description,
         workflow_definition_id=body.workflow_definition_id,
@@ -338,7 +338,7 @@ async def create_experiment(
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action="workflow_experiment.created",
         entity_type="workflow_experiment",
@@ -371,7 +371,7 @@ async def update_experiment(
     await ensure_in_entity_scope(
         db, WorkflowExperiment, experiment_id, entity_id, detail="Experiment not found."
     )
-    exp = await _get_experiment(db, experiment_id, organization_id=user.organization_id)
+    exp = await _get_experiment(db, experiment_id, organization_id=user.workspace_id)
     if exp.status != "draft":
         raise HTTPException(
             status_code=409,
@@ -410,7 +410,7 @@ async def update_experiment(
         await dispatch_audit(
             db,
             correlation_id=uuid.uuid4(),
-            organization_id=user.organization_id,
+            organization_id=user.workspace_id,
             actor_id=user.id,
             action="workflow_experiment.updated",
             entity_type="workflow_experiment",
@@ -440,7 +440,7 @@ async def start_experiment(
     await ensure_in_entity_scope(
         db, WorkflowExperiment, experiment_id, entity_id, detail="Experiment not found."
     )
-    exp = await _get_experiment(db, experiment_id, organization_id=user.organization_id)
+    exp = await _get_experiment(db, experiment_id, organization_id=user.workspace_id)
     if exp.status == "running":
         # Idempotent — already running.
         names = await _definition_names(db, {exp.workflow_definition_id})
@@ -456,7 +456,7 @@ async def start_experiment(
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action="workflow_experiment.started",
         entity_type="workflow_experiment",
@@ -485,7 +485,7 @@ async def stop_experiment(
     await ensure_in_entity_scope(
         db, WorkflowExperiment, experiment_id, entity_id, detail="Experiment not found."
     )
-    exp = await _get_experiment(db, experiment_id, organization_id=user.organization_id)
+    exp = await _get_experiment(db, experiment_id, organization_id=user.workspace_id)
     refusal = stop_refusal(exp)
     if refusal is not None:
         raise refusal.http()
@@ -495,7 +495,7 @@ async def stop_experiment(
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action="workflow_experiment.stopped",
         entity_type="workflow_experiment",
@@ -522,7 +522,7 @@ async def conclude_experiment(
     await ensure_in_entity_scope(
         db, WorkflowExperiment, experiment_id, entity_id, detail="Experiment not found."
     )
-    exp = await _get_experiment(db, experiment_id, organization_id=user.organization_id)
+    exp = await _get_experiment(db, experiment_id, organization_id=user.workspace_id)
     refusal = conclude_refusal(exp)
     if refusal is not None and refusal.code == EXPERIMENT_ALREADY_CONCLUDED:
         # Idempotent — already concluded.
@@ -538,7 +538,7 @@ async def conclude_experiment(
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action="workflow_experiment.concluded",
         entity_type="workflow_experiment",
@@ -568,14 +568,14 @@ async def delete_experiment(
     await ensure_in_entity_scope(
         db, WorkflowExperiment, experiment_id, entity_id, detail="Experiment not found."
     )
-    exp = await _get_experiment(db, experiment_id, organization_id=user.organization_id)
+    exp = await _get_experiment(db, experiment_id, organization_id=user.workspace_id)
     refusal = delete_refusal(exp)
     if refusal is not None:
         raise refusal.http()
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action="workflow_experiment.deleted",
         entity_type="workflow_experiment",
@@ -750,7 +750,7 @@ async def experiment_results(
     await ensure_in_entity_scope(
         db, WorkflowExperiment, experiment_id, entity_id, detail="Experiment not found."
     )
-    exp = await _get_experiment(db, experiment_id, organization_id=user.organization_id)
+    exp = await _get_experiment(db, experiment_id, organization_id=user.workspace_id)
     rows_a, rows_b = await _experiment_metric_rows(db, exp)
     results = compute_experiment_results(
         rows_a,

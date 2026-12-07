@@ -38,6 +38,7 @@ from app.models.user import User
 from app.services import password_reset
 from app.services.legal_acceptance import CURRENT_LEGAL_VERSIONS
 from app.services.tenant_provisioning import ProvisioningResult
+from tests.members import add_member
 from tests.set_password_mail import ACCEPT_CURRENT
 
 
@@ -906,17 +907,19 @@ async def test_the_set_password_link_sets_the_password_once_and_survives_link_sc
     async def _fake_provision(**kwargs):
         mk = realdb.control_sessionmaker()
         async with mk() as s:
-            s.add(
-                User(
-                    id=user_id,
-                    email=login_email,
-                    full_name=kwargs["admin_name"],
-                    hashed_password=None,
-                    is_active=True,
-                    organization_id=org_id,
-                    must_change_password=kwargs["must_change_password"],
-                )
+            user = User(
+                id=user_id,
+                email=login_email,
+                full_name=kwargs["admin_name"],
+                hashed_password=None,
+                is_active=True,
+                organization_id=org_id,
+                must_change_password=kwargs["must_change_password"],
             )
+            s.add(user)
+            await s.flush()
+            # Its home membership, as real provisioning writes (#614).
+            await add_member(s, user)
             await s.commit()
         return ProvisioningResult(organization_id=org_id, user_id=user_id, db_name="unused")
 
@@ -982,17 +985,19 @@ async def test_forgot_password_works_for_a_signup_admin_who_never_set_one(
     login_email = f"setpw-{uuid.uuid4().hex[:10]}@example.com"
     mk = realdb.control_sessionmaker()
     async with mk() as s:
-        s.add(
-            User(
-                id=user_id,
-                email=login_email,
-                full_name="Signup Admin",
-                hashed_password=None,
-                is_active=True,
-                organization_id=realdb.info("a").org_id,
-                must_change_password=False,
-            )
+        user = User(
+            id=user_id,
+            email=login_email,
+            full_name="Signup Admin",
+            hashed_password=None,
+            is_active=True,
+            organization_id=realdb.info("a").org_id,
+            must_change_password=False,
         )
+        s.add(user)
+        await s.flush()
+        # Its home membership, as real provisioning writes (#614).
+        await add_member(s, user)
         await s.commit()
 
     sent: list = []

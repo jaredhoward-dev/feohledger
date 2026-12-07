@@ -113,7 +113,9 @@ async def find_conflicts(
         await receipt_recorders(db, invoice),
         await inspection_recorders(db, invoice),
     )
-    delegates = await chain_conflict_delegates(levels, ineligible, start=start)
+    delegates = await chain_conflict_delegates(
+        levels, ineligible, organization_id=invoice.organization_id, start=start
+    )
     return segregation_conflicts(levels, ineligible, start=start, delegates=delegates)
 
 

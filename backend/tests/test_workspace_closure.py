@@ -56,6 +56,7 @@ from app.services import tenant_deletion, workspace_closure
 from app.services.legal_acceptance import CURRENT_LEGAL_VERSIONS
 from app.services.tenant_provisioning import CONTROL_TABLES, provision_tenant
 from tests.conftest import TenantInfo
+from tests.members import add_member
 from tests.sealed_fakes import sealed_user_seed
 
 FRONTEND_BLOCKER_MESSAGES = (
@@ -1389,9 +1390,14 @@ async def test_deployed_without_a_real_archive_the_closure_is_refused(realdb, tr
 
 
 async def test_an_actor_who_is_no_longer_an_admin_is_refused_under_the_lock(realdb, trial):
+    from app.models.membership import Membership
     from app.models.user import Role, UserRole
 
     org_id = trial["result"].organization_id
+    actor_membership = (
+        Membership.user_id == trial["result"].user_id,
+        Membership.organization_id == org_id,
+    )
     with pytest.raises(workspace_closure.ClosureActorInvalid):
         await workspace_closure.close_workspace(
             org_id=org_id, actor_id=uuid.uuid4(), step_up_proof="mfa_off_local"
@@ -1402,11 +1408,22 @@ async def test_an_actor_who_is_no_longer_an_admin_is_refused_under_the_lock(real
                 select(Role.id).where(Role.name == "admin", Role.organization_id.is_(None))
             )
         ).scalar_one()
+        membership_id = (
+            await s.execute(select(Membership.id).where(*actor_membership))
+        ).scalar_one()
         await s.execute(
             delete(UserRole).where(
-                UserRole.user_id == trial["result"].user_id, UserRole.role_id == admin_role
+                UserRole.membership_id == membership_id, UserRole.role_id == admin_role
             )
         )
+        await s.commit()
+    with pytest.raises(workspace_closure.ClosureActorInvalid):
+        await workspace_closure.close_workspace(
+            org_id=org_id, actor_id=trial["result"].user_id, step_up_proof="mfa_off_local"
+        )
+    # The workspace ending the actor's membership (#614 Phase 2), account on.
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(update(Membership).where(*actor_membership).values(is_active=False))
         await s.commit()
     with pytest.raises(workspace_closure.ClosureActorInvalid):
         await workspace_closure.close_workspace(
@@ -1480,16 +1497,19 @@ async def test_the_preflight_counts_what_will_be_deleted(realdb, trial):
         await _insert_row(s, "credit_memos", org_id, status="open")
         await s.commit()
     async with realdb.control_sessionmaker()() as s:
-        s.add(
-            User(
-                id=uuid.uuid4(),
-                email=f"former.{uuid.uuid4().hex[:8]}@example.test",
-                full_name="Former Colleague",
-                organization_id=org_id,
-                is_active=False,
-                must_change_password=False,
-            )
+        former = User(
+            id=uuid.uuid4(),
+            email=f"former.{uuid.uuid4().hex[:8]}@example.test",
+            full_name="Former Colleague",
+            organization_id=org_id,
+            is_active=True,
+            must_change_password=False,
         )
+        s.add(former)
+        await s.flush()
+        # Removed from the workspace: its membership ended, the account left
+        # on (#614 Phase 2).
+        await add_member(s, former, is_active=False)
         await s.commit()
     async with realdb.client(key="t", role="admin") as c:
         body = (await c.get("/api/organization/close")).json()

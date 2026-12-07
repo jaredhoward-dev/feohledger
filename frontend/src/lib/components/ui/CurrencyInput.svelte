@@ -37,6 +37,7 @@
 		preferred = null,
 		touched = $bindable(false),
 		disabled = false,
+		allowBlank = false,
 		describedby,
 		testid
 	}: {
@@ -46,6 +47,13 @@
 		/** True once the field holds a user's (or a loaded record's) choice; never re-seeded then. */
 		touched?: boolean;
 		disabled?: boolean;
+		/**
+		 * Leave a blank field blank: never seeded, not required. For an edit of a
+		 * record whose currency is unknown (an unread invoice), where a filled-in
+		 * guess would be saved as a fact (decisions §473); `preferred` is then a
+		 * suggestion only. A malformed code is still refused.
+		 */
+		allowBlank?: boolean;
 		/** Id of a caller-owned hint describing the field. */
 		describedby?: string;
 		testid?: string;
@@ -63,13 +71,17 @@
 		const p = preferred;
 		const t = touched;
 		untrack(() => {
+			if (allowBlank) return;
 			const next = seededCurrency(value, p, t);
 			if (next !== value) value = next;
 		});
 	});
 
 	const suggestions = $derived(currencySuggestions(preferred));
-	const problem = $derived(currencyCodeProblem(value));
+	const problem = $derived.by(() => {
+		const found = currencyCodeProblem(value);
+		return allowBlank && found === 'required' ? null : found;
+	});
 	const message = $derived(
 		problem === 'required'
 			? m('common.currencyCode.required')
@@ -107,7 +119,7 @@
 	autocomplete="off"
 	autocapitalize="characters"
 	spellcheck="false"
-	required
+	required={!allowBlank}
 	{disabled}
 	aria-invalid={showError ? 'true' : undefined}
 	aria-describedby={describedBy}

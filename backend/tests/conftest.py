@@ -826,6 +826,7 @@ async def _ensure_test_tenants() -> dict:
     from app.database import _make_tenant_url
     from app.models import Base
     from app.models.legal_acceptance import LegalAcceptance
+    from app.models.membership import Membership
     from app.models.organization import Organization
     from app.models.user import Role, User, UserRole
     from app.services.legal_acceptance import CURRENT_LEGAL_VERSIONS
@@ -979,7 +980,12 @@ async def _ensure_test_tenants() -> dict:
                             )
                         )
                         await s.flush()
-                        s.add(UserRole(user_id=uid, role_id=role_ids[role_name]))
+                        # The account's membership in this workspace carries
+                        # the role (#614 Phase 2, decisions §698).
+                        membership_id = uuid.uuid4()
+                        s.add(Membership(id=membership_id, user_id=uid, organization_id=org_id))
+                        await s.flush()
+                        s.add(UserRole(membership_id=membership_id, role_id=role_ids[role_name]))
                         users[role_name] = uid
                     else:
                         users[role_name] = u.id

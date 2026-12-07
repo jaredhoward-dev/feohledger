@@ -90,25 +90,68 @@ def policy(monkeypatch):
     return state
 
 
+class _Account(SimpleNamespace):
+    """A stub account acting through its one membership (#614 Phase 2): the
+    workspace and roles come from the membership the resolver binds, exactly
+    as `User.workspace_id` / `User.roles` read them."""
+
+    @property
+    def workspace_id(self):
+        return self.membership.organization_id
+
+    @property
+    def roles(self):
+        return self.membership.roles
+
+
 def _account(**overrides):
+    account_id = overrides.pop("id", None) or uuid.uuid4()
     values = dict(
-        id=uuid.uuid4(),
+        id=account_id,
         organization_id=ORG_ID,
         is_active=True,
-        roles=[],
         mfa_enabled=False,
         legal_current_acceptances=99,
     )
     values.update(overrides)
-    return SimpleNamespace(**values)
+    account = _Account(**values)
+    # The membership the session acts through: in the account's home, as
+    # every Phase 2 account has.
+    account.home_membership = SimpleNamespace(
+        id=uuid.uuid4(), user_id=account_id, organization_id=ORG_ID, is_active=True, roles=[]
+    )
+    account.membership = None
+    return account
+
+
+def _fake_db(*, account=None, org=None):
+    """A control-plane session answering each `select` by the entity it reads:
+    the account, its membership, or the organization."""
+    from app.models.membership import Membership
+    from app.models.organization import Organization
+    from app.models.user import User
+
+    async def _execute(stmt, *args, **kwargs):
+        entity = stmt.column_descriptions[0].get("entity")
+        if entity is User:
+            row = account
+        elif entity is Membership:
+            row = account.home_membership if account is not None else None
+        elif entity is Organization:
+            row = org
+        else:
+            row = None
+        result = MagicMock()
+        result.scalar_one_or_none = MagicMock(return_value=row)
+        return result
+
+    db = AsyncMock()
+    db.execute = AsyncMock(side_effect=_execute)
+    return db
 
 
 def _db_returning(account):
-    result = MagicMock()
-    result.scalar_one_or_none = MagicMock(return_value=account)
-    db = AsyncMock()
-    db.execute = AsyncMock(return_value=result)
-    return db
+    return _fake_db(account=account)
 
 
 async def _sign_in(account, *, method="password+mfa:totp", user_agent=UA, **mint):
@@ -116,7 +159,11 @@ async def _sign_in(account, *, method="password+mfa:totp", user_agent=UA, **mint
     from app.services.session_management import register_session
 
     token, jti = create_access_token_with_jti(
-        account.id, account.organization_id, method=method, **mint
+        account.id,
+        account.organization_id,
+        membership_id=account.home_membership.id,
+        method=method,
+        **mint,
     )
     await register_session(account.id, jti, method=method, user_agent=user_agent, ip=IP)
     return token, jti
@@ -150,7 +197,7 @@ async def _renew(token, account, *, user_agent=UA, ip=IP):
 
 def test_sign_in_token_carries_its_session_deadline():
     before = int(time.time())
-    token, jti = create_access_token_with_jti(uuid.uuid4(), ORG_ID)
+    token, jti = create_access_token_with_jti(uuid.uuid4(), ORG_ID, membership_id=uuid.uuid4())
     claims = jwt_hs256.decode(token)
     assert claims["jti"] == jti
     assert claims["rat"] >= before
@@ -163,7 +210,12 @@ def test_sign_in_token_carries_its_session_deadline():
 def test_a_token_never_outlives_its_session_deadline():
     now = int(time.time())
     token, _ = create_access_token_with_jti(
-        uuid.uuid4(), ORG_ID, jti="j", session_expires_at=now + 60, issued_at=now
+        uuid.uuid4(),
+        ORG_ID,
+        membership_id=uuid.uuid4(),
+        jti="j",
+        session_expires_at=now + 60,
+        issued_at=now,
     )
     claims = jwt_hs256.decode(token)
     assert claims["exp"] == now + 60 == claims["sxp"]
@@ -457,11 +509,7 @@ async def test_a_renewed_token_still_fails_the_tenant_cross_check(fake_redis, po
     renewed = (await _renew(token, account)).access_token
 
     def _db_with_org(org_id):
-        result = MagicMock()
-        result.scalar_one_or_none = MagicMock(return_value=SimpleNamespace(id=org_id))
-        db = AsyncMock()
-        db.execute = AsyncMock(return_value=result)
-        return db
+        return _fake_db(account=account, org=SimpleNamespace(id=org_id))
 
     own = await get_tenant(slug="acme", db=_db_with_org(ORG_ID), authorization=f"Bearer {renewed}")
     assert own.id == ORG_ID
@@ -592,10 +640,14 @@ async def test_route_is_mounted_behind_the_employee_resolver(fake_redis, policy)
 
 def test_an_sso_sign_in_takes_the_shorter_sso_limit():
     for method in ("sso:okta", "saml:entra"):
-        token, _ = create_access_token_with_jti(uuid.uuid4(), ORG_ID, method=method)
+        token, _ = create_access_token_with_jti(
+            uuid.uuid4(), ORG_ID, membership_id=uuid.uuid4(), method=method
+        )
         claims = jwt_hs256.decode(token)
         assert claims["sxp"] == claims["rat"] + settings.sso_session_absolute_max_minutes * 60
-    token, _ = create_access_token_with_jti(uuid.uuid4(), ORG_ID, method="password")
+    token, _ = create_access_token_with_jti(
+        uuid.uuid4(), ORG_ID, membership_id=uuid.uuid4(), method="password"
+    )
     claims = jwt_hs256.decode(token)
     assert claims["sxp"] == claims["rat"] + settings.session_absolute_max_minutes * 60
     assert settings.sso_session_absolute_max_minutes < settings.session_absolute_max_minutes
@@ -774,7 +826,9 @@ async def test_a_session_recorded_without_a_client_digest_is_not_renewed(fake_re
     from app.redis import track_session
 
     account = _account()
-    token, jti = create_access_token_with_jti(account.id, ORG_ID)
+    token, jti = create_access_token_with_jti(
+        account.id, ORG_ID, membership_id=account.home_membership.id
+    )
     await track_session(account.id, jti, ttl_seconds=IDLE, max_sessions=5)
     with pytest.raises(HTTPException) as exc:
         await _renew(token, account)
@@ -958,6 +1012,7 @@ def test_every_minted_access_token_expires_by_its_session_deadline(
         token, _ = create_access_token_with_jti(
             uuid.uuid4(),
             ORG_ID,
+            membership_id=uuid.uuid4(),
             method=method,
             issued_at=now,
             session_expires_at=None if deadline_offset is None else now + deadline_offset,

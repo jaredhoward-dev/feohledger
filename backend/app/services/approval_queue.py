@@ -119,9 +119,13 @@ async def awaiting_decision(
         for level in levels:
             named.update(str(x) for x in level.get("approver_ids") or [])
     approvers = ApproverLookup()
-    await approvers.prefetch_delegates(sorted(named))
+    # Delegates in the workspace the actor acts in: the one these invoices are in.
+    workspace_id = actor.workspace_id
+    await approvers.prefetch_delegates(sorted(named), workspace_id)
     covered = {
-        principal for principal, d in (await approvers.delegates(sorted(named))).items() if d == me
+        principal
+        for principal, d in (await approvers.delegates(sorted(named), workspace_id)).items()
+        if d == me
     }
 
     def my_turn(inv: Invoice) -> bool:

@@ -243,6 +243,19 @@ test.beforeAll(async ({ browser, playwright, tenantSlug, tenantAdmin, tenantCfo,
 	const statusSync = ((await sweeps.json()) as { sweeps: { name: string; enabled: boolean }[] }).sweeps.some(
 		(w) => w.name === 'erp-status-sync' && w.enabled
 	);
+	// The owner's name, as the approver pickers list them: the bookkeeper
+	// assigns bills to the owner from step 3b, before the owner first signs in.
+	const ownerLogin = await api.post(`${API_BASE}/api/auth/login`, {
+		headers: { 'X-Tenant-Slug': slug, 'Content-Type': 'application/json' },
+		data: tenantCfo
+	});
+	expect(ownerLogin.ok(), `owner sign-in (${ownerLogin.status()})`).toBe(true);
+	const ownerToken = ((await ownerLogin.json()) as { access_token: string }).access_token;
+	const me = await api.get(`${API_BASE}/api/auth/me`, {
+		headers: { Authorization: `Bearer ${ownerToken}`, 'X-Tenant-Slug': slug }
+	});
+	ownerName = ((await me.json()) as { full_name: string }).full_name;
+	expect(ownerName).toBeTruthy();
 	await api.dispose();
 	if (!statusSync) {
 		const hint =
@@ -398,11 +411,11 @@ test('3a. a bill the AI cannot read lands in Failed and says so', async () => {
 	).toBeVisible();
 });
 
-// F02: the save goes through but the bill stays `failed` for good — the status
-// is read-only and Submit for review starts from a draft only.
-// Fixed by PR #827 (branch fix/sandbox-invoice-capture); docs/followups.md
-// § The customer journey suite.
-test.fixme('3b. the bookkeeper keys the unreadable bill by hand and submits it for approval (F02)', async () => {
+// F02: the save used to go through and leave the bill `failed` for good (the
+// status is read-only and Submit for review starts from a draft only). The save
+// that keys it now takes it to draft and the dialog offers Submit (decisions
+// §697).
+test('3b. the bookkeeper keys the unreadable bill by hand and submits it for approval (F02)', async () => {
 	const modal = await openInvoice(bookkeeper, unreadableId);
 	const number = `HAND-${RUN}`;
 	await modal.locator('label', { hasText: /^Vendor/ }).locator('input').first().fill(QBO_VENDOR);
@@ -463,8 +476,6 @@ test('4a. the bookkeeper corrects the vendor, cannot approve their own bill, and
 test('4b. the bookkeeper assigns the bill to the owner, who is emailed', async () => {
 	// The owner is signed in on their phone; the picker lists them by name.
 	await signInAs(owner, 'owner');
-	const me = await owner.request.get(`${API_BASE}/api/auth/me`, { headers: await headers(owner) });
-	ownerName = ((await me.json()) as { full_name: string }).full_name;
 
 	const modal = await openInvoice(bookkeeper, billId);
 	const before = await inboxIds(bookkeeper, MAILPIT);
@@ -626,10 +637,9 @@ test('6a. the same bill keyed again is flagged where the bookkeeper sees it', as
 	await expect(modal).toContainText('Duplicate invoice number for this vendor');
 });
 
-// F05: the duplicate warning does not say which bill it duplicates. Fixed by
-// PR #827 (branch fix/sandbox-invoice-capture); docs/followups.md
-// § The customer journey suite.
-test.fixme('6b. the duplicate warning names the original bill (F05)', async () => {
+// F05: the duplicate warning used to say only that a duplicate exists. It now
+// links the bill it repeats (`related_invoices`, decisions §697).
+test('6b. the duplicate warning names the original bill (F05)', async () => {
 	const modal = await openInvoice(bookkeeper, duplicateId);
 	await expect(modal.getByRole('link', { name: new RegExp(billNumber) })).toBeVisible();
 });

@@ -171,9 +171,26 @@ export const VALID_TRANSITIONS: Record<InvoiceStatus, InvoiceStatus[]> = {
 	payment_scheduled: [],
 	paid: [],
 	done: [],
-	// Backend allows failed → {pending, sending_to_erp}; `new` is not reachable
-	// (offering it 409s). `pending` is the user-meaningful retry.
-	failed: ['pending'],
+	// Backend allows failed → {pending, sending_to_erp, ready_for_review, new}.
+	// `pending` retries the AI read; `new` takes a failed read to draft for
+	// entry by hand (decisions §697). `sending_to_erp` and `ready_for_review`
+	// have their own doors (Retry ERP, Recall approval). A failed ERP push
+	// refuses both bulk targets server-side (it was approved).
+	failed: ['pending', 'new'],
+};
+
+/**
+ * What the bulk Change Status picker calls each target: the ACTION it takes,
+ * not the status it lands in. Labelled by status, `pending` read "Extracting",
+ * which hid that picking it re-runs the AI read, and `new` read "New".
+ */
+export const BULK_STATUS_TARGET_LABEL_KEYS: Partial<Record<InvoiceStatus, MessageKey>> = {
+	new: 'invoices.bulk.target.new',
+	pending: 'invoices.bulk.target.pending',
+	ready_for_review: 'invoices.bulk.target.readyForReview',
+	approved: 'invoices.bulk.target.approved',
+	rejected: 'invoices.bulk.target.rejected',
+	done: 'invoices.bulk.target.done'
 };
 
 /**
@@ -320,6 +337,20 @@ export interface InvoiceWarning {
 	code?: string | null;
 	/** The figures the sentence embeds, typed by the generated kind map. */
 	params?: Record<string, string | number> | null;
+	/**
+	 * The earlier bills a duplicate finding points at
+	 * (`duplicate_invoice_number`, `duplicate_similar`). Another subsidiary's
+	 * bill carries no id or number (`cross_entity`), only that it exists.
+	 */
+	related_invoices?: RelatedInvoice[] | null;
+}
+
+/** One earlier bill named by a duplicate warning. */
+export interface RelatedInvoice {
+	invoice_id: string | null;
+	invoice_number: string | null;
+	status?: string | null;
+	cross_entity: boolean;
 }
 
 export interface PoMatch {

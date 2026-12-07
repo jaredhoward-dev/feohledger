@@ -357,8 +357,11 @@ test.describe('/invoices modal saves line edits and guards unsaved ones', () => 
 		// Creating the invoice resolved the name to a vendor record.
 		const hint = modal.getByTestId('vendor-link-hint');
 		await expect(hint).toHaveText('Linked to a vendor record');
-		// A different name is matched only on save, and may create a vendor.
-		await modal.getByRole('textbox', { name: /^Vendor\s*\*?$/ }).fill('Someone Entirely New Ltd');
-		await expect(hint).toContainText('if none matches, a new unverified vendor is created');
+		// A different name is matched only on save, and may create a vendor. The
+		// field suggests vendors through a <datalist>, so its role is combobox.
+		await modal.getByRole('combobox', { name: /^Vendor\s*\*?$/ }).fill('Someone Entirely New Ltd');
+		await expect(hint).toHaveText(
+			'Not in your vendor list yet. Pick a suggestion to use an existing vendor; otherwise saving adds a new, unverified vendor.'
+		);
 	});
 });

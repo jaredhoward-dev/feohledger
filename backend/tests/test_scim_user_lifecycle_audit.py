@@ -18,7 +18,7 @@ from types import SimpleNamespace
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app.api.scim import (
     create_user,
@@ -27,10 +27,12 @@ from app.api.scim import (
     patch_user,
     replace_user,
 )
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.models.workflow import AuditLog
 from app.schemas.scim import SCIMEmail, SCIMPatchOp, SCIMPatchRequest, SCIMUserCreate
+from tests.members import add_member
 
 pytestmark = [pytest.mark.asyncio, pytest.mark.plan("scale")]
 
@@ -64,16 +66,33 @@ async def _stored(realdb, user_id) -> User:
         return await s.get(User, user_id)
 
 
+async def _member_active(realdb, user_id) -> bool:
+    """The membership's state in tenant A — what a SCIM deprovision ends
+    (#614 Phase 2). The account's own switch is never the IdP's to flip."""
+    async with realdb.control_sessionmaker()() as s:
+        assert (await s.get(User, user_id)).is_active is True
+        return (
+            await s.execute(
+                select(Membership.is_active).where(
+                    Membership.user_id == user_id,
+                    Membership.organization_id == realdb.info("a").org_id,
+                )
+            )
+        ).scalar_one()
+
+
 @pytest.fixture
-def revoked(monkeypatch):
-    """Record which users had their sessions revoked."""
+def revoked(monkeypatch, realdb):
+    """Record which users had their sessions revoked — in tenant A only: a
+    deprovision ends that workspace's sessions, not the account's others."""
     calls: list[uuid.UUID] = []
 
-    async def _revoke(user_id):
+    async def _revoke(user_id, organization_id):
+        assert organization_id == realdb.info("a").org_id
         calls.append(user_id)
         return ["jti-1", "jti-2"]
 
-    monkeypatch.setattr("app.api.scim.revoke_user_sessions", _revoke)
+    monkeypatch.setattr("app.api.scim.revoke_membership_sessions", _revoke)
     return calls
 
 
@@ -86,17 +105,19 @@ async def scim_user(realdb):
         user_id = uuid.uuid4()
         email = f"scim-life-{user_id}@example.test"
         async with mk() as s:
-            s.add(
-                User(
-                    id=user_id,
-                    email=email,
-                    full_name="SCIM Lifecycle Probe",
-                    hashed_password=None,
-                    organization_id=realdb.info("a").org_id,
-                    is_active=active,
-                    must_change_password=False,
-                )
+            user = User(
+                id=user_id,
+                email=email,
+                full_name="SCIM Lifecycle Probe",
+                hashed_password=None,
+                organization_id=realdb.info("a").org_id,
+                is_active=True,
+                must_change_password=False,
             )
+            s.add(user)
+            await s.flush()
+            # `active` is the membership in tenant A (#614 Phase 2).
+            await add_member(s, user, is_active=active)
             await s.commit()
         created.append(user_id)
         return user_id, email
@@ -150,7 +171,7 @@ async def test_patch_deprovision_is_audited_and_ends_sessions(realdb, scim_user,
         _REQUEST,
     )
 
-    assert (await _stored(realdb, user_id)).is_active is False
+    assert await _member_active(realdb, user_id) is False
     assert revoked == [user_id]
     (row,) = await _rows(realdb, "user.updated", user_id)
     assert row.actor_id is None
@@ -168,7 +189,7 @@ async def test_delete_is_the_same_audited_deactivation(realdb, scim_user, revoke
     async with realdb.control_sessionmaker()() as s:
         await delete_user(user_id, org, s)
 
-    assert (await _stored(realdb, user_id)).is_active is False
+    assert await _member_active(realdb, user_id) is False
     assert revoked == [user_id]
     (row,) = await _rows(realdb, "user.updated", user_id)
     assert row.details["operation"] == "delete"
@@ -209,10 +230,10 @@ async def test_an_unchanged_write_records_nothing(realdb, scim_user, revoked):
 async def test_a_failed_revoke_does_not_fail_the_deprovision(realdb, scim_user, monkeypatch):
     """The deactivation has committed; a 5xx would only make the IdP retry it."""
 
-    async def _redis_down(_user_id):
+    async def _redis_down(_user_id, _organization_id):
         raise ConnectionError("redis down")
 
-    monkeypatch.setattr("app.api.scim.revoke_user_sessions", _redis_down)
+    monkeypatch.setattr("app.api.scim.revoke_membership_sessions", _redis_down)
     user_id, _ = await scim_user()
     await _call(
         realdb,
@@ -221,7 +242,7 @@ async def test_a_failed_revoke_does_not_fail_the_deprovision(realdb, scim_user, 
         SCIMPatchRequest(Operations=[SCIMPatchOp(op="replace", path="active", value="False")]),
         _REQUEST,
     )
-    assert (await _stored(realdb, user_id)).is_active is False
+    assert await _member_active(realdb, user_id) is False
     (row,) = await _rows(realdb, "user.updated", user_id)
     assert row.details["sessions_revoked"] is None
 
@@ -257,7 +278,7 @@ async def test_deprovisioning_the_last_admin_is_refused(realdb, revoked, via):
         assert exc.value.status_code == 400
         assert exc.value.detail["scimType"] == "mutability"
         assert "last active admin" in exc.value.detail["detail"]
-        assert (await _stored(realdb, admin_id)).is_active is True
+        assert await _member_active(realdb, admin_id) is True
         assert revoked == []
         rows = await _rows(realdb, "user.deactivation_refused", admin_id)
         assert rows[-1].details == {
@@ -267,8 +288,14 @@ async def test_deprovisioning_the_last_admin_is_refused(realdb, revoked, via):
         }
     finally:
         async with realdb.control_sessionmaker()() as s:
-            user = await s.get(User, admin_id)
-            user.is_active = True
+            await s.execute(
+                update(Membership)
+                .where(
+                    Membership.user_id == admin_id,
+                    Membership.organization_id == realdb.info("a").org_id,
+                )
+                .values(is_active=True)
+            )
             await s.commit()
 
 
@@ -311,7 +338,8 @@ async def test_a_group_change_cannot_strip_the_last_admin(realdb):
                 await s.execute(
                     select(Role.name)
                     .join(UserRole, UserRole.role_id == Role.id)
-                    .where(UserRole.user_id == admin_id)
+                    .join(Membership, Membership.id == UserRole.membership_id)
+                    .where(Membership.user_id == admin_id, Membership.organization_id == org_id)
                 )
             )
             .scalars()

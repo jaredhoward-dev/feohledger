@@ -17,7 +17,8 @@ idempotency-on-money invariant does not bind. The computed list resolves users
 from the control DB and last-action timestamps from the tenant DB; the
 acknowledge stamp is a control-plane settings write. Tenant isolation is enforced
 by the injected ``get_tenant_db`` (which cross-checks the JWT ``org`` claim) plus
-filtering every query by ``user.organization_id``.
+filtering every query by ``user.workspace_id`` (the membership the session acts
+through, #614 Phase 2).
 """
 
 from __future__ import annotations
@@ -63,7 +64,7 @@ async def list_access_review(
     rows = await compute_access_review(
         control_db,
         db,
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         dormant_after_days=settings.access_review_dormant_days,
         now=now,
     )
@@ -74,9 +75,9 @@ async def list_access_review(
     await log_access(
         db,
         user=user,
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         entity_type="access_review",
-        entity_id=user.organization_id,
+        entity_id=user.workspace_id,
         extra={
             "reviewed": len(rows),
             "dormant": dormant_count,
@@ -109,7 +110,7 @@ async def acknowledge_access_review(
     """
     now = datetime.now(UTC)
 
-    org = await control_db.get(Organization, user.organization_id)
+    org = await control_db.get(Organization, user.workspace_id)
     # Serialise with every other settings writer, and refresh whatever snapshot
     # the identity map handed back (`lock_organization`).
     org = await lock_organization(control_db, org)
@@ -128,11 +129,11 @@ async def acknowledge_access_review(
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),
-        organization_id=user.organization_id,
+        organization_id=user.workspace_id,
         actor_id=user.id,
         action="access_review.completed",
         entity_type="access_review",
-        entity_id=user.organization_id,
+        entity_id=user.workspace_id,
         details={"completed_at": now.isoformat()},
     )
     await db.commit()
