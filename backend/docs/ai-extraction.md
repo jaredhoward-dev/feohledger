@@ -787,7 +787,7 @@ retried, the error is the last attempt's.
 The server log line (`claude_vision extract: …`) is that text plus, when the
 API sends one, its stable `error.details.error_code` (`, error_code=<code>`): a
 fixed vocabulary, so PII-free, and it names the cause where `error.type` only
-names the class. The prose still stays out of the log (decisions §697). To see
+names the class. The prose still stays out of the log (decisions §699). To see
 it for a production failure, run the [post-deploy extraction
 smoke](#post-deploy-extraction-smoke) by hand: what it sends is synthetic, so
 it prints the message.
@@ -816,7 +816,7 @@ masked and the platform key scrubbed (the release log is public). Exit 0 pass,
 
 `deploy/deploy.sh` runs it last, inside the live API container
 (`deploy/README.md` § Extraction smoke); a failure fails the release and rolls
-nothing back (decisions §697). On a laptop, `pnpm test:extraction:smoke` runs it on
+nothing back (decisions §699). On a laptop, `pnpm test:extraction:smoke` runs it on
 the `mock` adapter (path exercised, values unchecked); your own
 `FEOH_ANTHROPIC_API_KEY` and `FEOH_EXTRACTION_PROVIDER=claude_vision` in
 `backend/.env` make it a real read on your account. In a deployed environment

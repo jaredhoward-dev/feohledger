@@ -486,7 +486,7 @@ def _log_detail(exc: Exception) -> str:
 
     A code from a fixed vocabulary, so PII-free by construction, and it names
     the cause where ``error.type`` only names the class. The API's prose
-    (``error.message``) still stays out (decisions §638, §697): the request
+    (``error.message``) still stays out (decisions §638, §699): the request
     carries the tenant's document, chart of accounts and RAG neighbours, and
     the prose can echo any of them. ``scripts/smoke_extraction.py`` prints it,
     because what it sends is synthetic.

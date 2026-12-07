@@ -385,7 +385,7 @@ def test_workflow_redacts_tenant_names_from_the_public_log() -> None:
     assert "::stop-commands::" in run, "deploy output must not be obeyed as workflow commands"
 
 
-# ── A release whose real AI extraction fails (docs/decisions.md §697) ───────
+# ── A release whose real AI extraction fails (docs/decisions.md §699) ───────
 #
 # The "Wait for the deploy" step's own script runs against an `aws` stub that
 # answers the SSM invocation: its status, the log tail and the exit code.
@@ -821,7 +821,7 @@ def test_deploy_prunes_before_the_roll_and_ends_with_the_smoke_check() -> None:
     )
     # The smoke checks are the LAST steps (#575): nothing that could still
     # change what is served runs after them — only the extraction smoke, which
-    # reads (§697).
+    # reads (§699).
     between = code[smoke:done]
     assert "up -d" not in between and "build" not in between, between
     assert "feoh_caddy_reload" not in between, between
@@ -1096,7 +1096,7 @@ def test_a_failed_extraction_smoke_fails_the_deploy_with_its_own_code_and_rolls_
     stack: Stack,
 ) -> None:
     """Exit 3 plus the marker line is how vm-deploy.yml tells "deployed, but
-    extraction is broken" from "not deployed" (§697): it then publishes the
+    extraction is broken" from "not deployed" (§699): it then publishes the
     SPA and fails the run. Nothing is rolled back or restarted after it."""
     result = stack.run(fail="smoke_extraction")
 
