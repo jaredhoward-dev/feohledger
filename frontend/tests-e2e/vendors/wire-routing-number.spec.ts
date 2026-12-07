@@ -56,7 +56,7 @@ test.describe('vendor bank details — wire vs ACH routing number', () => {
 		H = await authedTenantHeaders(page, SLUG);
 	});
 
-	test('the AP bank dialog collects both numbers and STAGES the change', async ({ page }) => {
+	test('the AP bank dialog collects the full numbers and STAGES the change', async ({ page }) => {
 		const name = `Wire Routing Co ${Date.now()}`;
 		// Created with no bank_details — `POST /api/vendors` would stage those
 		// too, and the staging path is what this test drives through the UI.
@@ -76,19 +76,37 @@ test.describe('vendor bank details — wire vs ACH routing number', () => {
 			const dialog = page.getByRole('dialog', { name: 'Vendor bank counterparty' });
 			await expect(dialog).toBeVisible();
 
-			// Both routing fields are present and distinguishable — the whole
-			// point is that a user can tell which number they are entering.
-			const ach = dialog.locator('label', { hasText: 'ACH routing last 4' }).locator('input');
-			const wire = dialog.locator('label', { hasText: 'Wire routing last 4' }).locator('input');
+			// Plain bookkeeping fields first (finding F11): the processor
+			// reference is folded away under an advanced disclosure for a
+			// vendor with no processor link.
+			await expect(dialog.getByTestId('vendor-bank-advanced')).not.toHaveAttribute('open', '');
+			await expect(dialog.getByLabel('Processor counterparty ID')).toBeHidden();
+
+			// The country picks the fields. Both routing numbers are present and
+			// distinguishable — the whole point is that a user can tell which
+			// number they are entering — and the account number is asked in full.
+			await dialog.getByLabel('Destination bank country').selectOption('US');
+			const ach = dialog.getByLabel('Routing number (ACH)');
+			const wire = dialog.getByLabel('Wire routing number (optional)');
+			const account = dialog.getByLabel('Account number');
 			await expect(ach).toBeVisible();
 			await expect(wire).toBeVisible();
 
-			await ach.fill('0021');
-			await wire.fill('9593');
+			const pendingBadge = page.getByTestId('change-approvals-pending');
+			const before = (await pendingBadge.count())
+				? Number((await pendingBadge.innerText()).replace(/\D+/g, ''))
+				: 0;
+
+			await ach.fill('021000021');
+			await wire.fill('026009593');
+			await account.fill('12345678');
 			await dialog.getByRole('button', { name: /Save/ }).click();
 
 			// The dialog says where the change went; it did NOT apply.
 			await expect(page.locator('.toast', { hasText: /Vendor change approvals/i })).toBeVisible();
+			// ...and the queue's pending badge counts it at once, not on the next
+			// page load (finding F11: it stayed "1 PENDING" with 2 waiting).
+			await expect(pendingBadge).toContainText(String(before + 1));
 
 			const after = (await (
 				await page.request.get(`${API_BASE}/api/vendors/${vendor.id}`, { headers: H })
@@ -96,13 +114,18 @@ test.describe('vendor bank details — wire vs ACH routing number', () => {
 			expect(after.bank_details?.wire_routing_last4 ?? null).toBeNull();
 			expect(after.bank_details?.routing_last4 ?? null).toBeNull();
 
-			// It is waiting in the dual-control queue instead.
+			// It is waiting in the dual-control queue instead, full numbers and
+			// all, with the display digits derived from them.
 			const pending = tenantPsql(
-				`SELECT proposed_value->'bank_details'->>'wire_routing_last4' ` +
+				`SELECT proposed_value->'bank_details'->>'wire_routing_number', ` +
+					`proposed_value->'bank_details'->>'account_number', ` +
+					`proposed_value->'bank_details'->>'wire_routing_last4' ` +
 					`FROM vendor_change_requests ` +
 					`WHERE vendor_id='${vendor.id}' AND status='pending'`,
 				SLUG
 			);
+			expect(pending).toContain('026009593');
+			expect(pending).toContain('12345678');
 			expect(pending).toContain('9593');
 		} finally {
 			deleteVendorCascade(vendor.id);

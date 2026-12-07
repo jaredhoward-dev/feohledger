@@ -368,7 +368,7 @@ class PortalBankChangeRequest(BaseModel):
 #
 # One rule for which fields a supplier's bank change must carry, read by
 # `api/portal.request_bank_change` and mirrored by the portal form
-# (`frontend/src/routes/portal/company/bankForm.ts`, pinned by
+# (`frontend/src/lib/utils/bankForm.ts`, pinned by
 # `tests/test_portal_bank_form_rules.py`):
 #
 # - ``us``: ABA routing number + account number (a separate wire ABA optional).

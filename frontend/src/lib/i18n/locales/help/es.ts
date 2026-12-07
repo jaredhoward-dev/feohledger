@@ -164,7 +164,7 @@ export const messages = {
 	'help.term.vendor-risk': 'Puntuación de riesgo del proveedor',
 	'help.term.vendor-risk.short': 'Una puntuación de 0 a 100 que resume el riesgo de sanciones, fraude e historial de pagos de un proveedor.',
 	'help.term.supplier-portal': 'Portal de proveedores',
-	'help.term.supplier-portal.short': 'Un acceso aparte donde los proveedores envían facturas, siguen sus pagos y actualizan sus datos.',
+	'help.term.supplier-portal.short': "Un acceso aparte donde los proveedores envían facturas, siguen sus pagos, suben su W-9 y envían su identificación fiscal y datos bancarios.",
 	'help.term.form-1099': 'Formulario 1099',
 	'help.term.form-1099.short': 'Formularios fiscales de EE. UU. que declaran al IRS los pagos a contratistas y otros no constituidos como sociedad.',
 	'help.term.exception': 'Excepción',

@@ -664,8 +664,13 @@ test('7. a vendor bank-detail change waits for a second approver', async () => {
 	await row.getByRole('button', { name: `Bank for ${QBO_VENDOR}`, exact: true }).click();
 	const bank = bookkeeper.getByRole('dialog', { name: 'Vendor bank counterparty' });
 	await expect(bank).toContainText('second approver');
+	// The bookkeeper enters the vendor's full account, in the fields the
+	// bank's country uses (finding F11, PR #829): a record-only client's bank
+	// file needs the full numbers, which the form once asked for as last 4s.
+	await bank.getByLabel('Destination bank country').selectOption('US');
 	await bank.getByLabel('Bank name').fill(`Journey Bank ${RUN}`);
-	await bank.getByLabel('Account last 4').fill('4321');
+	await bank.getByLabel('Routing number (ACH)').fill('021000021');
+	await bank.getByLabel('Account number').fill('987654321');
 	await bank.getByRole('button', { name: 'Save' }).click();
 	await expect(bookkeeper.locator('.toast', { hasText: 'Bank-detail change submitted' })).toBeVisible();
 
@@ -681,6 +686,15 @@ test('7. a vendor bank-detail change waits for a second approver', async () => {
 	await theirs.getByRole('button', { name: 'Approve', exact: true }).click();
 	await theirs.getByRole('button', { name: 'Confirm approve' }).click();
 	await expect(reviewer.locator('.toast', { hasText: 'Change approved' })).toBeVisible();
+
+	// What is on file now is the account just entered, shown by its last 4.
+	const vendor = await bookkeeper.request.get(`${API_BASE}/api/vendors/${vendorId}`, {
+		headers: await headers(bookkeeper)
+	});
+	expect(vendor.status()).toBe(200);
+	const details = ((await vendor.json()) as { bank_details?: Record<string, unknown> }).bank_details;
+	expect(details?.account_last4).toBe('4321');
+	expect(details?.routing_last4).toBe('0021');
 });
 
 test('8a. the bookkeeper invites the supplier to the portal', async () => {
@@ -700,10 +714,9 @@ test('8a. the bookkeeper invites the supplier to the portal', async () => {
 	await awaitEmail(bookkeeper, MAILPIT, SUPPLIER_EMAIL, /supplier portal/, before);
 });
 
-// F12: the invitation never says the supplier will be asked for a W-9. Fixed
-// by PR #829 (branch fix/sandbox-vendor-portal-1099); docs/followups.md
-// § The customer journey suite.
-test.fixme('8b. the invitation tells the supplier a W-9 is needed (F12)', async () => {
+// F12: the invitation once never said the supplier would be asked for a W-9
+// (fixed by PR #829, decisions §701).
+test('8b. the invitation tells the supplier a W-9 is needed (F12)', async () => {
 	const mail = await awaitEmail(supplier, MAILPIT, SUPPLIER_EMAIL, /supplier portal/);
 	expect(mail.text).toMatch(/W-9/);
 });

@@ -133,6 +133,16 @@ carried changes. `approved_count == 0` → N/A.
 vendor's total invoice count (any status, status-agnostic — friction that
 *happened* counts). `total_invoices == 0` → N/A.
 
+Only what the **supplier** caused counts (`api/enrichment._vendor_caused_exception`,
+decisions §701):
+
+| Type | Counts when |
+|---|---|
+| `po_mismatch` | always |
+| `missing_data` | the invoice has no `extraction_failed` exception: if our reader returned nothing, the fields are missing because of us |
+| `duplicate` | on the LATER copy only, and only when it came through a supplier channel (no `uploaded_by_id`: email intake, PEPPOL, portal). The flag is raised on both copies and does not record who sent the second; a copy our staff uploaded is our double entry |
+| `fraud_flag` | no person raised it (`raised_by_user_id` NULL). The hold approving a bank change puts on open invoices names its approver and is our control |
+
 ### On-time delivery — `received_date <= PurchaseOrder.expected_delivery_date`
 **Real on-time delivery, computed from `PurchaseOrder.expected_delivery_date`**
 (nullable `Date`, added in **migration 0060** — a tenant-scoped column that fans
@@ -320,11 +330,14 @@ Roles: `admin`, `ap_manager`, `cfo` (managerial — clerk excluded).
   "vendor_id": "…", "vendor_name": "Acme Supplies", "composite": "89.9",
   "sub_scores": [
     {"name": "accuracy", "score": "88.0", "sample_size": 25,
-     "detail": "22 of 25 approved invoices needed no corrections"},
+     "detail": "22 of 25 approved invoices needed no corrections",
+     "code": "accuracy_ratio", "params": {"clean": 22, "total": 25}},
     {"name": "dispute", "score": "92.5", "sample_size": 40,
-     "detail": "3 of 40 invoices raised an exception"},
+     "detail": "3 of 40 invoices had a problem on the supplier's side",
+     "code": "dispute_ratio", "params": {"n": 3, "total": 40}},
     {"name": "on_time", "score": "66.7", "sample_size": 3,
-     "detail": "2 of 3 receipts on or before the PO expected delivery date"}
+     "detail": "2 of 3 receipts on or before the PO expected delivery date",
+     "code": "on_time_expected", "params": {"n": 2, "total": 3}}
   ],
   "computed_at": "2026-06-13T…Z"
 }
@@ -339,14 +352,13 @@ on open like the screening history (compute-on-read, nothing persisted).
 
 The panel deliberately renders **the inputs, not just the number**: the composite
 sits above a table of the three sub-scores, each row carrying its `sample_size`
-and its `detail` sentence. That sentence is the backend's own PII-free evidence
-(counts only) and is rendered verbatim, because it breaks out numerators the rest
-of the response does not carry (`22 of 25`, where the response only exposes the
-25 as `sample_size`). It is therefore backend-generated **English** and does not
-follow the UI locale — the sub-score names, column headers and the N/A / no-history
-states are localized, the evidence sentence is not. Localizing it would mean
-either moving the numerator onto the response or restating the sentence in six
-catalogues, and the second is a copy of a formula that would drift.
+and its evidence sentence. The sentence is built in the browser from the
+sub-score's `code` and `params` (counts only, PII-free) as
+`vendors.modal.score.basis.<code>`, so it follows the UI locale; the backend's
+English `detail` is shown only for a code the build has no message for. Codes:
+`accuracy_none`, `accuracy_ratio` (`clean`, `total`), `dispute_none`,
+`dispute_ratio` (`n`, `total`), `on_time_none_expected`, `on_time_none_proxy`,
+`on_time_expected` and `on_time_proxy` (`n`, `total`).
 
 Two states are kept apart on purpose:
 

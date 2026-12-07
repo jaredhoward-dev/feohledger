@@ -17,7 +17,7 @@
 		visibleFields,
 		type BankField,
 		type BankFieldError
-	} from './bankForm.ts';
+	} from '#lib/utils/bankForm.ts';
 
 	// `change_type` is backend vocabulary (`bank_details`); the same map the
 	// portal home uses, so the banner never prints "bank details" in English
@@ -97,7 +97,7 @@
 	}
 
 	// Bank-detail change fields (staged, not applied live). Which fields show
-	// follows the destination country (`./bankForm.ts`, the backend's rule):
+	// follows the destination country (`#lib/utils/bankForm.ts`, the backend's rule):
 	// US routing + account, UK sort code + account, IBAN + SWIFT where IBANs
 	// exist, SWIFT + account elsewhere. The backend re-checks everything and
 	// answers each failing field by code, shown beside that field.
