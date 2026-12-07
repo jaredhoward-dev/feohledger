@@ -36953,17 +36953,37 @@ added one.
   verdict binds nothing (the J01 gap: the row they were offered described an
   earlier state).
 
-**The rule.** When a refresh sees an open detector row's facts move, the stamp
-becomes `invoice_warnings.STALE_FINDING_STAMP` instead of NULL. When the rule
-next fires, in that refresh or a later one, `_ensure_exception` raises the
-finding afresh, stamped with the invoice as it stands, and then retires every
-stale row of the type (`exception_lifecycle.record_superseded`): dismissed,
-with no decider, no fingerprint, the resolution "Superseded: the bill changed
-after this was raised...", and an append-only `exception.dismissed` row
-carrying `via: "finding_refresh"` and `superseded_by` (the replacement's id)
-instead of an actor. The reviewer resolves the replacement, which binds, and
-the next save keeps it. In the journey the vendor correction's own save does
-the swap, so the reviewer sees one row and one resolve holds.
+**The rule.** An open detector row is stale when the facts its type's rule
+reads no longer hash to its stamp. A refresh that sees this at its start marks
+the stamp `invoice_warnings.STALE_FINDING_STAMP` instead of NULL, and
+`_ensure_exception` asks again at the raise, against the facts as they stand
+then (`_row_is_stale`). The second check matters for `po_mismatch` /
+`quality_hold`: the start-of-refresh check reads the match the previous
+refresh persisted, so a receipt that moves a shortfall from 4 units to 2 while
+the hold still fires would otherwise leave the reviewer one row whose verdict
+cannot bind until the save after. When the rule fires and every open row of
+the type is stale, the finding is raised afresh, stamped with the invoice as
+it stands, and then every stale row is retired
+(`exception_lifecycle.record_superseded`): status `dismissed`, with no
+decider, no fingerprint, no resolution time, the resolution "Superseded: the
+bill changed after this was raised...", and its own append-only action,
+`exception.superseded`, carrying `via: "finding_refresh"` and `superseded_by`
+(the replacement's id) and no actor. The reviewer resolves the replacement,
+which binds, and the next save keeps it. In the journey the vendor
+correction's own save does the swap, so the reviewer sees one row and one
+resolve holds.
+
+**Its own action, not `exception.dismissed`.** A retirement is not anyone
+standing down the flag. Written as a dismissal it read, on the invoice's
+summary and timeline, as "had its exception dismissed" once per save that
+moved the facts, and the action table said a dismissal is a human's. The
+action is new with this change, so no production row carries the other
+spelling. It is summarized in the passive ("had its exception raised again on
+the changed bill") and labelled on the audit console and the invoice timeline
+in every locale. The supplier portal's close of a `review_rejected` row on
+resubmission keeps `record_decision`'s resolve: that row is answered by the
+event (the supplier responded) and nothing replaces it, where here the finding
+stands and only its row is renewed.
 
 **Why not restamp the open row.** §286's second review rejected exactly that:
 a manager reading the queue dismisses a row a clerk re-pointed meanwhile, and
@@ -37007,21 +37027,26 @@ undo a hand-off. It is still a detector's row (`raised_by_user_id` NULL), so
 segregation binds through the invoice's implicated set exactly as before: the
 uploader is refused the replacement as they were the original.
 
-**Who wins a race.** A reviewer's resolve and a refresh that retires the same
-row are two transactions. The refresh locks the stale rows `FOR UPDATE` and
-re-reads them before retiring (`_lock_open_rows`); both resolve doors
-(`POST /exceptions/{id}/resolve`, `/bulk/resolve`, ordered by id) now load the
-row the same way. Whichever commits second sees the other's write: a click
-after the retirement answers 409 instead of overwriting `dismissed`, and a
-retirement after the click finds the row closed, leaves it as the reviewer
-decided it, and raises the finding on the current facts (their verdict was on
-the stale row, so it binds nothing). Before this the resolve doors took no row
-lock, so a decision could overwrite a concurrent close; that is fixed for every
-closer, not only this one. The lock order is the one `clear_refusal` already
-used (the exception row, then anything the decision touches); a refresh that
-holds the invoice row and a resolve that would lock it to record an
-ERP-reported payment can deadlock, which Postgres breaks by failing one, to be
-retried.
+**Who wins a race.** A reviewer's resolve and a save that retires the same
+row are two transactions. Both take the project's order, the invoice and then
+the exception row (§545, §581). The save locks the invoice row before it
+marks any row stale (a conditional write, so a row a reviewer closed meanwhile
+keeps the stamp their decision left) and before it locks the open rows in id
+order and re-reads them to judge and retire (`_lock_invoice_row`,
+`_lock_open_rows`); a save that edited the invoice holds it already, and one
+that did not (`/complete`, a sweep) would otherwise have written it last. The
+resolve, bulk resolve (invoices then rows, each in id order) and assign doors
+lock the invoice, then the row, and re-read both, as `record_erp_payment`
+already did, and so does the exception-agent coordinator, whose resolver's
+refresh writes the invoice anyway. So the two wait on each other, never
+deadlock, and whichever commits second sees the other's write. A click after
+the retirement answers 409 instead of overwriting `dismissed`; an assignment
+after it answers 409 instead of being lost, and one before it is carried to the
+replacement. A retirement after the click finds the row closed, leaves it as
+the reviewer decided it, and raises the finding on the current facts (their
+verdict was on the stale row, so it binds nothing). Before this the three doors
+took no lock at all, so a decision could overwrite any concurrent close; that
+is fixed for every closer, not only this one.
 
 **Accepted noise.** The replacement is raised through `create_exception`, so
 each save that moves a stale flag's facts sends one more `exception.raised`
@@ -37029,19 +37054,27 @@ webhook (with a new id; no event is sent for the retired row) and, for a
 `duplicate` / `fraud_flag` on a bill already in the ERP, one more flagged-bill
 notice. Both are true: the flag is open on facts nobody has judged. The
 post-approval freeze keeps the second rare. The retired rows count in the
-queue's Dismissed chip and carry no resolution time.
+queue's Dismissed chip (their status is `dismissed`, which the run and push
+gates read as closed) and carry no resolution time. A retired PO row's "the PO
+now matches" note (§323) is cleared with it, since it described facts the
+replacement no longer has.
 
 **Retirement is not a decision.** It goes through its own lifecycle helper,
 not `record_decision`: there is no actor to vet, nothing is cleared (so the
 ERP-reported-payment retry a clearing triggers would have nothing to do), and
 `decided_by_user_id` stays NULL, so `clearance_stands` never reads it as a
-verdict. The touchless rate does not count it as a person's touch either: its
-`exception.dismissed` row names no actor (`services/touchless`), and the
-person who later decides the replacement is the touch.
+verdict. The touchless rate does not count it as a person's touch either:
+`exception.superseded` is not one of its decision actions (`services/touchless`),
+and the person who later decides the replacement is the touch.
 
 Pinned in `backend/tests/test_erp_export_blocking_exceptions.py` (the J01 path
 over HTTP, the refused click on the retired row and its trail, a figure change
 after the resolve, a finding that stops and comes back, escalation carried
-over, an unstamped flag never retired) and
-`backend/tests/test_exception_clearance_fingerprint.py` (the line-total and PO
-timed variants). The journey's step 4g runs without its `fixme`.
+over, an unstamped flag never retired, each never-retire guard, and both
+orders of the resolve/retire race on two real sessions),
+`backend/tests/test_exception_clearance_fingerprint.py` (a receipt that moves a
+PO shortfall renews the row in that save; the line-total and PO timed variants,
+blocked between the moves) and `backend/tests/test_purchase_orders.py` /
+`test_goods_receipt_entry.py` (a PO total or a receipt that moved and moved
+back renews the hold, which never lifts in between). The journey's step 4g
+runs without its `fixme`.
