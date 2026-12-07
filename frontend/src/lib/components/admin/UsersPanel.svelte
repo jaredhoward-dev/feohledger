@@ -183,7 +183,6 @@
 		if (f.reason === 'not_found') return m('admin.users.fail.notFound');
 		if (f.reason === 'last_admin') return m('admin.users.fail.lastAdmin');
 		if (f.reason === 'audit_unavailable') return m('admin.users.fail.auditUnavailable');
-		if (f.reason === 'shared_account') return m('admin.users.fail.sharedAccount');
 		if (f.reason === 'blocked' && f.references) {
 			const parts: string[] = [];
 			if (f.references.open_invoice_assignments) parts.push(m('admin.users.fail.openInvoices', { n: f.references.open_invoice_assignments }));

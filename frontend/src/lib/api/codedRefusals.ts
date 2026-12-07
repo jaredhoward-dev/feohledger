@@ -1090,10 +1090,11 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/invitations.py` — an invitation that cannot be used: unknown,
 	// expired, withdrawn, used, or sent to another address (decisions §703).
 	invitation_invalid: fixed('refusal.invitationInvalid'),
-	// `api/admin.py::INVITATION_EMAIL_FIXED` — a pending invitation's address.
-	invitation_email_fixed: fixed('refusal.invitationEmailFixed'),
 	// `api/partner.py::PARTNER_MEMBER_ALREADY_IN_CHILD`.
 	partner_member_already_in_child: fixed('refusal.partnerMemberAlreadyInChild'),
+	// `api/partner.py::PARTNER_ROLE_NEEDS_CHILD_ADMIN` — admin / AP manager /
+	// CFO in a child the partner adopted rather than created (decisions §703).
+	partner_role_needs_child_admin: fixed('refusal.partnerRoleNeedsChildAdmin'),
 	// `api/signup.py` — the self-service signup form and `/verify`. The
 	// workspace-address rules are `utils/slug.py`'s (the slug-check reports
 	// the same codes, with the address it checked as `slug`); the captcha's

@@ -210,7 +210,7 @@ export const messages = {
 	'refusal.signupEmailHasWorkspace': "Cette adresse e-mail a déjà un espace de travail FeohLedger. Connectez-vous sur {url}.",
 	'refusal.signupEmailHasAccountContinue': "Cette adresse e-mail a déjà un compte FeohLedger. Connectez-vous à ce compte pour créer cet espace de travail avec le même compte.",
 	'refusal.invitationInvalid': "Cette invitation ne peut pas être utilisée. Elle a peut-être expiré, été retirée ou déjà été acceptée, ou elle a été envoyée à une autre adresse que celle avec laquelle vous êtes connecté.",
-	'refusal.invitationEmailFixed': "Cette personne n'a pas encore rejoint l'espace de travail, son adresse ne peut donc pas être modifiée. Retirez-la et ajoutez plutôt la nouvelle adresse.",
+	'refusal.partnerRoleNeedsChildAdmin': "Cet espace de travail a rejoint votre compte partenaire par code de liaison : c'est donc son propre administrateur qui décide qui y est administrateur, responsable comptabilité fournisseurs ou CFO. Invitez cette personne comme comptable fournisseurs ; l'administrateur de cet espace pourra changer son rôle une fois qu'elle l'aura rejoint.",
 	'refusal.partnerMemberAlreadyInChild': "Cette personne est déjà membre de cet espace de travail. Ses rôles y sont modifiés par l'administrateur de cet espace de travail.",
 	'refusal.signupEmailHasWorkspaceNoLink': "Cette adresse e-mail a déjà un espace de travail FeohLedger. Connectez-vous sur la page de votre espace de travail.",
 	'refusal.slugRequired': "Saisissez une adresse d'espace de travail.",

@@ -207,7 +207,7 @@ export const enRefusal = {
 	'refusal.signupEmailHasWorkspace': "This email address already has a FeohLedger workspace. Sign in at {url}.",
 	'refusal.signupEmailHasAccountContinue': "This email address already has a FeohLedger account. Sign in to it to create this workspace with the same account.",
 	'refusal.invitationInvalid': "This invitation can't be used. It may have expired, been withdrawn or already been accepted, or it was sent to a different address than the one you're signed in with.",
-	'refusal.invitationEmailFixed': "This person hasn't joined yet, so their address can't be changed. Remove them and add the new address instead.",
+	'refusal.partnerRoleNeedsChildAdmin': "This workspace joined your partner account by link code, so its own admin decides who holds admin, AP manager or CFO there. Invite this person as an AP clerk; that workspace's admin can change their role after they join.",
 	'refusal.partnerMemberAlreadyInChild': "This person is already a member of that workspace. Their roles there are changed by that workspace's admin.",
 	'refusal.signupEmailHasWorkspaceNoLink': "This email address already has a FeohLedger workspace. Sign in on your workspace's own page.",
 	'refusal.slugRequired': "Enter a workspace address.",

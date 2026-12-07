@@ -210,7 +210,7 @@ export const messages = {
 	'refusal.signupEmailHasWorkspace': "Für diese E-Mail-Adresse gibt es bereits einen FeohLedger-Arbeitsbereich. Melden Sie sich unter {url} an.",
 	'refusal.signupEmailHasAccountContinue': "Für diese E-Mail-Adresse gibt es bereits ein FeohLedger-Konto. Melden Sie sich damit an, um diesen Arbeitsbereich mit demselben Konto anzulegen.",
 	'refusal.invitationInvalid': "Diese Einladung kann nicht verwendet werden. Sie ist möglicherweise abgelaufen, wurde zurückgezogen oder bereits angenommen, oder sie wurde an eine andere Adresse gesendet als die, mit der Sie angemeldet sind.",
-	'refusal.invitationEmailFixed': "Diese Person ist noch nicht beigetreten, daher kann ihre Adresse nicht geändert werden. Entfernen Sie sie und fügen Sie stattdessen die neue Adresse hinzu.",
+	'refusal.partnerRoleNeedsChildAdmin': "Dieser Arbeitsbereich ist Ihrem Partnerkonto per Verknüpfungscode beigetreten, daher entscheidet sein eigener Administrator, wer dort Administrator, AP-Manager oder CFO ist. Laden Sie diese Person als AP-Sachbearbeiter ein; der Administrator des Arbeitsbereichs kann ihre Rolle nach dem Beitritt ändern.",
 	'refusal.partnerMemberAlreadyInChild': "Diese Person ist bereits Mitglied dieses Arbeitsbereichs. Ihre Rollen dort ändert der Administrator dieses Arbeitsbereichs.",
 	'refusal.signupEmailHasWorkspaceNoLink': "Für diese E-Mail-Adresse gibt es bereits einen FeohLedger-Arbeitsbereich. Melden Sie sich auf der Seite Ihres Arbeitsbereichs an.",
 	'refusal.slugRequired': "Geben Sie eine Arbeitsbereichsadresse ein.",
