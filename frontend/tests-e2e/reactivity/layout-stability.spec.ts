@@ -1098,9 +1098,10 @@ test.describe('fixed list tables fit their longest locale', () => {
 				}
 				if (href === '/admin/partner') {
 					await expect(table.locator('tbody tr')).toHaveCount(PARTNER_OVERVIEW.children.length);
-					// Arm the first Detach: its confirm label is the widest thing an
-					// actions cell holds (fr "Confirmer le détachement").
-					await table.locator('td.actions button').first().click();
+					// Arm the first row's Detach (its last action; "Add member" sits
+					// beside it since #614 Phase 3): with its confirm label (fr
+					// "Confirmer le détachement") the cell holds its widest content.
+					await table.locator('tbody tr').first().locator('td.actions button').last().click();
 					await expect(table.locator('td.actions button.armed')).toHaveCount(1);
 				}
 				if (label === '/payments cards') {
