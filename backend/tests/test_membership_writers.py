@@ -123,8 +123,11 @@ def test_only_the_consenting_paths_add_a_second_membership():
 
 def test_only_signup_gives_an_existing_account_a_new_workspace():
     """`provision_tenant(existing_user_id=...)` makes an existing account the
-    admin of a new workspace; only the signed-in signup continuation may pass
-    it (decisions §703)."""
+    admin of a new workspace; only the account's own signed-in act may pass
+    it (decisions §703): the signup continuation, and a partner's
+    provisioning, which passes the CALLER's own account (the staffer creating
+    the workspace becomes its interim owner when the client's address already
+    has an account; Owner model). Neither passes anyone else's."""
     callers = set()
     for root in ROOTS:
         for src in sorted(root.rglob("*.py")):
@@ -136,4 +139,4 @@ def test_only_signup_gives_an_existing_account_a_new_workspace():
                     and any(k.arg == "existing_user_id" for k in node.keywords)
                 ):
                     callers.add(str(src.relative_to(BACKEND)))
-    assert callers == {"app/api/signup.py"}, callers
+    assert callers == {"app/api/signup.py", "app/api/partner.py"}, callers

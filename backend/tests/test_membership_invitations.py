@@ -1587,8 +1587,8 @@ async def test_detach_ends_the_memberships_its_staff_joined_through_it(
 ):
     """Item 13 (decided, §703): detaching ends the memberships the partner's
     staff hold in the child through the partner, signs them out there, and
-    records it in the child; it is refused when they are the child's only
-    admins."""
+    records it in the child, even when they are the child's only admins: the
+    child's owner restores admin access (Owner model)."""
     sent = capture_outbox(monkeypatch)
     a, b = realdb.info("a"), realdb.info("b")
     clerk = a.users["ap_clerk"]
@@ -1620,19 +1620,16 @@ async def test_detach_ends_the_memberships_its_staff_joined_through_it(
             assert login.status_code == 200, login.text
         in_child = login.json()["access_token"]
 
-        # The child's own admin gone: detaching would leave it none.
+        # The child's own admin gone: the detach leaves it none, and the
+        # preview says so beforehand; it is not refused.
         await _b_admin_active(False)
         try:
             async with realdb.client(key="a", role="admin") as c:
-                refused = await c.delete(f"/api/partner/children/{b.org_id}")
-            assert refused.status_code == 409
-            assert refused.json()["detail"]["code"] == "partner_detach_leaves_no_admin"
-            assert (await _membership(realdb, clerk, b.org_id)).is_active
+                preview = await c.get(f"/api/partner/children/{b.org_id}/detach-preview")
+                assert preview.json()["leaves_no_admin"] is True
+                assert (await c.delete(f"/api/partner/children/{b.org_id}")).status_code == 200
         finally:
             await _b_admin_active(True)
-
-        async with realdb.client(key="a", role="admin") as c:
-            assert (await c.delete(f"/api/partner/children/{b.org_id}")).status_code == 200
     assert not (await _membership(realdb, clerk, b.org_id)).is_active
     assert (await _membership(realdb, clerk, a.org_id)).is_active
     async with _token_client(realdb, "b", in_child) as c:

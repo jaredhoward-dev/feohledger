@@ -24,15 +24,17 @@ import logging
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from pydantic import BaseModel, Field
+from sqlalchemy import select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import get_current_user
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
+from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import membership_invitations
+from app.services import membership_invitations, workspace_owner
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.rate_limit import check_rate_limit
 from app.tenant import get_tenant
@@ -157,9 +159,14 @@ async def accept_invitation(
     user_id, email = user.id, user.email
     try:
         async with db.begin_nested():
-            invitation, _membership, org, roles = await membership_invitations.accept(
+            invitation, membership, org, roles = await membership_invitations.accept(
                 db, token=body.token, user=user
             )
+            # The client owner a partner's provisioning named joins: the
+            # workspace is theirs from now (decisions §703, Owner model).
+            handover = workspace_owner.complete_handover(org, invitation, membership)
+            if handover is not None:
+                await db.flush()
     except membership_invitations.InvitationInvalid:
         raise _invalid() from None
     except IntegrityError:
@@ -200,6 +207,24 @@ async def accept_invitation(
                 **({"partner_name": partner.name} if partner is not None else {}),
             },
         )
+        if handover is not None:
+            from_user_id = (
+                await db.execute(
+                    select(Membership.user_id).where(Membership.id == handover.from_membership_id)
+                )
+            ).scalar_one_or_none()
+            await record_auth_audit_or_raise(
+                organization_id=org_id,
+                actor_id=user_id,
+                action="workspace.owner_handed_over",
+                entity_type="organization",
+                entity_id=org_id,
+                details={
+                    "from_user_id": str(from_user_id) if from_user_id else None,
+                    "to_user_id": str(user_id),
+                    "invitation_id": str(invitation.id),
+                },
+            )
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None

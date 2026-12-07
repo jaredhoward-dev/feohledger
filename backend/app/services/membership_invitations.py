@@ -364,15 +364,22 @@ async def accept(
     await db.execute(select(User.id).where(User.id == user.id).with_for_update())
     peek = (
         await db.execute(
-            select(MembershipInvitation.organization_id, MembershipInvitation.via).where(
-                MembershipInvitation.token_hash == hash_token(token)
-            )
+            select(
+                MembershipInvitation.organization_id,
+                MembershipInvitation.via,
+                MembershipInvitation.makes_owner,
+            ).where(MembershipInvitation.token_hash == hash_token(token))
         )
     ).first()
     if peek is None:
         raise InvitationInvalid()
     stmt = select(Organization).where(Organization.id == peek.organization_id)
-    if peek.via == INVITATION_VIA_PARTNER:
+    if peek.makes_owner:
+        # It may move ownership (`workspace_owner.complete_handover`, which
+        # the caller runs in this transaction): every ownership write holds
+        # the workspace row FOR UPDATE.
+        stmt = stmt.with_for_update()
+    elif peek.via == INVITATION_VIA_PARTNER:
         stmt = stmt.with_for_update(read=True)
     org = (await db.execute(stmt)).scalar_one_or_none()
     invitation = await _locked_by_token(db, token)
@@ -414,7 +421,13 @@ async def accept(
         raise InvitationInvalid()
     # The grant is whoever chose these roles, and authority can lapse between
     # sending and accepting: re-checked now, or the invitation is unusable.
-    if not await _issuer_still_entitled(db, invitation, org, roles):
+    # Except the owner's own invitation from a partner's provisioning while
+    # the workspace still waits for that address (decisions §703, Owner
+    # model): its authority is the provisioning itself, so the interim
+    # owner's leaving does not void it.
+    if not _owner_handover_invitation(invitation, org) and not await _issuer_still_entitled(
+        db, invitation, org, roles
+    ):
         raise InvitationInvalid()
     if existing is not None:
         # Brought back by an invitation sent after the ending: the invited
@@ -437,6 +450,14 @@ async def accept(
     await db.flush()
     await db.refresh(membership, attribute_names=["roles"])
     return invitation, membership, org, roles
+
+
+def _owner_handover_invitation(invitation: MembershipInvitation, org: Organization) -> bool:
+    """The client owner's invitation a partner's provisioning sent, while the
+    workspace still waits for that address to join (decisions §703)."""
+    from app.services.workspace_owner import handover_pending_for
+
+    return bool(invitation.makes_owner) and handover_pending_for(org, invitation.email)
 
 
 def partner_may_grant(child: Organization, partner_id: uuid.UUID, roles) -> bool:
