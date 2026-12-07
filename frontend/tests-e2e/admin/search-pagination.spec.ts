@@ -32,7 +32,10 @@ async function deleteUser(page: import('@playwright/test').Page, id: string) {
  * Bulk-clean any e2e-created users via direct SQL against the control
  * plane. Users live in the control-plane DB (not per-tenant), so we
  * scope the purge by email suffix to the current worker's tenant slug
- * to avoid stomping on other workers' rows.
+ * to avoid stomping on other workers' rows. Deleting the account is
+ * enough: its memberships cascade, and their role grants cascade with them
+ * (`user_roles` is keyed by membership, decisions §697). ON_ERROR_STOP makes
+ * a statement the schema no longer accepts fail the test instead of exiting 0.
  */
 function purgeE2EUsers(): void {
 	const slug = currentTenantSlug();
@@ -48,8 +51,8 @@ function purgeE2EUsers(): void {
 			'5432',
 			'-d',
 			'feohledger',
-			'-c',
-			`DELETE FROM user_roles WHERE user_id IN (SELECT id FROM users WHERE email LIKE '${pattern}')`,
+			'-v',
+			'ON_ERROR_STOP=1',
 			'-c',
 			`DELETE FROM users WHERE email LIKE '${pattern}'`
 		],
