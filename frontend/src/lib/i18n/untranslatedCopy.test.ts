@@ -83,6 +83,7 @@ const TRANSLATED = [
 	'/src/routes/credit-memos/+page.svelte',
 	'/src/routes/exceptions/+page.svelte',
 	'/src/routes/organization/+page.svelte',
+	'/src/routes/download/+page.svelte',
 	'/src/routes/find-workspace/+page.svelte',
 	// The supplier portal, every page but purchase-orders (round 24).
 	'/src/routes/portal/+layout.svelte',
