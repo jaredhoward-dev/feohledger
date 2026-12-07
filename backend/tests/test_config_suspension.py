@@ -332,3 +332,72 @@ async def test_a_dependent_write_keeps_the_suspension_and_an_independent_one_cle
                 )
             ).scalar_one()
             assert row.written_by_id == b_admin and row.confirmed_by_id == b_admin
+
+
+@pytest.mark.usefixtures("cleanup", "independence", "owners", "links", "session_redis")
+async def test_a_suspended_webhooks_queued_delivery_is_dead_lettered_and_replayable(
+    realdb, monkeypatch
+):
+    """A delivery queued before the suspension is dead-lettered at its attempt,
+    with nothing sent: an endpoint a leaver configured must not receive the
+    workspace's events. It stays in the delivery log like any dead letter; a
+    redelivery while suspended sends nothing, and once the owner re-confirms
+    the subscription the admin's redelivery goes out."""
+    from app.config import settings as cfg
+    from app.models.webhook import DELIVERY_DEAD, DELIVERY_DELIVERED
+    from app.services.webhooks import delivery as delivery_mod
+    from tests.test_outbound_webhooks import _cleanup, _make_sub_and_delivery, _persist
+
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer, owner = a.users["ap_clerk"], b.users["cfo"]
+    await realdb.subscribe("b", "scale")
+    # `example.test` targets and a stubbed HTTP layer, as test_outbound_webhooks.
+    monkeypatch.setattr(cfg, "webhooks_allow_private_targets", True)
+    posts: list[str] = []
+
+    async def fake_post(target_url, *_a, **_k):
+        posts.append(target_url)
+        return 200
+
+    monkeypatch.setattr(delivery_mod, "_post", fake_post)
+    control_mk = realdb.control_sessionmaker()
+    sub, dlv = _make_sub_and_delivery(b.org_id)
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _staffer_in_b(realdb, staffer)
+        await _set_owner(realdb, b.org_id, owner)
+        await _persist(control_mk, sub, dlv)
+        await _written_by(realdb, b.org_id, config_suspension.KIND_WEBHOOK, str(sub.id), staffer)
+        try:
+            await _offboard(realdb, staffer)
+            assert await _suspended(realdb, b.org_id, config_suspension.KIND_WEBHOOK, str(sub.id))
+            async with control_mk() as s:
+                row = await s.get(WebhookDelivery, dlv.id)
+                row = await delivery_mod.process_delivery(s, row)
+                assert row.status == DELIVERY_DEAD
+            assert posts == []
+
+            async with realdb.client(key="b", role="admin") as c:
+                dead = (await c.get("/api/webhooks/deliveries", params={"status": "dead"})).json()
+                assert str(dlv.id) in {r["id"] for r in dead}
+                r = await c.post(f"/api/webhooks/deliveries/{dlv.id}/redeliver")
+                assert r.status_code == 200, r.text
+                assert r.json()["status"] == DELIVERY_DEAD
+                assert posts == []
+                (item,) = (await c.get("/api/organization/suspended-config")).json()["items"]
+                assert item["kind"] == config_suspension.KIND_WEBHOOK
+
+            async with realdb.client(key="b", role="cfo") as c:
+                r = await c.post(
+                    f"/api/organization/suspended-config/{item['id']}/confirm",
+                    json={"step_up": {"password": PASSWORD}},
+                )
+                assert r.status_code == 200, r.text
+
+            async with realdb.client(key="b", role="admin") as c:
+                r = await c.post(f"/api/webhooks/deliveries/{dlv.id}/redeliver")
+                assert r.status_code == 200, r.text
+                assert r.json()["status"] == DELIVERY_DELIVERED
+            assert posts == [sub.target_url]
+        finally:
+            await _restore(realdb, staffer)
+            await _cleanup(control_mk, sub.id)

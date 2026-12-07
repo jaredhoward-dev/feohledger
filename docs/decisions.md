@@ -37375,8 +37375,15 @@ to change the account another relies on (item 5).
   `sso_only` closes nothing, the downgrade posture (§258) that keeps the
   password open for the workspace's own people; a credential loads as none
   (`provider_credentials.load_secrets`); a webhook queues and delivers
-  nothing; a custom domain resolves to no workspace; an intake address takes
-  no mail. Deleting them instead would destroy configuration the client may
+  nothing; a custom domain resolves to no workspace, and is neither a
+  passkey relying party (`webauthn_rp`) nor a sign-in link
+  (`tenant_urls.sign_in_url`); an intake address takes no mail. A delivery
+  queued before the suspension is dead-lettered at its next attempt, not held,
+  because an endpoint a leaver configured must not receive the workspace's
+  events; it stays in the delivery log like any dead letter, and once the
+  owner or an independent admin re-confirms the subscription an admin
+  replays it with Redeliver (events emitted while it was suspended were never
+  queued, so there is nothing of theirs to replay). Deleting them instead would destroy configuration the client may
   want, and leaving them would keep the leaver's choices live; a suspension
   is reversible by the people the client trusts. The owner or an
   independent admin re-confirms an item (`POST
