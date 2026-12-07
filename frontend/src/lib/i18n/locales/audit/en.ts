@@ -158,6 +158,7 @@ export const enAudit = {
 	'audit.action.intake.submitted': "Intake request submitted",
 	'audit.action.intake.updated': "Intake request updated",
 	'audit.action.invoice.ai_reading_paused': "AI reading paused",
+	'audit.action.invoice.manual_entry_started': "Entered by hand after the AI read failed",
 	'audit.action.invoice.approval_chain_reset': "Approval chain reset after a change",
 	'audit.action.invoice.approval_escalated': "Approval escalated",
 	'audit.action.invoice.approval_recalled': "Approval recalled",

@@ -304,6 +304,7 @@ _ACTION_PHRASES: dict[str, tuple[str, bool]] = {
     "invoice.extraction_timed_out": ("timed out during AI extraction", _ACTIVE),
     "invoice.extraction_reaped": ("timed out during AI extraction", _ACTIVE),
     "invoice.ai_reading_paused": ("held because AI reading is paused", _PASSIVE),
+    "invoice.manual_entry_started": ("taken over for manual entry", _PASSIVE),
     "invoice.submitted_for_review": ("submitted for review", _PASSIVE),
     "invoice.assigned_for_review": ("assigned for review", _PASSIVE),
     "invoice.approval_step": ("approved at one level of its approval chain", _PASSIVE),
@@ -421,12 +422,17 @@ def build_template_summary(
 ) -> AuditSummaryResult:
     """Deterministic, no-LLM summary. Used as the local-dev default and as the
     fail-soft fallback whenever the LLM path is unavailable or errors."""
-    inv_no = invoice.invoice_number or "this invoice"
-    vendor = invoice.vendor_name or "an unknown vendor"
-    amount = str(invoice.amount) if invoice.amount is not None else None
+    # Each part is stated only when the invoice holds it. A failed read has no
+    # number, vendor or amount yet, and the old fallbacks composed "Invoice
+    # this invoice from an unknown vendor for 0.00" (sandbox journey F03).
+    inv_no = (invoice.invoice_number or "").strip()
+    vendor = (invoice.vendor_name or "").strip()
+    amount = str(invoice.amount) if invoice.amount is not None and invoice.amount > 0 else None
     currency = _invoice_currency(invoice)
 
-    head = f"Invoice {inv_no} from {vendor}"
+    head = f"Invoice {inv_no}" if inv_no else "This invoice"
+    if vendor:
+        head += f" from {vendor}"
     if amount is not None:
         # A code-less figure is stated bare, never as dollars (decisions §466).
         head += f" for {amount} {currency}" if currency else f" for {amount}"

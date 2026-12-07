@@ -83,6 +83,31 @@ export async function searchVendorOptions(
 	return { items: res.items ?? [], total: res.total ?? 0 };
 }
 
+/** An existing vendor the invoice forms' vendor field may suggest. */
+export interface VendorSuggestion {
+	id: string;
+	name: string;
+	status: string;
+}
+
+/**
+ * `GET /api/invoices/vendor-suggestions` — open to every invoice-entry role
+ * (an AP clerk cannot read `/api/vendors`), names only. The candidates the
+ * save-time vendor matcher would consider, so picking one links the invoice
+ * to that vendor instead of minting an unverified duplicate. Fewer than two
+ * characters answers `[]` without a request.
+ */
+export async function listVendorSuggestions(
+	search: string,
+	invoiceId?: string | null
+): Promise<VendorSuggestion[]> {
+	const term = search.trim();
+	if (term.length < 2) return [];
+	const qs = new URLSearchParams({ search: term });
+	if (invoiceId) qs.set('invoice_id', invoiceId);
+	return api.get<VendorSuggestion[]>(`/api/invoices/vendor-suggestions?${qs.toString()}`);
+}
+
 // --- List / select-all-matching / sort ---
 
 export interface VendorListParams {

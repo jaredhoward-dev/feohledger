@@ -28,6 +28,7 @@ async def _default_entity_id(s):
 
 
 async def _add_invoice(mk, org_id, *, vendor, number, amount="123.45", invoice_date=None):
+    """Adds the invoice and returns its id."""
     async with mk() as s:
         ent = await _default_entity_id(s)
         inv = Invoice(
@@ -42,6 +43,7 @@ async def _add_invoice(mk, org_id, *, vendor, number, amount="123.45", invoice_d
         )
         s.add(inv)
         await s.commit()
+        return inv.id
 
 
 @pytest.mark.asyncio

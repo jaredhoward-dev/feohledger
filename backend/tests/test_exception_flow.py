@@ -100,6 +100,9 @@ def _mk_scalar(val):
     m = MagicMock()
     m.scalar = MagicMock(return_value=val)
     m.scalars = MagicMock(return_value=MagicMock(all=MagicMock(return_value=[])))
+    # The duplicate check reads the earlier bills' rows, `val` of them
+    # (id, number, entity, status), to name them on the warning.
+    m.all = MagicMock(return_value=[(uuid.uuid4(), "ORIG-1", None, "new") for _ in range(val or 0)])
     return m
 
 
