@@ -255,6 +255,42 @@ async def test_0171_backfills_each_workspace_owner_to_its_earliest_active_admin(
         await engine.dispose()
 
 
+async def test_0171_leaves_a_partner_created_workspace_without_an_owner(realdb):
+    """A workspace a partner created (``provisioned_by_org_id`` set) gets no
+    owner from the backfill: its first admin is whoever the partner chose,
+    so the operator reviews it (§703, owner backfill). A workspace nobody
+    provisioned beside it still gets its earliest admin."""
+    mig = _load()
+    a, b = realdb.info("a"), realdb.info("b")
+    engine = create_async_engine(realdb.control_db_url())
+    owners = await _owners(engine)
+    try:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE organizations SET provisioned_by_org_id = :p WHERE id = :o"),
+                {"p": a.org_id, "o": b.org_id},
+            )
+            a_admin = (
+                await conn.execute(
+                    text("SELECT id FROM memberships WHERE user_id = :u AND organization_id = :o"),
+                    {"u": a.users["admin"], "o": a.org_id},
+                )
+            ).scalar_one()
+        await _run(engine, mig.downgrade)
+        await _run(engine, mig.upgrade)
+        after = await _owners(engine)
+        assert after[b.org_id] is None
+        assert after[a.org_id] == a_admin
+    finally:
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE organizations SET provisioned_by_org_id = NULL WHERE id = :o"),
+                {"o": b.org_id},
+            )
+        await _restore_owners(engine, owners)
+        await engine.dispose()
+
+
 async def test_0171_is_a_no_op_on_a_tenant(realdb):
     from app.database import _make_tenant_url
 

@@ -20,7 +20,9 @@ The workspace owner (§703, "Owner model"): ``organizations.owner_membership_id`
 (no foreign key; ``services/workspace_owner`` guards it) backfilled to the
 membership of each workspace's earliest-created active admin (active
 membership, active account, the system ``admin`` role; by
-``memberships.created_at, memberships.id``), NULL where there is none;
+``memberships.created_at, memberships.id``), NULL where there is none and in
+every workspace a partner created (``provisioned_by_org_id`` set): there the
+first admin is the partner's choice, so the operator reviews it;
 ``organizations.owner_handover_email`` (a partner-created workspace whose named
 owner has not joined yet) and ``membership_invitations.makes_owner``.
 
@@ -150,7 +152,11 @@ def upgrade() -> None:
     op.execute(
         "ALTER TABLE organizations ADD COLUMN IF NOT EXISTS owner_handover_email varchar(320)"
     )
-    # Each workspace's earliest-created active admin owns it; none, NULL.
+    # Each workspace's earliest-created active admin owns it; none, NULL. A
+    # workspace a partner created (``provisioned_by_org_id`` set, kept after a
+    # detach) is left with no owner: its first admin is whoever the partner
+    # chose, so the operator reviews it and sets the client's own person
+    # (``scripts/set_workspace_owner.py``).
     op.execute(
         """
         UPDATE organizations o SET owner_membership_id = first_admin.membership_id
@@ -166,6 +172,7 @@ def upgrade() -> None:
             ORDER BY m.organization_id, m.created_at, m.id
         ) AS first_admin
         WHERE o.id = first_admin.organization_id AND o.owner_membership_id IS NULL
+          AND o.provisioned_by_org_id IS NULL
         """
     )
 
