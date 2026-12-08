@@ -1,18 +1,9 @@
 {
   "navInvoices": "Invoices",
-  "@navInvoices": {
-    "description": "The Invoices tab's label in the bottom bar. Five tabs share a 360dp-wide bar (about 72dp each) and the label must fit on one line at 1.3x text: test/screens/home_nav_fit_test.dart measures it. A shorter correct word beats a longer exact one."
-  },
   "navContracts": "Contracts",
   "navApprovals": "Approve",
-  "@navApprovals": {
-    "description": "The Approvals tab's label in the bottom bar (invoices to approve, and exceptions). A verb, like Pay: 'Approvals' is 2dp too wide at 1.3x text on a 360dp phone. Same width limit as navInvoices."
-  },
   "navVendors": "Vendors",
   "navPay": "Pay",
-  "@navPay": {
-    "description": "The Pay tab's label in the bottom bar. Same width limit as navInvoices."
-  },
   "navSettings": "Settings",
   "shellAppName": "FeohLedger",
   "commonSave": "Save",
@@ -918,9 +909,6 @@
   "timelineNoActivity": "No activity yet",
   "payTitle": "Pay",
   "payTabQueue": "Queue",
-  "@payTabQueue": {
-    "description": "Pay tab, first of three tabs: the approved invoices waiting to be paid. About 88dp of label width at 360dp."
-  },
   "payTabRuns": "Runs",
   "paySummaryTotalPaid": "Total Paid",
   "paySummaryPending": "Pending",
@@ -5135,6 +5123,48 @@
   "codedRefusalSensitiveStepUpUnavailable": "This action needs two-factor authentication, which is not enabled on this deployment.",
   "@codedRefusalSensitiveStepUpUnavailable": {
     "description": "The coded `sensitive_step_up_unavailable` refusal (backend api/auth.require_sensitive_step_up)."
+  },
+  "updateAvailableTitle": "A new version is available",
+  "@updateAvailableTitle": {
+    "description": "Website (sideloaded APK) build only: heading of the non-blocking banner saying a newer app version is published (decisions §707)."
+  },
+  "updateAvailableMessage": "Version {version} of FeohLedger is ready to download.",
+  "@updateAvailableMessage": {
+    "description": "New-version banner body. {version} is the published version string, e.g. 1.0.1.",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateAvailableLater": "Later",
+  "@updateAvailableLater": {
+    "description": "New-version banner: hides the banner for this version until the app is next launched."
+  },
+  "updateAvailableDownload": "Download",
+  "@updateAvailableDownload": {
+    "description": "New-version banner: opens the website's download page in the browser."
+  },
+  "updateAvailableDownloadLabel": "Download version {version}",
+  "@updateAvailableDownloadLabel": {
+    "description": "Screen-reader label of the new-version banner's Download button. {version} is the published version string.",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "@navInvoices": {
+    "description": "The Invoices tab's label in the bottom bar. Five tabs share a 360dp-wide bar (about 72dp each) and the label must fit on one line at 1.3x text: test/screens/home_nav_fit_test.dart measures it. A shorter correct word beats a longer exact one."
+  },
+  "@navApprovals": {
+    "description": "The Approvals tab's label in the bottom bar (invoices to approve, and exceptions). A verb, like Pay: 'Approvals' is 2dp too wide at 1.3x text on a 360dp phone. Same width limit as navInvoices."
+  },
+  "@navPay": {
+    "description": "The Pay tab's label in the bottom bar. Same width limit as navInvoices."
+  },
+  "@payTabQueue": {
+    "description": "Pay tab, first of three tabs: the approved invoices waiting to be paid. About 88dp of label width at 360dp."
   },
   "navHome": "Home",
   "@navHome": {

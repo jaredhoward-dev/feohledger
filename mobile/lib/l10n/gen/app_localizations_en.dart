@@ -5516,6 +5516,25 @@ class AppLocalizationsEn extends AppLocalizations {
       'This action needs two-factor authentication, which is not enabled on this deployment.';
 
   @override
+  String get updateAvailableTitle => 'A new version is available';
+
+  @override
+  String updateAvailableMessage(String version) {
+    return 'Version $version of FeohLedger is ready to download.';
+  }
+
+  @override
+  String get updateAvailableLater => 'Later';
+
+  @override
+  String get updateAvailableDownload => 'Download';
+
+  @override
+  String updateAvailableDownloadLabel(String version) {
+    return 'Download version $version';
+  }
+
+  @override
   String get navHome => 'Home';
 
   @override

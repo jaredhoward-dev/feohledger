@@ -1,6 +1,7 @@
 // English marketing slice: the apex landing page (`Landing`, `HeroPipeline`,
-// `AdapterRail`), the apex "find your workspace" page and the QuickBooks
-// disconnect page (decisions §692). Only those public pages
+// `AdapterRail`), the apex "find your workspace" page, the QuickBooks
+// disconnect page (decisions §692) and the Android download page (§707).
+// Only those public pages
 // render these, so they ship as their own chunk per locale rather than
 // in the catalogue every signed-in page downloads (decisions §261, §300). The
 // pricing grid's `marketing.pricing.*` keys stay in the main catalogue.
@@ -178,5 +179,29 @@ export const enMarketing = {
 	'marketing.erpDisconnected.again': "If not, a workspace admin can connect it again: sign in to your workspace and connect {erp} under {nav}.",
 	'marketing.erpDisconnected.reconnect': "Connect {erp} again",
 	'marketing.erpDisconnected.home': "Go to {product}",
-	'marketing.erpDisconnected.support': "Questions? Email {mail}."
+	'marketing.erpDisconnected.support': "Questions? Email {mail}.",
+
+	// ── Android download (routes/download, decisions §707) ──────────────
+	'marketing.footer.androidApp': "Android app",
+	'marketing.download.pageTitle': "{product} for Android",
+	'marketing.download.heading': "{product} for Android",
+	'marketing.download.lede': "Approve invoices, clear exceptions and check payments from your phone. The app is on its way to Google Play; until it is there, install it from this page.",
+	'marketing.download.loading': "Checking for the latest version…",
+	'marketing.download.loadFailed': "The latest version could not be checked.",
+	'marketing.download.none': "The Android app is not available to download yet. Check back soon.",
+	'marketing.download.version': "Version {version}",
+	'marketing.download.button': "Download for Android (APK)",
+	'marketing.download.shaLabel': "SHA-256 checksum",
+	'marketing.download.shaHint': "To check the file is the one we published, compare this with the SHA-256 of the file you downloaded.",
+	'marketing.download.installHeading': "Installing it",
+	'marketing.download.step.open': "On your Android phone, open this page in your browser and tap Download.",
+	'marketing.download.step.allow': "Open the downloaded file. Android asks whether your browser may install apps: tap Settings, turn on Allow from this source, then go back.",
+	'marketing.download.step.warning': "Android warns that the app does not come from Google Play, and Play Protect may offer to scan it. {product} is signed by us: tap Install.",
+	'marketing.download.step.signIn': "Open {product} and sign in with your workspace address.",
+	'marketing.download.updatesHeading': "Updates",
+	'marketing.download.updates': "{product} tells you when a newer version is out and brings you back to this page. The Google Play version is signed with the same key, so once it is listed it installs over this one without uninstalling.",
+	'marketing.download.iphoneHeading': "iPhone",
+	'marketing.download.iphone': "{product} for iPhone is coming to the App Store.",
+	'marketing.download.privacy': "Checking the latest version asks GitHub, which hosts the download, for a small file. GitHub sees your IP address, as it does when you download.",
+	'marketing.download.home': "Go to {product}"
 };

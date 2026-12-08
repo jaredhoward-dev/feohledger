@@ -121,7 +121,8 @@ to the session that produced them. `services/session.dart` is the chokepoint;
   isn't reset keeps one account's data in memory for the next one;
   `test/services/session_test.dart` fails if a new file under `lib/stores/`
   isn't listed. The only exemptions are `LocaleStore` (display language is a
-  device preference, not account data) and `sequenced_fetch.dart` (the
+  device preference, not account data), `AppUpdateStore` (whether a newer
+  website APK is out is device-level, decisions §707) and `sequenced_fetch.dart` (the
   `SequencedFetch` mixin — a per-store request-sequence helper, not an
   account-scoped store singleton).
 - **Cache DB upgrade path.** `feohledger_cache.db` is at schema v2; the v1→v2 upgrade

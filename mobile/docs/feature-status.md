@@ -306,6 +306,19 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
 - Offline mode (SQLite cache)
 - Biometric login (Face ID / fingerprint)
 - Swipe-to-approve gesture
+- **New-version prompt — website APK build only** (decisions §707). A website
+  install never updates itself, so a build made with
+  `--dart-define=FEOH_DISTRIBUTION=web` and `FEOH_BUILD_NUMBER=<versionCode>`
+  reads the published release manifest (`FEOH_ANDROID_MANIFEST_URL`; plain
+  https, no credentials, tenant or identifiers) on launch and on resume, at
+  most every 6 hours, and when its `version_code` is newer shows a
+  non-blocking banner above every screen (login included): **Download** opens
+  the website's `/download` page in the browser, **Later** hides that version
+  until the next launch. Failures are silent. A Play build (`play`), an iOS
+  build or one missing either flag never checks: Play forbids an app updating
+  itself outside Play. The app never installs anything itself, and its
+  manifest never requests `REQUEST_INSTALL_PACKAGES`
+  (`test/android_manifest_permissions_test.dart`).
 
 **Web features not yet on mobile (see `docs/roadmap.md` Priority 8):**
 - **MFA enrollment** — the *challenge / verify* flow is shipped (see Done →
