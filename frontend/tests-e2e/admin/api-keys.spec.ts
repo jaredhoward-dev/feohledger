@@ -188,9 +188,15 @@ test.describe('/admin/api-keys (admin)', () => {
 			let deletes = 0;
 			let release!: () => void;
 			const held = new Promise<void>((resolve) => (release = resolve));
+			// Resolves once the handler has counted the DELETE: the in-flight UI
+			// (aria-busy) appears before the request reaches this Node-side
+			// handler, so the count is only readable after this signal.
+			let received!: () => void;
+			const handlerSawDelete = new Promise<void>((resolve) => (received = resolve));
 			await page.route(`**/api/api-keys/${id}`, async (route: Route) => {
 				if (route.request().method() !== 'DELETE') return route.fallback();
 				deletes++;
+				received();
 				await held;
 				await route.fallback();
 			});
@@ -208,6 +214,7 @@ test.describe('/admin/api-keys (admin)', () => {
 			// A third press on the still-armed button must not send a second DELETE.
 			await page.keyboard.press('Enter');
 			await confirm.click({ force: true });
+			await handlerSawDelete;
 			expect(deletes).toBe(1);
 
 			release();
