@@ -6,7 +6,12 @@
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import { DEFAULT_PRODUCT_NAME } from '#lib/stores/brandTheme.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
-	import { fetchAndroidRelease, type AndroidReleaseRead } from '#lib/utils/androidRelease.ts';
+	import { getApiBase } from '#lib/tenant.ts';
+	import {
+		androidReleaseUrl,
+		fetchAndroidRelease,
+		type AndroidReleaseRead
+	} from '#lib/utils/androidRelease.ts';
 
 	/**
 	 * The Android app as a download from the website (decisions §707): the
@@ -15,9 +20,12 @@
 	 * not; the root layout renders it standalone, like the legal pages.
 	 *
 	 * The version, link and SHA-256 come from the release manifest the mobile
-	 * release workflow publishes (`#lib/utils/androidRelease.ts`), read here in
-	 * the browser, so a new release shows without a website deploy. Nothing is
-	 * guessed while it loads or when it fails.
+	 * release workflow publishes, which OUR API reads from GitHub and serves
+	 * (`#lib/utils/androidRelease.ts`, decisions §708): loading this page never
+	 * contacts GitHub, so a new release shows without a website deploy and
+	 * without sharing the visitor's IP. Only clicking the download link goes to
+	 * GitHub, and the note beside it says so. Nothing is guessed while it loads
+	 * or when it fails.
 	 */
 
 	const product = DEFAULT_PRODUCT_NAME;
@@ -26,7 +34,7 @@
 
 	async function load() {
 		read = null;
-		read = await fetchAndroidRelease();
+		read = await fetchAndroidRelease(androidReleaseUrl(getApiBase()));
 	}
 
 	onMount(() => {
@@ -56,10 +64,14 @@
 					class="btn-primary"
 					href={read.release.apkUrl}
 					rel="noreferrer"
+					aria-describedby="download-github-note"
 					data-testid="android-download-link"
 				>
 					{m('marketing.download.button')}
 				</a>
+				<p class="hint" id="download-github-note" data-testid="android-download-github-note">
+					{m('marketing.download.privacy')}
+				</p>
 				<div class="checksum">
 					<span class="checksum-label" id="download-sha-label">
 						{m('marketing.download.shaLabel')}
@@ -95,8 +107,6 @@
 
 		<h2>{m('marketing.download.iphoneHeading')}</h2>
 		<p data-testid="android-download-iphone">{m('marketing.download.iphone', { product })}</p>
-
-		<p class="hint">{m('marketing.download.privacy')}</p>
 
 		<div class="actions">
 			<a class="btn-secondary" href="/">{m('marketing.download.home', { product })}</a>

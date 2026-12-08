@@ -181,6 +181,6 @@ export const messages = {
 	'marketing.download.updates': "{product} vous prévient quand une nouvelle version est disponible et vous ramène sur cette page. La version Google Play est signée avec la même clé : une fois publiée, elle s’installe par-dessus celle-ci sans désinstallation.",
 	'marketing.download.iphoneHeading': "iPhone",
 	'marketing.download.iphone': "{product} pour iPhone arrive sur l’App Store.",
-	'marketing.download.privacy': "Pour vérifier la dernière version, la page demande un petit fichier à GitHub, qui héberge le téléchargement. GitHub voit votre adresse IP, comme lors du téléchargement.",
+	'marketing.download.privacy': "Cliquer sur le bouton de téléchargement télécharge l’application depuis GitHub, qui héberge le fichier ; GitHub voit alors votre adresse IP. Tant que vous ne cliquez pas, cette page ne contacte pas GitHub.",
 	'marketing.download.home': "Aller sur {product}"
 } satisfies MarketingMessages;
