@@ -58,6 +58,11 @@ _NO_RAISING_ACTOR: dict[str, str] = {
         "the ERP sync-back leg failed under a sweep / post-commit hook; the ERP did "
         "not answer and nobody acted"
     ),
+    "app/services/erp_payment_writeback.py": (
+        "the write-back deferred because the ERP credential is suspended — a state of "
+        "the workspace's settings, reached from a post-commit hook or the sync sweep; "
+        "the note is never payment blocking and asks no second person to review anyone"
+    ),
     "app/services/payment_reconciler.py": (
         "the reconciler sweep aged the payment out; no human is in scope"
     ),
