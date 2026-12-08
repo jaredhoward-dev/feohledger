@@ -140,7 +140,11 @@ async def test_the_list_names_target_writer_and_owner(realdb):
 @pytest.mark.usefixtures("cleanup", "independence", "owners", "links", "session_redis")
 async def test_discard_deletes_each_kind_and_only_the_owner_or_independent_may(realdb):
     from app.services import provider_credentials
-    from app.services.sso_settings import stored_sso_block
+    from app.services.sso_settings import (
+        SCIM_GROUP_ROLE_MAP_KEY,
+        SCIM_GROUPS_KEY,
+        stored_sso_block,
+    )
 
     a, b = realdb.info("a"), realdb.info("b")
     staffer, owner, client = a.users["ap_clerk"], b.users["cfo"], b.users["ap_manager"]
@@ -152,6 +156,17 @@ async def test_discard_deletes_each_kind_and_only_the_owner_or_independent_may(r
             async with realdb.control_sessionmaker()() as s:
                 org = await s.get(Organization, b.org_id)
                 before_token = org.settings["email_intake"]["token"]
+                # SCIM's own state, and the group-to-role map the SSO item's
+                # writer chose (security L3).
+                org.settings = {
+                    **org.settings,
+                    "sso": {
+                        **org.settings["sso"],
+                        SCIM_GROUPS_KEY: {"g-1": "Finance"},
+                        SCIM_GROUP_ROLE_MAP_KEY: {"Finance": ["cfo"]},
+                    },
+                }
+                await s.commit()
             async with realdb.client(key="b", role="admin") as c:
                 items = (await c.get("/api/organization/suspended-config")).json()["items"]
             assert len(items) == 5
@@ -192,6 +207,9 @@ async def test_discard_deletes_each_kind_and_only_the_owner_or_independent_may(r
                 sso = stored_sso_block(org.settings)
                 assert sso.get("enabled") is False and sso.get("sso_only") is False
                 assert "discovery_url" not in sso
+                # The directory's groups stay; what they grant does not.
+                assert sso.get(SCIM_GROUPS_KEY) == {"g-1": "Finance"}
+                assert SCIM_GROUP_ROLE_MAP_KEY not in sso
                 creds = (
                     (
                         await s.execute(
@@ -298,3 +316,18 @@ async def test_a_paused_custom_domain_answers_its_platform_address(realdb):
             assert r.json() == {"paused": True, "platform_url": tenant_base_url(b.slug, None)}
             r = await c.get("/api/custom-domain-status", headers={"host": "unknown.example.test"})
             assert r.json()["paused"] is False
+
+
+async def test_the_custom_domain_status_read_is_rate_limited(realdb, session_redis, monkeypatch):
+    """Security L2 (§703): the public read has a per-address budget."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "rate_limit_enabled", True)
+    async with realdb.client(key="b", role=None) as c:
+        codes = [
+            (
+                await c.get("/api/custom-domain-status", headers={"host": "unknown.example.test"})
+            ).status_code
+            for _ in range(61)
+        ]
+    assert codes[:60] == [200] * 60 and codes[60] == 429

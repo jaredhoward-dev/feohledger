@@ -30,7 +30,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -48,6 +48,7 @@ from app.schemas.auth import (
 )
 from app.services import admin_independence, config_suspension, workspace_owner
 from app.services.audit_dispatch import record_auth_audit_or_raise
+from app.services.rate_limit import check_rate_limit
 from app.tenant import get_tenant, lock_organization
 
 router = APIRouter(prefix="/organization/suspended-config", tags=["organization"])
@@ -294,6 +295,7 @@ class CustomDomainStatus(BaseModel):
 
 @host_router.get("", response_model=CustomDomainStatus)
 async def custom_domain_status(
+    request: Request,
     host: Annotated[str | None, Header()] = None,
     db: AsyncSession = Depends(get_control_db),
 ) -> CustomDomainStatus:
@@ -302,7 +304,9 @@ async def custom_domain_status(
     host asks this when it starts, so a paused domain shows a page naming the
     address to use instead of a sign-in that cannot work. Public by design:
     the host is the caller's own, and a domain points at the platform in
-    public DNS; nothing about any other host is answered."""
+    public DNS; nothing about any other host is answered. Rate limited per
+    client address like the other public reads: a page asks once per load."""
+    await check_rate_limit("custom_domain_status", request, limit=60, window_seconds=60)
     from app.tenant import normalize_custom_domain
     from app.utils.tenant_urls import tenant_base_url
 

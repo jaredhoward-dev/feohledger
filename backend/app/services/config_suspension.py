@@ -577,14 +577,14 @@ async def discard_item(db: AsyncSession, org, row: WorkspaceConfigWrite) -> None
 
     settings_ = dict(org.settings or {})
     if row.kind == KIND_SSO:
-        from app.services.sso_settings import (
-            CARRIED_KEYS,
-            SCIM_GROUP_ROLE_MAP_KEY,
-            stored_sso_block,
-        )
+        from app.services.sso_settings import CARRIED_KEYS, stored_sso_block
 
         before = stored_sso_block(settings_)
-        kept = {k: before[k] for k in (*CARRIED_KEYS, SCIM_GROUP_ROLE_MAP_KEY) if k in before}
+        # The SCIM machinery's own state stays (its token has its own revoke).
+        # The group-to-role map goes: it is part of what the discarded
+        # configuration's writer decided, and it says which roles a directory
+        # group grants (security L3, §703).
+        kept = {k: before[k] for k in CARRIED_KEYS if k in before}
         settings_["sso"] = {**kept, "enabled": False, "sso_only": False}
         # The callback override goes with it (security review L-C).
         brand = dict(settings_.get("brand") or {})
