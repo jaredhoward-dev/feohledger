@@ -543,6 +543,14 @@ ended is suspended (`services/config_suspension`, decisions §703):
 owner or an independent admin re-confirms it under Organization settings.
 Removing a host from the list drops its record.
 
+While it is suspended, the SPA on that host asks `GET /api/custom-domain-status`
+(public; it answers only for the request's own `Host`) and, when the host is
+paused, shows a page naming the workspace's platform address
+(`DomainPausedPage`, the root layout) instead of a sign-in that cannot work. The
+Custom Domains panel marks the host "Paused: needs confirmation"
+(`paused_domains` on the panel's read), and the review page can discard it,
+which removes it from the list.
+
 ### The SPA half — `PUBLIC_PLATFORM_DOMAINS`
 
 The backend's `Host` fallback only ever fires when `X-Tenant-Slug` is **absent**,

@@ -1174,6 +1174,20 @@ is never rewritten — an upgrade resumes it as it was. An account with no
 password (JIT- or SCIM-provisioned) on a downgraded-to-Free tenant signs in by
 setting one through forgot-password, or an admin sets it.
 
+**A suspended SSO configuration reads the same way** (decisions §703). When the
+partner team member who last configured a client workspace's SSO leaves the
+partner, or the partner detaches the client, the block is suspended
+(`services/config_suspension`): `sso_plan.sign_in_entitlements` reads it as if
+the plan lacked SSO, so nobody signs in or is created through the IdP and
+`sso_only` closes nothing. In an SSO-only workspace that means everyone signs in
+with a password while it is paused; **people who never had one (JIT- or
+SCIM-provisioned) set one through Forgot password** on the workspace sign-in
+page, which needs nothing but their own mailbox. The workspace's owner or one of
+its independent admins then confirms the configuration again, which restores
+SSO-only, or discards it (`/organization/suspended-config`); see
+[local-sso-keycloak.md](local-sso-keycloak.md) § Suspended SSO to try it
+locally.
+
 **The third condition is the escape hatch.** A tenant whose IdP block does not
 resolve has no SSO button, because the config endpoints report SSO as off. If
 the password were closed there too, no member could start a session. So an

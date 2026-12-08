@@ -372,7 +372,11 @@ nothing sent; it stays in the delivery log, and once the subscription is
 re-confirmed an admin can send it with **Redeliver**. Admins see a banner with the count
 (`/api/auth/me` `suspended_config_count`) and the list (`GET
 /api/organization/suspended-config`); the owner or an independent admin
-re-confirms each item (`POST /api/organization/suspended-config/{id}/confirm`,
+re-confirms or discards each item through a dialog naming its target, who last
+changed it and why it was paused (`POST /api/organization/suspended-config/{id}/discard`
+deletes it instead); each settings page marks a paused item and links there, and
+a dependent admin's save says it stays paused. Re-confirming
+(`POST /api/organization/suspended-config/{id}/confirm`,
 step-up, audited `config.reconfirmed`; refused `403
 config_reconfirm_requires_independent` for anyone else).
 

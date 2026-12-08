@@ -37416,6 +37416,53 @@ to change the account another relies on (item 5).
   `config.reconfirmed`), becoming its writer; a new write by them clears it
   too, a dependent admin's write does not. Admins see the count on
   `/api/auth/me` (`suspended_config_count`).
+* **Reviewing a suspended setting shows what is being trusted, and it can be
+  deleted instead.** A confirm button alone asked people to vouch for
+  something they could not see. The list names each item's target (the IdP
+  by its OIDC discovery URL or SAML entity id, the domain, the webhook's
+  URL, the credential's provider, the intake address), who last changed it
+  (name and address, as the roster shows them to admins) and why it was
+  paused; confirming and discarding each open a dialog repeating those
+  facts, SSO with a stronger warning (it decides who signs in, and
+  re-enabling an SSO-only block closes passwords again), a webhook with the
+  note above that its missed events are not replayed. Discard (`POST
+  /api/organization/suspended-config/{id}/discard`, the same people and
+  sensitive step-up, `config_discard`, audited `config.discarded` before it
+  commits, under the org row lock) deletes rather than re-enables: SSO's IdP
+  keys and sealed client secret (SCIM state kept, SSO off), the credential
+  block's sealed secrets, the webhook and its delivery log, the custom
+  domain, the intake address (replaced, intake off). When the viewer cannot
+  confirm, the page names the owner who can.
+* **A paused item is marked where it lives, and a save that cannot lift it
+  says so.** Each settings read marks paused items (`paused` on SSO, intake
+  and webhook rows, `paused_blocks` on credentials, `paused_domains` on
+  custom domains), the pages show "Paused: needs confirmation" with the way
+  to the review page, and a dependent admin's save, which keeps the
+  suspension, answers `paused: true` so the page says it stays paused and
+  who can confirm it. A paused custom domain's host shows a page naming the
+  workspace's platform address (`GET /api/custom-domain-status`, public,
+  answering only for the request's own host: the host is in public DNS and
+  its workspace's platform address was reachable from it before the pause),
+  instead of a sign-in that cannot work.
+* **The partner re-sends any not-yet-joined owner's link** (`POST
+  /api/partner/children/{id}/owner-invitation/resend`, partner admins, five
+  an hour per child). Before, a handover invitation that expired after the
+  interim staffer left could be re-sent by nobody: the partner's resend
+  covered only its staff's invitations and the child had no admin left. The
+  resend now covers every case: the live `makes_owner` invitation, a fresh
+  one when none is live (issued by the partner itself, so it does not
+  depend on the staffer who left), or, for a new owner who never set a
+  password, a new set-password link. A new owner's membership is left
+  unaccepted until their first sign-in, as for an account an admin adds, so
+  the partner's list ("Owner invited, not yet joined") and the child's
+  roster can tell. The circular "have its admin send a new link" text went.
+* **Every message that says "support" gives the address.** The backend's
+  `FEOH_SUPPORT_EMAIL` (not a secret; default `support@feohledger.com`)
+  fills refusals and the email catalogue's `{support}`; the web app's
+  `{supportEmail}` placeholder is filled from `CONTACT.support` in
+  `frontend/src/lib/legal/operator.ts` by the i18n interpolation itself, so
+  no call site can forget it. The two are kept equal by hand
+  (`docs/environment.md`).
 * **Ownership claim: support is never needed.** An owner who has left would
   otherwise strand the workspace with the operator, since nothing removes an
   owner. Any active INDEPENDENT admin who is not the owner can claim
@@ -37541,7 +37588,14 @@ refused, accept, sign in on the second workspace),
 `admin/roster-invitation-states.spec.ts` (invited with expiry, expired, a new
 link, via partner), `admin/owner-claim.spec.ts` (the claim, the owner's
 banner and cancel), `admin/partner-invite-staff.spec.ts` (the detach
-confirmation, the sent invitations) and `organization/tenant-url.spec.ts`.
+confirmation, the sent invitations) and `organization/tenant-url.spec.ts`. The
+suspended-settings review: `backend/tests/test_config_suspension_review.py`
+(targets, writer and owner named, discard of each kind, the paused markers and
+a dependent admin's save, the paused domain's platform address), the partner's
+owner resend in `test_workspace_owner.py`, and
+`frontend/tests-e2e/organization/suspended-config.spec.ts`,
+`organization/paused-settings-marker.spec.ts` and
+`admin/partner-owner-resend.spec.ts`.
 
 ## 705. A flag raised on an earlier state of the bill is raised again on the bill as it stands, at once, so one verdict holds (amends §286 and §366; customer journey J01, 2026-12-07)
 
