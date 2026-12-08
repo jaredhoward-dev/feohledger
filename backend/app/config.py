@@ -822,6 +822,10 @@ class Settings(BaseSettings):
     # register with each IdP are built off this. Dev: the backend dev server.
     api_public_url: str = "http://localhost:8000"
     tenant_url_template: str = "http://{slug}.localhost:7777"
+    # The platform's support contact, named in every refusal and email that
+    # tells someone to contact support. Not a secret. The web app's copy is
+    # `CONTACT.support` in `frontend/src/lib/legal/operator.ts`; keep them equal.
+    support_email: str = "support@feohledger.com"
 
     # Master switch for the email + in-app notification system. When false,
     # the `transition_invoice` hook and `assign_reviewer` skip notification

@@ -45,6 +45,7 @@ from sqlalchemy import func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ROLE_ADMIN
+from app.config import settings
 from app.models.api_key import ApiKey
 from app.models.membership import Membership
 from app.models.membership_invitation import INVITATION_VIA_PARTNER, MembershipInvitation
@@ -577,8 +578,8 @@ def no_admin_email(
         then = (
             f"{child_name}'s owner has not joined yet. When they accept their invitation "
             "they own the workspace and can restore admin access themselves. If the "
-            "invitation has expired, contact FeohLedger support, who can set the owner "
-            "once they are verified."
+            f"invitation has expired, {partner_name} can send a new one from its Partner "
+            f"Admin page. FeohLedger support is at {settings.support_email}."
         )
     elif audience == NOTICE_OWNER:
         then = (

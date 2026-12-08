@@ -498,5 +498,8 @@ def test_no_admin_email_says_who_can_restore_admin_access():
     for audience in (ps.NOTICE_OWNER, ps.NOTICE_PARTNER_ADMIN, ps.NOTICE_USER_MANAGER):
         no_owner = body(audience, has_owner=False)
         assert "owner has not joined yet" in no_owner.body_text
-        assert "FeohLedger support" in no_owner.body_text
+        # The partner re-sends the invitation itself; support is named with
+        # its actual address (R5).
+        assert "can send a new one from its Partner Admin page" in no_owner.body_text
+        assert f"FeohLedger support is at {settings.support_email}" in no_owner.body_text
         assert "You own" not in no_owner.body_text

@@ -213,13 +213,15 @@ async def get_managing_partner(
 
 _CHILD_REFUSAL = coded_refusal(
     PARTNER_ACCESS_CHILD_WORKSPACE,
-    "This workspace is managed by a partner, so it cannot become one. Contact support.",
+    f"This workspace is managed by a partner, so it cannot become one. Contact support at "
+    f"{settings.support_email}.",
 )
 
 
 _PROVISIONED_REFUSAL = coded_refusal(
     PARTNER_ACCESS_PROVISIONED_WORKSPACE,
-    "This workspace was created by a partner, so it cannot become one. Contact support.",
+    f"This workspace was created by a partner, so it cannot become one. Contact support at "
+    f"{settings.support_email}.",
 )
 
 

@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 
 from fastapi import HTTPException
 
+from app.config import settings
 from app.services.credential_crypto import CredentialCryptoError
 
 
@@ -518,7 +519,8 @@ def workspace_close_refused_detail(blockers: list[str]) -> dict:
     return coded_refusal(
         WORKSPACE_CLOSE_REFUSED,
         "This workspace can't be closed here because it holds records that must be "
-        "kept or other people's accounts. Contact support to close it.",
+        f"kept or other people's accounts. Contact support at {settings.support_email} to "
+        "close it.",
         blockers=list(blockers),
     )
 
@@ -554,7 +556,8 @@ WORKSPACE_CLOSE_AUDIT_UNAVAILABLE_DETAIL = coded_refusal(
 WORKSPACE_CLOSE_INCOMPLETE = "workspace_close_incomplete"
 WORKSPACE_CLOSE_INCOMPLETE_DETAIL = coded_refusal(
     WORKSPACE_CLOSE_INCOMPLETE,
-    "Closing the workspace did not finish. Try again; if it fails again, contact support.",
+    "Closing the workspace did not finish. Try again; if it fails again, contact support "
+    f"at {settings.support_email}.",
 )
 
 

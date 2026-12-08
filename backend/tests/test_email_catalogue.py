@@ -243,3 +243,15 @@ def test_no_pii_in_any_localized_template(locale: str):
         blob = f"{r.title}\n{r.body_text}\n{r.body_html}"
         for token in _FORBIDDEN_PII:
             assert token not in blob
+
+
+def test_every_message_naming_support_gives_the_support_contact():
+    """A message that tells someone to contact support names the platform's
+    support address (``FEOH_SUPPORT_EMAIL``), in every locale (decisions §703)."""
+    from app.config import settings
+    from app.services.email_adapters.email_catalogue import translate
+
+    for locale in ("en", "de", "fr", "es", "pt-BR", "ja"):
+        body = translate("notif.partner_linked.body", locale, partner="P", workspace="W")
+        assert settings.support_email in body, locale
+        assert "{support}" not in body, locale

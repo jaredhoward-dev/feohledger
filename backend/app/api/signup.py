@@ -510,7 +510,8 @@ async def signup_complete(
             status_code=500,
             detail=coded_refusal(
                 SIGNUP_PROVISIONING_FAILED,
-                "Something went wrong while creating your workspace. Please contact support.",
+                "Something went wrong while creating your workspace. Please contact support "
+                f"at {settings.support_email}.",
             ),
         ) from exc
 
@@ -734,7 +735,8 @@ async def continue_signup(
             status_code=500,
             detail=coded_refusal(
                 SIGNUP_PROVISIONING_FAILED,
-                "Something went wrong while creating your workspace. Please contact support.",
+                "Something went wrong while creating your workspace. Please contact support "
+                f"at {settings.support_email}.",
             ),
         ) from exc
 
