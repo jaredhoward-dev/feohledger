@@ -977,6 +977,21 @@ async def update_branding(
     existing["brand"] = new_brand
     org.settings = existing
     flag_modified(org, "settings")
+    # The SSO callback base decides where a sign-in's handoff lands, so it is
+    # part of the SSO configuration for the suspension (decisions §703,
+    # security review L-C): whoever changes it becomes the SSO item's writer,
+    # suspended with it when they could no longer vouch for it.
+    prior_callback = (
+        (prior_brand or {}).get("sso_callback_base_url") if isinstance(prior_brand, dict) else None
+    )
+    if (new_brand.get("sso_callback_base_url") or None) != (prior_callback or None):
+        await config_suspension.record_write(
+            db,
+            org_id=org.id,
+            kind=config_suspension.KIND_SSO,
+            item_key=config_suspension.SSO_KEY,
+            writer=user,
+        )
 
     await db.commit()
 

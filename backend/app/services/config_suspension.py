@@ -431,8 +431,16 @@ async def target_of(db: AsyncSession, org, row: WorkspaceConfigWrite) -> str | N
 
         block = stored_sso_block(settings_)
         if block.get("protocol") == "saml":
-            return block.get("idp_entity_id") or block.get("idp_sso_url")
-        return block.get("discovery_url")
+            idp = block.get("idp_entity_id") or block.get("idp_sso_url")
+        else:
+            idp = block.get("discovery_url")
+        # Where sign-ins come back to, when the workspace overrides it: the
+        # confirmer vouches for that too (security review L-C).
+        brand = settings_.get("brand") if isinstance(settings_.get("brand"), dict) else {}
+        callback = brand.get("sso_callback_base_url")
+        if callback:
+            return f"{idp or ''} → {callback}".strip()
+        return idp
     if row.kind == KIND_CUSTOM_DOMAIN:
         return row.item_key
     if row.kind == KIND_WEBHOOK:
@@ -468,7 +476,8 @@ async def discard_item(db: AsyncSession, org, row: WorkspaceConfigWrite) -> None
     ``org`` is the workspace's row, locked by the caller (every settings
     writer takes that lock). In the caller's transaction; flushes.
 
-    * SSO: the IdP configuration and its sealed client secret go; SSO is off.
+    * SSO: the IdP configuration, its sealed client secret and the SSO
+      callback override (``brand.sso_callback_base_url``) go; SSO is off.
       The SCIM token and group state are kept (the leaver's SCIM token was
       already revoked when they left; a new one is minted separately).
     * A provider credential: every stored secret of that block goes (an ERP
@@ -495,6 +504,10 @@ async def discard_item(db: AsyncSession, org, row: WorkspaceConfigWrite) -> None
         before = stored_sso_block(settings_)
         kept = {k: before[k] for k in (*CARRIED_KEYS, SCIM_GROUP_ROLE_MAP_KEY) if k in before}
         settings_["sso"] = {**kept, "enabled": False, "sso_only": False}
+        # The callback override goes with it (security review L-C).
+        brand = dict(settings_.get("brand") or {})
+        brand.pop("sso_callback_base_url", None)
+        settings_["brand"] = brand
         org.settings = settings_
         flag_modified(org, "settings")
         await provider_credentials.reset_block(db, org.id, "sso", before_write=_nothing)

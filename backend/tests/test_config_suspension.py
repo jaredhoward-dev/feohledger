@@ -504,3 +504,45 @@ async def test_a_suspended_credential_refuses_money_dispatch_until_confirmed(rea
     assert await _require_card_adapter(org) is not None
     async with realdb.control_sessionmaker()() as s:
         assert not await config_suspension.credential_suspended(b.org_id, "erp", db=s)
+
+
+@pytest.mark.usefixtures("independence", "session_redis")
+async def test_the_sso_callback_override_belongs_to_the_sso_item(realdb):
+    """L-C (§703): changing where sign-ins return to makes its writer the SSO
+    item's writer (so it is suspended with SSO), the review names it, and
+    discarding SSO removes it."""
+    b = realdb.info("b")
+    callback = "https://sso.client.example"
+    async with realdb.control_sessionmaker()() as s:
+        saved = (await s.get(Organization, b.org_id)).settings
+    try:
+        async with realdb.client(key="b", role="admin") as c:
+            r = await c.put("/api/organization/branding", json={"sso_callback_base_url": callback})
+            assert r.status_code == 200, r.text
+        async with realdb.control_sessionmaker()() as s:
+            assert (
+                await config_suspension.last_writer(
+                    s, b.org_id, config_suspension.KIND_SSO, config_suspension.SSO_KEY
+                )
+                == b.users["admin"]
+            )
+            row = (
+                await s.execute(
+                    select(WorkspaceConfigWrite).where(
+                        WorkspaceConfigWrite.organization_id == b.org_id,
+                        WorkspaceConfigWrite.kind == config_suspension.KIND_SSO,
+                    )
+                )
+            ).scalar_one()
+            org = await s.get(Organization, b.org_id)
+            assert callback in (await config_suspension.target_of(s, org, row) or "")
+            await config_suspension.discard_item(s, org, row)
+            await s.commit()
+        async with realdb.control_sessionmaker()() as s:
+            brand = (await s.get(Organization, b.org_id)).settings.get("brand") or {}
+            assert "sso_callback_base_url" not in brand
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, b.org_id)
+            org.settings = saved
+            await s.commit()
