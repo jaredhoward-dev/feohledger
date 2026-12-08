@@ -2,7 +2,6 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -2395,6 +2394,10 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get erpRefusalCredentialsUnavailable =>
       '現在 ERP の認証情報を開けませんでした。数分後に再試行してください。失敗が続く場合は管理者に連絡してください。';
+
+  @override
+  String get erpRefusalCredentialSuspended =>
+      '最後に設定した人が保証できなくなったため ERP の認証情報は一時停止中で、何も送信されていません。オーナーまたは自身の管理者が「一時停止中の設定」で確認してから、再試行してください。';
 
   @override
   String erpRefusalPeriodClosed(String provider) {

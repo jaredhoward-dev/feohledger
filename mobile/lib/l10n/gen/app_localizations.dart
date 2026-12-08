@@ -3882,6 +3882,12 @@ abstract class AppLocalizations {
   /// **'The ERP credentials couldn\'t be opened just now. Retry in a few minutes; if it keeps failing, tell an administrator.'**
   String get erpRefusalCredentialsUnavailable;
 
+  /// No description provided for @erpRefusalCredentialSuspended.
+  ///
+  /// In en, this message translates to:
+  /// **'The ERP credentials are paused because the person who last set them can no longer vouch for them, so nothing was sent. The workspace\'s owner or one of its own admins confirms them on Suspended settings, then retry.'**
+  String get erpRefusalCredentialSuspended;
+
   /// No description provided for @erpRefusalPeriodClosed.
   ///
   /// In en, this message translates to:

@@ -2,7 +2,6 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
-
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -2534,6 +2533,10 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get erpRefusalCredentialsUnavailable =>
       'Die ERP-Zugangsdaten konnten gerade nicht geöffnet werden. Versuchen Sie es in einigen Minuten erneut; wenn es weiterhin fehlschlägt, wenden Sie sich an einen Administrator.';
+
+  @override
+  String get erpRefusalCredentialSuspended =>
+      'Die ERP-Zugangsdaten sind pausiert, weil die Person, die sie zuletzt gesetzt hat, nicht mehr für sie bürgen kann; es wurde nichts gesendet. Der Inhaber oder ein eigener Admin bestätigt sie unter Ausgesetzte Einstellungen, dann erneut versuchen.';
 
   @override
   String erpRefusalPeriodClosed(String provider) {
