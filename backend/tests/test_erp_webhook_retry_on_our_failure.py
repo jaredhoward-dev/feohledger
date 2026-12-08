@@ -30,6 +30,12 @@ import pytest
 from fastapi import HTTPException
 
 from app.models.invoice import InvoiceStatus
+from app.services import config_suspension, provider_credentials
+
+# The real accessor and suspension read, captured before the fixtures below
+# stand them in: the suspended-credential test runs the genuine path.
+_REAL_RESOLVE_BLOCK = provider_credentials.resolve_block
+_REAL_CREDENTIAL_SUSPENDED = config_suspension.credential_suspended
 
 # The fake org's settings carry the webhook secrets; see the fixture.
 pytestmark = pytest.mark.usefixtures("provider_store_from_settings", "processed_events_in_memory")
@@ -275,17 +281,54 @@ async def test_a_suspended_erp_credential_defers_only_a_genuine_delivery(
     """§703, round 5: a delivery that verifies against a SUSPENDED ERP
     credential is answered a bodyless 503 with nothing claimed or applied;
     a bad signature gets the silent 204 and spends the source's budget, as
-    on any tenant."""
+    on any tenant.
+
+    Suspended for real, at the store: the suspension read
+    (`config_suspension.is_suspended`) says `erp` is suspended, and the
+    genuine accessor (`resolve_block` -> `load_secrets`) runs, so the key the
+    route verifies with is one the accessor hides from every other caller,
+    reached only through `include_suspended=True`."""
+    from app.api import erp_webhook as erp_webhook_module
     from app.api.erp_webhook import erp_webhook
-    from app.services import config_suspension
 
-    async def _suspended(org_id, block, *, db=None):  # noqa: ARG001
-        return block == "erp"
+    async def _is_suspended(db, org_id, kind, item_key):  # noqa: ARG001
+        return kind == config_suspension.KIND_CREDENTIAL and item_key == "erp"
 
-    monkeypatch.setattr(config_suspension, "credential_suspended", _suspended)
+    stored_row = object()
+    monkeypatch.setattr(config_suspension, "is_suspended", _is_suspended)
+    monkeypatch.setattr(config_suspension, "credential_suspended", _REAL_CREDENTIAL_SUSPENDED)
+    monkeypatch.setattr(provider_credentials, "resolve_block", _REAL_RESOLVE_BLOCK)
+    monkeypatch.setattr(provider_credentials, "_row", AsyncMock(return_value=stored_row))
+    opened_rows = []
+
+    async def _open_row(row):
+        opened_rows.append(row)
+        return {"webhook_signing_secret": _SECRET}
+
+    monkeypatch.setattr(provider_credentials, "_open_row", _open_row)
+    opened_with = []
+
+    async def _provider_config(org, block, **kwargs):
+        opened_with.append(kwargs.get("include_suspended", False))
+        return await provider_credentials.provider_config(org, block, **kwargs)
+
+    monkeypatch.setattr(erp_webhook_module, "provider_config", _provider_config)
     unverified = AsyncMock()
     monkeypatch.setattr("app.api.erp_webhook._record_unverified_unseal", unverified)
+    # The key lives only in the sealed store: the public settings carry none.
     org = _org()
+    org.settings = {"erp": dict(GENERIC_DIRECT_ERP)}
+    monkeypatch.setattr(
+        provider_credentials,
+        "stored_secret_paths",
+        AsyncMock(return_value=frozenset({"webhook_signing_secret"})),
+    )
+
+    # Every other caller reads the suspended block as absent.
+    hidden = await provider_credentials.provider_config(org, "erp", db=AsyncMock())
+    assert "webhook_signing_secret" not in (hidden or {})
+    assert opened_rows == []
+
     body = json.dumps(
         {
             "tenant_slug": org.slug,
@@ -306,6 +349,8 @@ async def test_a_suspended_erp_credential_defers_only_a_genuine_delivery(
             erp_type="generic",
             request=_fake_request(body, {"X-Webhook-Signature": signature}),
         )
+    assert opened_with == [True], "the route opens the suspended key, for its signature only"
+    assert opened_rows == [stored_row]
     if signed:
         assert result.status_code == 503 and result.body == b""
         unverified.assert_not_awaited()
