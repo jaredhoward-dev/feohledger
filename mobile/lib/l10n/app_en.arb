@@ -5151,5 +5151,35 @@
   "codedRefusalSensitiveStepUpUnavailable": "This action needs two-factor authentication, which is not enabled on this deployment.",
   "@codedRefusalSensitiveStepUpUnavailable": {
     "description": "The coded `sensitive_step_up_unavailable` refusal (backend api/auth.require_sensitive_step_up)."
+  },
+  "updateAvailableTitle": "A new version is available",
+  "@updateAvailableTitle": {
+    "description": "Website (sideloaded APK) build only: heading of the non-blocking banner saying a newer app version is published (decisions §707)."
+  },
+  "updateAvailableMessage": "Version {version} of FeohLedger is ready to download.",
+  "@updateAvailableMessage": {
+    "description": "New-version banner body. {version} is the published version string, e.g. 1.0.1.",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
+  },
+  "updateAvailableLater": "Later",
+  "@updateAvailableLater": {
+    "description": "New-version banner: hides the banner for this version until the app is next launched."
+  },
+  "updateAvailableDownload": "Download",
+  "@updateAvailableDownload": {
+    "description": "New-version banner: opens the website's download page in the browser."
+  },
+  "updateAvailableDownloadLabel": "Download version {version}",
+  "@updateAvailableDownloadLabel": {
+    "description": "Screen-reader label of the new-version banner's Download button. {version} is the published version string.",
+    "placeholders": {
+      "version": {
+        "type": "String"
+      }
+    }
   }
 }

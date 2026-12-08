@@ -364,6 +364,7 @@
 				<a href="/signup">{m('marketing.cta.create')}</a>
 				<a href="#features">{m('marketing.nav.features')}</a>
 				<a href="#how">{m('marketing.nav.how')}</a>
+				<a href="/download">{m('marketing.footer.androidApp')}</a>
 				<!--
 					The legal set, reached from the marketing page because that is
 					where an evaluating buyer, a supplier chasing their own data and a

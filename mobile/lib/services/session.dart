@@ -80,8 +80,9 @@ class SessionManager {
   /// Every `ChangeNotifier` store singleton under `lib/stores/` belongs here —
   /// `test/services/session_test.dart` fails if a new one is added without
   /// being listed. Its only exemptions are `LocaleStore` (a device preference,
-  /// not account data) and `sequenced_fetch.dart` (the `SequencedFetch` mixin,
-  /// not a store singleton).
+  /// not account data), `AppUpdateStore` (whether a newer website APK is out —
+  /// device-level, the same for every account) and `sequenced_fetch.dart` (the
+  /// `SequencedFetch` mixin, not a store singleton).
   static void resetStores() {
     AdaptiveStore.instance.reset();
     AdminUserStore.instance.reset();

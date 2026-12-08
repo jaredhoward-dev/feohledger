@@ -5616,6 +5616,25 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'Esta ação exige a autenticação em duas etapas, que não está habilitada nesta instalação.';
+
+  @override
+  String get updateAvailableTitle => 'Há uma nova versão disponível';
+
+  @override
+  String updateAvailableMessage(String version) {
+    return 'A versão $version do FeohLedger está pronta para transferir.';
+  }
+
+  @override
+  String get updateAvailableLater => 'Mais tarde';
+
+  @override
+  String get updateAvailableDownload => 'Transferir';
+
+  @override
+  String updateAvailableDownloadLabel(String version) {
+    return 'Transferir a versão $version';
+  }
 }
 
 /// The translations for Portuguese, as used in Brazil (`pt_BR`).
@@ -11227,4 +11246,23 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'Esta ação exige a autenticação em duas etapas, que não está habilitada nesta instalação.';
+
+  @override
+  String get updateAvailableTitle => 'Há uma nova versão disponível';
+
+  @override
+  String updateAvailableMessage(String version) {
+    return 'A versão $version do FeohLedger está pronta para baixar.';
+  }
+
+  @override
+  String get updateAvailableLater => 'Mais tarde';
+
+  @override
+  String get updateAvailableDownload => 'Baixar';
+
+  @override
+  String updateAvailableDownloadLabel(String version) {
+    return 'Baixar a versão $version';
+  }
 }

@@ -5632,4 +5632,23 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'Cette action exige la double authentification, qui n’est pas activée sur ce déploiement.';
+
+  @override
+  String get updateAvailableTitle => 'Une nouvelle version est disponible';
+
+  @override
+  String updateAvailableMessage(String version) {
+    return 'La version $version de FeohLedger est prête à être téléchargée.';
+  }
+
+  @override
+  String get updateAvailableLater => 'Plus tard';
+
+  @override
+  String get updateAvailableDownload => 'Télécharger';
+
+  @override
+  String updateAvailableDownloadLabel(String version) {
+    return 'Télécharger la version $version';
+  }
 }

@@ -24,6 +24,7 @@
 	import { theme } from '#lib/stores/theme.svelte.ts';
 	import { FIND_WORKSPACE_PATH, apexRoute, tenantHostRoute } from '#lib/utils/tenantHostRoute.ts';
 	import { isPublicErpPage } from '#lib/utils/erpEntryPages.ts';
+	import { isDownloadPage } from '#lib/utils/androidRelease.ts';
 
 	import type { Snippet } from 'svelte';
 
@@ -118,6 +119,10 @@
 		// QuickBooks' Disconnect URL lands here signed out, on whichever host
 		// (decisions §692): a static page, never a sign-in form.
 		if (isPublicErpPage(path)) return;
+
+		// The Android download page (decisions §707): the app's update prompt
+		// opens it, and a workspace user may follow a link to it from any host.
+		if (isDownloadPage(path)) return;
 
 		// Every other path's destination — the auth wall (the page asked for
 		// rides through sign-in as `?next=`), the account load, the forced
@@ -224,14 +229,15 @@
 	<title>{brand.productName}</title>
 </svelte:head>
 
-{#if page.url.pathname.startsWith(LEGAL_PREFIX) || isPublicErpPage(page.url.pathname)}
+{#if page.url.pathname.startsWith(LEGAL_PREFIX) || isPublicErpPage(page.url.pathname) || isDownloadPage(page.url.pathname)}
 	<!--
 		Legal documents render standalone and first — ahead of the tenant probe,
 		because they are identical on the apex and on every tenant subdomain and
 		need no tenant to be resolved. Gating them on `hasTenant` would blank
 		them for a beat on load, and on the apex would hand the reader the
 		marketing Landing page instead of the document they asked for. The
-		QuickBooks disconnect page is the same: static, signed-out, any host.
+		QuickBooks disconnect page and the Android download page are the same:
+		static, signed-out, any host.
 	-->
 	{@render children()}
 {:else if hasTenant === undefined}

@@ -62,6 +62,10 @@ const NOT_THE_APP_SHELL: { prefix: string; why: string }[] = [
 		prefix: '/legal',
 		why: 'published legal text, not the app shell — covered by legal/a11y-narrow.spec.ts'
 	},
+	{
+		prefix: '/download',
+		why: 'the public Android download page (AuthShell, any host, no sidebar) — 320px covered by marketing/download.spec.ts'
+	},
 	{ prefix: '/login', why: 'pre-auth AuthShell; this spec signs in, so it would only redirect' },
 	{ prefix: '/signup', why: 'pre-auth AuthShell (self-service tenant signup)' },
 	{ prefix: '/verify', why: 'pre-auth AuthShell, and needs a one-time token in the URL' },

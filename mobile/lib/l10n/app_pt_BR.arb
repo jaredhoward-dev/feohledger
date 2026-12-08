@@ -1464,5 +1464,10 @@
   "codedRefusalSensitiveStepUpRequired": "Confirme um código atual do seu aplicativo autenticador ou uma chave de acesso registrada para continuar.",
   "codedRefusalSensitiveStepUpFailed": "Não foi possível verificar esse código ou essa chave de acesso. Confirme um código atual do seu aplicativo autenticador ou uma chave de acesso registrada para continuar.",
   "codedRefusalSensitiveStepUpNoFactor": "Esta ação exige um segundo fator. Configure primeiro um aplicativo autenticador ou uma chave de acesso no seu perfil — uma senha sozinha não pode autorizá-la.",
-  "codedRefusalSensitiveStepUpUnavailable": "Esta ação exige a autenticação em duas etapas, que não está habilitada nesta instalação."
+  "codedRefusalSensitiveStepUpUnavailable": "Esta ação exige a autenticação em duas etapas, que não está habilitada nesta instalação.",
+  "updateAvailableTitle": "Há uma nova versão disponível",
+  "updateAvailableMessage": "A versão {version} do FeohLedger está pronta para baixar.",
+  "updateAvailableLater": "Mais tarde",
+  "updateAvailableDownload": "Baixar",
+  "updateAvailableDownloadLabel": "Baixar a versão {version}"
 }

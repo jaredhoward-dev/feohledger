@@ -5626,4 +5626,23 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'Diese Aktion erfordert die Zwei-Faktor-Authentifizierung, die in dieser Installation nicht aktiviert ist.';
+
+  @override
+  String get updateAvailableTitle => 'Eine neue Version ist verfügbar';
+
+  @override
+  String updateAvailableMessage(String version) {
+    return 'Version $version von FeohLedger steht zum Herunterladen bereit.';
+  }
+
+  @override
+  String get updateAvailableLater => 'Später';
+
+  @override
+  String get updateAvailableDownload => 'Herunterladen';
+
+  @override
+  String updateAvailableDownloadLabel(String version) {
+    return 'Version $version herunterladen';
+  }
 }
