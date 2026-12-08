@@ -110,7 +110,7 @@ test.describe('ownership claim', () => {
 		await row.getByRole('button', { name: /^Edit user / }).click();
 		const edit = page.getByRole('dialog', { name: 'Edit user' });
 		await expect(edit.getByTestId('owner-help')).toHaveText(
-			'The owner is who this workspace belongs to. Nobody else can remove them or take away their admin role, and they can always get admin access back.'
+			"The owner is who this workspace belongs to. Nobody else can remove them, and they can always get admin access back. The workspace's own admins can take away their admin role; ownership stays."
 		);
 		await expect(edit.getByTestId('claim-ownership')).toContainText(
 			'ownership moves to you after 14 days, or 24 hours when the owner is not one of the workspace\'s own admins.'
