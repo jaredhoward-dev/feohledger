@@ -12,28 +12,19 @@ class AppLocalizationsDe extends AppLocalizations {
   AppLocalizationsDe([String locale = 'de']) : super(locale);
 
   @override
-  String get navDashboard => 'Übersicht';
-
-  @override
-  String get navInvoices => 'Rechnungen';
+  String get navInvoices => 'Belege';
 
   @override
   String get navContracts => 'Verträge';
 
   @override
-  String get navApprovals => 'Freigaben';
-
-  @override
-  String get navExceptions => 'Ausnahmen';
+  String get navApprovals => 'Freigabe';
 
   @override
   String get navVendors => 'Lieferanten';
 
   @override
-  String get navPay => 'Bezahlen';
-
-  @override
-  String get navPayments => 'Zahlungen';
+  String get navPay => 'Zahlen';
 
   @override
   String get navSettings => 'Einstellungen';
@@ -106,9 +97,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get settingsLanguageSystem => 'Systemstandard';
-
-  @override
-  String get dashboardTitle => 'Übersicht';
 
   @override
   String get dashboardTotalInvoices => 'Rechnungen gesamt';
@@ -230,10 +218,7 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String get invoicesTitle => 'Rechnungen';
-
-  @override
-  String get invoicesSearchHint => 'Rechnungen suchen …';
+  String get invoicesSearchHint => 'Suchen …';
 
   @override
   String get invoicesSearchAria => 'Rechnungen suchen';
@@ -425,9 +410,6 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String get exceptionsTitle => 'Ausnahmen';
-
-  @override
   String get exceptionsFilterOpen => 'Offen';
 
   @override
@@ -467,9 +449,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get exceptionActionFailed => 'Aktion fehlgeschlagen';
 
   @override
-  String get paymentsTitle => 'Zahlungen';
-
-  @override
   String get paymentsEmpty => 'Keine Zahlungen';
 
   @override
@@ -491,9 +470,6 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get paymentStatusCancelled => 'Storniert';
-
-  @override
-  String get approvalsTitle => 'Ausstehende Freigaben';
 
   @override
   String get approvalsAllCaughtUp => 'Alles erledigt!';
@@ -1296,7 +1272,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get payTitle => 'Bezahlen';
 
   @override
-  String get payTabQueue => 'Warteschlange';
+  String get payTabQueue => 'Offen';
 
   @override
   String get payTabRuns => 'Läufe';
@@ -2829,46 +2805,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String exceptionDetailAssignedTo(String name) {
     return 'Zugewiesen an $name';
   }
-
-  @override
-  String get settingsProcurement => 'Beschaffung';
-
-  @override
-  String get settingsInspections => 'Qualitätsprüfungen';
-
-  @override
-  String get settingsInspectionsHint =>
-      'Prüfungen für den 4-Wege-Abgleich erfassen und ansehen';
-
-  @override
-  String get settingsAdministration => 'Verwaltung';
-
-  @override
-  String get settingsAdminUsers => 'Benutzerverwaltung';
-
-  @override
-  String get settingsAdminUsersHint =>
-      'Rollen, Benutzer aktivieren / deaktivieren';
-
-  @override
-  String get settingsAdminOrg => 'Organisationseinstellungen';
-
-  @override
-  String get settingsAdminOrgHint => 'Firmenprofil, Rechnungsvorgaben';
-
-  @override
-  String get settingsAdminWorkflows => 'Workflows';
-
-  @override
-  String get settingsAdminWorkflowsHint =>
-      'Workflow-Definitionen und Schritte ansehen';
-
-  @override
-  String get settingsAdaptive => 'Adaptive Workflows';
-
-  @override
-  String get settingsAdaptiveHint =>
-      'Freigabemuster, Auffälligkeiten, Vorschläge';
 
   @override
   String get settingsHelp => 'Hilfe';
@@ -4807,9 +4743,6 @@ class AppLocalizationsDe extends AppLocalizations {
   String get grRecordFailed => 'Wareneingang konnte nicht erfasst werden';
 
   @override
-  String get settingsGoodsReceipt => 'Wareneingang erfassen';
-
-  @override
   String codedRefusalGoodsReceiptPoCancelled(String poNumber) {
     return 'Bestellung $poNumber ist storniert; dazu kann nichts erfasst werden.';
   }
@@ -4838,10 +4771,6 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get codedRefusalGoodsReceiptIdempotencyReused =>
       'Diese Anfrage wurde bereits für eine andere Bestellung verwendet. Öffnen Sie das Formular erneut und versuchen Sie es noch einmal.';
-
-  @override
-  String get settingsGoodsReceiptHint =>
-      'Eine Lieferung zu einer Bestellung erfassen';
 
   @override
   String get grRecordSegregationNote =>
@@ -5626,4 +5555,97 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'Diese Aktion erfordert die Zwei-Faktor-Authentifizierung, die in dieser Installation nicht aktiviert ist.';
+
+  @override
+  String get updateAvailableTitle => 'Eine neue Version ist verfügbar';
+
+  @override
+  String updateAvailableMessage(String version) {
+    return 'Version $version von FeohLedger steht zum Herunterladen bereit.';
+  }
+
+  @override
+  String get updateAvailableLater => 'Später';
+
+  @override
+  String get updateAvailableDownload => 'Herunterladen';
+
+  @override
+  String updateAvailableDownloadLabel(String version) {
+    return 'Version $version herunterladen';
+  }
+
+  @override
+  String get navHome => 'Start';
+
+  @override
+  String get navMore => 'Mehr';
+
+  @override
+  String get approvalsSegmentToApprove => 'Zur Freigabe';
+
+  @override
+  String get approvalsSegmentExceptions => 'Ausnahmen';
+
+  @override
+  String get payTabHistory => 'Verlauf';
+
+  @override
+  String get moreSectionLookUp => 'Nachschlagen';
+
+  @override
+  String get moreSectionReceiving => 'Wareneingang';
+
+  @override
+  String get moreSectionSetUp => 'Diesen Arbeitsbereich einrichten';
+
+  @override
+  String get moreSectionYou => 'Persönlich';
+
+  @override
+  String get moreInspections => 'Qualitätsprüfungen';
+
+  @override
+  String get moreRecordGoodsReceipt => 'Wareneingang erfassen';
+
+  @override
+  String get moreUsers => 'Benutzer';
+
+  @override
+  String get moreWorkspaceSettings => 'Arbeitsbereich-Einstellungen';
+
+  @override
+  String get moreApprovalWorkflows => 'Freigabe-Workflows';
+
+  @override
+  String get moreAdaptiveRules => 'Adaptive Regeln';
+
+  @override
+  String approvalsBadgeToApprove(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Rechnungen zur Freigabe',
+      one: '1 Rechnung zur Freigabe',
+      zero: 'keine Rechnungen zur Freigabe',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgeExceptions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count offene Ausnahmen',
+      one: '1 offene Ausnahme',
+      zero: 'keine offenen Ausnahmen',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgePair(String first, String second) {
+    return '$first, $second';
+  }
 }

@@ -37917,3 +37917,156 @@ needs the same verified developer).
 
 Push uses FeohLedger's own Firebase project, never another app's (#824).
 Signing keys, store listings and submissions are tracked step by step on #446.
+
+## 707. The website APK is signed with the one app signing key Play will also use, published as a GitHub Release, and found through one static manifest
+
+**Decided:** 2026-12-07 · `.github/workflows/mobile-release.yml`, `mobile/android/app/build.gradle.kts`, `mobile/scripts/`, `frontend/src/routes/download/`, `mobile/lib/stores/app_update_store.dart`, issue #446 (Mobile apps, step 9), PR #843
+
+§706 made the website APK a bridge to be built only if Play was slow. Play
+answered on 2026-12-07: a new app on this account needs a closed test with 12
+testers opted in for 14 days before production. So the bridge is built now,
+and it is also how the closed test's testers who prefer it can install.
+
+- **One key for both channels.** Android installs an update only when it is
+  signed with the same certificate as the installed app. The website APK and
+  the Play bundle are therefore signed with ONE app signing key, and that key
+  is the one given to Play App Signing ("use my own key": the Play Console
+  exports it with Google's PEPK tool on the first release) instead of letting
+  Google generate one. A website install then takes the Play version over it
+  without an uninstall, and the in-app data survives. Choosing Google's
+  generated key on the first Play release would strand every website install
+  on a dead end, so that choice is recorded here and on #446 before step 8.
+  The key is created by the owner on their own machine (keytool, PKCS12,
+  RSA 4096, 30 years), backed up encrypted in the estate's private secrets
+  repo under the project's sops key, and held in CI only as secrets of the
+  `mobile-release` GitHub Environment. Nothing in this repo ever holds it.
+- **Signing is optional to the build, mandatory to the release.** Gradle signs
+  a release build with the key when the four `FEOH_ANDROID_*` variables (or a
+  gitignored `android/key.properties`) supply it, and with the debug key
+  otherwise, so a laptop and CI without secrets still build. The release job
+  refuses to publish either artifact unless its certificate's SHA-256 equals
+  the repository variable `ANDROID_SIGNING_CERT_SHA256`, which is also the
+  switch that arms the job: a `mobile-v*` tag pushed before the key exists
+  builds the unsigned proof artifacts and publishes nothing.
+- **Published as a GitHub Release asset on this public repo.** Versioned,
+  immutable once published, served from GitHub's CDN at no cost, and visible
+  to anyone checking what the APK is: the release names its SHA-256 and the
+  asset carries it. The alternative, the website's own S3 bucket, would need a
+  second AWS role trusted by a second environment and a CloudFront routing
+  change (`infra/cloudfront/spa-router.js`), both owner applies, for nothing a
+  release asset lacks. Mobile releases are never marked "latest", so the web
+  release `vm-deploy.yml` ships stays the latest, and `vm-deploy.yml` skips a
+  `mobile-v*` release that reaches it (an owner editing the release by hand
+  fires `release: published`; the workflow's own token does not). The Play
+  bundle is a workflow artifact only, for the Play upload step.
+- **One source of truth for "which version is current": a static manifest.**
+  `publish-android` writes `android/latest.json` (schema 1: version,
+  version_code, tag, published_at, apk_url, sha256, size_bytes) to the
+  `mobile-releases` branch, an orphan history that holds nothing else and
+  merges nowhere, and GitHub serves it at
+  `raw.githubusercontent.com/<repo>/mobile-releases/android/latest.json` with
+  `Access-Control-Allow-Origin: *`. The website's `/download` page reads it in
+  the browser and the app's update prompt reads it on the phone, so the two
+  cannot disagree, and a new release shows without a website deploy. A
+  manifest whose version_code is not above the published one is refused, so
+  re-running an old tag never points installs backwards. Rejected:
+  `/api/public-config` (each release would need an operator to set a value
+  and redeploy the API), baking the version into the SPA build (stale until
+  the next web release), and the GitHub Releases API (the listing mixes web
+  and mobile releases, grows with every release, and is rate-limited per IP).
+  Both readers refuse a manifest that is malformed or whose link is not this
+  repo's own release download over https.
+- **Privacy.** Reading the manifest is a plain GET with no credentials,
+  cookie, referrer, query string or app identifier; GitHub sees the IP
+  address and user agent, as it does when the visitor follows the download
+  link. The page says so beside the link. The Privacy Policy's "three third
+  parties" sentence (§ 8) does not yet name GitHub for this; that edit bumps
+  the Privacy version and re-prompts every user, so it is the owner's call
+  (`docs/followups.md`).
+- **The update prompt is in the website build only.** The build for the
+  website passes `--dart-define=FEOH_DISTRIBUTION=web`; the Play bundle passes
+  `play`, and a build with neither (dev, CI, iOS) is treated like Play. Only
+  `web` checks for a newer version: Google Play's policy forbids an app from
+  Play updating itself by any route but Play. The prompt is a non-blocking
+  banner that opens `/download` in the browser; the app never downloads or
+  installs anything itself and no build requests `REQUEST_INSTALL_PACKAGES`,
+  which `mobile/scripts/build_android_release.sh` checks on every merged
+  manifest in CI and in the release. The check runs at start and on resume,
+  at most every six hours, and compares the manifest's version_code with the
+  build's own (`FEOH_BUILD_NUMBER`, from the pubspec).
+- **Android developer verification.** From 2027 a certified Android device
+  installs an app from outside Play only if a verified developer registered
+  its package name (§706). `com.feohledger.mobile` was created in the owner's
+  Play Console on 2026-12-07 (#446 step 1), which registers it under that
+  account's verified identity; the owner checks it shows as registered in the
+  Console's Android developer verification page before the first website
+  release.
+
+Rejected: a website APK with its own key (no update path to Play, ever); the
+app downloading and installing the APK itself (needs `REQUEST_INSTALL_PACKAGES`,
+which Play reviews as a high-risk permission, and is exactly the self-update
+Play forbids); building the website APK from the Play bundle with bundletool
+(one more tool for an artifact Gradle builds directly from the same source and
+key).
+
+## 708. The website APK's version comes from our API, which reads GitHub on the server, so no visitor's device contacts GitHub in the background (amends §707)
+
+**Decided:** 2026-12-07 · `backend/app/api/public_mobile.py`, `backend/app/services/android_release.py`, `frontend/src/lib/utils/androidRelease.ts`, `frontend/src/routes/download/`, `mobile/lib/stores/app_update_store.dart`, privacy follow-up from PR #843
+
+§707 had the `/download` page read `android/latest.json` from
+`raw.githubusercontent.com` in the visitor's browser, and the website build of
+the app read the same file from the phone. Each read handed GitHub the
+visitor's IP address and user agent: on every page load and on every update
+check, without the person doing anything. The Privacy Policy names three third
+parties that receive data before anyone configures anything (§ 8: AWS,
+Anthropic, hCaptcha), and GitHub was not one of them. §707 left naming it as an
+owner's call, because the edit bumps the Privacy version and re-prompts every
+user (§495).
+
+Removing the flow is better than disclosing it:
+
+- **The API reads the manifest; the device reads the API.**
+  `GET /api/public/mobile/android-latest` is public by design (the page is for
+  people who have not signed in, and the update check runs before sign-in),
+  carries no identity, tenant or personal data, takes no parameters, and has a
+  per-IP rate limit (`FEOH_ANDROID_RELEASE_RATE_LIMIT_PER_MINUTE`). The server
+  fetches the manifest with `httpx.AsyncClient` (no blocking call on the event
+  loop), a five-second timeout and no redirects, and keeps it in process for
+  ten minutes, so GitHub sees our server, about once per ten minutes per
+  worker, and never a visitor. The page and the app both read this one
+  endpoint, so they still cannot disagree, and a release still shows without
+  a web deploy (within the ten minutes).
+- **Fixed URL, no SSRF.** The source is config
+  (`FEOH_ANDROID_RELEASE_MANIFEST_URL`), and the API refuses to boot unless it
+  is an https `.json` file on `raw.githubusercontent.com` under this repo.
+  Unset, a deployed environment reads the real manifest (no owner step) and
+  local dev, CI and tests are off, answering 404 "not published", so nothing
+  local depends on GitHub (guard rail 7).
+- **Never an unvalidated value.** Schema 1, an `X.Y.Z` version, a positive
+  integer version_code, a 64-hex SHA-256 and an APK link that is exactly an
+  https download of this repo's GitHub Releases under the manifest's own tag
+  (`…/releases/download/mobile-v<version>/<file>.apk`, no query, fragment or
+  escapes; the body is read streamed and capped at 16 KB); the response is rebuilt from
+  those fields, never echoed. A refresh that fails (timeout, 5xx, bad JSON, a
+  refused manifest, or a 404 after a good read, since a release is never
+  unpublished) serves the last good copy, or 503 when there is none, and is
+  retried after a minute rather than on every request. Both clients still run
+  their own parse as a second check.
+- **The click is the visitor's.** The download button still links to the
+  GitHub Release asset. Following it is a navigation the visitor chooses, to a
+  site the note beside the button names: "Clicking the download button
+  downloads the app from GitHub … Until you click it, this page does not
+  contact GitHub." That is the same footing as any outbound link, not
+  background sharing by the service, so GitHub is not a third party the
+  Privacy Policy must name for this, nor a sub-processor: it processes nothing
+  on our behalf (the API's fetch carries no personal data), and the download
+  is the visitor's own request to GitHub. The Privacy text, its version and
+  the sub-processor registers are unchanged, and the follow-up is closed.
+
+Rejected: naming GitHub in the Privacy Policy and keeping the browser read
+(re-prompts every user to disclose a flow that need not exist); serving the
+APK itself from our own bucket (§707's reasons stand: a second AWS role and a
+CloudFront change for a file GitHub already serves, and the download is a
+deliberate click); caching in Redis (the answer is public and tiny, an
+in-process copy per worker costs GitHub a few requests per ten minutes, and it
+adds no shared state to keep in step).

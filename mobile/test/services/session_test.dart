@@ -266,8 +266,14 @@ void main() {
     // singletons — `locale_store.dart` is a device preference (display
     // language), and `sequenced_fetch.dart` is the `SequencedFetch` mixin (a
     // per-store request-sequence helper: no `.instance`, no account data to
-    // clear — the store it's mixed into is what resets).
-    const exempt = {'locale_store.dart', 'sequenced_fetch.dart'};
+    // clear — the store it's mixed into is what resets). `app_update_store.dart`
+    // is device-level too: whether a newer website APK is out is the same for
+    // whoever signs in, and it never holds account data (decisions §707).
+    const exempt = {
+      'app_update_store.dart',
+      'locale_store.dart',
+      'sequenced_fetch.dart',
+    };
     final session = File('lib/services/session.dart').readAsStringSync();
     final body = session.substring(session.indexOf('static void resetStores()'));
 

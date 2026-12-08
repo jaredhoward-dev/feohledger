@@ -1,13 +1,17 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
+import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/exception_store.dart';
+
+import '../support/role_permissions.dart';
 
 http.Response _list(List<Map<String, dynamic>> items) => http.Response(
   jsonEncode({'items': items, 'total': items.length, 'page': 1}),
@@ -555,6 +559,205 @@ void main() {
         expect(store.selectionMode, isTrue);
       },
     );
+  });
+
+  // The whole queue's unresolved count behind the Approvals tab badge and the
+  // Exceptions segment: `GET /api/exceptions/summary`, open + escalated.
+  group('unresolvedTotal', () {
+    http.Response summary({int open = 3, int escalated = 2}) => http.Response(
+          jsonEncode({
+            'open': open,
+            'escalated': escalated,
+            'resolved': 40,
+            'dismissed': 7,
+            'by_type': <String, int>{},
+            'by_severity': <String, int>{},
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+
+    /// Signs in as [roles], then serves [handler] for everything else.
+    Future<void> signIn(
+      List<String> roles,
+      Future<http.Response> Function(http.Request req) handler,
+    ) async {
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.url.path == '/api/auth/login') {
+            return http.Response(jsonEncode({'access_token': 't'}), 200,
+                headers: {'content-type': 'application/json'});
+          }
+          if (req.url.path == '/api/auth/me') {
+            return http.Response(
+              jsonEncode({
+                'id': 'u1',
+                'email': 'a@acme.com',
+                'full_name': 'A',
+                'organization_id': 'o1',
+                'roles': roles,
+                'permissions': systemRolePermissions(roles),
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return handler(req);
+        }),
+      );
+      final result = await AuthStore.instance.login('a@acme.com', 'pw', 'acme');
+      // A failed sign-in would leave canApprove false and every "sends
+      // nothing" assertion below passing for the wrong reason.
+      expect(result.isSuccess, isTrue);
+    }
+
+    setUp(() {
+      // Sign-in stores its token: give the plugin a fake store.
+      TestWidgetsFlutterBinding.ensureInitialized();
+      FlutterSecureStorage.setMockInitialValues({});
+    });
+
+    tearDown(AuthStore.instance.reset);
+
+    test('reads open + escalated from the whole-queue summary', () async {
+      Uri? asked;
+      await signIn(['ap_manager'], (req) async {
+        asked = req.url;
+        return summary();
+      });
+
+      await store.refreshUnresolvedTotal();
+
+      expect(asked!.path, '/api/exceptions/summary');
+      expect(asked!.queryParameters, isEmpty, reason: 'no filter: whole queue');
+      expect(store.unresolvedTotal, 5, reason: 'resolved / dismissed excluded');
+    });
+
+    test('a failed read leaves no number, and no list error', () async {
+      await signIn(['admin'], (req) async => summary());
+      await store.refreshUnresolvedTotal();
+      expect(store.unresolvedTotal, 5);
+
+      ApiClient().debugConfigure(
+        client: MockClient((req) async => http.Response('boom', 500)),
+      );
+      await store.refreshUnresolvedTotal();
+
+      expect(store.unresolvedTotal, isNull, reason: 'not the stale 5');
+      expect(store.loadError, isNull, reason: 'no "couldn\'t refresh"');
+    });
+
+    test('a summary without the counts is no number, not zero', () async {
+      await signIn(['admin'], (req) async => http.Response(
+            jsonEncode({'resolved': 1}),
+            200,
+            headers: {'content-type': 'application/json'},
+          ));
+
+      await store.refreshUnresolvedTotal();
+
+      expect(store.unresolvedTotal, isNull);
+    });
+
+    for (final roles in [
+      ['cfo'],
+      ['ap_clerk'],
+    ]) {
+      test('$roles never sends the request (it would 403)', () async {
+        var summaryReads = 0;
+        await signIn(roles, (req) async {
+          if (req.url.path == '/api/exceptions/summary') summaryReads++;
+          return summary();
+        });
+
+        await store.refreshUnresolvedTotal();
+
+        expect(summaryReads, 0);
+        expect(store.unresolvedTotal, isNull);
+      });
+    }
+
+    test('a read in flight when the session ends lands on nothing', () async {
+      final gate = Completer<void>();
+      await signIn(['ap_manager'], (req) async {
+        await gate.future;
+        return summary();
+      });
+      var notified = 0;
+      void listener() => notified++;
+      store.addListener(listener);
+      addTearDown(() => store.removeListener(listener));
+      final stale = store.refreshUnresolvedTotal();
+
+      store.reset();
+      gate.complete();
+      await stale;
+
+      expect(store.unresolvedTotal, isNull);
+      expect(notified, 0);
+    });
+
+    test('a newer read wins over a slower older one', () async {
+      final first = Completer<http.Response>();
+      var reads = 0;
+      await signIn(['ap_manager'], (req) async {
+        reads++;
+        return reads == 1 ? first.future : summary(open: 1, escalated: 0);
+      });
+
+      final older = store.refreshUnresolvedTotal();
+      await store.refreshUnresolvedTotal();
+      first.complete(summary(open: 9, escalated: 9));
+      await older;
+
+      expect(store.unresolvedTotal, 1);
+    });
+
+    test('resolving an exception re-reads the tally', () async {
+      var open = 3;
+      var summaryReads = 0;
+      await signIn(['ap_manager'], (req) async {
+        if (req.url.path == '/api/exceptions/summary') {
+          summaryReads++;
+          return summary(open: open, escalated: 0);
+        }
+        if (req.method == 'POST' && req.url.path.endsWith('/resolve')) {
+          open = 2;
+          return http.Response(jsonEncode({'id': '1', 'status': 'resolved'}),
+              200, headers: {'content-type': 'application/json'});
+        }
+        return _list([_exceptionJson('1', status: 'resolved')]);
+      });
+      await store.refreshUnresolvedTotal();
+      expect(store.unresolvedTotal, 3);
+
+      expect(await store.resolve('1'), isTrue);
+
+      expect(summaryReads, 2);
+      expect(store.unresolvedTotal, 2);
+    });
+
+    test('a bulk resolve re-reads the tally', () async {
+      var summaryReads = 0;
+      await signIn(['admin'], (req) async {
+        if (req.url.path == '/api/exceptions/summary') {
+          summaryReads++;
+          return summary(open: 1, escalated: 0);
+        }
+        if (req.url.path.endsWith('/bulk/resolve')) {
+          return http.Response(
+              jsonEncode({'updated': 1, 'skipped': <Object>[]}), 200,
+              headers: {'content-type': 'application/json'});
+        }
+        return _list(<Map<String, dynamic>>[]);
+      });
+      store.enterSelectionMode('1');
+
+      await store.bulkResolveSelected();
+
+      expect(summaryReads, 1);
+      expect(store.unresolvedTotal, 1);
+    });
   });
 }
 

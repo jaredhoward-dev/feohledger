@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 
 import 'package:feohledger_mobile/api/endpoints.dart';
 import 'package:feohledger_mobile/models/organization.dart';
+import 'package:feohledger_mobile/utils/sequenced_fetch.dart';
 
 /// The org's reporting (base) currency, for **aggregate** figures the server
 /// denominates in it without naming it.
@@ -33,16 +34,31 @@ import 'package:feohledger_mobile/models/organization.dart';
 /// Callers pass it straight to `utils/money.dart`, which renders a bare
 /// grouped figure for a `null` code.
 ///
+/// **It also keeps the organization's display [name]** from the same read, for
+/// the workspace bar every tab root carries (`WorkspaceAppBar`). No response
+/// the app receives at sign-in or session restore names the organization
+/// (`/auth/me` carries only its id), and this is the one read of
+/// `GET /api/organization` every role makes — the route is
+/// `get_current_user`, and `name` sits outside the role-projected `settings`.
+/// The home shell loads it once per session start (`HomeScreen.initState`).
+///
 /// Not offline-cached: it is one small field on a privileged configuration
 /// read, re-resolved per session, and a stale currency code mislabels every
-/// figure on the screen rather than merely ageing it.
+/// figure on the screen rather than merely ageing it. The name follows the
+/// same rule, so an offline launch shows the bar's fallback, the tenant slug.
 class OrgCurrencyStore extends ChangeNotifier {
   static final OrgCurrencyStore instance = OrgCurrencyStore._();
   OrgCurrencyStore._();
 
   String? _currency;
+  String? _name;
   Future<void>? _inflight;
   bool _loaded = false;
+
+  /// The session a load belongs to. [reset] moves it on, so a read still in
+  /// flight when the session ended lands on nothing: its org's name and
+  /// currency never reach the next account on the device.
+  final RequestSequence _session = RequestSequence();
 
   /// The resolved ISO 4217 code, or `null` for "not proven" — either not
   /// loaded yet or genuinely unset on the org.
@@ -51,6 +67,11 @@ class OrgCurrencyStore extends ChangeNotifier {
   /// Has a successful load settled the question? False while in flight and
   /// after a failure, so a later screen can retry.
   bool get loaded => _loaded;
+
+  /// The organization's display name (`GET /api/organization`'s `name`), or
+  /// `null` until a load lands, after a failed one, or when the server sent a
+  /// blank name. Callers fall back to the tenant slug.
+  String? get name => _name;
 
   /// Resolve once per session. Safe to call from any screen's `initState`;
   /// concurrent callers share the one in-flight request.
@@ -64,16 +85,24 @@ class OrgCurrencyStore extends ChangeNotifier {
   }
 
   Future<void> _load() async {
+    final session = _session.current;
     try {
       final settings = await OrganizationApi.get();
+      // The session ended while this was in flight: it answers for an
+      // account that is gone.
+      if (!_session.isCurrent(session)) return;
       _currency = settings.resolvedReportingCurrency;
+      final name = settings.name.trim();
+      _name = name.isEmpty ? null : name;
       _loaded = true;
       notifyListeners();
     } catch (_) {
       // Transient failure, or a signed-out race. Keep `null` — a figure with
-      // no symbol is the correct rendering of "we were never told".
+      // no symbol is the correct rendering of "we were never told", and a bar
+      // with no name shows the tenant slug.
     } finally {
-      _inflight = null;
+      // A newer session may already have a load of its own in flight.
+      if (_session.isCurrent(session)) _inflight = null;
     }
   }
 
@@ -81,9 +110,15 @@ class OrgCurrencyStore extends ChangeNotifier {
   /// `SessionManager.endSession` — these are process-lifetime singletons, so
   /// without this the next account on the device would format its figures in
   /// the previous tenant's currency. Tests use it to decouple from run order.
+  ///
+  /// Moves [_session] on rather than rewinding it, so the token a stale load
+  /// holds can never come round again for the next session's load.
   void reset() {
+    _session.next();
     _currency = null;
+    _name = null;
     _loaded = false;
     _inflight = null;
+    notifyListeners();
   }
 }

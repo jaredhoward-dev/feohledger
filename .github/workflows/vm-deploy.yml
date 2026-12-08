@@ -75,6 +75,7 @@ jobs:
       vars.VM_DEPLOY_ENABLED == 'true'
       && vars.FRONTEND_PUBLISH_ENABLED == 'true'
       && !(github.event_name == 'release' && github.event.release.prerelease)
+      && !startsWith(github.event.release.tag_name, 'mobile-v')
     timeout-minutes: 20
     defaults:
       run:
@@ -153,12 +154,16 @@ jobs:
     # SPA cannot be built would leave the edge on an older UI than the API.
     needs: build-frontend
     # Repository variable, not environment-scoped, so it is readable before the
-    # environment gate. Prereleases are not production releases.
+    # environment gate. Prereleases are not production releases, and neither is
+    # a `mobile-v*` release: mobile-release.yml publishes the Android app on
+    # one, and editing or re-publishing it by hand must not deploy the VM
+    # (decisions §707).
     if: >-
       !cancelled()
       && (needs.build-frontend.result == 'success' || needs.build-frontend.result == 'skipped')
       && vars.VM_DEPLOY_ENABLED == 'true'
       && !(github.event_name == 'release' && github.event.release.prerelease)
+      && !startsWith(github.event.release.tag_name, 'mobile-v')
     # deploy.sh builds the backend image and migrates every tenant on a
     # t4g.medium (the SPA build left the VM in §364). Worst case on the SSM
     # side is 5 min to deliver + 45 min to run (the document's timeout,

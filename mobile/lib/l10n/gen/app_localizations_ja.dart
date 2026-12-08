@@ -12,9 +12,6 @@ class AppLocalizationsJa extends AppLocalizations {
   AppLocalizationsJa([String locale = 'ja']) : super(locale);
 
   @override
-  String get navDashboard => 'ダッシュボード';
-
-  @override
   String get navInvoices => '請求書';
 
   @override
@@ -24,16 +21,10 @@ class AppLocalizationsJa extends AppLocalizations {
   String get navApprovals => '承認';
 
   @override
-  String get navExceptions => '例外';
-
-  @override
   String get navVendors => '取引先';
 
   @override
   String get navPay => '支払';
-
-  @override
-  String get navPayments => '支払い';
 
   @override
   String get navSettings => '設定';
@@ -104,9 +95,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get settingsLanguageSystem => 'システムの既定値';
-
-  @override
-  String get dashboardTitle => 'ダッシュボード';
 
   @override
   String get dashboardTotalInvoices => '請求書合計';
@@ -218,9 +206,6 @@ class AppLocalizationsJa extends AppLocalizations {
     );
     return '$_temp0';
   }
-
-  @override
-  String get invoicesTitle => '請求書';
 
   @override
   String get invoicesSearchHint => '請求書を検索…';
@@ -406,9 +391,6 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get exceptionsTitle => '例外';
-
-  @override
   String get exceptionsFilterOpen => '未処理';
 
   @override
@@ -448,9 +430,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get exceptionActionFailed => '操作に失敗しました';
 
   @override
-  String get paymentsTitle => '支払い';
-
-  @override
   String get paymentsEmpty => '支払いはありません';
 
   @override
@@ -472,9 +451,6 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get paymentStatusCancelled => 'キャンセル済み';
-
-  @override
-  String get approvalsTitle => '承認待ち';
 
   @override
   String get approvalsAllCaughtUp => 'すべて完了しました！';
@@ -2688,42 +2664,6 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get settingsProcurement => '調達';
-
-  @override
-  String get settingsInspections => '品質検査';
-
-  @override
-  String get settingsInspectionsHint => '4 ウェイ照合の検査を登録・確認';
-
-  @override
-  String get settingsAdministration => '管理';
-
-  @override
-  String get settingsAdminUsers => 'ユーザー管理';
-
-  @override
-  String get settingsAdminUsersHint => 'ロール、ユーザーの有効化 / 無効化';
-
-  @override
-  String get settingsAdminOrg => '組織設定';
-
-  @override
-  String get settingsAdminOrgHint => '会社プロフィール、請求書の既定値';
-
-  @override
-  String get settingsAdminWorkflows => 'ワークフロー';
-
-  @override
-  String get settingsAdminWorkflowsHint => 'ワークフロー定義とステップを表示';
-
-  @override
-  String get settingsAdaptive => '適応型ワークフロー';
-
-  @override
-  String get settingsAdaptiveHint => '承認パターン、異常、推奨';
-
-  @override
   String get settingsHelp => 'ヘルプ';
 
   @override
@@ -4598,9 +4538,6 @@ class AppLocalizationsJa extends AppLocalizations {
   String get grRecordFailed => '入荷を登録できませんでした';
 
   @override
-  String get settingsGoodsReceipt => '入荷を登録';
-
-  @override
   String codedRefusalGoodsReceiptPoCancelled(String poNumber) {
     return '発注書 $poNumber は取り消されているため、入荷を登録できません。';
   }
@@ -4628,9 +4565,6 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get codedRefusalGoodsReceiptIdempotencyReused =>
       'このリクエストはすでに別の発注書に使われています。フォームを開き直して、もう一度お試しください。';
-
-  @override
-  String get settingsGoodsReceiptHint => '発注書に対する入荷を登録';
 
   @override
   String get grRecordSegregationNote =>
@@ -5347,4 +5281,95 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get codedRefusalSensitiveStepUpUnavailable =>
       'この操作には二要素認証が必要ですが、この環境では有効になっていません。';
+
+  @override
+  String get updateAvailableTitle => '新しいバージョンがあります';
+
+  @override
+  String updateAvailableMessage(String version) {
+    return 'FeohLedger のバージョン $version をダウンロードできます。';
+  }
+
+  @override
+  String get updateAvailableLater => '後で';
+
+  @override
+  String get updateAvailableDownload => 'ダウンロード';
+
+  @override
+  String updateAvailableDownloadLabel(String version) {
+    return 'バージョン $version をダウンロード';
+  }
+
+  @override
+  String get navHome => 'ホーム';
+
+  @override
+  String get navMore => 'その他';
+
+  @override
+  String get approvalsSegmentToApprove => '承認待ち';
+
+  @override
+  String get approvalsSegmentExceptions => '例外';
+
+  @override
+  String get payTabHistory => '履歴';
+
+  @override
+  String get moreSectionLookUp => '参照';
+
+  @override
+  String get moreSectionReceiving => '入荷';
+
+  @override
+  String get moreSectionSetUp => 'このワークスペースの設定';
+
+  @override
+  String get moreSectionYou => '個人';
+
+  @override
+  String get moreInspections => '品質検査';
+
+  @override
+  String get moreRecordGoodsReceipt => '入荷を登録';
+
+  @override
+  String get moreUsers => 'ユーザー';
+
+  @override
+  String get moreWorkspaceSettings => 'ワークスペース設定';
+
+  @override
+  String get moreApprovalWorkflows => '承認ワークフロー';
+
+  @override
+  String get moreAdaptiveRules => '適応ルール';
+
+  @override
+  String approvalsBadgeToApprove(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '承認待ちの請求書 $count 件',
+      zero: '承認待ちの請求書はありません',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgeExceptions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '未解決の例外 $count 件',
+      zero: '未解決の例外はありません',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgePair(String first, String second) {
+    return '$first、$second';
+  }
 }

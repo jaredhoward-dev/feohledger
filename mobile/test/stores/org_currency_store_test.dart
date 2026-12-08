@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter_test/flutter_test.dart';
@@ -264,5 +265,81 @@ void main() {
         expect(store.loaded, isFalse);
       },
     );
+  });
+
+  // The workspace bar's title (`WorkspaceAppBar`): the same read, which every
+  // role makes, keeps the organization's display name.
+  group('OrgCurrencyStore.name', () {
+    final store = OrgCurrencyStore.instance;
+
+    setUp(store.reset);
+
+    test('keeps the display name the read returns', () async {
+      ApiClient().debugConfigure(
+        client: MockClient((req) async => _ok(_orgJson({}))),
+      );
+
+      expect(store.name, isNull, reason: 'nothing until the read lands');
+      await store.ensureLoaded();
+
+      expect(store.name, 'Acme Corp');
+    });
+
+    test('a blank name is no name, so the bar falls back to the slug',
+        () async {
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => _ok({..._orgJson({}), 'name': '   '}),
+        ),
+      );
+
+      await store.ensureLoaded();
+
+      expect(store.name, isNull);
+    });
+
+    test('a failed read leaves no name', () async {
+      ApiClient().debugConfigure(
+        client: MockClient((req) async => http.Response('boom', 500)),
+      );
+
+      await store.ensureLoaded();
+
+      expect(store.name, isNull);
+      expect(store.loaded, isFalse, reason: 'a later screen may retry');
+    });
+
+    test('reset drops the name with the session', () async {
+      ApiClient().debugConfigure(
+        client: MockClient((req) async => _ok(_orgJson({}))),
+      );
+      await store.ensureLoaded();
+      expect(store.name, 'Acme Corp');
+
+      store.reset();
+
+      expect(store.name, isNull);
+    });
+
+    test('a read still in flight when the session ends lands on nothing',
+        () async {
+      final gate = Completer<void>();
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          await gate.future;
+          return _ok(_orgJson({'reporting_currency': 'GBP'}));
+        }),
+      );
+      final stale = store.ensureLoaded();
+
+      // Signed out while the read was in flight.
+      store.reset();
+      gate.complete();
+      await stale;
+
+      expect(store.name, isNull);
+      expect(store.currency, isNull);
+      expect(store.loaded, isFalse);
+    });
   });
 }

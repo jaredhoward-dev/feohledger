@@ -14,10 +14,12 @@ import 'package:feohledger_mobile/screens/payments_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/stores/payment_store.dart';
 
-Widget _localized(Widget home) => MaterialApp(
+/// The history list is a page of the Pay tab's tab view, with no scaffold of
+/// its own: the test hosts it in one, as `PaymentQueueScreen` does.
+Widget _localized(Widget page) => MaterialApp(
       localizationsDelegates: appLocalizationsDelegates,
       supportedLocales: AppLocalizations.supportedLocales,
-      home: home,
+      home: Scaffold(body: page),
     );
 
 http.Response _list(List<Map<String, dynamic>> items) => http.Response(
@@ -92,7 +94,9 @@ void main() {
     await _pumpUntil(tester, find.text('No payments'));
   });
 
-  testWidgets('renders the app bar title', (tester) async {
+  // A page of the Pay tab, under the Pay screen's own bar and tabs: an app
+  // bar here would stack a second one inside the tab view.
+  testWidgets('draws no app bar of its own', (tester) async {
     ApiClient().debugConfigure(
       client: MockClient((req) async => _list([])),
     );
@@ -100,7 +104,7 @@ void main() {
     await tester.pumpWidget(_localized(const PaymentsScreen()));
     await _pumpUntil(tester, find.text('No payments'));
 
-    expect(find.widgetWithText(AppBar, 'Payments'), findsOneWidget);
+    expect(find.byType(AppBar), findsNothing);
   });
 
   testWidgets('renders an empty state when there are no payments',
@@ -281,7 +285,7 @@ void main() {
         locale: const Locale('de'),
         localizationsDelegates: appLocalizationsDelegates,
         supportedLocales: AppLocalizations.supportedLocales,
-        home: const PaymentsScreen(),
+        home: const Scaffold(body: PaymentsScreen()),
       ),
     );
     await _pumpUntil(tester, find.byType(ListTile));

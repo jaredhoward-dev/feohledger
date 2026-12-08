@@ -65,8 +65,10 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
       // notice read, as for any row with nowhere to go.
       Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) =>
-              PaymentQueueScreen(initialTab: 1, focusRunId: n.entityId),
+          builder: (_) => PaymentQueueScreen(
+            initialTab: PaymentQueueScreen.runsTab,
+            focusRunId: n.entityId,
+          ),
         ),
       );
     }

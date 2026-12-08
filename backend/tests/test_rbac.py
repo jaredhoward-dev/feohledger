@@ -188,6 +188,15 @@ PUBLIC_BY_DESIGN: tuple[PublicProbe, ...] = (
     ),
     PublicProbe(
         "GET",
+        "/public/mobile/android-latest",
+        "/api/public/mobile/android-latest",
+        "The website APK's current release manifest (decisions §708), read from "
+        "GitHub by the server so no visitor's device contacts GitHub. For the "
+        "signed-out /download page and the app's pre-sign-in update check; no "
+        "identity, tenant or personal data; per-IP rate-limited.",
+    ),
+    PublicProbe(
+        "GET",
         "/v1/openapi.json",
         "/api/v1/openapi.json",
         "Published OpenAPI contract for the public /api/v1 surface — public to "

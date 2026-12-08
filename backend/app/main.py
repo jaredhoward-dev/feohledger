@@ -65,6 +65,7 @@ from app.api import (
     portal_auth,
     positive_pay,
     privacy,
+    public_mobile,
     purchase_orders,
     recurring,
     reports,
@@ -840,6 +841,9 @@ app.include_router(payments.router, prefix="/api")
 app.include_router(signup.router, prefix="/api")
 # Public "email me my workspace address" (decisions §518).
 app.include_router(workspace_lookup.router, prefix="/api")
+# Public: the website APK's current release, read from GitHub by the server
+# so no visitor's device contacts GitHub (decisions §708).
+app.include_router(public_mobile.router, prefix="/api")
 app.include_router(auth_sso.router, prefix="/api")
 app.include_router(auth_saml.router, prefix="/api")
 app.include_router(billing.router, prefix="/api")

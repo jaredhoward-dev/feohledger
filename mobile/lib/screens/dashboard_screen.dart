@@ -10,8 +10,8 @@ import 'package:feohledger_mobile/widgets/cash_flow_button.dart';
 import 'package:feohledger_mobile/widgets/kpi_card.dart';
 import 'package:feohledger_mobile/widgets/kpi_grid.dart';
 import 'package:feohledger_mobile/widgets/load_error_state.dart';
-import 'package:feohledger_mobile/widgets/notification_bell.dart';
 import 'package:feohledger_mobile/widgets/partial_conversion_note.dart';
+import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
 class DashboardScreen extends StatefulWidget {
   /// Opens the Invoices tab on its Overdue quick view, the rows the Overdue
@@ -38,10 +38,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return Scaffold(
-      appBar: AppBar(
-        title: Text(l.dashboardTitle),
-        actions: const [CashFlowButton(), NotificationBell()],
-      ),
+      // The Home tab's root: the workspace bar, the cash-flow action before
+      // its notification bell.
+      appBar: const WorkspaceAppBar(actions: [CashFlowButton()]),
       body: ListenableBuilder(
         listenable: DashboardStore.instance,
         builder: (context, _) {

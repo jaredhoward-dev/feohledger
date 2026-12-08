@@ -10,7 +10,7 @@ the place to check before raising either.
 | Node | **24** (Active LTS, EOL 2028-04-30) | `node-version:` on every `setup-node` step in `.github/workflows/` — `ci.yml`, `web-bundle-budget`, `compliance-drift`, `vm-deploy`, `audit`, `dependabot-lockfile` |
 | pnpm | **10.12.4** | `packageManager` in the root **and** `frontend/package.json`; no workflow passes a `version:` input |
 | Python | **3.12+** | `backend/pyproject.toml` |
-| Flutter | **3.50.0** | `environment.flutter` in `mobile/pubspec.yaml`, the one source: every `subosito/flutter-action` step in `ci.yml` (×2) and `mobile-release.yml` (×2) reads it through `flutter-version-file`. Pub enforces only its lower bound, so a newer local SDK still resolves |
+| Flutter | **3.50.0** | `environment.flutter` in `mobile/pubspec.yaml`, the one source: every `subosito/flutter-action` step in `ci.yml` (×3) and `mobile-release.yml` (×3) reads it through `flutter-version-file`. Pub enforces only its lower bound, so a newer local SDK still resolves |
 | Dart | **^3.14.0** | `environment.sdk` in `mobile/pubspec.yaml` (Flutter 3.50.0 ships Dart 3.14.0) |
 
 There is no `.nvmrc` and no `engines` block in either `package.json`, so the
@@ -239,6 +239,8 @@ build time.
 | `FEOH_SLUG_CHECK_RATE_LIMIT_PER_HOUR` | `120`                                                      | Max `/signup/slug-check` per IP per hour (anti-enumeration) |
 | `FEOH_WORKSPACE_LOOKUP_RATE_LIMIT_PER_HOUR` | `5`                                                  | Max `POST /workspace-lookup` ("email me my workspace address") per IP per hour. Not behind `FEOH_SIGNUP_ENABLED`. See [self-service-signup.md](self-service-signup.md) § Forgot your workspace, `decisions.md` §518 |
 | `FEOH_WORKSPACE_LOOKUP_EMAIL_RATE_LIMIT_PER_HOUR` | `3`                                            | Max `POST /workspace-lookup` per target address per hour (anti email-bombing; a known and an unknown address are capped alike) |
+| `FEOH_ANDROID_RELEASE_MANIFEST_URL` | unset | The website APK's release manifest the API reads from GitHub for `GET /api/public/mobile/android-latest`, so no visitor's device contacts GitHub (decisions §708). Unset: the real file (`raw.githubusercontent.com/jaredhoward-dev/feohledger/mobile-releases/android/latest.json`) on a deployed environment, off in development / CI / test. Empty: off anywhere (the route answers 404 `android_release_not_published`; `.env.development` sets it empty). Any other value must be an https `.json` file on `raw.githubusercontent.com` under this repo, or the API refuses to boot (no SSRF). No secret. |
+| `FEOH_ANDROID_RELEASE_RATE_LIMIT_PER_MINUTE` | `30` | Per-IP cap on `GET /api/public/mobile/android-latest` (60-second window). Composes with `FEOH_RATE_LIMIT_ENABLED`. |
 | `FEOH_ENVIRONMENT`      | `development`                                                            | Deployment discriminator; non-dev values turn on prod guards (captcha keys and a `FEOH_TRUSTED_PROXY_CIDRS` decision required to boot) |
 | `FEOH_RAG_ENABLED`      | `true`                                                                   | RAG retrieval of similar invoices as few-shot examples |
 | `FEOH_RAG_TOP_K`        | `3`                                                                      | Number of semantic neighbors retrieved per extraction |

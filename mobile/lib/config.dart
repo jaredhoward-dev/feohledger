@@ -36,6 +36,33 @@ class AppConfig {
   /// sender ships. Read through `PushService.live`, the one gate.
   static const bool pushLive = bool.fromEnvironment('FEOH_PUSH_LIVE');
 
+  /// Which channel this build is distributed through: `web` for the signed
+  /// APK offered on the website, `play` for the Google Play bundle, empty for
+  /// dev, CI and iOS builds. Set per build with
+  /// `--dart-define=FEOH_DISTRIBUTION=web`. Only `web` turns on the in-app
+  /// new-version prompt (`AppUpdateStore`, decisions §707): a website install
+  /// never updates itself, while Play forbids an app updating itself outside
+  /// Play. A build missing the flag never prompts — the fail-safe direction.
+  static const String distribution = String.fromEnvironment(
+    'FEOH_DISTRIBUTION',
+  );
+
+  /// This build's own Android versionCode (the `+N` of `pubspec.yaml`'s
+  /// `version`), passed by the release job as
+  /// `--dart-define=FEOH_BUILD_NUMBER=N`. The new-version check compares the
+  /// published manifest's `version_code` against it; 0 means unknown, and an
+  /// unknown build never checks.
+  static const int buildNumber = int.fromEnvironment('FEOH_BUILD_NUMBER');
+
+  /// Where the website build checks for a newer version: OUR API's public
+  /// copy of the release manifest (`GET /api/public/mobile/android-latest`,
+  /// decisions §708), the same endpoint the website's download page reads.
+  /// The server reads the manifest from GitHub, so the phone never contacts
+  /// GitHub in the background. Derived from [apiUrl] on every read, so it
+  /// follows the API origin this build talks to; fetched with no credentials,
+  /// tenant or identifiers.
+  static String get androidReleaseUrl => '$apiUrl/public/mobile/android-latest';
+
   /// The host workspaces live under, from [publicWebUrl] (`feohledger.com`
   /// from `https://feohledger.com`; a leading `www.` is dropped). The sign-in
   /// screen shows it as the example address (`yourcompany.feohledger.com`) so
@@ -49,4 +76,8 @@ class AppConfig {
 
   static String get termsUrl => '$publicWebUrl/legal/terms';
   static String get privacyUrl => '$publicWebUrl/legal/privacy';
+
+  /// The website's download page, where the new-version prompt sends the
+  /// reader (the page verifies and offers the signed APK).
+  static String get downloadPageUrl => '$publicWebUrl/download';
 }

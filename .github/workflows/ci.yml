@@ -646,8 +646,11 @@ jobs:
           distribution: temurin
           java-version: "21"
 
+      # The release's own build script (decisions §707): the website build,
+      # debug-signed here (no key), and it fails if any merged manifest asks
+      # for REQUEST_INSTALL_PACKAGES, which a plugin could slip in.
       - name: Build APK
-        run: flutter build apk --release
+        run: scripts/build_android_release.sh apk web
 
   # The iOS half of the Mobile job above, which runs on Linux and never touches
   # Xcode. Without this, the only iOS build is mobile-release.yml's, which runs
