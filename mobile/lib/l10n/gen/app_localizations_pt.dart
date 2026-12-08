@@ -12,28 +12,19 @@ class AppLocalizationsPt extends AppLocalizations {
   AppLocalizationsPt([String locale = 'pt']) : super(locale);
 
   @override
-  String get navDashboard => 'Painel';
-
-  @override
   String get navInvoices => 'Faturas';
 
   @override
   String get navContracts => 'Contratos';
 
   @override
-  String get navApprovals => 'Aprovações';
-
-  @override
-  String get navExceptions => 'Exceções';
+  String get navApprovals => 'Aprovar';
 
   @override
   String get navVendors => 'Fornecedores';
 
   @override
   String get navPay => 'Pagar';
-
-  @override
-  String get navPayments => 'Pagamentos';
 
   @override
   String get navSettings => 'Configurações';
@@ -106,9 +97,6 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get settingsLanguageSystem => 'Padrão do sistema';
-
-  @override
-  String get dashboardTitle => 'Painel';
 
   @override
   String get dashboardTotalInvoices => 'Total de faturas';
@@ -228,9 +216,6 @@ class AppLocalizationsPt extends AppLocalizations {
     );
     return '$_temp0';
   }
-
-  @override
-  String get invoicesTitle => 'Faturas';
 
   @override
   String get invoicesSearchHint => 'Pesquisar faturas…';
@@ -426,9 +411,6 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
-  String get exceptionsTitle => 'Exceções';
-
-  @override
   String get exceptionsFilterOpen => 'Abertas';
 
   @override
@@ -468,9 +450,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String get exceptionActionFailed => 'Falha na ação';
 
   @override
-  String get paymentsTitle => 'Pagamentos';
-
-  @override
   String get paymentsEmpty => 'Nenhum pagamento';
 
   @override
@@ -492,9 +471,6 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get paymentStatusCancelled => 'Cancelado';
-
-  @override
-  String get approvalsTitle => 'Aprovações pendentes';
 
   @override
   String get approvalsAllCaughtUp => 'Tudo em dia!';
@@ -2843,45 +2819,6 @@ class AppLocalizationsPt extends AppLocalizations {
   }
 
   @override
-  String get settingsProcurement => 'Compras';
-
-  @override
-  String get settingsInspections => 'Inspeções de qualidade';
-
-  @override
-  String get settingsInspectionsHint =>
-      'Registrar e consultar inspeções da conciliação de 4 vias';
-
-  @override
-  String get settingsAdministration => 'Administração';
-
-  @override
-  String get settingsAdminUsers => 'Gestão de usuários';
-
-  @override
-  String get settingsAdminUsersHint => 'Papéis, ativar / desativar usuários';
-
-  @override
-  String get settingsAdminOrg => 'Configurações da organização';
-
-  @override
-  String get settingsAdminOrgHint => 'Perfil da empresa, padrões de fatura';
-
-  @override
-  String get settingsAdminWorkflows => 'Fluxos de trabalho';
-
-  @override
-  String get settingsAdminWorkflowsHint =>
-      'Ver definições de fluxo e suas etapas';
-
-  @override
-  String get settingsAdaptive => 'Fluxos adaptativos';
-
-  @override
-  String get settingsAdaptiveHint =>
-      'Padrões de aprovação, anomalias, sugestões';
-
-  @override
   String get settingsHelp => 'Ajuda';
 
   @override
@@ -4808,9 +4745,6 @@ class AppLocalizationsPt extends AppLocalizations {
   String get grRecordFailed => 'Falha ao registrar o recebimento';
 
   @override
-  String get settingsGoodsReceipt => 'Registrar recebimento';
-
-  @override
   String codedRefusalGoodsReceiptPoCancelled(String poNumber) {
     return 'O pedido de compra $poNumber está cancelado; nada pode ser recebido nele.';
   }
@@ -4839,10 +4773,6 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get codedRefusalGoodsReceiptIdempotencyReused =>
       'Esta solicitação já foi usada para outro pedido de compra. Abra o formulário de novo e tente outra vez.';
-
-  @override
-  String get settingsGoodsReceiptHint =>
-      'Registrar uma entrega de um pedido de compra';
 
   @override
   String get grRecordSegregationNote =>
@@ -5635,14 +5565,85 @@ class AppLocalizationsPt extends AppLocalizations {
   String updateAvailableDownloadLabel(String version) {
     return 'Transferir a versão $version';
   }
+
+  @override
+  String get navHome => 'Início';
+
+  @override
+  String get navMore => 'Mais';
+
+  @override
+  String get approvalsSegmentToApprove => 'Por aprovar';
+
+  @override
+  String get approvalsSegmentExceptions => 'Exceções';
+
+  @override
+  String get payTabHistory => 'Histórico';
+
+  @override
+  String get moreSectionLookUp => 'Consultar';
+
+  @override
+  String get moreSectionReceiving => 'Recebimento';
+
+  @override
+  String get moreSectionSetUp => 'Configurar este espaço de trabalho';
+
+  @override
+  String get moreSectionYou => 'Você';
+
+  @override
+  String get moreInspections => 'Inspeções';
+
+  @override
+  String get moreRecordGoodsReceipt => 'Registrar recebimento';
+
+  @override
+  String get moreUsers => 'Usuários';
+
+  @override
+  String get moreWorkspaceSettings => 'Configurações do espaço de trabalho';
+
+  @override
+  String get moreApprovalWorkflows => 'Fluxos de aprovação';
+
+  @override
+  String get moreAdaptiveRules => 'Regras adaptativas';
+
+  @override
+  String approvalsBadgeToApprove(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count faturas por aprovar',
+      one: '1 fatura por aprovar',
+      zero: 'nenhuma fatura por aprovar',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgeExceptions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count exceções em aberto',
+      one: '1 exceção em aberto',
+      zero: 'nenhuma exceção em aberto',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgePair(String first, String second) {
+    return '$first, $second';
+  }
 }
 
 /// The translations for Portuguese, as used in Brazil (`pt_BR`).
 class AppLocalizationsPtBr extends AppLocalizationsPt {
   AppLocalizationsPtBr() : super('pt_BR');
-
-  @override
-  String get navDashboard => 'Painel';
 
   @override
   String get navInvoices => 'Faturas';
@@ -5651,19 +5652,13 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get navContracts => 'Contratos';
 
   @override
-  String get navApprovals => 'Aprovações';
-
-  @override
-  String get navExceptions => 'Exceções';
+  String get navApprovals => 'Aprovar';
 
   @override
   String get navVendors => 'Fornecedores';
 
   @override
   String get navPay => 'Pagar';
-
-  @override
-  String get navPayments => 'Pagamentos';
 
   @override
   String get navSettings => 'Configurações';
@@ -5736,9 +5731,6 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get settingsLanguageSystem => 'Padrão do sistema';
-
-  @override
-  String get dashboardTitle => 'Painel';
 
   @override
   String get dashboardTotalInvoices => 'Total de faturas';
@@ -5858,9 +5850,6 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
     );
     return '$_temp0';
   }
-
-  @override
-  String get invoicesTitle => 'Faturas';
 
   @override
   String get invoicesSearchHint => 'Pesquisar faturas…';
@@ -6056,9 +6045,6 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   }
 
   @override
-  String get exceptionsTitle => 'Exceções';
-
-  @override
   String get exceptionsFilterOpen => 'Abertas';
 
   @override
@@ -6098,9 +6084,6 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get exceptionActionFailed => 'Falha na ação';
 
   @override
-  String get paymentsTitle => 'Pagamentos';
-
-  @override
   String get paymentsEmpty => 'Nenhum pagamento';
 
   @override
@@ -6122,9 +6105,6 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get paymentStatusCancelled => 'Cancelado';
-
-  @override
-  String get approvalsTitle => 'Aprovações pendentes';
 
   @override
   String get approvalsAllCaughtUp => 'Tudo em dia!';
@@ -8473,45 +8453,6 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   }
 
   @override
-  String get settingsProcurement => 'Compras';
-
-  @override
-  String get settingsInspections => 'Inspeções de qualidade';
-
-  @override
-  String get settingsInspectionsHint =>
-      'Registrar e consultar inspeções da conciliação de 4 vias';
-
-  @override
-  String get settingsAdministration => 'Administração';
-
-  @override
-  String get settingsAdminUsers => 'Gestão de usuários';
-
-  @override
-  String get settingsAdminUsersHint => 'Papéis, ativar / desativar usuários';
-
-  @override
-  String get settingsAdminOrg => 'Configurações da organização';
-
-  @override
-  String get settingsAdminOrgHint => 'Perfil da empresa, padrões de fatura';
-
-  @override
-  String get settingsAdminWorkflows => 'Fluxos de trabalho';
-
-  @override
-  String get settingsAdminWorkflowsHint =>
-      'Ver definições de fluxo e suas etapas';
-
-  @override
-  String get settingsAdaptive => 'Fluxos adaptativos';
-
-  @override
-  String get settingsAdaptiveHint =>
-      'Padrões de aprovação, anomalias, sugestões';
-
-  @override
   String get settingsHelp => 'Ajuda';
 
   @override
@@ -10438,9 +10379,6 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get grRecordFailed => 'Falha ao registrar o recebimento';
 
   @override
-  String get settingsGoodsReceipt => 'Registrar recebimento';
-
-  @override
   String codedRefusalGoodsReceiptPoCancelled(String poNumber) {
     return 'O pedido de compra $poNumber está cancelado; nada pode ser recebido nele.';
   }
@@ -10469,10 +10407,6 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get codedRefusalGoodsReceiptIdempotencyReused =>
       'Esta solicitação já foi usada para outro pedido de compra. Abra o formulário de novo e tente outra vez.';
-
-  @override
-  String get settingsGoodsReceiptHint =>
-      'Registrar uma entrega de um pedido de compra';
 
   @override
   String get grRecordSegregationNote =>
@@ -11264,5 +11198,79 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String updateAvailableDownloadLabel(String version) {
     return 'Baixar a versão $version';
+  }
+
+  @override
+  String get navHome => 'Início';
+
+  @override
+  String get navMore => 'Mais';
+
+  @override
+  String get approvalsSegmentToApprove => 'Para aprovar';
+
+  @override
+  String get approvalsSegmentExceptions => 'Exceções';
+
+  @override
+  String get payTabHistory => 'Histórico';
+
+  @override
+  String get moreSectionLookUp => 'Consultar';
+
+  @override
+  String get moreSectionReceiving => 'Recebimento';
+
+  @override
+  String get moreSectionSetUp => 'Configurar este espaço de trabalho';
+
+  @override
+  String get moreSectionYou => 'Você';
+
+  @override
+  String get moreInspections => 'Inspeções';
+
+  @override
+  String get moreRecordGoodsReceipt => 'Registrar recebimento';
+
+  @override
+  String get moreUsers => 'Usuários';
+
+  @override
+  String get moreWorkspaceSettings => 'Configurações do espaço de trabalho';
+
+  @override
+  String get moreApprovalWorkflows => 'Fluxos de aprovação';
+
+  @override
+  String get moreAdaptiveRules => 'Regras adaptativas';
+
+  @override
+  String approvalsBadgeToApprove(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count faturas para aprovar',
+      one: '1 fatura para aprovar',
+      zero: 'nenhuma fatura para aprovar',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgeExceptions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count exceções em aberto',
+      one: '1 exceção em aberto',
+      zero: 'nenhuma exceção em aberto',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgePair(String first, String second) {
+    return '$first, $second';
   }
 }

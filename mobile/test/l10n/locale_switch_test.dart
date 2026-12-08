@@ -160,7 +160,7 @@ void main() {
           body: Column(
             children: [
               Text(l.vendorsTitle),
-              Text(l.exceptionsTitle),
+              Text(l.approvalsSegmentExceptions),
               Text(l.notificationsTitle),
               Text(l.paymentStatusCompleted),
             ],
@@ -178,7 +178,7 @@ void main() {
     await LocaleStore.instance.setLocale(const Locale('de'));
     await tester.pump();
     expect(find.text('Lieferanten'), findsOneWidget); // vendorsTitle
-    expect(find.text('Ausnahmen'), findsOneWidget); // exceptionsTitle
+    expect(find.text('Ausnahmen'), findsOneWidget); // approvalsSegmentExceptions
     expect(find.text('Benachrichtigungen'), findsOneWidget); // notificationsTitle
     expect(find.text('Abgeschlossen'), findsOneWidget); // paymentStatusCompleted
     expect(find.text('Vendors'), findsNothing);
@@ -202,7 +202,7 @@ void main() {
         return Scaffold(
           body: Column(
             children: [
-              Text(l.approvalsTitle),
+              Text(l.approvalsSegmentToApprove),
               Text(l.approvalsPendingCount(2)),
               Text(l.captureTitle),
               Text(l.captureSelectedDocument('foo.pdf')),
@@ -216,7 +216,7 @@ void main() {
     await LocaleStore.instance.setLocale(const Locale('en'));
     await tester.pumpWidget(host(probe));
     await tester.pump();
-    expect(find.text('Pending Approvals'), findsOneWidget); // approvalsTitle
+    expect(find.text('To approve'), findsOneWidget); // approvalsSegmentToApprove
     expect(find.text('2 invoices pending'), findsOneWidget); // plural
     expect(find.text('Capture Invoice'), findsOneWidget); // captureTitle
     expect(find.text('Selected document: foo.pdf'), findsOneWidget); // placeholder
@@ -224,14 +224,14 @@ void main() {
 
     await LocaleStore.instance.setLocale(const Locale('de'));
     await tester.pump();
-    expect(find.text('Ausstehende Freigaben'), findsOneWidget); // approvalsTitle
+    expect(find.text('Zur Freigabe'), findsOneWidget); // approvalsSegmentToApprove
     expect(find.text('Rechnung erfassen'), findsOneWidget); // captureTitle
     expect(find.text('Erweiterte Suche'), findsOneWidget); // advSearchTitle
-    expect(find.text('Pending Approvals'), findsNothing);
+    expect(find.text('To approve'), findsNothing);
 
     await LocaleStore.instance.setLocale(const Locale('ja'));
     await tester.pump();
-    expect(find.text('承認待ち'), findsOneWidget); // approvalsTitle
+    expect(find.text('承認待ち'), findsOneWidget); // approvalsSegmentToApprove
     expect(find.text('詳細検索'), findsOneWidget); // advSearchTitle
   });
 
@@ -437,7 +437,7 @@ void main() {
       'the inspections / adaptive batch switches with the locale',
       (tester) async {
     // Guards this round's extraction batch (quality inspections + adaptive
-    // workflows + the Settings navigation rows). Includes a plural
+    // workflows + their More navigation rows). Includes a plural
     // (adaptiveAnomaliesScanned) and three placeholder strings
     // (inspectionsResultAnnounce, inspectionRecordReceiptsBounded,
     // adaptivePatternsLookback).
@@ -447,8 +447,8 @@ void main() {
         return Scaffold(
           body: Column(
             children: [
-              Text(l.settingsInspections),
-              Text(l.settingsAdaptive),
+              Text(l.moreInspections),
+              Text(l.moreAdaptiveRules),
               Text(l.inspectionsResultPartial),
               Text(l.inspectionsResultAnnounce('X')),
               Text(l.inspectionRecordReceiptsBounded(2, 57)),
@@ -465,7 +465,7 @@ void main() {
     await LocaleStore.instance.setLocale(const Locale('en'));
     await tester.pumpWidget(host(probe));
     await tester.pump();
-    expect(find.text('Quality Inspections'), findsOneWidget);
+    expect(find.text('Inspections'), findsOneWidget); // moreInspections
     expect(find.text('Partial acceptance'), findsOneWidget);
     expect(find.text('Result: X'), findsOneWidget); // placeholder
     expect(
@@ -483,7 +483,7 @@ void main() {
       find.text('7 Rechnungen in Prüfung untersucht.'),
       findsOneWidget,
     ); // plural
-    expect(find.text('Quality Inspections'), findsNothing);
+    expect(find.text('Inspections'), findsNothing);
 
     await LocaleStore.instance.setLocale(const Locale('ja'));
     await tester.pump();

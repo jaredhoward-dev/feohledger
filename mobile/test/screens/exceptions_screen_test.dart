@@ -509,6 +509,10 @@ void main() {
     expectNoUntranslatedStrings(
       english: english,
       other: await runFlow(const Locale('ja')),
+      // This flow runs with no session tenant, so the workspace bar names the
+      // app: `shellAppName`, read through AppLocalizations, is the brand and
+      // the same token in every catalogue, as is its initial.
+      allowed: {'FeohLedger', 'F'},
       surface: 'ExceptionsScreen bulk flow',
     );
   });

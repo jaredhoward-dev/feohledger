@@ -12,6 +12,7 @@ import 'package:http/testing.dart';
 import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
+import 'package:feohledger_mobile/screens/capture_screen.dart';
 import 'package:feohledger_mobile/screens/invoices_screen.dart';
 import 'package:feohledger_mobile/services/file_share.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
@@ -343,9 +344,22 @@ void main() {
     expect(find.widgetWithText(FilterChip, 'Approved'), findsOneWidget);
     await _scrollChipRowTo(tester, find.widgetWithText(FilterChip, 'Paid'));
     expect(find.widgetWithText(FilterChip, 'Paid'), findsOneWidget);
-    expect(find.byIcon(Icons.camera_alt), findsOneWidget);
-    // Advanced search action is present.
-    expect(find.byIcon(Icons.tune), findsOneWidget);
+    // Capture is the screen's floating button, labelled in words.
+    expect(
+      find.descendant(
+        of: find.byKey(const ValueKey('invoices-capture-fab')),
+        matching: find.byIcon(Icons.camera_alt),
+      ),
+      findsOneWidget,
+    );
+    // Advanced search sits inside the search box, not in the bar.
+    expect(
+      find.descendant(
+        of: find.byType(SearchBar),
+        matching: find.byIcon(Icons.tune),
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('hides the camera action from a custom-role-only user',
@@ -356,6 +370,104 @@ void main() {
     await _pumpUntil(tester, find.text('No invoices found'));
 
     expect(find.byIcon(Icons.camera_alt), findsNothing);
+    expect(find.byKey(const ValueKey('invoices-capture-fab')), findsNothing);
+  });
+
+  testWidgets('the capture button opens capture and is hidden mid-selection',
+      (tester) async {
+    await _signInAs(
+      ['admin'],
+      rest: (_) async => _list([_invoiceJson('1'), _invoiceJson('2')]),
+    );
+    await tester.pumpWidget(_localized(const InvoicesScreen()));
+    await _pumpUntil(tester, find.byType(InvoiceListTile));
+
+    final fab = find.byKey(const ValueKey('invoices-capture-fab'));
+    expect(find.descendant(of: fab, matching: find.text('Capture invoice')),
+        findsOneWidget);
+
+    // A selection gives the bottom to the bulk bar. (The scaffold animates a
+    // floating button out before it leaves the tree: let that finish.)
+    await tester.tap(find.byTooltip('Select multiple'));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(fab, findsNothing);
+    expect(find.byType(BulkActionBar), findsOneWidget);
+    await tester.tap(find.byTooltip('Cancel selection'));
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(fab, findsOneWidget);
+
+    await tester.tap(fab);
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.byType(CaptureScreen), findsOneWidget);
+  });
+
+  testWidgets('scrolled to the end, the capture button covers neither the '
+      "last row's amount nor the list footer", (tester) async {
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(360, 640);
+    addTearDown(tester.view.reset);
+    await _signInAs(
+      ['ap_clerk'],
+      rest: (_) async => _list([
+        for (var i = 1; i <= 12; i++) _invoiceJson('$i', vendor: 'Vendor $i'),
+      ]),
+    );
+    await tester.pumpWidget(_localized(const InvoicesScreen()));
+    await _pumpUntil(tester, find.byType(InvoiceListTile));
+
+    // To the very end of the list.
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -5000));
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+
+    final fab = tester.getRect(find.byKey(const ValueKey('invoices-capture-fab')));
+    final lastRow = tester.getRect(find.byType(InvoiceListTile).last);
+    final footer = tester.getRect(find.text('Showing all 12'));
+    expect(lastRow.overlaps(fab), isFalse, reason: 'row $lastRow, fab $fab');
+    expect(footer.overlaps(fab), isFalse, reason: 'footer $footer, fab $fab');
+  });
+
+  testWidgets('advanced search in the search box keeps its 48dp target, '
+      'tooltip and active-state label', (tester) async {
+    final handle = tester.ensureSemantics();
+    await _signInAs(['ap_clerk'], rest: (_) async => _list([]));
+    await tester.pumpWidget(_localized(const InvoicesScreen()));
+    await _pumpUntil(tester, find.text('No invoices found'));
+
+    final button = find.byKey(const ValueKey('invoices-advanced-search'));
+    expect(
+      find.descendant(of: find.byType(SearchBar), matching: button),
+      findsOneWidget,
+    );
+    final size = tester.getSize(button);
+    expect(size.width, greaterThanOrEqualTo(48));
+    expect(size.height, greaterThanOrEqualTo(48));
+    expect(find.byTooltip('Advanced Search'), findsOneWidget);
+    expect(find.bySemanticsLabel('Advanced Search'), findsOneWidget);
+
+    // An active advanced filter: the dot shows and the label says so.
+    store.setFilters(const InvoiceSearchFilters(vendor: 'Globex'));
+    await tester.pump();
+    expect(
+      find.bySemanticsLabel('Advanced search, filters active'),
+      findsOneWidget,
+    );
+    expect(
+      tester
+          .widget<Badge>(
+            find.descendant(of: button, matching: find.byType(Badge)),
+          )
+          .isLabelVisible,
+      isTrue,
+    );
+    handle.dispose();
   });
 
   testWidgets('opening advanced search and applying filters refetches',
@@ -802,8 +914,10 @@ void main() {
       english: english,
       other: await runFlow(const Locale('ja')),
       // File-format names are the same token in every language.
-      // An invoice number is the same token in every language too.
-      allowed: {'CSV', 'XML', 'INV-2'},
+      // An invoice number is the same token in every language too, and so
+      // is the workspace the bar names (the signed-in tenant, `acme`, and its
+      // initial): data, not copy.
+      allowed: {'CSV', 'XML', 'INV-2', 'acme', 'A'},
       surface: 'InvoicesScreen bulk flow',
     );
   });

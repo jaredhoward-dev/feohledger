@@ -12,28 +12,19 @@ class AppLocalizationsFr extends AppLocalizations {
   AppLocalizationsFr([String locale = 'fr']) : super(locale);
 
   @override
-  String get navDashboard => 'Tableau de bord';
-
-  @override
   String get navInvoices => 'Factures';
 
   @override
   String get navContracts => 'Contrats';
 
   @override
-  String get navApprovals => 'Approbations';
-
-  @override
-  String get navExceptions => 'Exceptions';
+  String get navApprovals => 'Valider';
 
   @override
   String get navVendors => 'Fournisseurs';
 
   @override
   String get navPay => 'Payer';
-
-  @override
-  String get navPayments => 'Paiements';
 
   @override
   String get navSettings => 'Paramètres';
@@ -106,9 +97,6 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get settingsLanguageSystem => 'Paramètre du système';
-
-  @override
-  String get dashboardTitle => 'Tableau de bord';
 
   @override
   String get dashboardTotalInvoices => 'Total des factures';
@@ -228,9 +216,6 @@ class AppLocalizationsFr extends AppLocalizations {
     );
     return '$_temp0';
   }
-
-  @override
-  String get invoicesTitle => 'Factures';
 
   @override
   String get invoicesSearchHint => 'Rechercher des factures…';
@@ -427,9 +412,6 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String get exceptionsTitle => 'Exceptions';
-
-  @override
   String get exceptionsFilterOpen => 'Ouvertes';
 
   @override
@@ -470,9 +452,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get exceptionActionFailed => 'Échec de l\'action';
 
   @override
-  String get paymentsTitle => 'Paiements';
-
-  @override
   String get paymentsEmpty => 'Aucun paiement';
 
   @override
@@ -494,9 +473,6 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get paymentStatusCancelled => 'Annulé';
-
-  @override
-  String get approvalsTitle => 'Approbations en attente';
 
   @override
   String get approvalsAllCaughtUp => 'Tout est à jour !';
@@ -1305,7 +1281,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get payTitle => 'Payer';
 
   @override
-  String get payTabQueue => 'File d\'attente';
+  String get payTabQueue => 'À payer';
 
   @override
   String get payTabRuns => 'Lots';
@@ -2843,47 +2819,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String exceptionDetailAssignedTo(String name) {
     return 'Affectée à $name';
   }
-
-  @override
-  String get settingsProcurement => 'Approvisionnement';
-
-  @override
-  String get settingsInspections => 'Inspections qualité';
-
-  @override
-  String get settingsInspectionsHint =>
-      'Enregistrer et consulter les inspections du rapprochement à 4 volets';
-
-  @override
-  String get settingsAdministration => 'Administration';
-
-  @override
-  String get settingsAdminUsers => 'Gestion des utilisateurs';
-
-  @override
-  String get settingsAdminUsersHint =>
-      'Rôles, activer / désactiver des utilisateurs';
-
-  @override
-  String get settingsAdminOrg => 'Paramètres de l’organisation';
-
-  @override
-  String get settingsAdminOrgHint =>
-      'Profil de l’entreprise, valeurs par défaut des factures';
-
-  @override
-  String get settingsAdminWorkflows => 'Flux de travail';
-
-  @override
-  String get settingsAdminWorkflowsHint =>
-      'Consulter les définitions de workflow et leurs étapes';
-
-  @override
-  String get settingsAdaptive => 'Workflows adaptatifs';
-
-  @override
-  String get settingsAdaptiveHint =>
-      'Schémas d’approbation, anomalies, suggestions';
 
   @override
   String get settingsHelp => 'Aide';
@@ -4819,9 +4754,6 @@ class AppLocalizationsFr extends AppLocalizations {
   String get grRecordFailed => 'Échec de l\'enregistrement de la réception';
 
   @override
-  String get settingsGoodsReceipt => 'Enregistrer une réception';
-
-  @override
   String codedRefusalGoodsReceiptPoCancelled(String poNumber) {
     return 'Le bon de commande $poNumber est annulé ; rien ne peut être réceptionné à son titre.';
   }
@@ -4850,10 +4782,6 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get codedRefusalGoodsReceiptIdempotencyReused =>
       'Cette demande a déjà servi pour un autre bon de commande. Rouvrez le formulaire et réessayez.';
-
-  @override
-  String get settingsGoodsReceiptHint =>
-      'Réceptionner une livraison au titre d\'un bon de commande';
 
   @override
   String get grRecordSegregationNote =>
@@ -5650,5 +5578,79 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String updateAvailableDownloadLabel(String version) {
     return 'Télécharger la version $version';
+  }
+
+  @override
+  String get navHome => 'Accueil';
+
+  @override
+  String get navMore => 'Plus';
+
+  @override
+  String get approvalsSegmentToApprove => 'À approuver';
+
+  @override
+  String get approvalsSegmentExceptions => 'Exceptions';
+
+  @override
+  String get payTabHistory => 'Historique';
+
+  @override
+  String get moreSectionLookUp => 'Consulter';
+
+  @override
+  String get moreSectionReceiving => 'Réception';
+
+  @override
+  String get moreSectionSetUp => 'Configurer cet espace de travail';
+
+  @override
+  String get moreSectionYou => 'Vous';
+
+  @override
+  String get moreInspections => 'Inspections';
+
+  @override
+  String get moreRecordGoodsReceipt => 'Enregistrer une réception';
+
+  @override
+  String get moreUsers => 'Utilisateurs';
+
+  @override
+  String get moreWorkspaceSettings => 'Paramètres de l\'espace de travail';
+
+  @override
+  String get moreApprovalWorkflows => 'Circuits d\'approbation';
+
+  @override
+  String get moreAdaptiveRules => 'Règles adaptatives';
+
+  @override
+  String approvalsBadgeToApprove(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count factures à approuver',
+      one: '1 facture à approuver',
+      zero: 'aucune facture à approuver',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgeExceptions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count exceptions ouvertes',
+      one: '1 exception ouverte',
+      zero: 'aucune exception ouverte',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgePair(String first, String second) {
+    return '$first, $second';
   }
 }

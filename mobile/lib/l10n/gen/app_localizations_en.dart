@@ -12,28 +12,19 @@ class AppLocalizationsEn extends AppLocalizations {
   AppLocalizationsEn([String locale = 'en']) : super(locale);
 
   @override
-  String get navDashboard => 'Dashboard';
-
-  @override
   String get navInvoices => 'Invoices';
 
   @override
   String get navContracts => 'Contracts';
 
   @override
-  String get navApprovals => 'Approvals';
-
-  @override
-  String get navExceptions => 'Exceptions';
+  String get navApprovals => 'Approve';
 
   @override
   String get navVendors => 'Vendors';
 
   @override
   String get navPay => 'Pay';
-
-  @override
-  String get navPayments => 'Payments';
 
   @override
   String get navSettings => 'Settings';
@@ -105,9 +96,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get settingsLanguageSystem => 'System default';
-
-  @override
-  String get dashboardTitle => 'Dashboard';
 
   @override
   String get dashboardTotalInvoices => 'Total Invoices';
@@ -227,9 +215,6 @@ class AppLocalizationsEn extends AppLocalizations {
     );
     return '$_temp0';
   }
-
-  @override
-  String get invoicesTitle => 'Invoices';
 
   @override
   String get invoicesSearchHint => 'Search invoices...';
@@ -421,9 +406,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get exceptionsTitle => 'Exceptions';
-
-  @override
   String get exceptionsFilterOpen => 'Open';
 
   @override
@@ -463,9 +445,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get exceptionActionFailed => 'Action failed';
 
   @override
-  String get paymentsTitle => 'Payments';
-
-  @override
   String get paymentsEmpty => 'No payments';
 
   @override
@@ -487,9 +466,6 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get paymentStatusCancelled => 'Cancelled';
-
-  @override
-  String get approvalsTitle => 'Pending Approvals';
 
   @override
   String get approvalsAllCaughtUp => 'All caught up!';
@@ -2820,45 +2796,6 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get settingsProcurement => 'Procurement';
-
-  @override
-  String get settingsInspections => 'Quality Inspections';
-
-  @override
-  String get settingsInspectionsHint =>
-      'Record and review 4-way match inspections';
-
-  @override
-  String get settingsAdministration => 'Administration';
-
-  @override
-  String get settingsAdminUsers => 'User Management';
-
-  @override
-  String get settingsAdminUsersHint => 'Roles, activate / deactivate users';
-
-  @override
-  String get settingsAdminOrg => 'Organization Settings';
-
-  @override
-  String get settingsAdminOrgHint => 'Company profile, invoice defaults';
-
-  @override
-  String get settingsAdminWorkflows => 'Workflows';
-
-  @override
-  String get settingsAdminWorkflowsHint =>
-      'View workflow definitions and steps';
-
-  @override
-  String get settingsAdaptive => 'Adaptive Workflows';
-
-  @override
-  String get settingsAdaptiveHint =>
-      'Approval patterns, anomalies, suggestions';
-
-  @override
   String get settingsHelp => 'Help';
 
   @override
@@ -4782,9 +4719,6 @@ class AppLocalizationsEn extends AppLocalizations {
   String get grRecordFailed => 'Failed to record the goods receipt';
 
   @override
-  String get settingsGoodsReceipt => 'Record receipt';
-
-  @override
   String codedRefusalGoodsReceiptPoCancelled(String poNumber) {
     return 'Purchase order $poNumber is cancelled; nothing can be received against it.';
   }
@@ -4813,10 +4747,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get codedRefusalGoodsReceiptIdempotencyReused =>
       'This request was already used for a different purchase order. Reopen the form and try again.';
-
-  @override
-  String get settingsGoodsReceiptHint =>
-      'Count a delivery in against a purchase order';
 
   @override
   String get grRecordSegregationNote =>
@@ -5602,5 +5532,79 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String updateAvailableDownloadLabel(String version) {
     return 'Download version $version';
+  }
+
+  @override
+  String get navHome => 'Home';
+
+  @override
+  String get navMore => 'More';
+
+  @override
+  String get approvalsSegmentToApprove => 'To approve';
+
+  @override
+  String get approvalsSegmentExceptions => 'Exceptions';
+
+  @override
+  String get payTabHistory => 'History';
+
+  @override
+  String get moreSectionLookUp => 'Look up';
+
+  @override
+  String get moreSectionReceiving => 'Receiving';
+
+  @override
+  String get moreSectionSetUp => 'Set up this workspace';
+
+  @override
+  String get moreSectionYou => 'You';
+
+  @override
+  String get moreInspections => 'Inspections';
+
+  @override
+  String get moreRecordGoodsReceipt => 'Record a goods receipt';
+
+  @override
+  String get moreUsers => 'Users';
+
+  @override
+  String get moreWorkspaceSettings => 'Workspace settings';
+
+  @override
+  String get moreApprovalWorkflows => 'Approval workflows';
+
+  @override
+  String get moreAdaptiveRules => 'Adaptive rules';
+
+  @override
+  String approvalsBadgeToApprove(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count invoices to approve',
+      one: '1 invoice to approve',
+      zero: 'no invoices to approve',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgeExceptions(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count open exceptions',
+      one: '1 open exception',
+      zero: 'no open exceptions',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String approvalsBadgePair(String first, String second) {
+    return '$first, $second';
   }
 }

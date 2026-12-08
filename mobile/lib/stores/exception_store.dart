@@ -4,6 +4,7 @@ import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/api/endpoints.dart';
 import 'package:feohledger_mobile/models/exception.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
+import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/utils/sequenced_fetch.dart';
 
 class ExceptionStore extends ChangeNotifier with SequencedFetch {
@@ -39,6 +40,24 @@ class ExceptionStore extends ChangeNotifier with SequencedFetch {
   bool _selectionMode = false;
   final Set<String> _selectedIds = <String>{};
 
+  /// The whole queue's unresolved count — open + escalated, from
+  /// `GET /api/exceptions/summary` — or `null` when it is not known: not read
+  /// yet, the read failed, or the reader may not see the queue. The Approvals
+  /// tab badge and the Exceptions segment add it only when it is a number;
+  /// never a stale one and never a count of the rows loaded so far.
+  ///
+  /// Kept apart from the list: its failure never touches [loadError], so a
+  /// failed tally raises no "couldn't refresh" over a live list.
+  int? _unresolvedTotal;
+
+  /// Orders the tally's reads and ends them with the session: each read takes
+  /// a token, a newer read or [reset] moves it on, and only the current read
+  /// may write [_unresolvedTotal]. Its own sequence — a tally read must not
+  /// supersede a list fetch, nor be superseded by one.
+  final RequestSequence _tallySeq = RequestSequence();
+
+  int? get unresolvedTotal => _unresolvedTotal;
+
   List<ApException> get exceptions => _exceptions;
   bool get loading => _loading;
   Object? get loadError => _loadError;
@@ -66,7 +85,40 @@ class ExceptionStore extends ChangeNotifier with SequencedFetch {
     _fromCache = false;
     _selectionMode = false;
     _selectedIds.clear();
+    _unresolvedTotal = null;
+    // Moved on, never rewound: a tally in flight at sign-out lands on nothing.
+    _tallySeq.next();
     debugResetSequence();
+  }
+
+  /// Re-read the whole queue's unresolved count ([unresolvedTotal]).
+  ///
+  /// Sends nothing unless the reader may see the exception queue
+  /// ([AuthStore.canApprove], the route's own gate): any other role would only
+  /// collect a 403. Called at the moments the approvals count is kept current
+  /// — shell start, selecting the Approvals tab, app resume, pulling the list
+  /// to refresh — and after every action here that can change it. A failure
+  /// leaves no number.
+  Future<void> refreshUnresolvedTotal() async {
+    final token = _tallySeq.next();
+    if (!AuthStore.instance.canApprove) {
+      if (_unresolvedTotal != null) {
+        _unresolvedTotal = null;
+        notifyListeners();
+      }
+      return;
+    }
+    int? total;
+    try {
+      total = await ExceptionApi.unresolvedTotal();
+    } catch (_) {
+      total = null;
+    }
+    // A newer read, or the end of the session, superseded this one.
+    if (!_tallySeq.isCurrent(token)) return;
+    if (total == _unresolvedTotal) return;
+    _unresolvedTotal = total;
+    notifyListeners();
   }
 
   // ----- Selection mutators (mirror InvoiceStore) -----
@@ -168,7 +220,7 @@ class ExceptionStore extends ChangeNotifier with SequencedFetch {
     _actionErrorDetail = null;
     try {
       await ExceptionApi.act(id, action: action, resolution: resolution);
-      await fetch();
+      await Future.wait([fetch(), refreshUnresolvedTotal()]);
       return true;
     } catch (e) {
       _actionError = describeApiError(e);
@@ -225,7 +277,7 @@ class ExceptionStore extends ChangeNotifier with SequencedFetch {
         resolution: resolution,
       );
       exitSelectionMode();
-      await fetch();
+      await Future.wait([fetch(), refreshUnresolvedTotal()]);
       return result;
     } catch (e) {
       _actionError = describeApiError(e);

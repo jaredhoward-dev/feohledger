@@ -9,6 +9,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:feohledger_mobile/api/api_client.dart';
+import 'package:feohledger_mobile/config.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/approvals_screen.dart';
@@ -16,6 +17,7 @@ import 'package:feohledger_mobile/screens/invoice_detail_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/stores/invoice_store.dart';
 import 'package:feohledger_mobile/widgets/invoice_list_tile.dart';
+import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
 /// Wraps the screen in a MaterialApp carrying the localization delegates so the
 /// localized `AppLocalizations.of(context)` resolves (defaults to English).
@@ -164,7 +166,11 @@ void main() {
     String? sentStatus;
     ApiClient().debugConfigure(
       client: MockClient((req) async {
-        sentStatus = req.url.queryParameters['status'];
+        // The queue's read only: the workspace bar's notification bell asks
+        // for its own count.
+        if (req.url.path == '/api/invoices') {
+          sentStatus = req.url.queryParameters['status'];
+        }
         return _list([]);
       }),
     );
@@ -278,18 +284,22 @@ void main() {
     expect(find.text('1 invoices pending'), findsNothing);
   });
 
-  testWidgets('renders the "Pending Approvals" app bar title', (tester) async {
+  // The queue is a root of the Approvals tab: the workspace bar names the
+  // workspace, and no page title repeats the tab's.
+  testWidgets('carries the workspace bar, not a page title', (tester) async {
     ApiClient().debugConfigure(
       client: MockClient((req) async => _list([])),
     );
+    // After debugConfigure, which clears the session's tenant.
+    AppConfig.tenantSlug = 'acme';
+    addTearDown(() => AppConfig.tenantSlug = null);
 
     await tester.pumpWidget(_localized());
     await _pumpUntil(tester, find.text('All caught up!'));
 
-    expect(
-      find.widgetWithText(AppBar, 'Pending Approvals'),
-      findsOneWidget,
-    );
+    expect(find.byType(WorkspaceAppBar), findsOneWidget);
+    expect(find.widgetWithText(AppBar, 'acme'), findsOneWidget);
+    expect(find.text('Pending Approvals'), findsNothing);
   });
 
   testWidgets('swipe start-to-end approves the invoice via the store',
@@ -644,7 +654,9 @@ void main() {
     ApiClient().debugConfigure(
       client: MockClient((req) async {
         final number = int.parse(req.url.queryParameters['page'] ?? '1');
-        asked.add(number);
+        // The queue's pages only: the workspace bar's notification bell asks
+        // for its own count.
+        if (req.url.path == '/api/invoices') asked.add(number);
         return _page(number, 57);
       }),
     );

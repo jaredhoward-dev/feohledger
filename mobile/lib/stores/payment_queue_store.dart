@@ -7,6 +7,7 @@ import 'package:feohledger_mobile/models/action_verdict.dart';
 import 'package:feohledger_mobile/models/payment.dart';
 import 'package:feohledger_mobile/models/payment_queue.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
+import 'package:feohledger_mobile/stores/exception_store.dart';
 import 'package:feohledger_mobile/utils/money.dart';
 import 'package:feohledger_mobile/utils/sequenced_fetch.dart';
 
@@ -515,7 +516,13 @@ class PaymentQueueStore extends ChangeNotifier with SequencedFetch {
       return RecordOutcome.failed(e);
     }
     _selection.remove(item.id);
-    await fetch();
+    // Booking the split resolves the exception that held it: re-read the
+    // tally behind the Approvals badge too (a no-op for a role that cannot
+    // see the exception queue).
+    await Future.wait([
+      fetch(),
+      ExceptionStore.instance.refreshUnresolvedTotal(),
+    ]);
     return const RecordOutcome.recorded();
   }
 

@@ -5,6 +5,7 @@ import 'package:feohledger_mobile/api/endpoints.dart';
 import 'package:feohledger_mobile/models/audit_entry.dart';
 import 'package:feohledger_mobile/models/invoice.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
+import 'package:feohledger_mobile/stores/exception_store.dart';
 import 'package:feohledger_mobile/utils/paged_fetch.dart';
 import 'package:feohledger_mobile/utils/sequenced_fetch.dart';
 
@@ -551,7 +552,13 @@ class InvoiceStore extends ChangeNotifier
         erpDocumentId: erpDocumentId,
         reason: reason,
       );
-      await _refreshAfterMutation();
+      // A void can clear the duplicate / fraud flag that held the bill, so the
+      // exception tally behind the Approvals badge is re-read too (a no-op
+      // for a role that cannot see the queue).
+      await Future.wait([
+        _refreshAfterMutation(),
+        ExceptionStore.instance.refreshUnresolvedTotal(),
+      ]);
       return true;
     } catch (e) {
       _actionError = describeApiError(e);

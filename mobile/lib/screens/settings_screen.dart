@@ -1,27 +1,19 @@
 import 'package:material_ui/material_ui.dart';
 
-import 'package:feohledger_mobile/api/endpoints.dart';
 import 'package:feohledger_mobile/config.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
-import 'package:feohledger_mobile/screens/adaptive_screen.dart';
-import 'package:feohledger_mobile/screens/admin_users_screen.dart';
-import 'package:feohledger_mobile/screens/goods_receipt_record_screen.dart';
-import 'package:feohledger_mobile/screens/inspections_screen.dart';
-import 'package:feohledger_mobile/screens/org_settings_screen.dart';
-import 'package:feohledger_mobile/screens/workflows_screen.dart';
 import 'package:feohledger_mobile/services/biometric_service.dart';
 import 'package:feohledger_mobile/services/push_service.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/locale_store.dart';
-import 'package:feohledger_mobile/utils/tenant_web_url.dart';
-import 'package:feohledger_mobile/widgets/external_link.dart';
 
+/// The signed-in user's own settings: who they are, the workspace and API
+/// server this device talks to, push status, display language, biometric
+/// unlock, and sign out. Opened from More → You → Settings, so it is a pushed
+/// route with its own title and back arrow. The workspace surfaces that used
+/// to be listed here (procurement, administration, Help) are rows of More.
 class SettingsScreen extends StatefulWidget {
-  /// Opens the Help row's URL; injected by tests, defaults to
-  /// [openExternally] (the platform browser), as [ExternalLink] does.
-  final UrlOpener? opener;
-
-  const SettingsScreen({super.key, this.opener});
+  const SettingsScreen({super.key});
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -30,11 +22,6 @@ class SettingsScreen extends StatefulWidget {
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _bioAvailable = false;
   bool _bioEnabled = false;
-
-  /// A Help tap is resolving its URL (`GET /public-config`) or handing it to
-  /// the browser. Further taps are ignored until it settles, so a second tap
-  /// never starts a second fetch or opens the browser twice.
-  bool _openingHelp = false;
 
   @override
   void initState() {
@@ -50,38 +37,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
         _bioAvailable = available;
         _bioEnabled = enabled;
       });
-    }
-  }
-
-  /// Opens the web help centre of the signed-in workspace in the browser
-  /// (decisions §503). The address is resolved on tap, from the platform's
-  /// published tenant URL template and the session's tenant slug — the app
-  /// holds no copy of the help content. Anything that leaves no safe https
-  /// URL, or a browser that refuses it, ends in one snackbar saying where
-  /// else to find Help.
-  ///
-  /// While it resolves, the row's trailing icon is a progress ring and the
-  /// row ignores taps ([_openingHelp]).
-  Future<void> _openHelp() async {
-    if (_openingHelp) return;
-    final messenger = ScaffoldMessenger.maybeOf(context);
-    final failure = AppLocalizations.of(context).settingsHelpUnavailable;
-    setState(() => _openingHelp = true);
-    bool opened = false;
-    try {
-      final template = await PublicConfigApi.tenantUrlTemplate();
-      final url = tenantHelpUrl(template, AppConfig.tenantSlug);
-      final uri = ExternalLink.safeUri(url);
-      if (uri != null) {
-        opened = await (widget.opener ?? openExternally)(uri);
-      }
-    } catch (_) {
-      opened = false;
-    } finally {
-      if (mounted) setState(() => _openingHelp = false);
-    }
-    if (!opened) {
-      messenger?.showSnackBar(SnackBar(content: Text(failure)));
     }
   }
 
@@ -169,141 +124,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
               subtitle: Text(l.settingsPushNotLive),
             ),
 
-          // Procurement — quality inspections (the 4th leg of 4-way matching).
-          // NOT role-gated: `GET /api/inspections` and its detail are
-          // `get_current_user`, and a clerk chasing a quality hold is exactly
-          // who needs to read a failed inspection. The *record* affordance
-          // inside the screen is gated instead (admin / ap_manager, mirroring
-          // `POST /api/inspections`), so a clerk gets the queue and no button —
-          // the same split the web `/goods-receipts` Inspections tab makes.
-          const Divider(height: 32),
-          _sectionHeader(l.settingsProcurement),
-          ListTile(
-            leading: const Icon(Icons.fact_check_outlined),
-            title: Text(l.settingsInspections),
-            subtitle: Text(l.settingsInspectionsHint),
-            trailing: const Icon(Icons.chevron_right),
-            onTap: () => Navigator.of(context).push(
-              MaterialPageRoute(builder: (_) => const InspectionsScreen()),
-            ),
-          ),
-          // Recording a delivery — gated on the backend's RECEIPT_ENTRY_ROLES
-          // (admin / ap_manager / ap_clerk); a CFO gets no entry, since a
-          // guaranteed 403 is not an affordance.
-          if (AuthStore.instance.canRecordGoodsReceipt)
-            ListTile(
-              key: const Key('settings-record-goods-receipt'),
-              leading: const Icon(Icons.local_shipping_outlined),
-              title: Text(l.settingsGoodsReceipt),
-              subtitle: Text(l.settingsGoodsReceiptHint),
-              trailing: const Icon(Icons.chevron_right),
-              onTap: () async {
-                final messenger = ScaffoldMessenger.of(context);
-                final number = await Navigator.of(context).push<String>(
-                  MaterialPageRoute(
-                    builder: (_) => const GoodsReceiptRecordScreen(),
-                  ),
-                );
-                if (number != null) {
-                  messenger.showSnackBar(
-                    SnackBar(content: Text(l.grRecordRecorded(number))),
-                  );
-                }
-              },
-            ),
-
-          // Administration — gated PER ENTRY against each surface's own backend
-          // gate, not once for the whole group. `/api/admin/*` and
-          // `PATCH /api/organization` are admin-only, while every
-          // `/api/adaptive` read is admin / ap_manager / cfo (`_READ_ROLES`); a
-          // group-level `isOrgAdmin` gate cannot express both, and would hide
-          // the adaptive surface from the two roles the backend admits. (The
-          // same per-entry correction the web nav took — see
-          // `docs/followups.md`, round 28.) The section header renders whenever
-          // at least one of its entries does.
-          if (AuthStore.instance.isOrgAdmin ||
-              AuthStore.instance.canViewAdaptive) ...[
-            const Divider(height: 32),
-            _sectionHeader(l.settingsAdministration),
-            if (AuthStore.instance.isOrgAdmin) ...[
-              ListTile(
-                leading: const Icon(Icons.group),
-                title: Text(l.settingsAdminUsers),
-                subtitle: Text(l.settingsAdminUsersHint),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const AdminUsersScreen()),
-                ),
-              ),
-              ListTile(
-                leading: const Icon(Icons.business_center),
-                title: Text(l.settingsAdminOrg),
-                subtitle: Text(l.settingsAdminOrgHint),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const OrgSettingsScreen()),
-                ),
-              ),
-              // Read-only workflow viewer (the no-code builder stays on the web).
-              ListTile(
-                leading: const Icon(Icons.account_tree_outlined),
-                title: Text(l.settingsAdminWorkflows),
-                subtitle: Text(l.settingsAdminWorkflowsHint),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const WorkflowsScreen()),
-                ),
-              ),
-            ],
-            // Adaptive AI workflows — read-only on mobile plus the one advisory
-            // write (dismiss a suggestion). The two apply paths change live
-            // approval routing and the org-wide auto-approve threshold and stay
-            // on the web.
-            if (AuthStore.instance.canViewAdaptive)
-              ListTile(
-                leading: const Icon(Icons.insights_outlined),
-                title: Text(l.settingsAdaptive),
-                subtitle: Text(l.settingsAdaptiveHint),
-                trailing: const Icon(Icons.chevron_right),
-                onTap: () => Navigator.of(context).push(
-                  MaterialPageRoute(builder: (_) => const AdaptiveScreen()),
-                ),
-              ),
-          ],
-
-          // Help — the web help centre for this workspace, in the browser. One
-          // semantics node with the link role, announced as "Help, Guides for
-          // your workspace, opened in your browser" (the ExternalLink shape),
-          // so a screen-reader user knows the row leaves the app.
-          const Divider(height: 32),
-          Semantics(
-            link: true,
-            // While the URL resolves the row says so, in place of the hint.
-            label: _openingHelp
-                ? '${l.settingsHelp}, ${l.commonLoading}'
-                : '${l.settingsHelp}, ${l.settingsHelpHint}',
-            excludeSemantics: true,
-            onTap: _openHelp,
-            child: ListTile(
-              key: const Key('settings-help'),
-              leading: const Icon(Icons.help_outline),
-              title: Text(l.settingsHelp),
-              subtitle: Text(l.settingsHelpHint),
-              trailing: _openingHelp
-                  ? const SizedBox(
-                      key: Key('settings-help-busy'),
-                      width: 24,
-                      height: 24,
-                      child: Padding(
-                        padding: EdgeInsets.all(2),
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                    )
-                  : const Icon(Icons.open_in_new),
-              onTap: _openHelp,
-            ),
-          ),
-
           // Display language — a per-device choice (like the biometric toggle),
           // persisted locally via LocaleStore and never sent to the backend.
           const Divider(height: 32),
@@ -350,17 +170,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
       ),
     );
   }
-
-  /// A group label above a run of navigation rows (Procurement /
-  /// Administration) — the same shape the admin section has always used, pulled
-  /// out now that two sections need it.
-  Widget _sectionHeader(String label) => Padding(
-    padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
-    child: Text(
-      label,
-      style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-    ),
-  );
 
   /// Device display-language picker. Endonyms (each language's own name) plus a
   /// "System default" option that clears the override (follow the OS locale).

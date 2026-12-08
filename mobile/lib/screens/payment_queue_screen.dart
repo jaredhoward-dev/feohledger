@@ -7,6 +7,7 @@ import 'package:feohledger_mobile/l10n/load_error_messages.dart';
 import 'package:feohledger_mobile/models/action_verdict.dart';
 import 'package:feohledger_mobile/models/payment.dart';
 import 'package:feohledger_mobile/models/payment_queue.dart';
+import 'package:feohledger_mobile/screens/payments_screen.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/payment_queue_store.dart';
 import 'package:feohledger_mobile/utils/a11y.dart';
@@ -16,6 +17,7 @@ import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/kpi_card.dart';
 import 'package:feohledger_mobile/widgets/kpi_grid.dart';
 import 'package:feohledger_mobile/widgets/record_payment_dialog.dart';
+import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
 /// Format a server-supplied money display string in [currency].
 ///
@@ -137,34 +139,59 @@ String _runStatusLabel(AppLocalizations l, PaymentRun run) =>
             : run.statusCode[0].toUpperCase() + run.statusCode.substring(1),
     };
 
-/// Payment queue + runs. Tab 1 lists approved invoices; the user ticks rows,
-/// picks a method per row, and creates a draft run. Tab 2 lists the runs and
-/// executes / cancels drafts. The KPI summary cards (total paid / pending /
-/// rebates / queue) lead both tabs' lists and scroll away with them. Gated to admin / ap_manager / cfo.
+/// Payment queue + runs + history. Tab 1 lists approved invoices; the user
+/// ticks rows, picks a method per row, and creates a draft run. Tab 2 lists
+/// the runs and executes / cancels drafts. Tab 3 is the payment history
+/// ([PaymentsScreen]). The KPI summary cards (total paid / pending /
+/// rebates / queue) lead the Queue and Runs lists and scroll away with
+/// them. Gated to admin / ap_manager / cfo.
+///
+/// It is the Pay tab's root ([tabRoot], the workspace bar) and is also
+/// pushed as a route from a run notice (a plain bar titled Pay, with a back
+/// arrow).
 ///
 /// **Record-only tenants** (the no-rail pilot, backend decisions §251): the
 /// server's execution mode (`GET /api/payments/execution-mode`) decides
 /// whether Execute is offered at all — failing closed while unknown — and a
 /// confirmed record-only tenant gets a one-sentence note saying so, leading
-/// each tab's list and scrolling away with it (so it does not hold height
+/// the Queue and Runs lists and scrolling away with them (so it does not hold height
 /// above the rows at large text sizes). "Record as paid" is offered in BOTH
 /// modes, as on the web: per queue row from the row's own
 /// `record_outside_refusal`, and per run from the run detail's
 /// `actions.record_outside` verdict.
 ///
-/// Both tabs' bodies are [AsyncListBody], each worded from its own load error
-/// ([PaymentQueueStore.queueLoadError] / [PaymentQueueStore.runsLoadError]);
-/// a refused run action is [PaymentQueueStore.actionError], a snackbar.
+/// The queue and runs bodies are [AsyncListBody], each worded from its own
+/// load error ([PaymentQueueStore.queueLoadError] /
+/// [PaymentQueueStore.runsLoadError]); a refused run action is
+/// [PaymentQueueStore.actionError], a snackbar.
 class PaymentQueueScreen extends StatefulWidget {
-  /// The tab to open on: `0` the queue, `1` the runs. A CFO run notice opens
-  /// the Runs tab (the app has no run detail screen of its own).
+  /// The Queue tab's index.
+  static const int queueTab = 0;
+
+  /// The Runs tab's index.
+  static const int runsTab = 1;
+
+  /// The History tab's index.
+  static const int historyTab = 2;
+
+  /// The tab to open on: [queueTab], [runsTab] or [historyTab]. A CFO run
+  /// notice opens the Runs tab (the app has no run detail screen of its own).
   final int initialTab;
 
   /// A run to mark on the Runs tab — the one a notice named. Marking only:
   /// what may be done to it is still the run's own action verdicts.
   final String? focusRunId;
 
-  const PaymentQueueScreen({super.key, this.initialTab = 0, this.focusRunId});
+  /// Whether this is the Pay tab's root, under the workspace bar, rather than
+  /// a pushed route with its own title and back arrow.
+  final bool tabRoot;
+
+  const PaymentQueueScreen({
+    super.key,
+    this.initialTab = queueTab,
+    this.focusRunId,
+    this.tabRoot = false,
+  });
 
   @override
   State<PaymentQueueScreen> createState() => _PaymentQueueScreenState();
@@ -181,9 +208,12 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
   void initState() {
     super.initState();
     _tabs = TabController(
-      length: 2,
+      length: 3,
       vsync: this,
-      initialIndex: widget.initialTab.clamp(0, 1),
+      initialIndex: widget.initialTab.clamp(
+        PaymentQueueScreen.queueTab,
+        PaymentQueueScreen.historyTab,
+      ),
     );
     SchedulerBinding.instance.addPostFrameCallback((_) {
       PaymentQueueStore.instance.fetch();
@@ -200,20 +230,22 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
+    final tabs = TabBar(
+      key: const ValueKey('pay-tabs'),
+      controller: _tabs,
+      tabs: [
+        Tab(text: l.payTabQueue),
+        Tab(text: l.payTabRuns),
+        Tab(text: l.payTabHistory),
+      ],
+    );
     return Scaffold(
-      appBar: AppBar(
-        title: Text(l.payTitle),
-        bottom: TabBar(
-          controller: _tabs,
-          tabs: [
-            Tab(text: l.payTabQueue),
-            Tab(text: l.payTabRuns),
-          ],
-        ),
-      ),
+      appBar: widget.tabRoot
+          ? WorkspaceAppBar(bottom: tabs)
+          : AppBar(title: Text(l.payTitle), bottom: tabs),
       body: TabBarView(
         controller: _tabs,
-        children: [_queueTab(), _runsTab()],
+        children: [_queueTab(), _runsTab(), const PaymentsScreen()],
       ),
     );
   }
