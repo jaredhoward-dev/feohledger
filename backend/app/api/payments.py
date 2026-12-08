@@ -6906,12 +6906,8 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
             org.id, "payments", db=ctrl_db
         )
         try:
-            payment_config = (
-                await provider_config(
-                    org, "payments", db=ctrl_db, include_suspended=credential_suspended
-                )
-                or {}
-            )
+            opened = {"include_suspended": True} if credential_suspended else {}
+            payment_config = await provider_config(org, "payments", db=ctrl_db, **opened) or {}
         except CredentialCryptoError:
             logger.error("Payment webhook: the tenant's payment credentials could not be opened")
             return Response(status_code=503)

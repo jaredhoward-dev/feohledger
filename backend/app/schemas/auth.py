@@ -398,7 +398,7 @@ class WebAuthnStepUpStartRequest(BaseModel):
             "|api_key_create|role_permissions_update|partner_access_grant"
             "|partner_child_provision|workspace_owner_transfer"
             "|workspace_admin_recovery|membership_leave|workspace_owner_claim"
-            "|workspace_owner_account|workspace_owner_confirm"
+            "|workspace_owner_claim_cancel|workspace_owner_account|workspace_owner_confirm"
             "|admin_independence_confirm|config_reconfirm|config_discard)$"
         ),
     )

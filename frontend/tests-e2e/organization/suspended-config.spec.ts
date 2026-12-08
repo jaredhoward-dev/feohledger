@@ -184,8 +184,11 @@ test.describe('suspended settings', () => {
 		).toBeVisible();
 		await expect(dialog.getByTestId('suspended-config-dialog-reason')).toHaveCount(0);
 		await expect(dialog).toContainText('It keeps working as configured');
+		// The page rereads `/me` after a confirm; the test ends once it has.
+		const meReread = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/auth/me');
 		await dialog.getByTestId('suspended-config-dialog-submit').click();
 		await expect(page.getByTestId('suspended-config-empty')).toBeVisible();
+		await meReread;
 	});
 
 	test('an admin who may not confirm sees who can', async ({ page }) => {

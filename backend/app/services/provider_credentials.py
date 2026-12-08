@@ -538,7 +538,10 @@ async def resolve_block(
     without one the accessor opens its own.
     """
     public = block_settings(settings, block)
-    secrets = await load_secrets(org_id, block, db=db, include_suspended=include_suspended)
+    # The flag is passed only when set: every other read keeps the accessor's
+    # plain call, which is the seam DB-free tests stand in for.
+    extra = {"include_suspended": True} if include_suspended else {}
+    secrets = await load_secrets(org_id, block, db=db, **extra)
     if public is None and not secrets:
         return None
     if not isinstance(public, Mapping):
@@ -550,9 +553,8 @@ async def provider_config(
     org, block: str, *, db: AsyncSession | None = None, include_suspended: bool = False
 ) -> dict | None:
     """:func:`resolve_block` for an ``Organization`` row."""
-    return await resolve_block(
-        org.id, org.settings, block, db=db, include_suspended=include_suspended
-    )
+    extra = {"include_suspended": True} if include_suspended else {}
+    return await resolve_block(org.id, org.settings, block, db=db, **extra)
 
 
 async def adapter_config(

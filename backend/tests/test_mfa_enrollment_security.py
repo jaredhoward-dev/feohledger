@@ -327,6 +327,7 @@ async def test_enroll_mfa_verify_with_correct_code_flips_on():
         is_partner=False,
         parent_org_id=None,
         owner_membership_id=None,
+        owner_handover_email=None,
     )
     from app.services import mfa as mfa_service
 
@@ -432,6 +433,7 @@ async def test_disable_mfa_clears_secret_and_enrolled_at_on_success():
         is_partner=False,
         parent_org_id=None,
         owner_membership_id=None,
+        owner_handover_email=None,
     )
     user = _fake_user(mfa_secret="JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP", mfa_enabled=True)
     user.organization_id = org.id

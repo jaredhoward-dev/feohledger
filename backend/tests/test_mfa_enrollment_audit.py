@@ -208,6 +208,7 @@ async def test_disabling_totp_is_audited(audit):
         is_partner=False,
         parent_org_id=None,
         owner_membership_id=None,
+        owner_handover_email=None,
     )
     code = pyotp.TOTP(secret).now()
 
@@ -297,6 +298,7 @@ async def test_passkey_removal_audit_names_the_same_credential(audit):
         is_partner=False,
         parent_org_id=None,
         owner_membership_id=None,
+        owner_handover_email=None,
     )
     db = _db_returning(cred, org, org)
 
@@ -337,6 +339,7 @@ async def test_removing_a_passkey_signs_out_every_other_session(audit, monkeypat
         is_partner=False,
         parent_org_id=None,
         owner_membership_id=None,
+        owner_handover_email=None,
     )
     db = _db_returning(cred, org, org)
     calls: list[tuple] = []
@@ -569,6 +572,7 @@ async def test_disabling_totp_signs_out_every_other_session(audit, monkeypatch):
         is_partner=False,
         parent_org_id=None,
         owner_membership_id=None,
+        owner_handover_email=None,
     )
     db = _db_returning(org)
     calls: list[tuple] = []

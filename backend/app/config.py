@@ -15,9 +15,6 @@ _NON_DEPLOYED_ENVS = frozenset({"development", "dev", "local", "test", "ci"})
 #: which a deployed environment refuses (decisions §553).
 TRUSTED_PROXY_NONE = "none"
 
-#: FEOH_SUPPORT_EMAIL: one bare address, no display name, list or whitespace.
-_SUPPORT_EMAIL_PATTERN = re.compile(r"[^@\s<>,;:\"']+@[^@\s<>,;:\"']+\.[A-Za-z]{2,}")
-
 #: The website APK's release manifest (decisions §707), which the API reads on
 #: the visitor's behalf (§708). The pattern is the only shape
 #: FEOH_ANDROID_RELEASE_MANIFEST_URL may take: an https JSON file on GitHub's
@@ -1531,7 +1528,12 @@ class Settings(BaseSettings):
         # Every refusal and email that says "contact support" prints this
         # value, so a typo or a stray "Name <address>" would send people
         # nowhere. Fail at boot instead (decisions §703).
-        if not _SUPPORT_EMAIL_PATTERN.fullmatch(self.support_email):
+        # Imported here to keep config's import graph small; the one email
+        # shape rule (`app.utils.emails`), plus no display-name or list marks.
+        from app.utils.emails import looks_like_email
+
+        value = self.support_email
+        if not looks_like_email(value) or any(mark in value for mark in "<>,;:\"'"):
             raise ValueError(
                 "FEOH_SUPPORT_EMAIL must be one plain email address, like support@example.com."
             )
