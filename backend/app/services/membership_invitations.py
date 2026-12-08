@@ -468,7 +468,9 @@ async def accept(
     # (decisions §703, admin independence).
     from app.api.deps import ROLE_ADMIN
 
-    admin_independence.note_admin_grant(
+    await admin_independence.note_admin_grant(
+        db,
+        org.id,
         membership,
         had_admin=False,
         has_admin=any(r.name == ROLE_ADMIN and r.organization_id is None for r in roles),

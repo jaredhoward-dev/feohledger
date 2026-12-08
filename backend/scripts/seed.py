@@ -424,7 +424,7 @@ async def ensure_seeded_workspaces_owned(
             )
         ).scalar_one_or_none()
         if membership_id is not None:
-            set_owner(org, membership_id)
+            set_owner(org, membership_id, confirmed=True)
 
 
 async def ensure_seeded_portal_users_acknowledged_privacy(session: AsyncSession) -> None:

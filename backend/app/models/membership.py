@@ -39,14 +39,14 @@ not: a workspace deletion sweeps memberships explicitly
 rule as the other control-plane tables. ``invited_by_id`` is set NULL when the
 inviter's account goes: it is a record, not a dependency.
 
-Mirrored exactly by migrations 0169, 0171 and 0173 so a ``create_all`` control plane and a
+Mirrored exactly by migrations 0169, 0171, 0173 and 0175 so a ``create_all`` control plane and a
 migrated one match (``tests/test_schema_build_parity.py``).
 """
 
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, String, UniqueConstraint, func, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
@@ -100,6 +100,17 @@ class Membership(Base):
     # an admin a partner's staffer onboarded then counts as independent.
     client_confirmed_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     client_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Whether the `admin` grant came from someone independent AT THE GRANT
+    # (decisions §703: independence is transitive). NULL: not known (a grant
+    # older than migration 0175), read by `services/admin_independence`.
+    admin_grant_independent: Mapped[bool | None] = mapped_column(Boolean)
+    # The membership's money roles (`api/permissions.money_role`) are HELD:
+    # a partner's leaver added this person, and until the owner or an
+    # independent admin confirms them those roles grant nothing (§703).
+    roles_held_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    roles_held_by_event: Mapped[str | None] = mapped_column(String(100))
+    roles_released_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    roles_released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     @validates("is_active")
     def _stamp_end(self, _key, value):

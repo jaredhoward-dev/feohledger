@@ -140,6 +140,14 @@ class UserResponse(BaseModel):
     # restore their own admin access because it has no active admin.
     is_owner: bool = False
     can_recover_admin: bool = False
+    #: The caller owns a workspace whose owner a partner named, and has not
+    #: confirmed it as theirs yet (`POST /api/organization/owner/confirm`);
+    #: until then they do not count as its own admin (decisions §703).
+    owner_confirmation_needed: bool = False
+    #: Money roles this person holds that count for nothing until the owner
+    #: or an independent admin confirms them (a partner's leaver added them,
+    #: decisions §703). Not in `roles` / `permissions` meanwhile.
+    held_roles: list[str] = []
     #: For admins: how many settings are suspended because a partner's
     #: staffer who last wrote them left (decisions §703). 0 for everyone else.
     suspended_config_count: int = 0

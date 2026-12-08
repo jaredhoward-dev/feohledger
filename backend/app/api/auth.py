@@ -22,7 +22,7 @@ from app.api.deps import (
     get_current_user,
     require_permission,
 )
-from app.api.permissions import PERM_INVOICE_APPROVE, effective_permissions
+from app.api.permissions import PERM_INVOICE_APPROVE, effective_permissions, money_role
 from app.api.refusals import (
     MFA_CHALLENGE_INVALID_DETAIL,
     MFA_CODE_INVALID_DETAIL,
@@ -369,6 +369,13 @@ async def _user_response(
         **(await _no_admin_notice(db, org, user)),
         suspended_config_count=await _suspended_config_count(db, org, user),
         **(await _owner_claim_notice(db, org, user)),
+        # Money roles held until the workspace confirms this person (§703).
+        held_roles=(
+            sorted(r.name for r in user.membership.roles if money_role(r))
+            if getattr(user, "membership", None) is not None
+            and user.membership.roles_held_at is not None
+            else []
+        ),
     )
 
 
@@ -429,20 +436,37 @@ async def _no_admin_notice(
         and org.owner_membership_id is not None
         and membership.id == org.owner_membership_id
     )
+    from app.services.admin_independence import partner_path_user_ids
+
+    # An owner a partner named confirms the workspace is theirs before they
+    # count as its own (§703); a partner-path owner never can.
+    confirmation_needed = bool(
+        is_owner
+        and org.owner_confirmed_at is None
+        and user.id not in await partner_path_user_ids(db, org.id)
+    )
     standings = await admin_standings(db, org.id)
     # Admins a partner's staff granted do not count: they neither close
     # recovery nor the notice.
     if any(s.independent for s in standings):
-        return {"is_owner": is_owner, "can_recover_admin": False}
+        return {
+            "is_owner": is_owner,
+            "can_recover_admin": False,
+            "owner_confirmation_needed": confirmation_needed,
+        }
     partner = await db.get(Organization, org.parent_org_id) if org.parent_org_id else None
     owner = await active_owner_account(db, org)
+    # Recovery grants the admin role: nothing to restore for an owner who
+    # holds it (an owner still to confirm, say).
+    owner_is_admin = any(s.membership_id == org.owner_membership_id for s in standings)
     return {
         "workspace_without_admin": True,
         "no_admin_dependent_only": bool(standings),
         "no_admin_contact": partner.name if partner is not None else None,
         "no_admin_owner": owner.full_name if owner is not None else None,
         "is_owner": is_owner,
-        "can_recover_admin": is_owner,
+        "can_recover_admin": is_owner and not owner_is_admin,
+        "owner_confirmation_needed": confirmation_needed,
     }
 
 

@@ -223,6 +223,7 @@ async def _revoke_footholds(db: AsyncSession, ended: list[EndedMembership]) -> N
                 continue
             set_scim_hash(child, None)
             child.scim_token_minted_by_id = None
+            child.scim_token_minter_independent = None
             e.scim_token_revoked = True
 
 
@@ -236,6 +237,17 @@ async def end_memberships(
 
     if not ending:
         return []
+    # Every affected child's row first, in id order, before any row is
+    # written (money-path review M2): a detach, a SCIM token write and the
+    # owner yield below all take a child's row, and taking them all up front
+    # in one order means two offboardings over overlapping children, or an
+    # offboarding and a detach, wait on each other instead of deadlocking.
+    await db.execute(
+        select(Organization.id)
+        .where(Organization.id.in_({m.organization_id for m in ending}))
+        .order_by(Organization.id)
+        .with_for_update()
+    )
     split = await split_owner_memberships(db, ending)
     kept = split.kept_owner
     yielded_ids = {m.id for m in split.yielded}
@@ -327,9 +339,12 @@ async def restore_partner_path(
 async def mark_ended_by_workspace(
     db: AsyncSession, *, organization_id: uuid.UUID, user_ids: Iterable[uuid.UUID]
 ) -> None:
-    """The workspace itself removed or deactivated these people: a partner
-    invitation that brought them in no longer lets the partner bring them back
-    (fraudster review L6)."""
+    """The workspace itself removed or deactivated these people (or they
+    left): a partner invitation that brought them in no longer lets the
+    partner bring them back (fraudster review L6), and what they configured
+    here while dependent is suspended (§703)."""
+    from app.services.config_suspension import suspend_writes_of
+
     ids = list(user_ids)
     if not ids:
         return
@@ -343,6 +358,9 @@ async def mark_ended_by_workspace(
         )
         .values(membership_ended_at=func.now(), membership_ended_by=ENDED_BY_WORKSPACE)
     )
+    # What they configured here while dependent is suspended too (§703):
+    # the client ending a membership is no review of what the person wrote.
+    await suspend_writes_of(db, org_id=organization_id, user_ids=ids)
 
 
 async def ended_by_workspace(db: AsyncSession, *, child_id: uuid.UUID, user_id: uuid.UUID) -> bool:
@@ -478,10 +496,17 @@ async def record_ended(
             # What these people last configured here, suspended until the
             # owner or an independent admin confirms it again
             # (`services/config_suspension`). Kinds and labels, no secrets.
-            "suspended": await config_suspension.suspend_written_by(
-                db, org_id=child_id, user_ids=staff, reason=reason
+            # And what anyone dependent wrote: an admin a leaver made admin
+            # keeps writing after the leaver is gone (§703).
+            "suspended": await config_suspension.suspend_dependent_writes(
+                db, org_id=child_id, leaver_ids=staff, reason=reason
             ),
         }
+        # Everyone the leavers added here, whatever their role, and the money
+        # roles of those the client has not confirmed, held until it does
+        # (§703): a leaver who could manage users may have added approvers or
+        # payers on addresses they control.
+        details["members_they_added"] = await hold_added_by(db, child_id=child_id, adder_ids=staff)
         row = dict(
             organization_id=child_id,
             actor_id=actor_id,
@@ -494,6 +519,86 @@ async def record_ended(
             await record_auth_audit_or_raise(**row)
         else:
             await audit_outbox.write_or_enqueue(db, **row)
+
+
+async def hold_added_by(
+    db: AsyncSession, *, child_id: uuid.UUID, adder_ids: Iterable[uuid.UUID]
+) -> list[dict]:
+    """Everyone active in ``child_id`` whom one of ``adder_ids`` added
+    (``memberships.invited_by_id``), and the money roles held for each
+    (``api/permissions.money_role``). Held: not the owner, nobody the client
+    already confirmed, and not the partner's own people (partner-path: they
+    leave with the partner, and the client cannot vouch for them). In the
+    caller's transaction."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy.orm import selectinload
+
+    from app.api.permissions import money_role
+    from app.services.admin_independence import partner_path_user_ids
+
+    ids = list(adder_ids)
+    if not ids:
+        return []
+    owner_mid = (
+        await db.execute(
+            select(Organization.owner_membership_id).where(Organization.id == child_id)
+        )
+    ).scalar_one_or_none()
+    partner_users = await partner_path_user_ids(db, child_id)
+    added = (
+        (
+            await db.execute(
+                select(Membership)
+                .where(
+                    Membership.organization_id == child_id,
+                    Membership.invited_by_id.in_(ids),
+                    Membership.is_active.is_(True),
+                    Membership.user_id.not_in(ids),
+                )
+                .options(selectinload(Membership.roles))
+                .order_by(Membership.id)
+                .with_for_update(of=Membership)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    out = []
+    now = datetime.now(UTC)
+    for m in added:
+        held = sorted(r.name for r in m.roles if money_role(r))
+        exempt = (
+            m.id == owner_mid or m.client_confirmed_at is not None or m.user_id in partner_users
+        )
+        if held and not exempt:
+            m.roles_held_at = now
+            m.roles_held_by_event = "partner.members_ended"
+            m.roles_released_by_id = None
+            m.roles_released_at = None
+        out.append(
+            {
+                "user_id": str(m.user_id),
+                "roles": sorted(r.name for r in m.roles),
+                "held_roles": held if held and not exempt else [],
+            }
+        )
+    await db.flush()
+    return out
+
+
+def release_held_roles(membership: Membership, *, released_by_id: uuid.UUID) -> bool:
+    """The owner-root or an independent admin confirmed this person: their
+    held money roles count again. Whether anything was held."""
+    from datetime import UTC, datetime
+
+    if membership.roles_held_at is None:
+        return False
+    membership.roles_held_at = None
+    membership.roles_held_by_event = None
+    membership.roles_released_by_id = released_by_id
+    membership.roles_released_at = datetime.now(UTC)
+    return True
 
 
 async def revoke_ended_sessions(ended: list[EndedMembership]) -> int:

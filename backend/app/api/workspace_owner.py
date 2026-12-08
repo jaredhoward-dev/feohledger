@@ -15,6 +15,9 @@ the account has one) before anything changes. The rules live in
   redeems it, signed in as the owner, and grants the owner the system
   ``admin`` role. The workspace's other user managers and its partner's
   admins are told.
+* ``POST /api/organization/owner/confirm``: the owner of a workspace whose
+  owner a partner named confirms it is theirs; until then they do not count
+  as its own (independent) admin.
 * ``GET / POST /api/organization/owner/claim`` and ``POST .../claim/cancel``:
   an independent admin claims ownership of a workspace whose owner has left;
   the owner cancels (``services/owner_claims``). The claim's routes are the
@@ -43,6 +46,7 @@ from app.models.user import Role, User, UserRole
 from app.schemas.auth import (
     STEP_UP_OPERATION_WORKSPACE_ADMIN_RECOVERY,
     STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
     STEP_UP_OPERATION_WORKSPACE_OWNER_TRANSFER,
     MFAStepUpRequest,
 )
@@ -157,7 +161,10 @@ async def transfer_ownership(
     target = await load_member(db, to_user_id, org.id, load_roles=False)
     if target is None or not target.is_active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MEMBER_NOT_FOUND)
-    owner_svc.set_owner(org, target.membership.id)
+    # The new owner is a root only if the one handing it over was (§703).
+    owner_svc.set_owner(
+        org, target.membership.id, confirmed=await admin_independence.owner_is_root(db, org.id)
+    )
     org_id = org.id
     try:
         # An open ownership claim ends with the transfer: the owner acted.
@@ -181,6 +188,85 @@ async def transfer_ownership(
         raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
     await db.commit()
     return OwnerTransferResponse(owner_user_id=str(to_user_id))
+
+
+class OwnerConfirmRequest(BaseModel):
+    step_up: MFAStepUpRequest | None = None
+
+
+class OwnerConfirmResponse(BaseModel):
+    confirmed: bool
+
+
+@router.post("/confirm", response_model=OwnerConfirmResponse)
+async def confirm_ownership(
+    body: OwnerConfirmRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
+) -> OwnerConfirmResponse:
+    """The owner of a workspace a partner named them owner of confirms, with
+    the account step-up, that it is theirs: from then they count as its own
+    (independent) admin (decisions §703). An owner whose access comes through
+    the partner (an interim owner) cannot."""
+    await check_rate_limit(
+        "workspace_owner_confirm", request, limit=10, window_seconds=3600, subject=str(user.id)
+    )
+    if not _caller_owns(user, org):
+        raise _owner_only()
+    if org.owner_confirmed_at is not None:
+        raise _owner_confirmed()
+    if user.id in await admin_independence.partner_path_user_ids(db, org.id):
+        raise _owner_confirm_partner()
+    proofs = await require_account_step_up(
+        user,
+        body.step_up,
+        db=db,
+        operation=STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
+        host=host,
+    )
+    user_id, membership_id = user.id, user.membership.id
+    org = await lock_organization(db, org)
+    if org.owner_membership_id != membership_id:
+        raise _owner_only()
+    if org.owner_confirmed_at is not None:
+        raise _owner_confirmed()
+    owner_svc.confirm_owner(org)
+    org_id = org.id
+    try:
+        await record_auth_audit_or_raise(
+            organization_id=org_id,
+            actor_id=user_id,
+            action="workspace.owner_confirmed",
+            entity_type="organization",
+            entity_id=org_id,
+            details={"user_id": str(user_id), "step_up": proofs},
+        )
+    except Exception:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
+    await db.commit()
+    return OwnerConfirmResponse(confirmed=True)
+
+
+def _owner_confirmed() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=coded_refusal(
+            owner_svc.WORKSPACE_OWNER_CONFIRMED, owner_svc.OWNER_CONFIRMED_MESSAGE
+        ),
+    )
+
+
+def _owner_confirm_partner() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=coded_refusal(
+            owner_svc.OWNER_CONFIRM_PARTNER_HELD, owner_svc.OWNER_CONFIRM_PARTNER_HELD_MESSAGE
+        ),
+    )
 
 
 class OwnerRecoverRequest(BaseModel):
@@ -310,7 +396,9 @@ async def confirm_admin_recovery(
     ).scalar_one()
     if not any(r.id == admin_role.id for r in owner.roles):
         db.add(UserRole(membership_id=token_membership_id, role_id=admin_role.id))
-        admin_independence.note_admin_grant(
+        await admin_independence.note_admin_grant(
+            db,
+            org.id,
             owner.membership,
             had_admin=False,
             has_admin=True,

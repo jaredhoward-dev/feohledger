@@ -194,10 +194,20 @@ class User(Base, TimestampMixin):
 
     @property
     def roles(self) -> list[Role]:
-        """The roles of the bound membership. There are no account-level roles."""
+        """The roles of the bound membership. There are no account-level roles.
+
+        For the request's own signed-in user whose money roles are HELD
+        (`memberships.roles_held_at`, decisions §703), the auth resolver sets
+        `session_roles` to the roles that still count; nothing else does, so a
+        member loaded as a target reads every role they hold."""
         if self.membership is None:
             raise RuntimeError("User.roles read with no membership bound")
+        if self.session_roles is not None:
+            return self.session_roles
         return self.membership.roles
+
+    # Transient, request-scoped: see `roles`. NOT a column.
+    session_roles = None
 
     # Transient (non-persisted) request-scoped cache of the user's effective
     # granular permissions — the union over `roles`, computed in

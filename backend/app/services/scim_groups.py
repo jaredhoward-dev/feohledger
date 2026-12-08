@@ -230,7 +230,9 @@ async def reconcile_user_roles(
                 if role.name == ROLE_ADMIN and role.organization_id is None:
                     # Granted by whoever minted the SCIM token (decisions
                     # §703, admin independence).
-                    admin_independence.note_admin_grant(
+                    await admin_independence.note_admin_grant(
+                        db,
+                        org_id,
                         membership,
                         had_admin=False,
                         has_admin=True,
@@ -259,7 +261,9 @@ async def reconcile_user_roles(
                 )
             )
             if role_name == ROLE_ADMIN:
-                admin_independence.note_admin_grant(
+                await admin_independence.note_admin_grant(
+                    db,
+                    org_id,
                     membership,
                     had_admin=True,
                     has_admin=False,

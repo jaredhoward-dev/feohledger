@@ -242,6 +242,38 @@ def effective_permissions(roles: object) -> frozenset[str]:
     return frozenset(out)
 
 
+#: The permissions that approve or move money (decisions §703): a role
+#: conferring one is a MONEY role. Held, with the system `admin`,
+#: `ap_manager` and `cfo` roles, for a person a partner's leaver added until
+#: the client confirms them (`money_role`).
+MONEY_PERMISSIONS: frozenset[str] = frozenset(
+    {
+        PERM_INVOICE_APPROVE,
+        PERM_PAYMENT_RUN_APPROVE,
+        PERM_PAYMENT_EXECUTE,
+        PERM_PAYMENT_VOID,
+        PERM_PAYMENT_RECORD_EXTERNAL,
+        PERM_VENDOR_BANK_CHANGE_APPROVE,
+    }
+)
+
+
+def money_role(role: object) -> bool:
+    """Whether ``role`` is a money role: a system role only an admin may
+    grant (`admin`, `ap_manager`, `cfo`), or a custom role conferring a
+    :data:`MONEY_PERMISSIONS` member."""
+    if getattr(role, "organization_id", None) is None:
+        return getattr(role, "name", "") in ADMIN_ONLY_SYSTEM_ROLES
+    return bool(
+        permissions_for_role(
+            name=getattr(role, "name", ""),
+            organization_id=getattr(role, "organization_id", None),
+            permissions=getattr(role, "permissions", None),
+        )
+        & MONEY_PERMISSIONS
+    )
+
+
 def sanitize_permissions(raw: object) -> list[str]:
     """Coerce a stored / submitted permission list to known catalog entries.
 

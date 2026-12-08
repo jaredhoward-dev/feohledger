@@ -7,6 +7,11 @@ expired), once the person has been verified out of band. The address must be
 an ACTIVE member of the workspace. Any pending partner handover ends. The
 change is recorded in the workspace's audit trail first, with the reason.
 
+A member whose access came through a partner, or whose admin role a partner's
+people gave them, is refused (as owner nothing on the client's side could
+remove them) unless ``--force-dependent`` says why they are the right person
+anyway; that reason is recorded too.
+
     python scripts/set_workspace_owner.py --slug acme --email owner@acme.example \
         --reason "Ticket 1234: owner verified by phone"
 """
@@ -33,7 +38,7 @@ from app.services.workspace_owner import (  # noqa: E402
 )
 
 
-async def _run(slug: str, email: str, reason: str) -> int:
+async def _run(slug: str, email: str, reason: str, force_dependent: str | None = None) -> int:
     async with control_session_factory() as s:
         org = (
             await s.execute(select(Organization).where(Organization.slug == slug))
@@ -42,7 +47,7 @@ async def _run(slug: str, email: str, reason: str) -> int:
             print(f"No workspace {slug!r}.", file=sys.stderr)
             return 1
         try:
-            await set_owner_by_operator(s, org, email, reason)
+            await set_owner_by_operator(s, org, email, reason, force_dependent=force_dependent)
         except OperatorOwnerRefused as exc:
             print(str(exc), file=sys.stderr)
             return 2
@@ -56,8 +61,14 @@ def main() -> int:
     parser.add_argument("--slug", required=True)
     parser.add_argument("--email", required=True)
     parser.add_argument("--reason", required=True)
+    parser.add_argument(
+        "--force-dependent",
+        metavar="REASON",
+        default=None,
+        help="set a partner-path or partner-granted admin as owner anyway, and why",
+    )
     args = parser.parse_args()
-    return asyncio.run(_run(args.slug, args.email, args.reason))
+    return asyncio.run(_run(args.slug, args.email, args.reason, args.force_dependent))
 
 
 if __name__ == "__main__":

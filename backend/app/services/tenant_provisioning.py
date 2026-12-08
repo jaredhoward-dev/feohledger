@@ -617,8 +617,14 @@ async def _provision_into(
             membership = add_home_membership(session, user)
         # The admin role, granted on that membership.
         session.add(UserRole(membership_id=membership.id, role_id=admin_role.id))
-        admin_independence.note_admin_grant(
-            membership, had_admin=False, has_admin=True, granted_by_id=None, via=admin_grant_via
+        await admin_independence.note_admin_grant(
+            session,
+            org_id,
+            membership,
+            had_admin=False,
+            has_admin=True,
+            granted_by_id=None,
+            via=admin_grant_via,
         )
         # Whoever the workspace is created for owns it (decisions §703, Owner
         # model): the signing-up account, the CLI's admin, a partner's new
@@ -626,7 +632,9 @@ async def _provision_into(
         # partner's provisioning staffer until the client joins
         # (`api/partner.provision_child`).
         await session.flush()
-        set_owner(org, membership.id)
+        # Confirmed at once unless a partner chose the owner (§703): signup's
+        # account and the CLI's admin are the client's own.
+        set_owner(org, membership.id, confirmed=admin_grant_via != "provision")
 
         # Baseline billing so this org isn't permanently locked out of every
         # entitlement-gated feature (issue #180) and can actually use

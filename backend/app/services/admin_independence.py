@@ -4,31 +4,44 @@ A partner's staff administer client ("child") workspaces through partner-path
 memberships (an accepted partner invitation). When those memberships end, the
 question every caller asks is the same: does the child keep an admin of its
 own? This module is the one definition, used by the detach preview, the
-``partner.members_ended`` row, owner recovery, the client confirmation and
-the re-confirmation of suspended settings.
+``partner.members_ended`` row, owner recovery, the client confirmation, the
+re-confirmation of suspended settings and ownership claims.
 
-**Independent admin**: an active admin membership (active membership, active
-account, the system ``admin`` role) that is
+Independence is TRANSITIVE: it starts at a root and passes only through
+grants made by someone independent at the time.
 
-* the workspace's owner; or
-* confirmed by the workspace as the client's own person
-  (``memberships.client_confirmed_at``: only the owner or an already
-  independent admin can set it); or
-* not partner-path itself, AND whose ``admin`` grant is not attributable to
-  the partner's staff: its recorded granter (``memberships.admin_granted_by_id``)
-  is not a person whose membership in this workspace is or was partner-path.
-  For a SCIM grant the granter is whoever minted the SCIM token at that
-  moment; for an SSO grant, whoever last wrote the SSO configuration
-  (``services/config_suspension``). So "the channel's configurer is partner
-  staff" is the same test.
+**Roots.**
 
-Everyone else holding ``admin`` is DEPENDENT. A grant with no recorded
-granter (a row older than the tracking, or a grant no person made: signup,
-provisioning, the operator, recovery) is independent unless the holder is
-partner-path: no honest source exists to say otherwise (the §141 rule).
+* The workspace's owner, when the owner is CONFIRMED
+  (``organizations.owner_confirmed_at``) and not partner-path. Ownership the
+  client gave (signup, the CLI, a transfer by a confirmed owner, a claim, the
+  operator) is confirmed when it is set; an owner a partner named (partner
+  provisioning, a handover) is not, until they confirm it themselves with
+  the account step-up. An interim (partner) owner never is.
+* An admin the workspace confirmed as the client's own
+  (``memberships.client_confirmed_at``: only the owner-root or an
+  independent admin may confirm).
 
-The grant is recorded by :func:`note_admin_grant`, which every writer of the
-``admin`` role calls (``tests/test_admin_grant_stamping.py`` pins them).
+**Independent.** A root, or an admin who is not partner-path and whose
+``admin`` grant was made by someone independent AT THE GRANT
+(``memberships.admin_grant_independent``, stamped by :func:`note_admin_grant`):
+a person acting on the roster or an invitation; for a SCIM grant, whoever
+minted the SCIM token, as they stood then
+(``organizations.scim_token_minter_independent``); for an SSO grant, whoever
+last wrote the SSO configuration, as they stood then
+(``workspace_config_writes.written_by_independent``). Signup and the operator
+grant independently; partner provisioning does not; recovery grants as the
+owner stands. Independence is read at the grant and kept: a client admin who
+later leaves does not turn everyone they made admin dependent.
+
+Everyone else holding ``admin`` is DEPENDENT; a partner-path member always
+is, confirmed or not.
+
+**Not known** (a grant older than migration 0175): independent where no
+partner ever touched the workspace (none created it, none manages it, no
+partner-path member ever joined it), dependent otherwise. A wrong
+"dependent" costs one confirmation, visible on the roster; a wrong
+"independent" is invisible, and is the hole the review found.
 """
 
 from __future__ import annotations
@@ -72,11 +85,18 @@ INDEPENDENT_ADMIN_REQUIRED_MESSAGE = (
     "Only the workspace's owner or one of its own admins can confirm this. An admin "
     "added by a partner's staff cannot."
 )
+PARTNER_MEMBER_NOT_CONFIRMABLE = "partner_member_not_confirmable"
+PARTNER_MEMBER_NOT_CONFIRMABLE_MESSAGE = (
+    "This person's access comes through a partner, so they cannot count as one of the "
+    "workspace's own people. Invite them yourself if they should."
+)
 ALREADY_INDEPENDENT = "admin_already_independent"
 ALREADY_INDEPENDENT_MESSAGE = "This person already counts as one of the workspace's own admins."
 
 
-def note_admin_grant(
+async def note_admin_grant(
+    db: AsyncSession,
+    org_id: uuid.UUID,
     membership: Membership,
     *,
     had_admin: bool,
@@ -84,19 +104,52 @@ def note_admin_grant(
     granted_by_id: uuid.UUID | None,
     via: str,
 ) -> None:
-    """Record (or clear) who granted ``membership`` the ``admin`` role.
+    """Record (or clear) who granted ``membership`` the ``admin`` role, and
+    whether that source was independent at this moment.
 
-    A NEW grant (``has_admin`` and not ``had_admin``) stamps the granter and
-    the channel; keeping ``admin`` across an edit keeps the original grant;
-    taking ``admin`` away clears it."""
+    A NEW grant (``has_admin`` and not ``had_admin``) stamps the granter, the
+    channel and the source's independence; keeping ``admin`` across an edit
+    keeps the original grant; taking ``admin`` away clears it."""
     if via not in GRANT_VIAS:
         raise ValueError(f"unknown admin grant channel: {via}")
     if has_admin and not had_admin:
         membership.admin_granted_by_id = granted_by_id
         membership.admin_granted_via = via
+        membership.admin_grant_independent = await _source_independent(
+            db, org_id, via=via, granted_by_id=granted_by_id
+        )
     elif not has_admin:
         membership.admin_granted_by_id = None
         membership.admin_granted_via = None
+        membership.admin_grant_independent = None
+
+
+async def _source_independent(
+    db: AsyncSession, org_id: uuid.UUID, *, via: str, granted_by_id: uuid.UUID | None
+) -> bool:
+    """Whether the source of a grant through ``via`` is independent now."""
+    if via in (GRANT_VIA_SIGNUP, GRANT_VIA_OPERATOR):
+        return True
+    org = (
+        await db.execute(
+            select(Organization.scim_token_minter_independent).where(Organization.id == org_id)
+        )
+    ).first()
+    if via == GRANT_VIA_PROVISION:
+        # A partner's provisioning (the CLI's is `operator`): the first admin
+        # is the partner's choice until the client confirms it.
+        return False
+    if via == GRANT_VIA_SCIM:
+        return bool(org is not None and org.scim_token_minter_independent)
+    if via == GRANT_VIA_SSO:
+        from app.services.config_suspension import KIND_SSO, SSO_KEY, written_independently
+
+        return await written_independently(db, org_id, KIND_SSO, SSO_KEY)
+    if via == GRANT_VIA_RECOVERY:
+        return await owner_is_root(db, org_id)
+    if granted_by_id is None:
+        return False
+    return await user_is_independent(db, org_id, granted_by_id)
 
 
 async def admin_role_id(db: AsyncSession) -> uuid.UUID:
@@ -135,22 +188,76 @@ class AdminStanding:
     independent: bool
 
 
+@dataclass(frozen=True)
+class _Context:
+    """What every standing in one workspace is read against."""
+
+    owner_membership_id: uuid.UUID | None
+    owner_root: bool
+    partner_users: set[uuid.UUID]
+    partner_touched: bool
+
+
+async def _context(db: AsyncSession, org_id: uuid.UUID) -> _Context:
+    org = (
+        await db.execute(
+            select(
+                Organization.owner_membership_id,
+                Organization.owner_confirmed_at,
+                Organization.provisioned_by_org_id,
+                Organization.parent_org_id,
+            ).where(Organization.id == org_id)
+        )
+    ).first()
+    partner_users = await partner_path_user_ids(db, org_id)
+    if org is None:
+        return _Context(None, False, partner_users, bool(partner_users))
+    owner_root = False
+    if org.owner_membership_id is not None and org.owner_confirmed_at is not None:
+        owner_user = (
+            await db.execute(
+                select(Membership.user_id).where(
+                    Membership.id == org.owner_membership_id,
+                    Membership.organization_id == org_id,
+                )
+            )
+        ).scalar_one_or_none()
+        owner_root = owner_user is not None and owner_user not in partner_users
+    return _Context(
+        owner_membership_id=org.owner_membership_id,
+        owner_root=owner_root,
+        partner_users=partner_users,
+        partner_touched=(
+            org.provisioned_by_org_id is not None
+            or org.parent_org_id is not None
+            or bool(partner_users)
+        ),
+    )
+
+
 def _independent(
+    ctx: _Context,
     *,
     membership_id: uuid.UUID,
     user_id: uuid.UUID,
-    granted_by_id: uuid.UUID | None,
     confirmed: bool,
-    owner_membership_id: uuid.UUID | None,
-    partner_users: set[uuid.UUID],
+    grant_independent: bool | None,
 ) -> bool:
-    if membership_id == owner_membership_id:
+    if ctx.owner_root and membership_id == ctx.owner_membership_id:
         return True
+    if user_id in ctx.partner_users:
+        return False
     if confirmed:
         return True
-    if user_id in partner_users:
-        return False
-    return granted_by_id is None or granted_by_id not in partner_users
+    if grant_independent is not None:
+        return grant_independent
+    return not ctx.partner_touched
+
+
+async def owner_is_root(db: AsyncSession, org_id: uuid.UUID) -> bool:
+    """Whether ``org_id``'s owner is an independent root (confirmed, and not
+    partner-path)."""
+    return (await _context(db, org_id)).owner_root
 
 
 async def admin_standings(db: AsyncSession, org_id: uuid.UUID) -> list[AdminStanding]:
@@ -163,8 +270,8 @@ async def admin_standings(db: AsyncSession, org_id: uuid.UUID) -> list[AdminStan
             select(
                 Membership.id,
                 Membership.user_id,
-                Membership.admin_granted_by_id,
                 Membership.client_confirmed_at,
+                Membership.admin_grant_independent,
             )
             .join(User, User.id == Membership.user_id)
             .join(UserRole, UserRole.membership_id == Membership.id)
@@ -180,21 +287,17 @@ async def admin_standings(db: AsyncSession, org_id: uuid.UUID) -> list[AdminStan
     ).all()
     if not rows:
         return []
-    owner_id = (
-        await db.execute(select(Organization.owner_membership_id).where(Organization.id == org_id))
-    ).scalar_one_or_none()
-    partner_users = await partner_path_user_ids(db, org_id)
+    ctx = await _context(db, org_id)
     return [
         AdminStanding(
             membership_id=r.id,
             user_id=r.user_id,
             independent=_independent(
+                ctx,
                 membership_id=r.id,
                 user_id=r.user_id,
-                granted_by_id=r.admin_granted_by_id,
                 confirmed=r.client_confirmed_at is not None,
-                owner_membership_id=owner_id,
-                partner_users=partner_users,
+                grant_independent=r.admin_grant_independent,
             ),
         )
         for r in rows
@@ -237,16 +340,37 @@ async def is_owner_or_independent_admin(
     db: AsyncSession, org_id: uuid.UUID, membership_id: uuid.UUID | None
 ) -> bool:
     """Whether the member acting through ``membership_id`` is the workspace's
-    owner or one of its independent admins: who may confirm an admin as the
-    client's own, or re-confirm a suspended setting."""
+    owner-root or one of its independent admins: who may confirm an admin as
+    the client's own, re-confirm or discard a suspended setting, release held
+    roles or claim ownership. An owner a partner named, not yet confirmed,
+    or an interim (partner) owner, is not."""
     if membership_id is None:
         return False
-    owner_id = (
-        await db.execute(select(Organization.owner_membership_id).where(Organization.id == org_id))
-    ).scalar_one_or_none()
-    if owner_id is not None and owner_id == membership_id:
+    ctx = await _context(db, org_id)
+    if ctx.owner_root and ctx.owner_membership_id == membership_id:
         return True
     return membership_id in await independent_membership_ids(db, org_id)
+
+
+async def user_is_independent(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+    """:func:`is_owner_or_independent_admin` for an account id."""
+    mid = (
+        await db.execute(
+            select(Membership.id).where(
+                Membership.user_id == user_id, Membership.organization_id == org_id
+            )
+        )
+    ).scalar_one_or_none()
+    return await is_owner_or_independent_admin(db, org_id, mid)
+
+
+async def dependent_user_ids(db: AsyncSession, org_id: uuid.UUID) -> set[uuid.UUID]:
+    """Everyone in ``org_id`` whose standing is dependent now: every
+    partner-path member, and every active admin who is not independent."""
+    ctx = await _context(db, org_id)
+    out = set(ctx.partner_users)
+    out |= {s.user_id for s in await admin_standings(db, org_id) if not s.independent}
+    return out
 
 
 def confirm_client_admin(membership: Membership, *, confirmed_by_id: uuid.UUID) -> None:

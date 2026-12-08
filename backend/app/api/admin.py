@@ -25,6 +25,7 @@ from app.api.permissions import (
     PERM_USER_MANAGE,
     PERMISSION_LABELS,
     effective_permissions,
+    money_role,
     permissions_for_role,
     sanitize_permissions,
 )
@@ -156,7 +157,14 @@ def _user_to_response(
         email=user.email,
         full_name=user.full_name,
         is_active=_member_active(user),
-        roles=[_role_to_response(r) for r in user.roles],
+        # The membership's own roles: a held role is still held, and shown
+        # as held (`held_roles`), not hidden.
+        roles=[_role_to_response(r) for r in membership.roles],
+        held_roles=(
+            sorted(r.name for r in membership.roles if money_role(r))
+            if membership.roles_held_at is not None
+            else []
+        ),
         created_at=user.created_at.isoformat() if user.created_at else "",
         pending=pending,
         invite_expires_at=(
@@ -1180,7 +1188,9 @@ async def _create_new_account(
         for role in roles:
             db.add(UserRole(membership_id=membership.id, role_id=role.id))
         await db.flush()
-    admin_independence.note_admin_grant(
+    await admin_independence.note_admin_grant(
+        db,
+        org_id,
         membership,
         had_admin=False,
         has_admin=_grants_admin(roles),
@@ -1475,7 +1485,9 @@ async def update_user(
         await db.execute(UserRole.__table__.delete().where(UserRole.membership_id == membership.id))
         for role in roles:
             db.add(UserRole(membership_id=membership.id, role_id=role.id))
-        admin_independence.note_admin_grant(
+        await admin_independence.note_admin_grant(
+            db,
+            org_id,
             membership,
             had_admin=ROLE_ADMIN in previous_role_names,
             has_admin=_grants_admin(roles),
@@ -1693,7 +1705,9 @@ async def _invitation_to_account(
         raise
     for role in roles:
         db.add(UserRole(membership_id=membership.id, role_id=role.id))
-    admin_independence.note_admin_grant(
+    await admin_independence.note_admin_grant(
+        db,
+        org_id,
         membership,
         had_admin=False,
         has_admin=_grants_admin(roles),
@@ -2052,9 +2066,13 @@ async def confirm_independent_admin(
 ) -> AdminUserResponse:
     """Confirm a member as the workspace's own person (decisions §703, admin
     independence): an admin a partner's staff onboarded then counts as an
-    independent admin. Only the workspace's owner or an independent admin
-    may confirm (``403 independent_admin_required``), with the sensitive
-    step-up; audited ``user.independence_confirmed`` before it commits."""
+    independent admin, and money roles held because a partner's leaver
+    added the person count again. Only the workspace's owner-root or an
+    independent admin may confirm (``403 independent_admin_required``), with
+    the sensitive step-up; audited ``user.independence_confirmed`` before it
+    commits. A member whose access comes through a partner cannot be
+    confirmed (``409 partner_member_not_confirmable``): they stay the
+    partner's, and leave with it."""
     caller_membership = getattr(current_user, "membership", None)
     caller_mid = caller_membership.id if caller_membership is not None else None
     if not await admin_independence.is_owner_or_independent_admin(db, org_id, caller_mid):
@@ -2062,8 +2080,7 @@ async def confirm_independent_admin(
     target = await load_member(db, user_id, org_id, active_only=True)
     if target is None:
         raise HTTPException(status_code=404, detail="User not found")
-    if target.membership.client_confirmed_at is not None:
-        raise HTTPException(status_code=409, detail=_already_independent())
+    await _refuse_unconfirmable(db, org_id, target)
     # The step-up before anything is locked or written: a passkey proof
     # commits the control-plane session (decisions §678).
     proof = await require_sensitive_step_up(
@@ -2081,9 +2098,10 @@ async def confirm_independent_admin(
     target = await load_member(db, user_id, org_id, active_only=True)
     if target is None:
         raise HTTPException(status_code=404, detail="User not found")
-    if target.membership.client_confirmed_at is not None:
-        raise HTTPException(status_code=409, detail=_already_independent())
-    admin_independence.confirm_client_admin(target.membership, confirmed_by_id=caller_id)
+    await _refuse_unconfirmable(db, org_id, target)
+    if target.membership.client_confirmed_at is None:
+        admin_independence.confirm_client_admin(target.membership, confirmed_by_id=caller_id)
+    released = partner_staff.release_held_roles(target.membership, released_by_id=caller_id)
     try:
         await db.flush()
         await record_auth_audit_or_raise(
@@ -2091,7 +2109,7 @@ async def confirm_independent_admin(
             actor_id=caller_id,
             action="user.independence_confirmed",
             entity_id=user_id,
-            details={"user_id": str(user_id), "step_up": proof},
+            details={"user_id": str(user_id), "step_up": proof, "roles_released": released},
         )
     except Exception:
         await db.rollback()
@@ -2102,6 +2120,20 @@ async def confirm_independent_admin(
     await db.commit()
     target = await load_member(db, user_id, org_id, active_only=False)
     return await _member_response(db, org_id, target)
+
+
+async def _refuse_unconfirmable(db: AsyncSession, org_id: uuid.UUID, target: User) -> None:
+    if target.id in await admin_independence.partner_path_user_ids(db, org_id):
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(
+                admin_independence.PARTNER_MEMBER_NOT_CONFIRMABLE,
+                admin_independence.PARTNER_MEMBER_NOT_CONFIRMABLE_MESSAGE,
+            ),
+        )
+    m = target.membership
+    if m.client_confirmed_at is not None and m.roles_held_at is None:
+        raise HTTPException(status_code=409, detail=_already_independent())
 
 
 def _independent_required() -> dict:

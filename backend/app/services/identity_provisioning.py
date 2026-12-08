@@ -469,7 +469,9 @@ async def jit_provision(
             db.add(UserRole(membership_id=membership.id, role_id=role.id))
         # An `admin` an IdP grants is granted by whoever configured it
         # (decisions §703, admin independence).
-        admin_independence.note_admin_grant(
+        await admin_independence.note_admin_grant(
+            db,
+            org.id,
             membership,
             had_admin=False,
             has_admin=role is not None and role_name == "admin",

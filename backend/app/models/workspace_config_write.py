@@ -21,6 +21,8 @@ Columns
   URL's host, a domain). Never a secret.
 * ``written_by_id`` — the account that last wrote it; NULL when no person did
   (the operator, a migration) or the item predates this table.
+* ``written_by_independent`` — whether that writer was the owner or an
+  independent admin when they wrote it (0175).
 * ``suspended_at`` / ``suspended_reason`` / ``suspended_by_event`` — set when
   the writer's partner-path membership ended (the ``partner.members_ended``
   reason); while set, the item's one reader treats it as absent.
@@ -36,7 +38,7 @@ migration 0173 so a ``create_all`` control plane and a migrated one match
 import uuid
 from datetime import datetime
 
-from sqlalchemy import DateTime, String, UniqueConstraint, func
+from sqlalchemy import Boolean, DateTime, String, UniqueConstraint, func
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -59,6 +61,9 @@ class WorkspaceConfigWrite(Base):
     item_key: Mapped[str] = mapped_column(String(255), nullable=False)
     label: Mapped[str | None] = mapped_column(String(255))
     written_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # Whether the writer was independent when they wrote it (§703, migration
+    # 0175); NULL for no person, or a write older than the column.
+    written_by_independent: Mapped[bool | None] = mapped_column(Boolean)
     written_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

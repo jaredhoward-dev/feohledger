@@ -1,6 +1,7 @@
 import uuid
+from datetime import datetime
 
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -68,6 +69,9 @@ class Organization(Base, TimestampMixin):
     # Who minted the live SCIM token (#614 Phase 3): it is revoked when that
     # person's partner access here ends (§703). Not a foreign key.
     scim_token_minted_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # Whether that person was independent when they minted it (§703): an
+    # `admin` the IdP grants through the token is independent only if so.
+    scim_token_minter_independent: Mapped[bool | None] = mapped_column(Boolean)
 
     # Reseller / partner hierarchy (white-label). A nullable self-FK: when set,
     # THIS org is a branded CHILD tenant administered by the parent (partner /
@@ -147,6 +151,15 @@ class Organization(Base, TimestampMixin):
     # when it does (`membership_invitations.makes_owner`). NULL otherwise.
     owner_handover_email: Mapped[str | None] = mapped_column(
         String(320), nullable=True, default=None
+    )
+    # When the owner was confirmed as the client's own person (§703, migration
+    # 0175). Only a confirmed owner who is not partner-held counts as an
+    # INDEPENDENT root (`services/admin_independence`). Set with ownership
+    # where its source is the client (signup, the CLI, a transfer by a
+    # confirmed owner, a claim, the operator); NULL where a partner named the
+    # owner, until that owner confirms (`POST /api/organization/owner/confirm`).
+    owner_confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
     )
 
     # Relationships (only users live in control-plane DB alongside orgs)

@@ -79,6 +79,9 @@ class AdminUserResponse(BaseModel):
     #: as the client's own, or not granted by a partner's staff (decisions
     #: §703, admin independence). False for everyone else.
     independent: bool = False
+    #: Money roles held until the owner or an independent admin confirms this
+    #: person: a partner's leaver added them (decisions §703). Empty when none.
+    held_roles: list[str] = []
 
     model_config = {"from_attributes": True}
 

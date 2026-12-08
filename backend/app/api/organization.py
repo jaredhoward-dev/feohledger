@@ -1425,6 +1425,13 @@ async def mint_scim_token(
         raise HTTPException(status_code=503, detail=AUDIT_UNWRITABLE_DETAIL) from None
     set_scim_hash(org, digest)
     org.scim_token_minted_by_id = user.id
+    # Whether the minter is independent now: an `admin` the IdP grants
+    # through this token is independent only if so (§703).
+    from app.services.admin_independence import is_owner_or_independent_admin
+
+    org.scim_token_minter_independent = await is_owner_or_independent_admin(
+        db, org.id, getattr(getattr(user, "membership", None), "id", None)
+    )
     await db.commit()
 
     response.headers["Cache-Control"] = "no-store"
@@ -1466,6 +1473,7 @@ async def revoke_scim_token(
         raise HTTPException(status_code=503, detail=AUDIT_UNWRITABLE_DETAIL) from None
     set_scim_hash(org, None)
     org.scim_token_minted_by_id = None
+    org.scim_token_minter_independent = None
     await db.commit()
     return Response(status_code=204)
 

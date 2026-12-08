@@ -1,19 +1,27 @@
-"""Suspending what a partner's leaver last configured (#614 Phase 3, decisions §703).
+"""Suspending what a dependent person configured (#614 Phase 3, decisions §703).
 
-A partner's staffer administering a client ("child") workspace can configure
-things there that keep granting access after their own membership ends: the
-SSO / SAML configuration, a provider credential, a webhook subscription, a
-custom domain, the email-intake settings. When their partner-path membership
-ends (offboarding from the partner, or the partner detaching the child), each
-item they last wrote in that child is SUSPENDED in the same transaction, and
-its one reader treats it as absent until the child's owner or one of its
-independent admins (``services/admin_independence``) re-confirms it.
+A partner's staffer administering a client ("child") workspace, or an admin
+whose authority came from one (``services/admin_independence``: DEPENDENT),
+can configure things there that keep granting access after they are gone:
+the SSO / SAML configuration, a provider credential, a webhook subscription,
+a custom domain, the email-intake settings. Each is SUSPENDED, and its one
+reader treats it as absent until the child's owner-root or one of its
+independent admins re-confirms it through the confirm route:
+
+* when a partner-path membership ends (offboarding from the partner, or the
+  partner detaching the child): everything the leavers wrote, AND everything
+  any dependent person wrote (:func:`suspend_dependent_writes`);
+* when the workspace itself ends a membership (an admin's removal or
+  deactivation, a SCIM deprovision, leaving): what that person wrote while
+  dependent (:func:`suspend_writes_of`), recorded ``config.suspended``.
 
 ``workspace_config_writes`` holds one row per item (``kind`` + ``item_key``):
-who last wrote it, and the suspension. Every writer of those items calls
-:func:`record_write` in its own transaction; a new write resets the writer,
-and clears a suspension only when the writer is the owner or an independent
-admin (a dependent admin's write keeps it suspended).
+who last wrote it, whether they were independent then, and the suspension.
+Every writer of those items calls :func:`record_write` in its own
+transaction. A write NEVER clears a suspension, whoever makes it: a save of
+one field is not a review of the whole item (the leaver's IdP issuer, the
+other sealed secrets in the block), so only the confirm route
+(:func:`reconfirm`) lifts it.
 """
 
 from __future__ import annotations
@@ -87,26 +95,45 @@ async def record_write(
     label: str | None = None,
 ) -> WorkspaceConfigWrite:
     """``writer`` (a signed-in ``User`` bound to its membership in ``org_id``,
-    or None for no person) just wrote this item: it is the item's writer now.
-    A suspension is cleared only when the writer is the workspace's owner or
-    an independent admin. In the caller's transaction."""
+    or None for no person) just wrote this item: it is the item's writer now,
+    stamped with whether they are independent. A suspension stays: only the
+    confirm route lifts it. In the caller's transaction."""
     from app.services.admin_independence import is_owner_or_independent_admin
 
     if kind not in KINDS:
         raise ValueError(f"unknown config kind: {kind}")
     writer_id, membership_id = _writer_ids(writer)
+    independent = (
+        await is_owner_or_independent_admin(db, org_id, membership_id)
+        if writer_id is not None
+        else None
+    )
     row = await _row_for_update(db, org_id, kind, str(item_key))
-    now = datetime.now(UTC)
     row.written_by_id = writer_id
-    row.written_at = now
+    row.written_by_independent = independent
+    row.written_at = datetime.now(UTC)
     if label is not None:
         row.label = label[:255]
-    if row.suspended_at is not None and await is_owner_or_independent_admin(
-        db, org_id, membership_id
-    ):
-        _clear(row, confirmer_id=writer_id, now=now)
     await db.flush()
     return row
+
+
+async def written_independently(
+    db: AsyncSession, org_id: uuid.UUID, kind: str, item_key: str
+) -> bool:
+    """Whether this item's last writer was independent when they wrote it
+    (an SSO grant's source, ``services/admin_independence``)."""
+    return bool(
+        (
+            await db.execute(
+                select(WorkspaceConfigWrite.written_by_independent).where(
+                    WorkspaceConfigWrite.organization_id == org_id,
+                    WorkspaceConfigWrite.kind == kind,
+                    WorkspaceConfigWrite.item_key == str(item_key),
+                )
+            )
+        ).scalar_one_or_none()
+    )
 
 
 def _clear(row: WorkspaceConfigWrite, *, confirmer_id, now) -> None:
@@ -256,28 +283,17 @@ def describe(row: WorkspaceConfigWrite, *, for_audit: bool = False) -> dict:
     return {"id": str(row.id), "kind": row.kind, "item_key": row.item_key, "label": row.label}
 
 
-async def suspend_written_by(
-    db: AsyncSession,
-    *,
-    org_id: uuid.UUID,
-    user_ids: Iterable[uuid.UUID],
-    reason: str,
-    event: str = "partner.members_ended",
+async def _suspend(
+    db: AsyncSession, org_id: uuid.UUID, condition, *, reason: str, event: str
 ) -> list[dict]:
-    """Suspend every item of ``org_id`` that one of ``user_ids`` last wrote
-    and that is not already suspended; their descriptions. In the caller's
-    transaction (before it writes ``partner.members_ended``)."""
-    ids = list(user_ids)
-    if not ids:
-        return []
     rows = (
         (
             await db.execute(
                 select(WorkspaceConfigWrite)
                 .where(
                     WorkspaceConfigWrite.organization_id == org_id,
-                    WorkspaceConfigWrite.written_by_id.in_(ids),
                     WorkspaceConfigWrite.suspended_at.is_(None),
+                    condition,
                 )
                 .order_by(WorkspaceConfigWrite.kind, WorkspaceConfigWrite.item_key)
                 .with_for_update()
@@ -295,6 +311,90 @@ async def suspend_written_by(
     return [describe(r, for_audit=True) for r in rows]
 
 
+def _not_independent():
+    """A write whose writer was not independent when they made it (or is not
+    known to have been)."""
+    return WorkspaceConfigWrite.written_by_independent.is_not(True)
+
+
+async def suspend_written_by(
+    db: AsyncSession,
+    *,
+    org_id: uuid.UUID,
+    user_ids: Iterable[uuid.UUID],
+    reason: str,
+    event: str = "partner.members_ended",
+) -> list[dict]:
+    """Suspend every item of ``org_id`` that one of ``user_ids`` last wrote
+    and that is not already suspended; their descriptions. In the caller's
+    transaction."""
+    ids = list(user_ids)
+    if not ids:
+        return []
+    return await _suspend(
+        db, org_id, WorkspaceConfigWrite.written_by_id.in_(ids), reason=reason, event=event
+    )
+
+
+async def suspend_dependent_writes(
+    db: AsyncSession,
+    *,
+    org_id: uuid.UUID,
+    leaver_ids: Iterable[uuid.UUID],
+    reason: str,
+    event: str = "partner.members_ended",
+) -> list[dict]:
+    """A partner's people left ``org_id``: suspend what they wrote, and what
+    ANY person wrote while dependent (an admin a leaver made admin keeps
+    writing after the leaver is gone). Items no person wrote are kept."""
+    from sqlalchemy import or_
+
+    ids = list(leaver_ids)
+    dependent = WorkspaceConfigWrite.written_by_id.is_not(None) & _not_independent()
+    condition = or_(WorkspaceConfigWrite.written_by_id.in_(ids), dependent) if ids else dependent
+    return await _suspend(db, org_id, condition, reason=reason, event=event)
+
+
+#: ``suspended_reason`` when the workspace itself ended the writer's membership.
+REASON_MEMBER_ENDED = "member_ended"
+
+
+async def suspend_writes_of(
+    db: AsyncSession, *, org_id: uuid.UUID, user_ids: Iterable[uuid.UUID]
+) -> list[dict]:
+    """The workspace ended these people's memberships: suspend what each
+    wrote while dependent, and record ``config.suspended`` in its trail (or
+    its outbox, with the change: the end is never refused for it). In the
+    caller's transaction."""
+    from app.services import audit_outbox
+
+    ids = list(user_ids)
+    if not ids:
+        return []
+    suspended = await _suspend(
+        db,
+        org_id,
+        WorkspaceConfigWrite.written_by_id.in_(ids) & _not_independent(),
+        reason=REASON_MEMBER_ENDED,
+        event="config.suspended",
+    )
+    if suspended:
+        await audit_outbox.write_or_enqueue(
+            db,
+            organization_id=org_id,
+            actor_id=None,
+            action="config.suspended",
+            entity_type="organization",
+            entity_id=org_id,
+            details={
+                "reason": REASON_MEMBER_ENDED,
+                "user_ids": sorted(str(i) for i in ids),
+                "suspended": suspended,
+            },
+        )
+    return suspended
+
+
 async def get_item(
     db: AsyncSession, org_id: uuid.UUID, item_id: uuid.UUID, *, for_update: bool = False
 ) -> WorkspaceConfigWrite | None:
@@ -307,10 +407,12 @@ async def get_item(
 
 
 def reconfirm(row: WorkspaceConfigWrite, *, confirmer_id: uuid.UUID) -> None:
-    """Clear the suspension; the confirmer becomes the item's writer."""
+    """Clear the suspension; the confirmer (the owner-root or an independent
+    admin, checked by the route) becomes the item's writer."""
     now = datetime.now(UTC)
     _clear(row, confirmer_id=confirmer_id, now=now)
     row.written_by_id = confirmer_id
+    row.written_by_independent = True
     row.written_at = now
 
 

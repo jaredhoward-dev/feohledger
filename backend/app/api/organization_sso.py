@@ -335,8 +335,8 @@ async def update_sso_settings(
             detail="The credential store is unavailable, so nothing was saved.",
         ) from None
     changed = sorted(set(changed) | set(secret_changed))
-    # Who configured sign-in, for the partner-leaver suspension (decisions
-    # §703): a dependent admin's save keeps a suspended block suspended.
+    # Who configured sign-in, for the suspension (decisions §703): no save
+    # lifts a suspended block; only the confirm route does.
     await config_suspension.record_write(
         db,
         org_id=locked.id,

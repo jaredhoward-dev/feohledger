@@ -102,10 +102,14 @@ async def open_claim(db: AsyncSession, org_id: uuid.UUID) -> OwnerClaim | None:
 
 
 async def owner_is_independent(db: AsyncSession, org: Organization) -> bool:
-    """Whether ``org``'s owner would count as one of its own admins apart
-    from owning it (``admin_independence``'s rule with ownership left out):
-    not partner-path, and confirmed or not made admin by the partner's staff.
-    No owner reads as independent (nothing to expedite)."""
+    """Whether ``org``'s owner is the client's own (``admin_independence``):
+    a confirmed owner who is not partner-path, or an owner who would count as
+    an independent admin apart from owning it. An owner a partner named and
+    who has not confirmed it, or a partner-path owner, is not: the claim's
+    wait is short against them. No owner reads as independent (nothing to
+    expedite)."""
+    from dataclasses import replace
+
     from app.services import admin_independence as ai
 
     if org.owner_membership_id is None:
@@ -115,20 +119,22 @@ async def owner_is_independent(db: AsyncSession, org: Organization) -> bool:
             select(
                 Membership.id,
                 Membership.user_id,
-                Membership.admin_granted_by_id,
                 Membership.client_confirmed_at,
+                Membership.admin_grant_independent,
             ).where(Membership.id == org.owner_membership_id)
         )
     ).first()
     if row is None:
         return True
+    ctx = await ai._context(db, org.id)
+    if ctx.owner_root:
+        return True
     return ai._independent(
+        replace(ctx, owner_root=False),
         membership_id=row.id,
         user_id=row.user_id,
-        granted_by_id=row.admin_granted_by_id,
         confirmed=row.client_confirmed_at is not None,
-        owner_membership_id=None,
-        partner_users=await ai.partner_path_user_ids(db, org.id),
+        grant_independent=row.admin_grant_independent,
     )
 
 
@@ -546,7 +552,8 @@ async def _settle(claim_id: uuid.UUID, now: datetime) -> tuple[str | None, tuple
             actor_id=None,
             action="workspace.owner_claimed",
         )
-        owner_svc.set_owner(org, claim.claimant_membership_id)
+        # The claimant was independent when it completed (checked above).
+        owner_svc.set_owner(org, claim.claimant_membership_id, confirmed=True)
         await db.commit()
         return OUTCOME_CLAIMED, (org.id, old_owner, claimant_user_id)
 

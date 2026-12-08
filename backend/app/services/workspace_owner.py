@@ -58,6 +58,8 @@ OWNER_RECOVERY_INVALID = "owner_recovery_invalid"
 WORKSPACE_OWNER_HANDOVER_PENDING = "workspace_owner_handover_pending"
 WORKSPACE_OWNER_INVITATION_PROTECTED = "workspace_owner_invitation_protected"
 WORKSPACE_OWNER_ACCOUNT_PROTECTED = "workspace_owner_account_protected"
+WORKSPACE_OWNER_CONFIRMED = "workspace_owner_confirmed"
+OWNER_CONFIRM_PARTNER_HELD = "owner_confirm_partner_held"
 
 OWNER_PROTECTED_MESSAGE = (
     "This person owns the workspace. Transfer ownership first. If the owner has left, "
@@ -65,6 +67,11 @@ OWNER_PROTECTED_MESSAGE = (
 )
 OWNER_PROTECTED_SELF_MESSAGE = "You own this workspace. Transfer ownership to another member first."
 OWNER_ONLY_MESSAGE = "Only the workspace's owner can do this."
+OWNER_CONFIRMED_MESSAGE = "You have already confirmed that this workspace is yours."
+OWNER_CONFIRM_PARTNER_HELD_MESSAGE = (
+    "Your access to this workspace comes through a partner, so you cannot confirm it as "
+    "yours. Its client's own person confirms it once they own it."
+)
 OWNER_ACCOUNT_PROTECTED_MESSAGE = (
     "Only the workspace's owner can change their own email address, reset their "
     "password or end their sessions."
@@ -238,10 +245,22 @@ async def refuse_if_owns_any(db: AsyncSession, user_id: uuid.UUID) -> None:
         raise WorkspaceOwnerProtected()
 
 
-def set_owner(org: Organization, membership_id: uuid.UUID | None) -> None:
-    """The one writer of ``owner_membership_id``. The caller holds the org row
-    lock (``tenant.lock_organization``) and writes the audit row."""
+def set_owner(org: Organization, membership_id: uuid.UUID | None, *, confirmed: bool) -> None:
+    """The one writer of ``owner_membership_id`` (and of
+    ``owner_confirmed_at`` with it). ``confirmed``: the ownership's source is
+    the client itself (signup, the CLI, a transfer by a confirmed owner, a
+    claim, the operator), so the owner is an independent root at once;
+    otherwise (a partner named them) only after they confirm it
+    (:func:`confirm_owner`). The caller holds the org row lock
+    (``tenant.lock_organization``) and writes the audit row."""
     org.owner_membership_id = membership_id
+    org.owner_confirmed_at = datetime.now(UTC) if confirmed and membership_id else None
+
+
+def confirm_owner(org: Organization) -> None:
+    """The owner confirmed, with their account step-up, that the workspace is
+    theirs (``POST /api/organization/owner/confirm``)."""
+    org.owner_confirmed_at = datetime.now(UTC)
 
 
 # --- partner handover -------------------------------------------------------
@@ -346,7 +365,8 @@ async def complete_handover(
     if org.owner_membership_id is not None and not await is_interim_owner(db, org):
         return None
     previous = org.owner_membership_id
-    set_owner(org, membership.id)
+    # The partner named this person: they confirm it themselves (§703).
+    set_owner(org, membership.id, confirmed=False)
     org.owner_handover_email = None
     return Handover(from_membership_id=previous, to_membership_id=membership.id)
 
@@ -397,7 +417,7 @@ async def split_owner_memberships(
             continue
         if await is_interim_owner(db, org):
             if apply:
-                set_owner(org, None)
+                set_owner(org, None, confirmed=False)
             yielded.append(membership)
         else:
             kept.append(membership)
@@ -604,18 +624,36 @@ class OperatorOwnerRefused(Exception):
     """The operator's owner change cannot be made (the message says why)."""
 
 
-async def set_owner_by_operator(db: AsyncSession, org: Organization, email: str, reason: str):
+async def set_owner_by_operator(
+    db: AsyncSession,
+    org: Organization,
+    email: str,
+    reason: str,
+    *,
+    force_dependent: str | None = None,
+):
     """``scripts/set_workspace_owner.py``: make the ACTIVE member of ``org``
     with that address its owner, end any pending handover, and record
     ``workspace.owner_set_by_operator`` in the workspace's trail first (actor
-    NULL). The caller commits. Returns ``(from_user_id, to_user_id)``."""
+    NULL). The caller commits. Returns ``(from_user_id, to_user_id)``.
+
+    A target whose access comes from a partner (partner-path) or whose admin
+    role a partner's people gave them (a dependent admin,
+    ``services/admin_independence``) is refused unless ``force_dependent``
+    gives the reason the operator chose them anyway (it is recorded): such an
+    owner would be one nothing on the client's side can remove. The operator
+    has verified the person, so the owner is confirmed (a partner-path one
+    still never counts as independent)."""
     from app.models.user import User
+    from app.services.admin_independence import partner_path_user_ids, user_is_independent
     from app.services.audit_dispatch import record_auth_audit_or_raise
     from app.tenant import lock_organization
     from app.utils.emails import email_matches
 
     if not reason or not reason.strip():
         raise OperatorOwnerRefused("A --reason is required.")
+    if force_dependent is not None and not force_dependent.strip():
+        raise OperatorOwnerRefused("--force-dependent needs a reason.")
     org = await lock_organization(db, org)
     row = (
         await db.execute(
@@ -632,20 +670,53 @@ async def set_owner_by_operator(db: AsyncSession, org: Organization, email: str,
     membership, user = row
     if not (membership.is_active and user.is_active):
         raise OperatorOwnerRefused("That member is not active in this workspace.")
+    partner_path = user.id in await partner_path_user_ids(db, org.id)
+    from app.api.deps import ROLE_ADMIN
+    from app.models.user import Role, UserRole
+
+    holds_admin = (
+        await db.execute(
+            select(UserRole.role_id)
+            .join(Role, Role.id == UserRole.role_id)
+            .where(
+                UserRole.membership_id == membership.id,
+                Role.name == ROLE_ADMIN,
+                Role.organization_id.is_(None),
+            )
+        )
+    ).first() is not None
+    dependent_admin = holds_admin and not await user_is_independent(db, org.id, user.id)
+    standing = "partner_path" if partner_path else "dependent_admin" if dependent_admin else None
+    if standing is not None and force_dependent is None:
+        why = (
+            "their membership came through a partner"
+            if partner_path
+            else "a partner's people gave them their admin role, and nobody on the "
+            "client's side has confirmed them"
+        )
+        raise OperatorOwnerRefused(
+            f"Refused: {why}, so as owner nothing on the client's side could remove "
+            "them. Verify them with the client and re-run with "
+            '--force-dependent "<why this person>" to set them anyway.'
+        )
     from_user_id = await owner_user_id(db, org.id)
+    details = {
+        "from_user_id": str(from_user_id) if from_user_id else None,
+        "to_user_id": str(user.id),
+        "reason": reason.strip(),
+    }
+    if standing is not None:
+        details["target_standing"] = standing
+        details["force_dependent"] = force_dependent.strip()
     await record_auth_audit_or_raise(
         organization_id=org.id,
         actor_id=None,
         action="workspace.owner_set_by_operator",
         entity_type="organization",
         entity_id=org.id,
-        details={
-            "from_user_id": str(from_user_id) if from_user_id else None,
-            "to_user_id": str(user.id),
-            "reason": reason.strip(),
-        },
+        details=details,
     )
-    set_owner(org, membership.id)
+    set_owner(org, membership.id, confirmed=True)
     org.owner_handover_email = None
     await db.flush()
     return from_user_id, user.id
