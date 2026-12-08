@@ -8,6 +8,7 @@
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { ensureSlices, m } from '#lib/i18n/store.svelte.ts';
 	import { roleLabelKey } from '#lib/types/admin.ts';
+	import { formatList } from '#lib/utils/list.ts';
 
 	function roleLabel(name: string): string {
 		const key = roleLabelKey(name);
@@ -24,7 +25,7 @@
 
 {#if held.length > 0 && ready}
 	<div class="held-notice" role="status" data-testid="held-roles-notice">
-		<p>{m('org.heldRoles.notice', { roles: held.map(roleLabel).join(', ') })}</p>
+		<p>{m('org.heldRoles.notice', { roles: formatList(held.map(roleLabel)) })}</p>
 	</div>
 {/if}
 

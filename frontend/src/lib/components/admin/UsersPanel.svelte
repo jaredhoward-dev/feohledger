@@ -718,7 +718,7 @@
 					{/if}
 					{#if heldRoles(user).length > 0}
 						<span class="sub-note" data-testid="user-held-roles" title={m('admin.users.heldRolesTitle')}
-							>{m('admin.users.heldRoles', { roles: heldRoles(user).map(roleLabel).join(', ') })}</span
+							>{m('admin.users.heldRoles', { roles: formatList(heldRoles(user).map(roleLabel)) })}</span
 						>
 					{/if}
 				</td>
