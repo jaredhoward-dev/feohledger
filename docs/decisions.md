@@ -37906,6 +37906,20 @@ to change the account another relies on (item 5).
     now answers `409 credential_suspended` (block `cards`) before it
     changes anything: the run, its payments and the hold stay as they were,
     and nothing is booked.
+  * *A withdrawal cools down like a cancel.* Every claim mails the owner
+    and the workspace's other independent admins, and a withdrawal had no
+    cooldown, so start and withdraw could be repeated to send those mails
+    on demand. The claimant's withdrawal now holds back that claimant's
+    next claim for the owner's cancel cooldown (7 days, or 24 hours after
+    an expedited claim; `409 owner_claim_withdrawn_cooldown`). Another
+    admin is not held back. Both cooldowns are now checked before the
+    step-up too, so nobody proves who they are for an answer that was
+    always no.
+  * *A bad signature reads the same for a suspended tenant.* The payment
+    webhook's silent 204 and its single unseal-budget spend for a delivery
+    that does not verify are pinned as identical whether or not the
+    credential is suspended, and a drift test pins `include_suspended` to
+    the three webhook signature checks.
 
 **Rejected.**
 

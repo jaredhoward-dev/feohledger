@@ -444,6 +444,69 @@ async def test_webhook_for_a_suspended_credential_defers_only_a_genuine_delivery
     db.commit.assert_not_called()
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("suspended", [True, False])
+async def test_a_bad_signature_is_answered_alike_for_a_suspended_tenant(monkeypatch, suspended):
+    """Round 5 (§703): a delivery that does NOT verify gets the same silent
+    204, and spends the source's unseal budget exactly once, whether or not
+    the tenant's `payments` credential is suspended, so the answer and the
+    budget tell an unauthenticated caller nothing about a suspension."""
+    from app.api.payments import payment_webhook
+    from app.services import config_suspension
+
+    async def _suspended(org_id, block, *, db=None):  # noqa: ARG001
+        return suspended and block == "payments"
+
+    monkeypatch.setattr(config_suspension, "credential_suspended", _suspended)
+    org = _org()
+    adapter = MagicMock()
+    adapter.webhook_signature_verifies = MagicMock(return_value=False)
+    adapter.parse_webhook = MagicMock(return_value=None)
+    tenant_factory, db = _tenant_session_factory(payment=_payment())
+    unverified = AsyncMock()
+
+    with (
+        patch("app.database.control_session_factory", _ctrl_session_factory(org)),
+        patch("app.api.payments.get_payment_adapter", return_value=adapter),
+        patch("app.database.get_tenant_engine", return_value=MagicMock()),
+        patch("sqlalchemy.ext.asyncio.async_sessionmaker", return_value=tenant_factory),
+        patch("app.api.payments._record_payment_unseal_failure", unverified),
+    ):
+        result = await payment_webhook(
+            tenant_slug="acme",
+            provider="modern_treasury",
+            request=_fake_request(body=b'{"event":"payment_order.settled"}'),
+        )
+
+    assert result is None
+    unverified.assert_awaited_once()
+    db.commit.assert_not_called()
+
+
+def test_a_suspended_key_is_opened_only_by_the_webhook_signature_checks():
+    """`include_suspended` opens a key nobody vouches for. Its one purpose is
+    a webhook checking a delivery's signature so a genuine one is deferred
+    (§703): the payment, card and per-tenant ERP webhooks. Any other caller
+    would send or apply something with that key, so a new one fails here
+    until it is reviewed and added."""
+    import pathlib
+    import re
+
+    app_dir = pathlib.Path(__file__).resolve().parents[1] / "app"
+    allowed = ("api/cards.py", "api/erp_webhook.py", "api/payments.py")
+    # The accessor that defines and forwards the flag.
+    definer = "services/provider_credentials.py"
+    found: dict[str, int] = {}
+    for src in app_dir.rglob("*.py"):
+        rel = src.relative_to(app_dir).as_posix()
+        if rel == definer:
+            continue
+        hits = len(re.findall(r"include_suspended", src.read_text()))
+        if hits:
+            found[rel] = hits
+    assert found == dict.fromkeys(allowed, 1), found
+
+
 # ---------------------------------------------------------------------------
 # Dedup / replay protection
 # ---------------------------------------------------------------------------

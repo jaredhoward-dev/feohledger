@@ -492,8 +492,10 @@ async def load_secrets(
 
     ``include_suspended`` opens a suspended block anyway. Its one use is an
     inbound webhook checking a delivery's signature so a genuine one can be
-    deferred rather than dropped (the payment webhook); nothing is ever sent
-    to a provider, and no event is applied, with what it returns."""
+    deferred rather than dropped (the payment, card and per-tenant ERP
+    webhooks); nothing is ever sent to a provider, and no event is applied,
+    with what it returns. `tests/test_payment_webhook_security.py` pins the
+    callers."""
     if block not in SECRET_FIELDS:
         raise CredentialPathError(f"{block} has no stored credentials.")
     if db is not None:
