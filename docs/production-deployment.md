@@ -313,9 +313,14 @@ is decisions §706; the store steps are tracked on #446.
 which version is current is `android/latest.json` on the `mobile-releases`
 branch, served at
 `https://raw.githubusercontent.com/jaredhoward-dev/feohledger/mobile-releases/android/latest.json`.
-The website's `/download` page and the website build's update prompt both read
-that one file, so a release appears on the page within GitHub's five-minute
-cache, with no web deploy. The website build is `FEOH_DISTRIBUTION=web`; the
+The API reads that file on the server and serves its validated copy at
+`GET /api/public/mobile/android-latest` (decisions §708); the website's
+`/download` page and the website build's update prompt both read the API, so
+no visitor's browser or phone contacts GitHub until they click the download
+link. A release appears on the page within GitHub's five-minute cache plus the
+API's ten, with no web deploy. Deployed environments read the real file when
+`FEOH_ANDROID_RELEASE_MANIFEST_URL` is unset (no sops entry needed); local
+dev and CI are off and answer "not published". The website build is `FEOH_DISTRIBUTION=web`; the
 Play bundle is `play` and never prompts (Play policy). To ship one:
 
 1. Bump `version:` in `mobile/pubspec.yaml` (`X.Y.Z+N`, N always above the last
