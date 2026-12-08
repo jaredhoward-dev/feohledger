@@ -37591,13 +37591,17 @@ to change the account another relies on (item 5).
     confirms the person (the same confirm route). Not held: the owner,
     someone already confirmed, and the partner's own people. Approver pickers
     still list a held person; their action is refused.
-  * *Owner protection narrows* (money-path M1b, PROVISIONAL pending the
-    operator's call): the owner's `admin` ROLE is payment authority, not
-    ownership, so the owner-root or an independent admin may take it away;
-    ownership and recovery stay, and no identity provider may. A partner-held
-    owner (the interim owner, or a staffer the client made owner by transfer)
-    leaves with the partner's offboarding or detach and ownership yields;
-    an independent admin claims it back.
+  * *Owner protection does not narrow* (money-path M1b's provisional 1(b),
+    REVERTED in the final verification): for a while the owner-root or an
+    independent admin could take the owner's `admin` role away, as payment
+    authority rather than ownership. Reverted because recovery refuses while
+    an independent admin exists: an owner demoted by one could neither get
+    admin back nor stop that admin. Ownership and the owner's `admin` role
+    are again protected from everyone but the owner (`guard_owner`); a rogue
+    owner is answered by the ownership claim, whose cancellations are
+    capped. A partner-held owner (the interim owner, or a staffer the client
+    made owner by transfer) still leaves with the partner's offboarding or
+    detach and ownership yields; an independent admin claims it back.
   * *After a detach, the client may drop the partner's owner invitation*
     (M1a): its owner-root or an independent admin may withdraw or re-address
     it, which ends the handover. While attached it stays protected.
@@ -37695,6 +37699,32 @@ to change the account another relies on (item 5).
     identical add answer above exists to prevent; the roster row reads
     "Invited" and expires like any unanswered invitation. Accepted residual,
     no follow-up: any wording that differs is the oracle.
+
+* **Security and money-path final verification (#839).**
+  * *Held money roles are held at the source* (security H2, money-path
+    MP1). The hold used to be applied only to the signed-in session, so a
+    person loaded any other way (an emailed approval link's reviewer, an
+    approver being routed to, a delegate, a notice's recipients) still read
+    every role. `User.roles` now returns `models.membership.roles_in_force`:
+    the membership's roles less its money roles while `roles_held_at` is set,
+    whoever loaded the person. The raw grant is `User.granted_roles` (and
+    `Membership.roles`), read only where the grant itself is the subject:
+    the roster and its `held_roles`, the role editor's diff and its
+    "may this caller edit that person" checks, the audit trail, access
+    reviews and the data-subject export. The SQL readers that pick people by
+    role name (role-addressed notices, the adaptive routing pool) leave out
+    a held membership for a money role. A chat click decides nothing
+    (§668), so it needs no gate of its own.
+  * *A run's card leg refuses a suspended card credential before the claim*
+    (money-path MP2): execution refuses `409 credential_suspended` (block
+    `cards`) while the run has a pending `virtual_card` payment and the
+    `cards` credential is suspended, as it already did for `payments`, so
+    the run stays `draft`. `card_issuance.issue_card_for_invoice` refuses it
+    too (`credential_suspended`), as the backstop for any other caller.
+  * *A client's first act should be to check who the owner is* (money-path
+    MP5). The roster marks the owner; a partner-named owner reads "Owner
+    named by" the partner until confirmed, and the claim exists for an owner
+    the client does not recognise.
 
 **Rejected.**
 

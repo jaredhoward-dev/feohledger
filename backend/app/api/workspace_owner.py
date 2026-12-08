@@ -395,7 +395,7 @@ async def confirm_admin_recovery(
             select(Role).where(Role.name == ROLE_ADMIN, Role.organization_id.is_(None))
         )
     ).scalar_one()
-    if not any(r.id == admin_role.id for r in owner.roles):
+    if not any(r.id == admin_role.id for r in owner.granted_roles):
         db.add(UserRole(membership_id=token_membership_id, role_id=admin_role.id))
         await admin_independence.note_admin_grant(
             db,

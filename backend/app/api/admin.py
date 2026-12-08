@@ -639,6 +639,14 @@ async def delete_role(
 _admin_only_system_roles = admin_only_system_roles
 
 
+def _granted_roles(user) -> list:
+    """Every role ``user``'s bound membership was granted, held or not
+    (`User.granted_roles`): what an edit diffs against and the trail
+    records. A fake without the property reads its ``roles``."""
+    granted = getattr(user, "granted_roles", None)
+    return list(user.roles if granted is None else granted)
+
+
 def _step_up_gated_roles(roles: object) -> frozenset[str]:
     """The names among ``roles`` whose grant needs a second factor (§678).
 
@@ -776,7 +784,7 @@ def _authorize_target_mutation(caller: User, target: User) -> None:
         getattr(target, "id", None) is not None and target.id == getattr(caller, "id", None)
     ):
         return
-    held = _admin_only_system_roles(target.roles)
+    held = _admin_only_system_roles(_granted_roles(target))
     if held and not _holds_admin(caller):
         if ROLE_ADMIN in held:
             detail = "Only an admin may modify an admin account."
@@ -785,7 +793,7 @@ def _authorize_target_mutation(caller: User, target: User) -> None:
             detail = f"Only an admin may modify an account holding the {names} role."
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail=detail)
 
-    target_perms = effective_permissions(target.roles)
+    target_perms = effective_permissions(_granted_roles(target))
     caller_perms = getattr(caller, "effective_permissions", None)
     if caller_perms is None:
         caller_perms = effective_permissions(caller.roles)
@@ -1248,7 +1256,7 @@ async def _create_new_account(
         entity_id=new_user.id,
         details={
             "email": email,
-            "role_names": sorted(r.name for r in new_user.roles),
+            "role_names": sorted(r.name for r in _granted_roles(new_user)),
             "delivery": "invitation",
             "via": INVITATION_VIA_ADMIN,
             # Only when a gated role was granted (decisions §678).
@@ -1401,13 +1409,13 @@ async def update_user(
         step_up_proof = await _require_role_grant_step_up(
             current_user,
             body.step_up,
-            _step_up_gated_roles(roles) - _step_up_gated_roles(target.roles),
+            _step_up_gated_roles(roles) - _step_up_gated_roles(_granted_roles(target)),
             db=db,
             host=host,
         )
 
     # Snapshot pre-state so we can decide whether to force-logout the target.
-    previous_role_names = sorted(r.name for r in target.roles)
+    previous_role_names = sorted(r.name for r in _granted_roles(target))
     was_active = _member_active(target)
     previous_email = target.email
 
@@ -1568,7 +1576,7 @@ async def update_user(
                     previous_email=previous_email,
                     email=target.email,
                     previous_role_names=previous_role_names,
-                    role_names=sorted(r.name for r in target.roles),
+                    role_names=sorted(r.name for r in _granted_roles(target)),
                     previous_is_active=was_active,
                     is_active=_member_active(target),
                 ),
@@ -2307,7 +2315,7 @@ async def delete_user(
         ends_membership=True,
         drops_admin=True,
     )
-    role_names = [r.name for r in target.roles]
+    role_names = [r.name for r in _granted_roles(target)]
     # The caller is an admin when the request starts, but a concurrent request
     # can be deleting or demoting THEM at the same moment — the lock this takes
     # is what stops the pair of them leaving the org with no admin.
@@ -2543,7 +2551,7 @@ async def bulk_delete_users(
             failed.append(BulkDeleteFailure(user_id=raw_id, reason="blocked", references=conflict))
             continue
 
-        role_names = [r.name for r in target.roles]
+        role_names = [r.name for r in _granted_roles(target)]
         try:
             await _guard_against_last_admin_lockout(
                 db,

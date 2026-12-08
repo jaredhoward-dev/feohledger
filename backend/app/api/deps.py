@@ -249,12 +249,10 @@ async def get_authenticated_user(
     # `require_permission` and the `/auth/me` serializer read it without a
     # re-query. Local import avoids a module-load cycle (permissions.py imports
     # the ROLE_* constants from this module).
-    from app.api.permissions import effective_permissions, money_role
+    from app.api.permissions import effective_permissions
 
-    # Money roles HELD until the client confirms this person (decisions §703:
-    # a partner's leaver added them) grant nothing meanwhile.
-    if membership.roles_held_at is not None:
-        user.session_roles = [r for r in membership.roles if not money_role(r)]
+    # Money roles HELD until the client confirms this person (decisions §703)
+    # grant nothing meanwhile: `User.roles` leaves them out at the source.
     user.effective_permissions = effective_permissions(user.roles)
     # The JTI of the token that authenticated THIS request, stashed the same
     # transient way. The session endpoints need it to mark the caller's own

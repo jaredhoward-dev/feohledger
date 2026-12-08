@@ -428,7 +428,12 @@ is sent (`409 credential_suspended`).
 permission) of those not yet confirmed: they count for nothing until the owner
 or an independent admin confirms the person on the roster ("Confirm and
 release roles", the same confirm route). The person is told on every page
-(`held_roles` on `/api/auth/me`). A suspended item works as if
+(`held_roles` on `/api/auth/me`). The hold applies wherever roles are read,
+not only to the signed-in session: `User.roles` leaves held money roles out
+(`models/membership.roles_in_force`), so an emailed approval link, approver
+routing, delegation and role-addressed notices all skip the person, while the
+roster, the role editor and the audit trail read the raw grant
+(`User.granted_roles`). A suspended item works as if
 it were not configured (no SSO sign-in, and SSO-only no longer closes the
 password; credentials read as absent; no webhook deliveries; the domain does
 not resolve and is no passkey host or sign-in link; intake mail is not

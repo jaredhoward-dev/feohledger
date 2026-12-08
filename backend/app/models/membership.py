@@ -129,3 +129,22 @@ class Membership(Base):
     roles: Mapped[list["Role"]] = relationship(  # noqa: F821
         secondary="user_roles", back_populates="memberships"
     )
+
+    @property
+    def roles_in_force(self) -> list["Role"]:  # noqa: F821
+        """See :func:`roles_in_force`."""
+        return roles_in_force(self)
+
+
+def roles_in_force(membership) -> list:
+    """The roles of ``membership`` that grant anything: every role, less the
+    money roles (`api/permissions.money_role`) while they are HELD
+    (`roles_held_at`, decisions §703). Every authority read goes through this,
+    by way of `User.roles`; `Membership.roles` itself is the raw grant, for
+    the roster, the role editor and the audit trail."""
+    roles = membership.roles
+    if getattr(membership, "roles_held_at", None) is None:
+        return roles
+    from app.api.permissions import money_role
+
+    return [r for r in roles or () if not money_role(r)]
