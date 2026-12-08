@@ -80,7 +80,12 @@ test.describe('/organization email intake', () => {
 		);
 		expect(minted.ok()).toBeTruthy();
 		// The precondition this whole test rests on: no intake domain configured.
-		expect((await minted.json()) as { address: string | null }).toEqual({ address: null });
+		// `paused` is the §703 marker a save of a suspended intake answers;
+		// this workspace's intake was never suspended.
+		expect((await minted.json()) as { address: string | null; paused: boolean }).toEqual({
+			address: null,
+			paused: false
+		});
 
 		await page.reload();
 
