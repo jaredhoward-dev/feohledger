@@ -426,7 +426,7 @@ async def _no_admin_notice(
     restore their admin access, and its managing partner; whether the caller
     owns it, and so may restore their own admin access (Owner model)."""
     from app.services.admin_independence import admin_standings
-    from app.services.workspace_owner import active_owner_account
+    from app.services.workspace_owner import active_owner_account, missing_owner_state
 
     if org is None:
         return {}
@@ -464,6 +464,10 @@ async def _no_admin_notice(
         "no_admin_dependent_only": bool(standings),
         "no_admin_contact": partner.name if partner is not None else None,
         "no_admin_owner": owner.full_name if owner is not None else None,
+        # With no active owner: whether one is named and still to join, or
+        # the partner can name one, so the notice never says an owner "has
+        # not joined yet" when nobody was named (§703).
+        "no_admin_owner_state": missing_owner_state(org) if owner is None else None,
         "is_owner": is_owner,
         "can_recover_admin": is_owner and not owner_is_admin,
         "owner_confirmation_needed": confirmation_needed,

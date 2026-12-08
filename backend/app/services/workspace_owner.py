@@ -298,6 +298,40 @@ def handover_pending_for(org: Organization, email: str | None) -> bool:
     )
 
 
+def owner_nameable_by_partner(child: Organization) -> bool:
+    """Whether the partner holding ``child`` may name its owner: it created
+    the workspace and holds it through that (not by a later link code), and
+    the workspace has no owner and no owner invitation waiting (decisions
+    §703, Owner model). The caller has already scoped ``child`` to its
+    partner (``parent_org_id``)."""
+    return bool(
+        child.partner_link_via == "provision"
+        and child.provisioned_by_org_id is not None
+        and child.provisioned_by_org_id == child.parent_org_id
+        and child.owner_membership_id is None
+        and not child.owner_handover_email
+    )
+
+
+#: Why a workspace with no active owner has none (:func:`missing_owner_state`),
+#: so nothing says an owner "has not joined yet" when nobody was named.
+OWNER_STATE_PENDING = "pending"
+OWNER_STATE_PARTNER_CAN_NAME = "partner_can_name"
+OWNER_STATE_NONE = "none"
+
+
+def missing_owner_state(org: Organization) -> str:
+    """For a workspace with no active owner: ``pending`` while a named client
+    owner's invitation waits, ``partner_can_name`` when its partner may name
+    one (:func:`owner_nameable_by_partner`), else ``none`` (support, or an
+    independent admin's claim, is the way on)."""
+    if org.owner_handover_email:
+        return OWNER_STATE_PENDING
+    if org.parent_org_id is not None and owner_nameable_by_partner(org):
+        return OWNER_STATE_PARTNER_CAN_NAME
+    return OWNER_STATE_NONE
+
+
 def begin_handover(org: Organization, email: str) -> None:
     org.owner_handover_email = normalize_email(email)
 

@@ -554,6 +554,15 @@ def test_no_admin_email_says_who_can_restore_admin_access():
         assert "can send a new one from its Partner Admin page" in no_owner.body_text
         assert f"FeohLedger support is at {settings.support_email}" in no_owner.body_text
         assert "You own" not in no_owner.body_text
+        # Nobody named: never "has not joined yet" (N1); the partner names one.
+        unnamed = body(audience, has_owner=False, owner_state="partner_can_name")
+        assert "has not joined" not in unnamed.body_text
+        assert "Client Co has no owner yet" in unnamed.body_text
+        assert "Firm LLP can name the client's owner" in unnamed.body_text
+        assert settings.support_email in unnamed.body_text
+        nobody = body(audience, has_owner=False, owner_state="none")
+        assert "has not joined" not in nobody.body_text
+        assert f"FeohLedger support can set one: {settings.support_email}" in nobody.body_text
 
 
 # ---------------------------------------------------------------------------

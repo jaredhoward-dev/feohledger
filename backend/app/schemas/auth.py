@@ -136,6 +136,9 @@ class UserResponse(BaseModel):
     no_admin_dependent_only: bool = False
     no_admin_contact: str | None = None
     no_admin_owner: str | None = None
+    #: With no active owner: ``pending`` (a named client owner still to join),
+    #: ``partner_can_name`` (the managing partner can name one) or ``none``.
+    no_admin_owner_state: str | None = None
     # The caller owns this workspace (decisions §703, Owner model), and may
     # restore their own admin access because it has no active admin.
     is_owner: bool = False

@@ -1319,3 +1319,169 @@ async def test_only_the_owner_closes_the_workspace(realdb, owners):
         r = await c.post("/api/organization/close", json=body)
         assert r.status_code == 403 and _code(r) == "workspace_owner_only"
     assert await _owner_mid(realdb, a.org_id) is not None
+
+
+# ---------------------------------------------------------------------------
+# A partner names a stranded child's owner (§703, Owner model)
+# ---------------------------------------------------------------------------
+
+
+async def _strand(realdb, org_id) -> None:
+    """The 0171 backfill's state for a partner-created workspace: no owner,
+    no handover."""
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Organization)
+            .where(Organization.id == org_id)
+            .values(owner_membership_id=None, owner_handover_email=None, owner_confirmed_at=None)
+        )
+        await s.commit()
+
+
+async def _child_row(realdb, child_id) -> dict:
+    async with realdb.client(key="a", role="admin") as c:
+        overview = (await c.get("/api/partner")).json()
+    (row,) = [ch for ch in overview["children"] if ch["id"] == str(child_id)]
+    return row
+
+
+async def _name_owner(realdb, child_id, email, *, role="admin", key="a", name="Client Owner"):
+    async with realdb.client(key=key, role=role) as c:
+        return await c.post(
+            f"/api/partner/children/{child_id}/owner",
+            json={"owner_email": email, "owner_name": name},
+        )
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis", "owners")
+async def test_the_partner_names_a_stranded_childs_owner_who_has_an_account(realdb, monkeypatch):
+    """b, created by a before owners existed: no owner, and its admin is not
+    known to be its own, so nobody there can confirm anyone or claim. a's
+    admin names b's admin as owner: the handover invitation, accepted, makes
+    them owner (unconfirmed, as any owner a partner names). The notice says
+    the partner can name an owner, never that one "has not joined yet"."""
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _strand(realdb, b.org_id)
+        async with realdb.client(key="b", role="admin") as c:
+            me = (await c.get("/api/auth/me")).json()
+        assert me["workspace_without_admin"] is True
+        assert me["no_admin_owner"] is None
+        assert me["no_admin_owner_state"] == "partner_can_name"
+        row = await _child_row(realdb, b.org_id)
+        assert row["can_name_owner"] is True and row["owner_pending"] is False
+
+        # The guards provisioning has: never the caller, never the firm's own.
+        r = await _name_owner(realdb, b.org_id, realdb.email("a", "admin"))
+        assert r.status_code == 422 and _code(r) == "partner_owner_email_is_caller"
+        r = await _name_owner(realdb, b.org_id, realdb.email("a", "cfo"))
+        assert r.status_code == 422 and _code(r) == "partner_owner_email_is_staff"
+        # A partner admin only.
+        r = await _name_owner(realdb, b.org_id, realdb.email("b", "admin"), role="ap_clerk")
+        assert r.status_code == 403, r.text
+        assert not sent
+
+        r = await _name_owner(realdb, b.org_id, realdb.email("b", "admin"))
+        assert r.status_code == 200, r.text
+        assert r.json()["owner_email"] == realdb.email("b", "admin")
+        assert r.json()["expires_at"]
+        (mail,) = [m for m in sent if m.to == realdb.email("b", "admin")]
+        org = await _child(realdb, b.slug)
+        assert org.owner_membership_id is None
+        assert org.owner_handover_email == realdb.email("b", "admin")
+        row = await _child_row(realdb, b.org_id)
+        assert row["can_name_owner"] is False and row["owner_pending"] is True
+        # Named once: a second naming is refused (the resend is the way on).
+        r = await _name_owner(realdb, b.org_id, realdb.email("b", "cfo"))
+        assert r.status_code == 409 and _code(r) == "partner_owner_not_nameable"
+        async with realdb.client(key="b", role="admin") as c:
+            me = (await c.get("/api/auth/me")).json()
+        assert me["no_admin_owner_state"] == "pending"
+        named = await _last_audit(realdb, "b", "workspace.owner_named_by_partner")
+        assert named.actor_id == a.users["admin"]
+        assert named.details["partner_org_id"] == str(a.org_id)
+        assert named.details["email"] == realdb.email("b", "admin")
+
+        # b's admin, already a member of b, accepts: they own it now.
+        r = await _accept_in_b_admin(realdb, mail)
+        assert r.status_code == 200, r.text
+        org = await _child(realdb, b.slug)
+        assert org.owner_membership_id == await _mid(realdb, b.users["admin"], b.org_id)
+        assert org.owner_handover_email is None and org.owner_confirmed_at is None
+        async with realdb.client(key="b", role="admin") as c:
+            me = (await c.get("/api/auth/me")).json()
+        assert me["is_owner"] is True and me["owner_confirmation_needed"] is True
+        assert (await _child_row(realdb, b.org_id))["can_name_owner"] is False
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_the_partner_names_a_new_address_as_a_stranded_childs_owner(realdb, monkeypatch):
+    """A new address: its account is the child's admin and owner at once
+    (unconfirmed), not joined until it sets its password; the answer has the
+    same shape as for an existing account."""
+    from tests.partner_capability_helpers import granted_partner
+    from tests.set_password_mail import link_mode
+
+    sent = capture_outbox(monkeypatch)
+    slug = f"nn{uuid.uuid4().hex[:10]}"
+    address = f"named@{slug}.test"
+    try:
+        async with granted_partner(realdb, "a"):
+            async with realdb.client(key="a", role="admin") as c:
+                r = await c.post(
+                    "/api/partner/children/provision",
+                    json={"name": "Old Co", "slug": slug, "owner_email": f"first@{slug}.test"},
+                )
+            assert r.status_code == 201, r.text
+            child = await _child(realdb, slug)
+            await _strand(realdb, child.id)
+            sent.clear()
+
+            r = await _name_owner(realdb, child.id, address, name="Named Owner")
+            assert r.status_code == 200, r.text
+            assert set(r.json()) == {"child_id", "owner_email", "expires_at"}
+            (mail,) = sent
+            assert mail.to == address and link_mode(mail) == "set"
+            child = await _child(realdb, slug)
+            async with realdb.control_sessionmaker()() as s:
+                m = await s.get(Membership, child.owner_membership_id)
+                account = await s.get(User, m.user_id)
+                assert account.email == address and account.hashed_password is None
+                assert m.accepted_at is None and m.invite_expires_at is not None
+                assert m.admin_granted_via == "provision" and m.admin_grant_independent is False
+            assert child.owner_confirmed_at is None and child.owner_handover_email is None
+            assert await _roles_of(realdb, account.id, child.id) == {"admin"}
+            row = await _child_row(realdb, child.id)
+            assert row["can_name_owner"] is False and row["owner_pending"] is True
+            named = await _last_audit_in(realdb, child.db_name, "workspace.owner_named_by_partner")
+            assert named.details["role_names"] == ["admin"]
+    finally:
+        await _drop_child(realdb, slug)
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis", "owners")
+async def test_only_a_stranded_child_the_partner_created_is_named(realdb, monkeypatch):
+    """Refused (409) for a child adopted by link code and for one that has an
+    owner; another workspace's admin cannot reach the child at all."""
+    capture_outbox(monkeypatch)
+    b = realdb.info("b")
+    async with _b_child_of_a(realdb, provisioned=False):
+        await _strand(realdb, b.org_id)
+        assert (await _child_row(realdb, b.org_id))["can_name_owner"] is False
+        r = await _name_owner(realdb, b.org_id, realdb.email("b", "admin"))
+        assert r.status_code == 409 and _code(r) == "partner_owner_not_nameable"
+        async with realdb.client(key="b", role="admin") as c:
+            me = (await c.get("/api/auth/me")).json()
+        assert me["no_admin_owner_state"] == "none"
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _set_owner(realdb, b.org_id, b.users["cfo"])
+        r = await _name_owner(realdb, b.org_id, realdb.email("b", "admin"))
+        assert r.status_code == 409 and _code(r) == "partner_owner_not_nameable"
+        await _strand(realdb, b.org_id)
+        # b's own admin, not a partner of b: refused before anything.
+        r = await _name_owner(realdb, b.org_id, realdb.email("b", "cfo"), key="b")
+        assert r.status_code in (403, 404), r.text
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, b.org_id)
+            assert org.owner_handover_email is None and org.owner_membership_id is None

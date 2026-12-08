@@ -658,16 +658,20 @@ def no_admin_email(
     audience: str,
     has_owner: bool = True,
     dependent_only: bool = False,
+    owner_state: str = "pending",
 ):
     """The notice that a client workspace was left with no INDEPENDENT admin
     (``services/admin_independence``; decisions §703). Its owner can restore
     their own admin access (Owner model), so the owner is told how, and
     everyone else is told the owner can; a workspace with no owner yet (its
     client owner has not joined) is pointed at the pending invitation and,
-    failing that, support. ``dependent_only``: admins remain, but all of them
+    failing that, support; one with nobody named (``owner_state``,
+    ``workspace_owner.missing_owner_state``) at the partner, who can name
+    the owner, or at support. ``dependent_only``: admins remain, but all of them
     were added by the partner's team."""
     from app.services.email_adapters.base import EmailMessage
     from app.services.email_text import name_for_email
+    from app.services.workspace_owner import OWNER_STATE_PARTNER_CAN_NAME, OWNER_STATE_PENDING
 
     full_name = name_for_email(full_name, fallback="there")
     child_name = name_for_email(child_name, fallback="A client workspace")
@@ -684,12 +688,25 @@ def no_admin_email(
         f"A member of {partner_name} who was an admin of {child_name} left {partner_name}, "
         f"so their access to {child_name} ended. {state}"
     )
-    if not has_owner:
+    if not has_owner and owner_state == OWNER_STATE_PENDING:
         then = (
             f"{child_name}'s owner has not joined yet. When they accept their invitation "
             "they own the workspace and can restore admin access themselves. If the "
             f"invitation has expired, {partner_name} can send a new one from its Partner "
             f"Admin page. FeohLedger support is at {settings.support_email}."
+        )
+    elif not has_owner and owner_state == OWNER_STATE_PARTNER_CAN_NAME:
+        # Nobody has been named: never "has not joined yet" (§703).
+        then = (
+            f"{child_name} has no owner yet. {partner_name} can name the client's owner "
+            "from its Partner Admin page; once they join, they own the workspace and can "
+            "restore admin access themselves. FeohLedger support is at "
+            f"{settings.support_email}."
+        )
+    elif not has_owner:
+        then = (
+            f"{child_name} has no owner who can restore admin access. FeohLedger support "
+            f"can set one: {settings.support_email}."
         )
     elif audience == NOTICE_OWNER:
         then = (
@@ -728,7 +745,7 @@ async def notify_left_without_admin(child_ids: set[uuid.UUID]) -> int:
     from app.database import control_session_factory
     from app.services.admin_independence import admin_standings
     from app.services.email_adapters import get_email_adapter
-    from app.services.workspace_owner import active_owner_account
+    from app.services.workspace_owner import active_owner_account, missing_owner_state
 
     sent = 0
     try:
@@ -766,6 +783,7 @@ async def notify_left_without_admin(child_ids: set[uuid.UUID]) -> int:
                                 audience=audience,
                                 has_owner=owner is not None,
                                 dependent_only=bool(standings),
+                                owner_state=missing_owner_state(child),
                             )
                         )
                         sent += 1

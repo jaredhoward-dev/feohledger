@@ -928,6 +928,8 @@ async def test_the_detach_preview_counts_what_the_detach_ends(
                 # The harness's workspaces have no owner (no signup made
                 # them), so the preview says the child has none.
                 "leaves_no_owner": True,
+                # Nobody named as owner either.
+                "owner_pending": False,
             }
             # Read-only: nothing was withdrawn by asking.
             again = await c.get(f"/api/partner/children/{b.org_id}/detach-preview")

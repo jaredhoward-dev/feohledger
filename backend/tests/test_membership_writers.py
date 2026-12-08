@@ -28,6 +28,10 @@ ROOTS = (BACKEND / "app", BACKEND / "scripts")
 #: factory) would otherwise pass vacuously.
 EXPECTED_CREATORS = {
     "app/api/admin.py",
+    # A partner naming a new address as the owner of a child it created that
+    # has none (`name_child_owner`, decisions §703): provisioning's new-address
+    # path, for a workspace that already exists.
+    "app/api/partner.py",
     "app/api/scim.py",
     "app/services/identity_provisioning.py",
     "app/services/tenant_provisioning.py",
