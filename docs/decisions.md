@@ -37974,6 +37974,35 @@ to change the account another relies on (item 5).
     voids, since its card leg asks the issuer nothing. Rejected: allowing
     the void and leaving the close to a retry, which is the silent live card
     the card leg exists to prevent.
+  * *A held admin is no admin, at every reader.* Round 5 routed the
+    independence, claim, recovery, last-admin and sub-processor readers
+    through `admin_independence.admin_in_force`; the partner-staff readers
+    (`_active_admins`, so `admins_left` and `_holds_admin`, which the
+    partner-link and owner-named notices use; `_admin_membership_ids`;
+    `_user_managers`, which also leaves out a held custom role conferring
+    a money permission, by the rule `roles_in_force` reads) and the SCIM
+    last-admin read (`admins_losing_admin`) still filtered the grant by
+    hand. They now read the helper too, and a drift test
+    (`test_admin_in_force_drift.py`) fails on any SQL comparison of
+    `Role.name` with the admin role outside it, a lookup of the `Role` row
+    itself excepted. One reader is allowed the raw grant, with its reason
+    beside it: the operator's owner script, which asks whether a partner's
+    people gave the target the admin role; a held grant is still that
+    grant, so counting it refuses more, never less.
+  * *The owner's roles are never held, by every path that names an owner.*
+    The hold itself exempts the owner, but ownership can move to a member
+    who is already held. A transfer to one is refused (`409
+    owner_transfer_target_held`, before the step-up): the transfer is not
+    the confirmation that releases a hold, which is the Users page's own
+    stepped-up act. A partner's handover accepted by an existing held
+    member does not move ownership (the partner's naming is not the
+    client's confirmation); the handover stays pending. The operator's
+    script treats a held target like a dependent one (`--force-dependent`)
+    and releases the hold with the ownership, recorded on its audit row.
+    An ownership claim already requires an admin in force. So a held owner
+    is unreachable, and admin recovery refuses one anyway
+    (`owner_recovery_invalid`), since its grant would change nothing while
+    the hold stood.
 
 **Rejected.**
 

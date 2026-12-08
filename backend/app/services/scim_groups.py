@@ -301,21 +301,17 @@ async def admins_losing_admin(
             candidates.append(uid)
     if not candidates:
         return []
-    # Active admins of THIS workspace: the admin grant on their active
-    # membership here, account not switched off (#614 Phase 2).
+    # Admins of THIS workspace whose grant is in force (#614 Phase 2; not held,
+    # decisions §703): a held admin losing the grant takes no admin away, and
+    # the last-admin guard counts only admins in force.
+    from app.services.admin_independence import admin_in_force
+
     rows = await db.execute(
         select(User.id)
         .join(Membership, Membership.user_id == User.id)
         .join(UserRole, UserRole.membership_id == Membership.id)
         .join(Role, Role.id == UserRole.role_id)
-        .where(
-            User.id.in_(candidates),
-            Membership.organization_id == org_id,
-            Membership.is_active.is_(True),
-            User.is_active.is_(True),
-            Role.name == ROLE_ADMIN,
-            Role.organization_id.is_(None),
-        )
+        .where(User.id.in_(candidates), Membership.organization_id == org_id, *admin_in_force())
     )
     return list(rows.scalars().all())
 

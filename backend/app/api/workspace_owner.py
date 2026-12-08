@@ -91,6 +91,18 @@ def _handover_pending() -> HTTPException:
     )
 
 
+def _target_held() -> HTTPException:
+    """An owner's roles are never held (decisions §703), and a transfer is not
+    the confirmation that releases them: that is the Users page's own act,
+    stepped up and audited as such."""
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=coded_refusal(
+            owner_svc.OWNER_TRANSFER_TARGET_HELD, owner_svc.OWNER_TRANSFER_TARGET_HELD_MESSAGE
+        ),
+    )
+
+
 def _recovery_invalid() -> HTTPException:
     return HTTPException(
         status_code=status.HTTP_410_GONE,
@@ -146,6 +158,8 @@ async def transfer_ownership(
     target = await load_member(db, body.user_id, org.id, load_roles=False)
     if target is None or not target.is_active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MEMBER_NOT_FOUND)
+    if target.membership.roles_held_at is not None:
+        raise _target_held()
     # Before the lock: a passkey proof commits this session.
     proofs = await require_account_step_up(
         user,
@@ -163,6 +177,8 @@ async def transfer_ownership(
     target = await load_member(db, to_user_id, org.id, load_roles=False)
     if target is None or not target.is_active:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MEMBER_NOT_FOUND)
+    if target.membership.roles_held_at is not None:
+        raise _target_held()
     # The new owner is a root only if the one handing it over was (§703).
     owner_svc.set_owner(
         org, target.membership.id, confirmed=await admin_independence.owner_is_root(db, org.id)
@@ -388,6 +404,13 @@ async def confirm_admin_recovery(
         raise _recovery_invalid()
     owner = await load_member(db, user_id, org.id, active_only=False)
     if owner is None or not user_active or not owner.membership.is_active:
+        raise _recovery_invalid()
+    if owner.membership.roles_held_at is not None:
+        # Unreachable: an owner's roles are never held (no hold is placed on
+        # the owner, a transfer to a held member is refused, a handover skips
+        # one, and the operator releases the hold it overrides; decisions
+        # §703). Refused rather than "recovered": the grant below would change
+        # nothing while the hold stands.
         raise _recovery_invalid()
     if await admin_independence.has_independent_admin(db, org.id):
         raise _has_admin()

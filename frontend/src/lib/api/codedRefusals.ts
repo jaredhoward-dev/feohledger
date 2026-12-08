@@ -1140,6 +1140,9 @@ const BUILDERS: Record<string, Builder> = {
 	workspace_owner_account_protected: fixed('refusal.workspaceOwnerAccountProtected'),
 	workspace_owner_confirmed: fixed('refusal.workspaceOwnerConfirmed'),
 	owner_confirm_partner_held: fixed('refusal.ownerConfirmPartnerHeld'),
+	// Round 6: an owner's roles are never held, so a transfer to a member whose
+	// roles are on hold waits for their confirmation (decisions §703).
+	owner_transfer_target_held: fixed('refusal.ownerTransferTargetHeld'),
 	partner_member_not_confirmable: fixed('refusal.partnerMemberNotConfirmable'),
 	credential_suspended: (p, t) =>
 		p.block === 'erp' ? t('erpRefusal.credentialSuspended') : t('refusal.credentialSuspended'),

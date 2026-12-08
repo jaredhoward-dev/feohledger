@@ -179,6 +179,7 @@ describe('codedRefusalText', () => {
 		['status_sync_off', 'refusal.statusSyncOff'],
 		['status_sync_unsupported', 'refusal.statusSyncUnsupported'],
 		['status_sync_needs_reconnect', 'refusal.statusSyncNeedsReconnect'],
+		['owner_transfer_target_held', 'refusal.ownerTransferTargetHeld'],
 		['billing_provider_unavailable', 'refusal.billingProviderUnavailable'],
 		['payment_method_required', 'refusal.paymentMethodRequired'],
 		['billing_payment_declined', 'refusal.billingPaymentDeclined'],

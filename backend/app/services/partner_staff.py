@@ -44,13 +44,13 @@ from dataclasses import dataclass, field
 from sqlalchemy import func, select, tuple_, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import ROLE_ADMIN
 from app.config import settings
 from app.models.api_key import ApiKey
 from app.models.membership import Membership
 from app.models.membership_invitation import INVITATION_VIA_PARTNER, MembershipInvitation
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
+from app.services.admin_independence import admin_in_force
 
 logger = logging.getLogger(__name__)
 
@@ -132,18 +132,19 @@ async def partner_path_memberships(
 
 
 async def _admin_membership_ids(db: AsyncSession, membership_ids: set) -> set:
+    """Which of ``membership_ids`` hold an admin grant IN FORCE
+    (``admin_independence.admin_in_force``: active, not held). Read before the
+    memberships end, so "active" is still true of each ending admin."""
     if not membership_ids:
         return set()
     return set(
         (
             await db.execute(
-                select(UserRole.membership_id)
+                select(Membership.id)
+                .join(User, User.id == Membership.user_id)
+                .join(UserRole, UserRole.membership_id == Membership.id)
                 .join(Role, Role.id == UserRole.role_id)
-                .where(
-                    UserRole.membership_id.in_(membership_ids),
-                    Role.name == ROLE_ADMIN,
-                    Role.organization_id.is_(None),
-                )
+                .where(Membership.id.in_(membership_ids), *admin_in_force())
             )
         )
         .scalars()
@@ -152,18 +153,14 @@ async def _admin_membership_ids(db: AsyncSession, membership_ids: set) -> set:
 
 
 def _active_admins(org_id: uuid.UUID):
+    """``org_id``'s admins whose grant is in force (``admin_in_force``: a held
+    admin is no admin, decisions §703)."""
     return (
         select(Membership.id, Membership.user_id)
         .join(User, User.id == Membership.user_id)
         .join(UserRole, UserRole.membership_id == Membership.id)
         .join(Role, Role.id == UserRole.role_id)
-        .where(
-            Membership.organization_id == org_id,
-            Membership.is_active.is_(True),
-            User.is_active.is_(True),
-            Role.name == ROLE_ADMIN,
-            Role.organization_id.is_(None),
-        )
+        .where(Membership.organization_id == org_id, *admin_in_force())
     )
 
 
@@ -587,9 +584,11 @@ async def hold_added_by(
     return out
 
 
-def release_held_roles(membership: Membership, *, released_by_id: uuid.UUID) -> bool:
-    """The owner-root or an independent admin confirmed this person: their
-    held money roles count again. Whether anything was held."""
+def release_held_roles(membership: Membership, *, released_by_id: uuid.UUID | None) -> bool:
+    """The owner-root or an independent admin confirmed this person (or the
+    operator made them owner, ``released_by_id`` None: an owner's roles are
+    never held): their held money roles count again. Whether anything was
+    held."""
     from datetime import UTC, datetime
 
     if membership.roles_held_at is None:
@@ -623,11 +622,21 @@ async def revoke_ended_sessions(ended: list[EndedMembership]) -> int:
 
 async def _user_managers(db: AsyncSession, org_id: uuid.UUID) -> list[User]:
     """Active members of ``org_id`` holding `user.manage` through a role:
-    `admin` (system) or a custom role granting it."""
-    from app.api.permissions import PERM_USER_MANAGE
+    `admin` (system) or a custom role granting it, IN FORCE: a held money
+    role grants nothing (decisions §703), so a held admin (``admin_in_force``)
+    and a held custom role conferring a money permission (``money_role``, the
+    rule ``roles_in_force`` reads) are left out."""
+    from app.api.permissions import PERM_USER_MANAGE, money_role
 
-    stmt = (
+    admins = (
         select(User)
+        .join(Membership, Membership.user_id == User.id)
+        .join(UserRole, UserRole.membership_id == Membership.id)
+        .join(Role, Role.id == UserRole.role_id)
+        .where(Membership.organization_id == org_id, *admin_in_force())
+    )
+    custom = (
+        select(User, Membership.roles_held_at, Role)
         .join(Membership, Membership.user_id == User.id)
         .join(UserRole, UserRole.membership_id == Membership.id)
         .join(Role, Role.id == UserRole.role_id)
@@ -635,12 +644,15 @@ async def _user_managers(db: AsyncSession, org_id: uuid.UUID) -> list[User]:
             Membership.organization_id == org_id,
             Membership.is_active.is_(True),
             User.is_active.is_(True),
-            (Role.name == ROLE_ADMIN) & Role.organization_id.is_(None)
-            | (Role.organization_id == org_id) & Role.permissions.contains([PERM_USER_MANAGE]),
+            Role.organization_id == org_id,
+            Role.permissions.contains([PERM_USER_MANAGE]),
         )
-        .distinct()
     )
-    return list((await db.execute(stmt)).scalars().all())
+    out: dict[uuid.UUID, User] = {u.id: u for u in (await db.execute(admins)).scalars().all()}
+    for user, held_at, role in (await db.execute(custom)).all():
+        if held_at is None or not money_role(role):
+            out.setdefault(user.id, user)
+    return sorted(out.values(), key=lambda u: (u.created_at, u.id))
 
 
 #: Who a no-admin email is for (:func:`no_admin_email`).

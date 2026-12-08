@@ -1518,3 +1518,125 @@ async def test_only_a_stranded_child_the_partner_created_is_named(realdb, monkey
         async with realdb.control_sessionmaker()() as s:
             org = await s.get(Organization, b.org_id)
             assert org.owner_handover_email is None and org.owner_membership_id is None
+
+
+# ---------------------------------------------------------------------------
+# Round 6 (§703): an owner's roles are never held
+# ---------------------------------------------------------------------------
+
+
+@asynccontextmanager
+async def _held_membership(realdb, user_id, org_id):
+    """Hold ``user_id``'s money roles in ``org_id`` for the block."""
+    from datetime import UTC, datetime
+
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Membership)
+            .where(Membership.user_id == user_id, Membership.organization_id == org_id)
+            .values(roles_held_at=datetime.now(UTC), roles_held_by_event="test")
+        )
+        await s.commit()
+    try:
+        yield
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(Membership)
+                .where(Membership.user_id == user_id, Membership.organization_id == org_id)
+                .values(
+                    roles_held_at=None,
+                    roles_held_by_event=None,
+                    roles_released_by_id=None,
+                    roles_released_at=None,
+                )
+            )
+            await s.commit()
+
+
+@pytest.mark.usefixtures("session_redis")
+async def test_ownership_is_not_transferred_to_a_member_whose_roles_are_held(realdb, owners):
+    """A transfer is not the confirmation that releases a hold: refused
+    (`owner_transfer_target_held`) before the step-up, and ownership stays."""
+    a = realdb.info("a")
+    owner, to = a.users["cfo"], a.users["ap_manager"]
+    await _set_owner(realdb, a.org_id, owner)
+    url = "/api/organization/owner/transfer"
+    async with _held_membership(realdb, to, a.org_id):
+        async with realdb.client(key="a", role="cfo") as c:
+            r = await c.post(url, json={"user_id": str(to)})
+            assert r.status_code == 409 and _code(r) == "owner_transfer_target_held"
+            r = await c.post(url, json={"user_id": str(to), "step_up": {"password": PASSWORD}})
+            assert r.status_code == 409 and _code(r) == "owner_transfer_target_held"
+        assert await _owner_mid(realdb, a.org_id) == await _mid(realdb, owner, a.org_id)
+
+
+async def test_the_operator_makes_a_held_member_owner_only_when_forced_and_ends_the_hold(
+    realdb, owners
+):
+    from app.services.workspace_owner import OperatorOwnerRefused, set_owner_by_operator
+
+    a = realdb.info("a")
+    target = a.users["ap_manager"]
+    async with _held_membership(realdb, target, a.org_id):
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, a.org_id)
+            with pytest.raises(OperatorOwnerRefused, match="on hold"):
+                await set_owner_by_operator(s, org, realdb.email("a", "ap_manager"), "Ticket 2")
+            await s.rollback()
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, a.org_id)
+            await set_owner_by_operator(
+                s,
+                org,
+                realdb.email("a", "ap_manager"),
+                "Ticket 2",
+                force_dependent="verified by phone",
+            )
+            await s.commit()
+        assert await _owner_mid(realdb, a.org_id) == await _mid(realdb, target, a.org_id)
+        held = await _membership(realdb, target, a.org_id)
+        assert held.roles_held_at is None and held.roles_released_at is not None
+    row = await _last_audit(realdb, "a", "workspace.owner_set_by_operator")
+    assert row.details["target_standing"] == "roles_held"
+    assert row.details["held_roles_released"] is True
+
+
+async def test_a_handover_does_not_make_a_held_member_owner(realdb, owners):
+    """An existing member whose roles are held accepting the owner invitation:
+    the partner's naming is not the client's confirmation, so ownership does
+    not move and the handover stays pending."""
+    from app.services import workspace_owner as svc
+
+    a = realdb.info("a")
+    member = a.users["ap_manager"]
+    email = realdb.email("a", "ap_manager")
+    async with _held_membership(realdb, member, a.org_id):
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, a.org_id)
+            org.owner_membership_id = None
+            svc.begin_handover(org, email)
+            membership = await s.get(Membership, await _mid(realdb, member, a.org_id))
+            invitation = SimpleNamespace(makes_owner=True, email=email)
+            assert await svc.complete_handover(s, org, invitation, membership) is None
+            assert org.owner_membership_id is None
+            assert svc.handover_pending_for(org, email)
+            await s.rollback()
+
+
+@pytest.mark.usefixtures("links")
+async def test_a_held_owner_cannot_reach_a_no_op_recovery(realdb, redis, owners):
+    """Unreachable by any writer (the tests above), and refused if it were
+    ever forced: the admin grant would change nothing while the hold stands,
+    so the link is `owner_recovery_invalid` and nothing is recorded."""
+    from app.services import workspace_owner as svc
+
+    b = realdb.info("b")
+    owner = b.users["cfo"]
+    mid = await _set_owner(realdb, b.org_id, owner)
+    token, _ = await svc.mint_recovery_token(b.org_id, mid)
+    async with _held_membership(realdb, owner, b.org_id):
+        async with realdb.client(key="b", role="cfo") as c:
+            r = await c.post("/api/organization/owner/recover/confirm", json={"token": token})
+        assert r.status_code == 410 and _code(r) == "owner_recovery_invalid"
+    assert await _last_audit(realdb, "b", "workspace.admin_recovered") is None

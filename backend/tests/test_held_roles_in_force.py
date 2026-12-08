@@ -176,3 +176,109 @@ async def test_a_held_custom_money_role_is_not_notified(realdb):
             await s.execute(delete(UserRole).where(UserRole.role_id == role_id))
             await s.execute(delete(Role).where(Role.id == role_id))
             await s.commit()
+
+
+async def test_a_held_admin_is_no_admin_to_any_admin_reader(realdb):
+    """Round 6 (§703): every reader that asks "who are this workspace's
+    admins" reads `admin_independence.admin_in_force`, so a held admin is
+    none: the partner-staff guards and notices (`admins_left`, `_holds_admin`,
+    `_admin_membership_ids`, `_user_managers`), the SCIM last-admin read
+    (`admins_losing_admin`) and the sub-processor notices (`_admins`)."""
+    from app.services import partner_staff, scim_groups, subprocessor_notices
+
+    info = realdb.info("a")
+    admin = info.users["admin"]
+    async with realdb.control_sessionmaker()() as s:
+        mid = (await load_member(s, admin, info.org_id)).membership.id
+    groups = {"g1": {"displayName": "Admins", "members": []}}
+    role_map = {"Admins": "admin"}
+
+    async def _reads() -> dict:
+        async with realdb.control_sessionmaker()() as s:
+            return {
+                "admins_left": await partner_staff.admins_left(s, info.org_id, excluding=set()),
+                "holds_admin": await partner_staff._holds_admin(s, admin, info.org_id),
+                "admin_ids": await partner_staff._admin_membership_ids(s, {mid}),
+                "user_manager": admin
+                in {u.id for u in await partner_staff._user_managers(s, info.org_id)},
+                "losing": await scim_groups.admins_losing_admin(
+                    s, info.org_id, {str(admin)}, groups, role_map
+                ),
+                "notified": admin
+                in {r.user_id for r in await subprocessor_notices._admins(s, info.org_id)},
+            }
+
+    in_force = {
+        "admins_left": True,
+        "holds_admin": True,
+        "admin_ids": {mid},
+        "user_manager": True,
+        "losing": [admin],
+        "notified": True,
+    }
+    assert await _reads() == in_force
+    async with _held(realdb, "admin"):
+        assert await _reads() == {
+            "admins_left": False,
+            "holds_admin": False,
+            "admin_ids": set(),
+            "user_manager": False,
+            "losing": [],
+            "notified": False,
+        }
+    assert await _reads() == in_force
+
+
+async def test_a_held_custom_user_manager_is_not_told_but_a_harmless_one_is(realdb):
+    """`_user_managers` holds a custom role the way `roles_in_force` does: one
+    conferring a money permission grants nothing while held; one that moves
+    no money still does."""
+    import uuid
+
+    from sqlalchemy import delete
+
+    from app.models.user import Role, UserRole
+    from app.services import partner_staff
+
+    info = realdb.info("a")
+    clerk = info.users["ap_clerk"]
+    roles = {
+        "money": ["user.manage", "payment.execute"],
+        "plain": ["user.manage"],
+    }
+    made = {}
+    async with realdb.control_sessionmaker()() as s:
+        mid = (await load_member(s, clerk, info.org_id)).membership.id
+        for kind, perms in roles.items():
+            role = Role(
+                name=f"{kind}-{uuid.uuid4().hex[:6]}",
+                organization_id=info.org_id,
+                permissions=perms,
+            )
+            s.add(role)
+            await s.flush()
+            made[kind] = role.id
+        await s.commit()
+
+    async def _told() -> bool:
+        async with realdb.control_sessionmaker()() as s:
+            return clerk in {u.id for u in await partner_staff._user_managers(s, info.org_id)}
+
+    try:
+        for kind, role_id in made.items():
+            async with realdb.control_sessionmaker()() as s:
+                await s.execute(
+                    delete(UserRole).where(
+                        UserRole.membership_id == mid, UserRole.role_id.in_(made.values())
+                    )
+                )
+                s.add(UserRole(membership_id=mid, role_id=role_id))
+                await s.commit()
+            assert await _told()
+            async with _held(realdb, "ap_clerk"):
+                assert await _told() is (kind == "plain")
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(UserRole).where(UserRole.role_id.in_(made.values())))
+            await s.execute(delete(Role).where(Role.id.in_(made.values())))
+            await s.commit()

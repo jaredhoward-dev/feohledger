@@ -470,7 +470,13 @@ not only to the signed-in session: `User.roles` leaves held money roles out
 (`models/membership.roles_in_force`), so an emailed approval link, approver
 routing, delegation and role-addressed notices all skip the person, while the
 roster, the role editor and the audit trail read the raw grant
-(`User.granted_roles`). A suspended item works as if
+(`User.granted_roles`). A held admin is no admin to any reader that asks who
+the workspace's admins are (`admin_independence.admin_in_force`, which a
+drift test holds every such query to). The owner's roles are never held: a
+transfer to a member whose roles are held is refused (`409
+owner_transfer_target_held`; confirm them first), a partner's handover does
+not move ownership to one, and the operator's script releases the hold of
+the member it makes owner (with `--force-dependent`). A suspended item works as if
 it were not configured (no SSO sign-in, and SSO-only no longer closes the
 password; credentials read as absent; no webhook deliveries; the domain does
 not resolve and is no passkey host or sign-in link; intake mail is not

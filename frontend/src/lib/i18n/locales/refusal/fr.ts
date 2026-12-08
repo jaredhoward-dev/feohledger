@@ -503,6 +503,7 @@ export const messages = {
 	'refusal.workspaceOwnerAccountProtected': "Seul le propriétaire de l'espace de travail peut changer sa propre adresse e-mail, réinitialiser son mot de passe ou fermer ses sessions.",
 	'refusal.workspaceOwnerConfirmed': "Vous avez déjà confirmé que cet espace de travail est le vôtre.",
 	'refusal.ownerConfirmPartnerHeld': "Votre accès à cet espace de travail passe par un partenaire : vous ne pouvez pas le confirmer comme le vôtre. La personne du client le confirme une fois propriétaire.",
+	'refusal.ownerTransferTargetHeld': "Les rôles de ce membre sont suspendus jusqu'à ce que l'espace de travail le confirme. Confirmez-le d'abord sur la page Utilisateurs, puis faites-en le propriétaire.",
 	'refusal.partnerMemberNotConfirmable': "L'accès de cette personne passe par un partenaire : elle ne peut pas compter parmi les personnes propres à l'espace de travail. Invitez-la vous-même si elle doit l'être.",
 	'refusal.credentialSuspended': "Ces identifiants du fournisseur sont en pause, car la personne qui les a définis en dernier ne peut plus en répondre. Le propriétaire ou l'un des administrateurs propres à l'espace les confirme d'abord dans Paramètres suspendus. Rien n'a été envoyé.",
 	'erpRefusal.credentialSuspended': "Les identifiants de l'ERP sont en pause, car la personne qui les a définis en dernier ne peut plus en répondre : rien n'a été envoyé. Le propriétaire ou un administrateur propre les confirme dans Paramètres suspendus, puis réessayez.",

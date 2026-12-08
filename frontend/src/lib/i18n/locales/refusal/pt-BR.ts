@@ -503,6 +503,7 @@ export const messages = {
 	'refusal.workspaceOwnerAccountProtected': "Só o proprietário do espaço de trabalho pode alterar o próprio e-mail, redefinir a própria senha ou encerrar as próprias sessões.",
 	'refusal.workspaceOwnerConfirmed': "Você já confirmou que este espaço de trabalho é seu.",
 	'refusal.ownerConfirmPartnerHeld': "Seu acesso a este espaço de trabalho vem de um parceiro, então você não pode confirmá-lo como seu. A pessoa do próprio cliente confirma quando for a proprietária.",
+	'refusal.ownerTransferTargetHeld': "Os papéis deste membro estão retidos até que o espaço de trabalho o confirme. Confirme-o primeiro na página Usuários e depois torne-o o proprietário.",
 	'refusal.partnerMemberNotConfirmable': "O acesso desta pessoa vem de um parceiro, então ela não pode contar como alguém do próprio espaço de trabalho. Convide-a você mesmo, se for o caso.",
 	'refusal.credentialSuspended': "Estas credenciais do provedor estão pausadas porque quem as definiu por último não pode mais responder por elas. O proprietário ou um dos administradores do próprio espaço as confirma primeiro em Configurações suspensas. Nada foi enviado.",
 	'erpRefusal.credentialSuspended': "As credenciais do ERP estão pausadas porque quem as definiu por último não pode mais responder por elas, então nada foi enviado. O proprietário ou um administrador do próprio espaço as confirma em Configurações suspensas; depois tente de novo.",

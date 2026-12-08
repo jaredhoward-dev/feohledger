@@ -60,6 +60,11 @@ WORKSPACE_OWNER_INVITATION_PROTECTED = "workspace_owner_invitation_protected"
 WORKSPACE_OWNER_ACCOUNT_PROTECTED = "workspace_owner_account_protected"
 WORKSPACE_OWNER_CONFIRMED = "workspace_owner_confirmed"
 OWNER_CONFIRM_PARTNER_HELD = "owner_confirm_partner_held"
+OWNER_TRANSFER_TARGET_HELD = "owner_transfer_target_held"
+OWNER_TRANSFER_TARGET_HELD_MESSAGE = (
+    "This member's roles are on hold until the workspace confirms them. Confirm them on the "
+    "Users page first, then make them the owner."
+)
 
 OWNER_PROTECTED_MESSAGE = (
     "This person owns the workspace. Transfer ownership first. If the owner has left, "
@@ -483,6 +488,13 @@ async def complete_handover(
         return None
     if org.owner_membership_id is not None and not await is_interim_owner(db, org):
         return None
+    if membership.roles_held_at is not None:
+        # An existing member whose money roles are HELD (a partner staffer who
+        # left added them): an owner's roles are never held, and the partner's
+        # naming is not the client's confirmation, so ownership does not move
+        # and the handover stays pending until the client confirms the person
+        # and the partner sends the link again (decisions §703).
+        return None
     previous = org.owner_membership_id
     # The partner named this person: they confirm it themselves (§703).
     set_owner(org, membership.id, confirmed=False)
@@ -806,6 +818,10 @@ async def set_owner_by_operator(
     from app.api.deps import ROLE_ADMIN
     from app.models.user import Role, UserRole
 
+    # The RAW grant, deliberately not `admin_independence.admin_in_force`: the
+    # question is whether a partner's people gave this person the admin role,
+    # and a HELD admin grant is still that grant (held because the partner
+    # staffer who added them left). Counting it refuses more, never less.
     holds_admin = (
         await db.execute(
             select(UserRole.role_id)
@@ -818,13 +834,24 @@ async def set_owner_by_operator(
         )
     ).first() is not None
     dependent_admin = holds_admin and not await user_is_independent(db, org.id, user.id)
-    standing = "partner_path" if partner_path else "dependent_admin" if dependent_admin else None
+    held = membership.roles_held_at is not None
+    standing = (
+        "partner_path"
+        if partner_path
+        else "dependent_admin"
+        if dependent_admin
+        else "roles_held"
+        if held
+        else None
+    )
     if standing is not None and force_dependent is None:
         why = (
             "their membership came through a partner"
             if partner_path
             else "a partner's people gave them their admin role, and nobody on the "
             "client's side has confirmed them"
+            if dependent_admin
+            else "their roles are on hold until someone on the client's side confirms them"
         )
         raise OperatorOwnerRefused(
             f"Refused: {why}, so as owner nothing on the client's side could remove "
@@ -840,6 +867,11 @@ async def set_owner_by_operator(
     if standing is not None:
         details["target_standing"] = standing
         details["force_dependent"] = force_dependent.strip()
+    if held:
+        # The owner's roles are never held (decisions §703): the operator has
+        # verified the person (and said why with --force-dependent), so the
+        # hold ends with the ownership, recorded here.
+        details["held_roles_released"] = True
     await record_auth_audit_or_raise(
         organization_id=org.id,
         actor_id=None,
@@ -848,6 +880,10 @@ async def set_owner_by_operator(
         entity_id=org.id,
         details=details,
     )
+    if held:
+        from app.services.partner_staff import release_held_roles
+
+        release_held_roles(membership, released_by_id=None)
     set_owner(org, membership.id, confirmed=True)
     clear_handover(org)
     await db.flush()
