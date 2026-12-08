@@ -1,9 +1,6 @@
 <script lang="ts">
 	import '../app.css';
 	import Sidebar from '#lib/components/layout/Sidebar.svelte';
-	import NoAdminNotice from '#lib/components/layout/NoAdminNotice.svelte';
-	import SuspendedConfigNotice from '#lib/components/layout/SuspendedConfigNotice.svelte';
-	import OwnerClaimNotice from '#lib/components/layout/OwnerClaimNotice.svelte';
 	import SectionTabs from '#lib/components/layout/SectionTabs.svelte';
 	import Toast from '#lib/components/ui/Toast.svelte';
 	import UnsavedChangesDialog from '#lib/components/ui/UnsavedChangesDialog.svelte';
@@ -20,8 +17,8 @@
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
 	import { hasTenantContext, isVanityHost } from '#lib/tenant.ts';
-	import DomainPausedPage from '#lib/components/auth/DomainPausedPage.svelte';
-	import { getCustomDomainStatus, type CustomDomainStatus } from '#lib/api/suspendedConfig.ts';
+	import type { CustomDomainStatus } from '#lib/api/suspendedConfig.ts';
+	import type { Component } from 'svelte';
 	import { SHELL_NARROW_QUERY } from '#lib/breakpoints.ts';
 	import { browser } from '$app/env';
 	import { initLocale, m } from '#lib/i18n/store.svelte.ts';
@@ -45,10 +42,37 @@
 	// (decisions §703). Asked once, on a vanity host only; a failed check
 	// leaves the page as it was.
 	let domainStatus = $state<CustomDomainStatus | null>(null);
+	// Its page, loaded only when the domain is paused: no other visitor
+	// downloads it (the shell's bundle budget).
+	let DomainPausedPage = $state<Component<{ platformUrl: string | null }> | null>(null);
 	$effect(() => {
 		if (!browser || !isVanityHost()) return;
-		getCustomDomainStatus().then(
-			(status) => (domainStatus = status),
+		import('#lib/api/suspendedConfig.ts')
+			.then(({ getCustomDomainStatus }) => getCustomDomainStatus())
+			.then(async (status) => {
+				if (status.paused) {
+					DomainPausedPage = (await import('#lib/components/auth/DomainPausedPage.svelte'))
+						.default;
+				}
+				domainStatus = status;
+			})
+			.catch(() => {});
+	});
+
+	// The workspace-state notices (decisions §703), loaded only when
+	// `/api/auth/me` says one applies: most sessions never need them.
+	const noticeNeeded = $derived(
+		!!auth.user &&
+			(auth.user.workspace_without_admin === true ||
+				auth.user.can_recover_admin === true ||
+				(auth.user.suspended_config_count ?? 0) > 0 ||
+				!!auth.user.owner_claim_by)
+	);
+	let WorkspaceNotices = $state<Component | null>(null);
+	$effect(() => {
+		if (!noticeNeeded || WorkspaceNotices) return;
+		import('#lib/components/layout/WorkspaceNotices.svelte').then(
+			(mod) => (WorkspaceNotices = mod.default),
 			() => {}
 		);
 	});
@@ -254,7 +278,7 @@
 	{@render children()}
 {:else if hasTenant === undefined}
 	<!-- SSR / hydration: tenant not resolved yet, render nothing to avoid flash -->
-{:else if domainStatus?.paused}
+{:else if domainStatus?.paused && DomainPausedPage}
 	<DomainPausedPage platformUrl={domainStatus.platform_url} />
 {:else if page.url.pathname.startsWith(PORTAL_PREFIX)}
 	{@render children()}
@@ -298,9 +322,7 @@
 			style="margin-left: {sidebar.collapsed || sidebar.narrow ? 60 : 220}px"
 		>
 			<SectionTabs />
-			<NoAdminNotice />
-			<SuspendedConfigNotice />
-			<OwnerClaimNotice />
+			{#if WorkspaceNotices}<WorkspaceNotices />{/if}
 			{@render children()}
 		</main>
 	</div>

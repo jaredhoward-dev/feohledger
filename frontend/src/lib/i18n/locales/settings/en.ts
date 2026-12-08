@@ -1809,4 +1809,8 @@ export const enSettings = {
 	'admin.partner.row.resendOwner': "Send owner a new link",
 	'admin.partner.resendOwner.sent': "A new link went to {name}'s owner. It works until {date}; earlier links no longer work.",
 	'admin.partner.resendOwner.failed': "The link could not be sent.",
+	'org.domainPaused.heading': "This address is paused",
+	'org.domainPaused.body': "This workspace's own address is paused until one of its admins confirms it again. Until then, sign in at the workspace's platform address.",
+	'org.domainPaused.go': "Go to {url}",
+	'org.domainPaused.noAddress': "Ask the workspace's admins for its platform address.",
 };

@@ -5871,8 +5871,4 @@ export const messages = {
 	'supplierChat.error.reopen': "Não foi possível reabrir a conversa",
 	'supplierChat.error.download': "Falha no download",
 	'stepUpPrompt.hint.configDiscard': "Descartar uma configuração suspensa exige um segundo fator. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
-	'domainPaused.heading': "Este endereço está pausado",
-	'domainPaused.body': "O endereço próprio deste espaço de trabalho está pausado até que um dos administradores o confirme novamente. Até lá, entre pelo endereço da plataforma do espaço.",
-	'domainPaused.go': "Ir para {url}",
-	'domainPaused.noAddress': "Peça o endereço da plataforma aos administradores do espaço de trabalho.",
 } satisfies Messages;

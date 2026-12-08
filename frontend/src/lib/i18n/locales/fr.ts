@@ -5877,8 +5877,4 @@ export const messages = {
 	'supplierChat.error.reopen': "Impossible de rouvrir la conversation",
 	'supplierChat.error.download': "Échec du téléchargement",
 	'stepUpPrompt.hint.configDiscard': "Supprimer un paramètre suspendu demande un second facteur. Saisissez un code actuel de votre application d'authentification ou utilisez une clé d'accès enregistrée.",
-	'domainPaused.heading': "Cette adresse est suspendue",
-	'domainPaused.body': "L'adresse propre de cet espace de travail est suspendue jusqu'à ce qu'un de ses administrateurs la confirme à nouveau. D'ici là, connectez-vous à l'adresse de la plateforme de l'espace.",
-	'domainPaused.go': "Aller à {url}",
-	'domainPaused.noAddress': "Demandez l'adresse de la plateforme aux administrateurs de l'espace de travail.",
 } satisfies Messages;

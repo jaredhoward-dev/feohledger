@@ -6067,8 +6067,4 @@ export const en = {
 	'supplierChat.error.reopen': "Could not reopen thread",
 	'supplierChat.error.download': "Download failed",
 	'stepUpPrompt.hint.configDiscard': "Discarding a suspended setting needs a second factor. Enter a current code from your authenticator app, or use a registered passkey.",
-	'domainPaused.heading': "This address is paused",
-	'domainPaused.body': "This workspace's own address is paused until one of its admins confirms it again. Until then, sign in at the workspace's platform address.",
-	'domainPaused.go': "Go to {url}",
-	'domainPaused.noAddress': "Ask the workspace's admins for its platform address.",
 } satisfies Record<string, string>;

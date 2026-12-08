@@ -5870,8 +5870,4 @@ export const messages = {
 	'supplierChat.error.reopen': "No se pudo reabrir la conversación",
 	'supplierChat.error.download': "Error en la descarga",
 	'stepUpPrompt.hint.configDiscard': "Descartar un ajuste suspendido requiere un segundo factor. Introduzca un código actual de su aplicación de autenticación o use una llave de acceso registrada.",
-	'domainPaused.heading': "Esta dirección está en pausa",
-	'domainPaused.body': "La dirección propia de este espacio de trabajo está en pausa hasta que uno de sus administradores la confirme de nuevo. Mientras tanto, inicie sesión en la dirección de la plataforma del espacio.",
-	'domainPaused.go': "Ir a {url}",
-	'domainPaused.noAddress': "Pida la dirección de la plataforma a los administradores del espacio de trabajo.",
 } satisfies Messages;

@@ -5787,8 +5787,4 @@ export const messages = {
 	'supplierChat.error.reopen': "スレッドを再開できませんでした",
 	'supplierChat.error.download': "ダウンロードに失敗しました",
 	'stepUpPrompt.hint.configDiscard': "停止中の設定を破棄するには 2 つ目の要素が必要です。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
-	'domainPaused.heading': "このアドレスは一時停止中です",
-	'domainPaused.body': "このワークスペース独自のアドレスは、管理者が再確認するまで一時停止中です。それまではワークスペースのプラットフォームアドレスからサインインしてください。",
-	'domainPaused.go': "{url} へ移動",
-	'domainPaused.noAddress': "プラットフォームアドレスはワークスペースの管理者にお問い合わせください。",
 } satisfies Messages;

@@ -1792,4 +1792,8 @@ export const messages = {
 	'admin.partner.row.resendOwner': "Inhaber neuen Link senden",
 	'admin.partner.resendOwner.sent': "Ein neuer Link wurde an den Inhaber von {name} gesendet. Er gilt bis {date}; frühere Links funktionieren nicht mehr.",
 	'admin.partner.resendOwner.failed': "Der Link konnte nicht gesendet werden.",
+	'org.domainPaused.heading': "Diese Adresse ist pausiert",
+	'org.domainPaused.body': "Die eigene Adresse dieses Arbeitsbereichs ist pausiert, bis einer seiner Admins sie erneut bestätigt. Melden Sie sich bis dahin unter der Plattformadresse des Arbeitsbereichs an.",
+	'org.domainPaused.go': "Weiter zu {url}",
+	'org.domainPaused.noAddress': "Fragen Sie die Admins des Arbeitsbereichs nach seiner Plattformadresse.",
 } satisfies SettingsMessages;

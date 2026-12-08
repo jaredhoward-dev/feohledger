@@ -5878,8 +5878,4 @@ export const messages = {
 	'supplierChat.error.reopen': "Thread konnte nicht wieder geöffnet werden",
 	'supplierChat.error.download': "Download fehlgeschlagen",
 	'stepUpPrompt.hint.configDiscard': "Das Verwerfen einer ausgesetzten Einstellung erfordert einen zweiten Faktor. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
-	'domainPaused.heading': "Diese Adresse ist pausiert",
-	'domainPaused.body': "Die eigene Adresse dieses Arbeitsbereichs ist pausiert, bis einer seiner Admins sie erneut bestätigt. Melden Sie sich bis dahin unter der Plattformadresse des Arbeitsbereichs an.",
-	'domainPaused.go': "Weiter zu {url}",
-	'domainPaused.noAddress': "Fragen Sie die Admins des Arbeitsbereichs nach seiner Plattformadresse.",
 } satisfies Messages;

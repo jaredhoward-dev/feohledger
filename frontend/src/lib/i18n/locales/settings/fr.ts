@@ -1792,4 +1792,8 @@ export const messages = {
 	'admin.partner.row.resendOwner': "Envoyer un nouveau lien au propriétaire",
 	'admin.partner.resendOwner.sent': "Un nouveau lien a été envoyé au propriétaire de {name}. Il est valable jusqu'au {date} ; les liens précédents ne fonctionnent plus.",
 	'admin.partner.resendOwner.failed': "Le lien n'a pas pu être envoyé.",
+	'org.domainPaused.heading': "Cette adresse est suspendue",
+	'org.domainPaused.body': "L'adresse propre de cet espace de travail est suspendue jusqu'à ce qu'un de ses administrateurs la confirme à nouveau. D'ici là, connectez-vous à l'adresse de la plateforme de l'espace.",
+	'org.domainPaused.go': "Aller à {url}",
+	'org.domainPaused.noAddress': "Demandez l'adresse de la plateforme aux administrateurs de l'espace de travail.",
 } satisfies SettingsMessages;

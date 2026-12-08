@@ -1782,4 +1782,8 @@ export const messages = {
 	'admin.partner.row.resendOwner': "オーナーに新しいリンクを送信",
 	'admin.partner.resendOwner.sent': "{name} のオーナーに新しいリンクを送信しました。{date} まで有効です。以前のリンクは使えなくなりました。",
 	'admin.partner.resendOwner.failed': "リンクを送信できませんでした。",
+	'org.domainPaused.heading': "このアドレスは一時停止中です",
+	'org.domainPaused.body': "このワークスペース独自のアドレスは、管理者が再確認するまで一時停止中です。それまではワークスペースのプラットフォームアドレスからサインインしてください。",
+	'org.domainPaused.go': "{url} へ移動",
+	'org.domainPaused.noAddress': "プラットフォームアドレスはワークスペースの管理者にお問い合わせください。",
 } satisfies SettingsMessages;
