@@ -20,7 +20,10 @@ test.describe('/exceptions status filter', () => {
 		await expect(page.locator('.filter-chip', { hasText: /^Open/ })).toHaveClass(/active/);
 
 		const rows = page.locator('table tbody tr');
-		expect(await rows.count()).toBeGreaterThan(0);
+		// The table swaps its rows in one commit once the list lands, so the
+		// first row reading `Open` is the signal the rows below are the loaded
+		// list. A bare `rows.count()` can read the table before it has loaded.
+		await expect(rows.first().locator('.status-badge')).toHaveText('Open');
 		const total = await rows.count();
 		for (let i = 0; i < total; i++) {
 			await expect(rows.nth(i).locator('.status-badge')).toHaveText('Open');
@@ -36,8 +39,13 @@ test.describe('/exceptions status filter', () => {
 
 		await expect(page.locator('.filter-chip', { hasText: /^Resolved/ })).toHaveClass(/active/);
 		const rows = page.locator('table tbody tr');
+		// `await filtered` only says the response arrived, not that the page has
+		// swapped its rows: until it does the table still shows the Open list,
+		// so a count taken here counted those rows and then walked off the end of
+		// the one-row Resolved list. The list is replaced in one commit, so the
+		// first row reading `Resolved` means every row below is the new list.
+		await expect(rows.first().locator('.status-badge')).toHaveText('Resolved');
 		const total = await rows.count();
-		expect(total).toBeGreaterThan(0);
 		for (let i = 0; i < total; i++) {
 			await expect(rows.nth(i).locator('.status-badge')).toHaveText('Resolved');
 		}
