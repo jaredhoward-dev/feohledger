@@ -236,19 +236,41 @@ step-up), except their only one, as its last admin, or as its owner.
 
 Every workspace has one **owner** ([`decisions.md`](decisions.md) §703, Owner
 model): whoever signed up for it, the CLI's first admin, the client a partner
-created it for, or (for workspaces that predate it) its earliest active admin.
-The roster marks the owner's row (`is_owner`), and `/api/auth/me` tells the
-owner so (`is_owner`).
+created it for, or (for workspaces that predate it) its earliest active admin;
+a workspace a partner created before the owner model has none until the
+operator sets one. The roster marks the owner's row (`is_owner`), and
+`/api/auth/me` tells the owner so (`is_owner`).
 
-* **Nothing removes the owner.** Another admin cannot deactivate, delete or
-  demote them (alone or in a bulk delete, which is then refused whole), an
+* **An owner a partner named confirms first.** A partner-created workspace's
+  owner counts as one of its own admins only after confirming the workspace
+  is theirs: the notice at the top of every page offers **Confirm ownership**
+  (`owner_confirmation_needed` on `/api/auth/me`; `POST
+  /api/organization/owner/confirm`, the account step-up, audited
+  `workspace.owner_confirmed`). A partner's own staffer who is the interim
+  owner cannot (`409 owner_confirm_partner_held`).
+* **The owner's account is the owner's.** Another member cannot change the
+  owner's email address, reset their password or end their sessions (`409
+  workspace_owner_account_protected`; the roster shows the owner's email
+  read-only to others and offers neither action). The owner changes their own
+  address in their row's edit dialog, with the account step-up. An identity
+  provider's rename of the owner is ignored.
+* **Only the owner closes the workspace** (`403 workspace_owner_only`).
+
+* **Nothing removes the owner.** Another admin cannot deactivate or delete
+  them (alone or in a bulk delete, which is then refused whole), an
   identity provider cannot deprovision them or drop their admin role (SCIM
   `400 mutability`), they cannot leave, a partner's offboarding or detach
   keeps them, and an erasure is refused: `409 workspace_owner_protected`
   ("Transfer ownership first. If the owner has left, an admin can claim
   ownership."). Once ownership has moved, by transfer or claim, none of that
   holds the old owner any more. The owner may drop their own admin role (the
-  last-admin rule still applies).
+  last-admin rule still applies), and the workspace's own (independent)
+  admins may take it away: the role is payment authority, ownership is not,
+  and it stays (provisional, decisions §703). A dependent admin and an
+  identity provider may not. An owner who is a partner's staffer (the
+  interim owner, or a staffer made owner by transfer) leaves with the
+  partner's offboarding or detach, and the workspace has no owner until an
+  independent admin claims it.
 * **Transfer.** The owner makes another active member the owner
   (`POST /api/organization/owner/transfer`, `{"user_id", "step_up"}`), with the
   account step-up. Roles stay as they are: the new owner is not made an admin,
@@ -306,6 +328,12 @@ owner so (`is_owner`).
 * **The operator** sets an owner when neither can (no owner, a lost account, an
   expired handover): `scripts/set_workspace_owner.py --slug --email --reason`,
   for an active member only, recorded `workspace.owner_set_by_operator` first.
+  A member whose access came through a partner, or whose admin role a
+  partner's people gave them, is refused unless `--force-dependent
+  "<why>"` (recorded too).
+* **After a partner detaches the workspace**, its owner or an independent
+  admin may withdraw or re-address the owner invitation the partner sent;
+  that ends the handover. While attached, it is only re-sent.
 
 **An invitation also stops working** when every role it named has been
 deleted, or while the workspace is being closed (`410 invitation_invalid`).
@@ -349,10 +377,16 @@ refused `409 account_shared_with_other_workspaces` (they use Forgot password).
 
 A client workspace that a partner's staff help run needs to know which of its
 admins are its own (decisions §703, `services/admin_independence`). An admin is
-**independent** when they are the owner, were confirmed as the client's own
-person, or neither joined through the partner nor were made admin by someone
-who did. The Users roster shows the flag (`independent`); the owner or an
-independent admin can mark a partner-onboarded admin as the client's own with
+**independent** when they are the owner (once confirmed, and not a partner's
+staffer), were confirmed as the client's own person, or did not join through
+the partner and were made admin by someone who was independent at the time
+(through an IdP: whoever configured SSO or minted the SCIM token, as they
+stood then). An admin made admin by a dependent admin is dependent too, however
+far removed from the partner. A partner's own staffer never counts, and cannot
+be confirmed (`409 partner_member_not_confirmable`). Admin grants from before
+this was recorded count as independent only in a workspace no partner ever
+touched. The Users roster shows the flag (`independent`); an independent
+admin can mark a partner-onboarded admin as the client's own with
 "Confirm as the client's own admin" (`POST
 /api/admin/users/{id}/confirm-independent`, `user.manage`, second-factor
 step-up, audited `user.independence_confirmed`). A dependent admin is refused
@@ -361,9 +395,22 @@ whenever no independent admin is left, even while partner-granted admins
 remain.
 
 When a partner staffer leaves the partner or the partner detaches the
-workspace, the settings that staffer last wrote there are **suspended**: the
-SSO configuration, provider credentials, webhook subscriptions, custom domains
-and email intake (`services/config_suspension`). A suspended item works as if
+workspace, the settings that staffer, or anyone dependent, last wrote there
+are **suspended**: the SSO configuration (with its callback override),
+provider credentials, webhook subscriptions, custom domains and email intake
+(`services/config_suspension`). When the workspace itself ends a membership
+(removal, deactivation, SCIM, leaving), what that person wrote while
+dependent is suspended too (`config.suspended`). A payment run, a card or an
+ERP push whose provider credential is suspended is refused before anything
+is sent (`409 credential_suspended`).
+
+**Held roles.** The same offboarding lists everyone the leaver added
+(`members_they_added` on `partner.members_ended`), and holds the money roles
+(admin, AP manager, CFO, and custom roles granting an approval or payment
+permission) of those not yet confirmed: they count for nothing until the owner
+or an independent admin confirms the person on the roster ("Confirm and
+release roles", the same confirm route). The person is told on every page
+(`held_roles` on `/api/auth/me`). A suspended item works as if
 it were not configured (no SSO sign-in, and SSO-only no longer closes the
 password; credentials read as absent; no webhook deliveries; the domain does
 not resolve and is no passkey host or sign-in link; intake mail is not
@@ -375,7 +422,7 @@ re-confirmed an admin can send it with **Redeliver**. Admins see a banner with t
 re-confirms or discards each item through a dialog naming its target, who last
 changed it and why it was paused (`POST /api/organization/suspended-config/{id}/discard`
 deletes it instead); each settings page marks a paused item and links there, and
-a dependent admin's save says it stays paused. Re-confirming
+a save, by anyone, leaves it paused and says so. Re-confirming
 (`POST /api/organization/suspended-config/{id}/confirm`,
 step-up, audited `config.reconfirmed`; refused `403
 config_reconfirm_requires_independent` for anyone else).

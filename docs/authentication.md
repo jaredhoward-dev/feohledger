@@ -1536,7 +1536,9 @@ sign-in reader (`sign_in_settings`, the password-login check, the step-up,
 answer as for an unconfigured tenant, no JIT account is created, and
 `sso_only` closes nothing, so the workspace's own people sign in with their
 passwords. The owner or an independent admin re-confirms it from Organization
-settings; a save by them clears it too, a dependent admin's save does not.
+settings; no save lifts the suspension, whoever saves (decisions §703, round
+3). Changing the SSO callback override (`brand.sso_callback_base_url`) makes
+its writer the SSO item's writer too, so it is suspended with SSO.
 
 ### An account can have no password at all — a separate bit from SSO-only
 

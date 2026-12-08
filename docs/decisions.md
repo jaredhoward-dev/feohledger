@@ -37251,12 +37251,13 @@ to change the account another relies on (item 5).
     account (both signup paths), the CLI's admin, the client a partner created
     it for (`provision_tenant` sets it for every caller); the migration
     backfills each existing workspace to its earliest-created active admin's
-    membership (NULL where none). In an existing partner child that admin may
-    be one of the partner's staff: the backfill does not tell them apart, so
-    that staffer owns the child and, as its owner, is kept through offboarding
-    and detach like any owner; where that is wrong the operator script
-    reassigns ownership to the client's own member.
-  * *Nothing removes the owner.* Another admin's deactivation, demotion or
+    membership (NULL where none), except a workspace a partner created
+    (`provisioned_by_org_id` set, kept after a detach): there the first admin
+    is the partner's choice, so the backfill leaves it with no owner and the
+    operator sets the client's own person after checking with the client
+    (round 3, fraud review F4 / money-path M1a).
+  * *Nothing removes the owner.* (Round 3 below narrows this: the owner's
+    `admin` role, and a partner-held owner.) Another admin's deactivation, demotion or
     delete, a bulk delete (the whole batch is refused, so a select-all never
     half-runs around the one person it cannot touch), a SCIM deprovision or
     delete or a group change taking `admin` (`400 mutability`, audited), leaving,
@@ -37326,7 +37327,8 @@ to change the account another relies on (item 5).
     partner_detach_leaves_no_admin`, above): the owner restores admin access
     themselves, so refusing kept the partner's people in a workspace it was
     leaving for a risk that no longer exists. An owner who is also the
-    partner's staff keeps their membership through a detach (`kept_owner` on
+    partner's staff keeps their membership through a detach (superseded in
+    round 3: a partner-held owner now leaves with the partner; `kept_owner` on
     the row).
   * *What the detach confirmation states.* Who on the partner's team loses
     access there, by name and address (the child's owner is not among them
@@ -37371,7 +37373,8 @@ to change the account another relies on (item 5).
   `member`, `scim` with the token's minter, `sso` with the SSO
   configuration's last writer, `signup` / `provision` / `operator` /
   `recovery` with none; cleared when `admin` is taken away;
-  `tests/test_admin_grant_stamping.py` pins every writer). An admin is
+  `tests/test_admin_grant_stamping.py` pins every writer). (Round 3 below
+  replaces this definition with a transitive one.) An admin is
   INDEPENDENT when it is the owner, or the workspace confirmed it as the
   client's own (`client_confirmed_at`, `POST
   /api/admin/users/{id}/confirm-independent`: only the owner or an
@@ -37413,7 +37416,7 @@ to change the account another relies on (item 5).
   is reversible by the people the client trusts. The owner or an
   independent admin re-confirms an item (`POST
   /api/organization/suspended-config/{id}/confirm`, sensitive step-up,
-  `config.reconfirmed`), becoming its writer; a new write by them clears it
+  `config.reconfirmed`), becoming its writer; (until round 3) a new write by them cleared it
   too, a dependent admin's write does not. Admins see the count on
   `/api/auth/me` (`suspended_config_count`).
 * **Reviewing a suspended setting shows what is being trusted, and it can be
@@ -37437,8 +37440,8 @@ to change the account another relies on (item 5).
   says so.** Each settings read marks paused items (`paused` on SSO, intake
   and webhook rows, `paused_blocks` on credentials, `paused_domains` on
   custom domains), the pages show "Paused: needs confirmation" with the way
-  to the review page, and a dependent admin's save, which keeps the
-  suspension, answers `paused: true` so the page says it stays paused and
+  to the review page, and a save, which keeps the suspension (since
+  round 3, whoever saves), answers `paused: true` so the page says it stays paused and
   who can confirm it. A paused custom domain's host shows a page naming the
   workspace's platform address (`GET /api/custom-domain-status`, public,
   answering only for the request's own host: the host is in public DNS and
@@ -37530,6 +37533,121 @@ to change the account another relies on (item 5).
   `user.invitation_*` and `user.workspace_created` are written in the inviting
   or new workspace; acceptance writes `user.invitation_accepted` there and
   nothing in the account's other workspaces (item 7).
+
+* **Round 3 hardening (fraud, money-path and security final reviews).**
+  * *Independence is transitive* (`services/admin_independence`). Roots: the
+    owner when CONFIRMED (`organizations.owner_confirmed_at`, migration 0175)
+    and not partner-path, and an admin the workspace confirmed. Any other
+    admin is independent only if not partner-path and its `admin` grant came
+    from someone independent AT THE GRANT: every grant stamps that
+    (`memberships.admin_grant_independent`); a SCIM grant reads whether the
+    token's minter was independent when they minted it
+    (`organizations.scim_token_minter_independent`), an SSO grant whether the
+    SSO configuration's writer was when they wrote it
+    (`workspace_config_writes.written_by_independent`). Chosen over "still a
+    root now" because a client admin leaving must not turn everyone they made
+    admin dependent. A partner-path member is never independent, confirmed
+    or not, and cannot be confirmed (`409 partner_member_not_confirmable`).
+    *Unknown legacy grants* (no stamp, from before 0175) are independent only
+    where no partner was ever present (none created it, none manages it, no
+    partner-path member ever joined); elsewhere dependent. This departs from
+    §141's "no honest source" rule on purpose: a wrong "dependent" costs one
+    confirmation and shows on the roster, a wrong "independent" is invisible
+    and is the hole the fraud review found.
+  * *An owner a partner named confirms first.* Ownership the client gave
+    (signup, the CLI, a transfer by a confirmed owner, a claim, the operator)
+    is confirmed when it is set; an owner named by partner provisioning or a
+    handover is not, until they confirm the workspace is theirs with the
+    account step-up (`POST /api/organization/owner/confirm`,
+    `workspace.owner_confirmed`; `/api/auth/me` `owner_confirmation_needed`).
+    An interim (partner) owner can never confirm (`409
+    owner_confirm_partner_held`) and never counts. The confirmation cannot
+    tell an address the partner controls from the client's own; no product
+    signal can. What it buys is the person's explicit act, and the partner's
+    own members are already refused as owner (§703 above).
+  * *The owner's own account is the owner's.* Another member cannot change
+    the owner's sign-in address, reset their password or end their sessions
+    (`409 workspace_owner_account_protected`); the owner changes their own
+    address with the account step-up (`workspace_owner_account`); an
+    identity provider's rename of the owner is left out of its request.
+  * *No save lifts a suspension* (security M-C): a save of one field is not
+    a review of the whole item, so only the confirm route does, whoever
+    saves. Suspension now also reaches what ANY dependent person wrote when a
+    partner's people leave, and what a person wrote while dependent when the
+    workspace itself ends their membership (`config.suspended`, reason
+    `member_ended`). The SSO callback override
+    (`brand.sso_callback_base_url`) belongs to the SSO item (L-C): changing it
+    makes the writer the SSO item's writer, the review names it, discard
+    removes it. It is not made operator-only like `tenant_url_template`:
+    it is registered at the customer's IdP by the customer, and suspension
+    already stops a leaver's value from being used.
+  * *Held money roles* (M-D). `partner.members_ended` lists everyone the
+    leavers added (`members_they_added`, any role), and the money roles
+    (`admin`, `ap_manager`, `cfo`, and custom roles granting an approval or
+    payment permission, `api/permissions.money_role`) of those the client has
+    not confirmed are held (`memberships.roles_held_at`): they count for
+    nothing in the session until the owner-root or an independent admin
+    confirms the person (the same confirm route). Not held: the owner,
+    someone already confirmed, and the partner's own people. Approver pickers
+    still list a held person; their action is refused.
+  * *Owner protection narrows* (money-path M1b, PROVISIONAL pending the
+    operator's call): the owner's `admin` ROLE is payment authority, not
+    ownership, so the owner-root or an independent admin may take it away;
+    ownership and recovery stay, and no identity provider may. A partner-held
+    owner (the interim owner, or a staffer the client made owner by transfer)
+    leaves with the partner's offboarding or detach and ownership yields;
+    an independent admin claims it back.
+  * *After a detach, the client may drop the partner's owner invitation*
+    (M1a): its owner-root or an independent admin may withdraw or re-address
+    it, which ends the handover. While attached it stays protected.
+  * *Money dispatch refuses a suspended credential first* (M3, `409
+    credential_suspended`, params `block`): payment-run execution, card
+    issuance and reveal, and the ERP push (an ERP refusal code too), before
+    any adapter is built. Reading it as absent would send unauthenticated
+    calls or fall through to a default.
+  * *Only the owner closes a workspace* (L-A, `403 workspace_owner_only`);
+    with no owner, support does.
+  * *Names in the platform's emails* (F8) go through
+    `services/email_text.name_for_email`: one line, no markup, no link.
+  * *Ending memberships locks every affected child's row first*, in id order
+    (M2), so an offboarding and a detach or SCIM token write wait instead of
+    deadlocking; the lock tests wait on the held row's own waiters
+    (`pg_blocking_pids`, followed through the queue) and fail on the old
+    order.
+  * *The operator's owner script* refuses a partner-path or dependent target
+    unless `--force-dependent "<reason>"` (recorded), since such an owner
+    would be one nothing on the client's side could remove.
+  * *Not done, and why* (F10, M4): approval thresholds, the exception
+    segregation opt-out, payment-rail selection and the vendor bank-change
+    controls are not suspended when their writer leaves. None has a clear
+    safe value to fall back to (a threshold's earlier value is not kept;
+    turning a rail off stops payments) and their readers are synchronous
+    settings reads on the money path; the departing writer's non-secret
+    payment settings (originating account, rail choice) stay live likewise.
+    They are written to the trail when changed, and `docs/followups.md`
+    carries the durable fix (record their writer, flag them for review on
+    offboarding) with its trigger.
+  * *Recorded residuals* (L-B, L-D, MD). Suspending SSO re-opens password
+    sign-in for the workspace's people (fail-open on the password, §258),
+    and passwordless SSO users need Forgot password until it is confirmed.
+    A transfer needs no acceptance from its target, and a clerk owner can
+    restore admin through recovery when no independent admin exists, with
+    the step-up but no second approver. A pending audit-outbox row keeps an
+    address until delivered (erasure does not reach it; delivered rows are
+    pruned after 7 days). 0171's `partner_link_via` backfill marks a child
+    detached and re-attached to the same partner by link code as
+    `provision`, since only `provisioned_by_org_id = parent_org_id` was
+    available; the operator checks such children.
+  * Tests: `test_admin_independence.py` (chains, the owner's confirmation,
+    held roles, the operator's refusal), `test_workspace_owner.py` (the
+    owner's account fields, the owner's admin role, closing, the detached
+    client's owner invitation, the partner-held owner's yield),
+    `test_config_suspension.py` (no save lifts, dependent writers, the
+    client's own removal, money dispatch, the SSO callback),
+    `test_membership_invitations_reviews.py` (the child-row lock order),
+    `test_email_text.py`, `test_migration_0171_membership_invitations.py`
+    (no owner for a partner-created workspace) and
+    `frontend/tests-e2e/admin/owner-hardening.spec.ts`.
 
 **Rejected.**
 
