@@ -263,18 +263,17 @@ async def suspended_custom_domains(db: AsyncSession, org_id: uuid.UUID | None) -
     return await suspended_keys(db, org_id, KIND_CUSTOM_DOMAIN)
 
 
-async def suspended_org_ids(db: AsyncSession, kind: str) -> set[uuid.UUID]:
+async def suspended_org_ids(
+    db: AsyncSession, kind: str, *, item_key: str | None = None
+) -> set[uuid.UUID]:
     """Every workspace with a suspended item of ``kind`` (the email-intake
-    resolver scans every workspace at once)."""
+    resolver and the ERP status-sync sweep scan every workspace at once);
+    ``item_key`` narrows it to one item (``erp`` of the credentials)."""
+    where = [WorkspaceConfigWrite.kind == kind, WorkspaceConfigWrite.suspended_at.is_not(None)]
+    if item_key is not None:
+        where.append(WorkspaceConfigWrite.item_key == item_key)
     return set(
-        (
-            await db.execute(
-                select(WorkspaceConfigWrite.organization_id).where(
-                    WorkspaceConfigWrite.kind == kind,
-                    WorkspaceConfigWrite.suspended_at.is_not(None),
-                )
-            )
-        )
+        (await db.execute(select(WorkspaceConfigWrite.organization_id).where(*where)))
         .scalars()
         .all()
     )

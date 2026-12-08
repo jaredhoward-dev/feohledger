@@ -2748,6 +2748,49 @@ async def test_status_sync_now_refuses_a_connection_that_needs_reconnecting(real
 
 
 @pytest.mark.plan("scale")
+async def test_status_sync_now_refuses_a_suspended_erp_credential_before_auditing(
+    realdb, monkeypatch
+):
+    """A suspended ERP credential (§703): no pass could read anything, so the
+    POST answers the settings-review refusal (``credential_suspended``, block
+    ``erp``) before the audit row and the hourly allowance, and the status
+    states it; once confirmed, the pass runs."""
+    from app.services import erp_status_sync, rate_limit
+    from tests.test_card_leg_suspended_credential import (
+        _confirm_credentials,
+        _suspend_credential,
+    )
+
+    org_id = realdb.info("a").org_id
+    await _set_settings(realdb, {"erp": _config(_connected_block(org_id))})
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", True)
+    dispatch = AsyncMock(return_value=True)
+    monkeypatch.setattr(erp_status_sync, "dispatch_sync_org_now", dispatch)
+    limiter = AsyncMock()
+    monkeypatch.setattr(rate_limit, "check_rate_limit", limiter)
+    await _suspend_credential(realdb, org_id, "erp")
+
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post("/api/organization/erp/oauth/status-sync")
+    assert resp.status_code == 409
+    detail = resp.json()["detail"]
+    assert detail["code"] == "credential_suspended"
+    assert detail["params"] == {"block": "erp"}
+    dispatch.assert_not_awaited()
+    limiter.assert_not_awaited()
+    assert await _audit_actions(realdb) == []
+    body = await _status_body(realdb)
+    assert body["status_sync_available"] is False
+    assert body["status_sync_refusal"] == "credential_suspended"
+
+    await _confirm_credentials(realdb, org_id, realdb.info("a").users["admin"])
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post("/api/organization/erp/oauth/status-sync")
+    assert resp.status_code == 202, resp.text
+    dispatch.assert_awaited_once()
+
+
+@pytest.mark.plan("scale")
 async def test_status_states_whether_a_payment_check_would_run_now(realdb, monkeypatch):
     """The settings page offers "check payments now" from this verdict, which is
     the POST's own rule (decisions §392): offered while a pass would run, and

@@ -304,7 +304,13 @@ async def test_an_event_for_an_organisation_nobody_connected_is_a_no_op():
 
 
 @pytest.mark.parametrize(
-    "refusal", ["status_sync_off", "status_sync_unsupported", "status_sync_needs_reconnect"]
+    "refusal",
+    [
+        "status_sync_off",
+        "status_sync_unsupported",
+        "status_sync_needs_reconnect",
+        "credential_suspended",
+    ],
 )
 async def test_a_tenant_the_sweep_would_skip_is_skipped(refusal):
     with (

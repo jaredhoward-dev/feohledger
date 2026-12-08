@@ -871,7 +871,10 @@ differs:
   can run the same pass for the tenant now: `POST
   /api/organization/erp/oauth/status-sync` (admin, audited first, four an hour
   per tenant, one at a time, 202 and the pass runs after the response; 409
-  `status_sync_off` / `status_sync_unsupported` / `status_sync_needs_reconnect`).
+  `status_sync_off` / `status_sync_unsupported` / `status_sync_needs_reconnect`,
+  or `credential_suspended` (block `erp`) while the ERP credential is
+  suspended, before the audit row and the hourly allowance; the sweep and
+  both platform webhooks skip such a tenant by the same rule, decisions §703).
   The ERP settings panel's "Check payments now" button calls it, shown only
   while `GET …/oauth/status` says `status_sync_available` (the same rule, its
   `status_sync_refusal` naming the 409 code otherwise; stated for a

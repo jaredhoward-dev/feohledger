@@ -37944,6 +37944,22 @@ to change the account another relies on (item 5).
     nobody else to email when the owner is named; that gap is part of the
     out-of-band proof follow-up.
 
+* **Round 6 hardening (last review pass).**
+  * *A suspended ERP credential is a status-sync refusal, shared.*
+    `sync_org` already skipped the workspace, but the conditions the sweep,
+    the on-request pass and both platform webhooks share
+    (`status_sync_now_refusal`) did not include it: an admin's "check
+    payments now" was accepted, spent one of the four hourly passes and
+    audited "completed, 0 bills read", and a QuickBooks bill-payment event
+    built an adapter for a lookup that could not authenticate. The rule now
+    answers `credential_suspended` before any adapter is built; the POST
+    answers it as the settings-review refusal (`409 credential_suspended`,
+    block `erp`) before the audit row and the allowance, the status read
+    states it so the button is not offered, the sweep does not scan the
+    workspace, and both webhooks skip it with the claim standing (the first
+    pass after the confirmation reads everything since). `sync_org` keeps
+    its own check, for a suspension that lands mid-sweep.
+
 **Rejected.**
 
 * **A pending membership row** (`accepted_at IS NULL`). Every member reader
