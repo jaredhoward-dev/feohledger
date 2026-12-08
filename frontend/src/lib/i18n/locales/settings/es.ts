@@ -1755,6 +1755,8 @@ export const messages = {
 	'org.noAdmin.ownerNoticeDependent': "Este espacio de trabajo no tiene un administrador propio: todos sus administradores los añadió el equipo de un socio. Eres el propietario, así que puedes restaurar tu propio acceso de administrador.",
 	'admin.users.dependentAdmin': "Administrador añadido por un socio",
 	'admin.users.dependentAdminTitle': "El equipo de un socio hizo administradora a esta persona. Confírmala como alguien de tu propio equipo para que cuente como administrador propio de este espacio de trabajo.",
+	'admin.users.unconfirmedAdmin': "Aún no confirmado como uno de tus propios administradores",
+	'admin.users.unconfirmedAdminHint': "Confírmalo si es de tu propio equipo: entonces cuenta como administrador propio de este espacio de trabajo.",
 	'admin.users.row.confirmIndependent': "Confirmar como administrador propio",
 	'admin.users.toast.independenceConfirmed': "{name} ahora cuenta como administrador propio de este espacio de trabajo.",
 	'admin.users.toast.independenceFailed': "No se pudo confirmar al administrador.",

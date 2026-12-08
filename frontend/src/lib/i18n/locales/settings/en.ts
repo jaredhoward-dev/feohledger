@@ -1772,6 +1772,8 @@ export const enSettings = {
 	'org.noAdmin.ownerNoticeDependent': "This workspace has no admin of its own: its admins were all added by a partner's team. You own it, so you can restore your own admin access.",
 	'admin.users.dependentAdmin': "Admin added by a partner",
 	'admin.users.dependentAdminTitle': "A partner's team made this person an admin. Confirm them as one of your own people so they count as this workspace's own admin.",
+	'admin.users.unconfirmedAdmin': "Not yet confirmed as one of your own admins",
+	'admin.users.unconfirmedAdminHint': "Confirm them if they are one of your own people: they then count as this workspace's own admin.",
 	'admin.users.row.confirmIndependent': "Confirm as our own admin",
 	'admin.users.toast.independenceConfirmed': "{name} now counts as one of this workspace's own admins.",
 	'admin.users.toast.independenceFailed': "The admin could not be confirmed.",

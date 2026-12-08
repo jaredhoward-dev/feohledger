@@ -186,6 +186,11 @@ class AdminStanding:
     membership_id: uuid.UUID
     user_id: uuid.UUID
     independent: bool
+    #: Dependent only because nothing records who granted the ``admin`` role
+    #: (a grant from before 0175, in a workspace a partner has touched): not
+    #: known to be a partner's grant, so the roster says it is unconfirmed,
+    #: never that a partner added it.
+    unrecorded: bool = False
 
 
 @dataclass(frozen=True)
@@ -288,20 +293,28 @@ async def admin_standings(db: AsyncSession, org_id: uuid.UUID) -> list[AdminStan
     if not rows:
         return []
     ctx = await _context(db, org_id)
-    return [
-        AdminStanding(
+    out = []
+    for r in rows:
+        independent = _independent(
+            ctx,
             membership_id=r.id,
             user_id=r.user_id,
-            independent=_independent(
-                ctx,
+            confirmed=r.client_confirmed_at is not None,
+            grant_independent=r.admin_grant_independent,
+        )
+        out.append(
+            AdminStanding(
                 membership_id=r.id,
                 user_id=r.user_id,
-                confirmed=r.client_confirmed_at is not None,
-                grant_independent=r.admin_grant_independent,
-            ),
+                independent=independent,
+                unrecorded=(
+                    not independent
+                    and r.admin_grant_independent is None
+                    and r.user_id not in ctx.partner_users
+                ),
+            )
         )
-        for r in rows
-    ]
+    return out
 
 
 async def has_independent_admin(
@@ -334,6 +347,13 @@ async def independent_membership_ids(db: AsyncSession, org_id: uuid.UUID) -> set
     """The membership ids of ``org_id``'s independent active admins (the
     roster's ``independent`` flag)."""
     return {s.membership_id for s in await admin_standings(db, org_id) if s.independent}
+
+
+async def unrecorded_membership_ids(db: AsyncSession, org_id: uuid.UUID) -> set[uuid.UUID]:
+    """The membership ids of ``org_id``'s active admins who are dependent
+    only because their grant has no recorded source (the roster's
+    ``independence_unrecorded`` flag)."""
+    return {s.membership_id for s in await admin_standings(db, org_id) if s.unrecorded}
 
 
 async def is_owner_or_independent_admin(

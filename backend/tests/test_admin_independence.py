@@ -212,6 +212,41 @@ async def test_staffer_grants_are_dependent_and_the_owners_confirmation_makes_on
             assert row is not None and row.details["user_id"] == str(client)
 
 
+@pytest.mark.usefixtures("cleanup", "independence", "owners")
+async def test_an_unrecorded_grant_reads_unconfirmed_not_partner_added(realdb):
+    """A legacy admin grant with no recorded source, in a workspace a partner
+    created, is dependent, but the roster flags it as unrecorded so it says
+    "not yet confirmed" and never "added by a partner" (§703); a grant the
+    record says came from the partner's staff is not flagged."""
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer = a.users["ap_clerk"]
+    client, b_admin = b.users["ap_manager"], b.users["admin"]
+    async with _b_child_of_a(realdb, provisioned=True):
+        staffer_mid = await _staffer_in_b(realdb, staffer)
+        async with _as_admin(
+            realdb,
+            client,
+            b.org_id,
+            granted_by=staffer,
+            via=admin_independence.GRANT_VIA_MEMBER,
+            independent=False,
+        ):
+            async with realdb.control_sessionmaker()() as s:
+                unrecorded = await admin_independence.unrecorded_membership_ids(s, b.org_id)
+            b_admin_mid = await _mid(realdb, b_admin, b.org_id)
+            assert b_admin_mid in unrecorded
+            # The staffer (partner-path) and the staffer's grant are known.
+            assert staffer_mid not in unrecorded
+            assert await _mid(realdb, client, b.org_id) not in unrecorded
+            async with realdb.client(key="b", role="admin") as c:
+                roster = (await c.get("/api/admin/users", params={"page_size": 100})).json()
+            rows = {row["id"]: row for row in roster["items"]}
+            assert rows[str(b_admin)]["independent"] is False
+            assert rows[str(b_admin)]["independence_unrecorded"] is True
+            assert rows[str(client)]["independence_unrecorded"] is False
+            assert rows[str(staffer)]["independence_unrecorded"] is False
+
+
 @pytest.mark.usefixtures("cleanup", "independence", "owners", "links", "session_redis")
 async def test_a_dependent_admin_cannot_confirm(realdb):
     a, b = realdb.info("a"), realdb.info("b")

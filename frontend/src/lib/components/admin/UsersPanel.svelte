@@ -711,7 +711,16 @@
 					{#if user.via_partner}
 						<span class="sub-note" data-testid="user-via-partner">{m('admin.users.viaPartner', { partner: user.via_partner })}</span>
 					{/if}
-					{#if dependentAdmin(user)}
+					{#if dependentAdmin(user) && user.independence_unrecorded}
+						<!-- Nothing records who made them admin (a grant from before
+						     that was recorded): never "added by a partner" (§703). -->
+						<span class="sub-note" data-testid="user-unconfirmed-admin"
+							>{m('admin.users.unconfirmedAdmin')}</span
+						>
+						<span class="sub-note" data-testid="user-unconfirmed-admin-hint"
+							>{m('admin.users.unconfirmedAdminHint')}</span
+						>
+					{:else if dependentAdmin(user)}
 						<span class="sub-note" data-testid="user-dependent-admin" title={m('admin.users.dependentAdminTitle')}
 							>{m('admin.users.dependentAdmin')}</span
 						>

@@ -1755,6 +1755,8 @@ export const messages = {
 	'org.noAdmin.ownerNoticeDependent': "Dieser Arbeitsbereich hat keinen eigenen Admin: Alle Admins wurden vom Team eines Partners hinzugefügt. Sie sind der Inhaber und können Ihren eigenen Admin-Zugriff wiederherstellen.",
 	'admin.users.dependentAdmin': "Von einem Partner hinzugefügter Admin",
 	'admin.users.dependentAdminTitle': "Das Team eines Partners hat diese Person zum Admin gemacht. Bestätigen Sie sie als eine Ihrer eigenen Personen, damit sie als eigener Admin dieses Arbeitsbereichs zählt.",
+	'admin.users.unconfirmedAdmin': "Noch nicht als einer Ihrer eigenen Admins bestätigt",
+	'admin.users.unconfirmedAdminHint': "Bestätigen Sie die Person, wenn sie zu Ihren eigenen Leuten gehört: Dann zählt sie als eigener Admin dieses Arbeitsbereichs.",
 	'admin.users.row.confirmIndependent': "Als eigenen Admin bestätigen",
 	'admin.users.toast.independenceConfirmed': "{name} zählt jetzt als eigener Admin dieses Arbeitsbereichs.",
 	'admin.users.toast.independenceFailed': "Der Admin konnte nicht bestätigt werden.",

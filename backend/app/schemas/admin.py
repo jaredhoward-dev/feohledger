@@ -79,6 +79,10 @@ class AdminUserResponse(BaseModel):
     #: as the client's own, or not granted by a partner's staff (decisions
     #: §703, admin independence). False for everyone else.
     independent: bool = False
+    #: An active admin who is not independent only because nothing records
+    #: who made them admin (a grant from before that was recorded): the
+    #: roster says "not yet confirmed", never "added by a partner".
+    independence_unrecorded: bool = False
     #: Money roles held until the owner or an independent admin confirms this
     #: person: a partner's leaver added them (decisions §703). Empty when none.
     held_roles: list[str] = []

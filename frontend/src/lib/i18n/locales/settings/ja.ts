@@ -1745,6 +1745,8 @@ export const messages = {
 	'org.noAdmin.ownerNoticeDependent': "このワークスペースには独自の管理者がいません。管理者はすべてパートナーのチームが追加したものです。あなたはオーナーなので、自分の管理者アクセスを復元できます。",
 	'admin.users.dependentAdmin': "パートナーが追加した管理者",
 	'admin.users.dependentAdminTitle': "パートナーのチームがこの人を管理者にしました。自社のメンバーとして確認すると、このワークスペース自身の管理者として扱われます。",
+	'admin.users.unconfirmedAdmin': "自社の管理者としてまだ確認されていません",
+	'admin.users.unconfirmedAdminHint': "自社のメンバーであれば確認してください。確認すると、このワークスペース自身の管理者として扱われます。",
 	'admin.users.row.confirmIndependent': "自社の管理者として確認",
 	'admin.users.toast.independenceConfirmed': "{name}さんはこのワークスペース自身の管理者として扱われるようになりました。",
 	'admin.users.toast.independenceFailed': "管理者を確認できませんでした。",

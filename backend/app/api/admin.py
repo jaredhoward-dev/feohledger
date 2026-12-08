@@ -149,6 +149,7 @@ def _user_to_response(
     via_partner: str | None = None,
     owner_membership_id: uuid.UUID | None = None,
     independent_ids: set | None = None,
+    unrecorded_ids: set | None = None,
 ) -> AdminUserResponse:
     membership = user.membership
     pending = membership.accepted_at is None
@@ -175,15 +176,28 @@ def _user_to_response(
         via_partner=via_partner,
         is_owner=owner_membership_id is not None and membership.id == owner_membership_id,
         independent=bool(independent_ids and membership.id in independent_ids),
+        independence_unrecorded=bool(unrecorded_ids and membership.id in unrecorded_ids),
     )
 
 
 async def _member_response(db: AsyncSession, org_id: uuid.UUID, user: User) -> AdminUserResponse:
     """One member's roster row, with its owner and independence flags."""
+    independent_ids, unrecorded_ids = await _standing_ids(db, org_id)
     return _user_to_response(
         user,
         owner_membership_id=await workspace_owner.owner_membership_id(db, org_id),
-        independent_ids=await admin_independence.independent_membership_ids(db, org_id),
+        independent_ids=independent_ids,
+        unrecorded_ids=unrecorded_ids,
+    )
+
+
+async def _standing_ids(db: AsyncSession, org_id: uuid.UUID) -> tuple[set, set]:
+    """The roster's independent admins, and the dependent ones whose grant
+    has no recorded source (decisions §703), from one read."""
+    standings = await admin_independence.admin_standings(db, org_id)
+    return (
+        {s.membership_id for s in standings if s.independent},
+        {s.membership_id for s in standings if s.unrecorded},
     )
 
 
@@ -363,7 +377,7 @@ async def list_users(
     # invitation, and which partner a pending one is from.
     partner_names = await _partner_names(db, org_id, member_ids, list(invitations.values()))
     owner_mid = await workspace_owner.owner_membership_id(db, org_id)
-    independent_ids = await admin_independence.independent_membership_ids(db, org_id)
+    independent_ids, unrecorded_ids = await _standing_ids(db, org_id)
     items: list[AdminUserResponse] = []
     for row in page:
         if row.kind == "member" and row.id in members:
@@ -373,6 +387,7 @@ async def list_users(
                     via_partner=partner_names.get(row.id),
                     owner_membership_id=owner_mid,
                     independent_ids=independent_ids,
+                    unrecorded_ids=unrecorded_ids,
                 )
             )
         elif row.kind == "invitation" and row.id in invitations:
