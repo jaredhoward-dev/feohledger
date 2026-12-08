@@ -84,6 +84,7 @@ def test_control_tables_are_the_expected_control_plane_set():
             "legal_acceptances",
             "audit_outbox",
             "workspace_config_writes",
+            "owner_claims",
         }
     )
 
