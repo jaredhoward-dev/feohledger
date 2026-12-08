@@ -242,8 +242,10 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
 - **New-version prompt — website APK build only** (decisions §707). A website
   install never updates itself, so a build made with
   `--dart-define=FEOH_DISTRIBUTION=web` and `FEOH_BUILD_NUMBER=<versionCode>`
-  reads the published release manifest (`FEOH_ANDROID_MANIFEST_URL`; plain
-  https, no credentials, tenant or identifiers) on launch and on resume, at
+  reads the release manifest from our own API
+  (`GET /api/public/mobile/android-latest` on `FEOH_API_URL`, which reads it
+  from GitHub on the server, so the phone never contacts GitHub, decisions
+  §708; plain https, no credentials, tenant or identifiers) on launch and on resume, at
   most every 6 hours, and when its `version_code` is newer shows a
   non-blocking banner above every screen (login included): **Download** opens
   the website's `/download` page in the browser, **Later** hides that version

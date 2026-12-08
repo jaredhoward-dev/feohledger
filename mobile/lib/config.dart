@@ -54,15 +54,14 @@ class AppConfig {
   /// unknown build never checks.
   static const int buildNumber = int.fromEnvironment('FEOH_BUILD_NUMBER');
 
-  /// The release manifest the website build polls for a newer version — the
-  /// same file the website's download page reads. Plain https, fetched with no
-  /// credentials, tenant or identifiers. Override per build with
-  /// `--dart-define=FEOH_ANDROID_MANIFEST_URL=https://...`.
-  static const String androidReleaseManifestUrl = String.fromEnvironment(
-    'FEOH_ANDROID_MANIFEST_URL',
-    defaultValue:
-        'https://raw.githubusercontent.com/jaredhoward-dev/feohledger/mobile-releases/android/latest.json',
-  );
+  /// Where the website build checks for a newer version: OUR API's public
+  /// copy of the release manifest (`GET /api/public/mobile/android-latest`,
+  /// decisions §708), the same endpoint the website's download page reads.
+  /// The server reads the manifest from GitHub, so the phone never contacts
+  /// GitHub in the background. Derived from [apiUrl] on every read, so it
+  /// follows the API origin this build talks to; fetched with no credentials,
+  /// tenant or identifiers.
+  static String get androidReleaseUrl => '$apiUrl/public/mobile/android-latest';
 
   /// The host workspaces live under, from [publicWebUrl] (`feohledger.com`
   /// from `https://feohledger.com`; a leading `www.` is dropped). The sign-in

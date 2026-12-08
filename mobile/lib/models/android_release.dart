@@ -1,7 +1,8 @@
 /// The Android release manifest (`android/latest.json`) the release workflow
 /// publishes for the website APK, schema 1. The website build's new-version
 /// prompt (`AppUpdateStore`, decisions §707) reads it, and so does the
-/// website's download page.
+/// website's download page, both from our API's validated copy
+/// (`GET /api/public/mobile/android-latest`, decisions §708), never GitHub.
 ///
 /// ```json
 /// {"schema": 1, "version": "1.0.1", "version_code": 2,

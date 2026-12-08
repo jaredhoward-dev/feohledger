@@ -5,21 +5,21 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
+import 'package:feohledger_mobile/config.dart';
 import 'package:feohledger_mobile/stores/app_update_store.dart';
 
-const _url = 'https://releases.example.test/android/latest.json';
+const _url = 'https://api.example.test/api/public/mobile/android-latest';
 
 String _body({int versionCode = 5, String version = '1.2.0'}) => jsonEncode({
-      'schema': 1,
-      'version': version,
-      'version_code': versionCode,
-      'tag': 'mobile-v$version',
-      'published_at': '2026-12-07T12:00:00Z',
-      'apk_url': 'https://example.test/feohledger-$version.apk',
-      'sha256':
-          '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
-      'size_bytes': 1000,
-    });
+  'schema': 1,
+  'version': version,
+  'version_code': versionCode,
+  'tag': 'mobile-v$version',
+  'published_at': '2026-12-07T12:00:00Z',
+  'apk_url': 'https://example.test/feohledger-$version.apk',
+  'sha256': '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef',
+  'size_bytes': 1000,
+});
 
 void main() {
   final store = AppUpdateStore.instance;
@@ -29,24 +29,23 @@ void main() {
   late int status;
 
   MockClient client() => MockClient((req) async {
-        requests.add(req);
-        return http.Response(body, status);
-      });
+    requests.add(req);
+    return http.Response(body, status);
+  });
 
   void configure({
     String distribution = 'web',
     int buildNumber = 4,
     bool isAndroid = true,
     http.Client? withClient,
-  }) =>
-      store.configureForTesting(
-        distribution: distribution,
-        buildNumber: buildNumber,
-        isAndroid: isAndroid,
-        manifestUrl: _url,
-        client: withClient ?? client(),
-        now: () => now,
-      );
+  }) => store.configureForTesting(
+    distribution: distribution,
+    buildNumber: buildNumber,
+    isAndroid: isAndroid,
+    manifestUrl: _url,
+    client: withClient ?? client(),
+    now: () => now,
+  );
 
   setUp(() {
     requests = [];
@@ -160,8 +159,13 @@ void main() {
   });
 
   test('a non-200, bad JSON or an unknown schema is silent', () async {
+    const notPublished =
+        '{"detail":{"code":"android_release_not_published","message":"x","params":{}}}';
+    const unavailable =
+        '{"detail":{"code":"android_release_unavailable","message":"x","params":{}}}';
     for (final (code, text) in [
-      (404, _body()),
+      (404, notPublished),
+      (503, unavailable),
       (500, 'oops'),
       (200, 'not json'),
       (200, jsonEncode({'schema': 2, 'version_code': 99})),
@@ -196,5 +200,51 @@ void main() {
     );
     await expectLater(store.checkIfDue(), completes);
     expect(store.available, isNull);
+  });
+
+  group('reads our API, never GitHub (decisions §708)', () {
+    late String savedBase;
+    setUp(() => savedBase = AppConfig.apiBaseUrl);
+    tearDown(() => AppConfig.apiBaseUrl = savedBase);
+
+    test('the default URL is the public endpoint on the configured API', () {
+      AppConfig.apiBaseUrl = 'https://api.feohledger.example';
+      expect(
+        AppConfig.androidReleaseUrl,
+        'https://api.feohledger.example/api/public/mobile/android-latest',
+      );
+    });
+
+    test(
+      'the store fetches it from AppConfig.apiBaseUrl at check time',
+      () async {
+        store.configureForTesting(
+          buildNumber: 4,
+          client: client(),
+          now: () => now,
+        );
+        // Changed after configuring: the URL is read when the check runs.
+        AppConfig.apiBaseUrl = 'https://api.feohledger.example';
+        await store.checkIfDue();
+        final url = requests.single.url;
+        expect(
+          url.toString(),
+          'https://api.feohledger.example/api/public/mobile/android-latest',
+        );
+        expect(url.host, isNot(contains('github')));
+        expect(store.available?.versionCode, 5);
+      },
+    );
+
+    test('a plain-http API (local dev) never checks', () async {
+      store.configureForTesting(
+        buildNumber: 4,
+        client: client(),
+        now: () => now,
+      );
+      AppConfig.apiBaseUrl = 'http://localhost:8000';
+      await store.checkIfDue();
+      expect(requests, isEmpty);
+    });
   });
 }
