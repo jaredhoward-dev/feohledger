@@ -1463,7 +1463,30 @@ def all_plan_features(monkeypatch, request):
 
 
 @pytest.fixture
-def provider_store_from_settings(monkeypatch, request):
+def credentials_not_suspended(monkeypatch, request):
+    """For a DB-FREE test of a money dispatch (a payment run, a card, an ERP
+    push): no provider credential is suspended.
+
+    Each of those paths first asks `config_suspension.credential_suspended`
+    (decisions §703), which opens its own control-plane session; a mock test
+    cannot answer it. `provider_store_from_settings` applies this too, since a
+    test that declares its credentials inline means them to be usable. The
+    gate itself, refusing and then letting the same call through once the
+    credential is confirmed, is covered against real Postgres in
+    `tests/test_config_suspension.py`. A `realdb` test is left alone.
+    """
+    if "realdb" in request.fixturenames:
+        return
+    from app.services import config_suspension
+
+    async def _not_suspended(org_id, block, *, db=None):  # noqa: ARG001 - signature parity
+        return False
+
+    monkeypatch.setattr(config_suspension, "credential_suspended", _not_suspended)
+
+
+@pytest.fixture
+def provider_store_from_settings(monkeypatch, request, credentials_not_suspended):  # noqa: ARG001
     """For a DB-FREE test of a path that reads provider credentials: the fake
     org's ``settings`` block stands in for the sealed store.
 
