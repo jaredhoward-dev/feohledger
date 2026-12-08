@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PausedMarker from '#lib/components/organization/PausedMarker.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
@@ -257,14 +258,16 @@
 		if (!name || !url || editEvents.size === 0) return;
 		editSaving = true;
 		try {
-			await updateWebhookSubscription(editing.id, {
+			const saved = await updateWebhookSubscription(editing.id, {
 				name,
 				target_url: url,
 				event_types: [...editEvents],
 				active: editActive
 			});
 			editing = null;
-			toast(m('admin.webhooks.toast.updated'), 'success');
+			// Another admin's save keeps a paused webhook paused (§703).
+			if (saved.paused) toast(m('org.paused.savedStillPaused'), 'warning');
+			else toast(m('admin.webhooks.toast.updated'), 'success');
 			await loadSubs();
 		} catch (e) {
 			toast(e instanceof Error ? e.message : m('admin.webhooks.toast.updateFailed'), 'error');
@@ -523,6 +526,7 @@
 								<RowLink onclick={() => openEdit(sub)} ariaLabel={m('admin.webhooks.editAria', { name: sub.name })}>
 									{sub.name}
 								</RowLink>
+								{#if sub.paused}<PausedMarker compact testId="paused-marker-webhook" />{/if}
 							</td>
 							<td class="url-cell" title={sub.target_url}>{sub.target_url}</td>
 							<td class="events-cell">{sub.event_types.join(', ')}</td>

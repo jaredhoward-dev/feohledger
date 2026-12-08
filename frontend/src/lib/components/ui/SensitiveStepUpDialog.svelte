@@ -19,7 +19,8 @@
 		partner_access_grant: 'stepUpPrompt.hint.partnerAccessGrant',
 		partner_child_provision: 'stepUpPrompt.hint.partnerChildProvision',
 		admin_independence_confirm: 'stepUpPrompt.hint.adminIndependenceConfirm',
-		config_reconfirm: 'stepUpPrompt.hint.configReconfirm'
+		config_reconfirm: 'stepUpPrompt.hint.configReconfirm',
+		config_discard: 'stepUpPrompt.hint.configDiscard'
 	};
 
 	const operation = $derived(sensitiveStepUp.operation ?? 'api_key_create');

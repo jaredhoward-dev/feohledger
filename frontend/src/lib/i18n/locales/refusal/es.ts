@@ -49,17 +49,17 @@ export const messages = {
 	'refusal.partnerCapabilityRequired':
 		"Este espacio de trabajo no tiene acceso de socio. Un administrador puede activarlo en Configuración de la organización → Acceso de socio.",
 	'refusal.partnerLinkingDisabled':
-		'La vinculación con socios aún no está habilitada en esta plataforma, así que no se puede generar un código de vinculación. Contacta con soporte.',
+		"La vinculación con socios aún no está habilitada en esta plataforma, así que no se puede generar un código de vinculación. Contacta con soporte ({supportEmail}).",
 	'refusal.partnerChildLimitReached':
-		"Este espacio de trabajo ya ha creado los {limit} espacios de cliente que le corresponden. Contacta con soporte para ampliar el límite.",
+		"Este espacio de trabajo ya ha creado los {limit} espacios de cliente que le corresponden. Contacta con soporte ({supportEmail}) para ampliar el límite.",
 	'refusal.partnerAccessChildWorkspace':
-		"Este espacio de trabajo lo gestiona un socio, así que no puede convertirse en uno. Contacta con soporte si tu despacho necesita su propio espacio de socio.",
+		"Este espacio de trabajo lo gestiona un socio, así que no puede convertirse en uno. Contacta con soporte ({supportEmail}) si tu despacho necesita su propio espacio de socio.",
 	'refusal.partnerChildIsPartner':
 		"Ese espacio de trabajo tiene acceso de socio, así que no puede vincularse como cliente.",
 	'refusal.partnerLinkCycle':
 		"Ese espacio de trabajo gestiona este, así que no puede vincularse como su cliente.",
 	'refusal.partnerAccessProvisionedWorkspace':
-		"Este espacio de trabajo lo creó un socio, así que no puede convertirse en uno. Contacta con soporte si tu despacho necesita su propio espacio de socio.",
+		"Este espacio de trabajo lo creó un socio, así que no puede convertirse en uno. Contacta con soporte ({supportEmail}) si tu despacho necesita su propio espacio de socio.",
 	'refusal.partnerLinkUnknownPartner':
 		"Ningún espacio de socio tiene esa dirección. Compruébala con tu socio: es la primera parte de la dirección en la que inicia sesión.",
 	'refusal.partnerLinkFromPartner':
@@ -212,7 +212,7 @@ export const messages = {
 	'refusal.invitationInvalid': "Esta invitación no se puede usar. Puede que haya caducado, se haya retirado o ya se haya aceptado, o que se enviara a una dirección distinta de la de su sesión.",
 	'refusal.partnerRoleNeedsChildAdmin': "Este espacio de trabajo se unió a su cuenta de socio mediante un código de vinculación, así que su propio administrador decide quién es administrador, responsable de cuentas por pagar o CFO allí. Invite a esta persona como auxiliar de cuentas por pagar; el administrador de ese espacio puede cambiar su rol cuando se una.",
 	'refusal.partnerMemberRemovedByWorkspace': "Ese espacio de trabajo quitó a esta persona, así que solo su administrador puede volver a añadirla.",
-	'refusal.tenantUrlTemplateOperatorOnly': "La dirección que usan sus enlaces por correo la configura el soporte de FeohLedger cuando se confirma su dominio. Contacte con soporte para cambiarla o bórrela para usar la dirección de la plataforma.",
+	'refusal.tenantUrlTemplateOperatorOnly': "La dirección que usan sus enlaces por correo la configura el soporte de FeohLedger cuando se confirma su dominio. Contacte con soporte ({supportEmail}) para cambiarla o bórrela para usar la dirección de la plataforma.",
 	'refusal.signupEmailAccountRemoved': "Esta dirección pertenece a una cuenta de FeohLedger que ya no usa ningún espacio de trabajo. Pida al espacio que le quitó que vuelva a añadirle, o regístrese con otra dirección.",
 	'refusal.membershipLeaveOnlyWorkspace': "Es el único espacio de trabajo de su cuenta, así que no puede abandonarlo. Pida a su administrador que le quite, o cierre el espacio.",
 	'refusal.partnerMemberAlreadyInChild': "Esta persona ya es miembro de ese espacio de trabajo. Sus roles allí los cambia el administrador de ese espacio de trabajo.",
@@ -231,7 +231,7 @@ export const messages = {
 	'refusal.signupEmailSendFailed': "No pudimos enviar el correo de verificación. Inténtalo de nuevo.",
 	'refusal.signupLinkInvalid': "Este enlace de verificación no es válido o ha caducado. Regístrate de nuevo.",
 	'refusal.signupUnavailable': "La creación de espacios de trabajo no está disponible temporalmente. Inténtalo de nuevo más tarde.",
-	'refusal.signupProvisioningFailed': "Algo salió mal al crear tu espacio de trabajo. Ponte en contacto con soporte.",
+	'refusal.signupProvisioningFailed': "Algo salió mal al crear tu espacio de trabajo. Ponte en contacto con soporte ({supportEmail}).",
 	'refusal.legalAcceptanceRequired': "Acepte los términos del servicio y la política de privacidad vigentes para continuar.",
 	'refusal.privacyAcknowledgementRequired': "Confirme que ha leído la política de privacidad vigente para continuar.",
 	// The shared limiter's 429 (`services/rate_limit.py`, `rate_limited`): the wait,
@@ -347,14 +347,14 @@ export const messages = {
 	'refusal.invoiceRecallOneAtATime': "Una aprobación se retira de factura en factura, con un motivo: use Retirar aprobación en la factura.",
 	'refusal.invoiceBulkRefused': "Esta factura no se pudo cambiar a {status}.",
 	'refusal.workspaceCloseConfirmationMismatch': "Escriba la dirección de este espacio de trabajo exactamente como se muestra para confirmar que debe cerrarse.",
-	'refusal.workspaceCloseRefused': "Este espacio de trabajo no se puede cerrar aquí porque contiene registros que deben conservarse o cuentas de otras personas. Póngase en contacto con soporte para cerrarlo.",
+	'refusal.workspaceCloseRefused': "Este espacio de trabajo no se puede cerrar aquí porque contiene registros que deben conservarse o cuentas de otras personas. Póngase en contacto con soporte ({supportEmail}) para cerrarlo.",
 	'refusal.workspaceCloseActorNotAdmin': "Solo un administrador activo de este espacio de trabajo puede cerrarlo.",
 	'refusal.signupSlugHeld': "Esta dirección pertenecía a un espacio de trabajo que se cerró hace poco y no está disponible durante un tiempo. Elija otra dirección.",
 	'refusal.workspaceCloseInProgress': "Este espacio de trabajo ya se está cerrando.",
 	'refusal.credentialBlockUnopenable': "Las credenciales guardadas de esta sección ya no se pueden abrir, así que no se guardó nada. Un administrador puede borrarlas y volver a introducir cada una.",
 	'refusal.cardWebhookSecretFormat': "Esto no es un secreto de firma de webhook de Lithic: debe empezar por «whsec_». Copie el secreto de firma del webhook desde el panel de Lithic. No se guardó nada.",
 	'refusal.workspaceCloseAuditUnavailable': "No se pudo cerrar el espacio de trabajo en este momento porque no se pudo guardar su registro de auditoría. No se eliminó nada. Vuelva a intentarlo en unos minutos.",
-	'refusal.workspaceCloseIncomplete': "El cierre del espacio de trabajo no terminó. Vuelva a intentarlo; si vuelve a fallar, póngase en contacto con soporte.",
+	'refusal.workspaceCloseIncomplete': "El cierre del espacio de trabajo no terminó. Vuelva a intentarlo; si vuelve a fallar, póngase en contacto con soporte ({supportEmail}).",
 	'refusal.csvInvoiceNumberMatchesExisting': "El número de factura {number} coincide, sin tener en cuenta el formato, con la factura existente {existing} de este proveedor, por lo que no se importó. Corrija el número o registre la factura a mano si de verdad es otra.",
 	'refusal.csvInvoiceNumberMatchesRow': "El número de factura {number} coincide, sin tener en cuenta el formato, con {other} en la fila {row} para este proveedor, por lo que no se importó.",
 	'refusal.csvInvoiceNumberMatchesOtherEntity': "El número de factura {number} coincide, sin tener en cuenta el formato, con una factura de este proveedor en otra entidad, por lo que no se importó.",
@@ -495,4 +495,5 @@ export const messages = {
 	'refusal.independentAdminRequired': "Solo el propietario del espacio de trabajo o uno de sus propios administradores puede confirmar esto. Un administrador añadido por el equipo de un socio no puede.",
 	'refusal.adminAlreadyIndependent': "Esta persona ya cuenta como administrador propio del espacio de trabajo.",
 	'refusal.configReconfirmRequiresIndependent': "Solo el propietario del espacio de trabajo o uno de sus propios administradores puede volver a confirmar este ajuste.",
+	'refusal.partnerOwnerAlreadyJoined': "El propietario de este espacio de trabajo ya se unió, así que no hay enlace que enviar.",
 } satisfies RefusalMessages;

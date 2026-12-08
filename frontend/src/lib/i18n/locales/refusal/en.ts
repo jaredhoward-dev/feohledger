@@ -46,17 +46,17 @@ export const enRefusal = {
 	'refusal.partnerCapabilityRequired':
 		"This workspace does not have partner access. An admin can turn it on in Organization settings → Partner access.",
 	'refusal.partnerLinkingDisabled':
-		'Partner linking is not enabled on this platform yet, so no link code can be generated. Contact support.',
+		"Partner linking is not enabled on this platform yet, so no link code can be generated. Contact support ({supportEmail}).",
 	'refusal.partnerChildLimitReached':
-		"This workspace has created the {limit} client workspaces it may. Contact support to raise the limit.",
+		"This workspace has created the {limit} client workspaces it may. Contact support ({supportEmail}) to raise the limit.",
 	'refusal.partnerAccessChildWorkspace':
-		"This workspace is managed by a partner, so it can't become one itself. Contact support if your firm needs its own partner workspace.",
+		"This workspace is managed by a partner, so it can't become one itself. Contact support ({supportEmail}) if your firm needs its own partner workspace.",
 	'refusal.partnerChildIsPartner':
 		"That workspace has partner access itself, so it can't be linked as a client.",
 	'refusal.partnerLinkCycle':
 		"That workspace manages this one, so it can't be linked as its client.",
 	'refusal.partnerAccessProvisionedWorkspace':
-		"This workspace was created by a partner, so it can't become one itself. Contact support if your firm needs its own partner workspace.",
+		"This workspace was created by a partner, so it can't become one itself. Contact support ({supportEmail}) if your firm needs its own partner workspace.",
 	'refusal.partnerLinkUnknownPartner':
 		"No partner workspace has that address. Check it with your partner: it is the first part of the address they sign in at.",
 	'refusal.partnerLinkFromPartner':
@@ -209,7 +209,7 @@ export const enRefusal = {
 	'refusal.invitationInvalid': "This invitation can't be used. It may have expired, been withdrawn or already been accepted, or it was sent to a different address than the one you're signed in with.",
 	'refusal.partnerRoleNeedsChildAdmin': "This workspace joined your partner account by link code, so its own admin decides who holds admin, AP manager or CFO there. Invite this person as an AP clerk; that workspace's admin can change their role after they join.",
 	'refusal.partnerMemberRemovedByWorkspace': "That workspace removed this person itself, so only its admin can add them back.",
-	'refusal.tenantUrlTemplateOperatorOnly': "The address your emailed links use is set by FeohLedger support once your domain is confirmed. Contact support to change it, or clear it to use the platform address.",
+	'refusal.tenantUrlTemplateOperatorOnly': "The address your emailed links use is set by FeohLedger support once your domain is confirmed. Contact support ({supportEmail}) to change it, or clear it to use the platform address.",
 	'refusal.signupEmailAccountRemoved': "This email address belongs to a FeohLedger account that no workspace uses any more. Ask the workspace that removed you to add you back, or sign up with a different address.",
 	'refusal.membershipLeaveOnlyWorkspace': "This is the only workspace your account belongs to, so it can't be left. Ask its admin to remove you, or close the workspace.",
 	'refusal.partnerMemberAlreadyInChild': "This person is already a member of that workspace. Their roles there are changed by that workspace's admin.",
@@ -228,7 +228,7 @@ export const enRefusal = {
 	'refusal.signupEmailSendFailed': "We couldn't send the verification email. Try again.",
 	'refusal.signupLinkInvalid': "This verification link is invalid or has expired. Sign up again.",
 	'refusal.signupUnavailable': "Workspace creation is temporarily unavailable. Try again later.",
-	'refusal.signupProvisioningFailed': "Something went wrong while creating your workspace. Contact support.",
+	'refusal.signupProvisioningFailed': "Something went wrong while creating your workspace. Contact support ({supportEmail}).",
 	'refusal.legalAcceptanceRequired': "Please accept the current Terms of Service and Privacy Policy to continue.",
 	'refusal.privacyAcknowledgementRequired': "Please confirm you have read the current Privacy Policy to continue.",
 	// The shared limiter's 429 (`services/rate_limit.py`, `rate_limited`): the wait,
@@ -345,14 +345,14 @@ export const enRefusal = {
 	'refusal.invoiceRecallOneAtATime': "An approval is recalled one invoice at a time, with a reason: use Recall approval on the invoice.",
 	'refusal.invoiceBulkRefused': "This invoice could not be changed to {status}.",
 	'refusal.workspaceCloseConfirmationMismatch': "Type this workspace's address exactly as shown to confirm that it should be closed.",
-	'refusal.workspaceCloseRefused': "This workspace can't be closed here because it holds records that must be kept or other people's accounts. Contact support to close it.",
+	'refusal.workspaceCloseRefused': "This workspace can't be closed here because it holds records that must be kept or other people's accounts. Contact support ({supportEmail}) to close it.",
 	'refusal.workspaceCloseActorNotAdmin': "Only an active administrator of this workspace can close it.",
 	'refusal.signupSlugHeld': "This workspace address belonged to a workspace that was closed recently, and is unavailable for a while. Choose a different address.",
 	'refusal.workspaceCloseInProgress': "This workspace is already being closed.",
 	'refusal.credentialBlockUnopenable': "The stored credentials for this section can no longer be opened, so nothing was saved. An administrator can clear them and enter each one again.",
 	'refusal.cardWebhookSecretFormat': "This is not a Lithic webhook signing secret: it must start with “whsec_”. Copy the webhook’s signing secret from the Lithic dashboard. Nothing was saved.",
 	'refusal.workspaceCloseAuditUnavailable': "The workspace could not be closed right now because its audit record could not be saved. Nothing was deleted. Try again in a few minutes.",
-	'refusal.workspaceCloseIncomplete': "Closing the workspace did not finish. Try again; if it fails again, contact support.",
+	'refusal.workspaceCloseIncomplete': "Closing the workspace did not finish. Try again; if it fails again, contact support ({supportEmail}).",
 	'refusal.csvInvoiceNumberMatchesExisting': "Invoice number {number} is the same as existing invoice {existing} for this vendor once formatting is ignored, so it was not imported. Correct the number, or enter the invoice by hand if it really is a different one.",
 	'refusal.csvInvoiceNumberMatchesRow': "Invoice number {number} is the same as {other} on row {row} for this vendor once formatting is ignored, so it was not imported.",
 	'refusal.csvInvoiceNumberMatchesOtherEntity': "Invoice number {number} is the same as an invoice for this vendor in another entity once formatting is ignored, so it was not imported.",
@@ -493,4 +493,5 @@ export const enRefusal = {
 	'refusal.independentAdminRequired': "Only the workspace's owner or one of its own admins can confirm this. An admin added by a partner's team cannot.",
 	'refusal.adminAlreadyIndependent': "This person already counts as one of the workspace's own admins.",
 	'refusal.configReconfirmRequiresIndependent': "Only the workspace's owner or one of its own admins can confirm this setting again.",
+	'refusal.partnerOwnerAlreadyJoined': "This workspace's owner has already joined, so there is no link to send.",
 };

@@ -19,7 +19,9 @@
 	import { notificationStore } from '#lib/stores/notifications.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { hasTenantContext } from '#lib/tenant.ts';
+	import { hasTenantContext, isVanityHost } from '#lib/tenant.ts';
+	import DomainPausedPage from '#lib/components/auth/DomainPausedPage.svelte';
+	import { getCustomDomainStatus, type CustomDomainStatus } from '#lib/api/suspendedConfig.ts';
 	import { SHELL_NARROW_QUERY } from '#lib/breakpoints.ts';
 	import { browser } from '$app/env';
 	import { initLocale, m } from '#lib/i18n/store.svelte.ts';
@@ -39,6 +41,17 @@
 	// slug rendered the marketing Landing page to a customer on their own
 	// domain. The slug itself is never needed here; `#lib/api` attaches it.
 	let hasTenant = $state<boolean | undefined>(undefined);
+	// On a workspace's own (vanity) domain: whether that domain is paused
+	// (decisions §703). Asked once, on a vanity host only; a failed check
+	// leaves the page as it was.
+	let domainStatus = $state<CustomDomainStatus | null>(null);
+	$effect(() => {
+		if (!browser || !isVanityHost()) return;
+		getCustomDomainStatus().then(
+			(status) => (domainStatus = status),
+			() => {}
+		);
+	});
 
 	// Detect + apply the visitor's UI language once on first client mount
 	// (stored choice → navigator.languages → English). This also sets the
@@ -106,6 +119,8 @@
 
 	$effect(() => {
 		if (!hasTenant) return;
+		// A paused custom domain shows its own page: nowhere to send anyone.
+		if (domainStatus?.paused) return;
 
 		const path = page.url.pathname;
 
@@ -239,6 +254,8 @@
 	{@render children()}
 {:else if hasTenant === undefined}
 	<!-- SSR / hydration: tenant not resolved yet, render nothing to avoid flash -->
+{:else if domainStatus?.paused}
+	<DomainPausedPage platformUrl={domainStatus.platform_url} />
 {:else if page.url.pathname.startsWith(PORTAL_PREFIX)}
 	{@render children()}
 {:else if hasTenant && page.url.pathname === FIND_WORKSPACE}

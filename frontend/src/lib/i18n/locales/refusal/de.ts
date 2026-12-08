@@ -49,17 +49,17 @@ export const messages = {
 	'refusal.partnerCapabilityRequired':
 		"Dieser Arbeitsbereich hat keinen Partnerzugang. Ein Administrator kann ihn unter Organisationseinstellungen → Partnerzugang aktivieren.",
 	'refusal.partnerLinkingDisabled':
-		'Die Partner-Verknüpfung ist auf dieser Plattform noch nicht aktiviert, daher kann kein Verknüpfungscode erstellt werden. Wenden Sie sich an den Support.',
+		"Die Partner-Verknüpfung ist auf dieser Plattform noch nicht aktiviert, daher kann kein Verknüpfungscode erstellt werden. Wenden Sie sich an den Support ({supportEmail}).",
 	'refusal.partnerChildLimitReached':
-		"Dieser Arbeitsbereich hat bereits die {limit} Mandanten-Arbeitsbereiche angelegt, die ihm zustehen. Wenden Sie sich an den Support, um das Limit zu erhöhen.",
+		"Dieser Arbeitsbereich hat bereits die {limit} Mandanten-Arbeitsbereiche angelegt, die ihm zustehen. Wenden Sie sich an den Support ({supportEmail}), um das Limit zu erhöhen.",
 	'refusal.partnerAccessChildWorkspace':
-		"Dieser Arbeitsbereich wird von einem Partner verwaltet und kann daher selbst kein Partner werden. Wenden Sie sich an den Support, wenn Ihr Büro einen eigenen Partner-Arbeitsbereich braucht.",
+		"Dieser Arbeitsbereich wird von einem Partner verwaltet und kann daher selbst kein Partner werden. Wenden Sie sich an den Support ({supportEmail}), wenn Ihr Büro einen eigenen Partner-Arbeitsbereich braucht.",
 	'refusal.partnerChildIsPartner':
 		"Dieser Arbeitsbereich hat selbst Partnerzugang und kann daher nicht als Mandant verknüpft werden.",
 	'refusal.partnerLinkCycle':
 		"Dieser Arbeitsbereich verwaltet diesen hier und kann daher nicht als dessen Mandant verknüpft werden.",
 	'refusal.partnerAccessProvisionedWorkspace':
-		"Dieser Arbeitsbereich wurde von einem Partner angelegt und kann daher selbst kein Partner werden. Wenden Sie sich an den Support, wenn Ihr Büro einen eigenen Partner-Arbeitsbereich braucht.",
+		"Dieser Arbeitsbereich wurde von einem Partner angelegt und kann daher selbst kein Partner werden. Wenden Sie sich an den Support ({supportEmail}), wenn Ihr Büro einen eigenen Partner-Arbeitsbereich braucht.",
 	'refusal.partnerLinkUnknownPartner':
 		"Kein Partner-Arbeitsbereich hat diese Adresse. Prüfen Sie sie mit Ihrem Partner: Es ist der erste Teil der Adresse, unter der er sich anmeldet.",
 	'refusal.partnerLinkFromPartner':
@@ -212,7 +212,7 @@ export const messages = {
 	'refusal.invitationInvalid': "Diese Einladung kann nicht verwendet werden. Sie ist möglicherweise abgelaufen, wurde zurückgezogen oder bereits angenommen, oder sie wurde an eine andere Adresse gesendet als die, mit der Sie angemeldet sind.",
 	'refusal.partnerRoleNeedsChildAdmin': "Dieser Arbeitsbereich ist Ihrem Partnerkonto per Verknüpfungscode beigetreten, daher entscheidet sein eigener Administrator, wer dort Administrator, AP-Manager oder CFO ist. Laden Sie diese Person als AP-Sachbearbeiter ein; der Administrator des Arbeitsbereichs kann ihre Rolle nach dem Beitritt ändern.",
 	'refusal.partnerMemberRemovedByWorkspace': "Dieser Arbeitsbereich hat diese Person selbst entfernt, daher kann nur sein Administrator sie wieder hinzufügen.",
-	'refusal.tenantUrlTemplateOperatorOnly': "Die Adresse, die Ihre E-Mail-Links verwenden, legt der FeohLedger-Support fest, sobald Ihre Domain bestätigt ist. Wenden Sie sich an den Support, um sie zu ändern, oder entfernen Sie sie, um die Plattformadresse zu verwenden.",
+	'refusal.tenantUrlTemplateOperatorOnly': "Die Adresse, die Ihre E-Mail-Links verwenden, legt der FeohLedger-Support fest, sobald Ihre Domain bestätigt ist. Wenden Sie sich an den Support ({supportEmail}), um sie zu ändern, oder entfernen Sie sie, um die Plattformadresse zu verwenden.",
 	'refusal.signupEmailAccountRemoved': "Diese E-Mail-Adresse gehört zu einem FeohLedger-Konto, das kein Arbeitsbereich mehr nutzt. Bitten Sie den Arbeitsbereich, der Sie entfernt hat, Sie wieder hinzuzufügen, oder registrieren Sie sich mit einer anderen Adresse.",
 	'refusal.membershipLeaveOnlyWorkspace': "Dies ist der einzige Arbeitsbereich Ihres Kontos und kann daher nicht verlassen werden. Bitten Sie seinen Administrator, Sie zu entfernen, oder schließen Sie den Arbeitsbereich.",
 	'refusal.partnerMemberAlreadyInChild': "Diese Person ist bereits Mitglied dieses Arbeitsbereichs. Ihre Rollen dort ändert der Administrator dieses Arbeitsbereichs.",
@@ -231,7 +231,7 @@ export const messages = {
 	'refusal.signupEmailSendFailed': "Die Bestätigungs-E-Mail konnte nicht gesendet werden. Versuchen Sie es erneut.",
 	'refusal.signupLinkInvalid': "Dieser Bestätigungslink ist ungültig oder abgelaufen. Registrieren Sie sich erneut.",
 	'refusal.signupUnavailable': "Das Erstellen von Arbeitsbereichen ist vorübergehend nicht möglich. Versuchen Sie es später erneut.",
-	'refusal.signupProvisioningFailed': "Beim Erstellen Ihres Arbeitsbereichs ist ein Fehler aufgetreten. Wenden Sie sich an den Support.",
+	'refusal.signupProvisioningFailed': "Beim Erstellen Ihres Arbeitsbereichs ist ein Fehler aufgetreten. Wenden Sie sich an den Support ({supportEmail}).",
 	'refusal.legalAcceptanceRequired': "Bitte akzeptieren Sie die aktuellen Nutzungsbedingungen und die Datenschutzerklärung, um fortzufahren.",
 	'refusal.privacyAcknowledgementRequired': "Bitte bestätigen Sie, dass Sie die aktuelle Datenschutzerklärung gelesen haben, um fortzufahren.",
 	// The shared limiter's 429 (`services/rate_limit.py`, `rate_limited`): the wait,
@@ -347,14 +347,14 @@ export const messages = {
 	'refusal.invoiceRecallOneAtATime': "Eine Genehmigung wird je Rechnung einzeln und mit Begründung zurückgezogen: Verwenden Sie „Genehmigung zurückziehen“ an der Rechnung.",
 	'refusal.invoiceBulkRefused': "Diese Rechnung konnte nicht auf {status} gesetzt werden.",
 	'refusal.workspaceCloseConfirmationMismatch': "Geben Sie die Adresse dieses Workspace genau wie angezeigt ein, um zu bestätigen, dass er geschlossen werden soll.",
-	'refusal.workspaceCloseRefused': "Dieser Workspace kann hier nicht geschlossen werden, weil er Daten enthält, die aufbewahrt werden müssen, oder Konten anderer Personen. Wenden Sie sich an den Support, um ihn zu schließen.",
+	'refusal.workspaceCloseRefused': "Dieser Workspace kann hier nicht geschlossen werden, weil er Daten enthält, die aufbewahrt werden müssen, oder Konten anderer Personen. Wenden Sie sich an den Support ({supportEmail}), um ihn zu schließen.",
 	'refusal.workspaceCloseActorNotAdmin': "Nur ein aktiver Administrator dieses Workspace kann ihn schließen.",
 	'refusal.signupSlugHeld': "Diese Workspace-Adresse gehörte zu einem Workspace, der kürzlich geschlossen wurde, und ist eine Zeit lang nicht verfügbar. Wählen Sie eine andere Adresse.",
 	'refusal.workspaceCloseInProgress': "Dieser Workspace wird bereits geschlossen.",
 	'refusal.credentialBlockUnopenable': "Die gespeicherten Zugangsdaten dieses Bereichs lassen sich nicht mehr öffnen, daher wurde nichts gespeichert. Ein Administrator kann sie löschen und jede erneut eingeben.",
 	'refusal.cardWebhookSecretFormat': "Dies ist kein Lithic-Webhook-Signaturschlüssel: Er muss mit „whsec_“ beginnen. Kopieren Sie den Signaturschlüssel des Webhooks aus dem Lithic-Dashboard. Es wurde nichts gespeichert.",
 	'refusal.workspaceCloseAuditUnavailable': "Der Workspace konnte gerade nicht geschlossen werden, weil sein Prüfprotokolleintrag nicht gespeichert werden konnte. Es wurde nichts gelöscht. Versuchen Sie es in ein paar Minuten erneut.",
-	'refusal.workspaceCloseIncomplete': "Das Schließen des Workspace wurde nicht abgeschlossen. Versuchen Sie es erneut; wenn es wieder fehlschlägt, wenden Sie sich an den Support.",
+	'refusal.workspaceCloseIncomplete': "Das Schließen des Workspace wurde nicht abgeschlossen. Versuchen Sie es erneut; wenn es wieder fehlschlägt, wenden Sie sich an den Support ({supportEmail}).",
 	'refusal.csvInvoiceNumberMatchesExisting': "Die Rechnungsnummer {number} entspricht ohne Formatierung der vorhandenen Rechnung {existing} dieses Lieferanten und wurde daher nicht importiert. Korrigieren Sie die Nummer oder erfassen Sie die Rechnung manuell, wenn es wirklich eine andere ist.",
 	'refusal.csvInvoiceNumberMatchesRow': "Die Rechnungsnummer {number} entspricht ohne Formatierung {other} in Zeile {row} für diesen Lieferanten und wurde daher nicht importiert.",
 	'refusal.csvInvoiceNumberMatchesOtherEntity': "Die Rechnungsnummer {number} entspricht ohne Formatierung einer Rechnung dieses Lieferanten in einer anderen Gesellschaft und wurde daher nicht importiert.",
@@ -495,4 +495,5 @@ export const messages = {
 	'refusal.independentAdminRequired': "Nur der Inhaber des Arbeitsbereichs oder einer seiner eigenen Admins kann dies bestätigen. Ein vom Team eines Partners hinzugefügter Admin kann es nicht.",
 	'refusal.adminAlreadyIndependent': "Diese Person zählt bereits als eigener Admin des Arbeitsbereichs.",
 	'refusal.configReconfirmRequiresIndependent': "Nur der Inhaber des Arbeitsbereichs oder einer seiner eigenen Admins kann diese Einstellung erneut bestätigen.",
+	'refusal.partnerOwnerAlreadyJoined': "Der Inhaber dieses Arbeitsbereichs ist bereits beigetreten; es gibt keinen Link zu senden.",
 } satisfies RefusalMessages;

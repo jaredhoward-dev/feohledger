@@ -41,7 +41,8 @@ export type StepUpOperation =
 	| 'membership_leave'
 	| 'workspace_owner_claim'
 	| 'admin_independence_confirm'
-	| 'config_reconfirm';
+	| 'config_reconfirm'
+	| 'config_discard';
 
 /** Re-proof of account control, sent with any change to an existing second
  * factor. Any ONE of the three satisfies the server: the account password, a

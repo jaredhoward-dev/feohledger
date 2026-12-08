@@ -4,15 +4,19 @@
 	// (decisions §703). Each works as if it were not configured until the
 	// workspace's owner or one of its own admins confirms it again here
 	// (`POST /api/organization/suspended-config/{id}/confirm`, second factor
-	// through the root step-up prompt). `/me` is reread after each so the
+	// through the root step-up prompt), or discards it instead (`…/discard`).
+	// Each choice opens a dialog naming the setting, what it points at, who
+	// last changed it and why it was paused. `/me` is reread after each so the
 	// banner's count follows.
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
+	import Modal from '#lib/components/ui/Modal.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import {
+		discardSuspendedConfig,
 		listSuspendedConfig,
 		reconfirmSuspendedConfig,
 		type SuspendedConfigItem,
@@ -35,7 +39,29 @@
 		email_intake: 'org.suspendedConfig.kind.emailIntake'
 	};
 
+	const DISCARD_BODY: Record<SuspendedConfigKind, MessageKey> = {
+		sso: 'org.suspendedConfig.discardBody.sso',
+		credential: 'org.suspendedConfig.discardBody.credential',
+		webhook: 'org.suspendedConfig.discardBody.webhook',
+		custom_domain: 'org.suspendedConfig.discardBody.customDomain',
+		email_intake: 'org.suspendedConfig.discardBody.emailIntake'
+	};
+
+	const REASON: Record<string, MessageKey> = {
+		partner_staff_removed: 'org.suspendedConfig.reason.staffRemoved',
+		partner_detached: 'org.suspendedConfig.reason.detached'
+	};
+
+	/** A person as the roster shows them: name and address. */
+	function person(name: string | null, email: string | null): string | null {
+		if (name && email) return `${name} (${email})`;
+		return name || email;
+	}
+
 	let data = $state<SuspendedConfigList | null>(null);
+	/** The item a dialog is open for, and which choice it asks about. */
+	let pending = $state<{ item: SuspendedConfigItem; action: 'confirm' | 'discard' } | null>(null);
+	const owner = $derived(data ? person(data.owner_name, data.owner_email) : null);
 	let loadError = $state('');
 	let busyId = $state<string | null>(null);
 
@@ -48,16 +74,27 @@
 		}
 	}
 
-	async function reconfirm(item: SuspendedConfigItem) {
-		if (busyId) return;
+	async function decide() {
+		if (busyId || !pending) return;
+		const { item, action } = pending;
 		busyId = item.id;
 		try {
-			data = await reconfirmSuspendedConfig(item.id);
-			toast(m('org.suspendedConfig.confirmed'), 'success');
+			if (action === 'confirm') {
+				data = await reconfirmSuspendedConfig(item.id);
+				toast(m('org.suspendedConfig.confirmed'), 'success');
+			} else {
+				data = await discardSuspendedConfig(item.id);
+				toast(m('org.suspendedConfig.discarded'), 'success');
+			}
+			pending = null;
 			await auth.fetchUser();
 		} catch (err) {
 			if (!isStepUpCancelled(err)) {
-				toast(apiErrorMessage(err, m('org.suspendedConfig.confirmFailed')), 'error');
+				const fallback =
+					action === 'confirm'
+						? m('org.suspendedConfig.confirmFailed')
+						: m('org.suspendedConfig.discardFailed');
+				toast(apiErrorMessage(err, fallback), 'error');
 			}
 		} finally {
 			busyId = null;
@@ -83,7 +120,9 @@
 		{:else}
 			{#if !data.can_confirm}
 				<p class="hint" data-testid="suspended-config-cannot-confirm">
-					{m('org.suspendedConfig.cannotConfirm')}
+					{owner
+						? m('org.suspendedConfig.cannotConfirmOwner', { owner })
+						: m('org.suspendedConfig.cannotConfirm')}
 				</p>
 			{/if}
 			<ul class="items">
@@ -92,14 +131,38 @@
 						<div>
 							<strong>{m(KIND_LABEL[item.kind])}</strong>
 							{#if item.label}<span class="label">{item.label}</span>{/if}
+							{#if item.target}
+								<div class="sub target" data-testid="suspended-config-target">
+									{m('org.suspendedConfig.target', { target: item.target })}
+								</div>
+							{/if}
+							{#if person(item.written_by_name, item.written_by_email)}
+								<div class="sub" data-testid="suspended-config-writer">
+									{m('org.suspendedConfig.writtenBy', {
+										name: person(item.written_by_name, item.written_by_email) ?? ''
+									})}
+								</div>
+							{/if}
 							<div class="sub">
 								{m('org.suspendedConfig.since', { date: formatDate(item.suspended_at) })}
 							</div>
 						</div>
 						{#if data.can_confirm}
-							<RowAction busy={busyId === item.id} onclick={() => reconfirm(item)}>
-								{m('org.suspendedConfig.reconfirm')}
-							</RowAction>
+							<div class="actions">
+								<RowAction
+									busy={busyId === item.id && pending?.action === 'confirm'}
+									onclick={() => (pending = { item, action: 'confirm' })}
+								>
+									{m('org.suspendedConfig.reconfirm')}
+								</RowAction>
+								<RowAction
+									variant="danger"
+									busy={busyId === item.id && pending?.action === 'discard'}
+									onclick={() => (pending = { item, action: 'discard' })}
+								>
+									{m('org.suspendedConfig.discard')}
+								</RowAction>
+							</div>
 						{/if}
 					</li>
 				{/each}
@@ -107,6 +170,89 @@
 		{/if}
 	</section>
 </PageHeader>
+
+<Modal
+	open={pending !== null}
+	ariaLabel={pending
+		? m(
+				pending.action === 'confirm'
+					? 'org.suspendedConfig.confirmTitle'
+					: 'org.suspendedConfig.discardTitle',
+				{ setting: m(KIND_LABEL[pending.item.kind]) }
+			)
+		: ''}
+	title={pending
+		? m(
+				pending.action === 'confirm'
+					? 'org.suspendedConfig.confirmTitle'
+					: 'org.suspendedConfig.discardTitle',
+				{ setting: m(KIND_LABEL[pending.item.kind]) }
+			)
+		: ''}
+	width="sm"
+	onclose={() => {
+		if (!busyId) pending = null;
+	}}
+>
+	{#if pending}
+		{@const item = pending.item}
+		<div data-testid="suspended-config-dialog" data-action={pending.action}>
+			<dl class="facts">
+				<dt>{m('org.suspendedConfig.fact.setting')}</dt>
+				<dd>{m(KIND_LABEL[item.kind])}{#if item.label && item.label !== item.target} ({item.label}){/if}</dd>
+				{#if item.target}
+					<dt>{m('org.suspendedConfig.fact.target')}</dt>
+					<dd class="target" data-testid="suspended-config-dialog-target">{item.target}</dd>
+				{/if}
+				<dt>{m('org.suspendedConfig.fact.writer')}</dt>
+				<dd data-testid="suspended-config-dialog-writer">
+					{person(item.written_by_name, item.written_by_email) ??
+						m('org.suspendedConfig.fact.writerUnknown')}
+				</dd>
+				<dt>{m('org.suspendedConfig.fact.reason')}</dt>
+				<dd data-testid="suspended-config-dialog-reason">
+					{m(REASON[item.reason ?? ''] ?? 'org.suspendedConfig.reason.other')}
+				</dd>
+			</dl>
+			{#if pending.action === 'confirm'}
+				<p class="modal-hint">{m('org.suspendedConfig.confirmBody')}</p>
+				{#if item.kind === 'sso'}
+					<p class="warning" role="alert" data-testid="suspended-config-sso-warning">
+						{m('org.suspendedConfig.confirmSsoWarning')}
+					</p>
+				{/if}
+				{#if item.kind === 'webhook'}
+					<p class="modal-hint" data-testid="suspended-config-webhook-note">
+						{m('org.suspendedConfig.confirmWebhookNote')}
+					</p>
+				{/if}
+			{:else}
+				<p class="modal-hint" data-testid="suspended-config-discard-body">
+					{m(DISCARD_BODY[item.kind])}
+				</p>
+			{/if}
+			<div class="modal-footer">
+				<button
+					type="button"
+					class="btn-cancel"
+					disabled={busyId !== null}
+					onclick={() => (pending = null)}>{m('common.cancel')}</button
+				>
+				<button
+					type="button"
+					class={pending.action === 'confirm' ? 'btn-primary' : 'btn-danger'}
+					disabled={busyId !== null}
+					data-testid="suspended-config-dialog-submit"
+					onclick={decide}
+				>
+					{pending.action === 'confirm'
+						? m('org.suspendedConfig.confirmAction')
+						: m('org.suspendedConfig.discardAction')}
+				</button>
+			</div>
+		</div>
+	{/if}
+</Modal>
 
 <style>
 	.intro,
@@ -143,5 +289,38 @@
 	.sub {
 		font-size: 0.85rem;
 		color: var(--text-muted);
+	}
+
+	.target {
+		overflow-wrap: anywhere;
+	}
+
+	.actions {
+		display: flex;
+		gap: 0.5rem;
+		flex-shrink: 0;
+	}
+
+	.facts {
+		display: grid;
+		grid-template-columns: max-content 1fr;
+		gap: 0.25rem 0.75rem;
+		margin: 0 0 1rem;
+	}
+
+	.facts dt {
+		color: var(--text-muted);
+	}
+
+	.facts dd {
+		margin: 0;
+		overflow-wrap: anywhere;
+	}
+
+	.warning {
+		margin: 0 0 1rem;
+		padding: 0.5rem 0.75rem;
+		border-left: 3px solid var(--danger);
+		background: var(--surface);
 	}
 </style>

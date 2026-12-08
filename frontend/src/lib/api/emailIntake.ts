@@ -39,11 +39,15 @@ export interface EmailIntakeStatus {
 	 * however its token is set.
 	 */
 	domain_configured: boolean;
+	/** Suspended until the owner or an independent admin confirms it (§703). */
+	paused?: boolean;
 }
 
 /** `POST /rotate-token` answers with the address only — no `enabled` field. */
 export interface EmailIntakeRotated {
 	address: string | null;
+	/** Still suspended after this save: the caller cannot lift it (§703). */
+	paused?: boolean;
 }
 
 export const getEmailIntake = () => api.get<EmailIntakeStatus>(BASE);

@@ -15,7 +15,13 @@ export interface SuspendedConfigItem {
   item_key: string;
   /** On-screen name (a provider block, a webhook's host, a domain). */
   label: string | null;
+  /** What it points at: the IdP, the domain, the webhook URL, the
+   *  credential's provider, the intake address. */
+  target: string | null;
+  /** Who last changed it, as the roster shows them to admins. */
   written_by_id: string | null;
+  written_by_name: string | null;
+  written_by_email: string | null;
   suspended_at: string;
   /** `partner_staff_removed` | `partner_detached`. */
   reason: string | null;
@@ -25,6 +31,9 @@ export interface SuspendedConfigList {
   items: SuspendedConfigItem[];
   /** The caller is the owner or an independent admin. */
   can_confirm: boolean;
+  /** The workspace's owner, who can always confirm (null: no owner). */
+  owner_name: string | null;
+  owner_email: string | null;
 }
 
 const BASE = "/api/organization/suspended-config";
@@ -40,3 +49,23 @@ export const reconfirmSuspendedConfig = (id: string) =>
       stepUp ? { step_up: stepUp } : {},
     ),
   );
+
+/** Delete one item instead of turning it back on (the same people and the
+ *  same second factor as confirming). Answers the remaining list. */
+export const discardSuspendedConfig = (id: string) =>
+  withSensitiveStepUp("config_discard", (stepUp) =>
+    api.post<SuspendedConfigList>(
+      `${BASE}/${id}/discard`,
+      stepUp ? { step_up: stepUp } : {},
+    ),
+  );
+
+/** Whether this page's own host is a paused custom domain, and its
+ *  workspace's platform address (public; asked on a vanity host only). */
+export interface CustomDomainStatus {
+  paused: boolean;
+  platform_url: string | null;
+}
+
+export const getCustomDomainStatus = () =>
+  api.get<CustomDomainStatus>("/api/custom-domain-status");

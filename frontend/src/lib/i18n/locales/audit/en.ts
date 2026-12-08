@@ -458,4 +458,6 @@ export const enAudit = {
 	'audit.action.workspace.admin_recovered': "Owner restored their admin access",
 	'audit.action.config.reconfirmed': "Suspended setting confirmed again",
 	'audit.action.user.independence_confirmed': "Admin confirmed as the workspace's own",
+	'audit.action.config.discarded': "Suspended setting discarded",
+	'audit.action.partner.owner_invitation_resent': "Client owner sent a new link",
 };

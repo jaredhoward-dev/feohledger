@@ -453,4 +453,6 @@ export const messages = {
 	'audit.action.workspace.admin_recovered': "Le propriétaire a rétabli son accès administrateur",
 	'audit.action.config.reconfirmed': "Paramètre suspendu confirmé à nouveau",
 	'audit.action.user.independence_confirmed': "Administrateur confirmé comme celui de l'espace de travail",
+	'audit.action.config.discarded': "Paramètre suspendu supprimé",
+	'audit.action.partner.owner_invitation_resent': "Nouveau lien envoyé au propriétaire client",
 } satisfies AuditMessages;

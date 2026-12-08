@@ -49,17 +49,17 @@ export const messages = {
 	'refusal.partnerCapabilityRequired':
 		"このワークスペースにはパートナーアクセスがありません。管理者が組織設定 → パートナーアクセスで有効にできます。",
 	'refusal.partnerLinkingDisabled':
-		'このプラットフォームではパートナー連携がまだ有効になっていないため、リンクコードを生成できません。サポートにお問い合わせください。',
+		"このプラットフォームではパートナー連携がまだ有効になっていないため、リンクコードを生成できません。サポート（{supportEmail}）にお問い合わせください。",
 	'refusal.partnerChildLimitReached':
-		"このワークスペースは作成できる顧客ワークスペース（{limit} 件）をすべて作成済みです。上限を引き上げるにはサポートにお問い合わせください。",
+		"このワークスペースは作成できる顧客ワークスペース（{limit} 件）をすべて作成済みです。上限を引き上げるにはサポート（{supportEmail}）にお問い合わせください。",
 	'refusal.partnerAccessChildWorkspace':
-		"このワークスペースはパートナーが管理しているため、パートナーになることはできません。事務所専用のパートナーワークスペースが必要な場合はサポートにお問い合わせください。",
+		"このワークスペースはパートナーが管理しているため、パートナーになることはできません。事務所専用のパートナーワークスペースが必要な場合はサポート（{supportEmail}）にお問い合わせください。",
 	'refusal.partnerChildIsPartner':
 		"そのワークスペース自体にパートナーアクセスがあるため、顧客として連携できません。",
 	'refusal.partnerLinkCycle':
 		"そのワークスペースはこのワークスペースを管理しているため、その顧客として連携できません。",
 	'refusal.partnerAccessProvisionedWorkspace':
-		"このワークスペースはパートナーが作成したため、パートナーになることはできません。事務所専用のパートナーワークスペースが必要な場合はサポートにお問い合わせください。",
+		"このワークスペースはパートナーが作成したため、パートナーになることはできません。事務所専用のパートナーワークスペースが必要な場合はサポート（{supportEmail}）にお問い合わせください。",
 	'refusal.partnerLinkUnknownPartner':
 		"そのアドレスのパートナーワークスペースはありません。パートナーに確認してください。サインインするアドレスの最初の部分です。",
 	'refusal.partnerLinkFromPartner':
@@ -212,7 +212,7 @@ export const messages = {
 	'refusal.invitationInvalid': "この招待は使用できません。期限切れ、取り消し済み、承諾済みのいずれかか、サインイン中のアドレスとは別のアドレスに送られた招待です。",
 	'refusal.partnerRoleNeedsChildAdmin': "このワークスペースはリンクコードでパートナーアカウントに参加したため、そこで管理者・買掛金マネージャー・CFO を誰にするかは、そのワークスペースの管理者が決めます。この方は買掛金担当者として招待してください。参加後に、そのワークスペースの管理者がロールを変更できます。",
 	'refusal.partnerMemberRemovedByWorkspace': "このワークスペース自身がこの方を削除したため、再追加できるのはその管理者だけです。",
-	'refusal.tenantUrlTemplateOperatorOnly': "メールのリンクに使うアドレスは、ドメインの確認後に FeohLedger サポートが設定します。変更はサポートにご連絡ください。消去するとプラットフォームのアドレスが使われます。",
+	'refusal.tenantUrlTemplateOperatorOnly': "メールのリンクに使うアドレスは、ドメインの確認後に FeohLedger サポートが設定します。変更はサポート（{supportEmail}）にご連絡ください。消去するとプラットフォームのアドレスが使われます。",
 	'refusal.signupEmailAccountRemoved': "このメールアドレスの FeohLedger アカウントは、もうどのワークスペースでも使われていません。削除したワークスペースに再追加を依頼するか、別のアドレスで登録してください。",
 	'refusal.membershipLeaveOnlyWorkspace': "これはアカウントが所属する唯一のワークスペースのため、退出できません。管理者に削除を依頼するか、ワークスペースを閉鎖してください。",
 	'refusal.partnerMemberAlreadyInChild': "この方はすでにそのワークスペースのメンバーです。そこでのロールは、そのワークスペースの管理者が変更します。",
@@ -231,7 +231,7 @@ export const messages = {
 	'refusal.signupEmailSendFailed': "確認メールを送信できませんでした。もう一度お試しください。",
 	'refusal.signupLinkInvalid': "この確認リンクは無効か、有効期限が切れています。もう一度サインアップしてください。",
 	'refusal.signupUnavailable': "ワークスペースの作成は一時的に利用できません。しばらくしてからもう一度お試しください。",
-	'refusal.signupProvisioningFailed': "ワークスペースの作成中に問題が発生しました。サポートにお問い合わせください。",
+	'refusal.signupProvisioningFailed': "ワークスペースの作成中に問題が発生しました。サポート（{supportEmail}）にお問い合わせください。",
 	'refusal.legalAcceptanceRequired': "続行するには、現行の利用規約とプライバシーポリシーに同意してください。",
 	'refusal.privacyAcknowledgementRequired': "続行するには、現行のプライバシーポリシーを読んだことを確認してください。",
 	// The shared limiter's 429 (`services/rate_limit.py`, `rate_limited`): the wait,
@@ -347,14 +347,14 @@ export const messages = {
 	'refusal.invoiceRecallOneAtATime': "承認の取り消しは理由を添えて1件ずつ行います。請求書の「承認を取り消す」を使用してください。",
 	'refusal.invoiceBulkRefused': "この請求書を{status}に変更できませんでした。",
 	'refusal.workspaceCloseConfirmationMismatch': "閉鎖することを確認するため、このワークスペースのアドレスを表示どおり正確に入力してください。",
-	'refusal.workspaceCloseRefused': "このワークスペースには保管が必要な記録または他のユーザーのアカウントがあるため、ここでは閉鎖できません。閉鎖するにはサポートにお問い合わせください。",
+	'refusal.workspaceCloseRefused': "このワークスペースには保管が必要な記録または他のユーザーのアカウントがあるため、ここでは閉鎖できません。閉鎖するにはサポート（{supportEmail}）にお問い合わせください。",
 	'refusal.workspaceCloseActorNotAdmin': "このワークスペースを閉鎖できるのは、有効な管理者だけです。",
 	'refusal.signupSlugHeld': "このワークスペースアドレスは最近閉鎖されたワークスペースのもので、しばらくの間使用できません。別のアドレスを選択してください。",
 	'refusal.workspaceCloseInProgress': "このワークスペースは既に閉鎖処理中です。",
 	'refusal.credentialBlockUnopenable': "このセクションの保存済み認証情報を開けなくなったため、何も保存されませんでした。管理者が消去し、それぞれを再入力できます。",
 	'refusal.cardWebhookSecretFormat': "これは Lithic の Webhook 署名シークレットではありません。「whsec_」で始まる必要があります。Lithic のダッシュボードから Webhook の署名シークレットをコピーしてください。何も保存されていません。",
 	'refusal.workspaceCloseAuditUnavailable': "監査記録を保存できなかったため、現在ワークスペースを閉鎖できませんでした。何も削除されていません。数分後にもう一度お試しください。",
-	'refusal.workspaceCloseIncomplete': "ワークスペースの閉鎖が完了しませんでした。もう一度お試しください。再び失敗する場合はサポートにお問い合わせください。",
+	'refusal.workspaceCloseIncomplete': "ワークスペースの閉鎖が完了しませんでした。もう一度お試しください。再び失敗する場合はサポート（{supportEmail}）にお問い合わせください。",
 	'refusal.csvInvoiceNumberMatchesExisting': "請求書番号 {number} は、書式の違いを除くとこの仕入先の既存の請求書 {existing} と同じため、インポートされませんでした。番号を修正するか、本当に別の請求書であれば手動で入力してください。",
 	'refusal.csvInvoiceNumberMatchesRow': "請求書番号 {number} は、書式の違いを除くとこの仕入先の {row} 行目の {other} と同じため、インポートされませんでした。",
 	'refusal.csvInvoiceNumberMatchesOtherEntity': "請求書番号 {number} は、書式の違いを除くと別のエンティティにあるこの仕入先の請求書と同じため、インポートされませんでした。",
@@ -495,4 +495,5 @@ export const messages = {
 	'refusal.independentAdminRequired': "これを確認できるのは、ワークスペースのオーナーまたはワークスペース自身の管理者だけです。パートナーのチームが追加した管理者はできません。",
 	'refusal.adminAlreadyIndependent': "この人はすでにワークスペース自身の管理者として扱われています。",
 	'refusal.configReconfirmRequiresIndependent': "この設定を再確認できるのは、ワークスペースのオーナーまたはワークスペース自身の管理者だけです。",
+	'refusal.partnerOwnerAlreadyJoined': "このワークスペースのオーナーはすでに参加しているため、送信するリンクはありません。",
 } satisfies RefusalMessages;

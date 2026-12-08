@@ -148,6 +148,17 @@ export function resendPartnerInvitation(id: string): Promise<PartnerInvitation> 
 	return api.post<PartnerInvitation>(`/api/partner/invitations/${id}/resend`, {});
 }
 
+/** A new link for a child's named owner who has not joined yet, whatever
+ *  state the first one is in (re-sent, or issued afresh). */
+export function resendChildOwnerInvitation(
+	childId: string
+): Promise<{ child_id: string; expires_at: string }> {
+	return api.post<{ child_id: string; expires_at: string }>(
+		`/api/partner/children/${childId}/owner-invitation/resend`,
+		{}
+	);
+}
+
 /** Withdraw one pending invitation: its link stops working, nothing is granted. */
 export function withdrawPartnerInvitation(id: string): Promise<void> {
 	return api.delete<void>(`/api/partner/invitations/${id}`);

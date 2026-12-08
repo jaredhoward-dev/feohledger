@@ -72,3 +72,13 @@ test('plural: # is the count grouped for the message locale, not raw digits', ()
 test('plural: a fractional plural value keeps its digits rather than rounding', () => {
 	expect(interpolate('{n, plural, other {# days}}', { n: 1.5 }, 'en')).toBe('1.5 days');
 });
+
+test('{supportEmail} is the platform support contact, without a caller passing it', async () => {
+	const { CONTACT } = await import('#lib/legal/operator.ts');
+	expect(interpolate('Contact support ({supportEmail}).')).toBe(
+		`Contact support (${CONTACT.support}).`
+	);
+	expect(interpolate('{n} left. Contact {supportEmail}.', { n: 2 })).toBe(
+		`2 left. Contact ${CONTACT.support}.`
+	);
+});

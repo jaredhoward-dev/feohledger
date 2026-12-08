@@ -1130,6 +1130,7 @@ const BUILDERS: Record<string, Builder> = {
 	independent_admin_required: fixed('refusal.independentAdminRequired'),
 	admin_already_independent: fixed('refusal.adminAlreadyIndependent'),
 	config_reconfirm_requires_independent: fixed('refusal.configReconfirmRequiresIndependent'),
+	partner_owner_already_joined: fixed('refusal.partnerOwnerAlreadyJoined'),
 	signup_email_account_removed: fixed('refusal.signupEmailAccountRemoved'),
 	membership_leave_only_workspace: fixed('refusal.membershipLeaveOnlyWorkspace'),
 	// `api/signup.py` — the self-service signup form and `/verify`. The

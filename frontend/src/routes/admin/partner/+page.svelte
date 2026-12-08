@@ -32,6 +32,7 @@
 		inviteChildMember,
 		listPartnerInvitations,
 		resendPartnerInvitation,
+		resendChildOwnerInvitation,
 		withdrawPartnerInvitation
 	} from '#lib/api/partner.ts';
 	import type {
@@ -398,6 +399,35 @@
 		}
 	}
 
+	// A child whose named owner has not joined: the partner sends them a new
+	// link itself, whatever state the first one is in (decisions §703).
+	let ownerResendId = $state<string | null>(null);
+	async function resendOwner(child: ChildTenant) {
+		if (ownerResendId) return;
+		ownerResendId = child.id;
+		try {
+			const sent = await resendChildOwnerInvitation(child.id);
+			toast(
+				m('admin.partner.resendOwner.sent', {
+					name: child.name,
+					date: formatDate(sent.expires_at, '—', {
+						month: 'short',
+						day: 'numeric',
+						hour: 'numeric',
+						minute: '2-digit'
+					})
+				}),
+				'success'
+			);
+		} catch (e) {
+			toast(e instanceof Error ? e.message : m('admin.partner.resendOwner.failed'), 'error');
+			// It may have joined meanwhile: re-read the list.
+			void load();
+		} finally {
+			ownerResendId = null;
+		}
+	}
+
 	async function withdrawInvitation(inv: PartnerInvitation) {
 		if (invitationBusyId) return;
 		invitationBusyId = inv.id;
@@ -461,9 +491,9 @@
 	{#if error}
 		<LoadError message={error} onretry={load} testId="partner-error" />
 	{:else}
-		<!-- `wide` (the 1000px floor below) only while rows are on the way or
+		<!-- `wide` (the 1180px floor below) only while rows are on the way or
 		     present: the settled empty row is a sentence, and a sentence
-		     centred in a 1000px table runs off a phone screen (WCAG 1.4.10;
+		     centred in a 1180px table runs off a phone screen (WCAG 1.4.10;
 		     tests-e2e/a11y/reflow.spec.ts). Loading keeps the floor so the
 		     header does not move when rows land. -->
 		<div class="partner-table" class:wide={loading || children.length > 0}>
@@ -489,12 +519,30 @@
 							>
 								{child.name}
 							</RowLink>
+							{#if child.owner_pending}
+								<span class="owner-pending" data-testid="child-owner-pending"
+									><Badge tone="warning">{m('admin.partner.ownerPending')}</Badge></span
+								>
+							{/if}
 						</td>
 						<td class="mono">{child.slug}</td>
 						<!-- The child's live subscription plan (decisions §482). -->
 						<td>{planCodeLabel(child.plan, m)}</td>
 						<td>{child.product_name || '—'}</td>
 						<td class="actions">
+							{#if child.owner_pending}
+								<RowAction
+									busy={ownerResendId === child.id}
+									disabled={ownerResendId !== null && ownerResendId !== child.id}
+									onclick={() => resendOwner(child)}
+									ariaLabel={m('common.rowActionAria', {
+										action: m('admin.partner.row.resendOwner'),
+										name: child.name
+									})}
+								>
+									{m('admin.partner.row.resendOwner')}
+								</RowAction>
+							{/if}
 							<RowAction
 								onclick={() => openMember(child)}
 								ariaLabel={m('common.rowActionAria', {
@@ -922,10 +970,15 @@
 	.partner-table {
 		min-width: 0;
 	}
-	.partner-table.wide :global(table) { min-width: 1000px; }
+	.partner-table.wide :global(table) { min-width: 1180px; }
 	.partner-table.wide :global(th.col-slug) { width: 200px; }
 	.partner-table.wide :global(th.col-plan) { width: 110px; }
-	.partner-table.wide :global(th.actions-col) { width: 380px; }
+	.owner-pending {
+		display: block;
+		margin-top: 0.25rem;
+	}
+
+	.partner-table.wide :global(th.actions-col) { width: 560px; }
 
 	/* Help under a provisioning field, read with it (aria-describedby). */
 	.field-help {

@@ -20,6 +20,7 @@
 //      intact rather than blanked.
 
 import { formatCount } from '#lib/utils/count.ts';
+import { CONTACT } from '#lib/legal/operator.ts';
 
 const PLURAL_OPEN = /\{(\w+),\s*plural,\s*/g;
 
@@ -118,6 +119,9 @@ export function interpolate(
 ): string {
 	let out = template;
 	if (out.includes(', plural,')) out = resolvePlural(out, params, locale);
+	// `{supportEmail}` is the platform's support contact, in every message that
+	// tells someone to contact support (decisions §703): no caller passes it.
+	if (out.includes('{supportEmail}')) params = { supportEmail: CONTACT.support, ...params };
 	if (!params) return out;
 	for (const [key, value] of Object.entries(params)) {
 		out = out.replaceAll(`{${key}}`, String(value));

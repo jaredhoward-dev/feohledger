@@ -15,6 +15,10 @@ export interface ChildTenant {
 	/** How the partner holds it: "provision" (created it) or "attach" (link
 	 *  code). Only a provisioned child may be offered money roles (§703). */
 	partner_link_via?: string | null;
+	/** The owner the partner named has not joined yet (a pending handover
+	 *  invitation, or a new account that never set its password): the partner
+	 *  can send them a new link (decisions §703). */
+	owner_pending?: boolean;
 }
 
 /** The partner overview — the caller's own identity + its child tenants.

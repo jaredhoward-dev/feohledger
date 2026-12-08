@@ -1,4 +1,5 @@
 <script lang="ts">
+	import PausedMarker from '#lib/components/organization/PausedMarker.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import { page } from '$app/state';
 	import { api, ApiError } from '#lib/api.ts';
@@ -201,6 +202,8 @@
 		);
 		if (!body) return;
 		creds = await updateProviderCredentials(block, body);
+		// Another admin's save keeps a paused block paused (§703).
+		if (creds.paused_blocks?.includes(block)) toast(m('org.paused.savedStillPaused'), 'warning');
 		for (const path of Object.keys(typed)) secretClear[`${block}.${path}`] = false;
 	}
 	// A block whose stored value can no longer be opened: every save of it
@@ -1202,6 +1205,9 @@
 	// matches an inbound Host against (with the JWT org-claim cross-check still
 	// gating access). See docs/white-label.md § Custom domains.
 	let customDomains = $state<string[]>([]);
+	// Hosts suspended because the partner team member who added them left
+	// (decisions §703): marked on the panel until they are confirmed.
+	let pausedDomains = $state<string[]>([]);
 	let newDomain = $state('');
 	let loadingDomains = $state(true);
 	let domainsError = $state('');
@@ -1254,10 +1260,11 @@
 		loadingDomains = true;
 		domainsError = '';
 		try {
-			const data = await api.get<{ custom_domains: string[] }>(
+			const data = await api.get<{ custom_domains: string[]; paused_domains?: string[] }>(
 				'/api/organization/branding/custom-domains'
 			);
 			customDomains = data.custom_domains ?? [];
+			pausedDomains = data.paused_domains ?? [];
 		} catch (err) {
 			domainsError = panelLoadError(err, m('org.customDomains.toast.loadFailed'));
 		} finally {
@@ -1271,11 +1278,12 @@
 		savingDomains = true;
 		domainSaveError = '';
 		try {
-			const data = await api.put<{ custom_domains: string[] }>(
+			const data = await api.put<{ custom_domains: string[]; paused_domains?: string[] }>(
 				'/api/organization/branding/custom-domains',
 				{ custom_domains: next }
 			);
 			customDomains = data.custom_domains ?? [];
+			pausedDomains = data.paused_domains ?? [];
 			return true;
 		} catch (err) {
 			// `ApiError.message` is already `formatApiDetail`'d, so a 409
@@ -1611,7 +1619,9 @@
 					idp_slo_url: nullable(ssoFields.idpSloUrl)
 				})
 			);
-			toast(m('orgSso.toast.saved'), 'success');
+			// Another admin's save keeps a paused configuration paused (§703).
+			if (sso?.paused) toast(m('org.paused.savedStillPaused'), 'warning');
+			else toast(m('orgSso.toast.saved'), 'success');
 		} catch (err) {
 			// Stated beside Save (role="alert"), and only there: one error, one
 			// signal (`docs/ui-patterns.md` § Toast).
@@ -1638,6 +1648,8 @@
 	// so instead of rendering a load failure the reader can't act on.
 	let intakeAddress = $state<string | null>(null);
 	let intakeEnabled = $state(false);
+	// Suspended until the owner or an independent admin confirms it (§703).
+	let intakePaused = $state(false);
 	// Operator config, not tenant data: false means NO org on this deployment
 	// can have an intake address, whatever its token says.
 	let intakeDomainConfigured = $state(true);
@@ -1678,6 +1690,7 @@
 			const data = await getEmailIntake();
 			intakeAddress = data.address;
 			intakeEnabled = data.enabled;
+			intakePaused = data.paused ?? false;
 			// `?? true` is the documented degradation: an older backend that does
 			// not send the field must leave the panel assuming the deployment is
 			// available, not silently reporting a working one as switched off.
@@ -1746,6 +1759,8 @@
 		try {
 			const data = await rotateEmailIntakeToken();
 			intakeAddress = data.address;
+			intakePaused = data.paused ?? false;
+			if (intakePaused) toast(m('org.paused.savedStillPaused'), 'warning');
 			// The token is now provisioned and enabled whatever the address came
 			// back as. Recording that is what turns a null address from "unknown"
 			// into the proven "this deployment has no intake domain" state.
@@ -1878,6 +1893,9 @@
 				{/if}
 
 				{#if section === 'custom-domains'}
+					{#each pausedDomains as host (host)}
+						<PausedMarker item={host} testId="paused-marker-custom-domain" />
+					{/each}
 					<CustomDomainsPanel
 						bind:newDomain
 						intro={customDomainsIntro}
@@ -1910,6 +1928,7 @@
 				{/if}
 
 				{#if section === 'email-intake'}
+					{#if intakePaused}<PausedMarker testId="paused-marker-email-intake" />{/if}
 					<EmailIntakePanel
 						{readOnly}
 						{userLoaded}
@@ -1978,6 +1997,9 @@
 					     getting down to one. That key's declared non-admin consumer is the
 					     workflow builder's ERP hint, which still reads it.
 					     decisions §153. -->
+					{#if creds?.paused_blocks?.includes('extraction')}
+						<PausedMarker testId="paused-marker-credential" />
+					{/if}
 					<ExtractionPanel
 						bind:fields={extractionFields}
 						bind:secretClear
@@ -1995,6 +2017,9 @@
 				{/if}
 
 				{#if section === 'erp'}
+					{#if creds?.paused_blocks?.includes('erp')}
+						<PausedMarker testId="paused-marker-credential" />
+					{/if}
 					<ErpConnectionPanel
 						stored={org?.settings.erp}
 						{readOnly}
@@ -2008,10 +2033,16 @@
 				{/if}
 
 				{#if section === 'commerce'}
+					{#if creds?.paused_blocks?.includes('commerce')}
+						<PausedMarker testId="paused-marker-credential" />
+					{/if}
 					<CommerceConnectionPanel {readOnly} {userLoaded} />
 				{/if}
 
 				{#if section === 'payments'}
+					{#if creds?.paused_blocks?.includes('payments')}
+						<PausedMarker testId="paused-marker-credential" />
+					{/if}
 					<PaymentsPanel
 						bind:fields={paymentsFields}
 						bind:nacha={nachaFields}
@@ -2031,6 +2062,9 @@
 				{/if}
 
 				{#if section === 'cards'}
+					{#if creds?.paused_blocks?.includes('cards')}
+						<PausedMarker testId="paused-marker-credential" />
+					{/if}
 					<CardsPanel
 						bind:fields={cardsFields}
 						bind:secretClear
@@ -2054,6 +2088,7 @@
 				{/if}
 
 				{#if section === 'sso'}
+					{#if sso?.paused}<PausedMarker testId="paused-marker-sso" />{/if}
 					<SsoPanel
 						bind:fields={ssoFields}
 						status={sso}
