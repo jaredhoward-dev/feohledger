@@ -58,13 +58,9 @@ def upgrade() -> None:
     if not _is_control_db():
         return
     op.execute("ALTER TABLE memberships ADD COLUMN IF NOT EXISTS admin_granted_by_id uuid")
-    op.execute(
-        "ALTER TABLE memberships ADD COLUMN IF NOT EXISTS admin_granted_via varchar(20)"
-    )
+    op.execute("ALTER TABLE memberships ADD COLUMN IF NOT EXISTS admin_granted_via varchar(20)")
     op.execute("ALTER TABLE memberships ADD COLUMN IF NOT EXISTS client_confirmed_by_id uuid")
-    op.execute(
-        "ALTER TABLE memberships ADD COLUMN IF NOT EXISTS client_confirmed_at timestamptz"
-    )
+    op.execute("ALTER TABLE memberships ADD COLUMN IF NOT EXISTS client_confirmed_at timestamptz")
     op.execute(
         """
         CREATE TABLE IF NOT EXISTS workspace_config_writes (

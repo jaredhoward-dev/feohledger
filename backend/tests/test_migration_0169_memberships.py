@@ -73,6 +73,12 @@ async def _roles_by_user(engine) -> dict:
     return {r[0]: list(r[1]) for r in rows}
 
 
+def _revisions_after(revision_path):
+    """Every revision file numbered after ``revision_path``, in order."""
+    number = int(revision_path.name[:4])
+    return sorted(p for p in VERSIONS.glob("[0-9][0-9][0-9][0-9]_*.py") if int(p.name[:4]) > number)
+
+
 @pytest.mark.asyncio
 async def test_0169_creates_the_table_and_gives_every_account_one_membership(realdb):
     mig = _load()
@@ -167,14 +173,17 @@ async def test_0169_creates_the_table_and_gives_every_account_one_membership(rea
         assert not await _table_exists(engine)
     finally:
         # Re-created and backfilled, as a migrated control plane is, then
-        # re-keyed by 0170 and extended by 0171 so later tests see the current
-        # schema.
+        # re-keyed by 0170 and brought forward by EVERY later revision (each
+        # is idempotent and control-plane gated), so later tests see the
+        # current schema whatever revisions add to `memberships` after this
+        # one. Naming them one by one left a later revision's columns
+        # missing for the rest of the shard.
         await _run(engine, mig.upgrade)
         async with engine.begin() as conn:
             await conn.execute(text("DELETE FROM users WHERE id = :id"), {"id": inactive_id})
         await _run(engine, nxt.upgrade)
-        # And the two columns 0171 adds to `memberships` (#614 Phase 3).
-        await _run(engine, _load(VERSIONS / "0171_membership_invitations.py").upgrade)
+        for later in _revisions_after(NEXT_REVISION):
+            await _run(engine, _load(later).upgrade)
         await engine.dispose()
 
 
