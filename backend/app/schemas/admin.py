@@ -75,6 +75,9 @@ class AdminUserResponse(BaseModel):
     via_partner: str | None = None
     #: This member owns the workspace (decisions §703, Owner model).
     is_owner: bool = False
+    #: On the owner's row only: the partner that named them owner, until they
+    #: confirm the workspace is theirs (the roster's "Owner named by").
+    owner_named_by: str | None = None
     #: An active admin who counts as the workspace's own: its owner, confirmed
     #: as the client's own, or not granted by a partner's staff (decisions
     #: §703, admin independence). False for everyone else.

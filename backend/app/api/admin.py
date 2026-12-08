@@ -148,11 +148,13 @@ def _user_to_response(
     *,
     via_partner: str | None = None,
     owner_membership_id: uuid.UUID | None = None,
+    owner_named_by: str | None = None,
     independent_ids: set | None = None,
     unrecorded_ids: set | None = None,
 ) -> AdminUserResponse:
     membership = user.membership
     pending = membership.accepted_at is None
+    is_owner = owner_membership_id is not None and membership.id == owner_membership_id
     return AdminUserResponse(
         id=str(user.id),
         email=user.email,
@@ -174,7 +176,8 @@ def _user_to_response(
             else None
         ),
         via_partner=via_partner,
-        is_owner=owner_membership_id is not None and membership.id == owner_membership_id,
+        is_owner=is_owner,
+        owner_named_by=owner_named_by if is_owner else None,
         independent=bool(independent_ids and membership.id in independent_ids),
         independence_unrecorded=bool(unrecorded_ids and membership.id in unrecorded_ids),
     )
@@ -186,6 +189,7 @@ async def _member_response(db: AsyncSession, org_id: uuid.UUID, user: User) -> A
     return _user_to_response(
         user,
         owner_membership_id=await workspace_owner.owner_membership_id(db, org_id),
+        owner_named_by=await workspace_owner.owner_named_by(db, org_id),
         independent_ids=independent_ids,
         unrecorded_ids=unrecorded_ids,
     )
@@ -377,6 +381,7 @@ async def list_users(
     # invitation, and which partner a pending one is from.
     partner_names = await _partner_names(db, org_id, member_ids, list(invitations.values()))
     owner_mid = await workspace_owner.owner_membership_id(db, org_id)
+    owner_named_by = await workspace_owner.owner_named_by(db, org_id)
     independent_ids, unrecorded_ids = await _standing_ids(db, org_id)
     items: list[AdminUserResponse] = []
     for row in page:
@@ -386,6 +391,7 @@ async def list_users(
                     members[row.id],
                     via_partner=partner_names.get(row.id),
                     owner_membership_id=owner_mid,
+                    owner_named_by=owner_named_by,
                     independent_ids=independent_ids,
                     unrecorded_ids=unrecorded_ids,
                 )
@@ -1009,14 +1015,20 @@ async def _send_set_password_email(
     password (``api/set_password_links``, ``docs/decisions.md`` §283) — so a
     failed send rolls the caller's request back.
     """
+    from app.services.email_text import name_for_email
+
+    # The workspace's name and the person's are typed by an admin: one line
+    # each, no markup, no link (decisions §703).
+    org_name = name_for_email(org_row.name, fallback="your workspace")
+    full_name = name_for_email(user.full_name, fallback="there")
     tenant_url = tenant_base_url(org_row.slug, org_row.settings) or None
     await send_set_password_email(
         EmailMessage(
             to=user.email,
-            subject=subject.format(org=org_row.name),
+            subject=subject.format(org=org_name),
             body_text=(
-                f"Hi {user.full_name},\n\n"
-                + lead.format(org=org_row.name)
+                f"Hi {full_name},\n\n"
+                + lead.format(org=org_name)
                 + "\n\n"
                 + f"  {link}\n\n"
                 + expiry_sentence()

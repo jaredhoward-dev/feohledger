@@ -125,6 +125,33 @@ test.describe('owner model hardening', () => {
 		expect(confirmed).toEqual([heldId]);
 	});
 
+	test('the roster says which partner named the owner until they confirm', async ({ page }) => {
+		const email = ownerEmail();
+		await page.goto('/admin');
+		await searchRoster(page, email);
+		const row = page.locator('table tbody tr', { hasText: email });
+		// The worker workspace's owner signed up themselves: no note.
+		await expect(row.getByTestId('owner-badge')).toBeVisible();
+		await expect(row.getByTestId('owner-named-by')).toHaveCount(0);
+
+		await page.route(
+			(url) => url.pathname === '/api/admin/users',
+			async (route) => {
+				const real = await route.fetch();
+				const body = await real.json();
+				for (const item of (body.items ?? []) as Record<string, unknown>[]) {
+					if (item.is_owner) item.owner_named_by = 'Ledger & Co';
+				}
+				await route.fulfill({ response: real, json: body });
+			}
+		);
+		await page.reload();
+		await searchRoster(page, email);
+		await expect(row.getByTestId('owner-named-by')).toHaveText(
+			'Owner named by Ledger & Co, not yet confirmed'
+		);
+	});
+
 	test('an owner a partner named confirms the workspace is theirs', async ({ page }) => {
 		const state = { confirmed: false };
 		await meAs(page, () => ({

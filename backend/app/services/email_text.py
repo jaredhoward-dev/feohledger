@@ -10,7 +10,11 @@ carrying a sentence, a link or a forged second line would read as ours.
 through: no line breaks or other control and format characters (so no
 header or line injection in a subject), no markup brackets, no links (a
 scheme or ``www.`` address is dropped, a bare domain is defanged so no mail
-client makes it a link), whitespace collapsed, and a bounded length.
+client makes it a link), whitespace collapsed, and a bounded length. A
+"dot" is any character a mail client or browser reads as a label separator
+(the ideographic and fullwidth full stops among them), and a domain is any
+script's: an internationalised name, or its ``xn--`` form, is defanged like
+an ASCII one.
 """
 
 from __future__ import annotations
@@ -23,8 +27,13 @@ MAX_NAME_LENGTH = 80
 
 _SCHEME_URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://\S*")
 _WWW = re.compile(r"(?i)\bwww\.\S*")
-# A bare domain (`example.com`, `pay.example.co.uk`): its dots are defanged.
-_DOMAIN = re.compile(r"(?i)\b(?:[a-z0-9-]+\.)+[a-z]{2,24}\b")
+# Characters that read as a domain's dot (UTS #46 label separators, and the
+# look-alikes NFKC does not already fold to "."): each becomes ".".
+_DOT_LOOKALIKES = str.maketrans(dict.fromkeys("\u3002\uff0e\uff61\u2024\ufe52\u0701\u0702", "."))
+# A bare domain (`example.com`, `pay.example.co.uk`, `bücher.example`,
+# `xn--bcher-kva.xn--p1ai`): its dots are defanged. Labels are letters and
+# digits of any script; the last is letters only, or a punycode label.
+_DOMAIN = re.compile(r"(?i)\b(?:[\w-]+\.)+(?:xn--[a-z0-9-]{1,59}|[^\W\d_]{2,24})\b")
 _MARKUP = re.compile(r"[<>]")
 _SPACE = re.compile(r"\s+")
 
@@ -41,7 +50,7 @@ def name_for_email(value: object, *, fallback: str = "", max_length: int = MAX_N
     """``value`` made safe to print in an email body or subject: one line,
     no markup, no link. ``fallback`` when nothing is left."""
     text = unicodedata.normalize("NFKC", str(value or ""))
-    text = _printable(text)
+    text = _printable(text).translate(_DOT_LOOKALIKES)
     text = _SCHEME_URL.sub(" ", text)
     text = _WWW.sub(" ", text)
     text = _DOMAIN.sub(lambda m: m.group(0).replace(".", "[.]"), text)

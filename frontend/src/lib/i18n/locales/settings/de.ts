@@ -1688,6 +1688,7 @@ export const messages = {
 	'org.accountStepUp.hintSecondFactor': "Bestätigen Sie, dass Sie es sind: Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein, oder verwenden Sie einen Passkey.",
 	'org.accountStepUp.failed': "Dieses Passwort oder dieser Code wurde nicht akzeptiert. Prüfen Sie die Eingabe und versuchen Sie es erneut.",
 	'admin.users.owner': "Inhaber",
+	'admin.users.ownerNamedBy': "Inhaber von {partner} benannt, noch nicht bestätigt",
 	'admin.users.ownerTitle': "Besitzt diesen Arbeitsbereich. Niemand kann den Inhaber entfernen; der Inhaber kann die Inhaberschaft an ein anderes Mitglied übertragen.",
 	'admin.users.ownership.legend': "Inhaberschaft",
 	'admin.users.ownership.hint': "Sie sind Inhaber dieses Arbeitsbereichs und können die Inhaberschaft an {name} übergeben.",

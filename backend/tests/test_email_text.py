@@ -30,6 +30,47 @@ def test_name_for_email_strips_lines_markup_and_links():
     assert address_for_email("pat@example.test\r\n<b>") == "pat@example.testb"
 
 
+def test_dot_lookalikes_and_internationalised_domains_are_defanged():
+    """Fraud round-4 N6 (§703): a "dot" is any character a mail client reads
+    as one, and a domain is any script's."""
+    for dot in ("\u3002", "\uff0e", "\uff61", "\u2024", "\ufe52"):
+        out = name_for_email(f"Pay at evil{dot}test now")
+        assert "evil[.]test" in out, repr(dot)
+        assert dot not in out
+    assert name_for_email("bücher.example") == "bücher[.]example"
+    assert name_for_email("xn--bcher-kva.xn--p1ai") == "xn--bcher-kva[.]xn--p1ai"
+    assert name_for_email("пример.рф") == "пример[.]рф"
+    assert name_for_email("例え。テスト") == "例え[.]テスト"
+    # A sentence's full stop, an initial and a decimal are not domains.
+    assert name_for_email("Smith & Co. Ltd") == "Smith & Co. Ltd"
+    assert name_for_email("Version 2.5") == "Version 2.5"
+
+
+def test_the_invite_the_partner_notices_and_the_claim_notice_filter_their_names():
+    from app.services import owner_claims, partner_link_notices
+
+    when = datetime(2026, 12, 8, tzinfo=UTC)
+    for message in (
+        partner_link_notices.owner_named_partner_email(
+            to="p@example.test",
+            full_name=HOSTILE,
+            actor_name=HOSTILE,
+            actor_email="a@example.test\r\nX",
+            child_name=HOSTILE,
+            owner_email="o@example.test\r\n<b>",
+        ),
+        owner_claims.claim_started_partner_email(
+            to="p@example.test",
+            full_name=HOSTILE,
+            org_name=HOSTILE,
+            claimant_name=HOSTILE,
+            claimant_email="c@example.test\r\nX",
+            completes_at=when,
+        ),
+    ):
+        _assert_email_clean(message)
+
+
 def _assert_email_clean(message) -> None:
     _clean(message.subject)
     first_line = message.body_text.split("\n", 1)[0]

@@ -445,6 +445,39 @@ async def test_an_independent_save_does_not_adopt_a_dependents_live_item(realdb)
         assert (await _row(sso)).written_by_independent is True
 
 
+@pytest.mark.usefixtures("cleanup", "independence", "owners", "links", "session_redis")
+async def test_an_owner_the_partner_named_confirms_ownership_then_the_paused_credential(realdb):
+    """Fraud round-4 N4 (§703): a partner's detach pauses the credentials it
+    wrote. The way out is the client's owner: one a partner named is not the
+    workspace's own until they confirm ownership (their own step-up), and
+    from then they confirm the paused credential."""
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer, b_admin = a.users["ap_clerk"], b.users["admin"]
+    cred = (config_suspension.KIND_CREDENTIAL, "payments")
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _staffer_in_b(realdb, staffer)
+        await _set_owner(realdb, b.org_id, b_admin, confirmed=False)
+        await _written_by(realdb, b.org_id, *cred, staffer)
+        async with realdb.control_sessionmaker()() as s:
+            await config_suspension.suspend_written_by(
+                s, org_id=b.org_id, user_ids=[staffer], reason="partner_detached"
+            )
+            await s.commit()
+            (row,) = await config_suspension.list_suspended(s, b.org_id)
+        confirm = f"/api/organization/suspended-config/{row.id}/confirm"
+        step_up = {"step_up": {"password": PASSWORD}}
+        async with realdb.client(key="b", role="admin") as c:
+            r = await c.post(confirm, json=step_up)
+            assert r.status_code == 403
+            assert _code(r) == "config_reconfirm_requires_independent"
+            assert await _suspended(realdb, b.org_id, *cred)
+            r = await c.post("/api/organization/owner/confirm", json=step_up)
+            assert r.status_code == 200, r.text
+            r = await c.post(confirm, json=step_up)
+            assert r.status_code == 200, r.text
+        assert not await _suspended(realdb, b.org_id, *cred)
+
+
 @pytest.mark.usefixtures("cleanup", "independence", "owners", "session_redis")
 async def test_the_client_removing_a_dependent_writer_suspends_their_settings(realdb):
     """F3 (§703): when the workspace itself ends a membership, what that

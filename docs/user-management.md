@@ -271,6 +271,13 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   interim owner, or a staffer made owner by transfer) leaves with the
   partner's offboarding or detach, and the workspace has no owner until an
   independent admin claims it.
+* **An owner a partner named.** A partner names the client's owner when it
+  creates the workspace, or later for a workspace with none. The address is
+  recorded in both audit trails, the partner's other admins are emailed on
+  every naming, and the roster shows "Owner named by <partner>, not yet
+  confirmed" on the owner's row (`owner_named_by` on `GET /api/admin/users`)
+  until the owner confirms the workspace is theirs. A client's first check in
+  a workspace a partner set up should be who the owner is.
 * **Transfer.** The owner makes another active member the owner
   (`POST /api/organization/owner/transfer`, `{"user_id", "step_up"}`), with the
   account step-up. Roles stay as they are: the new owner is not made an admin,

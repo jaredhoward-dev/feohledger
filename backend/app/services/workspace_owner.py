@@ -190,6 +190,46 @@ async def active_owner_account(db: AsyncSession, org: Organization):
     ).scalar_one_or_none()
 
 
+async def owner_named_by(db: AsyncSession, org_id: uuid.UUID) -> str | None:
+    """The partner that named ``org_id``'s owner, while the owner has not
+    confirmed the workspace is theirs (the roster's "Owner named by"); None
+    once confirmed, with no owner, in a workspace no partner created or
+    manages, or for an owner who got there by an ownership claim."""
+    from app.models.owner_claim import OUTCOME_CLAIMED, OwnerClaim
+
+    org = (
+        await db.execute(
+            select(
+                Organization.owner_membership_id,
+                Organization.owner_confirmed_at,
+                Organization.provisioned_by_org_id,
+                Organization.parent_org_id,
+            ).where(Organization.id == org_id)
+        )
+    ).first()
+    if org is None or org.owner_membership_id is None or org.owner_confirmed_at is not None:
+        return None
+    partner_id = org.provisioned_by_org_id or org.parent_org_id
+    if partner_id is None:
+        return None
+    claimed = (
+        await db.execute(
+            select(OwnerClaim.id)
+            .where(
+                OwnerClaim.organization_id == org_id,
+                OwnerClaim.outcome == OUTCOME_CLAIMED,
+                OwnerClaim.claimant_membership_id == org.owner_membership_id,
+            )
+            .limit(1)
+        )
+    ).first()
+    if claimed is not None:
+        return None
+    return (
+        await db.execute(select(Organization.name).where(Organization.id == partner_id))
+    ).scalar_one_or_none()
+
+
 async def is_owner(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID) -> bool:
     return (await owner_user_id(db, org_id)) == user_id
 

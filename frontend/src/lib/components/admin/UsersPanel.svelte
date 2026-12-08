@@ -693,6 +693,11 @@
 						<span class="owner-mark" data-testid="owner-badge"
 							><Badge tone="accent" title={m('admin.users.ownerTitle')}>{m('admin.users.owner')}</Badge></span
 						>
+						{#if user.owner_named_by}
+							<span class="owner-named-by" data-testid="owner-named-by">
+								{m('admin.users.ownerNamedBy', { partner: user.owner_named_by })}
+							</span>
+						{/if}
 					{/if}
 				</td>
 				<td class="email-cell" title={user.email}>{user.email}</td>
@@ -1187,6 +1192,12 @@
 	.owner-mark {
 		margin-left: 8px;
 		vertical-align: middle;
+	}
+
+	.owner-named-by {
+		display: block;
+		font-size: 0.8rem;
+		color: var(--text-muted);
 	}
 
 	.email-cell {

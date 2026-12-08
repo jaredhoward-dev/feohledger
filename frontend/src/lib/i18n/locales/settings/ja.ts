@@ -1678,6 +1678,7 @@ export const messages = {
 	'org.accountStepUp.hintSecondFactor': "本人確認のため、認証アプリの現在のコードを入力するか、パスキーを使用してください。",
 	'org.accountStepUp.failed': "そのパスワードまたはコードは受け付けられませんでした。確認してもう一度お試しください。",
 	'admin.users.owner': "オーナー",
+	'admin.users.ownerNamedBy': "{partner} が指名したオーナー(未確認)",
 	'admin.users.ownerTitle': "このワークスペースのオーナーです。オーナーは誰にも削除できません。オーナーは他のメンバーにオーナー権限を譲渡できます。",
 	'admin.users.ownership.legend': "オーナー権限",
 	'admin.users.ownership.hint': "あなたはこのワークスペースのオーナーです。オーナー権限を {name} に譲渡できます。",

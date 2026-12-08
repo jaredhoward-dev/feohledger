@@ -1705,6 +1705,7 @@ export const enSettings = {
 	'org.accountStepUp.hintSecondFactor': "To confirm it's you, enter a current code from your authenticator app, or use a passkey.",
 	'org.accountStepUp.failed': "That password or code wasn't accepted. Check it and try again.",
 	'admin.users.owner': "Owner",
+	'admin.users.ownerNamedBy': "Owner named by {partner}, not yet confirmed",
 	'admin.users.ownerTitle': "Owns this workspace. Nobody can remove the owner; the owner can hand ownership to another member.",
 	'admin.users.ownership.legend': "Ownership",
 	'admin.users.ownership.hint': "You own this workspace and can hand it to {name}.",

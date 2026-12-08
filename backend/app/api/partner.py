@@ -76,7 +76,10 @@ from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_o
 from app.services.billing.entitlements import live_plan_codes
 from app.services.memberships import list_members, load_member, membership_in
 from app.services.partner_capability import child_limit_reached, effective_child_limit
-from app.services.partner_link_notices import notify_partner_linked
+from app.services.partner_link_notices import (
+    notify_partner_admins_owner_named,
+    notify_partner_linked,
+)
 from app.services.partner_link_token import verify_link_code
 from app.services.rate_limit import RateLimitExceeded, check_rate_limit
 from app.services.tenant_provisioning import provision_tenant
@@ -842,8 +845,15 @@ async def provision_child(
         )
         link_expiry = link_expires_at() if email_sent else None
 
-    # Audit BOTH org trails, PII-free (org ids + slug only — never the admin
-    # email or the set-password link).
+    # Audit BOTH org trails. Each names the owner address the partner chose
+    # (decisions §703): whoever is named owner controls the workspace, so the
+    # address is the fact a later review needs. Never the set-password link.
+    partner_admins_told = await notify_partner_admins_owner_named(
+        partner_org_id=org.id,
+        actor_user_id=user.id,
+        child_name=child.name,
+        owner_email=owner_email,
+    )
     await dispatch_auth_audit(
         organization_id=org.id,
         actor_id=user.id,
@@ -856,6 +866,8 @@ async def provision_child(
             "set_password_email_sent": email_sent,
             # The client owner still to join; the caller is interim owner.
             "owner_handover": interim,
+            "owner_email": owner_email,
+            "partner_admins_notified": partner_admins_told,
             **({"step_up": proof} if proof else {}),
         },
     )
@@ -878,6 +890,7 @@ async def provision_child(
             "partner_org_id": str(org.id),
             "via": "provision",
             "admins_notified": admins_notified,
+            "owner_email": owner_email,
         },
     )
 
@@ -1338,7 +1351,7 @@ async def name_child_owner(
     # Sent before the commit: a failed send unwinds the whole request (the
     # minted link or invitation token then resolves to nothing).
     await send_set_password_email(message, log_ref=log_ref)
-    child_id_, child_slug = child.id, child.slug
+    child_id_, child_slug, child_name_ = child.id, child.slug, child.name
     try:
         await record_auth_audit_or_raise(
             organization_id=child_id_,
@@ -1363,13 +1376,25 @@ async def name_child_owner(
             "so it was not made.",
         ) from None
     await db.commit()
+    partner_admins_told = await notify_partner_admins_owner_named(
+        partner_org_id=partner_id,
+        actor_user_id=user.id,
+        child_name=child_name_,
+        owner_email=owner_email,
+    )
     await dispatch_auth_audit(
         organization_id=partner_id,
         actor_id=user.id,
         action="partner.child_owner_named",
         entity_type="organization",
         entity_id=child_id_,
-        details={"child_org_id": str(child_id_), "child_slug": child_slug, "step_up": proof},
+        details={
+            "child_org_id": str(child_id_),
+            "child_slug": child_slug,
+            "owner_email": owner_email,
+            "partner_admins_notified": partner_admins_told,
+            "step_up": proof,
+        },
     )
     return ChildOwnerNamed(child_id=child_id_, owner_email=owner_email, expires_at=expires_at)
 

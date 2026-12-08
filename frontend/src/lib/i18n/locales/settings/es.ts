@@ -1688,6 +1688,7 @@ export const messages = {
 	'org.accountStepUp.hintSecondFactor': "Para confirmar que es usted, introduzca un código actual de su aplicación de autenticación, o use una llave de acceso.",
 	'org.accountStepUp.failed': "No se aceptó esa contraseña o ese código. Revíselo y vuelva a intentarlo.",
 	'admin.users.owner': "Propietario",
+	'admin.users.ownerNamedBy': "Propietario designado por {partner}, aún sin confirmar",
 	'admin.users.ownerTitle': "Es el propietario de este espacio de trabajo. Nadie puede quitar al propietario; el propietario puede ceder la propiedad a otro miembro.",
 	'admin.users.ownership.legend': "Propiedad",
 	'admin.users.ownership.hint': "Usted es el propietario de este espacio de trabajo y puede cedérselo a {name}.",

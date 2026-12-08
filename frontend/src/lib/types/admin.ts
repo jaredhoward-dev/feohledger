@@ -54,6 +54,9 @@ export interface AdminUser {
 	/** This member owns the workspace (decisions §703). Nobody else can
 	 *  remove, deactivate or demote them; the owner transfers ownership first. */
 	is_owner?: boolean;
+	/** On the owner's row: the partner that named them owner, until they
+	 *  confirm the workspace is theirs. */
+	owner_named_by?: string | null;
 	/** An active admin who counts as the workspace's own: its owner, confirmed
 	 *  as the client's own, or not made admin by a partner's team (decisions
 	 *  §703). False for every other row. */

@@ -37796,6 +37796,42 @@ to change the account another relies on (item 5).
     the processor's retry window the reconciler is the backstop, once the
     credential is confirmed. The card and ERP webhooks still drop deliveries
     for a suspended credential (`docs/followups.md`).
+  * *Detective controls on an owner a partner names* (security H1, fraud
+    round-4 N3). A partner names a client's owner at provisioning and, for a
+    workspace left without one, later. Nothing proves that address is the
+    client's, and whoever holds it controls the workspace. Until a stronger
+    proof exists (`docs/followups.md`: out-of-band verification, before the
+    first partner firm onboards real clients), the naming is made visible:
+    the address is in the partner's audit row (`partner.child_provisioned`,
+    `partner.child_owner_named`) and the child's (`partner.parent_linked`,
+    `workspace.owner_named_by_partner`), which used to be address-free; the
+    partner's OTHER admins are emailed on every naming, with who named whom
+    (`partner_admins_notified` on the row); and the client's roster says
+    "Owner named by <partner>, not yet confirmed" on the owner's row
+    (`owner_named_by`) until the owner confirms the workspace is theirs. An
+    owner who got there by a claim carries no such note.
+  * *A hostile partner's detach pauses the credentials it wrote: accepted*
+    (fraud round-4 N4). Detaching suspends what the partner's people last
+    wrote, payment and ERP credentials included, so a partner can stop a
+    client's payments by walking away. That is the cost of not trusting
+    credentials whose author is gone, and it is accepted: paused, nothing
+    moves; the alternative is live credentials only a departed party
+    vouches for. The way out is the client's owner. One the partner named
+    is not the workspace's own until they confirm ownership, which is their
+    own single step-up, offered at the top of every page; from then they
+    confirm the paused settings. An unconfirmed owner is NOT allowed to
+    confirm settings directly: the partner chose that address, so until the
+    person behind it has said "this is mine" with their own credentials,
+    their confirmation would be the partner's by another name. A workspace
+    with no owner gets one by "Name the client's owner", or by a claim.
+  * *Names in the invite and the partner notices are filtered too, and a
+    dot is any dot* (fraud round-4 N6). The admin's new-account invite and
+    the "a partner now manages your workspace" notice run the workspace's
+    and people's names through `name_for_email`, as the owner-model emails
+    do. The filter now reads the ideographic and fullwidth full stops (and
+    the other label separators a mail client linkifies) as dots, and
+    defangs an internationalised domain or its `xn--` form like an ASCII
+    one.
   * *Smaller hardening* (security L2, L3). `GET /api/custom-domain-status`
     is rate limited per client address (60 a minute) like the other public
     reads. Discarding a suspended SSO item also removes the SCIM

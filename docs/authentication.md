@@ -1326,7 +1326,9 @@ password and second factor.** Transferring a workspace's ownership
 (`POST /api/organization/owner/recover`, `workspace_admin_recovery`) and
 leaving a workspace (`POST /api/auth/memberships/leave`, `membership_leave`)
 and claiming ownership of a workspace whose owner has left
-(`POST /api/organization/owner/claim`, `workspace_owner_claim`)
+(`POST /api/organization/owner/claim`, `workspace_owner_claim`), and the
+owner cancelling such a claim (`POST /api/organization/owner/claim/cancel`,
+`workspace_owner_claim_cancel`)
 are the account's own acts, and the session asking may have been signed in by
 one workspace's identity provider. So `api/auth.require_account_step_up` asks
 for **both** proofs the account has, not either: the password when the account

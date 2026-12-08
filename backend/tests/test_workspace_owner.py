@@ -1382,11 +1382,21 @@ async def test_the_partner_names_a_stranded_childs_owner_who_has_an_account(real
         assert r.status_code == 403, r.text
         assert not sent
 
-        r = await _name_owner(realdb, b.org_id, realdb.email("b", "admin"))
+        # The firm's other admins hear of every naming (§703): here the
+        # partner's AP manager is an admin too for the call.
+        async with _grant(realdb, a.users["ap_manager"], a.org_id):
+            r = await _name_owner(realdb, b.org_id, realdb.email("b", "admin"))
         assert r.status_code == 200, r.text
         assert r.json()["owner_email"] == realdb.email("b", "admin")
         assert r.json()["expires_at"]
         (mail,) = [m for m in sent if m.to == realdb.email("b", "admin")]
+        (told,) = [m for m in sent if m.to == realdb.email("a", "ap_manager")]
+        assert realdb.email("b", "admin") in told.body_text
+        assert realdb.email("a", "admin") in told.body_text
+        assert not [m for m in sent if m.to == realdb.email("a", "admin")]
+        partner_row = await _last_audit(realdb, "a", "partner.child_owner_named")
+        assert partner_row.details["owner_email"] == realdb.email("b", "admin")
+        assert partner_row.details["partner_admins_notified"] == 1
         org = await _child(realdb, b.slug)
         assert org.owner_membership_id is None
         assert org.owner_handover_email == realdb.email("b", "admin")
@@ -1413,6 +1423,18 @@ async def test_the_partner_names_a_stranded_childs_owner_who_has_an_account(real
             me = (await c.get("/api/auth/me")).json()
         assert me["is_owner"] is True and me["owner_confirmation_needed"] is True
         assert (await _child_row(realdb, b.org_id))["can_name_owner"] is False
+        # The roster says who named the owner until the owner confirms it.
+        async with realdb.client(key="b", role="admin") as c:
+            roster = (await c.get("/api/admin/users", params={"page_size": 100})).json()
+            named_by = {u["id"]: u["owner_named_by"] for u in roster["items"]}
+            assert named_by[str(b.users["admin"])] == (await _child(realdb, a.slug)).name
+            assert {v for k, v in named_by.items() if k != str(b.users["admin"])} == {None}
+            r = await c.post(
+                "/api/organization/owner/confirm", json={"step_up": {"password": PASSWORD}}
+            )
+            assert r.status_code == 200, r.text
+            roster = (await c.get("/api/admin/users", params={"page_size": 100})).json()
+            assert {u["owner_named_by"] for u in roster["items"]} == {None}
 
 
 @pytest.mark.usefixtures("cleanup", "links", "session_redis")
