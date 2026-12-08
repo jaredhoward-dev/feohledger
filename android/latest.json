@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "version": "1.0.1",
+  "version_code": 2,
+  "tag": "mobile-v1.0.1",
+  "published_at": "2026-12-08T05:22:14Z",
+  "apk_url": "https://github.com/jaredhoward-dev/feohledger/releases/download/mobile-v1.0.1/feohledger-1.0.1.apk",
+  "sha256": "867ed9f273ca2073dbba5487a482f2458f7bd8696146a5fade70a24db1890063",
+  "size_bytes": 66609666
+}
