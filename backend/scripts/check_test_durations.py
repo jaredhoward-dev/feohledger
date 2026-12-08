@@ -80,7 +80,9 @@ DEFAULT_DURATIONS = BACKEND_ROOT / ".test_durations"
 # rebuilt from run 45708054123 to 0.82% (152 of 18,624). It tripped at 5.01% on
 # 2026-12-01 (PR #786, rounds 55–57) and was rebuilt from run 46692402931 to
 # 0.01% (2 of 19,388). It tripped at 5.67% on 2026-12-04 (PR #798, rounds
-# 62–65) and was rebuilt from run 47396889788 to 0.02% (5 of 20,360).
+# 62–65) and was rebuilt from run 47396889788 to 0.02% (5 of 20,360). It
+# tripped at 5.10% on 2026-12-08 (PR #839, the owner model) and was rebuilt
+# from run 48089013988 to 0.02% (5 of 21,429).
 # Ratchet only downward — see the module docstring.
 MAX_MISSING_FRACTION = 0.05
 
