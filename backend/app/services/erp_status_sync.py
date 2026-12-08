@@ -2088,6 +2088,7 @@ async def _open_bill_ids(org: Organization, realm: str | None) -> list[str]:
 async def sync_org(org: Organization, *, now: datetime, result: StatusSyncResult) -> None:
     """One connected company's pass. Raises on our own failure; the high-water
     mark moves only when the whole pass went through."""
+    from app.services import config_suspension
     from app.services.erp_adapters.base import ErpListingIncomplete, ErpScopeMissing
     from app.services.erp_link_realm import connection_realm
     from app.services.erp_oauth import (
@@ -2102,6 +2103,12 @@ async def sync_org(org: Organization, *, now: datetime, result: StatusSyncResult
         resume_pending_writes,
     )
 
+    # A suspended ERP credential (decisions §703): no call is made with keys
+    # nobody vouches for, and the mark does not move, so the first pass after
+    # the confirmation reads everything since. What waits on the pass (a
+    # deferred payment write, a void, a credit) stays recorded until then.
+    if await config_suspension.credential_suspended(org.id, "erp"):
+        return
     oauth_meta = ((org.settings or {}).get("erp") or {}).get("oauth") or {}
     erp_config = await _resolved_erp(org)
     adapter = _adapter_or_none(erp_config or {})

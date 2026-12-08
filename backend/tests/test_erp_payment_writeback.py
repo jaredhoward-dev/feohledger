@@ -2305,3 +2305,105 @@ async def test_a_pending_write_for_another_bill_is_kept_and_flagged_not_retried(
     assert flag.description_code == "exception.erp_payment_writeback_unconfirmed"
     assert await _resume_writes(realdb, adapter) == 1
     assert len(await _write_flags(realdb, inv_id)) == 1  # flagged once
+
+
+# ---------------------------------------------------------------------------
+# A suspended ERP credential defers the payment write, never drops it (§703)
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+async def erp_suspended(realdb):
+    """Workspace a's `erp` credential suspended; its rows removed afterwards."""
+    from app.models.workspace_config_write import WorkspaceConfigWrite
+    from tests.test_card_leg_suspended_credential import _suspend_credential
+
+    org_id = realdb.info("a").org_id
+    await _suspend_credential(realdb, org_id, "erp")
+    yield org_id
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            WorkspaceConfigWrite.__table__.delete().where(
+                WorkspaceConfigWrite.organization_id == org_id
+            )
+        )
+        await s.commit()
+
+
+async def _confirm_erp(realdb, org_id) -> None:
+    from tests.test_card_leg_suspended_credential import _confirm_credentials
+
+    await _confirm_credentials(realdb, org_id, uuid.uuid4())
+
+
+async def test_a_short_settlement_accepted_while_suspended_is_written_once_confirmed(
+    realdb, erp_suspended
+):
+    """The settled write-back (`/settlement/accept`'s task) while the ERP
+    credential is suspended sends nothing and returns DEFERRED, leaving a
+    pending-write record with no attempt counted; once the credential is
+    confirmed, the sweep writes exactly one BillPayment and clears it."""
+    await _configure(realdb)
+    _, inv_id, pay_id = await _seed(realdb)
+    async with realdb.sessionmaker("a")() as s:
+        await s.execute(
+            Payment.__table__.update()
+            .where(Payment.id == pay_id)
+            .values(settled_amount=Decimal("95.00"), settled_currency="USD")
+        )
+        await s.commit()
+    await _mark_paid(realdb, inv_id)
+    adapter = FakeQbo()
+
+    assert await _rerun(realdb, pay_id, adapter) == erp_payment_writeback.DEFERRED
+    adapter.post_payment.assert_not_awaited()
+    assert await _write_rec(realdb, inv_id, pay_id) == {
+        "bill_id": "501",
+        "attempts": 0,
+        "deferred": True,
+    }
+    # A second deferral, and a sweep pass while still suspended, change nothing.
+    assert await _rerun(realdb, pay_id, adapter) == erp_payment_writeback.DEFERRED
+    assert await _resume_writes(realdb, adapter) == 0
+    adapter.post_payment.assert_not_awaited()
+    assert (await _write_rec(realdb, inv_id, pay_id))["attempts"] == 0
+
+    await _confirm_erp(realdb, erp_suspended)
+    assert await _resume_writes(realdb, adapter) == 0
+    adapter.post_payment.assert_awaited_once()
+    (payload,) = adapter.post_payment.await_args.args
+    assert payload.amount == Decimal("95.00") and payload.bill_id == "501"
+    assert await _write_rec(realdb, inv_id, pay_id) is None
+    assert await _resume_writes(realdb, adapter) == 0
+    adapter.post_payment.assert_awaited_once()
+
+
+async def test_the_sync_pass_defers_the_write_while_suspended_and_spends_no_attempt(
+    realdb, erp_suspended, monkeypatch
+):
+    """The run's sync pass still moves the invoice to `paid` while the ERP
+    credential is suspended, opens no secret, sends nothing and leaves a
+    deferred record the sweep finishes after the confirmation."""
+    from app.services import payment_erp_sync
+
+    def _never(*_a, **_k):
+        raise AssertionError("a suspended credential is never opened")
+
+    monkeypatch.setattr(payment_erp_sync, "provider_config", _never)
+    await _configure(realdb)
+    run_id, inv_id, pay_id = await _seed(realdb)
+    adapter = FakeQbo()
+
+    for _ in range(3):
+        await _sync(realdb, run_id, adapter)
+    adapter.post_payment.assert_not_awaited()
+    [invoice] = await _rows(realdb, Invoice, id=inv_id)
+    assert invoice.status == InvoiceStatus.paid
+    record = await _write_rec(realdb, inv_id, pay_id)
+    assert record == {"bill_id": "501", "attempts": 0, "deferred": True}
+    assert await _rows(realdb, APException, invoice_id=inv_id) == []
+
+    await _confirm_erp(realdb, erp_suspended)
+    assert await _resume_writes(realdb, adapter) == 0
+    adapter.post_payment.assert_awaited_once()
+    assert await _write_rec(realdb, inv_id, pay_id) is None

@@ -37845,6 +37845,24 @@ to change the account another relies on (item 5).
     named by" the partner until confirmed, and the claim exists for an owner
     the client does not recognise.
 
+* **Round 5 hardening (final reviews).**
+  * *A payment write-back while the ERP credential is suspended is
+    deferred, never dropped or spent.* The "finds no adapter and is taken up
+    again" above held only for work already recorded (a void, a credit, an
+    unrecorded write): a short settlement accepted as final returned
+    "skipped" with nothing recorded, so no sweep ever wrote it and the ERP
+    bill stayed open; and the run's sync pass built its adapter from the
+    configuration with the secrets stripped and sent unauthenticated calls
+    that each spent one of the write's 12 attempts. Now both reach
+    `write_back_payment(suspended=True)`, which sends nothing and leaves a
+    pending-write record with no token, no claim and no attempt counted
+    (`DEFERRED`). The sweep's `resume_pending_writes` writes it once the
+    credential is confirmed, through the same reserve, call, record steps
+    as any other. No secret is opened to decide this: the stored
+    configuration alone names the adapter and the bill's company. The
+    status-sync pass itself (`sync_org`) also skips a workspace whose ERP
+    credential is suspended, without moving its mark.
+
 **Rejected.**
 
 * **A pending membership row** (`accepted_at IS NULL`). Every member reader

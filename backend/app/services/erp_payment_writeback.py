@@ -125,6 +125,12 @@ def _writeback_report(
 WROTE = "wrote"
 SKIPPED = "skipped"
 FAILED = "failed"
+#: The ERP credential is suspended (decisions §703): nothing was sent, and a
+#: pending-write record stands with no attempt counted, so the status-sync
+#: sweep (:func:`resume_pending_writes`) writes the payment back once the
+#: credential is confirmed. Never "skipped": a skip records nothing, and the
+#: ERP bill would stay open with nothing left to finish it.
+DEFERRED = "deferred"
 
 
 def bill_for_writeback(state_data: dict | None, erp_config: dict | None) -> str | None:
@@ -278,11 +284,16 @@ async def write_back_payment(
     payment: Payment,
     invoice: Invoice,
     state_data: dict | None,
+    suspended: bool = False,
 ) -> str:
     """Write one settled payment back to the ERP. Commits. Never raises.
 
     The caller has committed the invoice's ``paid`` transition first, so no
     row lock is held across the ERP call.
+
+    ``suspended``: the ERP credential is suspended (decisions §703). Nothing
+    is sent; ``adapter`` (built from the configuration alone) is read for its
+    capabilities only, and the write is DEFERRED (:func:`_defer_write`).
     """
     if not reports_status_back(adapter):
         return SKIPPED
@@ -299,6 +310,8 @@ async def write_back_payment(
     if current != "completed":
         await db.commit()
         return SKIPPED
+    if suspended:
+        return await _defer_write(db, invoice.id, payment.id, bill_id)
     correlation = invoice.correlation_id or payment.correlation_id or invoice.id
     payment_key = payment.id
     credit_payload: DiscountCreditPayload | None = None
@@ -567,30 +580,48 @@ def _spawn(coro, name: str) -> None:
     task.add_done_callback(_tasks.discard)
 
 
-async def _org_adapter(org_id: uuid.UUID):
-    """``(org, resolved erp config, adapter)`` for an org whose ERP reports
-    back, else None. None too while the ERP credential is suspended
-    (decisions §703): nothing is written to an ERP with keys nobody vouches
-    for, and the write-back is taken up again once they are confirmed."""
+async def _org_erp(org_id: uuid.UUID):
+    """``(org, erp config, adapter, suspended)`` for an org whose ERP reports
+    back, else None.
+
+    While the ERP credential is suspended (decisions §703) the config is the
+    stored configuration with every secret stripped and no secret opened, and
+    ``suspended`` is True: the adapter is built only so its capabilities can
+    be read, and nothing may be sent with it."""
     from app.database import control_session_factory
     from app.models.organization import Organization
     from app.services import config_suspension
     from app.services.erp_adapters import get_erp_adapter
-    from app.services.provider_credentials import provider_config
+    from app.services.provider_credentials import block_settings, provider_config, strip_secrets
 
     async with control_session_factory() as ctrl:
         org = await ctrl.get(Organization, org_id)
         if org is None:
             return None
-        if await config_suspension.credential_suspended(org.id, "erp", db=ctrl):
-            return None
-        erp_config = await provider_config(org, "erp", db=ctrl) or None
+        suspended = await config_suspension.credential_suspended(org.id, "erp", db=ctrl)
+        if suspended:
+            public = block_settings(org.settings, "erp")
+            erp_config = dict(strip_secrets("erp", public)) if isinstance(public, dict) else None
+        else:
+            erp_config = await provider_config(org, "erp", db=ctrl) or None
     if not erp_config:
         return None
     adapter = get_erp_adapter(erp_config)
     if not reports_status_back(adapter):
         return None
-    return org, erp_config, adapter
+    return org, erp_config, adapter, suspended
+
+
+async def _org_adapter(org_id: uuid.UUID):
+    """``(org, resolved erp config, adapter)`` for an org whose ERP reports
+    back, else None. None too while the ERP credential is suspended
+    (decisions §703): nothing is written to an ERP with keys nobody vouches
+    for. Every caller's work stays recorded (a pending write, void or credit)
+    and the sweep takes it up again once the keys are confirmed."""
+    found = await _org_erp(org_id)
+    if found is None or found[3]:
+        return None
+    return found[:3]
 
 
 async def _state_data(db: AsyncSession, invoice_id: uuid.UUID) -> dict | None:
@@ -620,10 +651,12 @@ async def write_back_settled_payment(org_id: uuid.UUID, payment_id: uuid.UUID) -
     from app.database import get_tenant_engine
 
     try:
-        found = await _org_adapter(org_id)
+        # A suspended ERP credential defers the write (decisions §703): the
+        # pending-write record is what the sweep resumes once it is confirmed.
+        found = await _org_erp(org_id)
         if found is None:
             return SKIPPED
-        org, erp_config, adapter = found
+        org, erp_config, adapter, suspended = found
         factory = async_sessionmaker(get_tenant_engine(org.db_name), expire_on_commit=False)
         async with factory() as db:
             payment = await db.get(Payment, payment_id)
@@ -638,6 +671,7 @@ async def write_back_settled_payment(org_id: uuid.UUID, payment_id: uuid.UUID) -
                 payment=payment,
                 invoice=invoice,
                 state_data=state,
+                suspended=suspended,
             )
     except Exception as exc:  # noqa: BLE001 — best-effort, after the caller committed
         logger.warning(
@@ -1144,6 +1178,33 @@ async def _reserve_write(
     )
     await db.commit()
     return token
+
+
+async def _defer_write(
+    db: AsyncSession, invoice_id: uuid.UUID, payment_id: uuid.UUID, bill_id: str
+) -> str:
+    """The ERP credential is suspended (decisions §703): under the instance
+    lock, re-check the payment and leave a :data:`PENDING_WRITES_KEY` record
+    for it — no token, no claim, no attempt counted — so
+    :func:`resume_pending_writes` writes it back once the credential is
+    confirmed. A record already there (an earlier deferral, an unconfirmed
+    attempt, the cap) is left exactly as it is. Commits; returns
+    :data:`DEFERRED`, or :data:`SKIPPED` when the payment is no longer
+    ``completed``."""
+    instance = await _lock_instance(db, invoice_id)
+    status, _run = await _payment_row(db, payment_id)
+    if instance is None or status != "completed":
+        await db.commit()
+        return SKIPPED
+    if _write_record(instance.state_data, payment_id) is None:
+        _write_entry(
+            instance,
+            PENDING_WRITES_KEY,
+            payment_id,
+            {"bill_id": bill_id, "attempts": 0, "deferred": True},
+        )
+    await db.commit()
+    return DEFERRED
 
 
 def _write_failed_finding(erp_type: str, payment_id, *, unconfirmed: bool) -> dict:

@@ -60,10 +60,16 @@ async def test_the_reconciler_polls_nothing(suspended, monkeypatch):
 
 
 async def test_the_erp_payment_write_back_finds_no_adapter(suspended, monkeypatch):
+    """The resume paths (void, credit, pending write) get no adapter, and no
+    secret is opened. A NEW write is deferred, not dropped: its record and
+    the sweep that resumes it are pinned in `tests/test_erp_payment_writeback.py`
+    (`..._written_once_confirmed`, `..._spends_no_attempt`)."""
     from app.services import erp_payment_writeback, provider_credentials
 
     monkeypatch.setattr(provider_credentials, "provider_config", _never)
     assert await erp_payment_writeback._org_adapter(suspended.org_id) is None
+    org = SimpleNamespace(id=suspended.org_id, db_name="feoh_never_opened")
+    assert await erp_payment_writeback.resume_pending_writes(org) == 0
 
 
 async def test_the_erp_bill_void_and_lookup_refuse_before_any_adapter(suspended, monkeypatch):
@@ -82,3 +88,16 @@ async def test_the_erp_bill_void_and_lookup_refuse_before_any_adapter(suspended,
         detail = refused.value.detail()
         assert detail["params"] == {"block": "erp"}
         assert detail["message"] == config_suspension.credential_suspended_message("erp")
+
+
+async def test_the_erp_status_sync_pass_calls_nothing(suspended, monkeypatch):
+    """No bill is read with a suspended ERP credential and no mark moves: the
+    pass after the confirmation reads everything since (§703)."""
+    from app.services import erp_status_sync
+
+    monkeypatch.setattr(erp_status_sync, "_resolved_erp", _never)
+    monkeypatch.setattr(erp_status_sync, "_adapter_or_none", _never)
+    org = SimpleNamespace(id=suspended.org_id, settings={"erp": {"type": "quickbooks_online"}})
+    result = erp_status_sync.StatusSyncResult()
+    await erp_status_sync.sync_org(org, now=datetime.now(UTC), result=result)
+    assert result == erp_status_sync.StatusSyncResult()
