@@ -188,8 +188,10 @@ async def test_the_wait_is_short_when_the_owner_is_not_independent(realdb, monke
 
 
 async def test_owner_independence_ignores_ownership(realdb, owners):  # noqa: F811
-    """A partner-path owner, or one a partner's staffer made admin, is not
-    independent for the wait; a plain member owner is."""
+    """The wait is short against an owner who is not the client's own: one
+    a partner named and who has not confirmed it (here: unconfirmed, made
+    admin by a partner's staffer), or a partner-path owner even when
+    confirmed. A confirmed client owner is independent (§703)."""
     from app.services import admin_independence as ai
 
     a = realdb.info("a")
@@ -198,31 +200,30 @@ async def test_owner_independence_ignores_ownership(realdb, owners):  # noqa: F8
     async with realdb.control_sessionmaker()() as s:
         org = await s.get(Organization, a.org_id)
         assert await svc.owner_is_independent(s, org) is True
-    staffer = a.users["ap_clerk"]
+    # Unconfirmed, with a dependent grant.
+    await _set_owner(realdb, a.org_id, owner, confirmed=False)
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Membership).where(Membership.id == mid).values(admin_grant_independent=False)
+        )
+        await s.commit()
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, a.org_id)
+        assert await svc.owner_is_independent(s, org) is False
+    # Confirmed, but partner-path.
+    await _set_owner(realdb, a.org_id, owner)
 
-    async def _partner_users(db, org_id):
-        return {staffer}
+    async def _owner_partner_users(db, org_id):
+        return {owner}
 
+    orig = ai.partner_path_user_ids
+    ai.partner_path_user_ids = _owner_partner_users
     try:
         async with realdb.control_sessionmaker()() as s:
-            await s.execute(
-                update(Membership).where(Membership.id == mid).values(admin_granted_by_id=staffer)
-            )
-            await s.commit()
-        orig = ai.partner_path_user_ids
-        ai.partner_path_user_ids = _partner_users
-        try:
-            async with realdb.control_sessionmaker()() as s:
-                org = await s.get(Organization, a.org_id)
-                assert await svc.owner_is_independent(s, org) is False
-        finally:
-            ai.partner_path_user_ids = orig
+            org = await s.get(Organization, a.org_id)
+            assert await svc.owner_is_independent(s, org) is False
     finally:
-        async with realdb.control_sessionmaker()() as s:
-            await s.execute(
-                update(Membership).where(Membership.id == mid).values(admin_granted_by_id=None)
-            )
-            await s.commit()
+        ai.partner_path_user_ids = orig
 
 
 # ---------------------------------------------------------------------------

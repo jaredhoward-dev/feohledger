@@ -143,6 +143,38 @@ async def _wait_until_something_waits_on_a_lock(realdb, timeout: float = 15.0) -
         await asyncio.sleep(0.05)
 
 
+async def _wait_until_blocked_by(
+    realdb, holder_pid: int, *, count: int = 1, timeout: float = 15.0
+) -> None:
+    """Return once ``count`` backends wait on the HOLDER's lock specifically
+    (``pg_blocking_pids``, followed through the queue: a second waiter on a
+    row waits on the first waiter's tuple lock), not merely on some lock
+    somewhere in the database. A request that took another lock first, or
+    none, never satisfies it (money-path review MD)."""
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while True:
+        async with realdb.control_sessionmaker()() as s:
+            rows = (
+                await s.execute(
+                    text(
+                        "SELECT pid, pg_blocking_pids(pid) FROM pg_stat_activity "
+                        "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+                    )
+                )
+            ).all()
+        blockers = {pid: set(by) for pid, by in rows}
+        behind: set[int] = set()
+        frontier = {holder_pid}
+        while frontier:
+            frontier = {p for p, by in blockers.items() if by & frontier and p not in behind}
+            behind |= frontier
+        if len(behind) >= count:
+            return
+        assert loop.time() < deadline, f"{len(behind)} of {count} backends behind the held row"
+        await asyncio.sleep(0.05)
+
+
 async def _is_row_locked(realdb, table: str, row_id) -> bool:
     """Whether another transaction holds a lock on ``table``'s row: a NOWAIT
     `FOR UPDATE` from a fresh session fails then (it conflicts with a shared
@@ -169,7 +201,8 @@ async def _holding_row(realdb, table: str, row_id):
         await holder.execute(
             text(f"SELECT 1 FROM {table} WHERE id = :id FOR UPDATE"), {"id": row_id}
         )
-        yield
+        # The holder's backend pid, for `_wait_until_blocked_by`.
+        yield (await holder.execute(text("SELECT pg_backend_pid()"))).scalar_one()
     finally:
         await holder.rollback()
         await holder.close()
@@ -198,9 +231,9 @@ async def test_an_acceptance_waits_for_a_detach_before_it_touches_the_invitation
         invited = await _partner_invite(realdb, "ap_clerk", ["cfo"])
         assert invited.status_code == 201
         inv_id = invited.json()["invitation_id"]
-        async with _holding_row(realdb, "organizations", b.org_id):
+        async with _holding_row(realdb, "organizations", b.org_id) as holder:
             task = await _accept_task(realdb, "a", "ap_clerk", _accept_token(sent[-1]))
-            await _wait_until_something_waits_on_a_lock(realdb)
+            await _wait_until_blocked_by(realdb, holder)
             assert not task.done()
             assert not await _is_row_locked(realdb, "membership_invitations", inv_id)
         r = await task
@@ -225,9 +258,9 @@ async def test_an_acceptance_takes_the_account_row_before_anything_else(
     async with _b_child_of_a(realdb, provisioned=True):
         invited = await _partner_invite(realdb, "ap_clerk", ["ap_clerk"])
         inv_id = invited.json()["invitation_id"]
-        async with _holding_row(realdb, "users", staffer):
+        async with _holding_row(realdb, "users", staffer) as holder:
             task = await _accept_task(realdb, "a", "ap_clerk", _accept_token(sent[-1]))
-            await _wait_until_something_waits_on_a_lock(realdb)
+            await _wait_until_blocked_by(realdb, holder)
             assert not task.done()
             # Blocked on the account, holding neither of the later locks.
             assert not await _is_row_locked(realdb, "membership_invitations", inv_id)
@@ -261,9 +294,9 @@ async def test_a_removal_takes_the_account_row_before_the_workspace_row(
                 return await c.delete(f"/api/admin/users/{target}")
             return await c.patch(f"/api/admin/users/{target}", json={"is_active": False})
 
-        async with _holding_row(realdb, "users", uuid.UUID(target)):
+        async with _holding_row(realdb, "users", uuid.UUID(target)) as holder:
             task = asyncio.create_task(_remove())
-            await _wait_until_something_waits_on_a_lock(realdb)
+            await _wait_until_blocked_by(realdb, holder)
             assert not task.done()
             assert not await _is_row_locked(realdb, "organizations", a.org_id)
         r = await task
@@ -286,12 +319,14 @@ async def test_deactivating_a_staffer_while_they_accept_leaves_them_nothing(
         assert (await _partner_invite(realdb, "ap_clerk", ["cfo"])).status_code == 201
         token = _accept_token(sent[-1])
         async with realdb.client(key="a", role="admin") as c:
-            async with _holding_row(realdb, "users", staffer):
+            async with _holding_row(realdb, "users", staffer) as holder:
                 accept = await _accept_task(realdb, "a", "ap_clerk", token)
                 deactivate = asyncio.create_task(
                     c.patch(f"/api/admin/users/{staffer}", json={"is_active": False})
                 )
-                await _wait_until_something_waits_on_a_lock(realdb)
+                # BOTH wait on the staffer's account row itself: each takes it
+                # before anything else, so neither runs ahead of the other.
+                await _wait_until_blocked_by(realdb, holder, count=2)
             accepted, deactivated = await asyncio.gather(accept, deactivate)
             assert deactivated.status_code == 200, deactivated.text
             assert accepted.status_code in (200, 410), accepted.text
@@ -1140,3 +1175,49 @@ async def test_a_repeated_scim_deactivation_keeps_the_original_end(
     async with _scim_client(realdb, token) as c:
         assert (await c.patch(f"/api/scim/v2/Users/{target}", json=patch)).status_code == 200
     assert (await _membership(realdb, target, a.org_id)).ended_at is None
+
+
+async def test_offboarding_takes_every_childs_row_before_writing_any(
+    realdb, monkeypatch, links, session_redis, cleanup
+):
+    """M2: ending a staffer's memberships locks every affected child's row
+    (in id order) before it writes an invitation or a membership, so an
+    offboarding and a detach, or a SCIM token write, over the same child
+    wait on each other rather than deadlock."""
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer = a.users["ap_clerk"]
+    async with _b_child_of_a(realdb, provisioned=True):
+        invited = await _partner_invite(realdb, "ap_clerk", ["ap_clerk"])
+        inv_id = invited.json()["invitation_id"]
+        session = await _home_token(realdb, "a", "ap_clerk")
+        async with _token_client(realdb, "a", session) as c:
+            r = await c.post(
+                "/api/auth/invitations/accept", json={"token": _accept_token(sent[-1])}
+            )
+            assert r.status_code == 200, r.text
+        child_mid = (await _membership(realdb, staffer, b.org_id)).id
+        try:
+            async with realdb.client(key="a", role="admin") as c:
+                async with _holding_row(realdb, "organizations", b.org_id) as holder:
+                    task = asyncio.create_task(
+                        c.patch(f"/api/admin/users/{staffer}", json={"is_active": False})
+                    )
+                    await _wait_until_blocked_by(realdb, holder)
+                    assert not task.done()
+                    # Nothing of the child's written yet.
+                    assert not await _is_row_locked(realdb, "membership_invitations", inv_id)
+                    assert not await _is_row_locked(realdb, "memberships", child_mid)
+                r = await task
+                assert r.status_code == 200, r.text
+            assert not (await _membership(realdb, staffer, b.org_id)).is_active
+        finally:
+            async with realdb.control_sessionmaker()() as s:
+                await s.execute(
+                    text(
+                        "UPDATE memberships SET is_active = true WHERE user_id = :u "
+                        "AND organization_id = :o"
+                    ),
+                    {"u": staffer, "o": a.org_id},
+                )
+                await s.commit()

@@ -98,7 +98,15 @@ async def owners(realdb):
         await s.execute(
             update(Organization)
             .where(Organization.id.in_([realdb.info("a").org_id, realdb.info("b").org_id]))
-            .values(owner_membership_id=None, owner_handover_email=None)
+            .values(owner_membership_id=None, owner_handover_email=None, owner_confirmed_at=None)
+        )
+        # And the grant stamps a test gave the harness members.
+        await s.execute(
+            update(Membership)
+            .where(
+                Membership.organization_id.in_([realdb.info("a").org_id, realdb.info("b").org_id])
+            )
+            .values(admin_grant_independent=None, client_confirmed_at=None, roles_held_at=None)
         )
         await s.commit()
 
@@ -114,11 +122,20 @@ async def _mid(realdb, user_id, org_id) -> uuid.UUID:
         ).scalar_one()
 
 
-async def _set_owner(realdb, org_id, user_id) -> uuid.UUID:
+async def _set_owner(realdb, org_id, user_id, *, confirmed: bool = True) -> uuid.UUID:
+    """Make ``user_id`` the owner; ``confirmed`` (the default) as the client's
+    own person, an independent root (§703)."""
+    from datetime import UTC, datetime
+
     mid = await _mid(realdb, user_id, org_id)
     async with realdb.control_sessionmaker()() as s:
         await s.execute(
-            update(Organization).where(Organization.id == org_id).values(owner_membership_id=mid)
+            update(Organization)
+            .where(Organization.id == org_id)
+            .values(
+                owner_membership_id=mid,
+                owner_confirmed_at=datetime.now(UTC) if confirmed else None,
+            )
         )
         await s.commit()
     return mid
@@ -517,6 +534,14 @@ async def test_recovery_after_the_partner_offboards_the_last_admin(
     a, b = realdb.info("a"), realdb.info("b")
     clerk, owner, b_admin = a.users["ap_clerk"], b.users["cfo"], b.users["admin"]
     await _set_owner(realdb, b.org_id, owner)
+    # b's admin is its own (granted independently).
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Membership)
+            .where(Membership.user_id == b_admin, Membership.organization_id == b.org_id)
+            .values(admin_grant_independent=True)
+        )
+        await s.commit()
     url = "/api/organization/owner/recover"
     async with _b_child_of_a(realdb, provisioned=True):
         # While b has an admin there is nothing to recover.

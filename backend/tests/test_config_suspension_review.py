@@ -230,7 +230,7 @@ async def test_discard_deletes_each_kind_and_only_the_owner_or_independent_may(r
 
 
 @pytest.mark.usefixtures("cleanup", "independence", "owners", "links", "session_redis")
-async def test_a_dependent_admins_save_answers_that_it_stays_paused(realdb):
+async def test_a_save_answers_that_it_stays_paused(realdb):
     a, b = realdb.info("a"), realdb.info("b")
     staffer, client = a.users["ap_clerk"], b.users["ap_manager"]
     await realdb.subscribe("b", "scale")
@@ -266,12 +266,13 @@ async def test_a_dependent_admins_save_answers_that_it_stays_paused(realdb):
                 assert await config_suspension.is_suspended(
                     s, b.org_id, config_suspension.KIND_WEBHOOK, str(sub_id)
                 )
-            # An independent admin's read shows the same markers, and their
-            # save clears the pause.
+            # Nor does the owner-root's save lift it (M-C, §703): only the
+            # confirm route does.
+            await _set_owner(realdb, b.org_id, b.users["admin"])
             async with realdb.client(key="b", role="admin") as c:
                 r = await c.patch(f"/api/webhooks/{sub_id}", json={"name": "mine"})
                 assert r.status_code == 200, r.text
-                assert r.json()["paused"] is False
+                assert r.json()["paused"] is True
         finally:
             await _drop_webhook(realdb, sub_id)
 

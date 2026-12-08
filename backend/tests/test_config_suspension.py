@@ -61,13 +61,15 @@ async def _write_settings(realdb, org_id, **values) -> None:
         await s.commit()
 
 
-async def _written_by(realdb, org_id, kind, key, writer_id, label=None) -> None:
-    """Record ``writer_id`` as the item's last writer (as its endpoint does)."""
+async def _written_by(realdb, org_id, kind, key, writer_id, label=None, independent=None) -> None:
+    """Record ``writer_id`` as the item's last writer (as its endpoint does),
+    ``independent`` or not at the write (§703; None: not known)."""
     async with realdb.control_sessionmaker()() as s:
         row = await config_suspension.record_write(
             s, org_id=org_id, kind=kind, item_key=key, writer=None, label=label
         )
         row.written_by_id = writer_id
+        row.written_by_independent = independent
         await s.commit()
 
 
@@ -276,24 +278,33 @@ async def test_detach_suspends_and_an_independent_admins_item_is_untouched(reald
         await _staffer_in_b(realdb, staffer)
         sso = (config_suspension.KIND_SSO, config_suspension.SSO_KEY)
         domain = (config_suspension.KIND_CUSTOM_DOMAIN, host)
+        intake = (config_suspension.KIND_EMAIL_INTAKE, config_suspension.EMAIL_INTAKE_KEY)
         await _written_by(realdb, b.org_id, *sso, staffer)
-        await _written_by(realdb, b.org_id, *domain, b_admin)
+        await _written_by(realdb, b.org_id, *domain, b_admin, independent=True)
+        # F3 (§703): what a DEPENDENT admin wrote is suspended too, though
+        # they are not the one leaving.
+        await _written_by(realdb, b.org_id, *intake, b.users["ap_manager"], independent=False)
         async with realdb.client(key="a", role="admin") as c:
             r = await c.delete(f"/api/partner/children/{b.org_id}")
             assert r.status_code == 200, r.text
         assert await _suspended(realdb, b.org_id, *sso)
+        assert await _suspended(realdb, b.org_id, *intake)
         assert not await _suspended(realdb, b.org_id, *domain)
         row = await _last_audit(realdb, "b", "partner.members_ended")
-        assert [i["kind"] for i in row.details["suspended"]] == ["sso"]
+        assert sorted(i["kind"] for i in row.details["suspended"]) == ["email_intake", "sso"]
 
 
-@pytest.mark.usefixtures("cleanup", "independence", "owners")
-async def test_a_dependent_write_keeps_the_suspension_and_an_independent_one_clears_it(realdb):
+@pytest.mark.usefixtures("cleanup", "independence", "owners", "session_redis")
+async def test_no_write_lifts_a_suspension_only_the_confirm_route_does(realdb):
+    """M-C (§703): a save is not a review of the whole item, so neither a
+    dependent admin's write nor the owner-root's lifts the suspension; the
+    confirm route does, and its confirmer becomes the independent writer."""
     a, b = realdb.info("a"), realdb.info("b")
     staffer, client, b_admin = a.users["ap_clerk"], b.users["ap_manager"], b.users["admin"]
     sso = (config_suspension.KIND_SSO, config_suspension.SSO_KEY)
     async with _b_child_of_a(realdb, provisioned=True):
         await _staffer_in_b(realdb, staffer)
+        await _set_owner(realdb, b.org_id, b_admin)
         await _written_by(realdb, b.org_id, *sso, staffer)
         async with realdb.control_sessionmaker()() as s:
             await config_suspension.suspend_written_by(
@@ -316,22 +327,64 @@ async def test_a_dependent_write_keeps_the_suspension_and_an_independent_one_cle
                 )
                 await s.commit()
 
+        async def _row():
+            async with realdb.control_sessionmaker()() as s:
+                return (
+                    await s.execute(
+                        select(WorkspaceConfigWrite).where(
+                            WorkspaceConfigWrite.organization_id == b.org_id
+                        )
+                    )
+                ).scalar_one()
+
         async with _as_admin(
             realdb, client, b.org_id, granted_by=staffer, via=admin_independence.GRANT_VIA_MEMBER
         ):
             await _write_as(client)
             assert await _suspended(realdb, b.org_id, *sso)
+            assert (await _row()).written_by_independent is False
         await _write_as(b_admin)
+        assert await _suspended(realdb, b.org_id, *sso)
+        row = await _row()
+        assert row.written_by_id == b_admin and row.written_by_independent is True
+        async with realdb.client(key="b", role="admin") as c:
+            r = await c.post(
+                f"/api/organization/suspended-config/{row.id}/confirm",
+                json={"step_up": {"password": PASSWORD}},
+            )
+            assert r.status_code == 200, r.text
         assert not await _suspended(realdb, b.org_id, *sso)
-        async with realdb.control_sessionmaker()() as s:
-            row = (
-                await s.execute(
-                    select(WorkspaceConfigWrite).where(
-                        WorkspaceConfigWrite.organization_id == b.org_id
-                    )
-                )
-            ).scalar_one()
-            assert row.written_by_id == b_admin and row.confirmed_by_id == b_admin
+        row = await _row()
+        assert row.confirmed_by_id == b_admin and row.written_by_independent is True
+
+
+@pytest.mark.usefixtures("cleanup", "independence", "owners", "session_redis")
+async def test_the_client_removing_a_dependent_writer_suspends_their_settings(realdb):
+    """F3 (§703): when the workspace itself ends a membership, what that
+    person wrote while dependent is suspended and recorded
+    ``config.suspended``; what an independent writer wrote is kept."""
+    b = realdb.info("b")
+    writer, keeper = b.users["ap_manager"], b.users["cfo"]
+    hook = (config_suspension.KIND_WEBHOOK, str(uuid.uuid4()))
+    domain = (config_suspension.KIND_CUSTOM_DOMAIN, f"x-{uuid.uuid4().hex[:6]}.client.test")
+    await _written_by(realdb, b.org_id, *hook, writer, independent=False)
+    await _written_by(realdb, b.org_id, *domain, writer, independent=True)
+    other = (config_suspension.KIND_EMAIL_INTAKE, config_suspension.EMAIL_INTAKE_KEY)
+    await _written_by(realdb, b.org_id, *other, keeper, independent=False)
+    try:
+        async with realdb.client(key="b", role="admin") as c:
+            r = await c.patch(f"/api/admin/users/{writer}", json={"is_active": False})
+            assert r.status_code == 200, r.text
+        assert await _suspended(realdb, b.org_id, *hook)
+        assert not await _suspended(realdb, b.org_id, *domain)
+        # Only the person whose membership ended.
+        assert not await _suspended(realdb, b.org_id, *other)
+        row = await _last_audit(realdb, "b", "config.suspended")
+        assert row.details["reason"] == config_suspension.REASON_MEMBER_ENDED
+        assert row.details["user_ids"] == [str(writer)]
+        assert [i["kind"] for i in row.details["suspended"]] == ["webhook"]
+    finally:
+        await _restore(realdb, writer)
 
 
 @pytest.mark.usefixtures("cleanup", "independence", "owners", "links", "session_redis")
