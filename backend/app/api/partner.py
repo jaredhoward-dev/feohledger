@@ -141,11 +141,32 @@ PARTNER_LINK_CYCLE = "partner_link_cycle"
 #: as the client's owner (decisions §703, Owner model).
 PARTNER_OWNER_EMAIL_IS_CALLER = "partner_owner_email_is_caller"
 PARTNER_OWNER_EMAIL_IS_CALLER_MSG = "Name the client's own owner, not yourself."
+#: The coded 422 when the named owner is a member of the partner's own
+#: workspace (decisions §703, Owner model): the client's owner is the
+#: client's person, never one of the firm's own accounts, which offboarding
+#: and detach could never reach once it owned the client.
+PARTNER_OWNER_EMAIL_IS_STAFF = "partner_owner_email_is_staff"
+PARTNER_OWNER_EMAIL_IS_STAFF_MSG = (
+    "Name the client's own owner. This address belongs to a member of your firm's workspace."
+)
 
 #: How far up a parent chain the cycle check walks. Partners cannot be
 #: adopted (above), so a real chain is one link deep; the bound only stops a
 #: corrupt chain looping forever.
 _MAX_ANCESTRY = 32
+
+
+async def _member_of(db: AsyncSession, user_id: uuid.UUID, org_id: uuid.UUID) -> bool:
+    """Whether the account has a membership row (active or not) in ``org_id``."""
+    from app.models.membership import Membership
+
+    return (
+        await db.execute(
+            select(Membership.id)
+            .where(Membership.user_id == user_id, Membership.organization_id == org_id)
+            .limit(1)
+        )
+    ).first() is not None
 
 
 async def require_partner_capability(
@@ -587,6 +608,14 @@ async def provision_child(
         raise HTTPException(
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail=coded_refusal(PARTNER_OWNER_EMAIL_IS_CALLER, PARTNER_OWNER_EMAIL_IS_CALLER_MSG),
+        )
+    elif await _member_of(db, owner_account.id, org.id):
+        # A member of the partner's own workspace (any membership row,
+        # deactivated included). Tells the caller nothing their own roster
+        # does not, and the reservation is spent like any existing account's.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=coded_refusal(PARTNER_OWNER_EMAIL_IS_STAFF, PARTNER_OWNER_EMAIL_IS_STAFF_MSG),
         )
     # Otherwise the reservation stands: it is the spend.
 
