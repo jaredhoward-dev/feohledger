@@ -36,8 +36,8 @@ from tests.test_workspace_owner import (  # noqa: F401 — fixtures
     _drop_child,
     _grant,
     _last_audit,
-    _mid,
     _mfa_off,
+    _mid,
     _owner_mid,
     _set_active,
     _set_owner,
@@ -51,7 +51,7 @@ STEP_UP = {"step_up": {"password": PASSWORD}}
 
 
 @pytest.fixture
-async def claims(realdb, owners):
+async def claims(realdb, owners):  # noqa: F811 — the imported fixture
     """No open claim before or after (the harness workspaces are shared)."""
 
     async def _clear():
@@ -91,9 +91,7 @@ async def _start(realdb, role="admin"):
 
 
 @pytest.mark.usefixtures("session_redis", "claims")
-async def test_an_independent_admin_starts_a_claim_and_the_owner_hears_at_once(
-    realdb, monkeypatch
-):
+async def test_an_independent_admin_starts_a_claim_and_the_owner_hears_at_once(realdb, monkeypatch):
     sent = capture_outbox(monkeypatch)
     a = realdb.info("a")
     owner, claimant = a.users["cfo"], a.users["admin"]
@@ -189,7 +187,7 @@ async def test_the_wait_is_short_when_the_owner_is_not_independent(realdb, monke
     assert row.completes_at - row.started_at == svc.EXPEDITED_WAIT
 
 
-async def test_owner_independence_ignores_ownership(realdb, owners):
+async def test_owner_independence_ignores_ownership(realdb, owners):  # noqa: F811
     """A partner-path owner, or one a partner's staffer made admin, is not
     independent for the wait; a plain member owner is."""
     from app.services import admin_independence as ai
@@ -274,9 +272,7 @@ async def test_a_transfer_cancels_the_claim(realdb, monkeypatch):
     await _set_owner(realdb, a.org_id, owner)
     assert (await _start(realdb)).status_code == 201
     async with realdb.client(key="a", role="cfo") as c:
-        r = await c.post(
-            "/api/organization/owner/transfer", json={"user_id": str(to), **STEP_UP}
-        )
+        r = await c.post("/api/organization/owner/transfer", json={"user_id": str(to), **STEP_UP})
         assert r.status_code == 200, r.text
     row = await _claim_row(realdb, a.org_id)
     assert row.outcome == "cancelled" and row.resolution_reason == "transferred"
@@ -346,9 +342,7 @@ async def test_an_owner_changed_meanwhile_lapses_the_claim(realdb, monkeypatch):
     await _set_owner(realdb, a.org_id, a.users["ap_manager"])
     result = await svc.sweep_once(now=row.completes_at + timedelta(seconds=1))
     assert result.lapsed == 1
-    assert await _owner_mid(realdb, a.org_id) == await _mid(
-        realdb, a.users["ap_manager"], a.org_id
-    )
+    assert await _owner_mid(realdb, a.org_id) == await _mid(realdb, a.users["ap_manager"], a.org_id)
     row = await _claim_row(realdb, a.org_id)
     assert row.resolution_reason == "owner_changed"
 
