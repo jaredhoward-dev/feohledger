@@ -48,10 +48,9 @@ function watchGitHub(page: Page): string[] {
 	const seen: string[] = [];
 	page.on('request', (request) => {
 		const host = new URL(request.url()).hostname;
-		const isGitHub =
-			host === 'github.com' ||
-			host.endsWith('.github.com') ||
-			host.endsWith('githubusercontent.com');
+		const isGitHub = ['github.com', 'githubusercontent.com'].some(
+			(domain) => host === domain || host.endsWith(`.${domain}`)
+		);
 		if (isGitHub) seen.push(request.url());
 	});
 	return seen;

@@ -112,7 +112,12 @@ async def test_the_answer_is_rebuilt_never_echoed(upstream, clock):
 
 @pytest.mark.asyncio
 async def test_cached_for_ten_minutes(upstream, clock):
-    newer = {**GOOD, "version": "1.2.4", "version_code": 8}
+    newer = {
+        **GOOD,
+        "version": "1.2.4",
+        "version_code": 8,
+        "apk_url": APK.replace("1.2.3", "1.2.4"),
+    }
     up = upstream(GOOD, newer)
     assert (await _get()).json()["version_code"] == 7
     clock.now += svc.FRESH_SECONDS - 1
@@ -156,6 +161,10 @@ async def test_refuses_a_malformed_manifest(upstream, clock, label, manifest):
         "https://github.com/jaredhoward-dev/feohledger/releases/download/../../../evil/app.apk",
         "https://github.com/jaredhoward-dev/feohledger/releases/download/%2e%2e/evil/app.apk",
         "https://github.com/jaredhoward-dev/feohledger/releases/download/mobile-v1.2.3/a/b.apk",
+        # Another release: a web release's tag, or another mobile version's asset.
+        "https://github.com/jaredhoward-dev/feohledger/releases/download/v1.2.3/feohledger-1.2.3.apk",
+        "https://github.com/jaredhoward-dev/feohledger/releases/download/mobile-v1.2.2/feohledger-1.2.2.apk",
+        "https://github.com/jaredhoward-dev/feohledger/releases/download/.../app.apk",
         "https://github.com/jaredhoward-dev/feohledger/releases/download/mobile-v1.2.3/app.zip",
         APK + "?x=1",
         APK + "#frag",

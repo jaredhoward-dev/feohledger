@@ -32,6 +32,7 @@ good copy is the honest "not published yet" and is cached like a success.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import re
 import time
@@ -66,13 +67,15 @@ _TAG = re.compile(r"^mobile-v\d{1,4}\.\d{1,4}\.\d{1,4}$")
 _ISO_INSTANT = re.compile(r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d{1,6})?(Z|[+-]\d{2}:\d{2})$")
 
 
-def _apk_url_ok(value: object) -> bool:
-    """An https download of this repo's own release assets, and nothing else.
+def _apk_url_ok(value: object, version: str) -> bool:
+    """An https download of THIS version's mobile release asset, and nothing else.
 
     ``startsWith`` alone would accept ``…/download/../../elsewhere`` or a query
     string, so the path is checked segment by segment: exactly
-    ``<prefix><tag>/<file>.apk``, no dot segments, no query, no fragment, no
-    credentials, no port.
+    ``<prefix>mobile-v<version>/<file>.apk``, no dot segments, no query, no
+    fragment, no credentials, no port. The tag must be the manifest's own
+    version's, so a manifest cannot pair one version with another release's
+    asset, or point at a web release's.
     """
     if not isinstance(value, str) or not value.startswith(APK_URL_PREFIX):
         return False
@@ -85,7 +88,7 @@ def _apk_url_ok(value: object) -> bool:
     if len(rest) != 2:
         return False
     tag, name = rest
-    if tag in ("", ".", "..") or not re.fullmatch(r"[A-Za-z0-9._-]+", tag):
+    if tag != f"mobile-v{version}":
         return False
     return bool(_APK_NAME.fullmatch(name))
 
@@ -110,7 +113,7 @@ def validate_manifest(raw: object) -> dict | None:
     if type(version_code) is not int or not 1 <= version_code <= 2_100_000_000:
         return None
     apk_url = raw.get("apk_url")
-    if not _apk_url_ok(apk_url):
+    if not _apk_url_ok(apk_url, version):
         return None
     sha256 = raw.get("sha256")
     if not isinstance(sha256, str) or not _SHA256.fullmatch(sha256):
@@ -179,26 +182,40 @@ def reset_cache_for_tests() -> None:
 async def _fetch(url: str) -> ReleaseRead | None:
     """One upstream read. ``None`` means it failed and the caller falls back."""
     try:
+        # `trust_env=False`: no proxy or CA bundle from the environment; the
+        # fetch goes to the one configured host and nowhere else.
         async with httpx.AsyncClient(
             timeout=FETCH_TIMEOUT_SECONDS,
             follow_redirects=False,
+            trust_env=False,
             transport=_transport,
             headers={"Accept": "application/json"},
         ) as client:
-            response = await client.get(url)
+            async with client.stream("GET", url) as response:
+                status = response.status_code
+                content = b""
+                if status == 200:
+                    # Streamed and capped: an oversized body is abandoned
+                    # after MAX_MANIFEST_BYTES, never read whole into memory.
+                    chunks: list[bytes] = []
+                    size = 0
+                    async for chunk in response.aiter_bytes():
+                        size += len(chunk)
+                        if size > MAX_MANIFEST_BYTES:
+                            logger.warning("android release manifest refused: over size cap")
+                            return None
+                        chunks.append(chunk)
+                    content = b"".join(chunks)
     except httpx.HTTPError as exc:
         logger.warning("android release manifest fetch failed: %s", type(exc).__name__)
         return None
-    if response.status_code == 404:
+    if status == 404:
         return ReleaseRead("none")
-    if response.status_code != 200:
-        logger.warning("android release manifest fetch answered %s", response.status_code)
-        return None
-    if len(response.content) > MAX_MANIFEST_BYTES:
-        logger.warning("android release manifest refused: %d bytes", len(response.content))
+    if status != 200:
+        logger.warning("android release manifest fetch answered %s", status)
         return None
     try:
-        body = response.json()
+        body = json.loads(content)
     except ValueError:
         logger.warning("android release manifest refused: not JSON")
         return None
