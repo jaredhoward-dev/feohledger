@@ -13,6 +13,7 @@ import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/bulk_action_bar.dart';
 import 'package:feohledger_mobile/widgets/exception_list_tile.dart';
 import 'package:feohledger_mobile/widgets/filter_chip_bar.dart';
+import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
 /// Exception queue — list flagged invoices with status filters and act on each
 /// (resolve / escalate / dismiss). Swipe a row right to resolve, left to
@@ -22,8 +23,60 @@ import 'package:feohledger_mobile/widgets/filter_chip_bar.dart';
 /// goes only where the server would accept it now, and a refused action is
 /// explained on the detail screen. Mirrors `ApprovalsScreen` +
 /// `InvoicesScreen`.
+///
+/// It is a page of the Approvals tab (`ApprovalsTabScreen`), which owns the
+/// one app bar over both of its pages and builds it with [appBarFor] while
+/// this page shows; [embedded] leaves the bar to it. Alone, the screen
+/// carries the same bar itself.
 class ExceptionsScreen extends StatefulWidget {
-  const ExceptionsScreen({super.key});
+  /// Whether a host draws the app bar ([appBarFor]) instead of this screen.
+  final bool embedded;
+
+  const ExceptionsScreen({super.key, this.embedded = false});
+
+  /// The exception queue's app bar. Outside selection mode, the workspace bar
+  /// with the select-multiple action (admin / AP manager) and [bottom] under
+  /// it. In selection mode, a bar naming the selected count with a cancel
+  /// button and no [bottom]: a host's page switch is not offered while a
+  /// selection is open, so a selection is acted on or cancelled first, never
+  /// stranded on a hidden page.
+  static PreferredSizeWidget appBarFor(
+    AppLocalizations l, {
+    PreferredSizeWidget? bottom,
+  }) {
+    final store = ExceptionStore.instance;
+    if (store.selectionMode) {
+      return AppBar(
+        title: Text(l.bulkSelectedCount(store.selectedCount)),
+        leading: Semantics(
+          label: l.bulkCancelSelection,
+          button: true,
+          child: IconButton(
+            icon: const Icon(Icons.close),
+            tooltip: l.bulkCancelSelection,
+            onPressed: store.exitSelectionMode,
+          ),
+        ),
+      );
+    }
+    return WorkspaceAppBar(
+      actions: [
+        // Admin / AP manager act on exceptions in bulk (the backend's
+        // require_roles(ROLE_ADMIN, ROLE_AP_MANAGER) on the bulk routes).
+        if (AuthStore.instance.canApprove)
+          Semantics(
+            label: l.exceptionsSelectMultiple,
+            button: true,
+            child: IconButton(
+              icon: const Icon(Icons.checklist),
+              tooltip: l.exceptionsSelectMultiple,
+              onPressed: store.enterSelectionMode,
+            ),
+          ),
+      ],
+      bottom: bottom,
+    );
+  }
 
   @override
   State<ExceptionsScreen> createState() => _ExceptionsScreenState();
@@ -60,37 +113,7 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
       builder: (context, _) {
         final selecting = ExceptionStore.instance.selectionMode;
         return Scaffold(
-          appBar: AppBar(
-            title: Text(
-              selecting
-                  ? l.bulkSelectedCount(ExceptionStore.instance.selectedCount)
-                  : l.exceptionsTitle,
-            ),
-            leading: selecting
-                ? Semantics(
-                    label: l.bulkCancelSelection,
-                    button: true,
-                    child: IconButton(
-                      icon: const Icon(Icons.close),
-                      tooltip: l.bulkCancelSelection,
-                      onPressed: ExceptionStore.instance.exitSelectionMode,
-                    ),
-                  )
-                : null,
-            actions: [
-              if (!selecting && _canBulk)
-                Semantics(
-                  label: l.exceptionsSelectMultiple,
-                  button: true,
-                  child: IconButton(
-                    icon: const Icon(Icons.checklist),
-                    tooltip: l.exceptionsSelectMultiple,
-                    onPressed: () =>
-                        ExceptionStore.instance.enterSelectionMode(),
-                  ),
-                ),
-            ],
-          ),
+          appBar: widget.embedded ? null : ExceptionsScreen.appBarFor(l),
           bottomNavigationBar: selecting
               ? BulkActionBar(
                   selectedCount: ExceptionStore.instance.selectedCount,
@@ -156,7 +179,7 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
                           loadError,
                           l.exceptionsLoadErrorPrefix,
                         ),
-                  onRefresh: store.fetch,
+                  onRefresh: _refresh,
                   filteredEmpty: filter == null
                       ? null
                       : FilteredEmptyState(
@@ -300,6 +323,13 @@ class _ExceptionsScreenState extends State<ExceptionsScreen> {
       ),
     );
   }
+
+  /// Pull to refresh (and Retry): the list, and the whole-queue tally behind
+  /// the Approvals badge and this page's segment count.
+  Future<void> _refresh() => Future.wait([
+        ExceptionStore.instance.fetch(),
+        ExceptionStore.instance.refreshUnresolvedTotal(),
+      ]);
 
   /// Open the full detail screen for a row. On return (an action was taken
   /// there) the list refetches so the row reflects the new state.

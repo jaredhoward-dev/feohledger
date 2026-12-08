@@ -161,6 +161,113 @@ void main() {
 
       expect(store.unread, 1, reason: 'stale count survives a failed refresh');
     });
+
+    // Every tab root's workspace bar carries a bell that refreshes on mount,
+    // so the shell asks several times in one frame.
+    test('overlapping calls share a read, plus one more for the late ones',
+        () async {
+      var reads = 0;
+      final gate = Completer<void>();
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          reads++;
+          if (reads == 1) await gate.future;
+          return http.Response(jsonEncode({'unread': reads}), 200,
+              headers: {'content-type': 'application/json'});
+        }),
+      );
+
+      final calls = [for (var i = 0; i < 6; i++) store.refreshUnreadCount()];
+      gate.complete();
+      await Future.wait(calls);
+
+      // The first read, then one more for the five that arrived during it:
+      // their answer comes from a read that started after they asked.
+      expect(reads, 2);
+      expect(store.unread, 2);
+
+      // Settled: the next call reads afresh.
+      await store.refreshUnreadCount();
+      expect(reads, 3);
+    });
+
+    test('a re-read queued behind a read in flight is dropped with the '
+        'session too', () async {
+      var reads = 0;
+      final gate = Completer<void>();
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          reads++;
+          await gate.future;
+          return http.Response(jsonEncode({'unread': 9}), 200,
+              headers: {'content-type': 'application/json'});
+        }),
+      );
+      final first = store.refreshUnreadCount();
+      // Arrives while the first is in flight, so a second read is queued.
+      final queued = store.refreshUnreadCount();
+
+      store.reset();
+      gate.complete();
+      await Future.wait([first, queued]);
+
+      expect(reads, 1, reason: 'the queued re-read never starts');
+      expect(store.unread, 0);
+    });
+
+    test('a failed read does not hold up or poison the next call', () async {
+      var reads = 0;
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          reads++;
+          if (reads == 1) throw Exception('offline');
+          return http.Response(jsonEncode({'unread': 5}), 200,
+              headers: {'content-type': 'application/json'});
+        }),
+      );
+
+      await store.refreshUnreadCount();
+      expect(store.unread, 0, reason: 'nothing known yet, nothing set');
+
+      await store.refreshUnreadCount();
+
+      expect(reads, 2, reason: 'the next call reads afresh');
+      expect(store.unread, 5);
+    });
+
+    test('a count still in flight when the session ends sets no badge',
+        () async {
+      final gate = Completer<void>();
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          await gate.future;
+          return http.Response(jsonEncode({'unread': 7}), 200,
+              headers: {'content-type': 'application/json'});
+        }),
+      );
+      var notified = 0;
+      void listener() => notified++;
+      store.addListener(listener);
+      addTearDown(() => store.removeListener(listener));
+      final stale = store.refreshUnreadCount();
+
+      // Signed out while the read was in flight.
+      store.reset();
+      gate.complete();
+      await stale;
+
+      expect(store.unread, 0, reason: "the next account's badge stays clean");
+      expect(notified, 0);
+
+      // The next session reads its own count.
+      ApiClient().debugConfigure(
+        client: MockClient((req) async => http.Response(
+            jsonEncode({'unread': 2}), 200,
+            headers: {'content-type': 'application/json'})),
+      );
+      await store.refreshUnreadCount();
+      expect(store.unread, 2);
+    });
   });
 
   group('markRead', () {

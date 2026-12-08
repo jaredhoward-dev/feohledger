@@ -9,9 +9,11 @@ import 'package:feohledger_mobile/stores/payment_store.dart';
 import 'package:feohledger_mobile/utils/money.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
 
-/// Payment history. The list, its offline copy and its request ordering live
-/// in [PaymentStore]; the body is [AsyncListBody], so a failed first load
-/// offers Retry and a failed refresh over a loaded list says so.
+/// Payment history: the Pay tab's History page, a page of
+/// `PaymentQueueScreen`'s tab view, so it has no app bar of its own. The
+/// list, its offline copy and its request ordering live in [PaymentStore];
+/// the body is [AsyncListBody], so a failed first load offers Retry and a
+/// failed refresh over a loaded list says so.
 class PaymentsScreen extends StatefulWidget {
   const PaymentsScreen({super.key});
 
@@ -33,27 +35,24 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
-    return Scaffold(
-      appBar: AppBar(title: Text(l.paymentsTitle)),
-      body: ListenableBuilder(
-        listenable: PaymentStore.instance,
-        builder: (context, _) {
-          final store = PaymentStore.instance;
-          final loadError = store.loadError;
-          return AsyncListBody<Payment>(
-            items: store.payments,
-            loading: store.loading,
-            hasError: loadError != null,
-            fromCache: store.fromCache,
-            errorMessage: loadError == null
-                ? ''
-                : describeLoadError(l, loadError, l.paymentsLoadErrorPrefix),
-            onRefresh: store.fetch,
-            empty: Text(l.paymentsEmpty, textAlign: TextAlign.center),
-            itemBuilder: (context, p) => _row(l, p),
-          );
-        },
-      ),
+    return ListenableBuilder(
+      listenable: PaymentStore.instance,
+      builder: (context, _) {
+        final store = PaymentStore.instance;
+        final loadError = store.loadError;
+        return AsyncListBody<Payment>(
+          items: store.payments,
+          loading: store.loading,
+          hasError: loadError != null,
+          fromCache: store.fromCache,
+          errorMessage: loadError == null
+              ? ''
+              : describeLoadError(l, loadError, l.paymentsLoadErrorPrefix),
+          onRefresh: store.fetch,
+          empty: Text(l.paymentsEmpty, textAlign: TextAlign.center),
+          itemBuilder: (context, p) => _row(l, p),
+        );
+      },
     );
   }
 

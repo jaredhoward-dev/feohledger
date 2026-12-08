@@ -50,6 +50,10 @@ class NotificationStore extends ChangeNotifier with SequencedFetch {
     _actionError = null;
     _unreadOnly = false;
     _fromCache = false;
+    // Moved on, never rewound: a stale read's token must not come round again.
+    _unreadSession.next();
+    _unreadRead = null;
+    _unreadReadAgain = false;
     debugResetSequence();
   }
 
@@ -58,14 +62,55 @@ class NotificationStore extends ChangeNotifier with SequencedFetch {
     fetch();
   }
 
+  /// The unread-count read in flight, shared by every caller that arrives
+  /// while it runs.
+  Future<void>? _unreadRead;
+
+  /// A caller arrived while [_unreadRead] was in flight, so one more read
+  /// follows it: that caller's answer must come from a read started after it
+  /// asked (a bell reconciling after the center marked rows read).
+  bool _unreadReadAgain = false;
+
+  /// The session an unread-count read belongs to. [reset] moves it on, so a
+  /// count still in flight when the session ended is dropped rather than
+  /// setting the next account's badge. Its own sequence, not the list's: a
+  /// badge refresh must never supersede a list fetch, nor be superseded by
+  /// one.
+  final RequestSequence _unreadSession = RequestSequence();
+
   /// Cheap badge refresh — no list reload. Best-effort: a failure leaves the
   /// last known count in place (the bell never blocks the app).
-  Future<void> refreshUnreadCount() async {
+  ///
+  /// Every tab root carries a bell, and each refreshes on mount, so the app
+  /// shell asks for the count several times in one frame. Calls that overlap
+  /// share the read in flight plus at most one more, never one read each.
+  Future<void> refreshUnreadCount() {
+    final inFlight = _unreadRead;
+    if (inFlight != null) {
+      _unreadReadAgain = true;
+      return inFlight;
+    }
+    return _unreadRead = _readUnreadCount();
+  }
+
+  Future<void> _readUnreadCount() async {
+    final session = _unreadSession.current;
     try {
-      _unread = await NotificationApi.unreadCount();
-      notifyListeners();
-    } catch (_) {
-      // Keep the stale count; the next full fetch will reconcile it.
+      do {
+        _unreadReadAgain = false;
+        try {
+          final count = await NotificationApi.unreadCount();
+          // Signed out (or switched account) while the read was in flight.
+          if (!_unreadSession.isCurrent(session)) return;
+          _unread = count;
+          notifyListeners();
+        } catch (_) {
+          // Keep the stale count; the next full fetch will reconcile it.
+        }
+      } while (_unreadReadAgain && _unreadSession.isCurrent(session));
+    } finally {
+      // A newer session may already have a read of its own in flight.
+      if (_unreadSession.isCurrent(session)) _unreadRead = null;
     }
   }
 

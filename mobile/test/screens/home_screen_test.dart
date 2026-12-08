@@ -10,16 +10,26 @@ import 'package:http/testing.dart';
 import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
+import 'package:feohledger_mobile/screens/approvals_screen.dart';
+import 'package:feohledger_mobile/screens/dashboard_screen.dart';
+import 'package:feohledger_mobile/screens/exceptions_screen.dart';
 import 'package:feohledger_mobile/screens/home_screen.dart';
+import 'package:feohledger_mobile/screens/invoices_screen.dart';
+import 'package:feohledger_mobile/screens/more_screen.dart';
+import 'package:feohledger_mobile/screens/payment_queue_screen.dart';
+import 'package:feohledger_mobile/screens/payments_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/contract_store.dart';
 import 'package:feohledger_mobile/stores/dashboard_store.dart';
 import 'package:feohledger_mobile/stores/exception_store.dart';
 import 'package:feohledger_mobile/stores/invoice_store.dart';
+import 'package:feohledger_mobile/stores/org_currency_store.dart';
 import 'package:feohledger_mobile/stores/payment_queue_store.dart';
 import 'package:feohledger_mobile/stores/vendor_store.dart';
+import 'package:feohledger_mobile/stores/payment_store.dart';
 import 'package:feohledger_mobile/widgets/kpi_card.dart';
+import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
 import '../support/role_permissions.dart';
 
@@ -88,9 +98,36 @@ MockClient _homeClient(
   List<Map<String, dynamic>>? invoices,
   List<String>? permissions,
   bool overdue = false,
+  bool orgReadFails = false,
+  int exceptionsOpen = 0,
+  int exceptionsEscalated = 0,
 }) {
   return MockClient((req) async {
     final path = req.url.path;
+    // The exception tally behind the Approvals badge (admin / AP manager).
+    if (req.method == 'GET' && path == '/api/exceptions/summary') {
+      return _json({
+        'open': exceptionsOpen,
+        'escalated': exceptionsEscalated,
+        'resolved': 12,
+        'dismissed': 4,
+        'by_type': <String, int>{},
+        'by_severity': <String, int>{},
+      });
+    }
+    // The session-start read of the organization: its display name titles
+    // the workspace bar.
+    if (req.method == 'GET' && path == '/api/organization') {
+      if (orgReadFails) return http.Response('boom', 500);
+      return _json({
+        'id': 'org1',
+        'name': 'Acme Holdings',
+        'slug': 'acme',
+        'plan': 'pro',
+        'created_at': '2026-01-01T00:00:00',
+        'settings': <String, dynamic>{},
+      });
+    }
     if (req.method == 'POST' && path == '/api/auth/login') {
       return _json({'access_token': 'tok-123'});
     }
@@ -169,6 +206,8 @@ void main() {
     ExceptionStore.instance.reset();
     VendorStore.instance.reset();
     PaymentQueueStore.instance.reset();
+    PaymentStore.instance.reset();
+    OrgCurrencyStore.instance.reset();
     await OfflineStore.instance.clear();
     FlutterSecureStorage.setMockInitialValues({});
     ApiClient().debugConfigure();
@@ -203,6 +242,9 @@ void main() {
     List<Map<String, dynamic>>? invoices,
     List<String>? permissions,
     bool overdue = false,
+    bool orgReadFails = false,
+    int exceptionsOpen = 0,
+    int exceptionsEscalated = 0,
   }) async {
     ApiClient().debugConfigure(
       client: _homeClient(
@@ -210,6 +252,9 @@ void main() {
         invoices: invoices,
         permissions: permissions,
         overdue: overdue,
+        orgReadFails: orgReadFails,
+        exceptionsOpen: exceptionsOpen,
+        exceptionsEscalated: exceptionsEscalated,
       ),
     );
     final result =
@@ -217,21 +262,20 @@ void main() {
     expect(result.isSuccess, isTrue);
   }
 
-  /// The labels of the bottom-nav items, in order. Reading the nav model
-  /// directly avoids matching child-screen AppBar titles, which share the same
-  /// strings ("Dashboard", "Invoices", "Settings") and are all mounted at once
-  /// inside the IndexedStack.
-  List<String?> navLabels(WidgetTester tester) => tester
-      .widget<BottomNavigationBar>(find.byType(BottomNavigationBar))
-      .items
-      .map((i) => i.label)
+  /// The labels of the bottom-bar destinations, in order. Reading the bar's
+  /// own model avoids matching any screen's text.
+  List<String> navLabels(WidgetTester tester) => tester
+      .widget<NavigationBar>(find.byType(NavigationBar))
+      .destinations
+      .map((d) => (d as NavigationDestination).label)
       .toList();
 
-  /// Finds a bottom-nav item by its label. Scoped to the BottomNavigationBar so
-  /// it never collides with the identically-named child-screen AppBar titles
-  /// (all child screens are mounted at once inside the IndexedStack).
+  int selectedIndex(WidgetTester tester) =>
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).selectedIndex;
+
+  /// A bottom-bar destination by its label, scoped to the bar.
   Finder navItem(String label) => find.descendant(
-        of: find.byType(BottomNavigationBar),
+        of: find.byType(NavigationBar),
         matching: find.text(label),
       );
 
@@ -253,135 +297,135 @@ void main() {
     await tester.pump(const Duration(milliseconds: 50));
   }
 
-  testWidgets('clerk sees Dashboard / Invoices / Contracts / Settings (4 tabs)',
-      (tester) async {
+  /// Pumps fixed frames until [finder] matches, for a read that lands after
+  /// [pumpHome] (a tab-select refetch, a page built on first visit).
+  Future<void> pumpUntil(WidgetTester tester, Finder finder) async {
+    for (var i = 0; i < 30 && finder.evaluate().isEmpty; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+  }
+
+  // ── The tab set per role ─────────────────────────────────────────────
+  //
+  // Home · Invoices · Approve · Pay · More, in that order. A tab the role
+  // cannot use is left out, and nothing takes its place.
+
+  testWidgets('clerk: Home / Invoices / More', (tester) async {
     await loginAs(['ap_clerk']);
     await pumpHome(tester);
 
-    expect(find.byType(BottomNavigationBar), findsOneWidget);
-    // Clerk: no approval / payment privileges, but Contracts is all-roles.
-    expect(
-      navLabels(tester),
-      ['Dashboard', 'Invoices', 'Contracts', 'Settings'],
-    );
-
+    expect(navLabels(tester), ['Home', 'Invoices', 'More']);
     expect(find.byType(CircularProgressIndicator), findsNothing);
   });
 
-  // The CFO holds `invoice.approve` (POST /api/invoices/{id}/approve is
-  // require_permission(PERM_INVOICE_APPROVE)) and is the ONLY role the
-  // `require_cfo_above` gate accepts for a high-value invoice, so hiding
-  // Approvals from them left such an invoice unapprovable from mobile. The
-  // exception queue stays admin/ap_manager (require_roles on that router).
-  testWidgets('cfo sees Approvals, Vendors / Pay / Payments but not Exceptions',
-      (tester) async {
-    await loginAs(['cfo']);
-    await pumpHome(tester);
-
-    expect(
-      navLabels(tester),
-      [
-        'Dashboard',
-        'Invoices',
-        'Contracts',
-        'Approvals',
-        'Vendors',
-        'Pay',
-        'Payments',
-        'Settings',
-      ],
-    );
-  });
-
   testWidgets(
-      'a custom role granted invoice.approve gets Approvals; the tab follows '
+      'a custom role granted invoice.approve gets four tabs; the tab follows '
       'the permission, not the role name', (tester) async {
     await loginAs(['ap_clerk', 'approver'], permissions: ['invoice.approve']);
     await pumpHome(tester);
 
-    expect(
-      navLabels(tester),
-      ['Dashboard', 'Invoices', 'Contracts', 'Approvals', 'Settings'],
-    );
+    expect(navLabels(tester), ['Home', 'Invoices', 'Approve', 'More']);
   });
 
-  testWidgets(
-      'ap_manager sees all nine tabs including Approvals, Exceptions, '
-      'Vendors, Pay, Payments', (tester) async {
-    await loginAs(['ap_manager']);
-    await pumpHome(tester);
+  // The CFO holds `invoice.approve` and is the ONLY role the
+  // `require_cfo_above` gate accepts for a high-value invoice, so hiding
+  // Approvals from them left such an invoice unapprovable from mobile.
+  for (final role in ['cfo', 'ap_manager', 'admin']) {
+    testWidgets('$role: all five tabs', (tester) async {
+      await loginAs([role]);
+      await pumpHome(tester);
 
-    expect(
-      navLabels(tester),
-      [
-        'Dashboard',
-        'Invoices',
-        'Contracts',
-        'Approvals',
-        'Exceptions',
-        'Vendors',
-        'Pay',
-        'Payments',
-        'Settings',
-      ],
-    );
-  });
+      expect(
+        navLabels(tester),
+        ['Home', 'Invoices', 'Approve', 'Pay', 'More'],
+      );
+    });
+  }
 
-  testWidgets('admin sees all nine tabs', (tester) async {
-    await loginAs(['admin']);
-    await pumpHome(tester);
-
-    expect(navLabels(tester), hasLength(9));
-    expect(
-      navLabels(tester),
-      [
-        'Dashboard',
-        'Invoices',
-        'Contracts',
-        'Approvals',
-        'Exceptions',
-        'Vendors',
-        'Pay',
-        'Payments',
-        'Settings',
-      ],
-    );
-  });
-
-  testWidgets('first tab (Dashboard) is selected and shown on mount',
+  testWidgets('the bar shows every label, not only the selected one',
       (tester) async {
     await loginAs(['admin']);
     await pumpHome(tester);
 
     expect(
-      tester
-          .widget<BottomNavigationBar>(find.byType(BottomNavigationBar))
-          .currentIndex,
-      0,
+      tester.widget<NavigationBar>(find.byType(NavigationBar)).labelBehavior,
+      NavigationDestinationLabelBehavior.alwaysShow,
     );
-    // The Dashboard child's own AppBar title proves it is the foreground page.
-    expect(find.widgetWithText(AppBar, 'Dashboard'), findsOneWidget);
+    for (final label in ['Home', 'Invoices', 'Approve', 'Pay', 'More']) {
+      expect(navItem(label), findsOneWidget, reason: label);
+    }
   });
 
-  testWidgets('tapping a nav item switches the foreground child screen',
+  // ── Tab roots ────────────────────────────────────────────────────────
+
+  testWidgets('Home is selected on mount, under the workspace bar',
       (tester) async {
     await loginAs(['admin']);
     await pumpHome(tester);
 
-    // Move to the Settings tab (last item, index 8 for admin).
-    await tester.tap(navItem('Settings'));
+    expect(selectedIndex(tester), 0);
+    // The shell read the organization at session start: its display name is
+    // the title, not the slug and no page title.
+    final bar = find.byType(WorkspaceAppBar).hitTestable();
+    expect(bar, findsOneWidget);
+    expect(
+      find.descendant(of: bar, matching: find.text('Acme Holdings')),
+      findsOneWidget,
+    );
+    expect(find.descendant(of: bar, matching: find.text('acme')), findsNothing);
+    expect(find.text('Dashboard'), findsNothing);
+  });
+
+  testWidgets('a failed organization read leaves the slug as the title',
+      (tester) async {
+    await loginAs(['ap_clerk'], orgReadFails: true);
+    await pumpHome(tester);
+
+    final bar = find.byType(WorkspaceAppBar).hitTestable();
+    expect(
+      find.descendant(of: bar, matching: find.text('acme')),
+      findsOneWidget,
+    );
+  });
+
+  testWidgets('every tab root carries the workspace bar', (tester) async {
+    await loginAs(['admin']);
+    await pumpHome(tester);
+
+    for (final label in ['Home', 'Invoices', 'Approve', 'Pay', 'More']) {
+      await tester.tap(navItem(label));
+      await tester.pump(const Duration(milliseconds: 50));
+      expect(
+        find.byType(WorkspaceAppBar).hitTestable(),
+        findsOneWidget,
+        reason: label,
+      );
+      // The title is not a control: there is no workspace switcher yet.
+      expect(
+        find.descendant(
+          of: find.byType(WorkspaceAppBar).hitTestable(),
+          matching: find.byIcon(Icons.arrow_drop_down),
+        ),
+        findsNothing,
+        reason: label,
+      );
+    }
+  });
+
+  testWidgets('tapping More shows the More list', (tester) async {
+    await loginAs(['admin']);
+    await pumpHome(tester);
+
+    await tester.tap(navItem('More'));
     await tester.pump();
 
+    expect(selectedIndex(tester), 4);
+    expect(find.byType(MoreScreen).hitTestable(), findsOneWidget);
+    // Its first row, on screen without scrolling.
     expect(
-      tester
-          .widget<BottomNavigationBar>(find.byType(BottomNavigationBar))
-          .currentIndex,
-      8,
+      find.byKey(const Key('more-vendors')).hitTestable(),
+      findsOneWidget,
     );
-    // IndexedStack keeps all children mounted; Settings renders the logged-in
-    // user's email in its profile header.
-    expect(find.text('demo@acme.com'), findsOneWidget);
-    expect(find.widgetWithText(AppBar, 'Settings'), findsOneWidget);
   });
 
   testWidgets('switching to the Invoices tab shows fetched invoice content',
@@ -395,11 +439,13 @@ void main() {
     await tester.tap(navItem('Invoices'));
     await tester.pump();
 
-    expect(find.widgetWithText(AppBar, 'Invoices'), findsOneWidget);
+    expect(find.byType(InvoicesScreen).hitTestable(), findsOneWidget);
     // Two invoices fetched -> the empty-state copy must NOT be shown.
     expect(find.text('No invoices found'), findsNothing);
     expect(find.byType(CircularProgressIndicator), findsNothing);
   });
+
+  // ── Approvals ────────────────────────────────────────────────────────
 
   testWidgets('Approvals tab shows the all-caught-up empty state when no '
       'invoices are awaiting review', (tester) async {
@@ -411,16 +457,56 @@ void main() {
     );
     await pumpHome(tester);
 
-    await tester.tap(navItem('Approvals'));
+    await tester.tap(navItem('Approve'));
     // Selecting the tab refetches the queue: let that read land.
-    for (var i = 0;
-        i < 30 && find.text('All caught up!').evaluate().isEmpty;
-        i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-    }
+    await pumpUntil(tester, find.text('All caught up!'));
 
     expect(find.text('All caught up!'), findsOneWidget);
   });
+
+  testWidgets('admin / AP manager: Approve has To approve and Exceptions '
+      'segments, To approve first', (tester) async {
+    await loginAs(['ap_manager']);
+    await pumpHome(tester);
+
+    await tester.tap(navItem('Approve'));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final segments = find.byKey(const ValueKey('approvals-segments'));
+    expect(segments.hitTestable(), findsOneWidget);
+    expect(find.byType(ApprovalsScreen).hitTestable(), findsOneWidget);
+
+    await tester.tap(
+      find.descendant(
+        of: segments.hitTestable(),
+        matching: find.text('Exceptions'),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(find.byType(ExceptionsScreen).hitTestable(), findsOneWidget);
+    expect(find.byType(ApprovalsScreen).hitTestable(), findsNothing);
+  });
+
+  // The exception queue is require_roles(admin, ap_manager): a CFO or an
+  // approve-only custom role gets the approvals list alone, no control.
+  for (final (name, roles, permissions) in [
+    ('cfo', ['cfo'], null),
+    ('an approve-only custom role', ['approver'], ['invoice.approve']),
+  ]) {
+    testWidgets('$name: Approve is the approvals list, no segments',
+        (tester) async {
+      await loginAs(roles, permissions: permissions);
+      await pumpHome(tester);
+
+      await tester.tap(navItem('Approve'));
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(find.byType(ApprovalsScreen).hitTestable(), findsOneWidget);
+      expect(find.byType(ExceptionsScreen), findsNothing);
+      expect(find.byKey(const ValueKey('approvals-segments')), findsNothing);
+    });
+  }
 
   testWidgets('the Approvals tab carries the pending count, and selecting it '
       'refetches the queue', (tester) async {
@@ -460,29 +546,306 @@ void main() {
     expect(badge, findsOneWidget);
     // The count is the Approvals queue's own read (a post-frame fetch), not
     // the dashboard's that pumpHome waits out: let that read land.
-    for (var i = 0;
-        i < 30 &&
-            find
-                .descendant(of: badge, matching: find.text('2'))
-                .evaluate()
-                .isEmpty;
-        i++) {
-      await tester.pump(const Duration(milliseconds: 50));
-    }
+    await pumpUntil(
+      tester,
+      find.descendant(of: badge, matching: find.text('2')),
+    );
     expect(
       find.descendant(of: badge, matching: find.text('2')),
       findsOneWidget,
     );
 
     final before = queueReads;
-    await tester.tap(navItem('Approvals'));
+    await tester.tap(navItem('Approve'));
     await tester.pump(const Duration(milliseconds: 50));
     await tester.pump(const Duration(milliseconds: 50));
     expect(queueReads, greaterThan(before));
   });
 
+  // ── The Approvals badge: approvals + exceptions ──────────────────────
+
+  final twoToApprove = [
+    _invoiceJson('1', status: 'ready_for_review'),
+    _invoiceJson('2', status: 'ready_for_review'),
+  ];
+
+  /// The badge's numeral, once both reads have landed.
+  Future<String?> badgeText(WidgetTester tester, String expected) async {
+    final badge = find.byKey(const ValueKey('approvals-tab-badge'));
+    await pumpUntil(
+      tester,
+      find.descendant(of: badge, matching: find.text(expected)),
+    );
+    final texts = tester
+        .widgetList<Text>(find.descendant(of: badge, matching: find.byType(Text)))
+        .map((t) => t.data)
+        .toList();
+    return texts.isEmpty ? null : texts.single;
+  }
+
+  for (final role in ['ap_manager', 'admin']) {
+    testWidgets('$role: the badge adds unresolved exceptions to approvals, '
+        'and says both in words', (tester) async {
+      final handle = tester.ensureSemantics();
+      // 2 to approve; 3 open + 1 escalated exceptions (resolved and
+      // dismissed are not counted).
+      await loginAs(
+        [role],
+        invoices: twoToApprove,
+        exceptionsOpen: 3,
+        exceptionsEscalated: 1,
+      );
+      await pumpHome(tester);
+
+      expect(await badgeText(tester, '6'), '6');
+      expect(
+        find.bySemanticsLabel(
+          RegExp('2 invoices to approve, 4 open exceptions'),
+        ),
+        findsOneWidget,
+      );
+      // The bare numeral is not read out on its own.
+      expect(find.bySemanticsLabel('6'), findsNothing);
+      handle.dispose();
+    });
+  }
+
+  testWidgets('cfo: the badge is approvals only, and no tally is requested',
+      (tester) async {
+    final handle = tester.ensureSemantics();
+    var summaryReads = 0;
+    await loginAs(['cfo'], invoices: twoToApprove, exceptionsOpen: 7);
+    final inner = _homeClient(['cfo'], invoices: twoToApprove, exceptionsOpen: 7);
+    ApiClient().debugConfigure(
+      client: MockClient((req) {
+        if (req.url.path == '/api/exceptions/summary') summaryReads++;
+        final copy = http.Request(req.method, req.url)
+          ..headers.addAll(req.headers)
+          ..bodyBytes = req.bodyBytes;
+        return inner.send(copy).then(http.Response.fromStream);
+      }),
+    );
+    await pumpHome(tester);
+    await tester.tap(navItem('Approve'));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(await badgeText(tester, '2'), '2');
+    expect(summaryReads, 0, reason: 'the summary would 403 for a CFO');
+    expect(
+      find.bySemanticsLabel(RegExp('2 invoices to approve')),
+      findsOneWidget,
+    );
+    expect(find.bySemanticsLabel(RegExp('open exception')), findsNothing);
+    handle.dispose();
+  });
+
+  // Not a payload the server sends today — admin and AP manager both hold
+  // invoice.approve by default — but the badge must not assume it: a reader
+  // with the exception queue and no approve permission gets exceptions only.
+  testWidgets('exceptions access without invoice.approve: exceptions only',
+      (tester) async {
+    await loginAs(
+      ['ap_manager'],
+      permissions: <String>[],
+      invoices: twoToApprove,
+      exceptionsOpen: 5,
+    );
+    await pumpHome(tester);
+
+    expect(await badgeText(tester, '5'), '5');
+  });
+
+  testWidgets('a failed tally adds nothing: the badge is approvals alone',
+      (tester) async {
+    await loginAs(['ap_manager'], invoices: twoToApprove);
+    final inner = _homeClient(['ap_manager'], invoices: twoToApprove);
+    ApiClient().debugConfigure(
+      client: MockClient((req) {
+        if (req.url.path == '/api/exceptions/summary') {
+          return Future.value(http.Response('boom', 500));
+        }
+        final copy = http.Request(req.method, req.url)
+          ..headers.addAll(req.headers)
+          ..bodyBytes = req.bodyBytes;
+        return inner.send(copy).then(http.Response.fromStream);
+      }),
+    );
+    await pumpHome(tester);
+
+    expect(await badgeText(tester, '2'), '2');
+  });
+
+  testWidgets('selecting the Approvals tab re-reads the tally', (tester) async {
+    var summaryReads = 0;
+    await loginAs(['admin']);
+    final inner = _homeClient(['admin'], exceptionsOpen: 1);
+    ApiClient().debugConfigure(
+      client: MockClient((req) {
+        if (req.url.path == '/api/exceptions/summary') summaryReads++;
+        final copy = http.Request(req.method, req.url)
+          ..headers.addAll(req.headers)
+          ..bodyBytes = req.bodyBytes;
+        return inner.send(copy).then(http.Response.fromStream);
+      }),
+    );
+    await pumpHome(tester);
+    final atStart = summaryReads;
+    expect(atStart, 1, reason: 'one read at shell start, not one per bell');
+
+    await tester.tap(navItem('Approve'));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(summaryReads, atStart + 1);
+
+    // To the background and back, through the states the platform reports.
+    for (final state in [
+      AppLifecycleState.inactive,
+      AppLifecycleState.hidden,
+      AppLifecycleState.paused,
+      AppLifecycleState.hidden,
+      AppLifecycleState.inactive,
+      AppLifecycleState.resumed,
+    ]) {
+      tester.binding.handleAppLifecycleStateChanged(state);
+    }
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(summaryReads, atStart + 2);
+  });
+
+  // ── Pay ──────────────────────────────────────────────────────────────
+
+  testWidgets('Pay has Queue / Runs / History, History the payment list',
+      (tester) async {
+    await loginAs(['cfo']);
+    await pumpHome(tester);
+
+    await tester.tap(navItem('Pay'));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    final tabs = find.byKey(const ValueKey('pay-tabs'));
+    for (final label in ['Queue', 'Runs', 'History']) {
+      expect(
+        find.descendant(of: tabs, matching: find.text(label)),
+        findsOneWidget,
+        reason: label,
+      );
+    }
+
+    await tester.tap(find.descendant(of: tabs, matching: find.text('History')));
+    // The tab view slides the page in; let the slide finish and its read land.
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 100));
+    }
+    await pumpUntil(tester, find.text('No payments'));
+
+    expect(find.byType(PaymentsScreen).hitTestable(), findsOneWidget);
+    expect(find.text('No payments'), findsOneWidget);
+  });
+
+  // ── A permission change under the shell ──────────────────────────────
+  //
+  // `/auth/me` is re-read while the app runs (resume, the legal step), and a
+  // role edited on the web changes the tab set under a user who is already
+  // somewhere. The shell tracks the selected tab, not a position.
+
+  /// Re-reads the profile as [roles] / [permissions], the way a resume does.
+  Future<void> refreshAs(
+    WidgetTester tester,
+    List<String> roles, {
+    List<String>? permissions,
+  }) async {
+    ApiClient().debugConfigure(
+      client: _homeClient(roles, permissions: permissions),
+    );
+    await AuthStore.instance.refreshProfile();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 50));
+  }
+
+  String selectedLabel(WidgetTester tester) =>
+      navLabels(tester)[selectedIndex(tester)];
+
+  testWidgets('gaining Approvals while on More stays on More',
+      (tester) async {
+    await loginAs(['ap_clerk']);
+    await pumpHome(tester);
+    await tester.tap(navItem('More'));
+    await tester.pump();
+    expect(selectedLabel(tester), 'More');
+
+    // Granted invoice.approve: a tab appears ahead of More.
+    await refreshAs(tester, ['ap_clerk', 'approver'],
+        permissions: ['invoice.approve']);
+
+    expect(navLabels(tester), ['Home', 'Invoices', 'Approve', 'More']);
+    expect(selectedLabel(tester), 'More');
+    expect(find.byType(MoreScreen).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('losing Pay while on Pay goes to Home, not whatever slid into '
+      'its place', (tester) async {
+    await loginAs(['cfo']);
+    await pumpHome(tester);
+    await tester.tap(navItem('Pay'));
+    await tester.pump();
+    expect(selectedLabel(tester), 'Pay');
+
+    await refreshAs(tester, ['ap_clerk']);
+
+    expect(navLabels(tester), ['Home', 'Invoices', 'More']);
+    expect(selectedLabel(tester), 'Home');
+    expect(find.byType(DashboardScreen).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('a tab that survives a tab-set change keeps its state',
+      (tester) async {
+    // A CFO holding invoice.approve: Home, Invoices, Approve, Pay, More.
+    await loginAs(['cfo'], permissions: ['invoice.approve']);
+    await pumpHome(tester);
+    await tester.tap(navItem('Pay'));
+    await tester.pump(const Duration(milliseconds: 50));
+    // Leave Pay on its Runs tab: state a rebuild would lose.
+    await tester.tap(
+      find.descendant(
+        of: find.byKey(const ValueKey('pay-tabs')),
+        matching: find.text('Runs'),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 400));
+    // More is a hidden tab (offstage) but mounted.
+    final payState = tester.state(find.byType(PaymentQueueScreen));
+    final moreState = tester.state(
+      find.byType(MoreScreen, skipOffstage: false),
+    );
+
+    // invoice.approve withdrawn: Approve, AHEAD of Pay and More, goes away,
+    // so both move down a position.
+    await refreshAs(tester, ['cfo'], permissions: <String>[]);
+
+    expect(navLabels(tester), ['Home', 'Invoices', 'Pay', 'More']);
+    expect(selectedLabel(tester), 'Pay');
+    expect(
+      tester.state(find.byType(PaymentQueueScreen)),
+      same(payState),
+      reason: 'Pay was moved, not rebuilt',
+    );
+    expect(
+      tester.state(find.byType(MoreScreen, skipOffstage: false)),
+      same(moreState),
+    );
+    expect(
+      tester
+          .widget<TabBar>(find.byKey(const ValueKey('pay-tabs')))
+          .controller!
+          .index,
+      PaymentQueueScreen.runsTab,
+      reason: 'still on Runs',
+    );
+  });
+
+  // ── The Overdue tap-through ──────────────────────────────────────────
+
   // The dashboard's Overdue card hands off to the home shell, which owns the
-  // tabs: Invoices is tab 1 for every role, ahead of the role-gated tabs.
+  // tabs. The Invoices tab's index is looked up from the built tab list.
   for (final role in ['ap_clerk', 'cfo']) {
     testWidgets('$role: tapping the Overdue card opens the Invoices tab on '
         'its Overdue view', (tester) async {
@@ -495,13 +858,8 @@ void main() {
       await tester.tap(card);
       await tester.pump(const Duration(milliseconds: 50));
 
-      expect(
-        tester
-            .widget<BottomNavigationBar>(find.byType(BottomNavigationBar))
-            .currentIndex,
-        1,
-      );
-      expect(find.widgetWithText(AppBar, 'Invoices'), findsOneWidget);
+      expect(navLabels(tester)[selectedIndex(tester)], 'Invoices');
+      expect(find.byType(InvoicesScreen).hitTestable(), findsOneWidget);
       expect(InvoiceStore.instance.overdueOnly, isTrue);
       expect(
         tester

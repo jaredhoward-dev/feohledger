@@ -75,6 +75,11 @@ class AsyncListBody<T> extends StatelessWidget {
   /// `items.length`.
   final int? total;
 
+  /// Extra space after the last row (and the load-more footer), so a
+  /// floating button over the list never covers them when scrolled to the
+  /// end. Zero by default.
+  final double bottomInset;
+
   const AsyncListBody({
     super.key,
     required this.items,
@@ -92,6 +97,7 @@ class AsyncListBody<T> extends StatelessWidget {
     this.loadingMore = false,
     this.loadMoreFailed = false,
     this.total,
+    this.bottomInset = 0,
   });
 
   @override
@@ -161,6 +167,8 @@ class AsyncListBody<T> extends StatelessWidget {
                 onLoadMore: onLoadMore!,
               ),
             ),
+          if (bottomInset > 0 && items.isNotEmpty)
+            SliverToBoxAdapter(child: SizedBox(height: bottomInset)),
         ],
       ),
     );
