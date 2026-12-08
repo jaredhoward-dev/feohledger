@@ -297,13 +297,28 @@ async def _require_payment_adapter(org: Organization) -> PaymentAdapter:
         ) from exc
 
 
+async def _refuse_suspended_cards(org: Organization) -> None:
+    """`409 credential_suspended` (block `cards`) while the card credential
+    is suspended (§703): for a door about to dispatch a card leg, before it
+    changes anything."""
+    from app.services import config_suspension
+
+    if await config_suspension.credential_suspended(org.id, "cards"):
+        raise HTTPException(
+            status_code=409, detail=config_suspension.credential_suspended_detail("cards")
+        )
+
+
 async def _refuse_suspended_card_leg(db: AsyncSession, org: Organization, run_id) -> None:
     """A run with a card leg (a pending `virtual_card` payment) refuses with
     `409 credential_suspended` (block `cards`) while the card credential is
     suspended (§703, money-path review MP2), BEFORE the run is claimed, so it
     stays `draft` and re-runnable once the credential is confirmed. Without
     it the card leg would fail payment by payment after the claim, and the
-    run would roll up `partial` or `failed` instead."""
+    run would roll up `partial` or `failed` instead. `/execute` and `/resume`
+    call it; `/retry-failed` and a compliance release, whose card leg is a
+    failed or held payment rather than a pending one, call
+    :func:`_refuse_suspended_cards` themselves."""
     from app.services import config_suspension
 
     # The credential first: it is almost never suspended, so a run pays for
@@ -3260,6 +3275,10 @@ async def release_compliance_hold(
     # the same pre-flight: an unsupported provider refuses here with the
     # payment still `pending_compliance`, never a 500 mid-dispatch.
     adapter = await _require_payment_adapter(org)
+    # ...and the card leg's (§703): a held card payment is not released while
+    # the card credential is suspended; it stays `pending_compliance`.
+    if payment.method == "virtual_card":
+        await _refuse_suspended_cards(org)
     now = datetime.now(UTC)
     # Same guard `_dispatch_run_payments` puts round this call, for the same
     # reason: a live FX / sanctions / processor adapter can raise anything, and
@@ -6277,8 +6296,10 @@ async def resume_payment_run(
     )
 
     # Same pre-flight as /execute: refuse an unsupported processor before the
-    # loop rather than 500-ing partway through it.
+    # loop rather than 500-ing partway through it, and a card leg whose
+    # credential is suspended (§703) with the run left as it is.
     adapter = await _require_payment_adapter(org)
+    await _refuse_suspended_card_leg(db, org, run_id)
 
     # Release the row lock before the (potentially slow) per-payment loop —
     # no status change needed here, the run is already `executing`.
@@ -6526,6 +6547,10 @@ async def retry_failed_payments(
     # describes where the invoice stands — so the gate and the loop can never
     # judge two different reads of the run.
     failed_payments = [p for p in active if p.status in RETRYABLE_PAYMENT_STATUSES]
+    # A card leg to re-attempt while the card credential is suspended (§703):
+    # refused before any attempt row is booked or the run claimed.
+    if any(p.method == "virtual_card" for p in failed_payments):
+        await _refuse_suspended_cards(org)
 
     # Which of those invoices can legitimately take another attempt. Every gate
     # `create_payment_run_for_invoices` applies at run-creation time is re-run

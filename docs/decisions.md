@@ -37898,6 +37898,14 @@ to change the account another relies on (item 5).
     tenant's, so they are unchanged; the status-sync pass that applies
     their events skips a suspended workspace (above), and its first pass
     after the confirmation reads everything since.
+  * *Every door to a card leg takes the card preflight.* `/execute`
+    refused a run with a pending card payment while the `cards` credential
+    was suspended, but `/resume` (a run stuck `executing`), `/retry-failed`
+    (a failed card payment re-attempted) and a compliance release of a held
+    card payment went on to dispatch and failed payment by payment. Each
+    now answers `409 credential_suspended` (block `cards`) before it
+    changes anything: the run, its payments and the hold stay as they were,
+    and nothing is booked.
 
 **Rejected.**
 
