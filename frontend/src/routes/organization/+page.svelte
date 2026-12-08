@@ -1,5 +1,5 @@
 <script lang="ts">
-	import PausedMarker from '#lib/components/organization/PausedMarker.svelte';
+	import type { Component } from 'svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import { page } from '$app/state';
 	import { api, ApiError } from '#lib/api.ts';
@@ -1783,6 +1783,28 @@
 			rotatingIntake = false;
 		}
 	}
+
+	// "Paused: needs confirmation" (decisions §703), loaded only when something
+	// on this page is paused: most workspaces never are, and this route is the
+	// heaviest the bundle budget counts.
+	let PausedMarker = $state<Component<{
+		item?: string | null;
+		compact?: boolean;
+		testId?: string;
+	}> | null>(null);
+	const anyPaused = $derived(
+		pausedDomains.length > 0 ||
+			intakePaused ||
+			(creds?.paused_blocks?.length ?? 0) > 0 ||
+			sso?.paused === true
+	);
+	$effect(() => {
+		if (!anyPaused || PausedMarker) return;
+		import('#lib/components/organization/PausedMarker.svelte').then(
+			(mod) => (PausedMarker = mod.default),
+			() => {}
+		);
+	});
 </script>
 
 <svelte:window
@@ -1894,7 +1916,7 @@
 
 				{#if section === 'custom-domains'}
 					{#each pausedDomains as host (host)}
-						<PausedMarker item={host} testId="paused-marker-custom-domain" />
+						{#if PausedMarker}<PausedMarker item={host} testId="paused-marker-custom-domain" />{/if}
 					{/each}
 					<CustomDomainsPanel
 						bind:newDomain
@@ -1928,7 +1950,7 @@
 				{/if}
 
 				{#if section === 'email-intake'}
-					{#if intakePaused}<PausedMarker testId="paused-marker-email-intake" />{/if}
+					{#if intakePaused && PausedMarker}<PausedMarker testId="paused-marker-email-intake" />{/if}
 					<EmailIntakePanel
 						{readOnly}
 						{userLoaded}
@@ -1998,7 +2020,7 @@
 					     workflow builder's ERP hint, which still reads it.
 					     decisions §153. -->
 					{#if creds?.paused_blocks?.includes('extraction')}
-						<PausedMarker testId="paused-marker-credential" />
+						{#if PausedMarker}<PausedMarker testId="paused-marker-credential" />{/if}
 					{/if}
 					<ExtractionPanel
 						bind:fields={extractionFields}
@@ -2018,7 +2040,7 @@
 
 				{#if section === 'erp'}
 					{#if creds?.paused_blocks?.includes('erp')}
-						<PausedMarker testId="paused-marker-credential" />
+						{#if PausedMarker}<PausedMarker testId="paused-marker-credential" />{/if}
 					{/if}
 					<ErpConnectionPanel
 						stored={org?.settings.erp}
@@ -2034,14 +2056,14 @@
 
 				{#if section === 'commerce'}
 					{#if creds?.paused_blocks?.includes('commerce')}
-						<PausedMarker testId="paused-marker-credential" />
+						{#if PausedMarker}<PausedMarker testId="paused-marker-credential" />{/if}
 					{/if}
 					<CommerceConnectionPanel {readOnly} {userLoaded} />
 				{/if}
 
 				{#if section === 'payments'}
 					{#if creds?.paused_blocks?.includes('payments')}
-						<PausedMarker testId="paused-marker-credential" />
+						{#if PausedMarker}<PausedMarker testId="paused-marker-credential" />{/if}
 					{/if}
 					<PaymentsPanel
 						bind:fields={paymentsFields}
@@ -2063,7 +2085,7 @@
 
 				{#if section === 'cards'}
 					{#if creds?.paused_blocks?.includes('cards')}
-						<PausedMarker testId="paused-marker-credential" />
+						{#if PausedMarker}<PausedMarker testId="paused-marker-credential" />{/if}
 					{/if}
 					<CardsPanel
 						bind:fields={cardsFields}
@@ -2088,7 +2110,7 @@
 				{/if}
 
 				{#if section === 'sso'}
-					{#if sso?.paused}<PausedMarker testId="paused-marker-sso" />{/if}
+					{#if sso?.paused && PausedMarker}<PausedMarker testId="paused-marker-sso" />{/if}
 					<SsoPanel
 						bind:fields={ssoFields}
 						status={sso}

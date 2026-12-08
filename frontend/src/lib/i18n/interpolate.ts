@@ -20,7 +20,7 @@
 //      intact rather than blanked.
 
 import { formatCount } from '#lib/utils/count.ts';
-import { CONTACT } from '#lib/legal/operator.ts';
+import { CONTACT } from '#lib/legal/contact.ts';
 
 const PLURAL_OPEN = /\{(\w+),\s*plural,\s*/g;
 

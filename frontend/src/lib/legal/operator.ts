@@ -109,30 +109,13 @@ export interface OperatorFacts {
 }
 
 /**
- * Addresses the legal pages tell people to write to. Listing one here is a
- * commitment that it is monitored — creating each alias is an operator
- * checklist item tracked in `docs/followups.md`. A published `mailto:` that
- * bounces is worse than no address at all, because a data subject who writes to
- * it reasonably believes the request has been made and the Art 12(3) clock has
- * started.
+ * Addresses the legal pages tell people to write to: kept in `contact.ts`, a
+ * module of its own, so the message interpolator (`i18n/interpolate.ts`,
+ * `{supportEmail}`) can read the support address without carrying the
+ * operator facts into the app shell every visitor downloads. Re-exported
+ * here, where every legal page and guard reads it.
  */
-export const CONTACT = {
-	/** Data-protection enquiries, DSARs, erasure requests. */
-	privacy: 'privacy@feohledger.com',
-	/** Vulnerability reports and security incidents. */
-	security: 'security@feohledger.com',
-	/** Contract, Terms and DPA execution. */
-	legal: 'legal@feohledger.com',
-	/** General product support. */
-	support: 'support@feohledger.com',
-	/**
-	 * Enterprise/commercial enquiries. Published on the pricing page's
-	 * Enterprise call-to-action, which previously pointed at
-	 * `sales@feohledger.example` — the reserved `.example` TLD, so that
-	 * button could never deliver a message to anyone.
-	 */
-	sales: 'sales@feohledger.com',
-} as const;
+export { CONTACT } from './contact.ts';
 
 /**
  * The date the legal pages were last substantively changed, ISO-8601.
