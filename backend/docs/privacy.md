@@ -502,7 +502,17 @@ client IP in `details`. Whether erasure should null that IP (which the
 immutability trigger above would first have to allow) is an open decision for
 the CISO, tracked in `docs/followups.md`.
 
-The audit `details` and the persisted `DataSubjectRequest` row are **PII-free**:
+Some audit rows record another person's address in `details`: an
+invitation's (`user.invited` and its kin) and, since #614 Phase 3, the owner
+a partner names (`partner.child_provisioned`, `partner.child_owner_named`,
+`partner.parent_linked`, `workspace.owner_named_by_partner`, in the partner's
+and the client's trails). They follow the audit trail's rules: an erasure of
+the named person keeps them (the trigger above; they are the evidence of who
+was named, Art. 17(3)(e)), and a DSAR export returns audit rows without
+`details`, so the address is never in the actor's bundle (Art. 15(4);
+`tests/test_privacy.py` pins it).
+
+The audit `details` of the privacy operations themselves and the persisted `DataSubjectRequest` row are **PII-free**:
 they carry only the resolved subject UUID + type + non-identifying counts —
 never the email / tax-id / bank details that the DSAR *bundle* itself contains.
 The bundle is returned in the HTTP response (or the streamed download, through

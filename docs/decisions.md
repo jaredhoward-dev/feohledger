@@ -37747,8 +37747,11 @@ to change the account another relies on (item 5).
     completes. The cap leaves an owner who is an admin alone: they run the
     workspace, and the workspace's own admins disagreeing with them is not
     something a timer should settle. Cancels count per owner, so a new owner
-    starts clean. This cap is what answers an owner who should not be one,
-    now that nobody else takes their `admin` role.
+    starts clean. The cap only reaches an owner who has dropped their
+    `admin` role. An owner who keeps it cannot yet be displaced in the app
+    except by their own transfer. That is interim: #852 replaces the cap
+    with claims backed by proof of the owner's email domain or by a
+    majority of the workspace's independent admins (`docs/followups.md`).
   * *No owner means the short wait* (security L3). A claim on a workspace
     with no owner used to wait the 14 days meant to give an owner time to
     answer. There is nobody to wait for, so it is the 24 hours. The short
@@ -37920,6 +37923,26 @@ to change the account another relies on (item 5).
     that does not verify are pinned as identical whether or not the
     credential is suspended, and a drift test pins `include_suspended` to
     the three webhook signature checks.
+  * *A suspension left for weeks needs a person.* Deferring is not free.
+    A processor redelivers a 503 for a limited time and may disable an
+    endpoint after a long run of failures, and the payment reconciler does
+    not poll a workspace while its `payments` credential is suspended, so
+    payments stay in flight with nothing confirming them. The paused-settings
+    banner is the prompt; past a few days the operator follows up with the
+    workspace's owner, and after the confirmation checks each processor's
+    dashboard that its webhook endpoint is still enabled
+    (`docs/user-management.md` § Independent admins and suspended settings).
+  * *The owner address in the audit trail follows the audit trail's rules.*
+    The partner-named owner's address now rides the `details` of audit rows
+    in both workspaces (detective controls, above). Those rows are kept
+    through an erasure like every audit row (the immutability trigger; the
+    address is evidence of who was named, GDPR Art. 17(3)(e)), as the
+    address an invitation's audit row records already is. A DSAR export
+    returns audit rows without `details`, so the address never reaches the
+    partner staffer's own export (Art. 15(4)); `backend/docs/privacy.md`
+    says so, and a test pins it. A partner firm with a single admin has
+    nobody else to email when the owner is named; that gap is part of the
+    out-of-band proof follow-up.
 
 **Rejected.**
 

@@ -2104,3 +2104,35 @@ async def test_erasing_a_member_deletes_their_invitations_in_this_workspace_only
             )
             await s.execute(delete(User).where(User.id == user_id))
             await s.commit()
+
+
+async def test_dsar_bundle_never_carries_a_named_owners_address_from_audit_details(realdb):
+    """§703 round 5: a partner staffer's audit rows naming a client's owner
+    carry the owner's address in `details`. The staffer's own bundle lists
+    the act (action, target, time) but never the address (Art. 15(4))."""
+    users = realdb.info("a").users
+    org_id = realdb.info("a").org_id
+    named = f"named-owner-{uuid.uuid4().hex[:8]}@example.test"
+    async with realdb.sessionmaker("a")() as s:
+        s.add(
+            AuditLog(
+                correlation_id=uuid.uuid4(),
+                organization_id=org_id,
+                actor_id=users["admin"],
+                action="partner.child_owner_named",
+                entity_type="organization",
+                entity_id=uuid.uuid4(),
+                details={"owner_email": named, "partner_admins_notified": 0},
+            )
+        )
+        await s.commit()
+
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post(
+            "/api/privacy/dsar",
+            json={"subject_type": "user", "identifier": realdb.email("a")},
+        )
+    assert resp.status_code == 200, resp.text
+    items = resp.json()["data"]["audit_events"]["items"]
+    assert any(e["action"] == "partner.child_owner_named" for e in items)
+    assert named not in resp.text
