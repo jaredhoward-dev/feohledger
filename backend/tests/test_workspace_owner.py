@@ -307,8 +307,9 @@ async def test_another_admin_cannot_deactivate_demote_or_delete_the_owner(realdb
             flags = {row["id"]: row["is_owner"] for row in listing["items"]}
             assert flags[str(owner)] is True
             assert flags[str(a.users["admin"])] is False
-            # ... an independent one may (M1b, provisional): the role is
-            # payment authority, not ownership, which stays.
+            # ... nor may an independent one (§703: the provisional 1(b)
+            # was reverted; recovery refuses while an independent admin
+            # exists, so a demoted owner would be locked out).
             async with realdb.control_sessionmaker()() as s:
                 await s.execute(
                     update(Membership)
@@ -320,9 +321,8 @@ async def test_another_admin_cannot_deactivate_demote_or_delete_the_owner(realdb
                 )
                 await s.commit()
             r = await c.patch(f"/api/admin/users/{owner}", json={"role_names": ["cfo"]})
-            assert r.status_code == 200, r.text
-            assert r.json()["is_owner"] is True
-            assert "admin" not in await _roles_of(realdb, owner, a.org_id)
+            assert r.status_code == 409 and _code(r) == "workspace_owner_protected"
+            assert "admin" in await _roles_of(realdb, owner, a.org_id)
     assert (await _membership(realdb, owner, a.org_id)).is_active
     assert (await _membership(realdb, a.users["ap_clerk"], a.org_id)).is_active
 

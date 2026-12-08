@@ -223,9 +223,14 @@ async def guard_owner(
 ) -> None:
     """Raise :class:`WorkspaceOwnerProtected` when this write would end the
     owner's membership (delete, deactivation, leave), or take the owner's
-    ``admin`` role away by anyone but the owner, the owner-root or an
-    independent admin. The owner dropping their own admin role passes (the
-    last-admin guard still applies)."""
+    ``admin`` role away by anyone but the owner. The owner dropping their own
+    admin role passes (the last-admin guard still applies).
+
+    Nobody else may take the owner's ``admin`` role, an independent admin
+    included (decisions §703: the provisional money-path 1(b) was reverted).
+    Recovery refuses while an independent admin exists, so an owner demoted
+    by one would be locked out; a rogue owner is answered by the ownership
+    claim and its cancellation cap instead."""
     if not ends_membership and not drops_admin:
         return
     await _lock_ownership(db, org_id)
@@ -234,17 +239,8 @@ async def guard_owner(
     self_target = actor_user_id == target_user_id
     if ends_membership:
         raise WorkspaceOwnerProtected(self_target=self_target)
-    if self_target:
-        return
-    # The owner's `admin` ROLE (payment authority) is not ownership: the
-    # owner-root or an independent admin may take it away (decisions §703,
-    # money-path review M1b, provisional). Ownership, and with it recovery,
-    # stays. Nobody else may, and no identity provider (no person acts).
-    from app.services.admin_independence import user_is_independent
-
-    if actor_user_id is not None and await user_is_independent(db, org_id, actor_user_id):
-        return
-    raise WorkspaceOwnerProtected()
+    if not self_target:
+        raise WorkspaceOwnerProtected()
 
 
 async def guard_owner_not_in(

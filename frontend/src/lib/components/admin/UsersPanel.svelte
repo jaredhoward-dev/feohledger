@@ -303,15 +303,14 @@
 		await Promise.all([adminStore.fetchUsers({ search }).catch(() => {}), auth.fetchUser()]);
 	}
 
-	/** The owner's admin role, on the owner's row, viewed by someone who may
-	 *  not take it: anyone but the owner and the workspace's own (independent)
-	 *  admins (decisions §703, money-path review M1b). */
+	/** The owner's admin role, on the owner's row, viewed by someone else:
+	 *  only the owner takes it away (decisions §703; the provisional 1(b)
+	 *  that let an independent admin take it was reverted). */
 	function adminRoleLocked(role: { name: string }): boolean {
 		return (
 			role.name === 'admin' &&
 			!!editingUser?.is_owner &&
 			!callerIsOwner &&
-			!callerIndependent &&
 			editingUser.roles.some((r) => r.name === 'admin')
 		);
 	}
