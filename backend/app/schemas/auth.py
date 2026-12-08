@@ -299,6 +299,10 @@ STEP_UP_OPERATION_WORKSPACE_OWNER_TRANSFER = "workspace_owner_transfer"
 STEP_UP_OPERATION_WORKSPACE_ADMIN_RECOVERY = "workspace_admin_recovery"
 STEP_UP_OPERATION_MEMBERSHIP_LEAVE = "membership_leave"
 STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM = "workspace_owner_claim"
+# The owner changing their own sign-in address (only the owner may), and the
+# owner of a partner-created workspace confirming it is theirs (§703).
+STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT = "workspace_owner_account"
+STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM = "workspace_owner_confirm"
 # Marking a partner-onboarded admin as the client's own, and re-confirming a
 # setting suspended when a partner's staffer left (decisions §703).
 STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM = "admin_independence_confirm"
@@ -323,6 +327,8 @@ STEP_UP_OPERATIONS = (
     STEP_UP_OPERATION_WORKSPACE_ADMIN_RECOVERY,
     STEP_UP_OPERATION_MEMBERSHIP_LEAVE,
     STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
     STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
     STEP_UP_OPERATION_CONFIG_RECONFIRM,
     STEP_UP_OPERATION_CONFIG_DISCARD,
@@ -350,6 +356,8 @@ SENSITIVE_STEP_UP_OPERATIONS = frozenset(
         STEP_UP_OPERATION_WORKSPACE_ADMIN_RECOVERY,
         STEP_UP_OPERATION_MEMBERSHIP_LEAVE,
         STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM,
+        STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
+        STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
         STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
         STEP_UP_OPERATION_CONFIG_RECONFIRM,
         STEP_UP_OPERATION_CONFIG_DISCARD,
@@ -376,6 +384,7 @@ class WebAuthnStepUpStartRequest(BaseModel):
             "|api_key_create|role_permissions_update|partner_access_grant"
             "|partner_child_provision|workspace_owner_transfer"
             "|workspace_admin_recovery|membership_leave|workspace_owner_claim"
+            "|workspace_owner_account|workspace_owner_confirm"
             "|admin_independence_confirm|config_reconfirm|config_discard)$"
         ),
     )

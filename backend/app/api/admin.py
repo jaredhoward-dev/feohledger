@@ -10,7 +10,7 @@ from sqlalchemy import func, literal, select, text, union_all
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
-from app.api.auth import require_sensitive_step_up
+from app.api.auth import require_account_step_up, require_sensitive_step_up
 from app.api.deps import (
     ALL_ROLES,
     ROLE_ADMIN,
@@ -64,6 +64,7 @@ from app.schemas.auth import (
     STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
     STEP_UP_OPERATION_ADMIN_ROLE_GRANT,
     STEP_UP_OPERATION_ROLE_PERMISSIONS_UPDATE,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
     MFAStepUpRequest,
 )
 from app.services import (
@@ -1339,6 +1340,27 @@ async def update_user(
     if body.email is not None or body.is_active is not None or body.role_names is not None:
         _authorize_target_mutation(current_user, target)
 
+    # The owner's sign-in address is the owner's alone to change, with their
+    # own account step-up (decisions §703, Owner model): a new address is
+    # the start of a takeover, and taking over the owner's account carries the
+    # ownership with it. Proved before any lock (a passkey proof commits).
+    email_changes = body.email is not None and normalize_email(body.email) != normalize_email(
+        target.email
+    )
+    if email_changes and await workspace_owner.is_owner(db, org_id, target.id):
+        if target.id != current_user.id:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=workspace_owner.account_protected_detail(),
+            )
+        await require_account_step_up(
+            current_user,
+            body.step_up,
+            db=db,
+            operation=STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
+            host=host,
+        )
+
     # The new role set is looked up and authorized, and a gated role the
     # account does not already hold is proved with a second factor, before the
     # last-admin guard takes its lock and before anything is written: the
@@ -1398,6 +1420,15 @@ async def update_user(
         new_is_active=new_is_active,
         new_role_names=new_role_names,
     )
+    if email_changes and target.id != current_user.id:
+        # Re-read under the ownership lock: a transfer to this person in the
+        # meantime makes the address theirs alone.
+        await workspace_owner.lock_ownership(db, org_id)
+        if await workspace_owner.is_owner(db, org_id, target.id):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=workspace_owner.account_protected_detail(),
+            )
 
     # A field is applied — and named in the audit row — only when its value
     # actually DIFFERS from the stored one. The Edit form sends every field on
@@ -1842,6 +1873,13 @@ async def reset_user_password(
             ),
         )
     _authorize_target_mutation(current_user, target)
+    # The owner's password is the owner's alone (decisions §703): they
+    # change it from their profile or with Forgot password.
+    if await workspace_owner.is_owner(db, org_id, target.id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=workspace_owner.account_protected_detail(),
+        )
     # After the authority check, so a caller who may not touch this person
     # learns nothing about their other workspaces from a 409.
     await assert_sole_membership(db, target.id)
@@ -2114,6 +2152,12 @@ async def revoke_user_sessions_endpoint(
     # Force-logout is a denial primitive: repeated against an org admin it locks
     # the only account that can undo the attacker's other changes out of the app.
     _authorize_target_mutation(current_user, target)
+    # Ending the owner's sessions is the owner's alone (decisions §703).
+    if target.id != current_user.id and await workspace_owner.is_owner(db, org_id, target.id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=workspace_owner.account_protected_detail(),
+        )
 
     revoked = await revoke_membership_sessions(user_id, org_id)
     await dispatch_auth_audit(

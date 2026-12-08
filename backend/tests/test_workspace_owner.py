@@ -278,6 +278,41 @@ async def test_another_admin_cannot_deactivate_demote_or_delete_the_owner(realdb
 
 
 @pytest.mark.usefixtures("session_redis")
+async def test_only_the_owner_changes_the_owners_address_password_or_sessions(realdb, owners):
+    """F1 (§703): another admin cannot move the owner's sign-in address, reset
+    their password or end their sessions; the owner changes their own
+    address with the account step-up."""
+    a = realdb.info("a")
+    owner = a.users["cfo"]
+    await _set_owner(realdb, a.org_id, owner)
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.patch(f"/api/admin/users/{owner}", json={"email": "taken-over@example.test"})
+        assert r.status_code == 409 and _code(r) == "workspace_owner_account_protected"
+        r = await c.post(f"/api/admin/users/{owner}/reset-password")
+        assert r.status_code == 409 and _code(r) == "workspace_owner_account_protected"
+        r = await c.post(f"/api/admin/users/{owner}/revoke-sessions")
+        assert r.status_code == 409 and _code(r) == "workspace_owner_account_protected"
+    async with realdb.control_sessionmaker()() as s:
+        before = (await s.execute(select(User.email).where(User.id == owner))).scalar_one()
+    new_email = f"owner-{uuid.uuid4().hex[:8]}@example.test"
+    try:
+        async with _grant(realdb, owner, a.org_id):
+            async with realdb.client(key="a", role="cfo") as c:
+                r = await c.patch(f"/api/admin/users/{owner}", json={"email": new_email})
+                assert r.status_code == 403 and _code(r) == "account_step_up_required"
+                r = await c.patch(
+                    f"/api/admin/users/{owner}",
+                    json={"email": new_email, "step_up": {"password": PASSWORD}},
+                )
+                assert r.status_code == 200, r.text
+                assert r.json()["email"] == new_email
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(update(User).where(User.id == owner).values(email=before))
+            await s.commit()
+
+
+@pytest.mark.usefixtures("session_redis")
 async def test_the_owner_may_drop_their_own_admin_role(realdb, owners):
     a = realdb.info("a")
     owner = a.users["cfo"]
@@ -314,6 +349,19 @@ async def test_scim_cannot_deactivate_delete_or_ungroup_the_owner(realdb, owners
         assert r.json()["detail"]["scimType"] == "mutability"
         r = await c.delete(f"{settings.scim_url_path}/Users/{owner}")
         assert r.status_code == 400 and r.json()["detail"]["scimType"] == "mutability"
+        # Nor does it move the owner's sign-in address (F1): the rename is
+        # left out and the rest of the request applies.
+        r = await c.patch(
+            f"{settings.scim_url_path}/Users/{owner}",
+            json={
+                "schemas": ["urn:ietf:params:scim:api:messages:2.0:PatchOp"],
+                "Operations": [
+                    {"op": "replace", "path": "userName", "value": "idp-moved@example.test"}
+                ],
+            },
+        )
+        assert r.status_code == 200, r.text
+        assert r.json()["userName"] != "idp-moved@example.test"
     assert (await _membership(realdb, owner, a.org_id)).is_active
     row = await _last_audit(realdb, "a", "user.deactivation_refused")
     assert row.details["reason"] == "workspace_owner"

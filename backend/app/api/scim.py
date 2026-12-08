@@ -720,7 +720,9 @@ async def replace_user(
     # the whole request would leave a leaver active whenever an IdP bundles
     # `active: false` with a rename. The response carries the real values.
     shared = await _account_is_shared(db, org, user)
-    if shared:
+    if shared or await workspace_owner.is_owner(db, org.id, user.id):
+        # Nor the owner's address: only the owner changes it (§703), and an
+        # IdP rename of it is the start of an account takeover.
         email = user.email
     else:
         await _refuse_taken_username(db, org, email, exclude_user_id=user.id)
@@ -825,6 +827,9 @@ async def patch_user(
     # applies (#614, decisions §698; see `replace_user`).
     if await _account_is_shared(db, org, user):
         new_email = new_external_id = new_full_name = None
+    elif await workspace_owner.is_owner(db, org.id, user.id):
+        # Only the owner changes the owner's address (§703; see `replace_user`).
+        new_email = None
     if new_email is not None and new_email != user.email:
         await _refuse_taken_username(db, org, new_email, exclude_user_id=user.id)
     if new_active is False:

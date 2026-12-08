@@ -57,6 +57,7 @@ WORKSPACE_HAS_ADMIN = "workspace_has_admin"
 OWNER_RECOVERY_INVALID = "owner_recovery_invalid"
 WORKSPACE_OWNER_HANDOVER_PENDING = "workspace_owner_handover_pending"
 WORKSPACE_OWNER_INVITATION_PROTECTED = "workspace_owner_invitation_protected"
+WORKSPACE_OWNER_ACCOUNT_PROTECTED = "workspace_owner_account_protected"
 
 OWNER_PROTECTED_MESSAGE = (
     "This person owns the workspace. Transfer ownership first. If the owner has left, "
@@ -64,6 +65,10 @@ OWNER_PROTECTED_MESSAGE = (
 )
 OWNER_PROTECTED_SELF_MESSAGE = "You own this workspace. Transfer ownership to another member first."
 OWNER_ONLY_MESSAGE = "Only the workspace's owner can do this."
+OWNER_ACCOUNT_PROTECTED_MESSAGE = (
+    "Only the workspace's owner can change their own email address, reset their "
+    "password or end their sessions."
+)
 OWNER_ALREADY_MESSAGE = "That person already owns this workspace."
 HAS_ADMIN_MESSAGE = (
     "This workspace has an active admin of its own, so there is nothing to recover. "
@@ -112,6 +117,20 @@ async def _lock_ownership(db: AsyncSession, org_id: uuid.UUID) -> None:
     from app.services.admin_lockout import lock_admin_set
 
     await lock_admin_set(db, org_id)
+
+
+async def lock_ownership(db: AsyncSession, org_id: uuid.UUID) -> None:
+    """Public form of :func:`_lock_ownership`, for a write that decides on the
+    owner without removing them (the owner's own account fields)."""
+    await _lock_ownership(db, org_id)
+
+
+def account_protected_detail() -> dict:
+    """The coded ``409`` for another member changing the owner's sign-in
+    address, resetting their password or ending their sessions (§703: the
+    owner's account is the owner's alone, or a takeover of it would carry
+    the ownership)."""
+    return coded_refusal(WORKSPACE_OWNER_ACCOUNT_PROTECTED, OWNER_ACCOUNT_PROTECTED_MESSAGE)
 
 
 async def owner_membership_id(db: AsyncSession, org_id: uuid.UUID) -> uuid.UUID | None:
