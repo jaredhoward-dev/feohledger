@@ -130,6 +130,9 @@ CONTROL_TABLES: frozenset[str] = frozenset(
         # whether it is suspended (see app/models/workspace_config_write.py,
         # #614 Phase 3). Keyed by org id. Control-plane only.
         "workspace_config_writes",
+        # Admins' claims on a workspace's ownership (see app/models/
+        # owner_claim.py, #614 Phase 3). Keyed by org id. Control-plane only.
+        "owner_claims",
     }
 )
 

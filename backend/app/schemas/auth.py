@@ -143,6 +143,10 @@ class UserResponse(BaseModel):
     #: For admins: how many settings are suspended because a partner's
     #: staffer who last wrote them left (decisions §703). 0 for everyone else.
     suspended_config_count: int = 0
+    #: For the owner: an open ownership claim (decisions §703, Ownership
+    #: claim): who claimed, and when ownership moves to them unless cancelled.
+    owner_claim_by: str | None = None
+    owner_claim_completes_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
@@ -294,6 +298,7 @@ STEP_UP_OPERATION_PARTNER_CHILD_PROVISION = "partner_child_provision"
 STEP_UP_OPERATION_WORKSPACE_OWNER_TRANSFER = "workspace_owner_transfer"
 STEP_UP_OPERATION_WORKSPACE_ADMIN_RECOVERY = "workspace_admin_recovery"
 STEP_UP_OPERATION_MEMBERSHIP_LEAVE = "membership_leave"
+STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM = "workspace_owner_claim"
 # Marking a partner-onboarded admin as the client's own, and re-confirming a
 # setting suspended when a partner's staffer left (decisions §703).
 STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM = "admin_independence_confirm"
@@ -316,6 +321,7 @@ STEP_UP_OPERATIONS = (
     STEP_UP_OPERATION_WORKSPACE_OWNER_TRANSFER,
     STEP_UP_OPERATION_WORKSPACE_ADMIN_RECOVERY,
     STEP_UP_OPERATION_MEMBERSHIP_LEAVE,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM,
     STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
     STEP_UP_OPERATION_CONFIG_RECONFIRM,
 )
@@ -341,6 +347,7 @@ SENSITIVE_STEP_UP_OPERATIONS = frozenset(
         STEP_UP_OPERATION_WORKSPACE_OWNER_TRANSFER,
         STEP_UP_OPERATION_WORKSPACE_ADMIN_RECOVERY,
         STEP_UP_OPERATION_MEMBERSHIP_LEAVE,
+        STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM,
         STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
         STEP_UP_OPERATION_CONFIG_RECONFIRM,
     }
@@ -365,7 +372,7 @@ class WebAuthnStepUpStartRequest(BaseModel):
             "|admin_role_grant|sso_settings_update|provider_credentials_update"
             "|api_key_create|role_permissions_update|partner_access_grant"
             "|partner_child_provision|workspace_owner_transfer"
-            "|workspace_admin_recovery|membership_leave"
+            "|workspace_admin_recovery|membership_leave|workspace_owner_claim"
             "|admin_independence_confirm|config_reconfirm)$"
         ),
     )

@@ -581,6 +581,7 @@ async def test_lifespan_shutdown_drains_queued_audit_writes():
         patch.object(main_mod.settings, "debug", True),
         patch.object(main_mod.settings, "extraction_reaper_enabled", False),
         patch.object(main_mod.settings, "audit_outbox_drain_enabled", False),
+        patch.object(main_mod.settings, "owner_claim_sweep_enabled", False),
     ):
         async with main_mod.lifespan(main_mod.app):
             audit_dispatch.queue_auth_audit(

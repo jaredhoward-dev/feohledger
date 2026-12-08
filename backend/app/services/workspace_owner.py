@@ -11,8 +11,10 @@ another member, an identity provider or a partner does can take it away:
   SCIM answers ``400 mutability``);
 * the owner may drop their own ``admin`` role (still under the last-admin
   guard), which is how a workspace can have an owner and no admin;
-* ownership changes only by the owner's transfer (step-up proved), the
-  operator's ``scripts/set_workspace_owner.py``, or a partner handover (below).
+* ownership changes only by the owner's transfer (step-up proved), an
+  independent admin's ownership claim the owner did not cancel
+  (``services/owner_claims``), a partner handover (below), or the operator's
+  ``scripts/set_workspace_owner.py`` (the fallback).
 
 **Partner handover.** A partner creating a workspace for a client whose address
 already has an account cannot attach that account (§703: only the person's own
@@ -57,7 +59,8 @@ WORKSPACE_OWNER_HANDOVER_PENDING = "workspace_owner_handover_pending"
 WORKSPACE_OWNER_INVITATION_PROTECTED = "workspace_owner_invitation_protected"
 
 OWNER_PROTECTED_MESSAGE = (
-    "This person owns the workspace. The owner must transfer ownership to another member first."
+    "This person owns the workspace. Transfer ownership first. If the owner has left, "
+    "an admin can claim ownership."
 )
 OWNER_PROTECTED_SELF_MESSAGE = "You own this workspace. Transfer ownership to another member first."
 OWNER_ONLY_MESSAGE = "Only the workspace's owner can do this."
@@ -79,8 +82,8 @@ RECOVERY_INVALID_MESSAGE = (
 #: The SCIM sentence (RFC 7644 ``400 mutability``), like the last-admin one.
 OWNER_PROTECTED_SCIM_DETAIL = (
     "This user owns the workspace in FeohLedger, so the identity provider cannot "
-    "deactivate them or remove their admin role. The owner must transfer ownership "
-    "in FeohLedger first."
+    "deactivate them or remove their admin role. Transfer ownership in FeohLedger "
+    "first. If the owner has left, an admin can claim ownership."
 )
 
 

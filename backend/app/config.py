@@ -164,6 +164,13 @@ class Settings(BaseSettings):
     audit_outbox_drain_enabled: bool = True
     audit_outbox_drain_interval_seconds: int = Field(default=60, ge=10)
     audit_outbox_drain_batch_size: int = Field(default=100, ge=1)
+    # Ownership claims (`services/owner_claims`, decisions §703): reminds a
+    # workspace's owner daily of an open claim and moves ownership to the
+    # claimant once the wait is over. ON by default, like the outbox drain: it
+    # emails only our own users and calls nothing outside, and off, a claim
+    # would never complete, leaving a workspace whose owner left needing support.
+    owner_claim_sweep_enabled: bool = True
+    owner_claim_sweep_interval_seconds: int = Field(default=900, ge=60)
     # Approval escalation sweeper: scans every tenant's active workflow
     # instances and appends `escalation_to_user_ids` onto any chain level
     # that has been waiting longer than its `escalation_hours`. Disabled

@@ -40,6 +40,7 @@ from app.models.membership import Membership
 from app.models.membership_invitation import MembershipInvitation
 from app.models.notification import Notification
 from app.models.organization import Organization
+from app.models.owner_claim import OwnerClaim
 from app.models.payment import Payment, PaymentRun, PaymentSchedule
 from app.models.pending_object_deletion import PendingObjectDeletion
 from app.models.peppol_transmission import PeppolTransmission
@@ -111,6 +112,7 @@ __all__ = [
     "SubscriptionAudit",
     "AuditOutbox",
     "Organization",
+    "OwnerClaim",
     "ProviderCredential",
     "User",
     "Role",

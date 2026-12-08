@@ -243,6 +243,7 @@ async def lifespan(app: FastAPI):
     from app.services.erp_status_sync import run_status_sync_loop
     from app.services.extraction_reaper import run_reaper_loop
     from app.services.merge_readback_sweep import run_merge_readback_loop
+    from app.services.owner_claims import run_claim_loop as run_owner_claims_loop
     from app.services.payment_reconciler import run_reconciler_loop
     from app.services.qms_sync import run_qms_sync_loop
     from app.services.recurring_invoices import run_recurring_invoices_loop
@@ -434,6 +435,13 @@ async def lifespan(app: FastAPI):
     if settings.audit_outbox_drain_enabled:
         audit_outbox_task = start_sweep(run_audit_outbox_loop(), name="audit-outbox")
 
+    # Ownership claims (decisions §703): the owner's daily reminder, and the
+    # move to the claimant once the wait is over. ON by default: it emails
+    # only our own users, and off, a claim would never complete.
+    owner_claims_task: asyncio.Task | None = None
+    if settings.owner_claim_sweep_enabled:
+        owner_claims_task = start_sweep(run_owner_claims_loop(), name="owner-claims")
+
     try:
         yield
     finally:
@@ -463,6 +471,7 @@ async def lifespan(app: FastAPI):
             status_poll_task,
             merge_readback_task,
             audit_outbox_task,
+            owner_claims_task,
         ):
             if task is not None:
                 task.cancel()

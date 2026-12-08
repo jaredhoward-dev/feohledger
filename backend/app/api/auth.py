@@ -368,7 +368,32 @@ async def _user_response(
         legal_acceptance_required=bool(await legal_acceptance.missing_documents(db, user.id)),
         **(await _no_admin_notice(db, org, user)),
         suspended_config_count=await _suspended_config_count(db, org, user),
+        **(await _owner_claim_notice(db, org, user)),
     )
+
+
+async def _owner_claim_notice(
+    db: AsyncSession, org: Organization | None, user: User | None
+) -> dict:
+    """For the owner: an open ownership claim on this workspace (§703,
+    Ownership claim), for the banner that lets them cancel it."""
+    from app.services.owner_claims import claim_view
+
+    membership = getattr(user, "membership", None) if user is not None else None
+    if (
+        org is None
+        or membership is None
+        or org.owner_membership_id is None
+        or membership.id != org.owner_membership_id
+    ):
+        return {}
+    view = await claim_view(db, org.id)
+    if view is None:
+        return {}
+    return {
+        "owner_claim_by": view.claimant_name,
+        "owner_claim_completes_at": view.completes_at,
+    }
 
 
 async def _suspended_config_count(

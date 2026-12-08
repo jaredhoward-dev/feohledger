@@ -15,6 +15,10 @@ the account has one) before anything changes. The rules live in
   redeems it, signed in as the owner, and grants the owner the system
   ``admin`` role. The workspace's other user managers and its partner's
   admins are told.
+* ``GET / POST /api/organization/owner/claim`` and ``POST .../claim/cancel``:
+  an independent admin claims ownership of a workspace whose owner has left;
+  the owner cancels (``services/owner_claims``). The claim's routes are the
+  exception to "the owner's alone".
 """
 
 from __future__ import annotations
@@ -38,10 +42,12 @@ from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.schemas.auth import (
     STEP_UP_OPERATION_WORKSPACE_ADMIN_RECOVERY,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM,
     STEP_UP_OPERATION_WORKSPACE_OWNER_TRANSFER,
     MFAStepUpRequest,
 )
 from app.services import admin_independence
+from app.services import owner_claims as claims_svc
 from app.services import workspace_owner as owner_svc
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.memberships import load_member
@@ -154,6 +160,10 @@ async def transfer_ownership(
     owner_svc.set_owner(org, target.membership.id)
     org_id = org.id
     try:
+        # An open ownership claim ends with the transfer: the owner acted.
+        await claims_svc.cancel_open_claim(
+            db, org_id, actor_id=from_user_id, reason=claims_svc.REASON_TRANSFERRED
+        )
         await record_auth_audit_or_raise(
             organization_id=org_id,
             actor_id=from_user_id,
@@ -324,3 +334,146 @@ async def confirm_admin_recovery(
     await db.commit()
     await owner_svc.notify_admin_recovered(org_id, user_id)
     return OwnerRecoverConfirmResponse(recovered=True)
+
+
+# --- ownership claims (services/owner_claims) --------------------------------
+
+
+class OwnerClaimOut(BaseModel):
+    claimant_user_id: str
+    claimant_name: str
+    started_at: datetime
+    completes_at: datetime
+    expedited: bool
+
+
+class OwnerClaimState(BaseModel):
+    claim: OwnerClaimOut | None
+
+
+class OwnerClaimRequest(BaseModel):
+    step_up: MFAStepUpRequest | None = None
+
+
+def _claim_out(view: claims_svc.ClaimView | None) -> OwnerClaimState:
+    if view is None:
+        return OwnerClaimState(claim=None)
+    return OwnerClaimState(
+        claim=OwnerClaimOut(
+            claimant_user_id=str(view.claimant_user_id),
+            claimant_name=view.claimant_name,
+            started_at=view.started_at,
+            completes_at=view.completes_at,
+            expedited=view.expedited,
+        )
+    )
+
+
+def _is_admin(user: User) -> bool:
+    return any(r.name == ROLE_ADMIN and r.organization_id is None for r in user.roles)
+
+
+@router.get("/claim", response_model=OwnerClaimState)
+async def get_owner_claim(
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+) -> OwnerClaimState:
+    """The open ownership claim, for the workspace's admins and its owner."""
+    if not (_caller_owns(user, org) or _is_admin(user)):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admins only.")
+    return _claim_out(await claims_svc.claim_view(db, org.id))
+
+
+@router.post("/claim", response_model=OwnerClaimState, status_code=status.HTTP_201_CREATED)
+async def start_owner_claim(
+    body: OwnerClaimRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
+) -> OwnerClaimState:
+    """An active independent admin who is not the owner claims ownership.
+    The owner is emailed at once and daily, and can cancel; with no cancel,
+    ownership moves after the wait (``services/owner_claims``)."""
+    await check_rate_limit(
+        "workspace_owner_claim", request, limit=5, window_seconds=3600, subject=str(user.id)
+    )
+    membership = getattr(user, "membership", None)
+    if membership is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=coded_refusal(
+                claims_svc.OWNER_CLAIM_NOT_ALLOWED, claims_svc.OWNER_CLAIM_NOT_ALLOWED_MESSAGE
+            ),
+        )
+    # The cheap refusals before the step-up, so nobody proves who they are
+    # for an answer that was always no; all re-checked under the lock.
+    if _caller_owns(user, org):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                owner_svc.WORKSPACE_OWNER_ALREADY, owner_svc.OWNER_ALREADY_MESSAGE
+            ),
+        )
+    if org.owner_handover_email:
+        raise _handover_pending()
+    if membership.id not in await admin_independence.independent_membership_ids(db, org.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=coded_refusal(
+                claims_svc.OWNER_CLAIM_NOT_ALLOWED, claims_svc.OWNER_CLAIM_NOT_ALLOWED_MESSAGE
+            ),
+        )
+    if await claims_svc.open_claim(db, org.id) is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(claims_svc.OWNER_CLAIM_OPEN, claims_svc.OWNER_CLAIM_OPEN_MESSAGE),
+        )
+    # Before the lock: a passkey proof commits this session.
+    proofs = await require_account_step_up(
+        user,
+        body.step_up,
+        db=db,
+        operation=STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM,
+        host=host,
+    )
+    user_id, membership_id = user.id, membership.id
+    try:
+        started = await claims_svc.start_claim(
+            db, org, user_id=user_id, membership_id=membership_id, proofs=proofs
+        )
+    except claims_svc.OwnerClaimRefused as exc:
+        await db.rollback()
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+    except Exception:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
+    # The owner hears at once; a failed send is retried by the sweep.
+    await claims_svc.notify_owner(started.claim_id)
+    return _claim_out(await claims_svc.claim_view(db, org.id))
+
+
+@router.post("/claim/cancel", status_code=status.HTTP_204_NO_CONTENT)
+async def cancel_owner_claim(
+    request: Request,
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+) -> None:
+    """The owner cancels the open claim, with one click."""
+    await check_rate_limit(
+        "workspace_owner_claim_cancel", request, limit=20, window_seconds=60, subject=str(user.id)
+    )
+    membership = getattr(user, "membership", None)
+    if not _caller_owns(user, org) or membership is None:
+        raise _owner_only()
+    try:
+        await claims_svc.cancel_claim(db, org, user_id=user.id, membership_id=membership.id)
+    except claims_svc.OwnerClaimRefused as exc:
+        await db.rollback()
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+    except Exception:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None

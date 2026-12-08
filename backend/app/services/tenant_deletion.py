@@ -149,6 +149,8 @@ CONTROL_DELETIONS: tuple[tuple[str, str], ...] = (
         "workspace_config_writes",
         "DELETE FROM workspace_config_writes WHERE organization_id = :org",
     ),
+    # Ownership claims on this workspace (#614 Phase 3). No FK.
+    ("owner_claims", "DELETE FROM owner_claims WHERE organization_id = :org"),
     # The org's sealed provider credentials. Deleting the row is enough: the
     # ciphertext is useless without its wrapped data key, which goes with it.
     ("provider_credentials", "DELETE FROM provider_credentials WHERE organization_id = :org"),
