@@ -37253,8 +37253,9 @@ Removing the flow is better than disclosing it:
   local depends on GitHub (guard rail 7).
 - **Never an unvalidated value.** Schema 1, an `X.Y.Z` version, a positive
   integer version_code, a 64-hex SHA-256 and an APK link that is exactly an
-  https download of this repo's GitHub Releases (`<prefix><tag>/<file>.apk`, no
-  dot segments, query, fragment or escapes); the response is rebuilt from
+  https download of this repo's GitHub Releases under the manifest's own tag
+  (`…/releases/download/mobile-v<version>/<file>.apk`, no query, fragment or
+  escapes; the body is read streamed and capped at 16 KB); the response is rebuilt from
   those fields, never echoed. A refresh that fails (timeout, 5xx, bad JSON, a
   refused manifest, or a 404 after a good read, since a release is never
   unpublished) serves the last good copy, or 503 when there is none, and is
