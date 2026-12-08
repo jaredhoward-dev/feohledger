@@ -20,6 +20,7 @@ import 'package:feohledger_mobile/stores/invoice_store.dart';
 import 'package:feohledger_mobile/widgets/bulk_action_bar.dart';
 import 'package:feohledger_mobile/widgets/invoice_list_tile.dart';
 
+import '../support/layout_guard.dart';
 import '../support/untranslated_text.dart';
 
 /// Records the last share invocation so the export test can assert the bytes +
@@ -114,9 +115,9 @@ Future<void> _pumpUntil(WidgetTester tester, Finder finder) async {
   }
 }
 
-/// Scrolls the horizontal status-chip row until [chip] is built and on
-/// screen. The row is a lazy ListView, so a chip past the window's right
-/// edge does not exist until the row scrolls to it.
+/// Scrolls the horizontal status-chip row until [chip] is on screen. The row
+/// (`FilterChipBar`) builds every chip, but one past the window's right edge
+/// cannot be tapped until the row scrolls to it.
 Future<void> _scrollChipRowTo(WidgetTester tester, Finder chip) async {
   await tester.scrollUntilVisible(
     chip,
@@ -1056,6 +1057,39 @@ void main() {
       expect(find.byType(AlertDialog), findsNothing);
       expect(find.text('Moved 1 invoice to Approved'), findsOneWidget);
     });
+  });
+
+  // The status chips sat in a fixed 48dp bar, which cut their labels from
+  // about 130% text; the KPI cards on the Pay tab were cut the same way at
+  // 100%. test/support/layout_guard.dart.
+  group('on a 360dp phone', () {
+    setUpAll(loadRoboto);
+
+    for (final scale in phoneTextScales) {
+      testWidgets('no text is cut off at text scale $scale', (tester) async {
+        usePhone(tester, textScale: scale);
+        ApiClient().debugConfigure(
+          client: MockClient(
+            (req) async => _list([
+              for (var i = 0; i < 8; i++)
+                _invoiceJson(
+                  '$i',
+                  vendor: 'Northwind Industrial Supply Co. $i',
+                  status: i.isEven ? 'ready_for_review' : 'approved',
+                ),
+            ]),
+          ),
+        );
+
+        await tester.pumpWidget(_localized(const InvoicesScreen()));
+        await _pumpUntil(tester, find.byType(InvoiceListTile));
+
+        await expectNoClippedTextWhileScrolling(
+          tester,
+          scrollable: find.byType(InvoiceListTile).first,
+        );
+      });
+    }
   });
 }
 

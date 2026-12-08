@@ -201,7 +201,7 @@ void main() {
     expect(((avatar.child as Text).data), '?');
   });
 
-  testWidgets('shows the tenant slug and API server connection rows',
+  testWidgets('shows the workspace slug and API server connection rows',
       (tester) async {
     await _loginAs();
     // login() set the tenant to 'acme' on AppConfig via ApiClient.setTenant.
@@ -209,7 +209,7 @@ void main() {
     await tester.pumpWidget(wrap());
     await tester.pump();
 
-    expect(find.widgetWithText(ListTile, 'Tenant'), findsOneWidget);
+    expect(find.widgetWithText(ListTile, 'Workspace'), findsOneWidget);
     expect(find.text('acme'), findsOneWidget);
     expect(find.widgetWithText(ListTile, 'API Server'), findsOneWidget);
     expect(find.text(AppConfig.apiBaseUrl), findsOneWidget);

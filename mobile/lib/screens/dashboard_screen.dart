@@ -8,6 +8,7 @@ import 'package:feohledger_mobile/utils/money.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/cash_flow_button.dart';
 import 'package:feohledger_mobile/widgets/kpi_card.dart';
+import 'package:feohledger_mobile/widgets/kpi_grid.dart';
 import 'package:feohledger_mobile/widgets/load_error_state.dart';
 import 'package:feohledger_mobile/widgets/notification_bell.dart';
 import 'package:feohledger_mobile/widgets/partial_conversion_note.dart';
@@ -133,42 +134,36 @@ class _DashboardScreenState extends State<DashboardScreen> {
       // because they are the two figures an approver acts on today.
       _SectionHeader(l.dashboardNeedsAttention),
       const SizedBox(height: 8),
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: KpiCard(
-              title: l.dashboardForReview,
-              value: (data.pipeline['ready_for_review'] ?? 0).toString(),
-              icon: Icons.rate_review,
-              color: Colors.amber.shade700,
-            ),
+      KpiGrid(
+        cards: [
+          KpiCard(
+            title: l.dashboardForReview,
+            value: (data.pipeline['ready_for_review'] ?? 0).toString(),
+            icon: Icons.rate_review,
+            color: Colors.amber.shade700,
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            // Upcoming means due soon: today through seven days out, counted
-            // over the whole book (`due_soon_*`). Only a payload predating
-            // those fields falls back to the capped upcoming list, which also
-            // holds the overdue rows.
-            child: dueSoon != null
-                ? KpiCard(
-                    title: l.dashboardUpcoming,
-                    value: dueSoon.count.toString(),
-                    subtitle: _perCurrency(dueSoon),
-                    icon: Icons.schedule,
-                    color: Colors.orange,
-                  )
-                : KpiCard(
-                    title: l.dashboardUpcoming,
-                    value: data.upcoming.count.toString(),
-                    subtitle: formatMoneyCompact(
-                      data.upcoming.totalAmount,
-                      currency: data.reportingCurrency,
-                    ),
-                    icon: Icons.schedule,
-                    color: Colors.orange,
+          // Upcoming means due soon: today through seven days out, counted
+          // over the whole book (`due_soon_*`). Only a payload predating
+          // those fields falls back to the capped upcoming list, which also
+          // holds the overdue rows.
+          dueSoon != null
+              ? KpiCard(
+                  title: l.dashboardUpcoming,
+                  value: dueSoon.count.toString(),
+                  subtitle: _perCurrency(dueSoon),
+                  icon: Icons.schedule,
+                  color: Colors.orange,
+                )
+              : KpiCard(
+                  title: l.dashboardUpcoming,
+                  value: data.upcoming.count.toString(),
+                  subtitle: formatMoneyCompact(
+                    data.upcoming.totalAmount,
+                    currency: data.reportingCurrency,
                   ),
-          ),
+                  icon: Icons.schedule,
+                  color: Colors.orange,
+                ),
         ],
       ),
       // Owed now, over the whole book (`overdue_*`, the predicate the web's
@@ -232,29 +227,23 @@ class _DashboardScreenState extends State<DashboardScreen> {
       const SizedBox(height: 24),
       _SectionHeader(l.dashboardOverview),
       const SizedBox(height: 8),
-      Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Expanded(
-            child: KpiCard(
-              title: l.dashboardTotalInvoices,
-              value: data.totalInvoices.toString(),
-              subtitle: formatMoneyCompact(
-                data.totalAmount,
-                currency: data.reportingCurrency,
-              ),
-              icon: Icons.receipt_long,
-              color: Colors.blue,
+      KpiGrid(
+        cards: [
+          KpiCard(
+            title: l.dashboardTotalInvoices,
+            value: data.totalInvoices.toString(),
+            subtitle: formatMoneyCompact(
+              data.totalAmount,
+              currency: data.reportingCurrency,
             ),
+            icon: Icons.receipt_long,
+            color: Colors.blue,
           ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: KpiCard(
-              title: l.dashboardApproved,
-              value: (data.pipeline['approved'] ?? 0).toString(),
-              icon: Icons.check_circle,
-              color: Colors.green,
-            ),
+          KpiCard(
+            title: l.dashboardApproved,
+            value: (data.pipeline['approved'] ?? 0).toString(),
+            icon: Icons.check_circle,
+            color: Colors.green,
           ),
         ],
       ),

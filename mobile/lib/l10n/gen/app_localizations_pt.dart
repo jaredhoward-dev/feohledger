@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -78,10 +79,10 @@ class AppLocalizationsPt extends AppLocalizations {
   String get settingsTitle => 'Configurações';
 
   @override
-  String get settingsTenant => 'Organização';
+  String get settingsWorkspace => 'Espaço de trabalho';
 
   @override
-  String get settingsTenantNotSet => 'Não definido';
+  String get settingsWorkspaceNotSet => 'Não definido';
 
   @override
   String get settingsApiServer => 'Servidor da API';
@@ -1569,7 +1570,19 @@ class AppLocalizationsPt extends AppLocalizations {
   String get loginTagline => 'Contas a pagar, simplificadas';
 
   @override
-  String get loginTenant => 'Inquilino';
+  String get loginWorkspace => 'Espaço de trabalho';
+
+  @override
+  String get loginWorkspaceHint => 'suaempresa';
+
+  @override
+  String loginWorkspaceHelper(String address) {
+    return 'A primeira parte do seu endereço web: $address';
+  }
+
+  @override
+  String get loginWorkspaceHelperNoAddress =>
+      'A primeira parte do endereço web do seu espaço de trabalho';
 
   @override
   String get loginEmail => 'E-mail';
@@ -3148,7 +3161,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String adaptivePatternsLookback(int days) {
-    return 'Estatísticas determinísticas sobre os últimos $days dias do histórico de aprovação deste inquilino — sem modelo, recalculadas a cada consulta.';
+    return 'Estatísticas determinísticas sobre os últimos $days dias do histórico de aprovação deste espaço de trabalho — sem modelo, recalculadas a cada consulta.';
   }
 
   @override
@@ -4896,8 +4909,7 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required':
-          'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
+      'required': 'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
       'other': 'Lote de pagamento criado.',
     });
     return '$_temp0';
@@ -5697,10 +5709,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get settingsTitle => 'Configurações';
 
   @override
-  String get settingsTenant => 'Organização';
+  String get settingsWorkspace => 'Espaço de trabalho';
 
   @override
-  String get settingsTenantNotSet => 'Não definido';
+  String get settingsWorkspaceNotSet => 'Não definido';
 
   @override
   String get settingsApiServer => 'Servidor da API';
@@ -7188,7 +7200,19 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get loginTagline => 'Contas a pagar, simplificadas';
 
   @override
-  String get loginTenant => 'Inquilino';
+  String get loginWorkspace => 'Espaço de trabalho';
+
+  @override
+  String get loginWorkspaceHint => 'suaempresa';
+
+  @override
+  String loginWorkspaceHelper(String address) {
+    return 'A primeira parte do seu endereço web: $address';
+  }
+
+  @override
+  String get loginWorkspaceHelperNoAddress =>
+      'A primeira parte do endereço web do seu espaço de trabalho';
 
   @override
   String get loginEmail => 'E-mail';
@@ -8767,7 +8791,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String adaptivePatternsLookback(int days) {
-    return 'Estatísticas determinísticas sobre os últimos $days dias do histórico de aprovação deste inquilino — sem modelo, recalculadas a cada consulta.';
+    return 'Estatísticas determinísticas sobre os últimos $days dias do histórico de aprovação deste espaço de trabalho — sem modelo, recalculadas a cada consulta.';
   }
 
   @override
@@ -10515,8 +10539,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String payRunCreatedPlain(String cfo) {
     String _temp0 = intl.Intl.selectLogic(cfo, {
-      'required':
-          'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
+      'required': 'Lote de pagamento criado. É necessária a aprovação do CFO antes da execução.',
       'other': 'Lote de pagamento criado.',
     });
     return '$_temp0';

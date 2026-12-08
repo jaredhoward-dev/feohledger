@@ -7,6 +7,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:feohledger_mobile/api/api_client.dart';
+import 'package:feohledger_mobile/config.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/login_screen.dart';
@@ -15,10 +16,10 @@ import 'package:feohledger_mobile/widgets/brand_mark.dart';
 /// Wraps the screen in a localized MaterialApp (defaults to `en`) so
 /// `AppLocalizations.of(context)` resolves and the English assertions hold.
 Widget _host(Widget home) => MaterialApp(
-      localizationsDelegates: appLocalizationsDelegates,
-      supportedLocales: AppLocalizations.supportedLocales,
-      home: home,
-    );
+  localizationsDelegates: appLocalizationsDelegates,
+  supportedLocales: AppLocalizations.supportedLocales,
+  home: home,
+);
 
 void main() {
   setUp(() {
@@ -26,17 +27,65 @@ void main() {
     ApiClient().debugConfigure();
   });
 
-  testWidgets('renders the tenant/email/password fields and Sign In button',
-      (tester) async {
+  testWidgets(
+    'renders the workspace/email/password fields and Sign In button',
+    (tester) async {
+      await tester.pumpWidget(_host(const LoginScreen()));
+
+      expect(find.widgetWithText(TextFormField, 'Workspace'), findsOneWidget);
+      expect(find.widgetWithText(TextFormField, 'Email'), findsOneWidget);
+      expect(find.widgetWithText(TextFormField, 'Password'), findsOneWidget);
+      expect(find.widgetWithText(FilledButton, 'Sign In'), findsOneWidget);
+      expect(find.byType(BrandMark), findsOneWidget);
+    },
+  );
+
+  testWidgets('the workspace field starts empty and says where its name comes '
+      'from', (tester) async {
     await tester.pumpWidget(_host(const LoginScreen()));
 
-    expect(find.widgetWithText(TextFormField, 'Tenant'), findsOneWidget);
-    expect(find.widgetWithText(TextFormField, 'Email'), findsOneWidget);
-    expect(find.widgetWithText(TextFormField, 'Password'), findsOneWidget);
-    expect(find.widgetWithText(FilledButton, 'Sign In'), findsOneWidget);
-    expect(find.byType(BrandMark), findsOneWidget);
-    // tenant defaults to 'acme' (value + hint both read "acme")
-    expect(find.text('acme'), findsWidgets);
+    final field = tester.widget<TextField>(
+      find.descendant(
+        of: find.widgetWithText(TextFormField, 'Workspace'),
+        matching: find.byType(TextField),
+      ),
+    );
+    // No demo slug: `acme` is the local seed's workspace, nobody's real one.
+    expect(field.controller!.text, isEmpty);
+    expect(find.text('acme'), findsNothing);
+    expect(field.decoration!.hintText, 'yourcompany');
+    // The domain is the configured public web host (FEOH_PUBLIC_WEB_URL,
+    // `https://feohledger.com` by default), not a literal in the screen.
+    expect(AppConfig.publicWebDomain, 'feohledger.com');
+    expect(
+      field.decoration!.helperText,
+      'The first part of your web address: yourcompany.feohledger.com',
+    );
+    expect(find.text(field.decoration!.helperText!), findsOneWidget);
+  });
+
+  testWidgets('the workspace helper is localized', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        locale: const Locale('de'),
+        localizationsDelegates: appLocalizationsDelegates,
+        supportedLocales: AppLocalizations.supportedLocales,
+        home: const LoginScreen(),
+      ),
+    );
+    await tester.pump();
+
+    expect(
+      find.widgetWithText(TextFormField, 'Arbeitsbereich'),
+      findsOneWidget,
+    );
+    expect(
+      find.text(
+        'Der erste Teil Ihrer Webadresse: '
+        'ihrefirma.${AppConfig.publicWebDomain}',
+      ),
+      findsOneWidget,
+    );
   });
 
   testWidgets('blocks submit and shows validation errors when email/password '
@@ -50,8 +99,6 @@ void main() {
 
     await tester.pumpWidget(_host(const LoginScreen()));
 
-    // Clear the prefilled tenant so all three are empty.
-    await tester.enterText(find.widgetWithText(TextFormField, 'Tenant'), '');
     await tester.tap(find.widgetWithText(FilledButton, 'Sign In'));
     await tester.pump();
 
@@ -66,26 +113,43 @@ void main() {
     await tester.pumpWidget(_host(const LoginScreen()));
 
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'Email'), 'demo@acme.com');
+      find.widgetWithText(TextFormField, 'Workspace'),
+      'acme',
+    );
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'Password'), 'wrong');
+      find.widgetWithText(TextFormField, 'Email'),
+      'demo@acme.com',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Password'),
+      'wrong',
+    );
     await tester.tap(find.widgetWithText(FilledButton, 'Sign In'));
     await tester.pumpAndSettle();
 
     expect(find.text('Invalid credentials'), findsOneWidget);
   });
 
-  testWidgets('busy: Sign In keeps an accessible name while it spins',
-      (tester) async {
+  testWidgets('busy: Sign In keeps an accessible name while it spins', (
+    tester,
+  ) async {
     final handle = tester.ensureSemantics();
     final held = Completer<http.Response>();
     ApiClient().debugConfigure(client: MockClient((req) => held.future));
 
     await tester.pumpWidget(_host(const LoginScreen()));
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'Email'), 'demo@acme.com');
+      find.widgetWithText(TextFormField, 'Workspace'),
+      'acme',
+    );
     await tester.enterText(
-        find.widgetWithText(TextFormField, 'Password'), 'demo');
+      find.widgetWithText(TextFormField, 'Email'),
+      'demo@acme.com',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Password'),
+      'demo',
+    );
     await tester.tap(find.widgetWithText(FilledButton, 'Sign In'));
     await tester.pump();
 

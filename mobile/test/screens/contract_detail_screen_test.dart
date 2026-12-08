@@ -20,6 +20,9 @@ import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/contract_detail_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
+import 'package:feohledger_mobile/widgets/kpi_card.dart';
+
+import '../support/layout_guard.dart';
 
 http.Response _json(Object body, [int status = 200]) => http.Response(
       jsonEncode(body),
@@ -302,5 +305,44 @@ void main() {
       expect(posts, ['/api/contracts/c1/cancel']);
       expect(find.text('Contract cancelled'), findsOneWidget);
     });
+  });
+
+  // The KPI cards were cut in half on a 360dp phone at the default text size
+  // (the Pay tab's grid; the spend summary here shares the card):
+  // test/support/layout_guard.dart.
+  group('on a 360dp phone', () {
+    setUpAll(loadRoboto);
+
+    for (final scale in phoneTextScales) {
+      testWidgets('no text is cut off at text scale $scale', (tester) async {
+        usePhone(tester, textScale: scale);
+        final body = _contractJson();
+        body['spend'] = {
+          'invoiced_total': 1234567.89,
+          'invoice_count': 128,
+          'spend_limit': 1000000,
+          'remaining': -234567.89,
+          'over_limit': true,
+        };
+        ApiClient().debugConfigure(
+          client: MockClient((req) async => _json(body)),
+        );
+
+        await tester.pumpWidget(MaterialApp(
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          home: const ContractDetailScreen(contractId: 'c1'),
+        ));
+        for (var i = 0;
+            i < 20 && find.text('Cleaning services').evaluate().isEmpty;
+            i++) {
+          await tester.pump(const Duration(milliseconds: 50));
+        }
+
+        await expectNoClippedTextWhileScrolling(tester);
+        // The spend cards were reached by the scroll above.
+        expect(find.byType(KpiCard, skipOffstage: false), findsNWidgets(2));
+      });
+    }
   });
 }

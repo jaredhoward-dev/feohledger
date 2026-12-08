@@ -14,6 +14,7 @@ import 'package:feohledger_mobile/utils/dates.dart';
 import 'package:feohledger_mobile/utils/money.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/kpi_card.dart';
+import 'package:feohledger_mobile/widgets/kpi_grid.dart';
 import 'package:feohledger_mobile/widgets/record_payment_dialog.dart';
 
 /// Format a server-supplied money display string in [currency].
@@ -138,8 +139,8 @@ String _runStatusLabel(AppLocalizations l, PaymentRun run) =>
 
 /// Payment queue + runs. Tab 1 lists approved invoices; the user ticks rows,
 /// picks a method per row, and creates a draft run. Tab 2 lists the runs and
-/// executes / cancels drafts. A KPI summary bar (total paid / pending /
-/// rebates / queue) sits above both. Gated to admin / ap_manager / cfo.
+/// executes / cancels drafts. The KPI summary cards (total paid / pending /
+/// rebates / queue) lead both tabs' lists and scroll away with them. Gated to admin / ap_manager / cfo.
 ///
 /// **Record-only tenants** (the no-rail pilot, backend decisions §251): the
 /// server's execution mode (`GET /api/payments/execution-mode`) decides
@@ -210,67 +211,62 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
           ],
         ),
       ),
-      body: Column(
-        children: [
-          _summaryBar(),
-          Expanded(
-            child: TabBarView(
-              controller: _tabs,
-              children: [_queueTab(), _runsTab()],
-            ),
-          ),
-        ],
+      body: TabBarView(
+        controller: _tabs,
+        children: [_queueTab(), _runsTab()],
       ),
     );
   }
 
-  // ── Summary KPI bar ────────────────────────────────────────────────
-  Widget _summaryBar() {
-    return ListenableBuilder(
-      listenable: PaymentQueueStore.instance,
-      builder: (context, _) {
-        final l = AppLocalizations.of(context);
-        final s = PaymentQueueStore.instance.summary;
-        if (s == null) return const SizedBox.shrink();
-        return Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
-          child: GridView.count(
-            crossAxisCount: 2,
-            shrinkWrap: true,
-            physics: const NeverScrollableScrollPhysics(),
-            mainAxisSpacing: 8,
-            crossAxisSpacing: 8,
-            childAspectRatio: 2.4,
-            children: [
-              KpiCard(
-                title: l.paySummaryTotalPaid,
-                value: _money(s.totalPaidDisplay, s.currency),
-                icon: Icons.check_circle,
-                color: Colors.green,
-              ),
-              KpiCard(
-                title: l.paySummaryPending,
-                value: _money(s.totalPendingDisplay, s.currency),
-                icon: Icons.hourglass_bottom,
-                color: Colors.orange,
-              ),
-              KpiCard(
-                title: l.paySummaryInQueue,
-                value: s.payableCount.toString(),
-                subtitle: l.paySummaryPaymentsSubtitle(s.paymentCount),
-                icon: Icons.payments,
-                color: Colors.blue,
-              ),
-              KpiCard(
-                title: l.paySummaryCardRebates,
-                value: _money(s.totalRebatesDisplay, s.currency),
-                icon: Icons.savings,
-                color: Colors.purple,
-              ),
-            ],
+  // ── Summary KPI cards ──────────────────────────────────────────────
+  /// The four payment figures, or `null` before the summary has loaded. They
+  /// lead each tab's list as a scrolling header (see [_withLeadingHeader])
+  /// rather than sitting fixed above both tabs: at a large text size four
+  /// cards are taller than half the screen, and a fixed bar would push the
+  /// rows, and the run bar under them, off it.
+  ///
+  /// Called from inside each tab's [PaymentQueueStore] listener, so it
+  /// rebuilds with the store.
+  Widget? _summary() {
+    final l = AppLocalizations.of(context);
+    final s = PaymentQueueStore.instance.summary;
+    if (s == null) return null;
+    return Padding(
+      key: const Key('pay-summary'),
+      padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+      // Content-sized cards, two across only when the figures fit on one
+      // line. A GridView with childAspectRatio 2.4 here fixed each card at
+      // ~68dp on a 360dp phone and cut every figure in half.
+      child: KpiGrid(
+        spacing: 8,
+        cards: [
+          KpiCard(
+            title: l.paySummaryTotalPaid,
+            value: _money(s.totalPaidDisplay, s.currency),
+            icon: Icons.check_circle,
+            color: Colors.green,
           ),
-        );
-      },
+          KpiCard(
+            title: l.paySummaryPending,
+            value: _money(s.totalPendingDisplay, s.currency),
+            icon: Icons.hourglass_bottom,
+            color: Colors.orange,
+          ),
+          KpiCard(
+            title: l.paySummaryInQueue,
+            value: s.payableCount.toString(),
+            subtitle: l.paySummaryPaymentsSubtitle(s.paymentCount),
+            icon: Icons.payments,
+            color: Colors.blue,
+          ),
+          KpiCard(
+            title: l.paySummaryCardRebates,
+            value: _money(s.totalRebatesDisplay, s.currency),
+            icon: Icons.savings,
+            color: Colors.purple,
+          ),
+        ],
+      ),
     );
   }
 
@@ -315,13 +311,16 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
     );
   }
 
-  /// [body] with the record-only note (when there is one) as a header that
-  /// scrolls away with the list rather than holding height above it.
-  Widget _withLeadingBanner(Widget body) {
-    final banner = _recordOnlyBanner();
-    if (banner == null) return body;
+  /// [body] with the summary cards and the record-only note (each when there
+  /// is one) as a header that scrolls away with the list rather than holding
+  /// height above it.
+  Widget _withLeadingHeader(Widget body) {
+    final headers = [?_summary(), ?_recordOnlyBanner()];
+    if (headers.isEmpty) return body;
     return NestedScrollView(
-      headerSliverBuilder: (context, _) => [SliverToBoxAdapter(child: banner)],
+      headerSliverBuilder: (context, _) => [
+        for (final header in headers) SliverToBoxAdapter(child: header),
+      ],
       body: body,
     );
   }
@@ -337,7 +336,7 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
         return Column(
           children: [
             Expanded(
-              child: _withLeadingBanner(
+              child: _withLeadingHeader(
                 AsyncListBody<PaymentQueueItem>(
                   items: store.queue,
                   loading: store.loading,
@@ -441,19 +440,21 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
+              // A Wrap, not a Row: number, due date and the rail control
+              // overran a 360dp row by 25dp at 130% text. Each now moves to
+              // the next line when it doesn't fit.
+              Wrap(
+                spacing: 12,
+                runSpacing: 4,
+                crossAxisAlignment: WrapCrossAlignment.center,
                 children: [
-                  Flexible(
-                    child: Text(
-                      item.invoiceNumber,
-                      style: TextStyle(
-                        color: Colors.grey.shade700,
-                        fontSize: 13,
-                      ),
-                      overflow: TextOverflow.ellipsis,
+                  Text(
+                    item.invoiceNumber,
+                    style: TextStyle(
+                      color: Colors.grey.shade700,
+                      fontSize: 13,
                     ),
                   ),
-                  const SizedBox(width: 12),
                   Text(
                     dueText,
                     style: TextStyle(
@@ -463,7 +464,6 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
                       fontSize: 12,
                     ),
                   ),
-                  const Spacer(),
                   // A pinned row shows the rail it is fixed to instead of a
                   // picker — offering four options where the backend accepts
                   // one is offering a choice that doesn't exist.
@@ -698,7 +698,7 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
         final l = AppLocalizations.of(context);
         final store = PaymentQueueStore.instance;
         final loadError = store.runsLoadError;
-        return _withLeadingBanner(
+        return _withLeadingHeader(
           AsyncListBody<PaymentRun>(
             items: store.runs,
             loading: store.runsLoading,
