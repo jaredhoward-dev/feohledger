@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from tests.members import membership_double
 from tests.sealed_fakes import sealed_user_seed
 from tests.test_webauthn import RP_ID, SoftAuthenticator, _challenge_from_options
 
@@ -45,7 +46,7 @@ def _fake_user(*, mfa_enabled: bool = False):
     user_id, org_id = uuid.uuid4(), uuid.uuid4()
     # Acting through its home membership (#614 Phase 2): `workspace_id` and
     # `roles` are that membership's, as on a resolved request user.
-    membership = SimpleNamespace(
+    membership = membership_double(
         id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True, roles=[]
     )
     return SimpleNamespace(

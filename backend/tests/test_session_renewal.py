@@ -39,6 +39,7 @@ from app.api import auth as auth_api
 from app.api.deps import create_access_token_with_jti, get_authenticated_user, get_current_user
 from app.config import settings
 from app.utils import jwt_hs256
+from tests.members import membership_double
 from tests.test_session_management import FakeRedis
 
 # Logout writes an auth audit row through its own sessions (tests/conftest.py).
@@ -118,7 +119,7 @@ def _account(**overrides):
     account = _Account(**values)
     # The membership the session acts through: in the account's home, as
     # every Phase 2 account has.
-    account.home_membership = SimpleNamespace(
+    account.home_membership = membership_double(
         id=uuid.uuid4(),
         user_id=account_id,
         organization_id=ORG_ID,

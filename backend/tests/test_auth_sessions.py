@@ -28,7 +28,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
+from app.models.user import User
 from app.utils import jwt_hs256
+from tests.members import membership_double
 from tests.test_session_management import FakeRedis
 
 # Mock-DB tests: session revocation writes an auth audit row through its own control-plane/tenant
@@ -139,10 +141,11 @@ async def test_get_current_user_stashes_the_requesting_jti():
             "exp": datetime.now(UTC) + timedelta(seconds=300),
         },
     )
-    fake_user = SimpleNamespace(id=uuid.uuid4(), is_active=True, organization_id=ORG_ID)
+    # A real (transient) account: the resolver reads its `roles` property.
+    fake_user = User(id=uuid.uuid4(), is_active=True, organization_id=ORG_ID)
     # The token's membership (#614 Phase 2), answered for the resolver's
     # second read.
-    membership = SimpleNamespace(
+    membership = membership_double(
         id=uuid.uuid4(),
         user_id=fake_user.id,
         organization_id=ORG_ID,

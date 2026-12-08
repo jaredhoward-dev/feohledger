@@ -30,6 +30,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.schemas.auth import SENSITIVE_STEP_UP_OPERATIONS
+from tests.members import membership_double
 from tests.sealed_fakes import sealed_user_seed
 from tests.test_webauthn import (
     RP_ID,
@@ -52,7 +53,7 @@ def _sso_only_user():
     user_id, org_id = uuid.uuid4(), uuid.uuid4()
     # Acting through its home membership (#614 Phase 2): `workspace_id` and
     # `roles` are that membership's, as on a resolved request user.
-    membership = SimpleNamespace(
+    membership = membership_double(
         id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True, roles=[]
     )
     return SimpleNamespace(

@@ -31,7 +31,9 @@ from joserfc import jwt
 from joserfc.jwk import OctKey
 
 from app.config import settings
+from app.models.user import User
 from app.utils import jwt_hs256
+from tests.members import membership_double
 
 #: A membership its person has already signed in through (#614 Phase 3: the
 #: first sign-in stamps `accepted_at`, which the auth resolver reads).
@@ -65,7 +67,7 @@ def _resolver_db(user, org_id) -> AsyncMock:
     """A control session for `get_authenticated_user`: the account read
     answers ``user``, the session-membership read (#614 Phase 2) an active
     membership of it in ``org_id``."""
-    membership = SimpleNamespace(
+    membership = membership_double(
         id=uuid.uuid4(),
         user_id=user.id,
         organization_id=org_id,
@@ -245,7 +247,8 @@ async def test_employee_endpoint_treats_missing_typ_as_user():
 
     # get_current_user computes user.effective_permissions from the session
     # membership's roles, so the resolver also reads that membership.
-    fake_user = SimpleNamespace(id=user_id, is_active=True, organization_id=uuid.uuid4())
+    # A real (transient) account: the resolver reads its `roles` property.
+    fake_user = User(id=user_id, is_active=True, organization_id=uuid.uuid4())
     db = _resolver_db(fake_user, uuid.UUID(payload["org"]))
 
     with patch("app.api.deps.is_token_blocked", AsyncMock(return_value=False)):

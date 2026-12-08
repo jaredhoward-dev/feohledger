@@ -18,6 +18,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.services.sso import is_sso_only, sso_only_requested
+from tests.members import membership_double
 from tests.sealed_fakes import opened_user_seed, sealed_user_seed
 
 # Plan-gated surface (docs/decisions.md §253/§258): realdb tests run with the
@@ -185,7 +186,7 @@ def _user_with_password(pw: str):
     user_id, org_id = uuid.uuid4(), uuid.uuid4()
     # Its home membership (#614 Phase 2): what login enters, and what a
     # resolved request user acts through (`workspace_id`).
-    membership = SimpleNamespace(
+    membership = membership_double(
         id=uuid.uuid4(),
         user_id=user_id,
         organization_id=org_id,
@@ -294,10 +295,14 @@ def _account_with_totp(pw: str):
 
 def _control_db(org):
     """Serves the two lookups a step-up makes: the account's passkeys (none —
-    read through `scalars()`) and its organization (`scalar_one_or_none()`)."""
+    read through `scalars()`) and its organization (`scalar_one_or_none()`).
+    The row reads `/me`'s no-admin notice makes (the workspace's admins, its
+    owner context, through `all()` / `first()`) answer no rows."""
     result = MagicMock()
     result.scalars.return_value.all.return_value = []
     result.scalar_one_or_none.return_value = org
+    result.all.return_value = []
+    result.first.return_value = None
     db = AsyncMock()
     db.execute = AsyncMock(return_value=result)
     db.commit = AsyncMock()

@@ -64,9 +64,13 @@ def _fake_user(
 
 
 def _db_returning_org(org):
-    """Mock the control session for an org lookup inside disable_mfa."""
+    """Mock the control session for an org lookup inside disable_mfa, and for
+    the row reads `/me`'s no-admin notice makes (the workspace's admins and
+    its owner context): those answer no rows, a workspace with no admin."""
     result = MagicMock()
     result.scalar_one_or_none = MagicMock(return_value=org)
+    result.all = MagicMock(return_value=[])
+    result.first = MagicMock(return_value=None)
     db = AsyncMock()
     db.execute = AsyncMock(return_value=result)
     db.commit = AsyncMock()
@@ -329,11 +333,7 @@ async def test_enroll_mfa_verify_with_correct_code_flips_on():
     user = _fake_user(mfa_secret=None, mfa_enabled=False)
     await mfa_service.stash_pending_totp_secret(user.id, "JBSWY3DPEHPK3PXPJBSWY3DPEHPK3PXP")
 
-    result = MagicMock()
-    result.scalar_one_or_none = MagicMock(return_value=org)
-    db = AsyncMock()
-    db.execute = AsyncMock(return_value=result)
-    db.commit = AsyncMock()
+    db = _db_returning_org(org)
 
     with (
         patch("app.api.auth.settings.mfa_enabled", True),

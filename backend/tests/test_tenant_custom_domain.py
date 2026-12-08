@@ -23,6 +23,7 @@ import pytest
 from fastapi import HTTPException
 
 from app.utils import jwt_hs256
+from tests.members import membership_double
 
 #: A membership its person has already signed in through (#614 Phase 3: the
 #: first sign-in stamps `accepted_at`, which the auth resolver reads).
@@ -56,7 +57,7 @@ def _ctrl_db_returning(org):
     Organization, the session-membership read (#614 Phase 2) one in force."""
     from app.models.membership import Membership
 
-    membership = SimpleNamespace(id=uuid.uuid4(), is_active=True, accepted_at=_JOINED)
+    membership = membership_double(id=uuid.uuid4(), is_active=True, accepted_at=_JOINED)
 
     async def _execute(stmt, *args, **kwargs):
         entity = stmt.column_descriptions[0].get("entity")
