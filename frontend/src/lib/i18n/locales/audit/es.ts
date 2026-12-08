@@ -455,4 +455,6 @@ export const messages = {
 	'audit.action.user.independence_confirmed': "Administrador confirmado como propio del espacio de trabajo",
 	'audit.action.config.discarded': "Ajuste suspendido descartado",
 	'audit.action.partner.owner_invitation_resent': "Enlace nuevo enviado al propietario del cliente",
+	'audit.action.workspace.owner_confirmed': "Propiedad confirmada por su propietario",
+	'audit.action.config.suspended': "Ajustes suspendidos al terminar una membresía",
 } satisfies AuditMessages;

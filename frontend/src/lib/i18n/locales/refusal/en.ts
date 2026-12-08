@@ -494,4 +494,10 @@ export const enRefusal = {
 	'refusal.adminAlreadyIndependent': "This person already counts as one of the workspace's own admins.",
 	'refusal.configReconfirmRequiresIndependent': "Only the workspace's owner or one of its own admins can confirm this setting again.",
 	'refusal.partnerOwnerAlreadyJoined': "This workspace's owner has already joined, so there is no link to send.",
+	'refusal.workspaceOwnerAccountProtected': "Only the workspace's owner can change their own email address, reset their password or end their sessions.",
+	'refusal.workspaceOwnerConfirmed': "You have already confirmed that this workspace is yours.",
+	'refusal.ownerConfirmPartnerHeld': "Your access to this workspace comes through a partner, so you cannot confirm it as yours. The client's own person confirms it once they own it.",
+	'refusal.partnerMemberNotConfirmable': "This person's access comes through a partner, so they cannot count as one of the workspace's own people. Invite them yourself if they should.",
+	'refusal.credentialSuspended': "These provider credentials are paused because the person who last set them can no longer vouch for them. The workspace's owner or one of its own admins confirms them on Suspended settings first. Nothing was sent.",
+	'erpRefusal.credentialSuspended': "The ERP credentials are paused because the person who last set them can no longer vouch for them, so nothing was sent. The workspace's owner or one of its own admins confirms them on Suspended settings, then retry.",
 };

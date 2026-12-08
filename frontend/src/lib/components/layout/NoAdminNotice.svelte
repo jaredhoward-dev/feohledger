@@ -14,14 +14,20 @@
 	import { auth, type StepUpProof } from '#lib/stores/auth.svelte.ts';
 	import { ensureSlices, m } from '#lib/i18n/store.svelte.ts';
 	import AccountStepUpDialog from '#lib/components/ui/AccountStepUpDialog.svelte';
-	import { requestAdminRecovery } from '#lib/api/workspaceOwner.ts';
+	import { confirmOwnership, requestAdminRecovery } from '#lib/api/workspaceOwner.ts';
+	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { formatDate } from '#lib/utils/time.ts';
 
 	let ready = $state(false);
 	const canRecover = $derived(auth.user?.can_recover_admin === true);
 	// No INDEPENDENT admin is left, even while admins a partner's team granted
 	// remain (decisions §703): the backend's one definition.
-	const show = $derived(auth.user?.workspace_without_admin === true || canRecover);
+	// The owner of a workspace a partner named them owner of confirms it is
+	// theirs first (decisions §703): until then they are not its own admin.
+	const confirmOwner = $derived(auth.user?.owner_confirmation_needed === true);
+	const show = $derived(
+		auth.user?.workspace_without_admin === true || canRecover || confirmOwner
+	);
 	const dependentOnly = $derived(auth.user?.no_admin_dependent_only === true);
 	const lead = $derived(dependentOnly ? m('org.noAdmin.leadDependent') : m('org.noAdmin.lead'));
 	const next = $derived.by(() => {
@@ -36,6 +42,14 @@
 	});
 
 	let dialogOpen = $state(false);
+	let confirmOpen = $state(false);
+
+	async function confirm(proof: StepUpProof) {
+		await confirmOwnership(proof);
+		confirmOpen = false;
+		toast(m('org.ownerConfirm.done'), 'success');
+		await auth.fetchUser();
+	}
 	/** Where the confirmation link went and until when; or that it did not go. */
 	let sent = $state<{ email: string; expiresAt: string } | 'not_sent' | null>(null);
 
@@ -61,7 +75,17 @@
 
 {#if show && ready}
 	<div class="no-admin-notice" role="status" data-testid="no-admin-notice">
-		{#if canRecover}
+		{#if confirmOwner}
+			<p data-testid="owner-confirm-notice">{m('org.ownerConfirm.notice')}</p>
+			<button
+				type="button"
+				class="btn-primary"
+				data-testid="owner-confirm-open"
+				onclick={() => (confirmOpen = true)}
+			>
+				{m('org.ownerConfirm.action')}
+			</button>
+		{:else if canRecover}
 			<p>
 				{dependentOnly ? m('org.noAdmin.ownerNoticeDependent') : m('org.noAdmin.ownerNotice')}
 			</p>
@@ -87,6 +111,21 @@
 			<p>{lead} {next}</p>
 		{/if}
 	</div>
+{/if}
+
+{#if confirmOwner}
+	<AccountStepUpDialog
+		open={confirmOpen}
+		operation="workspace_owner_confirm"
+		title={m('org.ownerConfirm.title')}
+		confirmLabel={m('org.ownerConfirm.action')}
+		busyLabel={m('org.ownerConfirm.busy')}
+		testId="owner-confirm-dialog"
+		submit={confirm}
+		oncancel={() => (confirmOpen = false)}
+	>
+		<p class="modal-hint">{m('org.ownerConfirm.body')}</p>
+	</AccountStepUpDialog>
 {/if}
 
 {#if canRecover}

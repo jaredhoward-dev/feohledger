@@ -1,4 +1,5 @@
 import type { AdminUser, PermissionCatalogEntry, Role } from '#lib/types/admin.ts';
+import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 import { api } from '#lib/api.ts';
 import { withSensitiveStepUp } from '#lib/stores/sensitiveStepUp.svelte.ts';
 import { appendUnique } from '#lib/utils/pagination.ts';
@@ -210,16 +211,24 @@ function createAdminStore() {
 			email: string;
 			is_active: boolean;
 			role_names: string[];
-		}>
+		}>,
+		accountStepUp?: StepUpProof
 	): Promise<AdminUser> {
 		// Adding admin / ap_manager / cfo, or a custom role holding catalog
-		// permissions, asks for a second factor (decisions §678).
-		const updated = await withSensitiveStepUp('admin_role_grant', (stepUp) =>
-			api.patch<AdminUser>(
-				`/api/admin/users/${id}`,
-				stepUp ? { ...changes, step_up: stepUp } : changes
-			)
-		);
+		// permissions, asks for a second factor (decisions §678). The owner
+		// changing their own address brings the ACCOUNT step-up instead
+		// (`ui/AccountStepUpDialog`, decisions §703).
+		const updated = accountStepUp
+			? await api.patch<AdminUser>(`/api/admin/users/${id}`, {
+					...changes,
+					step_up: accountStepUp
+				})
+			: await withSensitiveStepUp('admin_role_grant', (stepUp) =>
+					api.patch<AdminUser>(
+						`/api/admin/users/${id}`,
+						stepUp ? { ...changes, step_up: stepUp } : changes
+					)
+				);
 		usersSequence.supersedeInFlight();
 		users = users.map((u) => (u.id === id ? updated : u));
 		return updated;

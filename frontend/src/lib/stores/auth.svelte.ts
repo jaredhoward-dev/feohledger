@@ -40,6 +40,8 @@ export type StepUpOperation =
 	| 'workspace_admin_recovery'
 	| 'membership_leave'
 	| 'workspace_owner_claim'
+	| 'workspace_owner_account'
+	| 'workspace_owner_confirm'
 	| 'admin_independence_confirm'
 	| 'config_reconfirm'
 	| 'config_discard';
@@ -141,6 +143,14 @@ interface User {
 	// `layout/OwnerClaimNotice` shows it with Cancel.
 	owner_claim_by?: string | null;
 	owner_claim_completes_at?: string | null;
+	// The owner of a workspace a partner named them owner of, who has not
+	// confirmed it as theirs yet (decisions §703): `layout/NoAdminNotice`
+	// offers "Confirm ownership" (`POST /api/organization/owner/confirm`).
+	owner_confirmation_needed?: boolean;
+	// Money roles held until the workspace confirms this person (a partner's
+	// team member who added them left, decisions §703). Not in `roles`
+	// meanwhile. `layout/HeldRolesNotice` names them.
+	held_roles?: string[];
 }
 
 interface TokenResponse {

@@ -21,6 +21,17 @@ export function transferOwnership(
 	});
 }
 
+/** The owner of a workspace a partner named them owner of confirms it is
+ *  theirs (decisions §703); from then they count as its own admin.
+ *  `409 workspace_owner_confirmed` when already done,
+ *  `409 owner_confirm_partner_held` for an owner whose access is the
+ *  partner's. */
+export function confirmOwnership(stepUp: StepUpProof): Promise<{ confirmed: boolean }> {
+	return api.post<{ confirmed: boolean }>('/api/organization/owner/confirm', {
+		step_up: stepUp
+	});
+}
+
 /** Ask for an admin-recovery link: the owner of a workspace with no active
  *  admin is emailed a single-use confirmation link (`409 workspace_has_admin`
  *  when an admin exists). `expires_at` is when the link stops working. */

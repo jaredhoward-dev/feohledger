@@ -155,8 +155,10 @@
 	const callerIsOwner = $derived(auth.user?.is_owner === true);
 	// Who may confirm a partner-granted admin as the client's own (decisions
 	// §703): the owner, or an admin who is independent themselves.
+	// The owner counts only once they are the client's own (a partner-named
+	// owner confirms first): the server's `independent` flag on their row.
 	const callerCanConfirm = $derived(
-		callerIsOwner || adminStore.users.some((u) => u.id === auth.user?.id && u.independent === true)
+		adminStore.users.some((u) => u.id === auth.user?.id && u.independent === true)
 	);
 
 	/** An active admin a partner's team made admin and nobody has confirmed. */
@@ -167,6 +169,16 @@
 			user.independent !== true &&
 			user.roles.some((r) => r.name === 'admin')
 		);
+	}
+
+	/** Money roles held because a partner's team member who added them left
+	 *  (decisions §703): released by the same confirmation. */
+	function heldRoles(user: AdminUser): string[] {
+		return user.held_roles ?? [];
+	}
+
+	function needsConfirm(user: AdminUser): boolean {
+		return dependentAdmin(user) || heldRoles(user).length > 0;
 	}
 
 	let confirmingId = $state<string | null>(null);
@@ -275,14 +287,36 @@
 		await Promise.all([adminStore.fetchUsers({ search }).catch(() => {}), auth.fetchUser()]);
 	}
 
-	/** The owner's admin role, on the owner's row, viewed by someone else. */
+	/** The owner's admin role, on the owner's row, viewed by someone who may
+	 *  not take it: anyone but the owner and the workspace's own (independent)
+	 *  admins (decisions §703, money-path review M1b). */
 	function adminRoleLocked(role: { name: string }): boolean {
 		return (
 			role.name === 'admin' &&
 			!!editingUser?.is_owner &&
 			!callerIsOwner &&
+			!callerIndependent &&
 			editingUser.roles.some((r) => r.name === 'admin')
 		);
+	}
+
+	/** The owner's own account fields, viewed by anyone but the owner. */
+	const ownerAccountLocked = $derived(
+		!!editingUser?.is_owner && editingUser.id !== auth.user?.id
+	);
+
+	// The owner changing their own address proves it with the account step-up.
+	let ownerEmailChange = $state<{ id: string; changes: Parameters<typeof adminStore.updateUser>[1] } | null>(
+		null
+	);
+	async function submitOwnerEmail(proof: StepUpProof) {
+		const pending = ownerEmailChange;
+		if (!pending) return;
+		await adminStore.updateUser(pending.id, pending.changes, proof);
+		ownerEmailChange = null;
+		editingUser = null;
+		toast(m('admin.users.toast.updated'), 'success');
+		await auth.fetchUser();
 	}
 
 	// Bulk delete refuses the whole batch when it names the owner, so the
@@ -411,6 +445,10 @@
 			const after = [...editRoles].sort();
 			if (before.length !== after.length || before.some((r, i) => r !== after[i])) {
 				changes.role_names = editRoles;
+			}
+			if (changes.email && original.is_owner && isSelf(original.id)) {
+				ownerEmailChange = { id: original.id, changes };
+				return;
 			}
 			if (Object.keys(changes).length > 0) {
 				await adminStore.updateUser(original.id, changes);
@@ -678,6 +716,11 @@
 							>{m('admin.users.dependentAdmin')}</span
 						>
 					{/if}
+					{#if heldRoles(user).length > 0}
+						<span class="sub-note" data-testid="user-held-roles" title={m('admin.users.heldRolesTitle')}
+							>{m('admin.users.heldRoles', { roles: heldRoles(user).map(roleLabel).join(', ') })}</span
+						>
+					{/if}
 				</td>
 				<td
 					class="date-cell"
@@ -685,7 +728,7 @@
 					>{formatDate(user.created_at)}</td
 				>
 				<td class="actions">
-					{#if callerCanConfirm && dependentAdmin(user)}
+					{#if callerCanConfirm && needsConfirm(user)}
 						<RowAction
 							busy={confirmingId === user.id}
 							disabled={confirmingId !== null && confirmingId !== user.id}
@@ -694,7 +737,9 @@
 								handleConfirmIndependent(user);
 							}}
 						>
-							{m('admin.users.row.confirmIndependent')}
+							{dependentAdmin(user)
+								? m('admin.users.row.confirmIndependent')
+								: m('admin.users.row.confirmHeld')}
 						</RowAction>
 					{/if}
 					{#if !user.is_owner}
@@ -705,7 +750,7 @@
 					<!-- Not on yourself (that is Sign out) nor on an inactive account
 					     (deactivating already ended its sessions). The panel only
 					     mounts for `user.manage`, the route's own permission. -->
-					{#if !isSelf(user.id) && user.is_active}
+					{#if !isSelf(user.id) && user.is_active && !user.is_owner}
 						<RowAction
 							variant="danger"
 							armed={confirmRevokeId === user.id}
@@ -856,15 +901,26 @@
 			</label>
 			<label>
 				<span>{m('admin.users.field.email')}</span>
-				<input type="email" bind:value={editEmail} required />
+				<input
+					type="email"
+					bind:value={editEmail}
+					required
+					readonly={ownerAccountLocked}
+					aria-describedby={ownerAccountLocked ? 'owner-account-locked' : undefined}
+				/>
 			</label>
+			{#if ownerAccountLocked}
+				<p class="modal-hint" id="owner-account-locked" data-testid="owner-account-locked">
+					{m('admin.users.ownerAccountLocked')}
+				</p>
+			{/if}
 			<!-- No password input here, deliberately (#566). A typed password was
 			     one the admin kept knowing, and a password field in this form got
 			     the ADMIN's own saved password autofilled into it, so saving a
 			     rename silently reset the user's credential. The reset clears the
 			     password and emails the user a set-password link. Not offered
 			     on your own account — that is /profile's change-password. -->
-			{#if !isSelf(editingUser.id)}
+			{#if !isSelf(editingUser.id) && !editingUser.is_owner}
 				<fieldset class="action-fieldset">
 					<legend>{editingUser.pending ? m('admin.users.field.signInLink') : m('admin.users.field.password')}</legend>
 					<p class="modal-hint">{editingUser.pending ? m('admin.users.resend.hint') : m('admin.users.reset.hint')}</p>
@@ -951,6 +1007,22 @@
 >
 	<p class="modal-hint">
 		{m('admin.users.claim.body', { name: ownerRow?.full_name ?? '' })}
+	</p>
+</AccountStepUpDialog>
+
+<!-- The owner's own new address: their account step-up -->
+<AccountStepUpDialog
+	open={ownerEmailChange !== null}
+	operation="workspace_owner_account"
+	title={m('admin.users.ownerEmail.title')}
+	confirmLabel={m('admin.users.ownerEmail.confirm')}
+	busyLabel={m('admin.users.ownerEmail.busy')}
+	testId="owner-email-dialog"
+	submit={submitOwnerEmail}
+	oncancel={() => (ownerEmailChange = null)}
+>
+	<p class="modal-hint">
+		{m('admin.users.ownerEmail.body', { email: ownerEmailChange?.changes.email ?? '' })}
 	</p>
 </AccountStepUpDialog>
 

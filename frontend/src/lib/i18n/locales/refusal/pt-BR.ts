@@ -496,4 +496,10 @@ export const messages = {
 	'refusal.adminAlreadyIndependent': "Esta pessoa já conta como administrador próprio do espaço de trabalho.",
 	'refusal.configReconfirmRequiresIndependent': "Somente o proprietário do espaço de trabalho ou um dos seus próprios administradores pode confirmar esta configuração novamente.",
 	'refusal.partnerOwnerAlreadyJoined': "O proprietário deste espaço de trabalho já entrou, então não há link a enviar.",
+	'refusal.workspaceOwnerAccountProtected': "Só o proprietário do espaço de trabalho pode alterar o próprio e-mail, redefinir a própria senha ou encerrar as próprias sessões.",
+	'refusal.workspaceOwnerConfirmed': "Você já confirmou que este espaço de trabalho é seu.",
+	'refusal.ownerConfirmPartnerHeld': "Seu acesso a este espaço de trabalho vem de um parceiro, então você não pode confirmá-lo como seu. A pessoa do próprio cliente confirma quando for a proprietária.",
+	'refusal.partnerMemberNotConfirmable': "O acesso desta pessoa vem de um parceiro, então ela não pode contar como alguém do próprio espaço de trabalho. Convide-a você mesmo, se for o caso.",
+	'refusal.credentialSuspended': "Estas credenciais do provedor estão pausadas porque quem as definiu por último não pode mais responder por elas. O proprietário ou um dos administradores do próprio espaço as confirma primeiro em Configurações suspensas. Nada foi enviado.",
+	'erpRefusal.credentialSuspended': "As credenciais do ERP estão pausadas porque quem as definiu por último não pode mais responder por elas, então nada foi enviado. O proprietário ou um administrador do próprio espaço as confirma em Configurações suspensas; depois tente de novo.",
 } satisfies RefusalMessages;

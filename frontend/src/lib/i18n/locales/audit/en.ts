@@ -460,4 +460,6 @@ export const enAudit = {
 	'audit.action.user.independence_confirmed': "Admin confirmed as the workspace's own",
 	'audit.action.config.discarded': "Suspended setting discarded",
 	'audit.action.partner.owner_invitation_resent': "Client owner sent a new link",
+	'audit.action.workspace.owner_confirmed': "Workspace ownership confirmed by its owner",
+	'audit.action.config.suspended': "Settings suspended when a membership ended",
 };

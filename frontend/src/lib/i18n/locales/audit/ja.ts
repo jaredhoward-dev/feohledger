@@ -455,4 +455,6 @@ export const messages = {
 	'audit.action.user.independence_confirmed': "管理者をワークスペース自身の管理者として確認",
 	'audit.action.config.discarded': "停止中の設定を破棄",
 	'audit.action.partner.owner_invitation_resent': "クライアントのオーナーに新しいリンクを送信",
+	'audit.action.workspace.owner_confirmed': "オーナーが所有権を確認",
+	'audit.action.config.suspended': "メンバーシップ終了に伴い設定を一時停止",
 } satisfies AuditMessages;

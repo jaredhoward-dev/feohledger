@@ -58,6 +58,9 @@ export interface AdminUser {
 	 *  as the client's own, or not made admin by a partner's team (decisions
 	 *  §703). False for every other row. */
 	independent?: boolean;
+	/** Money roles held until the owner or an independent admin confirms this
+	 *  person: a partner's team member who added them left (decisions §703). */
+	held_roles?: string[];
 }
 
 /**

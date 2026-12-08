@@ -455,4 +455,6 @@ export const messages = {
 	'audit.action.user.independence_confirmed': "Admin als eigener Admin des Arbeitsbereichs bestätigt",
 	'audit.action.config.discarded': "Ausgesetzte Einstellung verworfen",
 	'audit.action.partner.owner_invitation_resent': "Neuer Link an den Inhaber des Kunden gesendet",
+	'audit.action.workspace.owner_confirmed': "Inhaberschaft vom Inhaber bestätigt",
+	'audit.action.config.suspended': "Einstellungen beim Ende einer Mitgliedschaft ausgesetzt",
 } satisfies AuditMessages;

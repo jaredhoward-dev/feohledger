@@ -496,4 +496,10 @@ export const messages = {
 	'refusal.adminAlreadyIndependent': "Diese Person zählt bereits als eigener Admin des Arbeitsbereichs.",
 	'refusal.configReconfirmRequiresIndependent': "Nur der Inhaber des Arbeitsbereichs oder einer seiner eigenen Admins kann diese Einstellung erneut bestätigen.",
 	'refusal.partnerOwnerAlreadyJoined': "Der Inhaber dieses Arbeitsbereichs ist bereits beigetreten; es gibt keinen Link zu senden.",
+	'refusal.workspaceOwnerAccountProtected': "Nur der Inhaber des Arbeitsbereichs kann seine eigene E-Mail-Adresse ändern, sein Passwort zurücksetzen oder seine Sitzungen beenden.",
+	'refusal.workspaceOwnerConfirmed': "Sie haben bereits bestätigt, dass dieser Arbeitsbereich Ihnen gehört.",
+	'refusal.ownerConfirmPartnerHeld': "Ihr Zugang zu diesem Arbeitsbereich besteht über einen Partner, daher können Sie ihn nicht als Ihren bestätigen. Die eigene Person des Kunden bestätigt ihn, sobald sie Inhaber ist.",
+	'refusal.partnerMemberNotConfirmable': "Der Zugang dieser Person besteht über einen Partner, daher zählt sie nicht zu den eigenen Personen des Arbeitsbereichs. Laden Sie sie selbst ein, wenn sie dazugehören soll.",
+	'refusal.credentialSuspended': "Diese Anbieter-Zugangsdaten sind pausiert, weil die Person, die sie zuletzt gesetzt hat, nicht mehr für sie bürgen kann. Der Inhaber oder ein eigener Admin des Arbeitsbereichs bestätigt sie zuerst unter Ausgesetzte Einstellungen. Es wurde nichts gesendet.",
+	'erpRefusal.credentialSuspended': "Die ERP-Zugangsdaten sind pausiert, weil die Person, die sie zuletzt gesetzt hat, nicht mehr für sie bürgen kann; es wurde nichts gesendet. Der Inhaber oder ein eigener Admin bestätigt sie unter Ausgesetzte Einstellungen, dann erneut versuchen.",
 } satisfies RefusalMessages;

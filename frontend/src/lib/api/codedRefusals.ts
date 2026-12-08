@@ -1130,6 +1130,16 @@ const BUILDERS: Record<string, Builder> = {
 	independent_admin_required: fixed('refusal.independentAdminRequired'),
 	admin_already_independent: fixed('refusal.adminAlreadyIndependent'),
 	config_reconfirm_requires_independent: fixed('refusal.configReconfirmRequiresIndependent'),
+	// Round 3 hardening of the owner model (decisions §703): the owner's own
+	// account, the owner's confirmation, a partner's member who cannot be
+	// confirmed, and a money dispatch refused on a suspended credential (an
+	// ERP push's own sentence names the ERP).
+	workspace_owner_account_protected: fixed('refusal.workspaceOwnerAccountProtected'),
+	workspace_owner_confirmed: fixed('refusal.workspaceOwnerConfirmed'),
+	owner_confirm_partner_held: fixed('refusal.ownerConfirmPartnerHeld'),
+	partner_member_not_confirmable: fixed('refusal.partnerMemberNotConfirmable'),
+	credential_suspended: (p, t) =>
+		p.block === 'erp' ? t('erpRefusal.credentialSuspended') : t('refusal.credentialSuspended'),
 	partner_owner_already_joined: fixed('refusal.partnerOwnerAlreadyJoined'),
 	signup_email_account_removed: fixed('refusal.signupEmailAccountRemoved'),
 	membership_leave_only_workspace: fixed('refusal.membershipLeaveOnlyWorkspace'),

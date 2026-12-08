@@ -49,7 +49,8 @@
 
 	const REASON: Record<string, MessageKey> = {
 		partner_staff_removed: 'org.suspendedConfig.reason.staffRemoved',
-		partner_detached: 'org.suspendedConfig.reason.detached'
+		partner_detached: 'org.suspendedConfig.reason.detached',
+		member_ended: 'org.suspendedConfig.reason.memberEnded'
 	};
 
 	/** A person as the roster shows them: name and address. */
