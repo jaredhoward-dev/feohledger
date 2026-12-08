@@ -67,6 +67,17 @@ OWNER_PROTECTED_MESSAGE = (
 )
 OWNER_PROTECTED_SELF_MESSAGE = "You own this workspace. Transfer ownership to another member first."
 OWNER_ONLY_MESSAGE = "Only the workspace's owner can do this."
+
+
+def owner_close_only_message() -> str:
+    from app.config import settings
+
+    return (
+        "Only the workspace's owner can close it. If it has no owner, FeohLedger support "
+        f"can help: {settings.support_email}."
+    )
+
+
 OWNER_CONFIRMED_MESSAGE = "You have already confirmed that this workspace is yours."
 OWNER_CONFIRM_PARTNER_HELD_MESSAGE = (
     "Your access to this workspace comes through a partner, so you cannot confirm it as "
@@ -212,16 +223,28 @@ async def guard_owner(
 ) -> None:
     """Raise :class:`WorkspaceOwnerProtected` when this write would end the
     owner's membership (delete, deactivation, leave), or take the owner's
-    ``admin`` role away by anyone but the owner. The owner dropping their own
-    admin role passes (the last-admin guard still applies)."""
+    ``admin`` role away by anyone but the owner, the owner-root or an
+    independent admin. The owner dropping their own admin role passes (the
+    last-admin guard still applies)."""
     if not ends_membership and not drops_admin:
         return
     await _lock_ownership(db, org_id)
     if not await is_owner(db, org_id, target_user_id):
         return
     self_target = actor_user_id == target_user_id
-    if ends_membership or not self_target:
+    if ends_membership:
         raise WorkspaceOwnerProtected(self_target=self_target)
+    if self_target:
+        return
+    # The owner's `admin` ROLE (payment authority) is not ownership: the
+    # owner-root or an independent admin may take it away (decisions §703,
+    # money-path review M1b, provisional). Ownership, and with it recovery,
+    # stays. Nobody else may, and no identity provider (no person acts).
+    from app.services.admin_independence import user_is_independent
+
+    if actor_user_id is not None and await user_is_independent(db, org_id, actor_user_id):
+        return
+    raise WorkspaceOwnerProtected()
 
 
 async def guard_owner_not_in(
@@ -277,6 +300,13 @@ def handover_pending_for(org: Organization, email: str | None) -> bool:
 
 def begin_handover(org: Organization, email: str) -> None:
     org.owner_handover_email = normalize_email(email)
+
+
+def end_handover(org: Organization) -> None:
+    """A detached workspace's own people withdrew or re-addressed the owner
+    invitation its partner sent (§703, money-path review M1a): nobody becomes
+    owner by it. The caller holds the org row lock."""
+    org.owner_handover_email = None
 
 
 async def handover_invitation_pending(db: AsyncSession, invitation) -> bool:
@@ -383,12 +413,12 @@ class OwnerSplit:
 async def split_owner_memberships(
     db: AsyncSession, ending: list[Membership], *, apply: bool = True
 ) -> OwnerSplit:
-    """Partner offboarding and detach never end an owner's membership, except
-    an INTERIM owner's (a handover is pending, ``owner_handover_email`` set,
-    AND the owner is partner-held: the provisioning staffer, who owns the
-    workspace only until the client it named joins): that one ends like
-    any staffer's and ownership yields to NULL, so a firm's leaver keeps
-    nothing; the client's acceptance still makes them the owner.
+    """Partner offboarding and detach end a PARTNER-HELD owner's membership
+    like any staffer's, and ownership yields to NULL, so a firm's leaver keeps
+    nothing: the INTERIM owner of a pending handover (the client's acceptance
+    still makes the client owner), and a staffer the client made owner by a
+    transfer (an independent admin claims it back; money-path review M1b).
+    An owner whose membership is not partner-held is kept (``kept_owner``).
 
     With ``apply`` (the default) it locks each affected workspace's row (``FOR
     UPDATE``), as every other ownership write does, and makes the yield;
@@ -415,7 +445,11 @@ async def split_owner_memberships(
         membership = by_id.get(org.owner_membership_id)
         if membership is None:  # changed under the lock
             continue
-        if await is_interim_owner(db, org):
+        # Any partner-held owner yields: the interim owner of a pending
+        # handover, and a staffer the client made owner by transfer (§703,
+        # money-path review M1b): a firm's leaver keeps nothing, and an
+        # independent admin claims ownership back.
+        if await _is_partner_path(db, membership.id):
             if apply:
                 set_owner(org, None, confirmed=False)
             yielded.append(membership)

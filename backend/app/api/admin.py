@@ -1603,7 +1603,7 @@ async def _update_invitation(
     new_email = normalize_email(body.email) if body.email is not None else None
     if new_email is not None and new_email != invitation.email:
         # A new address withdraws the invitation: not the owner's (§703).
-        await _refuse_owner_invitation(db, invitation)
+        await _refuse_owner_invitation(db, invitation, current_user)
         # The checks a rename runs, with the same answers and budget.
         await _refuse_taken_email(db, org_id, new_email)
         return await _invitation_to_account(
@@ -1799,15 +1799,35 @@ async def _resend_invitation(
     )
 
 
-async def _refuse_owner_invitation(db: AsyncSession, invitation: MembershipInvitation) -> None:
+async def _refuse_owner_invitation(
+    db: AsyncSession, invitation: MembershipInvitation, current_user: User
+) -> None:
     """The live owner invitation of a pending partner handover is never
-    withdrawn or moved to another address, only re-sent (coded 409
-    ``workspace_owner_invitation_protected``, decisions §703, Owner model)."""
-    if await workspace_owner.handover_invitation_pending(db, invitation):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=workspace_owner.invitation_protected_detail(),
-        )
+    withdrawn or moved to another address while the workspace is still the
+    partner's child, only re-sent (coded 409
+    ``workspace_owner_invitation_protected``, decisions §703, Owner model).
+
+    Once the partner has detached it, the workspace's owner-root or one of
+    its independent admins may withdraw or re-address it (money-path review
+    M1a): the partner chose that address, and the client may not want it.
+    Doing so ends the handover: nobody becomes owner by that invitation, and
+    an independent admin claims ownership the usual way."""
+    from app.tenant import lock_organization
+
+    if not await workspace_owner.handover_invitation_pending(db, invitation):
+        return
+    org = await lock_organization(db, await _load_org(db, invitation.organization_id))
+    membership = getattr(current_user, "membership", None)
+    if org.parent_org_id is None and await admin_independence.is_owner_or_independent_admin(
+        db, org.id, membership.id if membership is not None else None
+    ):
+        workspace_owner.end_handover(org)
+        invitation.makes_owner = False
+        return
+    raise HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=workspace_owner.invitation_protected_detail(),
+    )
 
 
 async def _withdraw_invitation(
@@ -1821,7 +1841,7 @@ async def _withdraw_invitation(
     deleting the member it would have made; the caller commits."""
     roles = await membership_invitations.invited_roles(db, invitation)
     _authorize_target_mutation(current_user, _InvitedTarget(invitation, roles))
-    await _refuse_owner_invitation(db, invitation)
+    await _refuse_owner_invitation(db, invitation, current_user)
     await membership_invitations.revoke(invitation)
     await db.flush()
     await record_auth_audit_or_raise(
@@ -2446,7 +2466,7 @@ async def bulk_delete_users(
     for invitation_id in sorted(named - set(member_ids)):
         invitation = await _pending_invitation(db, org_id, invitation_id)
         if invitation is not None:
-            await _refuse_owner_invitation(db, invitation)
+            await _refuse_owner_invitation(db, invitation, current_user)
 
     deleted: list[str] = []
     failed: list[BulkDeleteFailure] = []
