@@ -266,3 +266,128 @@ async def test_every_door_to_a_card_leg_refuses_while_the_cards_credential_is_su
                 )
             )
             await s.commit()
+
+
+async def _card_on(realdb, pay_id, *, status: str) -> uuid.UUID:
+    """A virtual card on workspace b's payment ``pay_id``."""
+    from decimal import Decimal
+
+    from app.models.payment import Payment
+    from app.models.virtual_card import VirtualCard
+
+    async with realdb.sessionmaker("b")() as s:
+        payment = await s.get(Payment, pay_id)
+        card = VirtualCard(
+            invoice_id=payment.invoice_id,
+            payment_id=pay_id,
+            organization_id=realdb.info("b").org_id,
+            card_provider="mock",
+            provider_card_id=f"mock_{uuid.uuid4().hex[:12]}",
+            last_four="4242",
+            amount_limit=Decimal("100.00"),
+            currency="USD",
+            status=status,
+        )
+        s.add(card)
+        await s.commit()
+        return card.id
+
+
+async def _payment_and_card(realdb, pay_id, card_id) -> tuple[str, str]:
+    from app.models.payment import Payment
+    from app.models.virtual_card import VirtualCard
+
+    async with realdb.sessionmaker("b")() as s:
+        return (await s.get(Payment, pay_id)).status, (await s.get(VirtualCard, card_id)).status
+
+
+async def _clear_config_writes(realdb, org_id) -> None:
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            WorkspaceConfigWrite.__table__.delete().where(
+                WorkspaceConfigWrite.organization_id == org_id
+            )
+        )
+        await s.commit()
+
+
+@pytest.mark.usefixtures("independence")
+async def test_voiding_a_card_payment_with_a_live_card_refuses_while_cards_is_suspended(realdb):
+    """Round 6 (§703): a void must close the payment's live card at the issuer,
+    and the issuer cannot be asked while the `cards` credential is suspended.
+    The void is refused (`409 credential_suspended`, block `cards`) before
+    anything changes, so nothing reads `voided` over a card that is still
+    live and spendable; once the credential is confirmed, the same void lands
+    and asks the issuer to close the card."""
+    b = realdb.info("b")
+    _run_id, pay_id = await _card_payment_run(
+        realdb, run_status="submitted", payment_status="submitted"
+    )
+    card_id = await _card_on(realdb, pay_id, status="created")
+    await _suspend_credential(realdb, b.org_id, "cards")
+    try:
+        async with realdb.client(key="b", role="admin") as c:
+            r = await c.post(f"/api/payments/{pay_id}/void", json={"reason": "duplicate"})
+        assert r.status_code == 409, r.text
+        assert _code(r) == config_suspension.CREDENTIAL_SUSPENDED
+        assert r.json()["detail"]["params"] == {"block": "cards"}
+        assert await _payment_and_card(realdb, pay_id, card_id) == ("submitted", "created")
+
+        await _confirm_credentials(realdb, b.org_id, b.users["admin"])
+        async with realdb.client(key="b", role="admin") as c:
+            r = await c.post(f"/api/payments/{pay_id}/void", json={"reason": "duplicate"})
+        assert r.status_code == 200, r.text
+        # The void now reached the card leg (the issuer was asked; workspace b
+        # names no card issuer, so the outcome is recorded rather than a close).
+        assert r.json()["void_card_outcome"] is not None
+        assert (await _payment_and_card(realdb, pay_id, card_id))[0] == "voided"
+    finally:
+        await _clear_config_writes(realdb, b.org_id)
+
+
+@pytest.mark.usefixtures("independence")
+async def test_a_card_payment_whose_card_is_spent_still_voids_while_cards_is_suspended(realdb):
+    """Only a void that would call the issuer refuses: a spent card cannot be
+    closed anyway (`card_already_charged`), so its payment voids as before."""
+    b = realdb.info("b")
+    _run_id, pay_id = await _card_payment_run(
+        realdb, run_status="submitted", payment_status="submitted"
+    )
+    card_id = await _card_on(realdb, pay_id, status="charged")
+    await _suspend_credential(realdb, b.org_id, "cards")
+    try:
+        async with realdb.client(key="b", role="admin") as c:
+            r = await c.post(f"/api/payments/{pay_id}/void", json={"reason": "duplicate"})
+        assert r.status_code == 200, r.text
+        assert await _payment_and_card(realdb, pay_id, card_id) == ("voided", "charged")
+    finally:
+        await _clear_config_writes(realdb, b.org_id)
+
+
+@pytest.mark.usefixtures("independence")
+async def test_the_card_close_retry_refuses_while_cards_is_suspended(realdb):
+    """The void's card-close retry asks the issuer too: refused with the same
+    409 and no attempt recorded, rather than a call that cannot succeed."""
+    from app.models.workflow import AuditLog
+
+    b = realdb.info("b")
+    _run_id, pay_id = await _card_payment_run(
+        realdb, run_status="submitted", payment_status="voided"
+    )
+    card_id = await _card_on(realdb, pay_id, status="created")
+    await _suspend_credential(realdb, b.org_id, "cards")
+    try:
+        async with realdb.client(key="b", role="admin") as c:
+            r = await c.post(f"/api/payments/{pay_id}/void/retry-card-cancel")
+        assert r.status_code == 409, r.text
+        assert _code(r) == config_suspension.CREDENTIAL_SUSPENDED
+        assert await _payment_and_card(realdb, pay_id, card_id) == ("voided", "created")
+        async with realdb.sessionmaker("b")() as s:
+            rows = (
+                (await s.execute(select(AuditLog).where(AuditLog.entity_id == pay_id)))
+                .scalars()
+                .all()
+            )
+        assert rows == []
+    finally:
+        await _clear_config_writes(realdb, b.org_id)

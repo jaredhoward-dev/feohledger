@@ -342,6 +342,46 @@ async def _refuse_suspended_card_leg(db: AsyncSession, org: Organization, run_id
         )
 
 
+async def _refuse_suspended_card_close(
+    db: AsyncSession, org: Organization, payment: Payment
+) -> None:
+    """`409 credential_suspended` (block `cards`) for a void, or its card-close
+    retry, that would have to close a live card while the card credential is
+    suspended (§703), before anything changes.
+
+    Refused rather than voided with the close left to a retry: a void that
+    lands while the issuer cannot be asked records `voided` over a card that
+    stays live and bearer-spendable at the issuer, which is the state
+    `_cancel_card_for_void` exists to prevent. Refused, the payment, its card
+    and the invoice stay as they were, all saying the same thing, and the void
+    goes through (closing the card) once the owner or an admin confirms the
+    credential. Only a card the close would call the issuer for refuses: a
+    payment with no card, or whose card is cancelled or already spent, voids
+    as before, since its card leg asks the issuer nothing."""
+    if payment.method != "virtual_card":
+        return
+    from app.services import config_suspension
+    from app.services.card_issuance import CARD_SPENT_STATUSES
+
+    if not await config_suspension.credential_suspended(org.id, "cards"):
+        return
+    live_card = (
+        await db.execute(
+            select(VirtualCard.id)
+            .where(
+                VirtualCard.payment_id == payment.id,
+                VirtualCard.status != "cancelled",
+                VirtualCard.status.not_in(tuple(CARD_SPENT_STATUSES)),
+            )
+            .limit(1)
+        )
+    ).first()
+    if live_card is not None:
+        raise HTTPException(
+            status_code=409, detail=config_suspension.credential_suspended_detail("cards")
+        )
+
+
 async def _find_live_payment(db: AsyncSession, invoice_id: uuid.UUID) -> Payment | None:
     """Return the oldest non-terminal (LIVE) payment for an invoice, or None.
 
@@ -2318,6 +2358,9 @@ async def void_payment(
     refusal = payment_void_refusal(payment)
     if refusal is not None:
         raise refusal.http()
+    # A live card the issuer cannot be asked to close (§703): refused before
+    # the processor is asked anything, so nothing is voided over a live card.
+    await _refuse_suspended_card_close(db, org, payment)
 
     # Bounded: refused before the processor is asked to reverse anything, so a
     # 409 here leaves the payment exactly as it was (the request rolls back).
@@ -2591,6 +2634,9 @@ async def retry_void_card_cancel(
             status_code=409,
             detail="This payment did not issue a virtual card, so there is nothing to close.",
         )
+    # The issuer cannot be asked while the card credential is suspended (§703):
+    # refused, with no attempt recorded, rather than a call that cannot succeed.
+    await _refuse_suspended_card_close(db, org, payment)
 
     card_outcome = await _cancel_card_for_void(
         db, payment=payment, org=org, user=user, via="payment_void_retry"

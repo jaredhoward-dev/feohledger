@@ -1252,6 +1252,19 @@ charged and cannot be closed), shows the labelled outcome — falling back to th
 raw tag, which is PII-free by construction — and offers **Retry closing the
 card** only where a retry can work.
 
+#### A suspended card credential refuses the void of a live card
+
+While the workspace's `cards` credential is suspended (decisions §703) the
+issuer cannot be asked to close anything. A void (or its card-close retry)
+of a card payment whose card is still live therefore answers `409
+credential_suspended` (block `cards`) before anything changes: voiding it
+anyway would record `voided` over a card that stays live and spendable,
+which is the state this leg exists to prevent. Payment, card and invoice
+stay as they were, and the void goes through once the owner or an admin
+confirms the credential. A card payment with no card, or whose card is
+cancelled or already spent, voids as before, because its card leg asks the
+issuer nothing.
+
 ### Sanctions / compliance hold resolution
 
 `_execute_single_payment` parks a payment at `status="pending_compliance"`
@@ -3016,7 +3029,7 @@ minted virtual card is spendable, so it is a payment by another door.
 | `GET` | `/api/payments/queue/ids` | "Select all N matching" resolver — `{ids, total, truncated, currency, by_currency}` for the whole selectable set, capped at 5000. Same RBAC as `/queue`. |
 | `GET` | `/api/payments/summary` | KPIs: total paid, pending, queue count, rebates — every money figure in the org's reporting currency, with `unconverted_payment_count` / `excluded_rebate_count` reporting what each had to leave out. `CardRebate` is a **tenant** table (`decisions.md` §57), so the rebate figure is read from the tenant session and joins `virtual_cards` for its currency + entity; there is no `control_db` dependency and no try/except fallback — a DB failure is a 500, not a confident `0`. See § The payments KPIs are denominated, not just summed. |
 | `POST` | `/api/payments/{id}/void` | Void a `submitted` / `processing` / `completed` payment, or a standalone `pending` one (no run) — `payment_controls.payment_void_refusal`, the gate the History row's `void_refusal` is read from, refuses everything else (§ Only money that has left can be voided). Reverses a `virtual_card` payment's card at the provider too, and reports whether it managed to via `void_card_outcome` + `void_card_disposition` — see § Voiding a card payment cancels the card. |
-| `POST` | `/api/payments/{id}/void/retry-card-cancel` | Re-attempt ONLY the card close for an already-`voided` card payment, when the void's best-effort leg left the card live. `payment.void`-gated, idempotent, audited `payment.void_card_cancel_retried`; moves no money and re-asks no rail. 409 unless the payment is `voided` **and** `virtual_card`. See § The outcome is on the response, and so is the remedy. |
+| `POST` | `/api/payments/{id}/void/retry-card-cancel` | Re-attempt ONLY the card close for an already-`voided` card payment, when the void's best-effort leg left the card live. `payment.void`-gated, idempotent, audited `payment.void_card_cancel_retried`; moves no money and re-asks no rail. 409 unless the payment is `voided` **and** `virtual_card`, and `409 credential_suspended` while the `cards` credential is suspended (§703). See § The outcome is on the response, and so is the remedy. |
 | `POST` | `/api/payments/{id}/compliance/release` | Re-run compliance-then-adapter for a payment stuck `pending_compliance`. `payment.execute`-gated, 409 outside that status. See § Sanctions / compliance hold resolution. |
 | `POST` | `/api/payments/{id}/compliance/dismiss` | Give up on a payment stuck `pending_compliance` — flips it to `failed` with a required `{reason}`, never reaches the adapter. `payment.void`-gated, 409 outside that status. See § Sanctions / compliance hold resolution. |
 | `POST` | `/api/payments/{id}/settlement/accept` | Accept a short / unverifiable settlement as final and release the held invoice to `paid`, recording the required `{reason}` + figures on the append-only trail. `payment.execute`-gated; 409 when the payment isn't `completed` or when its settlement already covers the invoice. See § An under-settlement holds the invoice short of `paid`. |

@@ -37959,6 +37959,21 @@ to change the account another relies on (item 5).
     workspace, and both webhooks skip it with the claim standing (the first
     pass after the confirmation reads everything since). `sync_org` keeps
     its own check, for a suspension that lands mid-sweep.
+  * *Voiding a card payment refuses while the card credential is
+    suspended, if the void would have to close a live card.* The void's card
+    leg is best effort, so it used to land: the payment read `voided` while
+    the card stayed live at the issuer (the close could not authenticate),
+    with only a retry prompt to show for it, and the retry failed the same
+    way until the credential was confirmed. Refusing (`409
+    credential_suspended`, block `cards`, before the processor is asked to
+    reverse anything) leaves the payment, the card and the invoice saying
+    the same thing, and the void (with the close) goes through after the
+    confirmation, which the owner or any admin of the workspace's own can
+    give at once. The card-close retry refuses the same way, recording no
+    attempt. A card payment whose card is cancelled, spent or missing still
+    voids, since its card leg asks the issuer nothing. Rejected: allowing
+    the void and leaving the close to a retry, which is the silent live card
+    the card leg exists to prevent.
 
 **Rejected.**
 
