@@ -8,7 +8,8 @@ import { controlPsql, currentTenantSlug, expect, test } from '../fixtures/helper
  *     the owner's edit dialog (which also says in text what Owner means),
  *     confirms with the account step-up, and the open claim shows above the
  *     roster without a Cancel (only the owner cancels);
- *   - the owner sees the claim on every page with a one-click Cancel, and on
+ *   - the owner sees the claim on every page and cancels it with their account
+ *     step-up, and on
  *     the roster; their own row says where Transfer lives;
  *   - the claimant withdraws their own claim with one click.
  *
@@ -132,9 +133,12 @@ test.describe('ownership claim', () => {
 		await expect(pending.getByRole('button', { name: 'Cancel claim' })).toHaveCount(0);
 	});
 
-	test('the owner sees the claim on every page and cancels it with one click', async ({ page }) => {
+	test('the owner sees the claim on every page and cancels it with their step-up', async ({
+		page
+	}) => {
 		const email = ownerEmail();
 		let cancelled = false;
+		const cancelBodies: unknown[] = [];
 		await page.route(
 			(url) => url.pathname === '/api/auth/me',
 			async (route) => {
@@ -155,6 +159,7 @@ test.describe('ownership claim', () => {
 			(url) => url.pathname === CLAIM_URL || url.pathname === `${CLAIM_URL}/cancel`,
 			async (route) => {
 				if (route.request().url().endsWith('/cancel')) {
+					cancelBodies.push(route.request().postDataJSON());
 					cancelled = true;
 					return route.fulfill({ status: 204, body: '' });
 				}
@@ -174,8 +179,18 @@ test.describe('ownership claim', () => {
 			'To hand ownership to someone, open their row and choose Transfer ownership.'
 		);
 
+		// One action, confirmed with the owner's account step-up.
 		await notice.getByTestId('owner-claim-cancel').click();
+		const dialog = page.getByTestId('owner-claim-cancel-dialog');
+		await expect(page.getByRole('dialog', { name: 'Cancel the ownership claim?' })).toBeVisible();
+		await expect(dialog).toContainText(
+			"You keep ownership of this workspace and Pat Claimant's claim ends."
+		);
+		expect(cancelBodies).toEqual([]);
+		await dialog.getByLabel('Your password').fill('the-password');
+		await dialog.getByTestId('account-step-up-confirm').click();
 		await expect(page.getByText('Claim cancelled. You still own this workspace.')).toBeVisible();
+		expect(cancelBodies).toEqual([{ step_up: { password: 'the-password' } }]);
 		await expect(notice).toHaveCount(0);
 	});
 

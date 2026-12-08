@@ -75,9 +75,11 @@ export function startOwnerClaim(stepUp: StepUpProof): Promise<{ claim: OwnerClai
 	});
 }
 
-/** The owner cancels the open claim (one click). */
-export function cancelOwnerClaim(): Promise<void> {
-	return api.post<void>('/api/organization/owner/claim/cancel', {});
+/** The owner cancels the open claim: one action, with the owner's account
+ *  step-up. `409 owner_claim_cancel_limit` for an owner who is not an admin
+ *  and has cancelled too many (decisions §703). */
+export function cancelOwnerClaim(stepUp: StepUpProof): Promise<void> {
+	return api.post<void>('/api/organization/owner/claim/cancel', { step_up: stepUp });
 }
 
 /** The claimant withdraws their own open claim (one click). */

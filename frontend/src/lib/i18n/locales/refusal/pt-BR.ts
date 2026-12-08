@@ -491,6 +491,8 @@ export const messages = {
 	'refusal.ownerClaimOpen': "Já existe uma reivindicação de propriedade aberta para este espaço de trabalho. Só pode haver uma por vez.",
 	'refusal.ownerClaimNotAllowed': "Só um dos administradores do próprio espaço de trabalho pode reivindicar a propriedade. Um administrador adicionado pela equipe de um parceiro não pode.",
 	'refusal.ownerClaimNone': "Não há reivindicação de propriedade aberta neste espaço de trabalho.",
+	'refusal.ownerClaimCooldown': "O proprietário cancelou uma reivindicação de propriedade recentemente, então ainda não é possível iniciar outra. Tente novamente em alguns dias.",
+	'refusal.ownerClaimCancelLimit': "Você cancelou várias reivindicações de propriedade recentemente e não é administrador deste espaço de trabalho, então esta reivindicação não pode ser cancelada. A propriedade passa para quem a reivindicou quando ela for concluída, a menos que a pessoa a retire.",
 	'refusal.partnerOwnerEmailIsStaff': "Indique o proprietário do próprio cliente. Este endereço pertence a um membro do espaço de trabalho da sua empresa.",
 	'refusal.independentAdminRequired': "Somente o proprietário do espaço de trabalho ou um dos seus próprios administradores pode confirmar isto. Um administrador adicionado pela equipe de um parceiro não pode.",
 	'refusal.adminAlreadyIndependent': "Esta pessoa já conta como administrador próprio do espaço de trabalho.",

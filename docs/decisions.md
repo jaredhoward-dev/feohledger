@@ -37481,9 +37481,9 @@ to change the account another relies on (item 5).
   open (the reminder is marked under the lock before it is sent, so two
   workers send one, and unmarked if the send fails), sees it on every page
   (`/api/auth/me` `owner_claim_by` / `owner_claim_completes_at`) and on the
-  roster, and cancels with one click (`POST .../claim/cancel`, owner only, no
-  step-up since it only keeps things as they are,
-  `workspace.owner_claim_cancelled`); a transfer by the owner cancels it in
+  roster, and cancels in one action (`POST .../claim/cancel`, owner only,
+  `workspace.owner_claim_cancelled`; first built with no step-up, which the
+  final verification below supersedes); a transfer by the owner cancels it in
   the same transaction. The `owner-claims` sweep (on by default, like the
   audit outbox drain: it emails only our own users, and off, a claim never
   completes) settles each claim under the org row lock: it lapses at once
@@ -37734,6 +37734,46 @@ to change the account another relies on (item 5).
     workspace no partner was ever part of, the rule unrecorded admin grants
     follow. The review page lists a live dependent item (`suspended: false`)
     with Confirm and no Discard; the banner still counts paused items only.
+  * *Cancelling a claim is authenticated, cooled down and capped* (security
+    M2, fraud round-4 N8). The cancel takes the owner's account step-up
+    (`workspace_owner_claim_cancel`): still one action, the dialog and done,
+    but a borrowed session no longer keeps an absent owner in place. This
+    supersedes "one click, no step-up" above. Each cancel holds the next
+    claim back (`409 owner_claim_cooldown`): 7 days, or 24 hours after a
+    claim that had the short wait, so claim and cancel cannot be traded by
+    the minute and the owner's daily reminders mean something. An owner who
+    is NOT an admin and has cancelled 3 claims within 60 days can no longer
+    cancel (`409 owner_claim_cancel_limit`): the next claim only lapses or
+    completes. The cap leaves an owner who is an admin alone: they run the
+    workspace, and the workspace's own admins disagreeing with them is not
+    something a timer should settle. Cancels count per owner, so a new owner
+    starts clean. This cap is what answers an owner who should not be one,
+    now that nobody else takes their `admin` role.
+  * *No owner means the short wait* (security L3). A claim on a workspace
+    with no owner used to wait the 14 days meant to give an owner time to
+    answer. There is nobody to wait for, so it is the 24 hours. The short
+    wait is only ever for a claimant who is independent.
+  * *A handover the partner never completes is not a dead end* (fraud
+    round-4 N5). A claim was refused for as long as the workspace waited for
+    its named owner, which a partner that stopped answering could make
+    forever. Once the owner invitation has been expired for 7 days with no
+    re-send, the refusal lifts, and since such a workspace often has no
+    independent admin at all, any active admin who is not the partner's own
+    staff may claim. A claimant who is not independent waits the full 14
+    days, the partner's admins are emailed when the claim starts, a re-send
+    of the invitation (or the named owner accepting) lapses the claim, and
+    the owner it produces is unconfirmed, like any owner the partner's side
+    produced, until they confirm it. Completion ends the handover. With no
+    owner invitation on record the handover still counts as waiting. The
+    operator script stays.
+  * *Smaller hardening* (security L2, L3). `GET /api/custom-domain-status`
+    is rate limited per client address (60 a minute) like the other public
+    reads. Discarding a suspended SSO item also removes the SCIM
+    group-to-role map: it says which roles a directory group grants, so it
+    is part of what the item's writer decided; the SCIM token digest and the
+    synced groups stay (the token has its own revoke). `FEOH_SUPPORT_EMAIL`
+    must be one plain address or the app refuses to boot, since every
+    "contact support" prints it.
   * *A client's first act should be to check who the owner is* (money-path
     MP5). The roster marks the owner; a partner-named owner reads "Owner
     named by" the partner until confirmed, and the claim exists for an owner

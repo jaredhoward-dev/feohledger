@@ -491,6 +491,8 @@ export const messages = {
 	'refusal.ownerClaimOpen': "このワークスペースには、すでにオーナー権限の申請が出ています。同時に出せる申請は 1 件だけです。",
 	'refusal.ownerClaimNotAllowed': "オーナー権限を申請できるのは、ワークスペース自身の管理者だけです。パートナーのスタッフが追加した管理者は申請できません。",
 	'refusal.ownerClaimNone': "このワークスペースには、出ているオーナー権限の申請はありません。",
+	'refusal.ownerClaimCooldown': "オーナーが最近オーナー権限の申請を取り消したため、まだ新しい申請はできません。数日後にもう一度お試しください。",
+	'refusal.ownerClaimCancelLimit': "最近オーナー権限の申請を何度も取り消しており、このワークスペースの管理者でもないため、この申請は取り消せません。申請者が取り下げない限り、期限になるとオーナー権限は申請者に移ります。",
 	'refusal.partnerOwnerEmailIsStaff': "クライアント側のオーナーを指定してください。このアドレスは、あなたの事務所のワークスペースのメンバーのものです。",
 	'refusal.independentAdminRequired': "これを確認できるのは、ワークスペースのオーナーまたはワークスペース自身の管理者だけです。パートナーのチームが追加した管理者はできません。",
 	'refusal.adminAlreadyIndependent': "この人はすでにワークスペース自身の管理者として扱われています。",

@@ -47,6 +47,7 @@ from app.models.user import Role, User, UserRole
 from app.schemas.auth import (
     STEP_UP_OPERATION_WORKSPACE_ADMIN_RECOVERY,
     STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_CANCEL,
     STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
     STEP_UP_OPERATION_WORKSPACE_OWNER_TRANSFER,
     MFAStepUpRequest,
@@ -506,9 +507,9 @@ async def start_owner_claim(
                 owner_svc.WORKSPACE_OWNER_ALREADY, owner_svc.OWNER_ALREADY_MESSAGE
             ),
         )
-    if org.owner_handover_email:
+    if await claims_svc.claim_blocked_by_handover(db, org):
         raise _handover_pending()
-    if membership.id not in await admin_independence.independent_membership_ids(db, org.id):
+    if not await claims_svc._claimant_eligible(db, org, membership.id):
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
             detail=coded_refusal(
@@ -549,19 +550,53 @@ async def start_owner_claim(
 @router.post("/claim/cancel", status_code=status.HTTP_204_NO_CONTENT)
 async def cancel_owner_claim(
     request: Request,
+    body: OwnerClaimRequest | None = None,
     user: User = Depends(get_current_user),
     org: Organization = Depends(get_tenant),
     db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
 ) -> None:
-    """The owner cancels the open claim, with one click."""
+    """The owner cancels the open claim: one action, with the owner's account
+    step-up. An owner who is not an admin and has cancelled too many is
+    refused (``409 owner_claim_cancel_limit``, ``services/owner_claims``)."""
     await check_rate_limit(
         "workspace_owner_claim_cancel", request, limit=20, window_seconds=60, subject=str(user.id)
     )
     membership = getattr(user, "membership", None)
     if not _caller_owns(user, org) or membership is None:
         raise _owner_only()
+    # The cheap refusals before the step-up; re-checked under the lock.
+    owner_is_admin = _is_admin(user)
+    if await claims_svc.open_claim(db, org.id) is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=coded_refusal(claims_svc.OWNER_CLAIM_NONE, claims_svc.OWNER_CLAIM_NONE_MESSAGE),
+        )
+    if await claims_svc.cancel_capped(db, org, owner_is_admin=owner_is_admin):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                claims_svc.OWNER_CLAIM_CANCEL_LIMIT, claims_svc.OWNER_CLAIM_CANCEL_LIMIT_MESSAGE
+            ),
+        )
+    # Before the lock: a passkey proof commits this session.
+    proofs = await require_account_step_up(
+        user,
+        body.step_up if body is not None else None,
+        db=db,
+        operation=STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_CANCEL,
+        host=host,
+    )
+    user_id, membership_id = user.id, membership.id
     try:
-        await claims_svc.cancel_claim(db, org, user_id=user.id, membership_id=membership.id)
+        await claims_svc.cancel_claim(
+            db,
+            org,
+            user_id=user_id,
+            membership_id=membership_id,
+            owner_is_admin=owner_is_admin,
+            proofs=proofs,
+        )
     except claims_svc.OwnerClaimRefused as exc:
         await db.rollback()
         raise HTTPException(status_code=exc.status, detail=exc.detail) from None

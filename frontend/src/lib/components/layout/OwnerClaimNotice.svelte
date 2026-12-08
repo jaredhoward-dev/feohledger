@@ -1,21 +1,21 @@
 <script lang="ts">
 	/**
 	 * The owner is told an admin has claimed ownership of the workspace (#614
-	 * Phase 3, decisions §703, Ownership claim), on every page, with a
-	 * one-click Cancel. `/api/auth/me` carries the claim for the owner only
+	 * Phase 3, decisions §703, Ownership claim), on every page, with Cancel:
+	 * one action, confirmed with the owner's account step-up. `/api/auth/me` carries the claim for the owner only
 	 * (`owner_claim_by`, `owner_claim_completes_at`); unless cancelled,
 	 * ownership moves to the claimant when it completes. The owner is also
 	 * emailed at once and every day while it is open.
 	 */
-	import { auth } from '#lib/stores/auth.svelte.ts';
+	import { auth, type StepUpProof } from '#lib/stores/auth.svelte.ts';
+	import AccountStepUpDialog from '#lib/components/ui/AccountStepUpDialog.svelte';
 	import { ensureSlices, m } from '#lib/i18n/store.svelte.ts';
 	import { cancelOwnerClaim } from '#lib/api/workspaceOwner.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
-	import { apiErrorMessage } from '#lib/utils/apiError.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 
 	let ready = $state(false);
-	let busy = $state(false);
+	let dialogOpen = $state(false);
 	const claimant = $derived(auth.user?.owner_claim_by ?? null);
 	const completesAt = $derived(auth.user?.owner_claim_completes_at ?? null);
 	const show = $derived(!!claimant && !!completesAt);
@@ -31,18 +31,12 @@
 		if (show && !ready) void ensureSlices('settings').then(() => (ready = true));
 	});
 
-	async function cancel() {
-		if (busy) return;
-		busy = true;
-		try {
-			await cancelOwnerClaim();
-			toast(m('org.ownerClaim.cancelled'), 'success');
-			await auth.fetchUser();
-		} catch (err) {
-			toast(apiErrorMessage(err, m('admin.users.toast.claimCancelFailed')), 'error');
-		} finally {
-			busy = false;
-		}
+	/** Throws on any refusal: the dialog shows it and stays open. */
+	async function cancel(proof: StepUpProof) {
+		await cancelOwnerClaim(proof);
+		dialogOpen = false;
+		toast(m('org.ownerClaim.cancelled'), 'success');
+		await auth.fetchUser();
 	}
 </script>
 
@@ -58,12 +52,23 @@
 			type="button"
 			class="btn-primary"
 			data-testid="owner-claim-cancel"
-			disabled={busy}
-			onclick={cancel}
+			onclick={() => (dialogOpen = true)}
 		>
 			{m('admin.users.claim.cancel')}
 		</button>
 	</div>
+	<AccountStepUpDialog
+		open={dialogOpen}
+		operation="workspace_owner_claim_cancel"
+		title={m('admin.users.claim.cancelTitle')}
+		confirmLabel={m('admin.users.claim.cancel')}
+		busyLabel={m('admin.users.claim.cancelBusy')}
+		testId="owner-claim-cancel-dialog"
+		submit={cancel}
+		oncancel={() => (dialogOpen = false)}
+	>
+		<p class="modal-hint">{m('admin.users.claim.cancelBody', { claimant: claimant ?? '' })}</p>
+	</AccountStepUpDialog>
 {/if}
 
 <style>

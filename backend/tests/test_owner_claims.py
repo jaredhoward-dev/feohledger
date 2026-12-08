@@ -18,7 +18,7 @@ import uuid
 from datetime import timedelta
 
 import pytest
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from app.models.membership import Membership
 from app.models.organization import Organization
@@ -52,14 +52,17 @@ STEP_UP = {"step_up": {"password": PASSWORD}}
 
 @pytest.fixture
 async def claims(realdb, owners):  # noqa: F811 — the imported fixture
-    """No open claim before or after (the harness workspaces are shared)."""
+    """No claim on the harness workspaces before or after (they are shared,
+    and a past cancel would start the next test inside its cooldown)."""
 
     async def _clear():
         async with realdb.control_sessionmaker()() as s:
             await s.execute(
-                update(OwnerClaim)
-                .where(OwnerClaim.resolved_at.is_(None))
-                .values(resolved_at=svc._now(), outcome="lapsed", resolution_reason="test")
+                delete(OwnerClaim).where(
+                    OwnerClaim.organization_id.in_(
+                        [realdb.info("a").org_id, realdb.info("b").org_id]
+                    )
+                )
             )
             await s.commit()
 
@@ -247,19 +250,25 @@ async def test_the_owner_is_reminded_daily_and_cancels_with_one_click(realdb, mo
     result = await svc.sweep_once(now=row.started_at + timedelta(hours=25))
     assert result.reminded == 1
     assert len([m for m in sent if m.to == realdb.email("a", "cfo")]) == 1
-    # Only the owner cancels.
+    # Only the owner cancels, and with their account step-up (§703).
     async with realdb.client(key="a", role="admin") as c:
-        r = await c.post(f"{URL}/cancel")
+        r = await c.post(f"{URL}/cancel", json=STEP_UP)
         assert r.status_code == 403 and _code(r) == "workspace_owner_only"
     async with realdb.client(key="a", role="cfo") as c:
         r = await c.post(f"{URL}/cancel")
+        assert r.status_code == 403 and _code(r) == "account_step_up_required"
+        r = await c.post(f"{URL}/cancel", json={"step_up": {"password": "not-the-password"}})
+        assert r.status_code == 400
+        assert (await _claim_row(realdb, a.org_id)).resolved_at is None
+        r = await c.post(f"{URL}/cancel", json=STEP_UP)
         assert r.status_code == 204, r.text
-        r = await c.post(f"{URL}/cancel")
+        r = await c.post(f"{URL}/cancel", json=STEP_UP)
         assert r.status_code == 404 and _code(r) == "owner_claim_none"
     row = await _claim_row(realdb, a.org_id)
     assert row.outcome == "cancelled" and row.resolved_by_id == owner
     audit = await _last_audit(realdb, "a", "workspace.owner_claim_cancelled")
     assert audit.details["reason"] == "owner_cancelled"
+    assert audit.details["step_up"] == ["password"]
     # A cancelled claim never completes.
     await svc.sweep_once(now=row.started_at + svc.CLAIM_WAIT + timedelta(minutes=1))
     assert await _owner_mid(realdb, a.org_id) == await _mid(realdb, owner, a.org_id)
@@ -411,7 +420,7 @@ async def test_cancel_and_completion_at_once_agree(realdb, monkeypatch):
 
     async def _cancel():
         async with realdb.client(key="a", role="cfo") as c:
-            return await c.post(f"{URL}/cancel")
+            return await c.post(f"{URL}/cancel", json=STEP_UP)
 
     cancel, result = await asyncio.gather(
         _cancel(), svc.sweep_once(now=row.completes_at + timedelta(seconds=1))
@@ -424,6 +433,201 @@ async def test_cancel_and_completion_at_once_agree(realdb, monkeypatch):
         assert row.outcome == "claimed" and result.claimed == 1
         assert cancel.status_code in (403, 404)
         assert await _owner_mid(realdb, a.org_id) == await _mid(realdb, claimant, a.org_id)
+
+
+# ---------------------------------------------------------------------------
+# The cancellation cooldown and cap, the short wait with no owner, and a
+# handover the partner never completed (security M2, L3; fraud round-4 N5)
+# ---------------------------------------------------------------------------
+
+
+async def _age_cancels(realdb, org_id, by: timedelta) -> None:
+    """Move every resolved claim's end back by ``by``."""
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(OwnerClaim)
+            .where(OwnerClaim.organization_id == org_id, OwnerClaim.resolved_at.is_not(None))
+            .values(resolved_at=OwnerClaim.resolved_at - by)
+        )
+        await s.commit()
+
+
+async def _cancel(realdb, role="cfo"):
+    async with realdb.client(key="a", role=role) as c:
+        return await c.post(f"{URL}/cancel", json=STEP_UP)
+
+
+@pytest.mark.usefixtures("session_redis", "claims")
+async def test_a_cancel_starts_a_cooldown_before_the_next_claim(realdb, monkeypatch):
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    await _set_owner(realdb, a.org_id, a.users["cfo"])
+    assert (await _start(realdb)).status_code == 201
+    assert (await _cancel(realdb)).status_code == 204
+    r = await _start(realdb)
+    assert r.status_code == 409 and _code(r) == "owner_claim_cooldown"
+    assert r.json()["detail"]["params"]["until"]
+    await _age_cancels(realdb, a.org_id, svc.CANCEL_COOLDOWN - timedelta(minutes=1))
+    assert _code(await _start(realdb)) == "owner_claim_cooldown"
+    await _age_cancels(realdb, a.org_id, timedelta(minutes=2))
+    assert (await _start(realdb)).status_code == 201
+    # A new owner starts with no cooldown of the old one's making.
+    assert (await _cancel(realdb)).status_code == 204
+    await _set_owner(realdb, a.org_id, a.users["ap_manager"])
+    assert (await _start(realdb)).status_code == 201
+
+
+@pytest.mark.usefixtures("session_redis", "claims")
+async def test_an_owner_who_is_not_an_admin_cancels_only_so_often(realdb, monkeypatch):
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    owner, claimant = a.users["cfo"], a.users["admin"]
+    await _set_owner(realdb, a.org_id, owner)
+    for _ in range(svc.CANCEL_CAP):
+        assert (await _start(realdb)).status_code == 201
+        assert (await _cancel(realdb)).status_code == 204
+        await _age_cancels(realdb, a.org_id, svc.CANCEL_COOLDOWN + timedelta(minutes=1))
+    assert (await _start(realdb)).status_code == 201
+    r = await _cancel(realdb)
+    assert r.status_code == 409 and _code(r) == "owner_claim_cancel_limit"
+    row = await _claim_row(realdb, a.org_id)
+    assert row.resolved_at is None
+    # An owner who is an admin is not capped ...
+    async with _grant(realdb, owner, a.org_id):
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, a.org_id)
+            assert not await svc.cancel_capped(s, org, owner_is_admin=True)
+    # ... and cancels older than the window no longer count.
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, a.org_id)
+        assert await svc.cancel_capped(s, org, owner_is_admin=False)
+    await _age_cancels(realdb, a.org_id, svc.CANCEL_CAP_WINDOW)
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, a.org_id)
+        assert not await svc.cancel_capped(s, org, owner_is_admin=False)
+    # Capped, the claim only lapses or completes.
+    result = await svc.sweep_once(now=row.completes_at + timedelta(seconds=1))
+    assert result.claimed == 1
+    assert await _owner_mid(realdb, a.org_id) == await _mid(realdb, claimant, a.org_id)
+
+
+@pytest.mark.usefixtures("session_redis", "claims")
+async def test_the_wait_is_short_when_the_workspace_has_no_owner(realdb, monkeypatch):
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    assert await _owner_mid(realdb, a.org_id) is None
+    r = await _start(realdb)
+    assert r.status_code == 201, r.text
+    assert r.json()["claim"]["expedited"] is True
+    row = await _claim_row(realdb, a.org_id)
+    assert row.completes_at - row.started_at == svc.EXPEDITED_WAIT
+
+
+async def _owner_invitation(realdb, org_id, email, *, expires_at) -> uuid.UUID:
+    from app.models.membership_invitation import MembershipInvitation
+
+    async with realdb.control_sessionmaker()() as s:
+        row = MembershipInvitation(
+            organization_id=org_id,
+            email=email,
+            full_name="Named Owner",
+            role_ids=[],
+            token_hash=uuid.uuid4().hex + uuid.uuid4().hex,
+            via="admin",
+            expires_at=expires_at,
+            makes_owner=True,
+        )
+        s.add(row)
+        await s.execute(
+            update(Organization).where(Organization.id == org_id).values(owner_handover_email=email)
+        )
+        await s.commit()
+        return row.id
+
+
+@pytest.mark.usefixtures("cleanup", "session_redis", "claims")
+async def test_a_handover_nobody_completes_stops_blocking_the_claim(realdb, monkeypatch):
+    """Fraud round-4 N5 (§703): while the named owner may still accept, a
+    claim waits. Once the owner invitation has been expired for a week with
+    no re-send, an admin who is not the partner's staff may claim, with the
+    full wait when not independent; completion ends the handover; a re-send
+    lapses the claim."""
+    from app.models.membership_invitation import MembershipInvitation
+    from app.services import admin_independence as ai
+
+    sent = capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    claimant = a.users["admin"]
+    email = "named-owner@example.test"
+    now = svc._now()
+    inv = await _owner_invitation(realdb, a.org_id, email, expires_at=now + timedelta(days=1))
+    r = await _start(realdb)
+    assert r.status_code == 409 and _code(r) == "workspace_owner_handover_pending"
+    # Expired, but not yet for a week.
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(MembershipInvitation)
+            .where(MembershipInvitation.id == inv)
+            .values(expires_at=now - svc.STALE_HANDOVER_AFTER + timedelta(hours=1))
+        )
+        await s.commit()
+    assert _code(await _start(realdb)) == "workspace_owner_handover_pending"
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(MembershipInvitation)
+            .where(MembershipInvitation.id == inv)
+            .values(expires_at=now - svc.STALE_HANDOVER_AFTER - timedelta(hours=1))
+        )
+        # The claimant is a dependent admin: a partner's staffer made them one.
+        await s.execute(
+            update(Membership)
+            .where(Membership.user_id == claimant, Membership.organization_id == a.org_id)
+            .values(admin_grant_independent=False)
+        )
+        await s.commit()
+    async with realdb.control_sessionmaker()() as s:
+        mid = await _mid(realdb, claimant, a.org_id)
+        assert mid not in await ai.independent_membership_ids(s, a.org_id)
+    r = await _start(realdb)
+    assert r.status_code == 201, r.text
+    # Not independent: the full wait, even with no owner.
+    assert r.json()["claim"]["expedited"] is False
+    row = await _claim_row(realdb, a.org_id)
+    assert row.completes_at - row.started_at == svc.CLAIM_WAIT
+    assert (await _last_audit(realdb, "a", "workspace.owner_claim_started")).details[
+        "handover_stale"
+    ] is True
+
+    # A re-send (the expiry moves forward) ends the claim.
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(MembershipInvitation)
+            .where(MembershipInvitation.id == inv)
+            .values(expires_at=now + timedelta(days=7))
+        )
+        await s.commit()
+    result = await svc.sweep_once(now=now + timedelta(hours=1))
+    assert result.lapsed == 1
+    assert (await _claim_row(realdb, a.org_id)).resolution_reason == "claimant_not_independent"
+
+    # Stale again and left alone, it completes: the claimant owns the
+    # workspace, unconfirmed, and the handover is over.
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(MembershipInvitation)
+            .where(MembershipInvitation.id == inv)
+            .values(expires_at=now - svc.STALE_HANDOVER_AFTER - timedelta(hours=1))
+        )
+        await s.commit()
+    assert (await _start(realdb)).status_code == 201
+    row = await _claim_row(realdb, a.org_id)
+    result = await svc.sweep_once(now=row.completes_at + timedelta(seconds=1))
+    assert result.claimed == 1
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, a.org_id)
+        assert org.owner_membership_id == await _mid(realdb, claimant, a.org_id)
+        assert org.owner_handover_email is None and org.owner_confirmed_at is None
+    del sent
 
 
 # ---------------------------------------------------------------------------

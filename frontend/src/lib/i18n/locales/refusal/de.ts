@@ -491,6 +491,8 @@ export const messages = {
 	'refusal.ownerClaimOpen': "Für diesen Arbeitsbereich ist bereits ein Anspruch auf die Inhaberschaft offen. Es kann jeweils nur einer offen sein.",
 	'refusal.ownerClaimNotAllowed': "Nur ein eigener Admin des Arbeitsbereichs kann die Inhaberschaft beanspruchen. Ein von Mitarbeitern eines Partners hinzugefügter Admin kann das nicht.",
 	'refusal.ownerClaimNone': "Für diesen Arbeitsbereich ist kein Anspruch auf die Inhaberschaft offen.",
+	'refusal.ownerClaimCooldown': "Der Inhaber hat vor Kurzem einen Anspruch auf die Inhaberschaft abgebrochen, daher kann noch kein neuer gestartet werden. Versuchen Sie es in einigen Tagen erneut.",
+	'refusal.ownerClaimCancelLimit': "Sie haben in letzter Zeit mehrere Ansprüche auf die Inhaberschaft abgebrochen und sind kein Admin dieses Arbeitsbereichs, daher kann dieser Anspruch nicht abgebrochen werden. Die Inhaberschaft geht nach Ablauf an die beanspruchende Person über, sofern sie den Anspruch nicht zurückzieht.",
 	'refusal.partnerOwnerEmailIsStaff': "Nennen Sie den eigenen Inhaber des Kunden. Diese Adresse gehört einem Mitglied des Arbeitsbereichs Ihrer Firma.",
 	'refusal.independentAdminRequired': "Nur der Inhaber des Arbeitsbereichs oder einer seiner eigenen Admins kann dies bestätigen. Ein vom Team eines Partners hinzugefügter Admin kann es nicht.",
 	'refusal.adminAlreadyIndependent': "Diese Person zählt bereits als eigener Admin des Arbeitsbereichs.",

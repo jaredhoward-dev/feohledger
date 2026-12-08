@@ -40,6 +40,7 @@ export type StepUpOperation =
 	| 'workspace_admin_recovery'
 	| 'membership_leave'
 	| 'workspace_owner_claim'
+	| 'workspace_owner_claim_cancel'
 	| 'workspace_owner_account'
 	| 'workspace_owner_confirm'
 	| 'admin_independence_confirm'

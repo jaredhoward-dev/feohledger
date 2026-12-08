@@ -264,10 +264,10 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   ("Transfer ownership first. If the owner has left, an admin can claim
   ownership."). Once ownership has moved, by transfer or claim, none of that
   holds the old owner any more. The owner may drop their own admin role (the
-  last-admin rule still applies), and the workspace's own (independent)
-  admins may take it away: the role is payment authority, ownership is not,
-  and it stays (provisional, decisions §703). A dependent admin and an
-  identity provider may not. An owner who is a partner's staffer (the
+  last-admin rule still applies); nobody else may take it away, an
+  independent admin included (decisions §703: recovery refuses while an
+  independent admin exists, so a demoted owner would be locked out). An
+  owner who is a partner's staffer (the
   interim owner, or a staffer made owner by transfer) leaves with the
   partner's offboarding or detach, and the workspace has no owner until an
   independent admin claims it.
@@ -280,15 +280,27 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   edit dialog (`POST /api/organization/owner/claim`, the account step-up),
   one claim at a time. The owner is emailed at once and every day while it
   is open, sees it at the top of every page and on the roster, and cancels it
-  with one click (`POST /api/organization/owner/claim/cancel`); transferring
-  ownership cancels it too. The workspace's other independent admins are
+  in one action, confirmed with their account step-up
+  (`POST /api/organization/owner/claim/cancel`, `{"step_up"}`); transferring
+  ownership cancels it too. After a cancel, a new claim waits 7 days (24
+  hours after a claim that had the short wait; `409 owner_claim_cooldown`).
+  An owner who is not an admin and has cancelled 3 claims in 60 days can no
+  longer cancel (`409 owner_claim_cancel_limit`): the next claim only lapses
+  or completes. The workspace's other independent admins are
   emailed once when it starts. The claimant withdraws their own claim with
   one click on the roster's claim notice
   (`POST /api/organization/owner/claim/withdraw`, the claimant only,
   `workspace.owner_claim_withdrawn`). If nobody cancels, ownership moves to the
-  claimant after 14 days, or after 24 hours when the owner is not one of the
-  workspace's own admins (partner-held, or made admin by a partner's team and
-  never confirmed). It lapses instead if the claimant is no longer an
+  claimant after 14 days, or after 24 hours when the workspace has no owner
+  or the owner is not one of the workspace's own admins (partner-held, or
+  made admin by a partner's team and never confirmed). While the workspace
+  waits for an owner its partner named, a claim is refused
+  (`409 workspace_owner_handover_pending`) until that invitation has been
+  expired for 7 days with no re-send; from then any active admin who is not
+  the partner's own staff may claim, with the 14-day wait when they are not
+  independent, the partner's admins are told, a re-send ends the claim, and
+  an owner who gets it that way confirms it like any owner a partner's side
+  produced. It lapses instead if the claimant is no longer an
   independent admin or the owner changed meanwhile. The old owner and the
   managing partner's admins are told. Audited `workspace.owner_claim_started`,
   `workspace.owner_claim_cancelled`, `workspace.owner_claim_withdrawn`,
@@ -444,7 +456,7 @@ re-confirmed an admin can send it with **Redeliver**. Admins see a banner with t
 /api/organization/suspended-config`); the owner or an independent admin
 re-confirms or discards each item through a dialog naming its target, who last
 changed it and why it was paused (`POST /api/organization/suspended-config/{id}/discard`
-deletes it instead); each settings page marks a paused item and links there, and
+deletes it instead; discarding SSO also removes the SCIM group-to-role map); each settings page marks a paused item and links there, and
 a save, by anyone, leaves it paused and says so. Re-confirming
 (`POST /api/organization/suspended-config/{id}/confirm`,
 step-up, audited `config.reconfirmed`; refused `403

@@ -259,19 +259,15 @@
 		}
 	}
 
-	async function handleCancelClaim() {
-		if (cancellingClaim) return;
-		cancellingClaim = true;
-		try {
-			await cancelOwnerClaim();
-			ownerClaim = null;
-			toast(m('admin.users.toast.claimCancelled'), 'success');
-			await auth.fetchUser();
-		} catch (err) {
-			toast(apiErrorMessage(err, m('admin.users.toast.claimCancelFailed')), 'error');
-		} finally {
-			cancellingClaim = false;
-		}
+	/** The owner cancels the claim with their account step-up (decisions
+	 *  §703); a refusal is shown in the dialog. */
+	let cancelClaimOpen = $state(false);
+	async function handleCancelClaim(proof: StepUpProof) {
+		await cancelOwnerClaim(proof);
+		cancelClaimOpen = false;
+		ownerClaim = null;
+		toast(m('admin.users.toast.claimCancelled'), 'success');
+		await auth.fetchUser();
 	}
 
 	const ownerRow = $derived(adminStore.users.find((u) => u.is_owner) ?? null);
@@ -626,7 +622,7 @@
 			})}
 		</p>
 		{#if callerIsOwner}
-			<RowAction busy={cancellingClaim} onclick={handleCancelClaim}>
+			<RowAction onclick={() => (cancelClaimOpen = true)}>
 				{m('admin.users.claim.cancel')}
 			</RowAction>
 		{:else if ownerClaim.claimant_user_id === auth.user?.id}
@@ -1036,6 +1032,22 @@
 >
 	<p class="modal-hint">
 		{m('admin.users.claim.body', { name: ownerRow?.full_name ?? '' })}
+	</p>
+</AccountStepUpDialog>
+
+<!-- The owner cancels a claim: one action, with their account step-up -->
+<AccountStepUpDialog
+	open={cancelClaimOpen}
+	operation="workspace_owner_claim_cancel"
+	title={m('admin.users.claim.cancelTitle')}
+	confirmLabel={m('admin.users.claim.cancel')}
+	busyLabel={m('admin.users.claim.cancelBusy')}
+	testId="owner-claim-cancel-dialog"
+	submit={handleCancelClaim}
+	oncancel={() => (cancelClaimOpen = false)}
+>
+	<p class="modal-hint">
+		{m('admin.users.claim.cancelBody', { claimant: ownerClaim?.claimant_name ?? '' })}
 	</p>
 </AccountStepUpDialog>
 

@@ -491,6 +491,8 @@ export const messages = {
 	'refusal.ownerClaimOpen': "Ya hay una reclamación de propiedad abierta para este espacio de trabajo. Solo puede haber una a la vez.",
 	'refusal.ownerClaimNotAllowed': "Solo uno de los administradores propios del espacio de trabajo puede reclamar la propiedad. Un administrador añadido por el personal de un socio no puede.",
 	'refusal.ownerClaimNone': "No hay ninguna reclamación de propiedad abierta en este espacio de trabajo.",
+	'refusal.ownerClaimCooldown': "El propietario canceló hace poco una reclamación de propiedad, así que todavía no se puede iniciar otra. Vuelva a intentarlo dentro de unos días.",
+	'refusal.ownerClaimCancelLimit': "Ha cancelado varias reclamaciones de propiedad recientemente y no es administrador de este espacio de trabajo, así que esta reclamación no se puede cancelar. La propiedad pasa a quien la reclama cuando se complete, salvo que la retire.",
 	'refusal.partnerOwnerEmailIsStaff': "Indique al propietario del propio cliente. Esta dirección pertenece a un miembro del espacio de trabajo de su empresa.",
 	'refusal.independentAdminRequired': "Solo el propietario del espacio de trabajo o uno de sus propios administradores puede confirmar esto. Un administrador añadido por el equipo de un socio no puede.",
 	'refusal.adminAlreadyIndependent': "Esta persona ya cuenta como administrador propio del espacio de trabajo.",
