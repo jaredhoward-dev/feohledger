@@ -367,7 +367,7 @@ async def _user_response(
         locale=user.locale,
         legal_acceptance_required=bool(await legal_acceptance.missing_documents(db, user.id)),
         **(await _no_admin_notice(db, org, user)),
-        suspended_config_count=await _suspended_config_count(db, org, user),
+        **(await _suspended_config_notice(db, org, user)),
         **(await _owner_claim_notice(db, org, user)),
         # Money roles held until the workspace confirms this person (§703).
         held_roles=(
@@ -403,18 +403,28 @@ async def _owner_claim_notice(
     }
 
 
-async def _suspended_config_count(
+async def _suspended_config_notice(
     db: AsyncSession, org: Organization | None, user: User | None
-) -> int:
-    """For an admin: the workspace's suspended settings (§703), for the banner."""
+) -> dict:
+    """For an admin: the workspace's suspended settings (§703), for the
+    banner, and while the ERP credential is one of them, how many payments
+    wait to be written to the ERP (read from the tenant only then)."""
     from app.api.deps import ROLE_ADMIN
-    from app.services.config_suspension import suspended_count
+    from app.services import config_suspension
 
+    out = {"suspended_config_count": 0, "deferred_erp_writebacks": 0}
     if org is None or user is None:
-        return 0
+        return out
     if not any(r.name == ROLE_ADMIN and r.organization_id is None for r in user.roles):
-        return 0
-    return await suspended_count(db, org.id)
+        return out
+    out["suspended_config_count"] = await config_suspension.suspended_count(db, org.id)
+    if out["suspended_config_count"] and await config_suspension.credential_suspended(
+        org.id, "erp", db=db
+    ):
+        from app.services.erp_payment_writeback import deferred_write_count_for
+
+        out["deferred_erp_writebacks"] = await deferred_write_count_for(org) or 0
+    return out
 
 
 async def _no_admin_notice(

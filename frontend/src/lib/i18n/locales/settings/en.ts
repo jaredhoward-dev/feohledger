@@ -1760,6 +1760,7 @@ export const enSettings = {
 	'admin.partner.field.ownerName': "Client owner name (optional)",
 	'org.suspendedConfig.notice': "{n, plural, one {# setting is switched off} other {# settings are switched off}} because the partner team member who last changed it no longer has access here.",
 	'org.suspendedConfig.review': "Review suspended settings",
+	'org.suspendedConfig.deferredErpWritebacks': "{n, plural, one {# payment made here is} other {# payments made here are}} waiting to be recorded in your ERP. Those bills stay open there until its credentials are confirmed, so do not pay them there.",
 	'org.suspendedConfig.heading': "Suspended settings",
 	'org.suspendedConfig.intro': "A partner team member who last changed these settings no longer has access to this workspace, so they are switched off. Confirm each one you still want; until then it works as if it were not set up.",
 	'org.suspendedConfig.loading': "Loading suspended settings…",

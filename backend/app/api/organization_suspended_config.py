@@ -91,6 +91,10 @@ class SuspendedConfigList(BaseModel):
     #: The workspace's owner, who can always confirm (None when it has none).
     owner_name: str | None = None
     owner_email: str | None = None
+    #: How many payments paid here wait to be written to the ERP while its
+    #: credential is suspended (decisions §703): those bills stay open in the
+    #: ERP until the confirmation. None when it cannot be read.
+    deferred_erp_writebacks: int | None = 0
 
 
 class ReconfirmRequest(BaseModel):
@@ -134,11 +138,16 @@ async def _list(db: AsyncSession, org: Organization, *, can_confirm: bool) -> Su
         for r in rows
     ]
     owner = people.get(owner_id) if owner_id is not None else None
+    from app.services.erp_payment_writeback import deferred_write_count_for
+
     return SuspendedConfigList(
         items=items,
         can_confirm=can_confirm,
         owner_name=owner.full_name if owner is not None else None,
         owner_email=owner.email if owner is not None else None,
+        # Read whether or not the credential is still suspended: after the
+        # confirmation the count falls to 0 as the sweep writes each one.
+        deferred_erp_writebacks=await deferred_write_count_for(org),
     )
 
 

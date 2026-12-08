@@ -2966,7 +2966,16 @@ answer) keeps it for the sweep and re-arms a void that raced the send, and its
 flag reads `erp_payment_writeback_unconfirmed` ("check for a payment referenced
 FeohLedger payment <id> before recording one"), never "unpaid, retry"
 (decisions §588). A record naming another bill than the invoice's now is kept
-and flagged, never retried there. A void that
+and flagged, never retried there. While the ERP credential is suspended
+(decisions §703) the write is DEFERRED: nothing is sent, the record is left
+with no attempt counted, and the sweep writes it after the confirmation. The
+invoice is `paid` here while the bill stays open in the ERP, so the first
+deferral opens one workspace-wide `erp_reconciliation` row (not payment
+blocking) that the sweep resolves once nothing is deferred, and the count is
+on the suspended-settings banner and review list and on `GET /health/sweeps`.
+A bill paid by hand in the ERP meanwhile is refused at the write
+(`payment_exceeds_balance`: the adapter re-reads the open balance), flagged,
+never over-applied. A void that
 keeps failing is audited when its cause changes, not every pass, and stops at
 12 attempts with its flag open (`failure: retries_exhausted`); so does a write.
 A person resolving that capped flag in the exception queue re-arms the retries

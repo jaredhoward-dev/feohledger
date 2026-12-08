@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -4096,6 +4097,15 @@ class AppLocalizationsPt extends AppLocalizations {
   ) {
     return 'Seu ERP registrou o pagamento desta fatura, mas ela ainda mostra $amount em aberto lá. O FeohLedger pode ter lançado um crédito para este desconto, então procure “$marker” antes de lançar um.';
   }
+
+  @override
+  String exceptionDescriptionErpPaymentWritebackDeferred(String erp) {
+    return '$erp não foi informado dos pagamentos feitos aqui: as credenciais estão pausadas até serem confirmadas em Configurações suspensas. Essas faturas continuam em aberto lá, então não as pague lá; o FeohLedger registra os pagamentos assim que as credenciais forem confirmadas.';
+  }
+
+  @override
+  String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed =>
+      'Seu ERP não foi informado dos pagamentos feitos aqui: as credenciais estão pausadas até serem confirmadas em Configurações suspensas. Essas faturas continuam em aberto lá, então não as pague lá; o FeohLedger registra os pagamentos assim que as credenciais forem confirmadas.';
 
   @override
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp) {
@@ -9734,6 +9744,15 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   ) {
     return 'Seu ERP registrou o pagamento desta fatura, mas ela ainda mostra $amount em aberto lá. O FeohLedger pode ter lançado um crédito para este desconto, então procure “$marker” antes de lançar um.';
   }
+
+  @override
+  String exceptionDescriptionErpPaymentWritebackDeferred(String erp) {
+    return '$erp não foi informado dos pagamentos feitos aqui: as credenciais estão pausadas até serem confirmadas em Configurações suspensas. Essas faturas continuam em aberto lá, então não as pague lá; o FeohLedger registra os pagamentos assim que as credenciais forem confirmadas.';
+  }
+
+  @override
+  String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed =>
+      'Seu ERP não foi informado dos pagamentos feitos aqui: as credenciais estão pausadas até serem confirmadas em Configurações suspensas. Essas faturas continuam em aberto lá, então não as pague lá; o FeohLedger registra os pagamentos assim que as credenciais forem confirmadas.';
 
   @override
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp) {

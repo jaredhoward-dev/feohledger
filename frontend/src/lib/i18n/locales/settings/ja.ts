@@ -1733,6 +1733,7 @@ export const messages = {
 	'admin.partner.field.ownerName': "クライアントのオーナー名（任意）",
 	'org.suspendedConfig.notice': "最後に変更したパートナーのチームメンバーがここにアクセスできなくなったため、{n, plural, other {#件の設定}}が無効になっています。",
 	'org.suspendedConfig.review': "停止中の設定を確認",
+	'org.suspendedConfig.deferredErpWritebacks': "ここで行った{n, plural, other {#件の支払い}}が ERP への記録を待っています。認証情報が確認されるまで請求書は ERP 側で未払いのままなので、そちらでは支払わないでください。",
 	'org.suspendedConfig.heading': "停止中の設定",
 	'org.suspendedConfig.intro': "これらの設定を最後に変更したパートナーのチームメンバーがこのワークスペースにアクセスできなくなったため、設定は無効になっています。残したい設定をそれぞれ確認してください。確認するまでは、設定されていないものとして扱われます。",
 	'org.suspendedConfig.loading': "停止中の設定を読み込んでいます…",

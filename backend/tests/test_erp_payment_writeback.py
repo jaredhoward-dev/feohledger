@@ -79,7 +79,9 @@ async def _configure(realdb, **erp_extra) -> None:
         await s.commit()
 
 
-async def _seed(realdb, *, method="ach", realm=REALM, bill="501"):
+async def _seed(realdb, *, method="ach", realm=REALM, bill="501", accounts=True):
+    """One completed payment on its own run and invoice; ``accounts`` False
+    for a second one in the same test (the pay-from GL accounts exist)."""
     info = realdb.info("a")
     run_id, inv_id, pay_id, corr = uuid.uuid4(), uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     async with realdb.sessionmaker("a")() as s:
@@ -98,7 +100,7 @@ async def _seed(realdb, *, method="ach", realm=REALM, bill="501"):
                 organization_id=info.org_id,
             )
         )
-        for code, erp_id in (("1010", "35"), ("2050", "41")):
+        for code, erp_id in (("1010", "35"), ("2050", "41")) if accounts else ():
             s.add(
                 GLAccount(
                     organization_id=info.org_id,
@@ -2407,3 +2409,99 @@ async def test_the_sync_pass_defers_the_write_while_suspended_and_spends_no_atte
     assert await _resume_writes(realdb, adapter) == 0
     adapter.post_payment.assert_awaited_once()
     assert await _write_rec(realdb, inv_id, pay_id) is None
+
+
+async def _deferred_flags(realdb) -> list[APException]:
+    rows = await _rows(realdb, APException, invoice_id=None)
+    return [r for r in rows if (r.erp_report or {}).get("kind") == "payment_writeback_deferred"]
+
+
+async def _deferred_count(realdb) -> int:
+    async with realdb.sessionmaker("a")() as s:
+        return await erp_payment_writeback.deferred_write_count(s)
+
+
+async def test_deferred_writes_are_counted_and_flagged_once_and_the_flag_closes_itself(
+    realdb, erp_suspended
+):
+    """Round 6 (§703): while the ERP credential is suspended, invoices paid
+    here stay open in the ERP. The first deferral opens ONE workspace-wide
+    `erp_reconciliation` row ("paid here, the ERP has not been told"), not
+    payment blocking; a second payment's deferral adds to the count, not a
+    row. Once confirmed, the sweep writes both and resolves the row itself,
+    with no decider."""
+    await _configure(realdb)
+    runs = [await _seed(realdb), await _seed(realdb, bill="502", accounts=False)]
+    adapter = FakeQbo()
+    for run_id, _inv, _pay in runs:
+        await _sync(realdb, run_id, adapter)
+    adapter.post_payment.assert_not_awaited()
+    assert await _deferred_count(realdb) == 2
+    [flag] = await _deferred_flags(realdb)
+    assert flag.status == "open" and flag.exception_type == "erp_reconciliation"
+    assert flag.description_code == "exception.erp_payment_writeback_deferred"
+    assert flag.description_params == {"erp": "QuickBooks Online"}
+    assert flag.erp_report == {
+        "kind": "payment_writeback_deferred",
+        "erp_type": "quickbooks_online",
+    }
+    from app.services.exception_lifecycle import is_payment_blocking
+
+    assert not is_payment_blocking(flag.exception_type)
+    # The count rides the banner (`/me`, admins only) and the review list.
+    async with realdb.client(key="a", role="admin") as c:
+        me = (await c.get("/api/auth/me")).json()
+        listed = (await c.get("/api/organization/suspended-config")).json()
+    assert me["suspended_config_count"] == 1 and me["deferred_erp_writebacks"] == 2
+    assert listed["deferred_erp_writebacks"] == 2
+    async with realdb.client(key="a", role="ap_manager") as c:
+        assert (await c.get("/api/auth/me")).json()["deferred_erp_writebacks"] == 0
+    # A sweep pass while still suspended neither writes nor closes it.
+    assert await _resume_writes(realdb, adapter) == 0
+    assert (await _deferred_flags(realdb))[0].status == "open"
+
+    await _confirm_erp(realdb, erp_suspended)
+    assert await _resume_writes(realdb, adapter) == 0
+    assert adapter.post_payment.await_count == 2
+    assert await _deferred_count(realdb) == 0
+    async with realdb.client(key="a", role="admin") as c:
+        assert (await c.get("/api/auth/me")).json()["deferred_erp_writebacks"] == 0
+    [flag] = await _deferred_flags(realdb)
+    assert flag.status == "resolved" and flag.decided_by_user_id is None
+    assert flag.resolved_by == erp_payment_writeback.DEFERRED_FLAG_RESOLVER
+    [row] = [
+        r
+        for r in await _rows(realdb, AuditLog, entity_id=flag.id)
+        if r.action == "exception.resolved"
+    ]
+    assert row.actor_id is None and row.details["via"] == "writeback"
+
+
+async def test_a_deferred_write_after_a_hand_payment_in_the_erp_is_refused_not_over_applied(
+    realdb, erp_suspended
+):
+    """Someone paid the bill by hand in the ERP while our write waited. The
+    adapter re-reads the open balance and refuses more than is open
+    (`payment_exceeds_balance`, nothing posted: the adapter's own test pins
+    that for QuickBooks, Xero and NetSuite); the write-back records that
+    refusal, flags the invoice for a person and drops the record, so nothing
+    retries it onto the bill; the deferral row closes as nothing waits."""
+    await _configure(realdb)
+    run_id, inv_id, pay_id = await _seed(realdb)
+    refused = erp_preflight_refusal("quickbooks_online", "payment_exceeds_balance")
+    refused.not_posted = True
+    adapter = FakeQbo(result=refused)
+    await _sync(realdb, run_id, adapter)
+    assert await _deferred_count(realdb) == 1
+
+    await _confirm_erp(realdb, erp_suspended)
+    assert await _resume_writes(realdb, adapter) == 0
+    adapter.post_payment.assert_awaited_once()
+    assert await _write_rec(realdb, inv_id, pay_id) is None
+    [flag] = await _write_flags(realdb, inv_id)
+    assert flag.erp_report["failure"] == "payment_exceeds_balance"
+    assert flag.description_code == "exception.erp_payment_writeback_failed"
+    # Nothing is retried onto the bill.
+    assert await _resume_writes(realdb, adapter) == 0
+    adapter.post_payment.assert_awaited_once()
+    assert [f.status for f in await _deferred_flags(realdb)] == ["resolved"]

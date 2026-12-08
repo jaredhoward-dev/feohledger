@@ -483,7 +483,10 @@ not resolve and is no passkey host or sign-in link; intake mail is not
 ingested). A webhook delivery that was already queued is dead-lettered with
 nothing sent; it stays in the delivery log, and once the subscription is
 re-confirmed an admin can send it with **Redeliver**. Admins see a banner with the count
-(`/api/auth/me` `suspended_config_count`) and the list (`GET
+(`/api/auth/me` `suspended_config_count`; while the ERP credential is one of
+them, also `deferred_erp_writebacks`, the payments paid here still waiting to
+be written to the ERP, whose bills stay open there until the confirmation)
+and the list (`GET
 /api/organization/suspended-config`); the owner or an independent admin
 re-confirms or discards each item through a dialog naming its target, who last
 changed it and why it was paused (`POST /api/organization/suspended-config/{id}/discard`

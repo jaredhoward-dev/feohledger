@@ -563,24 +563,42 @@ def test_every_lifespan_sweep_is_supervised():
 
 
 @pytest.fixture
-def health_client():
-    """httpx client authenticated as a user holding the given role."""
+def health_client(monkeypatch):
+    """httpx client authenticated as a user holding the given role. The
+    caller's workspace is a stand-in, and its deferred ERP write-back count
+    (the one per-workspace figure on the report, §703) reads 3."""
+    from types import SimpleNamespace
+
     import httpx
 
     from app.api.deps import get_current_user
     from app.main import app
+    from app.services import erp_payment_writeback
+    from app.tenant import get_tenant
 
     made: list[httpx.AsyncClient] = []
+    org = SimpleNamespace(
+        id=uuid.UUID("00000000-0000-0000-0000-0000000000bb"), db_name="feoh_stand_in"
+    )
+
+    async def _deferred(o):
+        return 3 if o is org else None
+
+    monkeypatch.setattr(erp_payment_writeback, "deferred_write_count_for", _deferred)
 
     def _make(role: str):
         async def _override():
             return fake_member(
                 id=uuid.UUID("00000000-0000-0000-0000-0000000000aa"),
-                organization_id=uuid.UUID("00000000-0000-0000-0000-0000000000bb"),
+                organization_id=org.id,
                 roles=[role],
             )
 
+        async def _tenant():
+            return org
+
         app.dependency_overrides[get_current_user] = _override
+        app.dependency_overrides[get_tenant] = _tenant
         client = httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test")
         made.append(client)
         return client
@@ -650,6 +668,9 @@ async def test_sweep_report_returns_every_sweep_for_an_admin(health_client, monk
     assert resp.status_code == 200
     body = resp.json()
     assert {row["name"] for row in body["sweeps"]} == set(ALL_SWEEPS)
+    # The caller's own workspace's payments waiting on a suspended ERP
+    # credential (§703), next to the process-wide sweeps.
+    assert body["erp_writebacks_deferred"] == 3
     row = next(r for r in body["sweeps"] if r["name"] == _TEST_SWEEP)
     assert row["last_outcome"] == OUTCOME_PARTIAL
     assert row["last_failure_count"] == 2

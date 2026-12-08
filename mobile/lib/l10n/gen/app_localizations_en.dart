@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -4072,6 +4073,15 @@ class AppLocalizationsEn extends AppLocalizations {
   ) {
     return 'Your ERP recorded this invoice\'s payment, but the bill still shows $amount open there. FeohLedger may have booked a credit for this discount, so check for “$marker” before booking one.';
   }
+
+  @override
+  String exceptionDescriptionErpPaymentWritebackDeferred(String erp) {
+    return '$erp has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.';
+  }
+
+  @override
+  String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed =>
+      'Your ERP has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.';
 
   @override
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp) {

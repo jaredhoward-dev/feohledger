@@ -1743,6 +1743,7 @@ export const messages = {
 	'admin.partner.field.ownerName': "Name des Inhabers beim Kunden (optional)",
 	'org.suspendedConfig.notice': "{n, plural, one {# Einstellung ist ausgeschaltet} other {# Einstellungen sind ausgeschaltet}}, weil das Partner-Teammitglied, das zuletzt Änderungen vorgenommen hat, hier keinen Zugriff mehr hat.",
 	'org.suspendedConfig.review': "Ausgesetzte Einstellungen prüfen",
+	'org.suspendedConfig.deferredErpWritebacks': "{n, plural, one {# hier geleistete Zahlung wartet} other {# hier geleistete Zahlungen warten}} darauf, in Ihrem ERP erfasst zu werden. Die Rechnungen bleiben dort offen, bis die Zugangsdaten bestätigt sind; bezahlen Sie sie dort also nicht.",
 	'org.suspendedConfig.heading': "Ausgesetzte Einstellungen",
 	'org.suspendedConfig.intro': "Ein Partner-Teammitglied, das diese Einstellungen zuletzt geändert hat, hat keinen Zugriff mehr auf diesen Arbeitsbereich, daher sind sie ausgeschaltet. Bestätigen Sie jede, die Sie behalten möchten; bis dahin wirkt sie, als wäre sie nicht eingerichtet.",
 	'org.suspendedConfig.loading': "Ausgesetzte Einstellungen werden geladen…",

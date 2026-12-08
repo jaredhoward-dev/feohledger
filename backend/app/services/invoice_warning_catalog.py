@@ -1036,6 +1036,14 @@ _ERP_NAMED_SENTENCES: dict[str, str] = {
         "there. FeohLedger may have booked a credit for this discount, so check for "
         "“{marker}” before booking one."
     ),
+    # The workspace-wide row while payment writes wait on a suspended ERP
+    # credential (decisions §703): no invoice, one per workspace; the count is
+    # on Suspended settings. It resolves itself once every write is sent.
+    "erp_payment_writeback_deferred": (
+        "has not been told about payments made here: its credentials are paused until "
+        "confirmed on Suspended settings. Those bills stay open there, so do not pay them "
+        "there; FeohLedger records the payments once the credentials are confirmed."
+    ),
     "erp_payment_void_writeback_failed": (
         "still shows this bill paid by a payment that was voided in FeohLedger, because "
         "voiding it in the ERP failed. Void that payment in the ERP so the books agree."

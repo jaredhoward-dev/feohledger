@@ -5938,6 +5938,18 @@ abstract class AppLocalizations {
     String marker,
   );
 
+  /// No description provided for @exceptionDescriptionErpPaymentWritebackDeferred.
+  ///
+  /// In en, this message translates to:
+  /// **'{erp} has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.'**
+  String exceptionDescriptionErpPaymentWritebackDeferred(String erp);
+
+  /// No description provided for @exceptionDescriptionErpPaymentWritebackDeferredUnnamed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your ERP has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.'**
+  String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed;
+
   /// No description provided for @exceptionDescriptionErpPaymentVoidWritebackFailed.
   ///
   /// In en, this message translates to:

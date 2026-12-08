@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -3904,6 +3905,15 @@ class AppLocalizationsJa extends AppLocalizations {
   ) {
     return 'ご利用の ERP はこの請求書の支払いを記録しましたが、請求書にはまだ $amount の未決済残高が表示されています。FeohLedger がこの割引のクレジットを計上している可能性があります。クレジットを計上する前に「$marker」を検索してください。';
   }
+
+  @override
+  String exceptionDescriptionErpPaymentWritebackDeferred(String erp) {
+    return '$erp には、ここで行った支払いがまだ伝わっていません。認証情報が「停止中の設定」で確認されるまで一時停止されているためです。それまで請求書はそちらで未払いのままなので、そちらでは支払わないでください。認証情報が確認されると、FeohLedger が支払いを記録します。';
+  }
+
+  @override
+  String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed =>
+      'ご利用の ERP には、ここで行った支払いがまだ伝わっていません。認証情報が「停止中の設定」で確認されるまで一時停止されているためです。それまで請求書はそちらで未払いのままなので、そちらでは支払わないでください。認証情報が確認されると、FeohLedger が支払いを記録します。';
 
   @override
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp) {

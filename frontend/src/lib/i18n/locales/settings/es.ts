@@ -1743,6 +1743,7 @@ export const messages = {
 	'admin.partner.field.ownerName': "Nombre del propietario del cliente (opcional)",
 	'org.suspendedConfig.notice': "{n, plural, one {# ajuste está desactivado} other {# ajustes están desactivados}} porque el miembro del equipo del socio que hizo el último cambio ya no tiene acceso aquí.",
 	'org.suspendedConfig.review': "Revisar los ajustes suspendidos",
+	'org.suspendedConfig.deferredErpWritebacks': "{n, plural, one {# pago hecho aquí espera} other {# pagos hechos aquí esperan}} a registrarse en su ERP. Esas facturas siguen abiertas allí hasta que se confirmen las credenciales, así que no las pague allí.",
 	'org.suspendedConfig.heading': "Ajustes suspendidos",
 	'org.suspendedConfig.intro': "Un miembro del equipo del socio que cambió por última vez estos ajustes ya no tiene acceso a este espacio de trabajo, por lo que están desactivados. Confirma cada uno que quieras conservar; hasta entonces funciona como si no estuviera configurado.",
 	'org.suspendedConfig.loading': "Cargando los ajustes suspendidos…",

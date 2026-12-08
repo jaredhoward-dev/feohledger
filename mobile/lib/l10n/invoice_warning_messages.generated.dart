@@ -350,6 +350,8 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
     'currency': 'currency',
     'marker': 'text',
   },
+  'exception.erp_payment_writeback_deferred': {'erp': 'text'},
+  'exception.erp_payment_writeback_deferred_unnamed': {},
   'exception.erp_payment_void_writeback_failed': {'erp': 'text'},
   'exception.erp_payment_void_writeback_failed_unnamed': {},
   'exception.erp_discount_credit_stalled': {'erp': 'text'},
@@ -1369,6 +1371,14 @@ String? _localizeWarningCode(
         amount,
         marker,
       );
+    // {erp} has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.
+    case 'exception.erp_payment_writeback_deferred':
+      final erp = _text(p['erp'], currency);
+      if (erp == null) return null;
+      return l.exceptionDescriptionErpPaymentWritebackDeferred(erp);
+    // Your ERP has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.
+    case 'exception.erp_payment_writeback_deferred_unnamed':
+      return l.exceptionDescriptionErpPaymentWritebackDeferredUnnamed;
     // {erp} still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the ERP failed. Void that payment in the ERP so the books agree.
     case 'exception.erp_payment_void_writeback_failed':
       final erp = _text(p['erp'], currency);

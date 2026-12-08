@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -4096,6 +4097,15 @@ class AppLocalizationsEs extends AppLocalizations {
   ) {
     return 'Su ERP registró el pago de esta factura, pero allí la factura sigue mostrando $amount pendientes. FeohLedger puede haber registrado un abono por este descuento, así que busque «$marker» antes de registrar uno.';
   }
+
+  @override
+  String exceptionDescriptionErpPaymentWritebackDeferred(String erp) {
+    return '$erp no sabe de los pagos hechos aquí: sus credenciales están en pausa hasta que se confirmen en Ajustes suspendidos. Esas facturas siguen abiertas allí, así que no las pague allí; FeohLedger registra los pagos en cuanto se confirmen las credenciales.';
+  }
+
+  @override
+  String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed =>
+      'Su ERP no sabe de los pagos hechos aquí: sus credenciales están en pausa hasta que se confirmen en Ajustes suspendidos. Esas facturas siguen abiertas allí, así que no las pague allí; FeohLedger registra los pagos en cuanto se confirmen las credenciales.';
 
   @override
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp) {

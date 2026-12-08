@@ -598,6 +598,22 @@ Decisions §295; the phase-by-phase account is
   posted as a bare number. A payment void voids the BillPayment too. An
   early-payment discount is booked only by the org's opt-in (§ Early-payment
   discount booked as a vendor credit, below).
+- **Deferred while the ERP credential is suspended** (decisions §703; every
+  ERP whose payments are written back, Xero and NetSuite included). The
+  write sends nothing and returns `DEFERRED`: a pending-write record with no
+  attempt counted, which `resume_pending_writes` writes once the credential
+  is confirmed. Meanwhile the invoice is `paid` here and the bill open in the
+  ERP, so the first deferral opens ONE workspace-wide `erp_reconciliation`
+  row (no invoice, not payment blocking; kind `payment_writeback_deferred`,
+  `erp_payment_writeback_deferred`: "has not been told about payments made
+  here"), and the count of deferred writes is on the suspended-settings
+  banner (`/me` `deferred_erp_writebacks`), the review list and `GET
+  /health/sweeps` (`erp_writebacks_deferred`). The sweep resolves the row
+  itself once nothing is deferred. A bill someone paid by hand in the ERP
+  meanwhile is not over-applied: each adapter re-reads the bill's open
+  balance before it creates, and refuses more than is open
+  (`payment_exceeds_balance`, nothing posted), which the write-back flags
+  and does not retry.
 - **Checked again at dispatch.** A bill paid in QuickBooks reaches us within
   seconds by webhook, or by the next sweep — too late for a run already
   executing. So every payment re-reads its bill from QuickBooks immediately

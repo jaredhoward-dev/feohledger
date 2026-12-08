@@ -39,6 +39,9 @@ export interface SuspendedConfigList {
   /** The workspace's owner, who can always confirm (null: no owner). */
   owner_name: string | null;
   owner_email: string | null;
+  /** Payments paid here still waiting to be written to the ERP while its
+   *  credential is suspended (decisions §703); null when unreadable. */
+  deferred_erp_writebacks?: number | null;
 }
 
 const BASE = "/api/organization/suspended-config";

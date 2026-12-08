@@ -38003,6 +38003,26 @@ to change the account another relies on (item 5).
     is unreachable, and admin recovery refuses one anyway
     (`owner_recovery_invalid`), since its grant would change nothing while
     the hold stood.
+  * *A deferred ERP write-back is visible.* Round 5 made a write-back
+    while the ERP credential is suspended wait instead of being dropped,
+    but nothing said so: the invoice read `paid` here while its bill stayed
+    open in the ERP, where someone could pay it again. The first deferral
+    now opens one workspace-wide `erp_reconciliation` row ("has not been
+    told about payments made here": no invoice, deduped on the live row
+    under a per-workspace lock, not payment blocking since nothing here is
+    wrong to pay), and the count of deferred writes is on the
+    suspended-settings banner and review list and on `GET /health/sweeps`
+    (the caller's own workspace only). The sweep resolves the row with no
+    decider once nothing is deferred. One row per workspace, not per
+    invoice: the cause is one suspension and its remedy one confirmation;
+    a row per invoice would bury the queue in copies of the same sentence.
+    A bill someone paid by hand in the ERP before the deferred write lands
+    is not over-applied: each adapter (QuickBooks, Xero, NetSuite) re-reads
+    the bill's open balance before it creates and refuses more than is open
+    (`payment_exceeds_balance`, nothing posted), which the write-back
+    records, flags and does not retry. Rejected: re-reading the bill to
+    shrink our payment to what is open, which would book a partial payment
+    nobody chose.
 
 **Rejected.**
 

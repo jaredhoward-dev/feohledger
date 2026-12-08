@@ -2,6 +2,7 @@
 
 // ignore: unused_import
 import 'package:intl/intl.dart' as intl;
+
 import 'app_localizations.dart';
 
 // ignore_for_file: type=lint
@@ -4090,6 +4091,15 @@ class AppLocalizationsDe extends AppLocalizations {
   ) {
     return 'Ihr ERP hat die Zahlung dieser Rechnung erfasst, aber dort sind noch $amount offen. FeohLedger hat für dieses Skonto möglicherweise eine Gutschrift gebucht – suchen Sie nach „$marker“, bevor Sie eine buchen.';
   }
+
+  @override
+  String exceptionDescriptionErpPaymentWritebackDeferred(String erp) {
+    return '$erp weiß noch nichts von den hier geleisteten Zahlungen: Die Zugangsdaten sind ausgesetzt, bis sie unter „Ausgesetzte Einstellungen“ bestätigt werden. Die Rechnungen bleiben dort offen, bezahlen Sie sie dort also nicht; FeohLedger erfasst die Zahlungen, sobald die Zugangsdaten bestätigt sind.';
+  }
+
+  @override
+  String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed =>
+      'Ihr ERP weiß noch nichts von den hier geleisteten Zahlungen: Die Zugangsdaten sind ausgesetzt, bis sie unter „Ausgesetzte Einstellungen“ bestätigt werden. Die Rechnungen bleiben dort offen, bezahlen Sie sie dort also nicht; FeohLedger erfasst die Zahlungen, sobald die Zugangsdaten bestätigt sind.';
 
   @override
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp) {

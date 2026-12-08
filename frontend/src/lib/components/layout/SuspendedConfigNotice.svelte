@@ -10,6 +10,9 @@
 
 	let ready = $state(false);
 	const count = $derived(auth.user?.suspended_config_count ?? 0);
+	// Payments paid here that the suspended ERP credential keeps from the ERP:
+	// those bills stay open there until the confirmation (§703).
+	const deferred = $derived(auth.user?.deferred_erp_writebacks ?? 0);
 
 	$effect(() => {
 		if (count > 0 && !ready) void ensureSlices('settings').then(() => (ready = true));
@@ -19,6 +22,11 @@
 {#if count > 0 && ready}
 	<div class="suspended-notice" role="status" data-testid="suspended-config-notice">
 		<p>{m('org.suspendedConfig.notice', { n: count })}</p>
+		{#if deferred > 0}
+			<p data-testid="suspended-config-deferred-writebacks">
+				{m('org.suspendedConfig.deferredErpWritebacks', { n: deferred })}
+			</p>
+		{/if}
 		<a href="/organization/suspended-config" data-testid="suspended-config-review">
 			{m('org.suspendedConfig.review')}
 		</a>

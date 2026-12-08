@@ -53,6 +53,10 @@ export interface SweepHealthReport {
 	/** Consecutive failed runs at which a sweep is called degraded. */
 	failure_alert_streak: number;
 	sweeps: SweepHealth[];
+	/** The caller's OWN workspace: payments paid here still waiting to be
+	 *  written to its ERP while the ERP credential is suspended (decisions
+	 *  §703). Null when it could not be read. */
+	erp_writebacks_deferred?: number | null;
 }
 
 export function getSweepHealth(): Promise<SweepHealthReport> {

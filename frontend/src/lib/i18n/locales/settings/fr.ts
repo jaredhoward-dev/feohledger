@@ -1743,6 +1743,7 @@ export const messages = {
 	'admin.partner.field.ownerName': "Nom du propriétaire côté client (facultatif)",
 	'org.suspendedConfig.notice': "{n, plural, one {# paramètre est désactivé} other {# paramètres sont désactivés}} car le membre de l'équipe du partenaire qui a fait la dernière modification n'a plus accès ici.",
 	'org.suspendedConfig.review': "Examiner les paramètres suspendus",
+	'org.suspendedConfig.deferredErpWritebacks': "{n, plural, one {# paiement effectué ici attend d'être enregistré} other {# paiements effectués ici attendent d'être enregistrés}} dans votre ERP. Ces factures y restent ouvertes jusqu'à la confirmation des identifiants : ne les payez donc pas là-bas.",
 	'org.suspendedConfig.heading': "Paramètres suspendus",
 	'org.suspendedConfig.intro': "Un membre de l'équipe du partenaire qui a modifié ces paramètres en dernier n'a plus accès à cet espace de travail ; ils sont donc désactivés. Confirmez chacun de ceux que vous voulez garder ; d'ici là, il fonctionne comme s'il n'était pas configuré.",
 	'org.suspendedConfig.loading': "Chargement des paramètres suspendus…",

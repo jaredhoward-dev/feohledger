@@ -132,6 +132,11 @@
 		{#if !data || data.items.length === 0 || data.items.some((i) => i.suspended)}
 			<p class="intro">{m('org.suspendedConfig.intro')}</p>
 		{/if}
+		{#if data?.deferred_erp_writebacks}
+			<p class="hint" role="status" data-testid="suspended-config-deferred-writebacks">
+				{m('org.suspendedConfig.deferredErpWritebacks', { n: data.deferred_erp_writebacks })}
+			</p>
+		{/if}
 		{#if loadError}
 			<LoadError message={loadError} onretry={load} />
 		{:else if !data}

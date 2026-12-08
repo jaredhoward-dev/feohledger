@@ -154,6 +154,10 @@ class UserResponse(BaseModel):
     #: For admins: how many settings are suspended because a partner's
     #: staffer who last wrote them left (decisions §703). 0 for everyone else.
     suspended_config_count: int = 0
+    #: For admins, while the ERP credential is suspended: how many payments
+    #: paid here wait to be written to the ERP (decisions §703), so the
+    #: banner says those bills are still open there. 0 otherwise.
+    deferred_erp_writebacks: int = 0
     #: For the owner: an open ownership claim (decisions §703, Ownership
     #: claim): who claimed, and when ownership moves to them unless cancelled.
     owner_claim_by: str | None = None

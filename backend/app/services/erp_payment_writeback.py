@@ -68,7 +68,11 @@ from app.services.erp_adapters.base import (
     reports_status_back,
 )
 from app.services.erp_link_realm import MOCK_BILL_REALM, connection_realm, legacy_links_trusted
-from app.services.erp_status_sync import erp_finding, open_erp_reconciliation_exception
+from app.services.erp_status_sync import (
+    ERP_RECONCILIATION_EXCEPTION_TYPE,
+    erp_finding,
+    open_erp_reconciliation_exception,
+)
 from app.services.payment_methods import CARD_PAYMENT_METHODS
 from app.utils.dates import utc_today
 
@@ -97,6 +101,10 @@ def discount_credit_on(erp_config: dict | None) -> bool:
 ERP_REPORT_WRITEBACK_FAILED = "payment_writeback_failed"
 ERP_REPORT_WRITEBACK_BALANCE_OPEN = "payment_writeback_balance_open"
 ERP_REPORT_VOID_WRITEBACK_FAILED = "payment_void_writeback_failed"
+#: The workspace-wide row while payment writes wait on a suspended ERP
+#: credential (decisions §703): one per workspace, no invoice, resolved by the
+#: sweep once nothing is deferred any more (:func:`_settle_deferred_flag`).
+ERP_REPORT_WRITEBACK_DEFERRED = "payment_writeback_deferred"
 
 
 def _writeback_report(
@@ -311,7 +319,9 @@ async def write_back_payment(
         await db.commit()
         return SKIPPED
     if suspended:
-        return await _defer_write(db, invoice.id, payment.id, bill_id)
+        return await _defer_write(
+            db, invoice.id, payment.id, bill_id, erp_type=adapter.erp_type, invoice=invoice
+        )
     correlation = invoice.correlation_id or payment.correlation_id or invoice.id
     payment_key = payment.id
     credit_payload: DiscountCreditPayload | None = None
@@ -1181,16 +1191,24 @@ async def _reserve_write(
 
 
 async def _defer_write(
-    db: AsyncSession, invoice_id: uuid.UUID, payment_id: uuid.UUID, bill_id: str
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    payment_id: uuid.UUID,
+    bill_id: str,
+    *,
+    erp_type: str,
+    invoice: Invoice,
 ) -> str:
     """The ERP credential is suspended (decisions §703): under the instance
     lock, re-check the payment and leave a :data:`PENDING_WRITES_KEY` record
     for it — no token, no claim, no attempt counted — so
     :func:`resume_pending_writes` writes it back once the credential is
     confirmed. A record already there (an earlier deferral, an unconfirmed
-    attempt, the cap) is left exactly as it is. Commits; returns
-    :data:`DEFERRED`, or :data:`SKIPPED` when the payment is no longer
-    ``completed``."""
+    attempt, the cap) is left exactly as it is. The first deferral also opens
+    the workspace's one "paid here, the ERP has not been told" row
+    (:func:`_open_deferred_flag`), so the open bills in the ERP are not
+    silent. Commits; returns :data:`DEFERRED`, or :data:`SKIPPED` when the
+    payment is no longer ``completed``."""
     instance = await _lock_instance(db, invoice_id)
     status, _run = await _payment_row(db, payment_id)
     if instance is None or status != "completed":
@@ -1203,8 +1221,141 @@ async def _defer_write(
             payment_id,
             {"bill_id": bill_id, "attempts": 0, "deferred": True},
         )
+        await _open_deferred_flag(db, organization_id=invoice.organization_id, erp_type=erp_type)
     await db.commit()
     return DEFERRED
+
+
+def _live_deferred_flags():
+    from sqlalchemy import select
+
+    from app.models.exception import Exception as APException
+
+    return select(APException).where(
+        APException.invoice_id.is_(None),
+        APException.exception_type == ERP_RECONCILIATION_EXCEPTION_TYPE,
+        APException.status.in_(("open", "escalated")),
+        APException.erp_report["kind"].astext == ERP_REPORT_WRITEBACK_DEFERRED,
+    )
+
+
+async def _open_deferred_flag(
+    db: AsyncSession, *, organization_id: uuid.UUID, erp_type: str
+) -> bool:
+    """One workspace-wide ``erp_reconciliation`` row while payment writes wait
+    on the suspended ERP credential: paid here, the ERP not told yet, so those
+    bills stay open there and could be paid again in it. Deduped on the live
+    row (one per workspace, whichever payment deferred first; the count is on
+    the suspended-settings review and ``GET /health/sweeps``). Never payment
+    blocking: nothing here is wrong to pay. Never commits."""
+    from sqlalchemy import func, select
+
+    from app.services.exception_service import create_exception
+
+    # Serialized on the workspace's deferrals: the instance lock is per
+    # invoice, so two invoices deferring at once each hold their own; a
+    # transaction-scoped advisory lock keyed on the org makes the check and
+    # the insert one step.
+    key = f"erp-writeback-deferred:{organization_id}"
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+    if (await db.execute(_live_deferred_flags().limit(1))).first() is not None:
+        return False
+    finding = erp_finding("erp_payment_writeback_deferred", erp_type)
+    await create_exception(
+        db,
+        exception_type=ERP_RECONCILIATION_EXCEPTION_TYPE,
+        severity="warning",
+        description=finding["message"],
+        description_code=finding.get("code"),
+        description_params=finding.get("params"),
+        status="open",
+        organization_id=organization_id,
+        invoice_id=None,
+        # Raised by the credential's suspension, not by a person's act.
+        raised_by_user_id=None,
+        erp_report={"kind": ERP_REPORT_WRITEBACK_DEFERRED, "erp_type": erp_type},
+    )
+    return True
+
+
+#: Who the workspace-wide deferral row is resolved by, on its trail.
+DEFERRED_FLAG_RESOLVER = "ERP write-back"
+DEFERRED_FLAG_RESOLUTION = "Every deferred payment was written to the ERP"
+
+
+async def deferred_write_count(db: AsyncSession) -> int:
+    """How many payment writes in this tenant wait on a suspended ERP
+    credential (a :data:`PENDING_WRITES_KEY` record still marked
+    ``deferred``: no attempt made yet). The first attempt after the
+    confirmation replaces the record, so a payment stops counting the moment
+    it is sent."""
+    from sqlalchemy import select
+
+    from app.models.workflow import WorkflowInstance
+
+    rows = (
+        await db.execute(
+            select(WorkflowInstance.state_data[PENDING_WRITES_KEY]).where(
+                WorkflowInstance.state_data.has_key(PENDING_WRITES_KEY)
+            )
+        )
+    ).scalars()
+    return sum(
+        1
+        for records in rows
+        if isinstance(records, dict)
+        for record in records.values()
+        if isinstance(record, dict) and record.get("deferred")
+    )
+
+
+async def deferred_write_count_for(org) -> int | None:
+    """:func:`deferred_write_count` on ``org``'s own tenant database, for a
+    control-plane reader (the suspended-settings review, ``/me``'s banner,
+    ``GET /health/sweeps``). None when it cannot be read: a courtesy count,
+    never a reason to fail the page."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.database import get_tenant_engine
+
+    try:
+        async with async_sessionmaker(get_tenant_engine(org.db_name))() as db:
+            return await deferred_write_count(db)
+    except Exception as exc:  # noqa: BLE001 — a courtesy count
+        logger.info("[payment-writeback] deferred count unavailable: %s", exc.__class__.__name__)
+        return None
+
+
+async def _settle_deferred_flag(db: AsyncSession) -> int:
+    """Resolve the workspace's deferral row once nothing is deferred any more
+    (every deferred write was sent, or its payment voided). Not a person's
+    decision (``exception_lifecycle.record_decision``): nobody judged it, so
+    no decider and no segregation question; its append-only
+    ``exception.resolved`` row says the write-back closed it. Commits."""
+    from app.services.exception_lifecycle import (
+        ACTION_RESOLVED,
+        _base_details,
+        _write,
+        apply_resolution,
+    )
+
+    if await deferred_write_count(db):
+        await db.commit()
+        return 0
+    rows = (await db.execute(_live_deferred_flags().with_for_update())).scalars().all()
+    for row in rows:
+        old_status = row.status
+        new_status = apply_resolution(
+            row, "resolve", DEFERRED_FLAG_RESOLUTION, DEFERRED_FLAG_RESOLVER
+        )
+        row.decided_by_user_id = None
+        details = _base_details(row)
+        details.update({"old_status": old_status, "new_status": new_status, "via": "writeback"})
+        await _write(
+            db, exception=row, invoice=None, action=ACTION_RESOLVED, actor_id=None, details=details
+        )
+    await db.commit()
+    return len(rows)
 
 
 def _write_failed_finding(erp_type: str, payment_id, *, unconfirmed: bool) -> dict:
@@ -1319,6 +1470,14 @@ async def resume_pending_writes(org) -> int:
                     payment_id,
                     exc.__class__.__name__,
                 )
+        try:
+            await _settle_deferred_flag(db)
+        except Exception as exc:  # noqa: BLE001 — the next pass settles it
+            await db.rollback()
+            logger.warning(
+                "[payment-writeback] could not settle the deferral row: %s",
+                exc.__class__.__name__,
+            )
     return left
 
 

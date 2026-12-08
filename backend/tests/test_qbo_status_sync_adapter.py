@@ -1217,3 +1217,20 @@ def test_a_void_refuses_a_recorded_credit_that_is_not_ours():
     assert not result.success and result.erp_document_id == "vc-1"
     assert "discount_credit_not_ours" in result.message
     assert "vc-1" in qbo.vendor_credits
+
+
+@pytest.mark.parametrize("paid_by_hand", ["100.00", "30.00"])
+def test_a_bill_paid_by_hand_before_our_deferred_payment_is_not_over_applied(paid_by_hand):
+    """A write deferred while the ERP credential was suspended (decisions
+    §703) lands after someone paid the bill in QuickBooks by hand. The write
+    re-reads the bill's open balance before it creates anything: more than is
+    still open is refused (`payment_exceeds_balance`, nothing posted), never
+    applied over the hand payment."""
+    qbo = _Qbo()
+    qbo.bill()
+    qbo.pay("501", paid_by_hand, note="paid by hand")
+    result = _run(qbo, lambda: _adapter().post_payment(_payload()))
+    assert not result.success and result.refusal_code == PAYMENT_EXCEEDS_BALANCE
+    assert result.not_posted is True
+    assert qbo.posts() == []
+    assert qbo.bills["501"]["Balance"] == Decimal("100.00") - Decimal(paid_by_hand)

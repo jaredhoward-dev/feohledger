@@ -829,6 +829,8 @@ export const messages = {
 	'exceptions.description.erpDiscountCreditPendingUnidentified': "{erp} はこの請求書の支払いを記録しましたが、請求書にはまだ {amount} の未決済残高が表示されています。FeohLedger がこの割引のクレジットを計上している可能性があります。クレジットを計上する前に「{marker}」を検索してください。",
 	'exceptions.description.erpDiscountCreditPendingUnidentifiedUnnamed': "ご利用の ERP はこの請求書の支払いを記録しましたが、請求書にはまだ {amount} の未決済残高が表示されています。FeohLedger がこの割引のクレジットを計上している可能性があります。クレジットを計上する前に「{marker}」を検索してください。",
 	'exceptions.description.erpPaymentVoidWritebackFailed': "{erp} では、FeohLedger で無効化された支払いによってこの請求書がまだ支払済みと表示されています。ERP での無効化に失敗したためです。帳簿を一致させるため、ERP でその支払いを無効化してください。",
+	'exceptions.description.erpPaymentWritebackDeferred': "{erp} には、ここで行った支払いがまだ伝わっていません。認証情報が「停止中の設定」で確認されるまで一時停止されているためです。それまで請求書はそちらで未払いのままなので、そちらでは支払わないでください。認証情報が確認されると、FeohLedger が支払いを記録します。",
+	'exceptions.description.erpPaymentWritebackDeferredUnnamed': "ご利用の ERP には、ここで行った支払いがまだ伝わっていません。認証情報が「停止中の設定」で確認されるまで一時停止されているためです。それまで請求書はそちらで未払いのままなので、そちらでは支払わないでください。認証情報が確認されると、FeohLedger が支払いを記録します。",
 	'exceptions.description.erpPaymentVoidWritebackFailedUnnamed': "ご利用の ERP では、FeohLedger で無効化された支払いによってこの請求書がまだ支払済みと表示されています。ERP での無効化に失敗したためです。帳簿を一致させるため、ERP でその支払いを無効化してください。",
 	'exceptions.description.erpDiscountCreditStalled': "{erp} に、FeohLedger がこの請求書の支払いのために作成したものの、自動で適用または取り消しできなかった早期支払割引のクレジットが残っている可能性があります。そこで「FeohLedger discount」とこの支払いの ID が記載されたクレジットを探し、割引が一度だけ計上されるよう適用または削除してください。",
 	'exceptions.description.erpDiscountCreditStalledUnnamed': "ご利用の ERP に、FeohLedger がこの請求書の支払いのために作成したものの、自動で適用または取り消しできなかった早期支払割引のクレジットが残っている可能性があります。そこで「FeohLedger discount」とこの支払いの ID が記載されたクレジットを探し、割引が一度だけ計上されるよう適用または削除してください。",
