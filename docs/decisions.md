@@ -37416,6 +37416,69 @@ to change the account another relies on (item 5).
   `config.reconfirmed`), becoming its writer; a new write by them clears it
   too, a dependent admin's write does not. Admins see the count on
   `/api/auth/me` (`suspended_config_count`).
+* **Ownership claim: support is never needed.** An owner who has left would
+  otherwise strand the workspace with the operator, since nothing removes an
+  owner. Any active INDEPENDENT admin who is not the owner can claim
+  ownership (`services/owner_claims`, `owner_claims`, migration 0174): `POST
+  /api/organization/owner/claim` with the account step-up
+  (`workspace_owner_claim`), audited `workspace.owner_claim_started`;
+  refused for anyone else (`403 owner_claim_not_allowed`), for the owner
+  (`409 workspace_owner_already`) and while a partner handover is pending.
+  One claim is open per workspace: starts serialize on the org row lock and
+  the partial unique index `uq_owner_claims_open` backs it (`409
+  owner_claim_open`). The owner is emailed at once and every day while it is
+  open (the reminder is marked under the lock before it is sent, so two
+  workers send one, and unmarked if the send fails), sees it on every page
+  (`/api/auth/me` `owner_claim_by` / `owner_claim_completes_at`) and on the
+  roster, and cancels with one click (`POST .../claim/cancel`, owner only, no
+  step-up since it only keeps things as they are,
+  `workspace.owner_claim_cancelled`); a transfer by the owner cancels it in
+  the same transaction. The `owner-claims` sweep (on by default, like the
+  audit outbox drain: it emails only our own users, and off, a claim never
+  completes) settles each claim under the org row lock: it lapses at once
+  (`workspace.owner_claim_lapsed`) when the owner changed or the claimant is
+  no longer an active independent admin, and after the wait moves ownership
+  to the claimant (`workspace.owner_claimed`, written before the commit),
+  telling the old owner and the managing partner's admins. A cancel and a
+  completion racing take the same lock, so exactly one wins. Roles do not
+  move, as with a transfer. Once ownership has moved by transfer or claim,
+  the old owner's account is no longer held back from erasure as an owner;
+  every owner refusal and the roster note now say "Transfer ownership first.
+  If the owner has left, an admin can claim ownership."
+  `scripts/set_workspace_owner.py` stays the operator's fallback, for a
+  workspace with no independent admin left to claim.
+  * *The wait.* 14 days, long enough for an owner on leave to see a daily
+    email; 24 hours (`expedited`) when the owner is not independent apart
+    from owning (partner-path, or made admin by a partner's staff and never
+    confirmed). That owner is the case a fraud review raised: a firm's leaver
+    the client transferred ownership to, or a compromised staff account, whom
+    nothing else can remove; the client's own admins should not wait two
+    weeks, and the owner keeps the same notice and cancel, so a legitimate
+    owner who answers within the day loses nothing. Only an independent
+    admin may claim in either case, so a partner's own people cannot use the
+    short wait against the client.
+  * *Rejected:* completing at once (one admin taking ownership from an owner
+    who is merely away), a vote among admins (most clients have one or two),
+    and a claim by any admin (a partner-granted admin would take a client's
+    workspace).
+* **A partner never names its own member as a client's owner.** Partner
+  provisioning refuses, with `422 partner_owner_email_is_staff`, an owner
+  address whose account has any membership (active or not) in the partner's
+  own workspace, as it refuses the caller's own address. Such an owner would
+  be a firm account no offboarding or detach can reach once the handover
+  completes. The answer tells the caller nothing their own roster does not,
+  and the email-check budget is spent as for any existing account. A firm
+  that wants a staffer to run a client names the client's owner and invites
+  the staffer through the partner path.
+* **The Remove note is true without telling whether the account is
+  shared.** Removing a sole member deletes the account; removing someone
+  other workspaces share ends only this membership. The roster's confirm
+  note says both ("If this is the only workspace their account belongs to,
+  the account is deleted too; otherwise they keep signing in to their other
+  workspaces"), so it never tells one workspace's admin whether a person
+  belongs to other workspaces (§698). The edit dialog says in text what
+  Owner means (a title tooltip is not reachable on touch), and the owner's
+  own row says Transfer lives in the other member's edit dialog.
 * **Audit rows stay in the workspace they are about.** `user.invited`,
   `user.invitation_*` and `user.workspace_created` are written in the inviting
   or new workspace; acceptance writes `user.invitation_accepted` there and
@@ -37469,11 +37532,15 @@ trail for both kinds, the partner's sent invitations, the detach preview),
 operator-set link URL), `test_workspace_owner.py` (the owner model: set at
 provisioning, every removal refused, self-demotion, transfer, recovery, the
 partner handover and the yield, the operator script) and
+`test_owner_claims.py` (who may claim, one at a time, the step-up, the
+daily email, cancel and transfer, completion, both lapses, the races, the
+short wait, the partner's own member refused as owner),
 `test_migration_0171_membership_invitations.py` (its backfill), `test_workspace_lookup.py` (mailed links on the
 platform host), `frontend/tests-e2e/auth/workspace-invitation.spec.ts` (invite,
 refused, accept, sign in on the second workspace),
 `admin/roster-invitation-states.spec.ts` (invited with expiry, expired, a new
-link, via partner), `admin/partner-invite-staff.spec.ts` (the detach
+link, via partner), `admin/owner-claim.spec.ts` (the claim, the owner's
+banner and cancel), `admin/partner-invite-staff.spec.ts` (the detach
 confirmation, the sent invitations) and `organization/tenant-url.spec.ts`.
 
 ## 705. A flag raised on an earlier state of the bill is raised again on the bill as it stands, at once, so one verdict holds (amends §286 and §366; customer journey J01, 2026-12-07)

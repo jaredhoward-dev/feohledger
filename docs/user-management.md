@@ -244,12 +244,29 @@ owner so (`is_owner`).
   demote them (alone or in a bulk delete, which is then refused whole), an
   identity provider cannot deprovision them or drop their admin role (SCIM
   `400 mutability`), they cannot leave, a partner's offboarding or detach
-  keeps them, and an erasure is refused: `409 workspace_owner_protected`. The
-  owner may drop their own admin role (the last-admin rule still applies).
+  keeps them, and an erasure is refused: `409 workspace_owner_protected`
+  ("Transfer ownership first. If the owner has left, an admin can claim
+  ownership."). Once ownership has moved, by transfer or claim, none of that
+  holds the old owner any more. The owner may drop their own admin role (the
+  last-admin rule still applies).
 * **Transfer.** The owner makes another active member the owner
   (`POST /api/organization/owner/transfer`, `{"user_id", "step_up"}`), with the
   account step-up. Roles stay as they are: the new owner is not made an admin,
   and the old one keeps theirs. Audited `workspace.owner_transferred`.
+* **Claiming ownership when the owner has left.** Any active **independent**
+  admin (below) who is not the owner can claim ownership from the owner's
+  edit dialog (`POST /api/organization/owner/claim`, the account step-up),
+  one claim at a time. The owner is emailed at once and every day while it
+  is open, sees it at the top of every page and on the roster, and cancels it
+  with one click (`POST /api/organization/owner/claim/cancel`); transferring
+  ownership cancels it too. If nobody cancels, ownership moves to the
+  claimant after 14 days, or after 24 hours when the owner is not one of the
+  workspace's own admins (partner-held, or made admin by a partner's team and
+  never confirmed). It lapses instead if the claimant is no longer an
+  independent admin or the owner changed meanwhile. The old owner and the
+  managing partner's admins are told. Audited `workspace.owner_claim_started`,
+  `workspace.owner_claim_cancelled`, `workspace.owner_claimed`,
+  `workspace.owner_claim_lapsed` (decisions §703).
 * **Recovering admin access.** In a workspace with no **independent** active
   admin (below: none at all, or only admins a partner's team added; a
   partner's leaver was its last one, or the owner dropped their own), the
