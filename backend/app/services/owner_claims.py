@@ -309,8 +309,7 @@ def _withdrawn_cooldown_refusal(until: datetime) -> OwnerClaimRefused:
     return OwnerClaimRefused(
         409,
         OWNER_CLAIM_WITHDRAWN_COOLDOWN,
-        "You withdrew an ownership claim recently. You can start a new one after "
-        f"{_when(until)}.",
+        f"You withdrew an ownership claim recently. You can start a new one after {_when(until)}.",
         until=until.isoformat(),
     )
 
