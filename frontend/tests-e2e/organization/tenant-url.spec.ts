@@ -177,7 +177,7 @@ test.describe('/organization tenant URL override — saved by an admin, not conf
 			const card = brandingCard(page);
 			const hint = card.getByTestId('tenant-url-effective');
 			await expect(card.getByTestId('tenant-url-unconfirmed')).toContainText('Saved, not used yet');
-			await expect(hint).toContainText('until FeohLedger support confirms this address');
+			await expect(hint).toContainText('until FeohLedger support (support@feohledger.com) confirms this address');
 			await expect(hint).not.toContainText('ap.acme-e2e-unconfirmed.test');
 			await expect(hint).not.toContainText('Emails will link to');
 			// The API says the same.

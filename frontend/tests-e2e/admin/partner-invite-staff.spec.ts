@@ -279,7 +279,7 @@ test.describe('/admin/partner — detach confirmation and sent invitations', () 
 		await page.goto('/admin/partner');
 		await page.getByRole('button', { name: `Detach for ${CHILD.name}` }).click();
 		await expect(page.getByRole('dialog').getByTestId('detach-no-admin')).toHaveText(
-			`${CHILD.name} will have no admin of its own and no owner after this. When the client owner you named accepts their invitation, they own it and can restore admin access; until then FeohLedger support can set its owner.`
+			`${CHILD.name} will have no admin of its own and no owner after this. When the client owner you named accepts their invitation, they own it and can restore admin access. Until then you can still send them a new link from this page; FeohLedger support is at support@feohledger.com.`
 		);
 	});
 

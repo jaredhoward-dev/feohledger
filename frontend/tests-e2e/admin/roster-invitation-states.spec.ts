@@ -164,7 +164,7 @@ test.describe('/admin roster — invitation states', () => {
 		await page.reload();
 		await expect(page.getByTestId('no-admin-notice')).toHaveText(
 			"This workspace has no admin of its own right now: its admins were all added by a partner's team. " +
-				'Its owner has not joined yet. Contact Northwind Bookkeeping, who manages it with you, or FeohLedger support.'
+				'Its owner has not joined yet. Northwind Bookkeeping, who manages it with you, can send them a new invitation from Partner Admin. FeohLedger support: support@feohledger.com.'
 		);
 	});
 });
