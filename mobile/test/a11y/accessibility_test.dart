@@ -831,7 +831,8 @@ void main() {
       ApiClient().debugConfigure();
     });
 
-    testWidgets('the capture-invoice app-bar action exposes a label',
+    testWidgets('the capture button and the in-field advanced search are '
+        'labelled, full-size and legible',
         (tester) async {
       final handle = tester.ensureSemantics();
       // The action shows to an entry role (capture uploads to
@@ -866,7 +867,26 @@ void main() {
       ));
       await tester.pump();
 
+      // Capture: an extended floating button whose visible words are its
+      // accessible name.
+      final fab = find.byKey(const ValueKey('invoices-capture-fab'));
       expect(find.bySemanticsLabel('Capture invoice'), findsOneWidget);
+      expect(tester.getSize(fab).height, greaterThanOrEqualTo(48));
+      // Advanced search: an icon-only button inside the search box, labelled
+      // for a screen reader and still a 48dp target there.
+      final advanced = find.byKey(const ValueKey('invoices-advanced-search'));
+      // One node: the name, the tap action and the tooltip together.
+      expect(
+        tester.getSemantics(advanced),
+        isSemantics(label: 'Advanced Search', hasTapAction: true),
+      );
+      expect(tester.getSize(advanced).width, greaterThanOrEqualTo(48));
+      expect(tester.getSize(advanced).height, greaterThanOrEqualTo(48));
+      // The whole-screen sweeps that hold here (the search box's own text
+      // field is a framework control exempt from the tap-target sweep, as
+      // noted for the other in-bar SearchBars).
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
   });

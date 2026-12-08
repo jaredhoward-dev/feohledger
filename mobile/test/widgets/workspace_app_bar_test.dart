@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -168,13 +169,13 @@ void main() {
     );
   });
 
-  // The Invoices tab carries the most actions (select multiple, advanced
-  // search, capture, then the bell). A long workspace name may ellipsize, but
-  // it must not push an action off the screen or squeeze one below 48dp, and
-  // a screen reader still gets the whole name.
-  group('a long name on the Invoices tab at 360dp', () {
-    const longName =
-        'Consolidated Northwestern Agricultural Equipment '
+  // The Invoices tab carries the most bar actions (select multiple for a
+  // bulk-capable role, then the bell; advanced search sits in the search box
+  // and capture is a floating button). At 360dp an ordinary name must show in
+  // full; a long one may ellipsize, but must not push an action off the
+  // screen or squeeze one below 48dp, and a screen reader still gets it all.
+  group('the Invoices tab bar at 360dp', () {
+    const longName = 'Consolidated Northwestern Agricultural Equipment '
         'Distributors of America Limited';
 
     setUpAll(() async {
@@ -182,72 +183,105 @@ void main() {
       OfflineStore.instance.debugUseMemory();
     });
 
-    for (final scale in [1.0, 1.3]) {
-      testWidgets('text x$scale', (tester) async {
-        final handle = tester.ensureSemantics();
-        tester.view.devicePixelRatio = 1.0;
-        tester.view.physicalSize = const Size(360, 800);
-        addTearDown(tester.view.reset);
-        InvoiceStore.instance.reset();
-        await OfflineStore.instance.clear();
-        FlutterSecureStorage.setMockInitialValues({});
-        ApiClient().debugConfigure(
-          client: MockClient((req) async {
-            final path = req.url.path;
-            if (path == '/api/auth/login') {
-              return _json({'access_token': 'tok'});
-            }
-            if (path == '/api/auth/me') {
-              return _json({
-                'id': 'u1',
-                'email': 'a@acme.com',
-                'full_name': 'A',
-                'organization_id': 'org1',
-                'roles': ['admin'],
-                'permissions': ['invoice.approve'],
-              });
-            }
-            if (path == '/api/organization') return _org(name: longName);
-            if (path == '/api/invoices') {
-              return _json({'items': <Object>[], 'total': 0});
-            }
-            return http.Response('not found', 404);
-          }),
-        );
-        await AuthStore.instance.login('a@acme.com', 'pw', 'acme');
-        addTearDown(AuthStore.instance.reset);
-        await OrgCurrencyStore.instance.ensureLoaded();
+    /// Signs in as an admin of a workspace named [name] and pumps the
+    /// Invoices tab at 360dp and text [scale].
+    Future<void> pumpInvoices(
+      WidgetTester tester, {
+      required String name,
+      required double scale,
+    }) async {
+      tester.view.devicePixelRatio = 1.0;
+      tester.view.physicalSize = const Size(360, 800);
+      addTearDown(tester.view.reset);
+      InvoiceStore.instance.reset();
+      await OfflineStore.instance.clear();
+      FlutterSecureStorage.setMockInitialValues({});
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          final path = req.url.path;
+          if (path == '/api/auth/login') {
+            return _json({'access_token': 'tok'});
+          }
+          if (path == '/api/auth/me') {
+            return _json({
+              'id': 'u1',
+              'email': 'a@acme.com',
+              'full_name': 'A',
+              'organization_id': 'org1',
+              'roles': ['admin'],
+              'permissions': ['invoice.approve'],
+            });
+          }
+          if (path == '/api/organization') return _org(name: name);
+          if (path == '/api/invoices') {
+            return _json({'items': <Object>[], 'total': 0});
+          }
+          return http.Response('not found', 404);
+        }),
+      );
+      await AuthStore.instance.login('a@acme.com', 'pw', 'acme');
+      addTearDown(AuthStore.instance.reset);
+      await OrgCurrencyStore.instance.ensureLoaded();
 
-        await tester.pumpWidget(
-          MaterialApp(
-            theme: buildAppTheme(),
-            localizationsDelegates: appLocalizationsDelegates,
-            supportedLocales: AppLocalizations.supportedLocales,
-            builder: (context, child) => MediaQuery(
-              data: MediaQuery.of(context)
-                  .copyWith(textScaler: TextScaler.linear(scale)),
-              child: child!,
-            ),
-            home: const InvoicesScreen(),
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: buildAppTheme(),
+          localizationsDelegates: appLocalizationsDelegates,
+          supportedLocales: AppLocalizations.supportedLocales,
+          builder: (context, child) => MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(scale)),
+            child: child!,
           ),
-        );
-        for (var i = 0; i < 5; i++) {
-          await tester.pump(const Duration(milliseconds: 50));
-        }
+          home: const InvoicesScreen(),
+        ),
+      );
+      for (var i = 0; i < 5; i++) {
+        await tester.pump(const Duration(milliseconds: 50));
+      }
+      // A RenderFlex overflow is reported as an exception.
+      expect(tester.takeException(), isNull);
+    }
 
-        // A RenderFlex overflow is reported as an exception.
-        expect(tester.takeException(), isNull);
+    /// The bar's toolbar actions (not the search box's own button below it).
+    List<Rect> toolbarActions(WidgetTester tester) => [
+          for (final e in find
+              .descendant(
+                of: find.byKey(const ValueKey('workspace-app-bar')),
+                matching: find.byType(IconButton),
+              )
+              .evaluate())
+            tester.getRect(find.byWidget(e.widget)),
+        ].where((r) => r.bottom <= kToolbarHeight).toList();
+
+    testWidgets('"Sandbox Co" shows in full at text x1.0', (tester) async {
+      await pumpInvoices(tester, name: 'Sandbox Co', scale: 1.0);
+
+      expect(title(tester), 'Sandbox Co');
+      final paragraph = tester.renderObject<RenderParagraph>(
+        find.byKey(const ValueKey('workspace-name')),
+      );
+      expect(paragraph.didExceedMaxLines, isFalse, reason: 'ellipsized');
+      expect(
+        paragraph.getMaxIntrinsicWidth(double.infinity),
+        lessThanOrEqualTo(paragraph.size.width + 0.5),
+        reason: 'the whole name is laid out, not cut',
+      );
+      // Select multiple and the bell; the moved controls are not in the bar.
+      expect(toolbarActions(tester), hasLength(2));
+      expect(find.byTooltip('Select multiple'), findsOneWidget);
+    });
+
+    for (final scale in [1.0, 1.3]) {
+      testWidgets('a long name ellipsizes and gives way, text x$scale',
+          (tester) async {
+        final handle = tester.ensureSemantics();
+        await pumpInvoices(tester, name: longName, scale: scale);
+
         expect(title(tester), longName);
-
-        final bar = find.byKey(const ValueKey('workspace-app-bar'));
-        final actions = find.descendant(
-          of: bar,
-          matching: find.byType(IconButton),
-        );
-        // Select multiple, advanced search, capture, notifications.
-        expect(actions, findsNWidgets(4));
-        for (final action in actions.evaluate()) {
-          final rect = tester.getRect(find.byWidget(action.widget));
+        final actions = toolbarActions(tester);
+        expect(actions, hasLength(2));
+        for (final rect in actions) {
           expect(rect.width, greaterThanOrEqualTo(48), reason: '$rect');
           expect(rect.height, greaterThanOrEqualTo(48), reason: '$rect');
           expect(rect.left, greaterThanOrEqualTo(0), reason: '$rect');
@@ -257,10 +291,7 @@ void main() {
         final nameRect = tester.getRect(
           find.byKey(const ValueKey('workspace-name')),
         );
-        expect(
-          nameRect.right,
-          lessThanOrEqualTo(tester.getRect(actions.first).left),
-        );
+        expect(nameRect.right, lessThanOrEqualTo(actions.first.left));
         expect(
           tester.getSize(find.byKey(const ValueKey('workspace-avatar'))),
           const Size(32, 32),

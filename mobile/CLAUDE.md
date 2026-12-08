@@ -304,7 +304,9 @@ Follow these conventions on every new screen/widget:
   `tooltip` shows up via `find.byTooltip` but not `find.bySemanticsLabel`). Wrap
   icon-only buttons in `Semantics(label: ..., button: true, child: IconButton(...))`
   and keep the `tooltip` for sighted hover (e.g. the login password show/hide
-  toggle, the invoices Capture action). Swipe-action affordances carry a visible
+  toggle, the invoices advanced-search button in the search box). A control
+  with visible words (the invoices capture button, an extended FAB) is named
+  by those words. Swipe-action affordances carry a visible
   text label beside the icon (see `approvals_screen._swipeBackground`).
 - **Compose one announcement per row/card.** List tiles, KPI cards and status
   badges wrap their inner spans in `Semantics(label: '...', excludeSemantics: true)`
@@ -365,7 +367,7 @@ await expectLater(tester, meetsGuideline(textContrastGuideline));
 plus `find.bySemanticsLabel(...)` to confirm icon buttons expose labels. Covers
 the invoice list tile, KPI card (alone, and two side by side in a list `Row`,
 which must stay two announcements: a label-only `Semantics` is not a node
-boundary, so `KpiCard` is `container: true`), status badge, login screen, the capture action,
+boundary, so `KpiCard` is `container: true`), status badge, login screen, the invoices capture button and in-field advanced search,
 the approvals approve/reject affordances (an allowed row beside a refused
 one, plus the could-not-check notice), the invoice detail's Approve / Reject
 bar (allowed and refused verdicts; Approve is `green.shade800` under its white

@@ -35,6 +35,11 @@ const _bulkStatusTargets = <InvoiceStatus>[
   InvoiceStatus.pending,
 ];
 
+/// The space kept under the list for the capture button: its 56dp height
+/// plus the 16dp margin Material floats it at, plus 16dp so the last line is
+/// not flush against it.
+const double kCaptureFabClearance = 88;
+
 class InvoicesScreen extends StatefulWidget {
   const InvoicesScreen({super.key});
 
@@ -172,6 +177,13 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
                         textAlign: TextAlign.center,
                         style: const TextStyle(fontSize: 16),
                       ),
+                      // Room under the last row and the "Showing all"
+                      // footer for the capture button, so scrolled to the
+                      // end nothing is under it.
+                      bottomInset: !selecting &&
+                              AuthStore.instance.canEnterInvoice
+                          ? kCaptureFabClearance
+                          : 0,
                       itemBuilder: (context, invoice) => InvoiceListTile(
                         invoice: invoice,
                         selectionMode: store.selectionMode,
@@ -189,6 +201,22 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
               ),
             ],
           ),
+          // Capture uploads to POST /api/invoices/upload, which takes the
+          // entry roles (`ap_clerk` included) — not a custom-role-only user.
+          // Not offered mid-selection: the bulk bar owns the bottom then.
+          floatingActionButton: selecting || !AuthStore.instance.canEnterInvoice
+              ? null
+              : FloatingActionButton.extended(
+                  key: const ValueKey('invoices-capture-fab'),
+                  // Other tab roots share this route: no hero flight.
+                  heroTag: null,
+                  icon: const Icon(Icons.camera_alt),
+                  // The visible label is the accessible name (WCAG 2.5.3).
+                  label: Text(l.invoicesCaptureInvoiceLabel),
+                  onPressed: () => Navigator.of(context).push(
+                    MaterialPageRoute(builder: (_) => const CaptureScreen()),
+                  ),
+                ),
           bottomNavigationBar: selecting
               ? BulkActionBar(
                   selectedCount: InvoiceStore.instance.selectedCount,
@@ -203,8 +231,13 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
     );
   }
 
-  /// The Invoices tab root's bar: the workspace bar carrying this screen's
-  /// actions and search box. Selection mode swaps in [_selectionAppBar].
+  /// The Invoices tab root's bar: the workspace bar with select-multiple and
+  /// the search box. Selection mode swaps in [_selectionAppBar].
+  ///
+  /// Advanced search lives inside the search box and capture is the screen's
+  /// floating button, not bar actions: with four actions the workspace name
+  /// had about 100dp at 360dp wide and an ordinary name ("Sandbox Co")
+  /// ellipsized at the default text size.
   PreferredSizeWidget _normalAppBar(AppLocalizations l) {
     return WorkspaceAppBar(
       actions: [
@@ -221,44 +254,6 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
               onPressed: () => InvoiceStore.instance.enterSelectionMode(),
             ),
           ),
-        // Advanced search (vendor / PO / amount range / due-date range).
-        // A dot badge marks an active advanced filter so it's never invisible.
-        ListenableBuilder(
-          listenable: InvoiceStore.instance,
-          builder: (context, _) {
-            final active = !InvoiceStore.instance.filters.isEmpty;
-            return Semantics(
-              label: active
-                  ? l.invoicesAdvancedSearchActive
-                  : l.invoicesAdvancedSearch,
-              button: true,
-              child: IconButton(
-                tooltip: l.invoicesAdvancedSearch,
-                icon: Badge(
-                  isLabelVisible: active,
-                  child: const Icon(Icons.tune),
-                ),
-                onPressed: _openAdvancedSearch,
-              ),
-            );
-          },
-        ),
-        // Capture uploads to POST /api/invoices/upload, which takes the entry
-        // roles (`ap_clerk` included) — not a custom-role-only user.
-        if (AuthStore.instance.canEnterInvoice)
-          // Explicit label is the screen-reader name (tooltip alone isn't
-          // exposed as a semantics label on all platforms — WCAG 4.1.2).
-          Semantics(
-            label: l.invoicesCaptureInvoiceLabel,
-            button: true,
-            child: IconButton(
-              icon: const Icon(Icons.camera_alt),
-              tooltip: l.invoicesCaptureInvoice,
-              onPressed: () => Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const CaptureScreen()),
-              ),
-            ),
-          ),
       ],
       bottom: PreferredSize(
         preferredSize: const Size.fromHeight(56),
@@ -268,6 +263,36 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
             controller: _searchController,
             hintText: l.invoicesSearchHint,
             leading: const Icon(Icons.search, size: 20),
+            // Advanced search (vendor / PO / amount range / due-date range),
+            // in the field it refines. A dot badge marks an active advanced
+            // filter so it's never invisible, and the label says so too.
+            trailing: [
+              ListenableBuilder(
+                listenable: InvoiceStore.instance,
+                builder: (context, _) {
+                  final active = !InvoiceStore.instance.filters.isEmpty;
+                  // The name rides on the icon, so it lands on the button's
+                  // own semantics node with its tap action and tooltip. A
+                  // `Semantics(label:)` wrapped around an IconButton labels
+                  // a separate node instead (a tappable node named only by
+                  // its tooltip, beside a named one that does nothing).
+                  return IconButton(
+                    key: const ValueKey('invoices-advanced-search'),
+                    tooltip: l.invoicesAdvancedSearch,
+                    icon: Badge(
+                      isLabelVisible: active,
+                      child: Icon(
+                        Icons.tune,
+                        semanticLabel: active
+                            ? l.invoicesAdvancedSearchActive
+                            : l.invoicesAdvancedSearch,
+                      ),
+                    ),
+                    onPressed: _openAdvancedSearch,
+                  );
+                },
+              ),
+            ],
             onChanged: (q) => _searchDebouncer.run(
               () => InvoiceStore.instance.setSearch(q.isEmpty ? null : q),
             ),

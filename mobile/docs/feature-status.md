@@ -239,8 +239,22 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
     360dp wide, text ×1.0 and ×1.3, in all seven catalogues, measured with the
     real Roboto faces (`test/screens/home_nav_fit_test.dart`). A label that
     cannot fit gets a shorter correct word, never smaller text: English
-    *Approve*, German *Belege* / *Freigabe* / Pay *Offen*, Spanish *Aprobar*,
-    French *Valider* / Pay *À payer*, Portuguese *Aprovar*.
+    *Approve*, German *Belege* / *Freigabe* / *Zahlen* / Pay *Offen*, Spanish
+    *Aprobar*, French *Valider* / Pay *À payer*, Portuguese *Aprovar*. Two
+    neighbouring bottom-bar labels also keep at least 8dp of visible space
+    between their glyphs, so they never read as one phrase (German
+    *Freigabe Bezahlen* did; the tightest pair now is Spanish *Facturas* /
+    *Aprobar* at ×1.3, 10.2dp).
+  - The **Invoices** bar carries only select-multiple (bulk-capable roles)
+    and the bell, so the workspace name has room: "Sandbox Co" shows in full
+    at 360dp, text ×1.0. Advanced search is a trailing button inside the
+    search box (48dp, tooltip, a dot and "filters active" in its label while
+    one applies). Capture is an extended floating button, camera icon and
+    "Capture invoice", bottom right (`canEnterInvoice`; hidden in selection
+    mode, where the bulk bar owns the bottom); the list keeps room under its
+    last row and footer so the button never covers them. It fits on one line
+    at 360dp, ×1.0 and ×1.3, in every catalogue (widest: French at ×1.3,
+    237.5dp, leaving 106dp of each row clear).
 - Settings (profile, tenant info, push status, language, biometric unlock,
   sign out) — More → You → Settings
 - **Help** — More → You → Help opens the web help centre (`/help`) of the
@@ -287,7 +301,7 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
 - Biometric login — Face ID / fingerprint / device PIN, toggle in settings, checked on app launch
 
 **Mobile-only features (not on web):**
-- Camera OCR capture (snap photo → upload)
+- Camera OCR capture (snap photo → upload), from the Invoices tab's capture button
 - Push notifications (FCM)
 - Offline mode (SQLite cache)
 - Biometric login (Face ID / fingerprint)

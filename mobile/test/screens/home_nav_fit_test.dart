@@ -13,6 +13,7 @@ import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/main.dart';
 import 'package:feohledger_mobile/screens/approvals_tab_screen.dart';
 import 'package:feohledger_mobile/screens/home_screen.dart';
+import 'package:feohledger_mobile/screens/invoices_screen.dart';
 import 'package:feohledger_mobile/screens/payment_queue_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
@@ -29,6 +30,36 @@ const _narrowWidth = 360.0;
 
 /// The text sizes pinned: the default and a common enlarged setting.
 const _scales = [1.0, 1.3];
+
+/// How much of a row's left the capture button must leave uncovered: the
+/// 16dp list margin and a 48dp avatar-or-checkbox column, at the least, so a
+/// row stays identifiable (and tappable) beside it.
+const _fabMinLeftClearance = 64.0;
+
+/// The least visible space between two neighbouring bottom-bar labels.
+///
+/// 8dp: the Material 3 spacing unit, and twice the 4dp each tab keeps at its
+/// own edge. Below it, at a glance (and to a reader who magnifies only
+/// part of the screen), two labels run together as one phrase.
+const _minLabelGap = 8.0;
+
+/// The horizontal span the glyphs of [text] actually cover, in global
+/// coordinates — not its layout box, which can be wider than the words.
+({double left, double right}) _glyphExtent(WidgetTester tester, Finder text) {
+  final paragraph = tester.renderObject<RenderParagraph>(text);
+  final boxes = paragraph.getBoxesForSelection(
+    TextSelection(
+      baseOffset: 0,
+      extentOffset: paragraph.text.toPlainText().length,
+    ),
+  );
+  final origin = paragraph.localToGlobal(Offset.zero);
+  return (
+    left: origin.dx + boxes.map((b) => b.left).reduce((a, b) => a < b ? a : b),
+    right:
+        origin.dx + boxes.map((b) => b.right).reduce((a, b) => a > b ? a : b),
+  );
+}
 
 /// Every shipped catalogue, `pt_BR` included.
 const _locales = [
@@ -202,6 +233,29 @@ void main() {
           expect(size.width, greaterThanOrEqualTo(48));
           expect(size.height, greaterThanOrEqualTo(48));
         }
+
+        // Neighbouring labels must read as separate words, not one phrase:
+        // fitting its own tab is not enough when two full-width labels meet
+        // at the shared edge (German "Freigabe Bezahlen" did).
+        final extents = [
+          for (var i = 0; i < labels.length; i++)
+            _glyphExtent(
+              tester,
+              find.descendant(
+                of: destinations.at(i),
+                matching: find.text(labels[i]),
+              ),
+            ),
+        ];
+        for (var i = 0; i + 1 < extents.length; i++) {
+          final gap = extents[i + 1].left - extents[i].right;
+          expect(
+            gap,
+            greaterThanOrEqualTo(_minLabelGap),
+            reason: '$locale x$scale: "${labels[i]}" and "${labels[i + 1]}" '
+                'are ${gap.toStringAsFixed(1)}dp apart',
+          );
+        }
       });
     }
   }
@@ -321,7 +375,68 @@ void main() {
       });
     }
   }
+
+  // The Invoices capture button: an extended FAB, bottom right over the list.
+  // It may be wide, but its label must fit on one line, and it must leave the
+  // left of every row clear — a vendor name is never wholly under it.
+  for (final locale in _locales) {
+    for (final scale in _scales) {
+      testWidgets('the capture button fits at ${_narrowWidth.toInt()}dp, '
+          '$locale, text x$scale', (tester) async {
+        ApiClient().debugConfigure(
+          client: MockClient((req) async {
+            if (req.url.path == '/api/auth/login') {
+              return _json({'access_token': 'tok'});
+            }
+            if (req.url.path == '/api/auth/me') {
+              return _json({
+                'id': 'u1',
+                'email': 'a@acme.com',
+                'full_name': 'A',
+                'organization_id': 'o1',
+                'roles': ['ap_clerk'],
+                'permissions': <String>[],
+              });
+            }
+            return _json({'items': <Object>[], 'total': 0});
+          }),
+        );
+        expect(
+          (await AuthStore.instance.login('a@acme.com', 'pw', 'acme'))
+              .isSuccess,
+          isTrue,
+        );
+        addTearDown(AuthStore.instance.reset);
+
+        await _pumpNarrow(tester, locale, scale, const InvoicesScreen());
+        await tester.pump(const Duration(milliseconds: 50));
+        expect(tester.takeException(), isNull);
+
+        final l = AppLocalizations.of(
+          tester.element(find.byType(InvoicesScreen)),
+        );
+        final fab = find.byKey(const ValueKey('invoices-capture-fab'));
+        final rect = tester.getRect(fab);
+        final label = find.descendant(
+          of: fab,
+          matching: find.text(l.invoicesCaptureInvoiceLabel),
+        );
+        expect(label, findsOneWidget);
+        expectFitsOnOneLine(tester, label, rect, '$locale x$scale');
+        expect(rect.left, greaterThanOrEqualTo(0));
+        expect(rect.right, lessThanOrEqualTo(_narrowWidth));
+        expect(rect.height, greaterThanOrEqualTo(48));
+        expect(
+          rect.left,
+          greaterThanOrEqualTo(_fabMinLeftClearance),
+          reason: '$locale x$scale: the button is ${rect.width}dp wide and '
+              'covers the row from ${rect.left}dp',
+        );
+      });
+    }
+  }
 }
+
 
 http.Response _json(Object body) => http.Response(
   jsonEncode(body),

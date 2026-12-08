@@ -24,7 +24,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get navVendors => 'Lieferanten';
 
   @override
-  String get navPay => 'Bezahlen';
+  String get navPay => 'Zahlen';
 
   @override
   String get navSettings => 'Einstellungen';
@@ -218,7 +218,7 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String get invoicesSearchHint => 'Rechnungen suchen …';
+  String get invoicesSearchHint => 'Suchen …';
 
   @override
   String get invoicesSearchAria => 'Rechnungen suchen';
