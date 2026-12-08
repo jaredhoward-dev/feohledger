@@ -165,4 +165,3 @@ async def test_the_card_webhook_defers_only_a_genuine_delivery(realdb):
                 )
             )
             await s.commit()
-
