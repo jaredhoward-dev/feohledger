@@ -1505,7 +1505,9 @@ def provider_store_from_settings(monkeypatch, request, credentials_not_suspended
         return
     from app.services import credential_crypto, provider_credentials
 
-    async def _from_settings(org_id, settings, block, *, db=None):  # noqa: ARG001
+    async def _from_settings(  # noqa: ARG001 - signature parity
+        org_id, settings, block, *, db=None, include_suspended=False
+    ):
         return (settings or {}).get(block)
 
     # The names-only read the ERP webhooks gate on before they unseal (§408):

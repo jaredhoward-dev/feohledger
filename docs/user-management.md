@@ -432,7 +432,12 @@ provider credentials, webhook subscriptions, custom domains and email intake
 (removal, deactivation, SCIM, leaving), what that person wrote while
 dependent is suspended too (`config.suspended`). A payment run, a card or an
 ERP push whose provider credential is suspended is refused before anything
-is sent (`409 credential_suspended`).
+is sent (`409 credential_suspended`), and so is every dispatch with no
+signed-in caller: the payment reconciler and the ERP payment write-back wait,
+an ERP bill void or lookup is refused, a supplier's card reveal shows no card
+details. A payment processor's webhook for a suspended credential is
+answered 503 when its signature verifies, so the processor redelivers it
+once the credential is confirmed; nothing is applied meanwhile.
 
 **Held roles.** The same offboarding lists everyone the leaver added
 (`members_they_added` on `partner.members_ended`), and holds the money roles

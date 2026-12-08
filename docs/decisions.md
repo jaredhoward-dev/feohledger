@@ -37766,6 +37766,36 @@ to change the account another relies on (item 5).
     produced, until they confirm it. Completion ends the handover. With no
     owner invitation on record the handover still counts as waiting. The
     operator script stays.
+  * *A suspended credential is refused before dispatch everywhere, and a
+    genuine payment webhook is deferred, not dropped* (security L1). The
+    signed-in doors already answered `409 credential_suspended`. The paths
+    with no signed-in caller read the credential as absent and went on to
+    the provider with half a configuration, or gave up in a way that lost
+    work. Now, before any adapter is built: the payment reconciler skips the
+    workspace (nothing polled, and nothing aged out to `failed` for want of
+    an answer); the ERP payment write-back finds no adapter and is taken up
+    again once the credential is confirmed; the ERP bill void and orphan
+    lookup refuse `409 credential_suspended` (block `erp`), which clears the
+    void's marker like any other refusal of that step; card issuance refuses
+    (above); and the supplier's card reveal degrades like "cards disabled"
+    (the link is spent, as on every degraded reveal).
+    *The payment webhook.* With the key read as absent, a processor's
+    genuine `paid` / `failed` delivery failed verification, got the silent
+    204 and was lost. The webhook invariant is that every REJECTION answers
+    204 so the response enumerates nothing. A blanket 503 for a suspended
+    workspace would have broken that: anyone could tell a suspended tenant
+    from any other by its status code. So the suspended key is opened for
+    one thing, checking the delivery's signature
+    (`provider_credentials.load_secrets(include_suspended=True)`, used
+    nowhere else). A delivery that verifies is answered 503: not a
+    rejection, a "try again", told only to a sender that already holds the
+    signing key and so learns nothing. Anything else gets the same 204 as on
+    any tenant and counts against the source's unseal budget as before. No
+    event is parsed or applied either way. The person who made the
+    credential suspect may know that key; all it buys them is a 503. Past
+    the processor's retry window the reconciler is the backstop, once the
+    credential is confirmed. The card and ERP webhooks still drop deliveries
+    for a suspended credential (`docs/followups.md`).
   * *Smaller hardening* (security L2, L3). `GET /api/custom-domain-status`
     is rate limited per client address (60 a minute) like the other public
     reads. Discarding a suspended SSO item also removes the SCIM

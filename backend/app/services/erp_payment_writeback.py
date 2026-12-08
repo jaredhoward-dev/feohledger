@@ -569,15 +569,20 @@ def _spawn(coro, name: str) -> None:
 
 async def _org_adapter(org_id: uuid.UUID):
     """``(org, resolved erp config, adapter)`` for an org whose ERP reports
-    back, else None."""
+    back, else None. None too while the ERP credential is suspended
+    (decisions §703): nothing is written to an ERP with keys nobody vouches
+    for, and the write-back is taken up again once they are confirmed."""
     from app.database import control_session_factory
     from app.models.organization import Organization
+    from app.services import config_suspension
     from app.services.erp_adapters import get_erp_adapter
     from app.services.provider_credentials import provider_config
 
     async with control_session_factory() as ctrl:
         org = await ctrl.get(Organization, org_id)
         if org is None:
+            return None
+        if await config_suspension.credential_suspended(org.id, "erp", db=ctrl):
             return None
         erp_config = await provider_config(org, "erp", db=ctrl) or None
     if not erp_config:

@@ -428,6 +428,14 @@ async def _reconcile_tenant(org: Organization, now: datetime) -> dict[str, int]:
     if not ((org.settings or {}).get("payments") or {}).get("provider"):
         # Org hasn't configured a processor; nothing to poll.
         return {"polled": 0, "resolved": 0, "aged_out": 0, "payment_failures": 0}
+    # A suspended credential (decisions §703) polls nothing: the processor is
+    # not asked with keys nobody vouches for, and no payment ages out for want
+    # of an answer. The sweep picks the tenant up again once it is confirmed.
+    from app.services import config_suspension
+
+    if await config_suspension.credential_suspended(org.id, "payments"):
+        logger.info("[payment-reconciler] skipped: payments credential suspended")
+        return {"polled": 0, "resolved": 0, "aged_out": 0, "payment_failures": 0}
     # The processor's credentials are sealed; the accessor merges them in. A
     # credential that cannot be opened raises, and `reconcile_once` counts the
     # tenant as a failure — the same visibility an unsupported provider gets.

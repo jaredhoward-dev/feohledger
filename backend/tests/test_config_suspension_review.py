@@ -318,7 +318,8 @@ async def test_a_paused_custom_domain_answers_its_platform_address(realdb):
             assert r.json()["paused"] is False
 
 
-async def test_the_custom_domain_status_read_is_rate_limited(realdb, session_redis, monkeypatch):
+@pytest.mark.usefixtures("session_redis")
+async def test_the_custom_domain_status_read_is_rate_limited(realdb, monkeypatch):
     """Security L2 (§703): the public read has a per-address budget."""
     from app.config import settings
 

@@ -397,6 +397,53 @@ async def test_webhook_passes_headers_and_body_to_adapter_unchanged():
     assert call_headers["x-signature"] == "ab" * 32
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("verifies", [True, False])
+async def test_webhook_for_a_suspended_credential_defers_only_a_genuine_delivery(
+    monkeypatch, verifies
+):
+    """A suspended `payments` credential applies no event (decisions §703).
+    A delivery whose signature verifies is answered 503 so the processor
+    redelivers; anything else gets the same silent answer as on any tenant,
+    and counts against the source's budget like any unverified delivery."""
+    from app.api.payments import payment_webhook
+    from app.services import config_suspension
+
+    async def _suspended(org_id, block, *, db=None):  # noqa: ARG001
+        return block == "payments"
+
+    monkeypatch.setattr(config_suspension, "credential_suspended", _suspended)
+    org = _org()
+    adapter = MagicMock()
+    adapter.webhook_signature_verifies = MagicMock(return_value=verifies)
+    adapter.parse_webhook = MagicMock(side_effect=AssertionError("no event is read"))
+    tenant_factory, db = _tenant_session_factory(payment=_payment())
+    unverified = AsyncMock()
+
+    with (
+        patch("app.database.control_session_factory", _ctrl_session_factory(org)),
+        patch("app.api.payments.get_payment_adapter", return_value=adapter),
+        patch("app.database.get_tenant_engine", return_value=MagicMock()),
+        patch("sqlalchemy.ext.asyncio.async_sessionmaker", return_value=tenant_factory),
+        patch("app.api.payments._record_payment_unseal_failure", unverified),
+    ):
+        result = await payment_webhook(
+            tenant_slug="acme",
+            provider="modern_treasury",
+            request=_fake_request(body=b'{"event":"payment_order.settled"}'),
+        )
+
+    if verifies:
+        assert result.status_code == 503
+        unverified.assert_not_called()
+    else:
+        assert result is None
+        unverified.assert_awaited_once()
+    adapter.parse_webhook.assert_not_called()
+    db.execute.assert_not_called()
+    db.commit.assert_not_called()
+
+
 # ---------------------------------------------------------------------------
 # Dedup / replay protection
 # ---------------------------------------------------------------------------

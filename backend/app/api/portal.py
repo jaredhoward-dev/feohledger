@@ -2519,6 +2519,13 @@ async def reveal_card(
             "warning": message,
         }
 
+    # A suspended card credential (decisions §703) asks the provider nothing:
+    # it degrades like cards disabled, before any adapter is built.
+    from app.services import config_suspension
+
+    if await config_suspension.credential_suspended(tenant.id, "cards", db=ctrl_db):
+        return _fallback("Card details are temporarily unavailable. Please contact AP.")
+
     # BYOK card keys are sealed; the one accessor merges them back in. Not being
     # able to open them degrades exactly like a provider outage below — the
     # token is already spent either way.

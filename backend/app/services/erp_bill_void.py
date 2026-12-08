@@ -202,6 +202,10 @@ INVOICE_VOID_ROLES = ("admin", "ap_manager", "cfo")
 
 
 def refusal_message(code: str) -> str:
+    from app.services import config_suspension
+
+    if code == config_suspension.CREDENTIAL_SUSPENDED:
+        return config_suspension.credential_suspended_message("erp")
     return _MESSAGES[code]
 
 
@@ -421,6 +425,23 @@ def _refused(code: str, status_code: int, **params) -> VoidRefused:
     return VoidRefused(code, status_code, params)
 
 
+async def _refuse_suspended_erp(org) -> None:
+    """Before any adapter is opened: an ERP credential suspended because the
+    person who last set it can no longer vouch for it (decisions §703) voids
+    and searches nothing. The same coded refusal the push gives."""
+    from fastapi import status as http_status
+
+    from app.services import config_suspension
+
+    # An `Organization` row always has an id; a stand-in without one (a unit
+    # test's) has no workspace to ask about, as in `erp_export_gate`.
+    org_id = getattr(org, "id", None)
+    if org_id is not None and await config_suspension.credential_suspended(org_id, "erp"):
+        raise _refused(
+            config_suspension.CREDENTIAL_SUSPENDED, http_status.HTTP_409_CONFLICT, block="erp"
+        )
+
+
 async def begin_void(
     db: AsyncSession,
     *,
@@ -573,6 +594,7 @@ async def _call_erp(org, attempt: VoidAttempt, phase: _Phase) -> ErpAnswer:
     from app.services.erp_adapters.base import BILL_VOID_DRAFT_ONLY, ErpInvoiceStatus
     from app.services.provider_credentials import provider_config
 
+    await _refuse_suspended_erp(org)
     try:
         config = await provider_config(org, "erp") or dict(_LOCAL_ERP)
         adapter = get_erp_adapter(config)
@@ -1420,6 +1442,8 @@ async def find_orphan(org, payload):
 
     from app.services.erp_adapters import get_erp_adapter
     from app.services.provider_credentials import provider_config
+
+    await _refuse_suspended_erp(org)
 
     async def _run():
         try:

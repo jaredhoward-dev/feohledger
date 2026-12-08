@@ -6897,8 +6897,21 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
         # blip across tenants behind one processor address would close the
         # route for all of them (decisions §662). The 503 tells a configured
         # slug apart only while our own store is down.
+        # A suspended credential (decisions §703) applies no event. Its key is
+        # opened for ONE thing, checking the signature below, so a genuine
+        # delivery can be deferred instead of dropped.
+        from app.services import config_suspension
+
+        credential_suspended = await config_suspension.credential_suspended(
+            org.id, "payments", db=ctrl_db
+        )
         try:
-            payment_config = await provider_config(org, "payments", db=ctrl_db) or {}
+            payment_config = (
+                await provider_config(
+                    org, "payments", db=ctrl_db, include_suspended=credential_suspended
+                )
+                or {}
+            )
         except CredentialCryptoError:
             logger.error("Payment webhook: the tenant's payment credentials could not be opened")
             return Response(status_code=503)
@@ -6910,6 +6923,17 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
         # unknown name, and the config's provider matched the URL), kept so the
         # dispatcher's fail-closed refusal is never a 500 here.
         logger.warning("Payment webhook rejected: tenant's configured provider is not supported")
+        return
+    if credential_suspended:
+        # Only a delivery whose signature verifies is told to come back (503:
+        # the processor redelivers, and the status lands once the credential
+        # is confirmed; the reconciler is the backstop past its retry window).
+        # Anything else gets the same silent 204 as on any tenant, so the
+        # answer tells an unauthenticated caller nothing (decisions §703).
+        if adapter.webhook_signature_verifies(headers, body):
+            logger.info("Payment webhook deferred: the tenant's payments credential is suspended")
+            return Response(status_code=503)
+        await _record_payment_unseal_failure(request, org)
         return
     event = adapter.parse_webhook(headers, body)
     if event is None:

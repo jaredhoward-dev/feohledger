@@ -233,6 +233,27 @@ async def test_reveal_suppresses_pan_when_cards_disabled():
     assert "provider" not in h.calls
 
 
+async def test_reveal_asks_the_provider_nothing_while_the_card_credential_is_suspended(
+    monkeypatch,
+):
+    """A suspended card credential (decisions §703) degrades like cards
+    disabled, before any adapter is built."""
+    from app.services import config_suspension
+
+    async def _suspended(org_id, block, *, db=None):  # noqa: ARG001
+        return block == "cards"
+
+    monkeypatch.setattr(config_suspension, "credential_suspended", _suspended)
+    card = _card()
+    with _patched(consume_return=(card, None), config={"provider": "mock"}) as h:
+        body = await reveal_card(token="tok", response=Response(), tenant=h.tenant, db=h.db)
+
+    assert body["pan"] is None and body["cvv"] is None
+    assert body["warning"]
+    assert "provider" not in h.calls
+    h.adapter.get_card_details.assert_not_awaited()
+
+
 async def test_reveal_suppresses_pan_on_adapter_outage():
     card = _card()
     with _patched(
