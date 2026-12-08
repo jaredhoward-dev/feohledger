@@ -20,6 +20,7 @@ or an independent admin re-confirms it:
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 
 import pytest
 from sqlalchemy import select, update
@@ -454,3 +455,52 @@ async def test_a_suspended_webhooks_queued_delivery_is_dead_lettered_and_replaya
         finally:
             await _restore(realdb, staffer)
             await _cleanup(control_mk, sub.id)
+
+
+@pytest.mark.usefixtures("independence")
+async def test_a_suspended_credential_refuses_money_dispatch_until_confirmed(realdb):
+    """M3 (§703): a payment run, a card and an ERP push are refused, before
+    any adapter is built, while their provider credential is suspended; the
+    same calls go through once it is confirmed."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.api.cards import _require_card_adapter
+    from app.api.payments import _require_payment_adapter
+    from app.services.erp_export_gate import erp_export_refusal
+
+    b = realdb.info("b")
+    blocks = ("payments", "cards", "erp")
+    for block in blocks:
+        await _written_by(realdb, b.org_id, config_suspension.KIND_CREDENTIAL, block, None)
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(WorkspaceConfigWrite)
+            .where(
+                WorkspaceConfigWrite.organization_id == b.org_id,
+                WorkspaceConfigWrite.kind == config_suspension.KIND_CREDENTIAL,
+            )
+            .values(suspended_at=datetime.now(UTC), suspended_reason="partner_staff_removed")
+        )
+        await s.commit()
+        org = await s.get(Organization, b.org_id)
+    invoice = SimpleNamespace(id=uuid.uuid4(), organization_id=b.org_id)
+    for require in (_require_payment_adapter, _require_card_adapter):
+        with pytest.raises(HTTPException) as exc:
+            await require(org)
+        assert exc.value.status_code == 409
+        assert exc.value.detail["code"] == config_suspension.CREDENTIAL_SUSPENDED
+    refused = await erp_export_refusal(None, invoice, possibly_posted=False)
+    assert refused.code == config_suspension.CREDENTIAL_SUSPENDED
+    assert refused.params == {"block": "erp"}
+
+    # Confirmed: the same calls resolve (the harness's mock providers).
+    async with realdb.control_sessionmaker()() as s:
+        for row in await config_suspension.list_suspended(s, b.org_id):
+            config_suspension.reconfirm(row, confirmer_id=b.users["admin"])
+        await s.commit()
+    assert await _require_payment_adapter(org) is not None
+    assert await _require_card_adapter(org) is not None
+    async with realdb.control_sessionmaker()() as s:
+        assert not await config_suspension.credential_suspended(b.org_id, "erp", db=s)

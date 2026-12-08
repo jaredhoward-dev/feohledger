@@ -49,6 +49,11 @@ SSO_KEY = "sso"
 EMAIL_INTAKE_KEY = "email_intake"
 
 #: Coded refusals (``frontend/src/lib/api/codedRefusals.ts`` maps them).
+#: A money dispatch (a payment run, a card, an ERP push) whose provider
+#: credential is suspended is refused before any adapter is built (money-path
+#: review M3): reading it as absent would send the request unauthenticated,
+#: or fall through to a default, and leave the run or invoice mid-flight.
+CREDENTIAL_SUSPENDED = "credential_suspended"
 RECONFIRM_REQUIRES_INDEPENDENT = "config_reconfirm_requires_independent"
 RECONFIRM_REQUIRES_INDEPENDENT_MESSAGE = (
     "Only the workspace's owner or one of its own admins can confirm this setting again."
@@ -532,3 +537,31 @@ async def discard_item(db: AsyncSession, org, row: WorkspaceConfigWrite) -> None
             flag_modified(org, "settings")
     await db.delete(row)
     await db.flush()
+
+
+async def credential_suspended(
+    org_id: uuid.UUID, block: str, *, db: AsyncSession | None = None
+) -> bool:
+    """Whether ``org_id``'s ``block`` credential (``payments``, ``cards``,
+    ``erp``...) is suspended. ``db`` is a control-plane session; without one
+    this opens its own."""
+    if db is not None:
+        return await is_suspended(db, org_id, KIND_CREDENTIAL, block)
+    from app.database import control_session_factory
+
+    async with control_session_factory() as session:
+        return await is_suspended(session, org_id, KIND_CREDENTIAL, block)
+
+
+def credential_suspended_message(block: str) -> str:
+    return (
+        f"The {block} credentials are paused because the person who last set them can no "
+        "longer vouch for them. The workspace's owner or one of its own admins confirms them "
+        "on Suspended settings first. Nothing was sent."
+    )
+
+
+def credential_suspended_detail(block: str) -> dict:
+    from app.api.refusals import coded_refusal
+
+    return coded_refusal(CREDENTIAL_SUSPENDED, credential_suspended_message(block), block=block)

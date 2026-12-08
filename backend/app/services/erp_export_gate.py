@@ -289,7 +289,22 @@ async def erp_export_refusal(
     an open duplicate / fraud exception (§286), then a live payment or card
     (§309), then a vendor the payment path will not pay, then an invoice with
     no payable currency. Both the HTTP doors and
-    ``erp._call_erp`` ask this one function."""
+    ``erp._call_erp`` ask this one function.
+
+    Before all of them: an ERP credential suspended because the person who
+    last set it can no longer vouch for it (§703, money-path review M3) is
+    no credential to push with; the push waits until it is confirmed."""
+    from app.services import config_suspension
+
+    # `invoices.organization_id` is NOT NULL; a stand-in without one (a
+    # unit test's) has no workspace to ask about.
+    org_id = getattr(invoice, "organization_id", None)
+    if org_id is not None and await config_suspension.credential_suspended(org_id, "erp"):
+        return ExportRefusal(
+            config_suspension.CREDENTIAL_SUSPENDED,
+            {"block": "erp", **({"possibly_posted": True} if possibly_posted else {})},
+            config_suspension.credential_suspended_message("erp"),
+        )
     invoice_id = invoice.id
     exception_type = await erp_export_blocking_exception(db, invoice_id)
     if exception_type is not None:
@@ -367,6 +382,7 @@ async def blocked_erp_export_detail(db: AsyncSession, invoice) -> dict | None:
     Retry, so the page and the doors cannot disagree (decisions §305).
     """
     from app.api.refusals import coded_refusal
+    from app.services import config_suspension
     from app.services.erp import possibly_posted
     from app.services.workflow_engine import get_workflow_instance
 
@@ -384,6 +400,8 @@ async def blocked_erp_export_detail(db: AsyncSession, invoice) -> dict | None:
         )
     elif refused.code == PAYMENT_BLOCKS_ERP_EXPORT:
         message = _CLAIM_SENTENCE[refused.params["claim"]]
+    elif refused.code == config_suspension.CREDENTIAL_SUSPENDED:
+        message = config_suspension.credential_suspended_message("erp")
     elif refused.code == CURRENCY_BLOCKS_ERP_EXPORT:
         message = (
             "This invoice has no valid currency. Set its currency before sending it to the ERP."

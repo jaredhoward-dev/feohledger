@@ -272,6 +272,14 @@ async def _require_payment_adapter(org: Organization) -> PaymentAdapter:
     without moving money.
     """
     refuse_record_only(org)
+    # A suspended processor credential refuses before anything moves (§703,
+    # money-path review M3): the run stays `draft`.
+    from app.services import config_suspension
+
+    if await config_suspension.credential_suspended(org.id, "payments"):
+        raise HTTPException(
+            status_code=409, detail=config_suspension.credential_suspended_detail("payments")
+        )
     # The processor credentials are sealed; the one accessor merges them back.
     payment_config = await provider_config(org, "payments") or {}
     try:

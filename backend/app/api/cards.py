@@ -550,9 +550,16 @@ async def _require_card_adapter(org: Organization):
     import app.services.card_adapters.lithic  # noqa: F401
     import app.services.card_adapters.mock_adapter  # noqa: F401
     import app.services.card_adapters.nium  # noqa: F401
+    from app.services import config_suspension
     from app.services.card_adapters import UnknownCardProviderError, get_card_adapter
     from app.services.card_adapters.dispatcher import list_available_providers
 
+    # A suspended card credential refuses before any card is minted or read
+    # (§703, money-path review M3).
+    if await config_suspension.credential_suspended(org.id, "cards"):
+        raise HTTPException(
+            status_code=409, detail=config_suspension.credential_suspended_detail("cards")
+        )
     card_config = _resolve_card_config(await settings_with_secrets(org, "cards"))
     try:
         return get_card_adapter(card_config)
