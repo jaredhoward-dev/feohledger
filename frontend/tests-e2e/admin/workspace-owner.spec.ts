@@ -66,7 +66,7 @@ test.describe('/admin roster — the workspace owner', () => {
 		const row = page.locator('table tbody tr', { hasText: email });
 		await expect(row.getByTestId('owner-badge')).toHaveText('Owner');
 		await expect(row.getByTestId('owner-protected')).toHaveText(
-			"The owner can't be removed or deactivated. The owner must transfer ownership to another member first."
+			"The owner can't be removed or deactivated. Transfer ownership first. If the owner has left, an admin can claim ownership."
 		);
 		await expect(row.getByRole('button', { name: 'Remove from workspace' })).toHaveCount(0);
 		await expect(row.getByRole('button', { name: 'Deactivate' })).toHaveCount(0);

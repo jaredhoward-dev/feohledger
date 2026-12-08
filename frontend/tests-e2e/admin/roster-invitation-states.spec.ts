@@ -117,7 +117,7 @@ test.describe('/admin roster — invitation states', () => {
 			await expect(row.getByTestId('remove-consequence')).toHaveCount(0);
 			await row.getByRole('button', { name: 'Remove from workspace' }).click();
 			await expect(row.getByTestId('remove-consequence')).toHaveText(
-				'Removes them from this workspace and ends their sessions here. Their sign-in elsewhere is unaffected.'
+				'Removes them from this workspace and ends their sessions here. If this is the only workspace their account belongs to, the account is deleted too; otherwise they keep signing in to their other workspaces.'
 			);
 		} finally {
 			await page.request.delete(`${API_BASE}/api/admin/users/${created.id}`, { headers });
