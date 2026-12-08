@@ -266,6 +266,56 @@ async def test_the_owner_is_reminded_daily_and_cancels_with_one_click(realdb, mo
 
 
 @pytest.mark.usefixtures("session_redis", "claims")
+async def test_the_other_independent_admins_are_told_when_a_claim_starts(realdb, monkeypatch):
+    """N5: every other active independent admin hears once; the claimant
+    does not, and the owner gets only their own notice."""
+    sent = capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    owner = a.users["cfo"]
+    await _set_owner(realdb, a.org_id, owner)
+    async with _grant(realdb, a.users["ap_manager"], a.org_id):
+        assert (await _start(realdb)).status_code == 201
+    to_other = [m for m in sent if m.to == realdb.email("a", "ap_manager")]
+    assert len(to_other) == 1
+    assert "has claimed ownership" in to_other[0].body_text
+    assert "who can cancel it" in to_other[0].body_text
+    assert not [m for m in sent if m.to == realdb.email("a", "admin")]
+    assert len([m for m in sent if m.to == realdb.email("a", "cfo")]) == 1
+    # A non-admin member is not told.
+    assert not [m for m in sent if m.to == realdb.email("a", "ap_clerk")]
+
+
+@pytest.mark.usefixtures("session_redis", "claims")
+async def test_the_claimant_withdraws_their_own_claim(realdb, monkeypatch):
+    """N4: only the claimant withdraws, with one click, audited; a withdrawn
+    claim never completes."""
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    owner, claimant = a.users["cfo"], a.users["admin"]
+    await _set_owner(realdb, a.org_id, owner)
+    assert (await _start(realdb)).status_code == 201
+    # Not the claimant: the owner (who cancels instead) and another member.
+    for role in ("cfo", "ap_manager"):
+        async with realdb.client(key="a", role=role) as c:
+            r = await c.post(f"{URL}/withdraw")
+            assert r.status_code == 403, r.text
+    assert (await _claim_row(realdb, a.org_id)).resolved_at is None
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.post(f"{URL}/withdraw")
+        assert r.status_code == 204, r.text
+        r = await c.post(f"{URL}/withdraw")
+        assert r.status_code == 404 and _code(r) == "owner_claim_none"
+        assert (await c.get(URL)).json()["claim"] is None
+    row = await _claim_row(realdb, a.org_id)
+    assert row.outcome == "cancelled" and row.resolution_reason == "claimant_withdrew"
+    assert row.resolved_by_id == claimant
+    audit = await _last_audit(realdb, "a", "workspace.owner_claim_withdrawn")
+    assert audit.details["claimant_user_id"] == str(claimant)
+    await svc.sweep_once(now=row.started_at + svc.CLAIM_WAIT + timedelta(minutes=1))
+    assert await _owner_mid(realdb, a.org_id) == await _mid(realdb, owner, a.org_id)
+
+
+@pytest.mark.usefixtures("session_redis", "claims")
 async def test_a_transfer_cancels_the_claim(realdb, monkeypatch):
     capture_outbox(monkeypatch)
     a = realdb.info("a")

@@ -445,6 +445,7 @@ export const messages = {
 	'audit.action.workspace.owner_transferred': "Inhaberschaft des Arbeitsbereichs übertragen",
 	'audit.action.workspace.owner_claim_started': "Anspruch auf die Inhaberschaft gestellt",
 	'audit.action.workspace.owner_claim_cancelled': "Anspruch auf die Inhaberschaft abgebrochen",
+	'audit.action.workspace.owner_claim_withdrawn': "Anspruch auf die Inhaberschaft zurückgezogen",
 	'audit.action.workspace.owner_claim_lapsed': "Anspruch auf die Inhaberschaft verfallen",
 	'audit.action.workspace.owner_claimed': "Inhaberschaft des Arbeitsbereichs übernommen",
 	'audit.action.workspace.owner_handed_over': "Inhaberschaft an den Inhaber beim Kunden übergeben",

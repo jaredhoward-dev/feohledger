@@ -79,3 +79,8 @@ export function startOwnerClaim(stepUp: StepUpProof): Promise<{ claim: OwnerClai
 export function cancelOwnerClaim(): Promise<void> {
 	return api.post<void>('/api/organization/owner/claim/cancel', {});
 }
+
+/** The claimant withdraws their own open claim (one click). */
+export function withdrawOwnerClaim(): Promise<void> {
+	return api.post<void>('/api/organization/owner/claim/withdraw', {});
+}

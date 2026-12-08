@@ -445,6 +445,7 @@ export const messages = {
 	'audit.action.workspace.owner_transferred': "ワークスペースのオーナー権限を譲渡",
 	'audit.action.workspace.owner_claim_started': "オーナー権限の申請を開始",
 	'audit.action.workspace.owner_claim_cancelled': "オーナー権限の申請を取り消し",
+	'audit.action.workspace.owner_claim_withdrawn': "オーナー権限の申請を撤回",
 	'audit.action.workspace.owner_claim_lapsed': "オーナー権限の申請が失効",
 	'audit.action.workspace.owner_claimed': "ワークスペースのオーナー権限を取得",
 	'audit.action.workspace.owner_handed_over': "ワークスペースのオーナー権限をクライアントのオーナーに引き渡し",

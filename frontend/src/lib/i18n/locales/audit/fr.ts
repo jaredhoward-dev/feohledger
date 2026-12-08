@@ -445,6 +445,7 @@ export const messages = {
 	'audit.action.workspace.owner_transferred': "Propriété de l'espace de travail transférée",
 	'audit.action.workspace.owner_claim_started': "Revendication de propriété ouverte",
 	'audit.action.workspace.owner_claim_cancelled': "Revendication de propriété annulée",
+	'audit.action.workspace.owner_claim_withdrawn': "Revendication de propriété retirée",
 	'audit.action.workspace.owner_claim_lapsed': "Revendication de propriété caduque",
 	'audit.action.workspace.owner_claimed': "Propriété de l'espace de travail revendiquée",
 	'audit.action.workspace.owner_handed_over': "Propriété de l'espace de travail remise au propriétaire côté client",

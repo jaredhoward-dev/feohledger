@@ -450,6 +450,7 @@ export const enAudit = {
 	'audit.action.workspace.owner_transferred': "Workspace ownership transferred",
 	'audit.action.workspace.owner_claim_started': "Ownership claim started",
 	'audit.action.workspace.owner_claim_cancelled': "Ownership claim cancelled",
+	'audit.action.workspace.owner_claim_withdrawn': "Ownership claim withdrawn",
 	'audit.action.workspace.owner_claim_lapsed': "Ownership claim lapsed",
 	'audit.action.workspace.owner_claimed': "Workspace ownership claimed",
 	'audit.action.workspace.owner_handed_over': "Workspace ownership handed to the client's owner",

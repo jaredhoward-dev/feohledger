@@ -445,6 +445,7 @@ export const messages = {
 	'audit.action.workspace.owner_transferred': "Propriedade do espaço de trabalho transferida",
 	'audit.action.workspace.owner_claim_started': "Reivindicação de propriedade iniciada",
 	'audit.action.workspace.owner_claim_cancelled': "Reivindicação de propriedade cancelada",
+	'audit.action.workspace.owner_claim_withdrawn': "Reivindicação de propriedade retirada",
 	'audit.action.workspace.owner_claim_lapsed': "Reivindicação de propriedade expirada",
 	'audit.action.workspace.owner_claimed': "Propriedade do espaço de trabalho reivindicada",
 	'audit.action.workspace.owner_handed_over': "Propriedade do espaço de trabalho entregue ao proprietário do cliente",

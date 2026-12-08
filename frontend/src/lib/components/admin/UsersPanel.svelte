@@ -22,6 +22,7 @@
 		cancelOwnerClaim,
 		getOwnerClaim,
 		startOwnerClaim,
+		withdrawOwnerClaim,
 		transferOwnership,
 		type OwnerClaim
 	} from '#lib/api/workspaceOwner.ts';
@@ -241,6 +242,21 @@
 		ownerClaim = (await startOwnerClaim(proof)).claim;
 		claimDialogOpen = false;
 		toast(m('admin.users.toast.claimStarted'), 'success');
+	}
+
+	/** The claimant takes their own claim back (decisions §703). */
+	async function handleWithdrawClaim() {
+		if (cancellingClaim) return;
+		cancellingClaim = true;
+		try {
+			await withdrawOwnerClaim();
+			ownerClaim = null;
+			toast(m('admin.users.toast.claimWithdrawn'), 'success');
+		} catch (err) {
+			toast(apiErrorMessage(err, m('admin.users.toast.claimWithdrawFailed')), 'error');
+		} finally {
+			cancellingClaim = false;
+		}
 	}
 
 	async function handleCancelClaim() {
@@ -601,7 +617,8 @@
      retry, on the page an admin opens precisely when access is misbehaving. -->
 {#if ownerClaim}
 	<!-- An open ownership claim (decisions §703): admins and the owner see who
-	     claimed and when it completes; only the owner can cancel it. -->
+	     claimed and when it completes; the owner can cancel it and the
+	     claimant can withdraw it. -->
 	<div class="owner-claim-pending" role="status" data-testid="owner-claim-pending">
 		<p>
 			{m('admin.users.claim.pending', {
@@ -612,6 +629,10 @@
 		{#if callerIsOwner}
 			<RowAction busy={cancellingClaim} onclick={handleCancelClaim}>
 				{m('admin.users.claim.cancel')}
+			</RowAction>
+		{:else if ownerClaim.claimant_user_id === auth.user?.id}
+			<RowAction busy={cancellingClaim} onclick={handleWithdrawClaim}>
+				{m('admin.users.claim.withdraw')}
 			</RowAction>
 		{/if}
 	</div>

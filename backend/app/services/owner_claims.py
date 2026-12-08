@@ -68,9 +68,13 @@ OWNER_CLAIM_NOT_ALLOWED_MESSAGE = (
     "partner's staff cannot."
 )
 OWNER_CLAIM_NONE_MESSAGE = "There is no open ownership claim on this workspace."
+#: Only the claimant withdraws a claim (plain detail: the page offers the
+#: action to the claimant alone).
+NOT_CLAIMANT_MESSAGE = "Only the admin who made the claim can withdraw it."
 
 #: ``owner_claims.resolution_reason`` values.
 REASON_OWNER_CANCELLED = "owner_cancelled"
+REASON_CLAIMANT_WITHDREW = "claimant_withdrew"
 REASON_TRANSFERRED = "transferred"
 REASON_OWNER_CHANGED = "owner_changed"
 REASON_CLAIMANT_NOT_INDEPENDENT = "claimant_not_independent"
@@ -78,12 +82,12 @@ REASON_WAIT_ELAPSED = "wait_elapsed"
 
 
 class OwnerClaimRefused(Exception):
-    """The claim cannot be started or cancelled: ``status`` and ``detail``
-    are the HTTP answer."""
+    """The claim cannot be started, cancelled or withdrawn: ``status`` and
+    ``detail`` are the HTTP answer (a plain message when ``code`` is None)."""
 
-    def __init__(self, status: int, code: str, message: str) -> None:
+    def __init__(self, status: int, code: str | None, message: str) -> None:
         self.status = status
-        self.detail = coded_refusal(code, message)
+        self.detail = coded_refusal(code, message) if code else message
         super().__init__(message)
 
 
@@ -288,6 +292,30 @@ async def cancel_claim(
     await db.commit()
 
 
+async def withdraw_claim(db: AsyncSession, org: Organization, *, user_id: uuid.UUID) -> None:
+    """The claimant withdraws their own open claim, audited
+    ``workspace.owner_claim_withdrawn``. No step-up: like the owner's cancel,
+    it only keeps things as they are. Under the org row lock, so a withdrawal
+    and a completion racing take the same lock and exactly one wins. Commits."""
+    from app.tenant import lock_organization
+
+    org = await lock_organization(db, org)
+    claim = await open_claim(db, org.id)
+    if claim is None:
+        raise OwnerClaimRefused(404, OWNER_CLAIM_NONE, OWNER_CLAIM_NONE_MESSAGE)
+    if claim.claimant_user_id != user_id:
+        raise OwnerClaimRefused(403, None, NOT_CLAIMANT_MESSAGE)
+    await _resolve(
+        db,
+        claim,
+        outcome=OUTCOME_CANCELLED,
+        reason=REASON_CLAIMANT_WITHDREW,
+        actor_id=user_id,
+        action="workspace.owner_claim_withdrawn",
+    )
+    await db.commit()
+
+
 @dataclass
 class ClaimView:
     claim_id: uuid.UUID
@@ -369,6 +397,42 @@ def claim_notice_email(
         ),
         links=(link,) if link else (),
         preheader="Cancel the claim to keep ownership.",
+    )
+
+
+def claim_started_admin_email(
+    *,
+    to: str,
+    full_name: str,
+    org_name: str,
+    claimant_name: str,
+    claimant_email: str,
+    owner_name: str,
+    completes_at: datetime,
+):
+    """To the workspace's other independent admins when a claim starts: they
+    share the right to claim and should know one is running."""
+    from app.services.email_adapters.base import EmailMessage
+    from app.services.email_text import address_for_email, name_for_email
+
+    full_name = name_for_email(full_name, fallback="there")
+    org_name = name_for_email(org_name, fallback="your workspace")
+    claimant_name = name_for_email(claimant_name, fallback="An admin")
+    claimant_email = address_for_email(claimant_email)
+    owner_name = name_for_email(owner_name, fallback="its owner")
+    return EmailMessage(
+        to=to,
+        subject=f"An admin has claimed ownership of {org_name}",
+        body_text=(
+            f"Hi {full_name},\n\n"
+            f"{claimant_name} ({claimant_email}), an admin of {org_name}, has claimed "
+            f"ownership of the workspace from {owner_name}. If {owner_name} does not "
+            f"cancel the claim, ownership moves to {claimant_name} on "
+            f"{_when(completes_at)}. Roles do not change.\n\n"
+            "You are told because you are one of the workspace's own admins. If you did "
+            f"not expect this, contact {owner_name}, who can cancel it, or check the "
+            "workspace's audit log.\n"
+        ),
     )
 
 
@@ -456,6 +520,56 @@ async def notify_owner(claim_id: uuid.UUID, *, now: datetime | None = None) -> b
             claim.last_notified_at = previous
             await db.commit()
         return False
+
+
+async def notify_other_admins(claim_id: uuid.UUID) -> int:
+    """After a claim starts, best-effort: email every other active
+    independent admin of the workspace (not the claimant, not the owner, who
+    has their own notice). How many were sent."""
+    from app.database import control_session_factory
+    from app.services.admin_independence import admin_standings
+    from app.services.workspace_owner import active_owner_account
+
+    sent = 0
+    try:
+        async with control_session_factory() as db:
+            claim = await db.get(OwnerClaim, claim_id)
+            if claim is None or claim.resolved_at is not None:
+                return 0
+            org = await db.get(Organization, claim.organization_id)
+            claimant = await db.get(User, claim.claimant_user_id)
+            if org is None or claimant is None:
+                return 0
+            owner = await active_owner_account(db, org)
+            skip = {claim.claimant_user_id} | ({owner.id} if owner is not None else set())
+            user_ids = sorted(
+                {
+                    s.user_id
+                    for s in await admin_standings(db, org.id)
+                    if s.independent and s.user_id not in skip
+                },
+                key=str,
+            )
+            for user_id in user_ids:
+                user = await db.get(User, user_id)
+                if user is None:
+                    continue
+                if await _send(
+                    claim_started_admin_email(
+                        to=user.email,
+                        full_name=user.full_name,
+                        org_name=org.name,
+                        claimant_name=claimant.full_name,
+                        claimant_email=claimant.email,
+                        owner_name=owner.full_name if owner is not None else "",
+                        completes_at=claim.completes_at,
+                    ),
+                    f"owner_claim={claim_id} admin={user_id}",
+                ):
+                    sent += 1
+    except Exception:  # noqa: BLE001 — best-effort after the commit
+        logger.exception("Owner-claim admin notices failed")
+    return sent
 
 
 async def _notify_completed(

@@ -9,7 +9,8 @@ import { controlPsql, currentTenantSlug, expect, test } from '../fixtures/helper
  *     confirms with the account step-up, and the open claim shows above the
  *     roster without a Cancel (only the owner cancels);
  *   - the owner sees the claim on every page with a one-click Cancel, and on
- *     the roster; their own row says where Transfer lives.
+ *     the roster; their own row says where Transfer lives;
+ *   - the claimant withdraws their own claim with one click.
  *
  * The roster (and its `independent` / `is_owner` flags) is the real backend's;
  * the worker workspace's owner is its seeded admin, the signed-in account.
@@ -176,5 +177,32 @@ test.describe('ownership claim', () => {
 		await notice.getByTestId('owner-claim-cancel').click();
 		await expect(page.getByText('Claim cancelled. You still own this workspace.')).toBeVisible();
 		await expect(notice).toHaveCount(0);
+	});
+
+	test('the claimant withdraws their own claim with one click', async ({ page }) => {
+		const claimantId = '00000000-0000-4000-8000-0000000000aa';
+		await meAs(page, { id: claimantId, is_owner: false });
+		let withdrawn = false;
+		await page.route(
+			(url) => url.pathname === CLAIM_URL || url.pathname === `${CLAIM_URL}/withdraw`,
+			async (route) => {
+				if (route.request().url().endsWith('/withdraw')) {
+					withdrawn = true;
+					return route.fulfill({ status: 204, body: '' });
+				}
+				return route.fulfill({
+					json: { claim: withdrawn ? null : { ...CLAIM, claimant_user_id: claimantId } }
+				});
+			}
+		);
+		await page.goto('/admin');
+		const pending = page.getByTestId('owner-claim-pending');
+		await expect(pending).toContainText('Pat Claimant has claimed ownership.');
+		// The claimant withdraws; they do not cancel (that is the owner's).
+		await expect(pending.getByRole('button', { name: 'Cancel claim' })).toHaveCount(0);
+		await pending.getByRole('button', { name: 'Withdraw claim' }).click();
+		await expect(page.getByText('Ownership claim withdrawn.')).toBeVisible();
+		await expect(pending).toHaveCount(0);
+		expect(withdrawn).toBe(true);
 	});
 });

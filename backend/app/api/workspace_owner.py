@@ -18,9 +18,10 @@ the account has one) before anything changes. The rules live in
 * ``POST /api/organization/owner/confirm``: the owner of a workspace whose
   owner a partner named confirms it is theirs; until then they do not count
   as its own (independent) admin.
-* ``GET / POST /api/organization/owner/claim`` and ``POST .../claim/cancel``:
-  an independent admin claims ownership of a workspace whose owner has left;
-  the owner cancels (``services/owner_claims``). The claim's routes are the
+* ``GET / POST /api/organization/owner/claim``, ``POST .../claim/cancel`` and
+  ``POST .../claim/withdraw``: an independent admin claims ownership of a
+  workspace whose owner has left; the owner cancels, or the claimant
+  withdraws (``services/owner_claims``). The claim's routes are the
   exception to "the owner's alone".
 """
 
@@ -538,8 +539,10 @@ async def start_owner_claim(
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
-    # The owner hears at once; a failed send is retried by the sweep.
+    # The owner hears at once; a failed send is retried by the sweep. The
+    # workspace's other independent admins hear once (decisions §703).
     await claims_svc.notify_owner(started.claim_id)
+    await claims_svc.notify_other_admins(started.claim_id)
     return _claim_out(await claims_svc.claim_view(db, org.id))
 
 
@@ -559,6 +562,28 @@ async def cancel_owner_claim(
         raise _owner_only()
     try:
         await claims_svc.cancel_claim(db, org, user_id=user.id, membership_id=membership.id)
+    except claims_svc.OwnerClaimRefused as exc:
+        await db.rollback()
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+    except Exception:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
+
+
+@router.post("/claim/withdraw", status_code=status.HTTP_204_NO_CONTENT)
+async def withdraw_owner_claim(
+    request: Request,
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+) -> None:
+    """The claimant withdraws their own open claim, with one click
+    (``workspace.owner_claim_withdrawn``). Anyone else is refused (403)."""
+    await check_rate_limit(
+        "workspace_owner_claim_withdraw", request, limit=20, window_seconds=60, subject=str(user.id)
+    )
+    try:
+        await claims_svc.withdraw_claim(db, org, user_id=user.id)
     except claims_svc.OwnerClaimRefused as exc:
         await db.rollback()
         raise HTTPException(status_code=exc.status, detail=exc.detail) from None
