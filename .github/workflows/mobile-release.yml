@@ -255,8 +255,21 @@ jobs:
           norm() { tr -d ': \n' | tr '[:upper:]' '[:lower:]'; }
           want=$(printf '%s' "$EXPECTED" | norm)
           apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -n 1)
-          apk_cert=$("$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk \
-            | sed -n 's/^Signer #1 certificate SHA-256 digest: //p' | norm)
+          if [ -z "$apksigner" ]; then
+            echo "::error::no apksigner under $ANDROID_HOME/build-tools"
+            exit 1
+          fi
+          # apksigner's wording varies by build-tools version and signature
+          # scheme ("Signer #1 certificate SHA-256 digest:", "V2 Signer:
+          # certificate SHA-256 digest:"), so take every signer's digest and
+          # require exactly one distinct value.
+          apk_certs=$("$apksigner" verify --print-certs build/app/outputs/flutter-apk/app-release.apk \
+            | sed -n 's/^.*certificate SHA-256 digest: //p' | tr -d ': ' | tr '[:upper:]' '[:lower:]' | sort -u)
+          if [ "$(printf '%s\n' "$apk_certs" | grep -c .)" != "1" ]; then
+            echo "::error::expected one APK signing certificate, found: ${apk_certs:-none}"
+            exit 1
+          fi
+          apk_cert=$(printf '%s' "$apk_certs" | norm)
           aab_cert=$(keytool -printcert -jarfile build/app/outputs/bundle/release/app-release.aab \
             | sed -n 's/^[[:space:]]*SHA256: //p' | head -n 1 | norm)
           echo "APK certificate SHA-256:    $apk_cert"
