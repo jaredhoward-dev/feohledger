@@ -41,11 +41,7 @@
 	import { setupStepDone, setupStepHref, type SetupStepId } from '#lib/utils/onboarding.ts';
 	import type { OnboardingResponse } from '#lib/types/analytics.ts';
 	import ErpConnectionPanel from '#lib/components/organization/ErpConnectionPanel.svelte';
-	import CommerceConnectionPanel from '#lib/components/organization/CommerceConnectionPanel.svelte';
 	import ScimTokenPanel from '#lib/components/organization/ScimTokenPanel.svelte';
-	import CloseWorkspacePanel from '#lib/components/organization/CloseWorkspacePanel.svelte';
-	import PartnerLinkPanel from '#lib/components/organization/PartnerLinkPanel.svelte';
-	import PartnerAccessPanel from '#lib/components/organization/PartnerAccessPanel.svelte';
 	import LineTotalCheckPanel from '#lib/components/organization/LineTotalCheckPanel.svelte';
 	import MatchRulesPanel from '#lib/components/organization/MatchRulesPanel.svelte';
 	import AgentAutonomyPanel from '#lib/components/organization/AgentAutonomyPanel.svelte';
@@ -2058,7 +2054,11 @@
 					{#if creds?.paused_blocks?.includes('commerce')}
 						{#if PausedMarker}<PausedMarker testId="paused-marker-credential" />{/if}
 					{/if}
-					<CommerceConnectionPanel {readOnly} {userLoaded} />
+					<!-- Lazy, like the panels below: rarely opened, and kept off the
+					     route's budgeted static weight (web-bundle-budget.yml). -->
+					{#await import('#lib/components/organization/CommerceConnectionPanel.svelte') then { default: Panel }}
+						<Panel {readOnly} {userLoaded} />
+					{/await}
 				{/if}
 
 				{#if section === 'payments'}
@@ -2161,15 +2161,21 @@
 				{/if}
 
 				{#if section === 'partner-access'}
-					<PartnerAccessPanel {readOnly} />
+					{#await import('#lib/components/organization/PartnerAccessPanel.svelte') then { default: Panel }}
+						<Panel {readOnly} />
+					{/await}
 				{/if}
 
 				{#if section === 'partner-link'}
-					<PartnerLinkPanel {readOnly} />
+					{#await import('#lib/components/organization/PartnerLinkPanel.svelte') then { default: Panel }}
+						<Panel {readOnly} />
+					{/await}
 				{/if}
 
 				{#if section === 'close'}
-					<CloseWorkspacePanel {readOnly} {userLoaded} />
+					{#await import('#lib/components/organization/CloseWorkspacePanel.svelte') then { default: Panel }}
+						<Panel {readOnly} {userLoaded} />
+					{/await}
 				{/if}
 			</fieldset>
 			{/if}
