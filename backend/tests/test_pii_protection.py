@@ -153,6 +153,7 @@ async def test_audit_dispatch_helper_signature_does_not_accept_bank_blob():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("credentials_not_suspended")
 async def test_card_issuance_logger_does_not_log_pan_on_adapter_failure(caplog):
     """`card_issuance.issue_card_for_invoice` logs adapter failures.
     The log message must NOT include the upstream provider's PAN

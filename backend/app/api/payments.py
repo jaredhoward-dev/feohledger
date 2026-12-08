@@ -297,6 +297,36 @@ async def _require_payment_adapter(org: Organization) -> PaymentAdapter:
         ) from exc
 
 
+async def _refuse_suspended_card_leg(db: AsyncSession, org: Organization, run_id) -> None:
+    """A run with a card leg (a pending `virtual_card` payment) refuses with
+    `409 credential_suspended` (block `cards`) while the card credential is
+    suspended (§703, money-path review MP2), BEFORE the run is claimed, so it
+    stays `draft` and re-runnable once the credential is confirmed. Without
+    it the card leg would fail payment by payment after the claim, and the
+    run would roll up `partial` or `failed` instead."""
+    from app.services import config_suspension
+
+    # The credential first: it is almost never suspended, so a run pays for
+    # the card-leg lookup only when it could refuse.
+    if not await config_suspension.credential_suspended(org.id, "cards"):
+        return
+    has_card_leg = (
+        await db.execute(
+            select(Payment.id)
+            .where(
+                Payment.payment_run_id == run_id,
+                Payment.status == "pending",
+                Payment.method == "virtual_card",
+            )
+            .limit(1)
+        )
+    ).first() is not None
+    if has_card_leg:
+        raise HTTPException(
+            status_code=409, detail=config_suspension.credential_suspended_detail("cards")
+        )
+
+
 async def _find_live_payment(db: AsyncSession, invoice_id: uuid.UUID) -> Payment | None:
     """Return the oldest non-terminal (LIVE) payment for an invoice, or None.
 
@@ -5430,6 +5460,7 @@ async def execute_payment_run(
     # leaves the run in `draft` and re-runnable once settings are fixed —
     # rather than stranding it `executing` behind a 500.
     adapter = await _require_payment_adapter(org)
+    await _refuse_suspended_card_leg(db, org, run_id)
 
     # Claim the run: flip it to an in-flight status and commit so the lock
     # releases and any concurrent caller blocked above wakes to a non-draft

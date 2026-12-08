@@ -42,6 +42,12 @@ from app.services.card_issuance import (
     notify_vendor_of_card,
 )
 
+# The issuance tests use a mocked session; the suspended card-credential
+# backstop (decisions §703) asks the control plane, which a DB-free test
+# cannot answer. Covered against real Postgres in
+# tests/test_card_leg_suspended_credential.py.
+pytestmark = pytest.mark.usefixtures("credentials_not_suspended")
+
 
 def _invoice(**overrides):
     base = dict(
