@@ -657,7 +657,7 @@ async def test_a_vendor_move_between_companies_needs_evidence_unique_in_the_pull
         {"name": "Acme", "reason": "ambiguous_name", "erp_vendor_ids": ["57", "60"]}
     ]
     # A tax id only this record holds is still evidence.
-    await _add(
+    beta_id = await _add(
         realdb,
         Vendor,
         name="Beta",
@@ -671,8 +671,11 @@ async def test_a_vendor_move_between_companies_needs_evidence_unique_in_the_pull
         [_vendor("70", "Beta Trading", tax_id="98-7654321"), _vendor("71", "Beta Trading")],
         realm=PROD,
     )
-    beta = (await _vendors(realdb))["Beta Trading"]
-    assert (beta.erp_vendor_id, beta.erp_link_realm) == ("70", PROD)
+    # The pull also creates a second "Beta Trading" for "71", so a lookup by
+    # name picks either row at random: read our Beta by its id.
+    async with realdb.sessionmaker(TENANT)() as s:
+        beta = await s.get(Vendor, beta_id)
+    assert (beta.name, beta.erp_vendor_id, beta.erp_link_realm) == ("Beta Trading", "70", PROD)
 
 
 async def test_a_pre_migration_vendor_link_the_pull_confirms_is_adopted(realdb):

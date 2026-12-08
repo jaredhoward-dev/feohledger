@@ -82,3 +82,22 @@ def test_the_signed_release_build_passes_the_deployed_api_origin_too():
     script = (REPO_ROOT / "mobile" / "scripts" / "build_android_release.sh").read_text()
     assert "--dart-define=FEOH_API_URL=$FEOH_API_URL" in script
     assert "--dart-define=FEOH_PUBLIC_WEB_URL=$FEOH_PUBLIC_WEB_URL" in script
+
+
+def test_the_apk_certificate_check_reads_any_apksigner_wording():
+    # apksigner 37 prints "V2 Signer: certificate SHA-256 digest:", older ones
+    # "Signer #1 certificate SHA-256 digest:". mobile-v1.0.0 failed because the
+    # check matched only the old wording and read an empty certificate.
+    doc = yaml.safe_load(WORKFLOW.read_text())
+    runs = [
+        str(step.get("run", ""))
+        for job in doc["jobs"].values()
+        for step in job.get("steps", [])
+        if step.get("name") == "Both artifacts are signed with the app signing key"
+    ]
+    assert runs, "the certificate check step is missing"
+    run = runs[0]
+    assert "s/^.*certificate SHA-256 digest: //p" in run
+    assert "s/^Signer #1" not in run
+    # Exactly one distinct signer, and a missing apksigner fails loudly.
+    assert "sort -u" in run and "no apksigner" in run
