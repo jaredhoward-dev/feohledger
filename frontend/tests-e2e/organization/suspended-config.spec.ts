@@ -33,7 +33,21 @@ const SSO = {
 	written_by_id: '00000000-0000-4000-8000-000000000002',
 	...WRITER,
 	suspended_at: '2026-12-01T10:00:00Z',
+	suspended: true,
 	reason: 'partner_staff_removed'
+};
+
+/** A live item someone who is not one of the workspace's own admins set. */
+const LIVE_CREDENTIAL = {
+	...SSO,
+	id: '00000000-0000-4000-8000-000000000005',
+	kind: 'credential',
+	item_key: 'payments',
+	label: 'payments',
+	target: null,
+	suspended_at: null,
+	suspended: false,
+	reason: null
 };
 
 const WEBHOOK = {
@@ -58,7 +72,12 @@ async function answer(page: Page, items: object[], { canConfirm }: { canConfirm:
 			const body = await real.json();
 			await route.fulfill({
 				response: real,
-				json: { ...body, suspended_config_count: remaining.length }
+				json: {
+					...body,
+					suspended_config_count: (remaining as { suspended?: boolean }[]).filter(
+						(i) => i.suspended
+					).length
+				}
 			});
 		}
 	);
@@ -141,6 +160,32 @@ test.describe('suspended settings', () => {
 		await expect(page.getByTestId('suspended-config-empty')).toBeVisible();
 		// The banner follows once `/me` is read again.
 		await expect(page.getByTestId('suspended-config-notice')).toHaveCount(0);
+	});
+
+	test('a working setting a partner-added person set is confirmed, never discarded', async ({
+		page
+	}) => {
+		await answer(page, [LIVE_CREDENTIAL], { canConfirm: true });
+		await page.goto('/organization/suspended-config');
+		await expect(page.getByTestId('suspended-config-unconfirmed')).toHaveText(
+			'Working, not yet confirmed'
+		);
+		// Nothing is paused, so no banner and no Discard.
+		await expect(page.getByTestId('suspended-config-notice')).toHaveCount(0);
+		const item = page.getByTestId('suspended-config-item');
+		await expect(item).toHaveAttribute('data-kind', 'credential');
+		await expect(item).not.toContainText('Suspended');
+		await expect(item.getByRole('button', { name: 'Discard' })).toHaveCount(0);
+		await item.getByRole('button', { name: 'Confirm', exact: true }).click();
+
+		const dialog = page.getByTestId('suspended-config-dialog');
+		await expect(
+			page.getByRole('dialog', { name: 'Confirm Provider credentials as your own?' })
+		).toBeVisible();
+		await expect(dialog.getByTestId('suspended-config-dialog-reason')).toHaveCount(0);
+		await expect(dialog).toContainText('It keeps working as configured');
+		await dialog.getByTestId('suspended-config-dialog-submit').click();
+		await expect(page.getByTestId('suspended-config-empty')).toBeVisible();
 	});
 
 	test('an admin who may not confirm sees who can', async ({ page }) => {

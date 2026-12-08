@@ -1266,7 +1266,8 @@ async def _link(
                 },
             )
 
-    # The connecting person wrote the ERP's credential (§703).
+    # The connecting person wrote the ERP's credential (§703): a fresh
+    # connection replaces every token in it.
     await config_suspension.record_write(
         db,
         org_id=org.id,
@@ -1274,6 +1275,7 @@ async def _link(
         item_key="erp",
         writer=user,
         label="erp",
+        replaces_all=True,
     )
     await provider_credentials.update_secrets(
         db, org.id, "erp", sealed, to_clear, before_write=_audit_first

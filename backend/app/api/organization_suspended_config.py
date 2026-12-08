@@ -71,7 +71,13 @@ class SuspendedConfigItem(BaseModel):
     written_by_id: str | None = None
     written_by_name: str | None = None
     written_by_email: str | None = None
-    suspended_at: datetime
+    #: When it was suspended; None for a live item that only needs
+    #: confirming (``suspended`` false, security M1, §703).
+    suspended_at: datetime | None = None
+    #: False for a live item a dependent person wrote (or an independent save
+    #: covered only part of): it works, but is not yet the workspace's own
+    #: until confirmed. Never discarded from here.
+    suspended: bool = True
     #: The ``partner.members_ended`` reason (``partner_staff_removed`` /
     #: ``partner_detached``).
     reason: str | None = None
@@ -101,12 +107,14 @@ def _item(row, *, target: str | None, writer: User | None) -> SuspendedConfigIte
         written_by_name=writer.full_name if writer is not None else None,
         written_by_email=writer.email if writer is not None else None,
         suspended_at=row.suspended_at,
+        suspended=row.suspended_at is not None,
         reason=row.suspended_reason,
     )
 
 
 async def _list(db: AsyncSession, org: Organization, *, can_confirm: bool) -> SuspendedConfigList:
     rows = await config_suspension.list_suspended(db, org.id)
+    rows += await config_suspension.list_unconfirmed(db, org.id)
     ids = {r.written_by_id for r in rows if r.written_by_id}
     owner_id = await workspace_owner.owner_user_id(db, org.id)
     if owner_id is not None:
@@ -156,6 +164,14 @@ async def list_suspended_config(
     return await _list(db, org, can_confirm=owner_or_independent)
 
 
+def _confirmable(row) -> bool:
+    """A suspended item, or a live one a dependent person wrote (security
+    M1, §703). Discard stays suspended-only."""
+    return row is not None and (
+        row.suspended_at is not None or config_suspension.needs_confirmation(row)
+    )
+
+
 def _requires_independent() -> HTTPException:
     return HTTPException(
         status_code=403,
@@ -176,12 +192,13 @@ async def reconfirm_suspended_config(
     host: Annotated[str | None, Header()] = None,
 ) -> SuspendedConfigList:
     """Confirm a suspended item again: it grants what it did before, and the
-    confirmer is its writer from now on."""
+    confirmer is its writer from now on. Also adopts a live item a dependent
+    person wrote (``suspended`` false in the list, security M1, §703)."""
     mid = _membership_id(user)
     if not await admin_independence.is_owner_or_independent_admin(db, org.id, mid):
         raise _requires_independent()
     row = await config_suspension.get_item(db, org.id, item_id)
-    if row is None or row.suspended_at is None:
+    if not _confirmable(row):
         raise HTTPException(status_code=404, detail="Suspended setting not found")
     # The step-up before anything is locked: a passkey proof commits the
     # control-plane session (decisions §678).
@@ -193,9 +210,12 @@ async def reconfirm_suspended_config(
     if not await admin_independence.is_owner_or_independent_admin(db, org.id, mid):
         raise _requires_independent()
     row = await config_suspension.get_item(db, org.id, item_id, for_update=True)
-    if row is None or row.suspended_at is None:
+    if not _confirmable(row):
         raise HTTPException(status_code=404, detail="Suspended setting not found")
-    described = config_suspension.describe(row, for_audit=True)
+    described = {
+        **config_suspension.describe(row, for_audit=True),
+        "was_suspended": row.suspended_at is not None,
+    }
     config_suspension.reconfirm(row, confirmer_id=user_id)
     try:
         await db.flush()

@@ -63,6 +63,15 @@
 	/** The item a dialog is open for, and which choice it asks about. */
 	let pending = $state<{ item: SuspendedConfigItem; action: 'confirm' | 'discard' } | null>(null);
 	const owner = $derived(data ? person(data.owner_name, data.owner_email) : null);
+	/** Paused items first, then the live ones that only need confirming. */
+	const groups = $derived(
+		data
+			? [
+					{ suspended: true, items: data.items.filter((i) => i.suspended) },
+					{ suspended: false, items: data.items.filter((i) => !i.suspended) }
+				].filter((g) => g.items.length > 0)
+			: []
+	);
 	let loadError = $state('');
 	let busyId = $state<string | null>(null);
 
@@ -82,7 +91,10 @@
 		try {
 			if (action === 'confirm') {
 				data = await reconfirmSuspendedConfig(item.id);
-				toast(m('org.suspendedConfig.confirmed'), 'success');
+				toast(
+					m(item.suspended ? 'org.suspendedConfig.confirmed' : 'org.suspendedConfig.adopted'),
+					'success'
+				);
 			} else {
 				data = await discardSuspendedConfig(item.id);
 				toast(m('org.suspendedConfig.discarded'), 'success');
@@ -102,12 +114,24 @@
 		}
 	}
 
+	function dialogTitle(p: { item: SuspendedConfigItem; action: 'confirm' | 'discard' }): string {
+		const key: MessageKey =
+			p.action === 'discard'
+				? 'org.suspendedConfig.discardTitle'
+				: p.item.suspended
+					? 'org.suspendedConfig.confirmTitle'
+					: 'org.suspendedConfig.adoptTitle';
+		return m(key, { setting: m(KIND_LABEL[p.item.kind]) });
+	}
+
 	onMount(load);
 </script>
 
 <PageHeader title={m('org.suspendedConfig.heading')}>
 	<section class="suspended-config" data-testid="suspended-config">
-		<p class="intro">{m('org.suspendedConfig.intro')}</p>
+		{#if !data || data.items.length === 0 || data.items.some((i) => i.suspended)}
+			<p class="intro">{m('org.suspendedConfig.intro')}</p>
+		{/if}
 		{#if loadError}
 			<LoadError message={loadError} onretry={load} />
 		{:else if !data}
@@ -126,48 +150,60 @@
 						: m('org.suspendedConfig.cannotConfirm')}
 				</p>
 			{/if}
-			<ul class="items">
-				{#each data.items as item (item.id)}
-					<li data-testid="suspended-config-item" data-kind={item.kind}>
-						<div>
-							<strong>{m(KIND_LABEL[item.kind])}</strong>
-							{#if item.label}<span class="label">{item.label}</span>{/if}
-							{#if item.target}
-								<div class="sub target" data-testid="suspended-config-target">
-									{m('org.suspendedConfig.target', { target: item.target })}
+			{#each groups as group (group.suspended)}
+				{#if !group.suspended}
+					<h2 class="group" data-testid="suspended-config-unconfirmed">
+						{m('org.suspendedConfig.unconfirmedHeading')}
+					</h2>
+					<p class="hint">{m('org.suspendedConfig.unconfirmedIntro')}</p>
+				{/if}
+				<ul class="items">
+					{#each group.items as item (item.id)}
+						<li data-testid="suspended-config-item" data-kind={item.kind}>
+							<div>
+								<strong>{m(KIND_LABEL[item.kind])}</strong>
+								{#if item.label}<span class="label">{item.label}</span>{/if}
+								{#if item.target}
+									<div class="sub target" data-testid="suspended-config-target">
+										{m('org.suspendedConfig.target', { target: item.target })}
+									</div>
+								{/if}
+								{#if person(item.written_by_name, item.written_by_email)}
+									<div class="sub" data-testid="suspended-config-writer">
+										{m('org.suspendedConfig.writtenBy', {
+											name: person(item.written_by_name, item.written_by_email) ?? ''
+										})}
+									</div>
+								{/if}
+								{#if item.suspended_at}
+									<div class="sub">
+										{m('org.suspendedConfig.since', { date: formatDate(item.suspended_at) })}
+									</div>
+								{/if}
+							</div>
+							{#if data.can_confirm}
+								<div class="actions">
+									<RowAction
+										busy={busyId === item.id && pending?.action === 'confirm'}
+										onclick={() => (pending = { item, action: 'confirm' })}
+									>
+										{m(item.suspended ? 'org.suspendedConfig.reconfirm' : 'org.suspendedConfig.adopt')}
+									</RowAction>
+									{#if item.suspended}
+										<RowAction
+											variant="danger"
+											busy={busyId === item.id && pending?.action === 'discard'}
+											onclick={() => (pending = { item, action: 'discard' })}
+										>
+											{m('org.suspendedConfig.discard')}
+										</RowAction>
+									{/if}
 								</div>
 							{/if}
-							{#if person(item.written_by_name, item.written_by_email)}
-								<div class="sub" data-testid="suspended-config-writer">
-									{m('org.suspendedConfig.writtenBy', {
-										name: person(item.written_by_name, item.written_by_email) ?? ''
-									})}
-								</div>
-							{/if}
-							<div class="sub">
-								{m('org.suspendedConfig.since', { date: formatDate(item.suspended_at) })}
-							</div>
-						</div>
-						{#if data.can_confirm}
-							<div class="actions">
-								<RowAction
-									busy={busyId === item.id && pending?.action === 'confirm'}
-									onclick={() => (pending = { item, action: 'confirm' })}
-								>
-									{m('org.suspendedConfig.reconfirm')}
-								</RowAction>
-								<RowAction
-									variant="danger"
-									busy={busyId === item.id && pending?.action === 'discard'}
-									onclick={() => (pending = { item, action: 'discard' })}
-								>
-									{m('org.suspendedConfig.discard')}
-								</RowAction>
-							</div>
-						{/if}
-					</li>
-				{/each}
-			</ul>
+						</li>
+					{/each}
+				</ul>
+			{/each}
 		{/if}
 	</section>
 </PageHeader>
@@ -175,20 +211,10 @@
 <Modal
 	open={pending !== null}
 	ariaLabel={pending
-		? m(
-				pending.action === 'confirm'
-					? 'org.suspendedConfig.confirmTitle'
-					: 'org.suspendedConfig.discardTitle',
-				{ setting: m(KIND_LABEL[pending.item.kind]) }
-			)
+		? dialogTitle(pending)
 		: ''}
 	title={pending
-		? m(
-				pending.action === 'confirm'
-					? 'org.suspendedConfig.confirmTitle'
-					: 'org.suspendedConfig.discardTitle',
-				{ setting: m(KIND_LABEL[pending.item.kind]) }
-			)
+		? dialogTitle(pending)
 		: ''}
 	width="sm"
 	onclose={() => {
@@ -210,13 +236,17 @@
 					{person(item.written_by_name, item.written_by_email) ??
 						m('org.suspendedConfig.fact.writerUnknown')}
 				</dd>
-				<dt>{m('org.suspendedConfig.fact.reason')}</dt>
-				<dd data-testid="suspended-config-dialog-reason">
-					{m(REASON[item.reason ?? ''] ?? 'org.suspendedConfig.reason.other')}
-				</dd>
+				{#if item.suspended}
+					<dt>{m('org.suspendedConfig.fact.reason')}</dt>
+					<dd data-testid="suspended-config-dialog-reason">
+						{m(REASON[item.reason ?? ''] ?? 'org.suspendedConfig.reason.other')}
+					</dd>
+				{/if}
 			</dl>
 			{#if pending.action === 'confirm'}
-				<p class="modal-hint">{m('org.suspendedConfig.confirmBody')}</p>
+				<p class="modal-hint">
+					{m(item.suspended ? 'org.suspendedConfig.confirmBody' : 'org.suspendedConfig.adoptBody')}
+				</p>
 				{#if item.kind === 'sso'}
 					<p class="warning" role="alert" data-testid="suspended-config-sso-warning">
 						{m('org.suspendedConfig.confirmSsoWarning')}
@@ -246,9 +276,9 @@
 					data-testid="suspended-config-dialog-submit"
 					onclick={decide}
 				>
-					{pending.action === 'confirm'
-						? m('org.suspendedConfig.confirmAction')
-						: m('org.suspendedConfig.discardAction')}
+					{pending.action === 'discard'
+						? m('org.suspendedConfig.discardAction')
+						: m(item.suspended ? 'org.suspendedConfig.confirmAction' : 'org.suspendedConfig.adopt')}
 				</button>
 			</div>
 		</div>
@@ -280,6 +310,11 @@
 		border: 1px solid var(--border);
 		border-radius: 6px;
 		background: var(--surface);
+	}
+
+	.group {
+		margin: 1.5rem 0 0.25rem;
+		font-size: 1rem;
 	}
 
 	.label {

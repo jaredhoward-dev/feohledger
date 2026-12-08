@@ -450,6 +450,16 @@ a save, by anyone, leaves it paused and says so. Re-confirming
 step-up, audited `config.reconfirmed`; refused `403
 config_reconfirm_requires_independent` for anyone else).
 
+An item counts as the workspace's own only while every value in it was
+written by the owner or an independent admin. A save that changes nothing
+leaves its writer alone. A save by an independent admin that changes part of
+an item a dependent person wrote (one SSO field, one secret of a credential
+block) does not make the item independent; only a save that replaces every
+value (a new webhook or domain, a fresh ERP connection, every secret of the
+block) or the confirm route does. Such an item keeps working; the same page
+lists it under "Working, not yet confirmed" (`suspended: false`), with
+Confirm and no Discard.
+
 ### Freeing an address held by an abandoned workspace
 
 Adding an address that has an account elsewhere now invites that account

@@ -240,6 +240,7 @@ async def create_subscription(
         item_key=str(sub_id),
         writer=user,
         label=_target_label(body.target_url),
+        replaces_all=True,
     )
     await db.commit()
     await db.refresh(row)
@@ -338,16 +339,16 @@ async def update_subscription(
         await _require_public_target(body.target_url)
     row = await _get_owned_subscription(db, sub_id, org.id)
     changed: dict = {}
-    if body.name is not None:
+    if body.name is not None and body.name != row.name:
         row.name = body.name
         changed["name"] = body.name
-    if body.target_url is not None:
+    if body.target_url is not None and body.target_url != row.target_url:
         row.target_url = body.target_url
         changed["target_url_changed"] = True  # never log the URL value (may carry a token)
-    if body.event_types is not None:
+    if body.event_types is not None and body.event_types != row.event_types:
         row.event_types = body.event_types
         changed["event_types"] = body.event_types
-    if body.active is not None:
+    if body.active is not None and body.active != row.active:
         row.active = body.active
         changed["active"] = body.active
     if changed:

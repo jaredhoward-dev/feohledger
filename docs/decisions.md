@@ -37721,6 +37721,19 @@ to change the account another relies on (item 5).
     `cards` credential is suspended, as it already did for `payments`, so
     the run stays `draft`. `card_issuance.issue_card_for_invoice` refuses it
     too (`credential_suspended`), as the backstop for any other caller.
+  * *An item is independent only while every value in it was written
+    independently* (security M1, fraud round-4 N2). `record_write` used to
+    stamp the whole item with its last writer's standing, so an independent
+    admin changing one field adopted every value a dependent person had put
+    there (an IdP issuer, a credential secret). Now a save that changes
+    nothing leaves the writer and the stamp alone; a partial save over
+    dependent values leaves the item dependent; only a save that replaces
+    every value (a new webhook or domain, a fresh OAuth connection, every
+    secret of a block) or the confirm route makes it the workspace's own.
+    Values older than the write record count as independent only in a
+    workspace no partner was ever part of, the rule unrecorded admin grants
+    follow. The review page lists a live dependent item (`suspended: false`)
+    with Confirm and no Discard; the banner still counts paused items only.
   * *A client's first act should be to check who the owner is* (money-path
     MP5). The roster marks the owner; a partner-named owner reads "Owner
     named by" the partner until confirmed, and the claim exists for an owner

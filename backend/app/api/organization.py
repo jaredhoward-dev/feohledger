@@ -691,6 +691,7 @@ async def update_organization(
         # Merge incoming keys into existing settings (don't replace the whole dict)
         existing = dict(org.settings or {})
         prior_brand = existing.get("brand")
+        prior_intake = existing.get("email_intake")
         existing.update(incoming_settings)
         # ...and carry the stored domain list across a `brand` replacement, the
         # same way `PUT /branding` does. Refusing the key above is not enough on
@@ -796,7 +797,8 @@ async def update_organization(
                 await db.rollback()
                 raise
     if body.settings is not None and "email_intake" in body.settings:
-        # Who configured email intake, for the partner-leaver suspension (§703).
+        # Who configured email intake, for the partner-leaver suspension
+        # (§703); a save that changes nothing leaves its writer alone.
         await config_suspension.record_write(
             db,
             org_id=org.id,
@@ -804,6 +806,7 @@ async def update_organization(
             item_key=config_suspension.EMAIL_INTAKE_KEY,
             writer=user,
             label="email_intake",
+            changed=(org.settings or {}).get("email_intake") != prior_intake,
         )
     await db.commit()
     # Admin-only endpoint, so the response is the admin projection.
@@ -1211,6 +1214,7 @@ async def update_custom_domains(
                 item_key=host,
                 writer=user,
                 label=host,
+                replaces_all=True,
             )
     for host in before:
         if host not in normalized:

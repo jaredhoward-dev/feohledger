@@ -22,7 +22,12 @@ export interface SuspendedConfigItem {
   written_by_id: string | null;
   written_by_name: string | null;
   written_by_email: string | null;
-  suspended_at: string;
+  /** Null for a live item that only needs confirming (`suspended` false). */
+  suspended_at: string | null;
+  /** False: it works, but someone who is not one of the workspace's own
+   *  admins wrote it or part of it. Confirmed the same way; never discarded
+   *  from here. */
+  suspended: boolean;
   /** `partner_staff_removed` | `partner_detached`. */
   reason: string | null;
 }

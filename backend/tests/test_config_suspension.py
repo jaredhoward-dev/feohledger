@@ -347,7 +347,9 @@ async def test_no_write_lifts_a_suspension_only_the_confirm_route_does(realdb):
         await _write_as(b_admin)
         assert await _suspended(realdb, b.org_id, *sso)
         row = await _row()
-        assert row.written_by_id == b_admin and row.written_by_independent is True
+        # A partial save over a dependent person's values does not adopt
+        # them (security M1): the owner-root is the writer, not independent.
+        assert row.written_by_id == b_admin and row.written_by_independent is False
         async with realdb.client(key="b", role="admin") as c:
             r = await c.post(
                 f"/api/organization/suspended-config/{row.id}/confirm",
@@ -357,6 +359,90 @@ async def test_no_write_lifts_a_suspension_only_the_confirm_route_does(realdb):
         assert not await _suspended(realdb, b.org_id, *sso)
         row = await _row()
         assert row.confirmed_by_id == b_admin and row.written_by_independent is True
+
+
+@pytest.mark.usefixtures("cleanup", "independence", "owners", "session_redis")
+async def test_an_independent_save_does_not_adopt_a_dependents_live_item(realdb):
+    """Security M1 (§703): an item is independent only while every value in
+    it was written independently. A save that changes nothing leaves the
+    writer alone; a partial save by the owner-root over a dependent person's
+    values leaves the item dependent; a save that replaces every value, or
+    the confirm route, makes it the workspace's own. A live item is never
+    discarded from the review page."""
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer, b_admin = a.users["ap_clerk"], b.users["admin"]
+    sso = (config_suspension.KIND_SSO, config_suspension.SSO_KEY)
+    hook = (config_suspension.KIND_WEBHOOK, str(uuid.uuid4()))
+
+    async def _write_as_owner(item, **flags):
+        async with realdb.control_sessionmaker()() as s:
+            m = (
+                await s.execute(
+                    select(Membership).where(
+                        Membership.user_id == b_admin, Membership.organization_id == b.org_id
+                    )
+                )
+            ).scalar_one()
+            writer = type("W", (), {"id": b_admin, "membership": m})()
+            await config_suspension.record_write(
+                s, org_id=b.org_id, kind=item[0], item_key=item[1], writer=writer, **flags
+            )
+            await s.commit()
+
+    async def _row(item):
+        async with realdb.control_sessionmaker()() as s:
+            return (
+                await s.execute(
+                    select(WorkspaceConfigWrite).where(
+                        WorkspaceConfigWrite.organization_id == b.org_id,
+                        WorkspaceConfigWrite.kind == item[0],
+                        WorkspaceConfigWrite.item_key == item[1],
+                    )
+                )
+            ).scalar_one()
+
+    async with _b_child_of_a(realdb, provisioned=True):
+        await _staffer_in_b(realdb, staffer)
+        await _set_owner(realdb, b.org_id, b_admin)
+        for item in (sso, hook):
+            await _written_by(realdb, b.org_id, *item, staffer, independent=False)
+
+        # A save that changed nothing: the staffer is still the writer.
+        await _write_as_owner(sso, changed=False)
+        row = await _row(sso)
+        assert row.written_by_id == staffer and row.written_by_independent is False
+
+        # A partial save: the owner is the writer, the item stays dependent.
+        await _write_as_owner(sso)
+        row = await _row(sso)
+        assert row.written_by_id == b_admin and row.written_by_independent is False
+        assert config_suspension.needs_confirmation(row) and row.suspended_at is None
+
+        # A save that replaces every value is the owner's own item.
+        await _write_as_owner(hook, replaces_all=True)
+        assert (await _row(hook)).written_by_independent is True
+
+        async with realdb.client(key="b", role="admin") as c:
+            listed = (await c.get("/api/organization/suspended-config")).json()
+            assert [(i["kind"], i["suspended"], i["suspended_at"]) for i in listed["items"]] == [
+                ("sso", False, None)
+            ]
+            r = await c.post(
+                f"/api/organization/suspended-config/{row.id}/discard",
+                json={"step_up": {"password": PASSWORD}},
+            )
+            assert r.status_code == 404
+            r = await c.post(
+                f"/api/organization/suspended-config/{row.id}/confirm",
+                json={"step_up": {"password": PASSWORD}},
+            )
+            assert r.status_code == 200, r.text
+            assert r.json()["items"] == []
+        row = await _row(sso)
+        assert row.written_by_independent is True and row.confirmed_by_id == b_admin
+        # Once independent, the owner's partial saves keep it so.
+        await _write_as_owner(sso)
+        assert (await _row(sso)).written_by_independent is True
 
 
 @pytest.mark.usefixtures("cleanup", "independence", "owners", "session_redis")

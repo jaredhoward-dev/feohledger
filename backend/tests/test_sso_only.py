@@ -147,6 +147,7 @@ def _org(org_id, org_settings):
         is_partner=False,
         parent_org_id=None,
         owner_membership_id=None,
+        owner_handover_email=None,
     )
 
 

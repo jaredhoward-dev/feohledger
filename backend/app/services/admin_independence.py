@@ -259,6 +259,14 @@ def _independent(
     return not ctx.partner_touched
 
 
+async def partner_ever_present(db: AsyncSession, org_id: uuid.UUID) -> bool:
+    """Whether a partner was ever part of this workspace: one created it,
+    one manages it, or a partner-path member ever joined. Where none was,
+    what no record attributes (an unstamped admin grant, a setting older
+    than the write record) is the workspace's own."""
+    return (await _context(db, org_id)).partner_touched
+
+
 async def owner_is_root(db: AsyncSession, org_id: uuid.UUID) -> bool:
     """Whether ``org_id``'s owner is an independent root (confirmed, and not
     partner-path)."""

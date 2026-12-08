@@ -70,13 +70,17 @@ def _writer_ids(writer) -> tuple[uuid.UUID | None, uuid.UUID | None]:
 
 async def _row_for_update(
     db: AsyncSession, org_id: uuid.UUID, kind: str, item_key: str
-) -> WorkspaceConfigWrite:
-    await db.execute(
-        pg_insert(WorkspaceConfigWrite)
-        .values(id=uuid.uuid4(), organization_id=org_id, kind=kind, item_key=item_key)
-        .on_conflict_do_nothing(constraint="uq_workspace_config_writes_item")
-    )
-    return (
+) -> tuple[WorkspaceConfigWrite, bool]:
+    """The item's row, locked; and whether this call created it."""
+    created = (
+        await db.execute(
+            pg_insert(WorkspaceConfigWrite)
+            .values(id=uuid.uuid4(), organization_id=org_id, kind=kind, item_key=item_key)
+            .on_conflict_do_nothing(constraint="uq_workspace_config_writes_item")
+            .returning(WorkspaceConfigWrite.id)
+        )
+    ).first() is not None
+    row = (
         await db.execute(
             select(WorkspaceConfigWrite)
             .where(
@@ -88,6 +92,36 @@ async def _row_for_update(
             .execution_options(populate_existing=True)
         )
     ).scalar_one()
+    return row, created
+
+
+async def _existing_row(
+    db: AsyncSession, org_id: uuid.UUID, kind: str, item_key: str
+) -> WorkspaceConfigWrite | None:
+    return (
+        await db.execute(
+            select(WorkspaceConfigWrite).where(
+                WorkspaceConfigWrite.organization_id == org_id,
+                WorkspaceConfigWrite.kind == kind,
+                WorkspaceConfigWrite.item_key == item_key,
+            )
+        )
+    ).scalar_one_or_none()
+
+
+async def _prior_independent(
+    db: AsyncSession, org_id: uuid.UUID, row: WorkspaceConfigWrite, *, created: bool
+) -> bool:
+    """Whether every value the item held BEFORE this write was written
+    independently. Recorded (``written_by_independent``) when known; when
+    not (no row before, or a row no person wrote), the values predate the
+    record: independent only in a workspace no partner was ever part of, the
+    rule unknown admin grants follow (``services/admin_independence``)."""
+    if not created and row.written_by_independent is not None:
+        return bool(row.written_by_independent)
+    from app.services.admin_independence import partner_ever_present
+
+    return not await partner_ever_present(db, org_id)
 
 
 async def record_write(
@@ -98,22 +132,37 @@ async def record_write(
     item_key: str,
     writer,
     label: str | None = None,
-) -> WorkspaceConfigWrite:
+    changed: bool = True,
+    replaces_all: bool = False,
+) -> WorkspaceConfigWrite | None:
     """``writer`` (a signed-in ``User`` bound to its membership in ``org_id``,
-    or None for no person) just wrote this item: it is the item's writer now,
-    stamped with whether they are independent. A suspension stays: only the
-    confirm route lifts it. In the caller's transaction."""
+    or None for no person) just wrote this item: it is the item's writer now.
+    In the caller's transaction.
+
+    ``written_by_independent`` is true only while EVERY value the item holds
+    was written independently (security M1, decisions §703): a save by the
+    owner-root or an independent admin keeps the item independent, or makes
+    it so when the save ``replaces_all`` its values (a new webhook, a new
+    domain, a fresh OAuth connection); a partial save over values a
+    dependent person wrote leaves it dependent, so the confirm route
+    (:func:`reconfirm`) is what adopts them. A save that ``changed`` nothing
+    leaves the writer and the stamp alone (and returns the row as it is, or
+    None when there is none). A suspension stays whatever the save: only the
+    confirm route lifts it."""
     from app.services.admin_independence import is_owner_or_independent_admin
 
     if kind not in KINDS:
         raise ValueError(f"unknown config kind: {kind}")
+    if not changed:
+        return await _existing_row(db, org_id, kind, str(item_key))
+    row, created = await _row_for_update(db, org_id, kind, str(item_key))
     writer_id, membership_id = _writer_ids(writer)
-    independent = (
-        await is_owner_or_independent_admin(db, org_id, membership_id)
-        if writer_id is not None
-        else None
-    )
-    row = await _row_for_update(db, org_id, kind, str(item_key))
+    if writer_id is None:
+        independent = None
+    else:
+        independent = await is_owner_or_independent_admin(db, org_id, membership_id) and (
+            replaces_all or await _prior_independent(db, org_id, row, created=created)
+        )
     row.written_by_id = writer_id
     row.written_by_independent = independent
     row.written_at = datetime.now(UTC)
@@ -273,6 +322,37 @@ async def list_suspended(db: AsyncSession, org_id: uuid.UUID) -> list[WorkspaceC
     )
 
 
+def needs_confirmation(row: WorkspaceConfigWrite) -> bool:
+    """A live item a person wrote that is not wholly independent (security
+    M1, §703): a dependent person wrote it, or an independent save covered
+    only part of what one did. Only the confirm route adopts it."""
+    return (
+        row.suspended_at is None
+        and row.written_by_id is not None
+        and row.written_by_independent is not True
+    )
+
+
+async def list_unconfirmed(db: AsyncSession, org_id: uuid.UUID) -> list[WorkspaceConfigWrite]:
+    """The workspace's live items that :func:`needs_confirmation`."""
+    return list(
+        (
+            await db.execute(
+                select(WorkspaceConfigWrite)
+                .where(
+                    WorkspaceConfigWrite.organization_id == org_id,
+                    WorkspaceConfigWrite.suspended_at.is_(None),
+                    WorkspaceConfigWrite.written_by_id.is_not(None),
+                    WorkspaceConfigWrite.written_by_independent.is_not(True),
+                )
+                .order_by(WorkspaceConfigWrite.written_at, WorkspaceConfigWrite.kind)
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
 #: Kinds whose key and label stay out of the audit trail: a custom domain's
 #: host and a webhook's target host are infrastructure the trail records only
 #: by count or id (the custom-domains and webhook audit rows' own posture).
@@ -412,8 +492,10 @@ async def get_item(
 
 
 def reconfirm(row: WorkspaceConfigWrite, *, confirmer_id: uuid.UUID) -> None:
-    """Clear the suspension; the confirmer (the owner-root or an independent
-    admin, checked by the route) becomes the item's writer."""
+    """Clear the suspension, or adopt a live item a dependent person wrote
+    (:func:`needs_confirmation`); the confirmer (the owner-root or an
+    independent admin, checked by the route) becomes the item's writer, and
+    every value in it now counts as written independently."""
     now = datetime.now(UTC)
     _clear(row, confirmer_id=confirmer_id, now=now)
     row.written_by_id = confirmer_id

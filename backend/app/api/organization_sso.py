@@ -336,7 +336,8 @@ async def update_sso_settings(
         ) from None
     changed = sorted(set(changed) | set(secret_changed))
     # Who configured sign-in, for the suspension (decisions §703): no save
-    # lifts a suspended block; only the confirm route does.
+    # lifts a suspended block, and a partial one over values a dependent
+    # person wrote does not adopt them; only the confirm route does.
     await config_suspension.record_write(
         db,
         org_id=locked.id,
@@ -344,6 +345,7 @@ async def update_sso_settings(
         item_key=config_suspension.SSO_KEY,
         writer=user,
         label=str(block.get("protocol") or "oidc"),
+        changed=bool(changed),
     )
 
     # The row before the commit, and no change without it: this is a sign-in

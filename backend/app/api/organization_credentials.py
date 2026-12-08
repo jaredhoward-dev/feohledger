@@ -52,6 +52,7 @@ from app.services.provider_credentials import (
     StoredCredentialUnopenableError,
     credential_status,
     reset_block,
+    sealed_paths,
     update_secrets,
     validate_update,
 )
@@ -261,8 +262,13 @@ async def update_provider_credentials(
                 detail="The change could not be recorded in the audit trail, so it was not saved.",
             ) from None
 
-    if to_set:
-        # Who set these keys, for the partner-leaver suspension (§703).
+    try:
+        written = await update_secrets(
+            db, locked.id, block, to_set, to_clear, before_write=_audit_first
+        )
+        # Who set these keys, for the suspension (§703): only a key whose
+        # value changed is a write; the block's other secrets stay as they
+        # were, so an independent save over a dependent block is partial.
         await config_suspension.record_write(
             db,
             org_id=locked.id,
@@ -270,9 +276,10 @@ async def update_provider_credentials(
             item_key=block,
             writer=user,
             label=block,
+            changed=any(p in to_set for p in written),
+            # Every stored secret of the block was entered in this save.
+            replaces_all=await sealed_paths(db, locked.id, block) <= set(to_set),
         )
-    try:
-        await update_secrets(db, locked.id, block, to_set, to_clear, before_write=_audit_first)
     except StoredCredentialUnopenableError:
         # The stored row will not open, so no save of this block can succeed
         # until it is cleared — coded, so the page can offer the DELETE below.
