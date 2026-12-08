@@ -37253,9 +37253,10 @@ to change the account another relies on (item 5).
     backfills each existing workspace to its earliest-created active admin's
     membership (NULL where none), except a workspace a partner created
     (`provisioned_by_org_id` set, kept after a detach): there the first admin
-    is the partner's choice, so the backfill leaves it with no owner and the
-    operator sets the client's own person after checking with the client
-    (round 3, fraud review F4 / money-path M1a).
+    is the partner's choice, so the backfill leaves it with no owner (round 3,
+    fraud review F4 / money-path M1a). The partner that created it names the
+    client's owner itself (final verification, below); the operator's script
+    is the fallback.
   * *Nothing removes the owner.* (Round 3 below narrows this: the owner's
     `admin` role, and a partner-held owner.) Another admin's deactivation, demotion or
     delete, a bulk delete (the whole batch is refused, so a select-all never
@@ -37649,6 +37650,52 @@ to change the account another relies on (item 5).
     (no owner for a partner-created workspace) and
     `frontend/tests-e2e/admin/owner-hardening.spec.ts`.
 
+* **Final verification (#839).**
+  * *A stranded client workspace gets its owner without support* (N1). The
+    backfill above left every partner-created workspace with no owner and
+    its admins dependent, so nobody there could confirm anyone or claim. The
+    partner that created it, and still holds it through that
+    (`partner_link_via = provision`, `provisioned_by_org_id` = its parent),
+    names the client's owner while it has no owner and no owner invitation
+    waiting (`POST /api/partner/children/{id}/owner`, `can_name_owner` on the
+    overview, `workspace_owner.owner_nameable_by_partner`). The same two
+    paths as provisioning: a new address becomes the child's admin and
+    unconfirmed owner with a set-password link; an existing account gets the
+    `makes_owner` admin invitation and the handover is pending. There is no
+    interim owner: the workspace already exists with its admins, and
+    acceptance moves ownership from no owner, which the handover allows. The
+    same guards as provisioning (never the caller, never a member of the
+    partner's workspace, the email-check budget), 5 an hour per child, and
+    always the sensitive step-up: provisioning asks only on the first
+    workspace because it creates one, while this grants or offers `admin` in
+    a client's existing workspace (§678). Audited
+    `workspace.owner_named_by_partner` in the child before the commit. A
+    child adopted by link code is not named this way (the code consented to
+    management, not to the partner choosing its owner); its admins, the
+    claim, or the operator's script are the way on.
+  * *Nothing says an owner "has not joined" when nobody was named.*
+    `/api/auth/me` `no_admin_owner_state` (`pending`, `partner_can_name`,
+    `none`), the no-admin email and the detach confirmation each say which
+    it is, with the support address as the fallback; the detach no longer
+    promises a new link from the partner's page after the detach.
+  * *An unrecorded admin grant reads unconfirmed* (N2): dependent for the
+    reason round 3 gives, but the roster says "Not yet confirmed as one of
+    your own admins" (`independence_unrecorded`), never that a partner added
+    them, which nothing records.
+  * *The claimant withdraws their own claim* (N4,
+    `POST /api/organization/owner/claim/withdraw`, under the org row lock,
+    `workspace.owner_claim_withdrawn`), and the workspace's other independent
+    admins are emailed once when a claim starts (N5): they share the right
+    to claim and should know one is running.
+  * *Not done: telling an admin that the account they invited cannot sign in
+    anywhere* (N6). Such an invitation cannot be accepted (acceptance needs a
+    session of the account on a workspace it belongs to), and its email tells
+    the person so and to ask the inviter. Saying it to the inviter would
+    answer differently for an address that has an account, which the
+    identical add answer above exists to prevent; the roster row reads
+    "Invited" and expires like any unanswered invitation. Accepted residual,
+    no follow-up: any wording that differs is the oracle.
+
 **Rejected.**
 
 * **A pending membership row** (`accepted_at IS NULL`). Every member reader
@@ -37699,7 +37746,8 @@ provisioning, every removal refused, self-demotion, transfer, recovery, the
 partner handover and the yield, the operator script) and
 `test_owner_claims.py` (who may claim, one at a time, the step-up, the
 daily email, cancel and transfer, completion, both lapses, the races, the
-short wait, the partner's own member refused as owner),
+short wait, the partner's own member refused as owner, the claimant's
+withdrawal, the other admins' email),
 `test_migration_0171_membership_invitations.py` (its backfill), `test_workspace_lookup.py` (mailed links on the
 platform host), `frontend/tests-e2e/auth/workspace-invitation.spec.ts` (invite,
 refused, accept, sign in on the second workspace),
@@ -37713,7 +37761,11 @@ a dependent admin's save, the paused domain's platform address), the partner's
 owner resend in `test_workspace_owner.py`, and
 `frontend/tests-e2e/organization/suspended-config.spec.ts`,
 `organization/paused-settings-marker.spec.ts` and
-`admin/partner-owner-resend.spec.ts`.
+`admin/partner-owner-resend.spec.ts`. The final verification: the
+partner naming a stranded child's owner (both paths, the guards, the
+refusals, `/me`'s owner state) in `test_workspace_owner.py`, the unrecorded
+grant in `test_admin_independence.py`, and
+`frontend/tests-e2e/admin/partner-name-owner.spec.ts`.
 
 ## 705. A flag raised on an earlier state of the bill is raised again on the bill as it stands, at once, so one verdict holds (amends §286 and §366; customer journey J01, 2026-12-07)
 

@@ -1035,6 +1035,15 @@ client's acceptance still makes them the owner, because the provisioning
 named them. An expired invitation is re-sent from the child's Users page, and
 the operator can set an owner (`scripts/set_workspace_owner.py`).
 
+**A child created before owners existed has none** (the 0171 backfill leaves a
+partner-created workspace for review). Its row in Partner Admin reads **No
+owner** with **Name the client's owner**: `POST /api/partner/children/{id}/owner`
+(`owner_email`, optional `owner_name`, the sensitive step-up) takes the same
+two paths as provisioning, without an interim owner, and the row then reads
+"Owner invited, not yet joined". Only for a child this partner provisioned and
+still holds that way, with no owner and no owner invitation waiting (`409
+partner_owner_not_nameable` otherwise).
+
 **Why this authorization model is safe (the privilege boundary).** The hard
 question attach poses: who may declare org X a child of partner P? Letting any
 partner admin unilaterally adopt an arbitrary org would be a cross-tenant

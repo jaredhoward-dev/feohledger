@@ -281,13 +281,18 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   one claim at a time. The owner is emailed at once and every day while it
   is open, sees it at the top of every page and on the roster, and cancels it
   with one click (`POST /api/organization/owner/claim/cancel`); transferring
-  ownership cancels it too. If nobody cancels, ownership moves to the
+  ownership cancels it too. The workspace's other independent admins are
+  emailed once when it starts. The claimant withdraws their own claim with
+  one click on the roster's claim notice
+  (`POST /api/organization/owner/claim/withdraw`, the claimant only,
+  `workspace.owner_claim_withdrawn`). If nobody cancels, ownership moves to the
   claimant after 14 days, or after 24 hours when the owner is not one of the
   workspace's own admins (partner-held, or made admin by a partner's team and
   never confirmed). It lapses instead if the claimant is no longer an
   independent admin or the owner changed meanwhile. The old owner and the
   managing partner's admins are told. Audited `workspace.owner_claim_started`,
-  `workspace.owner_claim_cancelled`, `workspace.owner_claimed`,
+  `workspace.owner_claim_cancelled`, `workspace.owner_claim_withdrawn`,
+  `workspace.owner_claimed`,
   `workspace.owner_claim_lapsed` (decisions §703).
 * **Recovering admin access.** In a workspace with no **independent** active
   admin (below: none at all, or only admins a partner's team added; a
@@ -310,9 +315,13 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   (`layout/NoAdminNotice`). It says the workspace has no admin (or none of its
   own) and names who can act: the **owner** by name (`no_admin_owner`), who
   can restore their admin access, and the managing **partner**
-  (`no_admin_contact`), if there is one. Only while the workspace has no
-  active owner (a partner's client owner has not joined yet) does it point at
-  the partner and FeohLedger support instead. The owner sees their own
+  (`no_admin_contact`), if there is one. While the workspace has no active
+  owner it says why (`no_admin_owner_state`): a named client owner has not
+  joined yet (`pending`, the partner can re-send their link), nobody has been
+  named and the partner that created the workspace can name one
+  (`partner_can_name`, Partner Admin's **Name the client's owner**), or
+  neither (`none`), with FeohLedger support's address in each case. It never
+  says an owner "has not joined" when nobody was named. The owner sees their own
   version, with **Restore admin access**.
 * **The no-admin emails.** When a partner's leaver leaves a client workspace
   with no independent admin (offboarding or detach), one email goes to each
@@ -322,11 +331,17 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   people the admin role and that the owner can restore their access; and the
   partner's admins, told the owner can restore it. With no owner yet, all of
   them are told the client owner gets that once they accept their invitation,
-  and that support can set the owner if the invitation has expired
+  and that support can set the owner if the invitation has expired; with
+  nobody named, that the partner can name the client's owner (or, when it
+  cannot, that support can set one)
   (`partner_staff.notify_left_without_admin`, best-effort after the change
   commits).
-* **The operator** sets an owner when neither can (no owner, a lost account, an
-  expired handover): `scripts/set_workspace_owner.py --slug --email --reason`,
+* **A partner names the owner of a client workspace it created that has
+  none** (one from before owners existed): Partner Admin's **Name the
+  client's owner** (`POST /api/partner/children/{id}/owner`, the sensitive
+  step-up), the same new-account or owner-invitation paths as provisioning.
+* **The operator** sets an owner when none of these can (no owner and no
+  partner to name one, a lost account): `scripts/set_workspace_owner.py --slug --email --reason`,
   for an active member only, recorded `workspace.owner_set_by_operator` first.
   A member whose access came through a partner, or whose admin role a
   partner's people gave them, is refused unless `--force-dependent
@@ -385,7 +400,10 @@ stood then). An admin made admin by a dependent admin is dependent too, however
 far removed from the partner. A partner's own staffer never counts, and cannot
 be confirmed (`409 partner_member_not_confirmable`). Admin grants from before
 this was recorded count as independent only in a workspace no partner ever
-touched. The Users roster shows the flag (`independent`); an independent
+touched; elsewhere they are dependent, and the roster says "Not yet
+confirmed as one of your own admins" with what confirming does
+(`independence_unrecorded`), never that a partner added them, since nothing
+records who did. The Users roster shows the flag (`independent`); an independent
 admin can mark a partner-onboarded admin as the client's own with
 "Confirm as the client's own admin" (`POST
 /api/admin/users/{id}/confirm-independent`, `user.manage`, second-factor
