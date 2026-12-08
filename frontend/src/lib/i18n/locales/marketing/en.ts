@@ -202,6 +202,6 @@ export const enMarketing = {
 	'marketing.download.updates': "{product} tells you when a newer version is out and brings you back to this page. The Google Play version is signed with the same key, so once it is listed it installs over this one without uninstalling.",
 	'marketing.download.iphoneHeading': "iPhone",
 	'marketing.download.iphone': "{product} for iPhone is coming to the App Store.",
-	'marketing.download.privacy': "Checking the latest version asks GitHub, which hosts the download, for a small file. GitHub sees your IP address, as it does when you download.",
+	'marketing.download.privacy': "Clicking the download button downloads the app from GitHub, which hosts the file, so GitHub sees your IP address. Until you click it, this page does not contact GitHub.",
 	'marketing.download.home': "Go to {product}"
 };

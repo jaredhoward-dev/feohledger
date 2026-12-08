@@ -16,11 +16,16 @@ import 'package:feohledger_mobile/models/android_release.dart';
 /// (Play forbids an app updating itself outside Play), iOS never shows it, and
 /// a build missing either flag fails safe to "never checks".
 ///
-/// The fetch is a plain `http.get` of a public file — deliberately NOT
-/// `ApiClient`: no JWT, no `X-Tenant-Slug`, no query string, nothing that
-/// identifies the user, the tenant or the device. Every failure (offline, a
-/// timeout, a non-200, bad JSON, a manifest this build doesn't understand) is
-/// silent: no prompt and no error state.
+/// The manifest comes from OUR API (`AppConfig.androidReleaseUrl`,
+/// `GET /api/public/mobile/android-latest`, decisions §708), which reads it
+/// from GitHub on the server, so the phone never contacts GitHub. The fetch is
+/// a plain `http.get` of that public endpoint — deliberately NOT `ApiClient`:
+/// no JWT, no `X-Tenant-Slug`, no query string, nothing that identifies the
+/// user, the tenant or the device. Only https is fetched, so a build pointed
+/// at a plain-http API (local dev) never checks. Every failure (offline, a
+/// timeout, a non-200 such as the API's 404 "not published" or 503, bad JSON,
+/// a manifest this build doesn't understand) is silent: no prompt and no
+/// error state.
 ///
 /// Device-level, not account data — the release out there is the same for
 /// whoever signs in — so `SessionManager.resetStores` does not reset it
@@ -39,7 +44,7 @@ class AppUpdateStore extends ChangeNotifier {
   // Build facts and seams, replaced only by [configureForTesting].
   String _distribution = AppConfig.distribution;
   int _buildNumber = AppConfig.buildNumber;
-  String _manifestUrl = AppConfig.androidReleaseManifestUrl;
+  String Function() _manifestUrl = _apiReleaseUrl;
   bool Function() _isAndroid = _platformIsAndroid;
   DateTime Function() _now = DateTime.now;
   Duration _timeout = requestTimeout;
@@ -55,6 +60,7 @@ class AppUpdateStore extends ChangeNotifier {
   int? _dismissedVersionCode;
 
   static bool _platformIsAndroid() => Platform.isAndroid;
+  static String _apiReleaseUrl() => AppConfig.androidReleaseUrl;
 
   /// True only for the website build on Android with a known build number.
   bool get enabled =>
@@ -88,15 +94,16 @@ class AppUpdateStore extends ChangeNotifier {
   }
 
   Future<void> _fetch() async {
-    final uri = Uri.tryParse(_manifestUrl);
+    final uri = Uri.tryParse(_manifestUrl());
     if (uri == null || uri.scheme != 'https' || uri.host.isEmpty) return;
     final injected = _client;
     final client = injected ?? http.Client();
     try {
       final response = await client.get(uri).timeout(_timeout);
       if (response.statusCode != 200) return;
-      final manifest =
-          AndroidReleaseManifest.tryParse(jsonDecode(response.body));
+      final manifest = AndroidReleaseManifest.tryParse(
+        jsonDecode(response.body),
+      );
       if (manifest == null) return;
       final before = available;
       _latest = manifest;
@@ -133,7 +140,7 @@ class AppUpdateStore extends ChangeNotifier {
     _distribution = distribution;
     _buildNumber = buildNumber;
     _isAndroid = () => isAndroid;
-    _manifestUrl = manifestUrl ?? AppConfig.androidReleaseManifestUrl;
+    _manifestUrl = manifestUrl == null ? _apiReleaseUrl : () => manifestUrl;
     _client = client;
     _now = now ?? DateTime.now;
     _timeout = timeout;
@@ -145,7 +152,7 @@ class AppUpdateStore extends ChangeNotifier {
   void resetForTesting() {
     _distribution = AppConfig.distribution;
     _buildNumber = AppConfig.buildNumber;
-    _manifestUrl = AppConfig.androidReleaseManifestUrl;
+    _manifestUrl = _apiReleaseUrl;
     _isAndroid = _platformIsAndroid;
     _client = null;
     _now = DateTime.now;

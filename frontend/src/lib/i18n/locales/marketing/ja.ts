@@ -179,6 +179,6 @@ export const messages = {
 	'marketing.download.updates': "新しいバージョンが公開されると {product} がお知らせし、このページに戻れます。Google Play 版は同じ鍵で署名されているため、公開後はアンインストールせずにこのアプリの上からインストールできます。",
 	'marketing.download.iphoneHeading': "iPhone",
 	'marketing.download.iphone': "iPhone 版 {product} は App Store で公開予定です。",
-	'marketing.download.privacy': "最新バージョンの確認のため、ダウンロードをホストしている GitHub に小さなファイルを要求します。ダウンロード時と同様に、GitHub にはお使いの IP アドレスが伝わります。",
+	'marketing.download.privacy': "ダウンロードボタンをクリックすると、ファイルをホストしている GitHub からアプリがダウンロードされ、GitHub にはお使いの IP アドレスが伝わります。クリックするまで、このページが GitHub に接続することはありません。",
 	'marketing.download.home': "{product} へ移動"
 } satisfies MarketingMessages;

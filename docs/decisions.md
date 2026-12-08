@@ -37217,3 +37217,65 @@ which Play reviews as a high-risk permission, and is exactly the self-update
 Play forbids); building the website APK from the Play bundle with bundletool
 (one more tool for an artifact Gradle builds directly from the same source and
 key).
+
+## 708. The website APK's version comes from our API, which reads GitHub on the server, so no visitor's device contacts GitHub in the background (amends §707)
+
+**Decided:** 2026-12-07 · `backend/app/api/public_mobile.py`, `backend/app/services/android_release.py`, `frontend/src/lib/utils/androidRelease.ts`, `frontend/src/routes/download/`, `mobile/lib/stores/app_update_store.dart`, privacy follow-up from PR #843
+
+§707 had the `/download` page read `android/latest.json` from
+`raw.githubusercontent.com` in the visitor's browser, and the website build of
+the app read the same file from the phone. Each read handed GitHub the
+visitor's IP address and user agent: on every page load and on every update
+check, without the person doing anything. The Privacy Policy names three third
+parties that receive data before anyone configures anything (§ 8: AWS,
+Anthropic, hCaptcha), and GitHub was not one of them. §707 left naming it as an
+owner's call, because the edit bumps the Privacy version and re-prompts every
+user (§495).
+
+Removing the flow is better than disclosing it:
+
+- **The API reads the manifest; the device reads the API.**
+  `GET /api/public/mobile/android-latest` is public by design (the page is for
+  people who have not signed in, and the update check runs before sign-in),
+  carries no identity, tenant or personal data, takes no parameters, and has a
+  per-IP rate limit (`FEOH_ANDROID_RELEASE_RATE_LIMIT_PER_MINUTE`). The server
+  fetches the manifest with `httpx.AsyncClient` (no blocking call on the event
+  loop), a five-second timeout and no redirects, and keeps it in process for
+  ten minutes, so GitHub sees our server, about once per ten minutes per
+  worker, and never a visitor. The page and the app both read this one
+  endpoint, so they still cannot disagree, and a release still shows without
+  a web deploy (within the ten minutes).
+- **Fixed URL, no SSRF.** The source is config
+  (`FEOH_ANDROID_RELEASE_MANIFEST_URL`), and the API refuses to boot unless it
+  is an https `.json` file on `raw.githubusercontent.com` under this repo.
+  Unset, a deployed environment reads the real manifest (no owner step) and
+  local dev, CI and tests are off, answering 404 "not published", so nothing
+  local depends on GitHub (guard rail 7).
+- **Never an unvalidated value.** Schema 1, an `X.Y.Z` version, a positive
+  integer version_code, a 64-hex SHA-256 and an APK link that is exactly an
+  https download of this repo's GitHub Releases under the manifest's own tag
+  (`…/releases/download/mobile-v<version>/<file>.apk`, no query, fragment or
+  escapes; the body is read streamed and capped at 16 KB); the response is rebuilt from
+  those fields, never echoed. A refresh that fails (timeout, 5xx, bad JSON, a
+  refused manifest, or a 404 after a good read, since a release is never
+  unpublished) serves the last good copy, or 503 when there is none, and is
+  retried after a minute rather than on every request. Both clients still run
+  their own parse as a second check.
+- **The click is the visitor's.** The download button still links to the
+  GitHub Release asset. Following it is a navigation the visitor chooses, to a
+  site the note beside the button names: "Clicking the download button
+  downloads the app from GitHub … Until you click it, this page does not
+  contact GitHub." That is the same footing as any outbound link, not
+  background sharing by the service, so GitHub is not a third party the
+  Privacy Policy must name for this, nor a sub-processor: it processes nothing
+  on our behalf (the API's fetch carries no personal data), and the download
+  is the visitor's own request to GitHub. The Privacy text, its version and
+  the sub-processor registers are unchanged, and the follow-up is closed.
+
+Rejected: naming GitHub in the Privacy Policy and keeping the browser read
+(re-prompts every user to disclose a flow that need not exist); serving the
+APK itself from our own bucket (§707's reasons stand: a second AWS role and a
+CloudFront change for a file GitHub already serves, and the download is a
+deliberate click); caching in Redis (the answer is public and tiny, an
+in-process copy per worker costs GitHub a few requests per ten minutes, and it
+adds no shared state to keep in step).

@@ -1,5 +1,6 @@
 import ipaddress
 import os
+import re
 from decimal import Decimal
 
 from pydantic import Field, model_validator
@@ -13,6 +14,16 @@ _NON_DEPLOYED_ENVS = frozenset({"development", "dev", "local", "test", "ci"})
 #: trust no X-Forwarded-For and key on the socket peer. Distinct from empty,
 #: which a deployed environment refuses (decisions §553).
 TRUSTED_PROXY_NONE = "none"
+
+#: The website APK's release manifest (decisions §707), which the API reads on
+#: the visitor's behalf (§708). The pattern is the only shape
+#: FEOH_ANDROID_RELEASE_MANIFEST_URL may take: an https JSON file on GitHub's
+#: raw host under this repo, so the server-side fetch cannot be aimed elsewhere.
+ANDROID_RELEASE_MANIFEST_URL = "https://raw.githubusercontent.com/jaredhoward-dev/feohledger/mobile-releases/android/latest.json"
+ANDROID_RELEASE_MANIFEST_URL_PATTERN = re.compile(
+    r"https://raw\.githubusercontent\.com/jaredhoward-dev/feohledger/"
+    r"(?:[A-Za-z0-9_-][A-Za-z0-9._-]*/)+[A-Za-z0-9_-][A-Za-z0-9._-]*\.json"
+)
 
 # Every provider `app/services/extraction_adapters/` registers. Held as a
 # literal because config.py must not import the service layer (that would make
@@ -863,6 +874,19 @@ class Settings(BaseSettings):
     workspace_lookup_rate_limit_per_hour: int = Field(default=5, ge=1)
     workspace_lookup_email_rate_limit_per_hour: int = Field(default=3, ge=1)
 
+    # The website APK's release manifest, read by the API for
+    # `GET /api/public/mobile/android-latest` so no visitor's browser or phone
+    # ever contacts GitHub (`services/android_release.py`, decisions §708).
+    # Unset: the real manifest on a deployed environment, off (answered as
+    # "nothing published yet") in local dev, CI and tests (guard rail 7). An
+    # explicit empty value turns it off anywhere. Anything else must be an
+    # https file on raw.githubusercontent.com under this repo, refused at boot
+    # otherwise, so the fetch can never be pointed at another host (SSRF).
+    android_release_manifest_url: str | None = None
+    # Per-IP budget on that public route. A page load or an update check is
+    # one request; the app checks at most every six hours.
+    android_release_rate_limit_per_minute: int = Field(default=30, ge=1)
+
     # Master switch for the Redis-backed rate limiter at
     # ``app/services/rate_limit.py``. Defaults to True so deployed envs
     # are protected; CI's e2e suite flips this off because all of its shards
@@ -1415,6 +1439,13 @@ class Settings(BaseSettings):
         return self.environment.strip().lower() not in _NON_DEPLOYED_ENVS
 
     @property
+    def android_release_manifest_source(self) -> str:
+        """The manifest URL the API reads, or ``""`` when the route is off."""
+        if self.android_release_manifest_url is None:
+            return ANDROID_RELEASE_MANIFEST_URL if self.is_deployed else ""
+        return self.android_release_manifest_url.strip()
+
+    @property
     def serve_internal_openapi(self) -> bool:
         """Whether `/openapi.json`, `/docs` and `/redoc` are mounted."""
         if self.internal_openapi_enabled is not None:
@@ -1457,6 +1488,18 @@ class Settings(BaseSettings):
             raise ValueError(
                 "FEOH_COMMERCE_API_BASE_OVERRIDE is a local-dev / CI setting and must be "
                 f"empty when FEOH_ENVIRONMENT is deployed ({self.environment!r})."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _android_release_manifest_is_this_repo(self) -> "Settings":
+        # The route fetches this URL server-side, so it must never be able to
+        # name another host (decisions §708).
+        url = self.android_release_manifest_source
+        if url and not ANDROID_RELEASE_MANIFEST_URL_PATTERN.fullmatch(url):
+            raise ValueError(
+                "FEOH_ANDROID_RELEASE_MANIFEST_URL must be an https .json file on "
+                "raw.githubusercontent.com under jaredhoward-dev/feohledger, or empty."
             )
         return self
 

@@ -1,17 +1,17 @@
 /**
- * The Android app offered as a download on the website (decisions §707).
+ * The Android app offered as a download on the website (decisions §707, §708).
  *
  * The signed APK is a GitHub Release asset on this public repo; which version
- * is current is ONE static file the release workflow publishes
- * (`mobile/scripts/publish_android_manifest.sh`): `android/latest.json` on the
- * `mobile-releases` branch, served by GitHub with `Access-Control-Allow-Origin: *`.
- * The /download page reads it from the visitor's browser, and the website
- * build of the app reads the same file for its "new version" prompt, so the
- * page and the prompt cannot disagree.
+ * is current is ONE static manifest the release workflow publishes
+ * (`mobile/scripts/publish_android_manifest.sh`). The browser never reads it
+ * from GitHub: our API does, validates it and serves it at
+ * `GET /api/public/mobile/android-latest` (decisions §708), so loading the
+ * /download page sends nothing to GitHub. The website build of the app reads
+ * the same endpoint for its "new version" prompt, so the page and the prompt
+ * cannot disagree.
  *
- * Reading it sends the visitor's IP address and browser user agent to GitHub,
- * as following the download link does anyway; nothing else (no cookie, no
- * referrer, no query string). The page says so beside the link.
+ * Only following the download link, a click the visitor makes, reaches
+ * GitHub; the page says so beside the link.
  *
  * Pure — no `$app/*`, no store — so the node vitest config reaches it.
  */
@@ -19,9 +19,13 @@
 /** The `/download` page: public on every host, signed in or not. */
 export const DOWNLOAD_PATH = '/download';
 
-/** This repo's release-manifest file (see above). */
-export const ANDROID_RELEASE_MANIFEST_URL =
-	'https://raw.githubusercontent.com/jaredhoward-dev/feohledger/mobile-releases/android/latest.json';
+/** Our API's copy of the release manifest (see above). */
+export const ANDROID_RELEASE_API_PATH = '/api/public/mobile/android-latest';
+
+/** The endpoint's full URL on the API origin `apiBase` (`getApiBase()`). */
+export function androidReleaseUrl(apiBase: string): string {
+	return `${apiBase.replace(/\/+$/, '')}${ANDROID_RELEASE_API_PATH}`;
+}
 
 /** Where every published APK lives: this repo's release downloads. */
 export const ANDROID_RELEASE_DOWNLOAD_PREFIX =
@@ -46,7 +50,8 @@ export function isDownloadPage(path: string): boolean {
  * page can stand behind. A link the page offers points only at this repo's
  * own release downloads, over https, with a well-formed SHA-256 beside it: a
  * tampered or malformed manifest shows "not available", never a link to
- * somewhere else.
+ * somewhere else. The API already validates it the same way; this is the
+ * second check, so the page never trusts one hop.
  */
 export function parseAndroidRelease(raw: unknown): AndroidRelease | null {
 	if (!raw || typeof raw !== 'object') return null;
@@ -78,12 +83,13 @@ export type AndroidReleaseRead =
 	| { kind: 'error' }; // the read itself failed: say so and offer Retry
 
 /**
- * Read the manifest. A plain GET: no credentials, no referrer, no query
- * string, so GitHub learns nothing but what any request carries.
+ * Read the manifest from our API (`androidReleaseUrl(getApiBase())`). A plain
+ * GET with no credentials, referrer or query string: the endpoint is public
+ * and needs none.
  */
 export async function fetchAndroidRelease(
-	fetcher: typeof fetch = fetch,
-	url: string = ANDROID_RELEASE_MANIFEST_URL
+	url: string,
+	fetcher: typeof fetch = fetch
 ): Promise<AndroidReleaseRead> {
 	let res: Response;
 	try {
@@ -95,7 +101,9 @@ export async function fetchAndroidRelease(
 	} catch {
 		return { kind: 'error' };
 	}
-	// No release has been published yet: the branch or file does not exist.
+	// No release has been published yet (the API's 404
+	// `android_release_not_published`). A 503 means the API could not read
+	// GitHub and holds no good copy: an error, for Retry.
 	if (res.status === 404) return { kind: 'none' };
 	if (!res.ok) return { kind: 'error' };
 	let body: unknown;

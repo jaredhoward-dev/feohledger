@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import {
-	ANDROID_RELEASE_MANIFEST_URL,
+	ANDROID_RELEASE_API_PATH,
+	androidReleaseUrl,
 	fetchAndroidRelease,
 	isDownloadPage,
 	parseAndroidRelease
@@ -59,33 +60,58 @@ describe('parseAndroidRelease', () => {
 	});
 });
 
+describe('androidReleaseUrl', () => {
+	it('is our own API, never GitHub (decisions §708)', () => {
+		expect(ANDROID_RELEASE_API_PATH).toBe('/api/public/mobile/android-latest');
+		expect(androidReleaseUrl('https://api.feohledger.com')).toBe(
+			'https://api.feohledger.com/api/public/mobile/android-latest'
+		);
+		expect(androidReleaseUrl('https://api.feohledger.com/')).toBe(
+			'https://api.feohledger.com/api/public/mobile/android-latest'
+		);
+		// Same origin on a vanity host (`getApiBase()` is '').
+		expect(androidReleaseUrl('')).toBe('/api/public/mobile/android-latest');
+	});
+
+	it('the module names no GitHub host to fetch from', async () => {
+		const { readFileSync } = await import('node:fs');
+		const source = readFileSync(new URL('./androidRelease.ts', import.meta.url), 'utf8');
+		expect(source).not.toContain('raw.githubusercontent.com');
+		expect(source).not.toContain('api.github.com');
+	});
+});
+
 describe('fetchAndroidRelease', () => {
+	const API = androidReleaseUrl('https://api.example.test');
+
 	function respond(status: number, body: unknown) {
 		return vi.fn(async () =>
 			new Response(typeof body === 'string' ? body : JSON.stringify(body), { status })
 		);
 	}
 
-	it('is a plain GET of the manifest: no credentials, no referrer, no query string', async () => {
+	it('is a plain GET of our API: no credentials, no referrer, no query string', async () => {
 		const fetcher = respond(200, GOOD);
-		const read = await fetchAndroidRelease(fetcher as unknown as typeof fetch);
+		const read = await fetchAndroidRelease(API, fetcher as unknown as typeof fetch);
 		expect(read).toEqual({ kind: 'ready', release: expect.objectContaining({ version: '1.0.1' }) });
 		expect(fetcher).toHaveBeenCalledTimes(1);
 		const [url, init] = fetcher.mock.calls[0] as unknown as [string, RequestInit];
-		expect(url).toBe(ANDROID_RELEASE_MANIFEST_URL);
+		expect(url).toBe(API);
 		expect(new URL(url).search).toBe('');
 		expect(init).toEqual({ credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-cache' });
 		expect(init.headers).toBeUndefined();
 	});
 
-	it('says nothing is published yet on a 404', async () => {
-		expect(await fetchAndroidRelease(respond(404, 'Not Found') as unknown as typeof fetch)).toEqual({
-			kind: 'none'
-		});
+	it('says nothing is published yet on the API 404', async () => {
+		const notPublished = { detail: { code: 'android_release_not_published', message: 'x', params: {} } };
+		expect(
+			await fetchAndroidRelease(API, respond(404, notPublished) as unknown as typeof fetch)
+		).toEqual({ kind: 'none' });
 	});
 
 	it('says nothing is published for a manifest it refuses', async () => {
 		const read = await fetchAndroidRelease(
+			API,
 			respond(200, { ...GOOD, sha256: 'x' }) as unknown as typeof fetch
 		);
 		expect(read).toEqual({ kind: 'none' });
@@ -95,8 +121,11 @@ describe('fetchAndroidRelease', () => {
 		const offline = vi.fn(async () => {
 			throw new TypeError('Failed to fetch');
 		});
-		expect(await fetchAndroidRelease(offline as unknown as typeof fetch)).toEqual({ kind: 'error' });
-		expect(await fetchAndroidRelease(respond(503, '') as unknown as typeof fetch)).toEqual({
+		expect(await fetchAndroidRelease(API, offline as unknown as typeof fetch)).toEqual({
+			kind: 'error'
+		});
+		// The API's 503: GitHub unreadable and no good copy cached.
+		expect(await fetchAndroidRelease(API, respond(503, '') as unknown as typeof fetch)).toEqual({
 			kind: 'error'
 		});
 	});

@@ -180,6 +180,6 @@ export const messages = {
 	'marketing.download.updates': "{product} meldet sich, sobald eine neuere Version erscheint, und führt Sie zurück auf diese Seite. Die Version aus Google Play ist mit demselben Schlüssel signiert und lässt sich, sobald sie dort verfügbar ist, ohne Deinstallation über diese installieren.",
 	'marketing.download.iphoneHeading': "iPhone",
 	'marketing.download.iphone': "{product} für das iPhone kommt in den App Store.",
-	'marketing.download.privacy': "Für die Prüfung der neuesten Version wird eine kleine Datei bei GitHub abgerufen, wo auch der Download liegt. GitHub sieht dabei Ihre IP-Adresse, genau wie beim Herunterladen.",
+	'marketing.download.privacy': "Ein Klick auf die Download-Schaltfläche lädt die App von GitHub herunter, wo die Datei liegt; GitHub sieht dabei Ihre IP-Adresse. Bis Sie darauf klicken, nimmt diese Seite keinen Kontakt zu GitHub auf.",
 	'marketing.download.home': "Zu {product}"
 } satisfies MarketingMessages;
