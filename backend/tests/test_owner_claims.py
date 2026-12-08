@@ -655,3 +655,80 @@ async def test_a_partner_cannot_name_its_own_member_as_the_clients_owner(realdb,
             ).first() is None
     finally:
         await _drop_child(realdb, slug)
+
+
+# ---------------------------------------------------------------------------
+# A held admin is no admin (round 5, §703)
+# ---------------------------------------------------------------------------
+
+
+async def _hold(realdb, org_id, user_id) -> None:
+    """Hold the member's money roles (`admin` among them); the `owners`
+    fixture lifts it afterwards."""
+    from datetime import UTC, datetime
+
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Membership)
+            .where(Membership.user_id == user_id, Membership.organization_id == org_id)
+            .values(roles_held_at=datetime.now(UTC), roles_held_by_event="test")
+        )
+        await s.commit()
+
+
+@pytest.mark.usefixtures("session_redis", "claims")
+async def test_a_held_admin_cannot_claim(realdb, monkeypatch):
+    """An admin whose roles are held is not one of the workspace's admins
+    until confirmed, so it is not eligible, and it neither counts as an
+    independent admin for the owner's recovery nor keeps the last-admin
+    guard satisfied."""
+    from app.services import admin_independence as ai
+    from app.services.admin_lockout import org_has_active_admin_outside
+
+    sent = capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    await _set_owner(realdb, a.org_id, a.users["cfo"])
+    await _hold(realdb, a.org_id, a.users["admin"])
+    r = await _start(realdb)
+    assert r.status_code == 403 and _code(r) == "owner_claim_not_allowed"
+    assert await _claim_row(realdb, a.org_id) is None
+    assert not sent
+    async with realdb.control_sessionmaker()() as s:
+        assert await ai.admin_standings(s, a.org_id) == []
+        assert not await ai.has_independent_admin(s, a.org_id)
+        assert not await org_has_active_admin_outside(s, a.org_id, excluded_user_ids=[])
+    # So the owner may recover their admin access, as with no admin at all.
+    async with realdb.client(key="a", role="cfo") as c:
+        me = (await c.get("/api/auth/me")).json()
+        assert me["is_owner"] is True and me["can_recover_admin"] is True
+
+
+@pytest.mark.usefixtures("cleanup", "session_redis", "claims")
+async def test_a_held_admin_cannot_claim_a_stale_handover_either(realdb, monkeypatch):
+    """The stale-handover branch (any admin not the partner's staff) reads
+    the same definition: a held admin is not an admin there either."""
+    from app.models.membership_invitation import MembershipInvitation
+
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    claimant = a.users["admin"]
+    now = svc._now()
+    inv = await _owner_invitation(
+        realdb, a.org_id, "stale-owner@example.test", expires_at=now - timedelta(days=30)
+    )
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(MembershipInvitation)
+            .where(MembershipInvitation.id == inv)
+            .values(created_at=now - timedelta(days=40))
+        )
+        await s.execute(
+            update(Membership)
+            .where(Membership.user_id == claimant, Membership.organization_id == a.org_id)
+            .values(admin_grant_independent=False)
+        )
+        await s.commit()
+    await _hold(realdb, a.org_id, claimant)
+    r = await _start(realdb)
+    assert r.status_code == 403 and _code(r) == "owner_claim_not_allowed"
+    assert await _claim_row(realdb, a.org_id) is None

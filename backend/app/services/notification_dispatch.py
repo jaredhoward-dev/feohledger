@@ -213,15 +213,17 @@ async def resolve_role_user_ids(organization_id: uuid.UUID, role_name: str) -> l
     here. System roles have `organization_id IS NULL`, so we match the role by
     name and scope the *membership* by org instead. A money role HELD until
     the client confirms the person (`memberships.roles_held_at`, decisions
-    §703) is not in force, so its holder is not asked to act on it.
+    §703) is not in force, so its holder is not asked to act on it: every
+    money role (`api/permissions.money_role`), a custom one conferring a
+    money permission included, by the same rule `roles_in_force` reads.
     """
-    from app.api.permissions import ADMIN_ONLY_SYSTEM_ROLES
+    from app.api.permissions import money_role
     from app.database import control_session_factory
     from app.models.membership import Membership
     from app.models.user import Role, User, UserRole
 
     stmt = (
-        select(User.id)
+        select(User.id, Membership.roles_held_at, Role)
         .join(Membership, Membership.user_id == User.id)
         .join(UserRole, UserRole.membership_id == Membership.id)
         .join(Role, Role.id == UserRole.role_id)
@@ -231,13 +233,16 @@ async def resolve_role_user_ids(organization_id: uuid.UUID, role_name: str) -> l
             User.is_active.is_(True),
             Role.name == role_name,
         )
-        .distinct()
     )
-    if role_name in ADMIN_ONLY_SYSTEM_ROLES:
-        stmt = stmt.where(Membership.roles_held_at.is_(None))
     async with control_session_factory() as ctrl_db:
-        result = await ctrl_db.execute(stmt)
-        return [row[0] for row in result.all()]
+        rows = (await ctrl_db.execute(stmt)).all()
+    out: list[uuid.UUID] = []
+    for user_id, held_at, role in rows:
+        if held_at is not None and money_role(role):
+            continue
+        if user_id not in out:
+            out.append(user_id)
+    return out
 
 
 async def resolve_permission_user_ids(

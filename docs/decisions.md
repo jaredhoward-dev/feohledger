@@ -37862,6 +37862,20 @@ to change the account another relies on (item 5).
     configuration alone names the adapter and the bill's company. The
     status-sync pass itself (`sync_org`) also skips a workspace whose ERP
     credential is suspended, without moving its mark.
+  * *A held admin is no admin.* `admin` is a money role, so a hold
+    (`memberships.roles_held_at`) already took it out of `User.roles`; but
+    the readers that ask "who are this workspace's admins" query the grant
+    directly, and counted a held admin as one. Now one definition,
+    `admin_independence.admin_in_force` (system `admin`, active membership
+    and account, not held), is what independence and the roster's flag,
+    an ownership claim's eligibility (both the independent and the
+    stale-handover path, and completion), the owner's admin recovery and
+    the no-admin notice, the last-admin guard and the sub-processor
+    notices read. A held admin therefore cannot claim, does not stop the
+    owner recovering, and does not satisfy the last-admin guard.
+    Role-addressed notices (`resolve_role_user_ids`) leave out every held
+    money role, a custom role conferring a money permission included, by
+    the rule `roles_in_force` applies.
 
 **Rejected.**
 

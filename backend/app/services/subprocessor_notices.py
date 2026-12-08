@@ -243,6 +243,8 @@ def render_notice(
 
 
 async def _admins(control_db: AsyncSession, org_id: uuid.UUID) -> list[_Recipient]:
+    from app.services.admin_independence import admin_in_force
+
     rows = (
         await control_db.execute(
             select(User.id, User.email, User.full_name)
@@ -252,15 +254,11 @@ async def _admins(control_db: AsyncSession, org_id: uuid.UUID) -> list[_Recipien
             .join(Membership, Membership.user_id == User.id)
             .join(UserRole, UserRole.membership_id == Membership.id)
             .join(Role, Role.id == UserRole.role_id)
-            .where(
-                Membership.organization_id == org_id,
-                Membership.is_active.is_(True),
-                User.is_active.is_(True),
-                Role.name == ADMIN_ROLE,
-                # The system role only: a custom role that happens to be named
-                # "admin" is not the organisation's administrator.
-                Role.organization_id.is_(None),
-            )
+            # The system role only (a custom role that happens to be named
+            # "admin" is not the organisation's administrator), and not HELD
+            # (decisions §703): a held admin is not the workspace's
+            # administrator until the client confirms them.
+            .where(Membership.organization_id == org_id, *admin_in_force())
             .order_by(User.created_at, User.id)
         )
     ).all()

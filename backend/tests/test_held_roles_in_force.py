@@ -141,3 +141,38 @@ async def test_me_and_the_roster_read_a_held_role_each_their_way(realdb):
         row = next(u for u in roster["items"] if u["id"] == str(cfo))
         assert "cfo" in {r["name"] for r in row["roles"]}
         assert row["held_roles"] == ["cfo"]
+
+
+async def test_a_held_custom_money_role_is_not_notified(realdb):
+    """Round 5 (§703): role-addressed notices hold every money role, a
+    custom role conferring a money permission included, not only the
+    admin-only system roles."""
+    import uuid
+
+    from sqlalchemy import delete
+
+    from app.models.user import Role, UserRole
+
+    info = realdb.info("a")
+    clerk = info.users["ap_clerk"]
+    name = f"payer-{uuid.uuid4().hex[:6]}"
+    async with realdb.control_sessionmaker()() as s:
+        role = Role(name=name, organization_id=info.org_id, permissions=["payment.execute"])
+        s.add(role)
+        await s.flush()
+        mid = (await load_member(s, clerk, info.org_id)).membership.id
+        s.add(UserRole(membership_id=mid, role_id=role.id))
+        await s.commit()
+        role_id = role.id
+    try:
+        assert clerk in await resolve_role_user_ids(info.org_id, name)
+        async with _held(realdb, "ap_clerk"):
+            assert clerk not in await resolve_role_user_ids(info.org_id, name)
+            # A role that moves no money is still in force while held.
+            assert clerk in await resolve_role_user_ids(info.org_id, "ap_clerk")
+        assert clerk in await resolve_role_user_ids(info.org_id, name)
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(UserRole).where(UserRole.role_id == role_id))
+            await s.execute(delete(Role).where(Role.id == role_id))
+            await s.commit()

@@ -273,11 +273,31 @@ async def owner_is_root(db: AsyncSession, org_id: uuid.UUID) -> bool:
     return (await _context(db, org_id)).owner_root
 
 
-async def admin_standings(db: AsyncSession, org_id: uuid.UUID) -> list[AdminStanding]:
-    """Every active admin of ``org_id`` (active membership and account), and
-    whether each is independent."""
+def admin_in_force() -> tuple:
+    """The conditions, for a select joining ``Membership``, ``User`` and
+    ``Role`` (through ``user_roles``), under which a membership's ``admin``
+    grant is IN FORCE: the system role, on an active membership of an active
+    account, and not HELD (``memberships.roles_held_at``, decisions §703:
+    ``admin`` is a money role, and a held one grants nothing until the
+    client confirms the person). THE definition of "an admin" for every
+    reader that decides who may act as one or who must hear as one:
+    independence, ownership claims, owner recovery, the last-admin guard
+    and the admins' notices."""
     from app.api.deps import ROLE_ADMIN
 
+    return (
+        Membership.is_active.is_(True),
+        User.is_active.is_(True),
+        Membership.roles_held_at.is_(None),
+        Role.name == ROLE_ADMIN,
+        Role.organization_id.is_(None),
+    )
+
+
+async def admin_standings(db: AsyncSession, org_id: uuid.UUID) -> list[AdminStanding]:
+    """Every admin of ``org_id`` whose grant is in force (:func:`admin_in_force`:
+    active membership and account, not held), and whether each is
+    independent."""
     rows = (
         await db.execute(
             select(
@@ -289,13 +309,7 @@ async def admin_standings(db: AsyncSession, org_id: uuid.UUID) -> list[AdminStan
             .join(User, User.id == Membership.user_id)
             .join(UserRole, UserRole.membership_id == Membership.id)
             .join(Role, Role.id == UserRole.role_id)
-            .where(
-                Membership.organization_id == org_id,
-                Membership.is_active.is_(True),
-                User.is_active.is_(True),
-                Role.name == ROLE_ADMIN,
-                Role.organization_id.is_(None),
-            )
+            .where(Membership.organization_id == org_id, *admin_in_force())
         )
     ).all()
     if not rows:
