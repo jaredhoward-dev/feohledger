@@ -18,7 +18,13 @@
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import AccountStepUpDialog from '#lib/components/ui/AccountStepUpDialog.svelte';
-	import { transferOwnership } from '#lib/api/workspaceOwner.ts';
+	import {
+		cancelOwnerClaim,
+		getOwnerClaim,
+		startOwnerClaim,
+		transferOwnership,
+		type OwnerClaim
+	} from '#lib/api/workspaceOwner.ts';
 	import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { isStepUpCancelled } from '#lib/utils/sensitiveStepUp.ts';
@@ -182,6 +188,71 @@
 		}
 	}
 	let transferTarget = $state<AdminUser | null>(null);
+
+	// Ownership claim (decisions §703): an independent admin who is not the
+	// owner claims ownership of a workspace whose owner has left; the owner
+	// is emailed and can cancel. Offered in the owner's edit dialog; an open
+	// claim shows above the table to admins and the owner.
+	let ownerClaim = $state<OwnerClaim | null>(null);
+	let claimDialogOpen = $state(false);
+	let cancellingClaim = $state(false);
+	const callerIndependent = $derived(
+		adminStore.users.some((u) => u.id === auth.user?.id && u.independent === true)
+	);
+
+	async function loadClaim() {
+		try {
+			ownerClaim = (await getOwnerClaim()).claim;
+		} catch {
+			// Only admins and the owner may read it; a user manager without
+			// either simply sees no claim.
+			ownerClaim = null;
+		}
+	}
+
+	$effect(() => {
+		void loadClaim();
+	});
+
+	function canClaimFrom(user: AdminUser): boolean {
+		return (
+			!!user.is_owner && !callerIsOwner && callerIndependent && ownerClaim === null && !isSelf(user.id)
+		);
+	}
+
+	function openClaim() {
+		editingUser = null;
+		claimDialogOpen = true;
+	}
+
+	async function handleClaim(proof: StepUpProof) {
+		ownerClaim = (await startOwnerClaim(proof)).claim;
+		claimDialogOpen = false;
+		toast(m('admin.users.toast.claimStarted'), 'success');
+	}
+
+	async function handleCancelClaim() {
+		if (cancellingClaim) return;
+		cancellingClaim = true;
+		try {
+			await cancelOwnerClaim();
+			ownerClaim = null;
+			toast(m('admin.users.toast.claimCancelled'), 'success');
+			await auth.fetchUser();
+		} catch (err) {
+			toast(apiErrorMessage(err, m('admin.users.toast.claimCancelFailed')), 'error');
+		} finally {
+			cancellingClaim = false;
+		}
+	}
+
+	const ownerRow = $derived(adminStore.users.find((u) => u.is_owner) ?? null);
+	const CLAIM_WHEN_OPTS: Intl.DateTimeFormatOptions = {
+		month: 'short',
+		day: 'numeric',
+		hour: 'numeric',
+		minute: '2-digit'
+	};
 
 	function canTransferTo(user: AdminUser): boolean {
 		return callerIsOwner && !isSelf(user.id) && user.is_active && !user.pending;
@@ -490,6 +561,24 @@
      have until now), so a 500 or an offline backend used to leave the user
      directory asserting "No users found." with no toast, no banner and no
      retry, on the page an admin opens precisely when access is misbehaving. -->
+{#if ownerClaim}
+	<!-- An open ownership claim (decisions §703): admins and the owner see who
+	     claimed and when it completes; only the owner can cancel it. -->
+	<div class="owner-claim-pending" role="status" data-testid="owner-claim-pending">
+		<p>
+			{m('admin.users.claim.pending', {
+				claimant: ownerClaim.claimant_name,
+				date: formatDate(ownerClaim.completes_at, '—', CLAIM_WHEN_OPTS)
+			})}
+		</p>
+		{#if callerIsOwner}
+			<RowAction busy={cancellingClaim} onclick={handleCancelClaim}>
+				{m('admin.users.claim.cancel')}
+			</RowAction>
+		{/if}
+	</div>
+{/if}
+
 <div class="users-table">
 <DataTable
 	isEmpty={adminStore.users.length === 0}
@@ -637,6 +726,12 @@
 					{/if}
 					{#if user.is_owner}
 						<span class="sub-note" data-testid="owner-protected">{m('admin.users.ownerProtected')}</span>
+						{#if isSelf(user.id)}
+							<!-- Transfer lives in the other member's edit dialog. -->
+							<span class="sub-note" data-testid="owner-transfer-where"
+								>{m('admin.users.ownerSelfTransferHint')}</span
+							>
+						{/if}
 					{:else if !isSelf(user.id)}
 						<RowAction
 							variant="danger"
@@ -810,6 +905,18 @@
 					{/each}
 				</div>
 			</fieldset>
+			{#if editingUser.is_owner}
+				<!-- What Owner means, visible on touch (not only the badge's title). -->
+				<p class="modal-hint" data-testid="owner-help">{m('admin.users.ownerHelp')}</p>
+			{/if}
+			{#if canClaimFrom(editingUser)}
+				{@const owner = editingUser}
+				<fieldset class="action-fieldset" data-testid="claim-ownership">
+					<legend>{m('admin.users.ownership.legend')}</legend>
+					<p class="modal-hint">{m('admin.users.claim.hint', { name: owner.full_name })}</p>
+					<RowAction onclick={openClaim}>{m('admin.users.claim.action')}</RowAction>
+				</fieldset>
+			{/if}
 			{#if canTransferTo(editingUser)}
 				{@const target = editingUser}
 				<fieldset class="action-fieldset" data-testid="transfer-ownership">
@@ -829,6 +936,23 @@
 		</form>
 	{/if}
 </Modal>
+
+<!-- Claim ownership: an independent admin confirms with their account step-up -->
+<AccountStepUpDialog
+	open={claimDialogOpen}
+	operation="workspace_owner_claim"
+	title={m('admin.users.claim.title')}
+	confirmLabel={m('admin.users.claim.action')}
+	busyLabel={m('admin.users.claim.busy')}
+	danger
+	testId="claim-ownership-dialog"
+	submit={handleClaim}
+	oncancel={() => (claimDialogOpen = false)}
+>
+	<p class="modal-hint">
+		{m('admin.users.claim.body', { name: ownerRow?.full_name ?? '' })}
+	</p>
+</AccountStepUpDialog>
 
 <!-- Transfer ownership: the owner confirms with their account step-up -->
 <AccountStepUpDialog
@@ -926,6 +1050,23 @@
 		border-radius: 8px;
 		background: var(--accent-tint);
 		color: var(--accent-on-tint);
+	}
+
+	.owner-claim-pending {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 1rem;
+		margin: 0 0 0.75rem;
+		padding: 0.6rem 0.9rem;
+		border: 1px solid var(--border);
+		border-left: 4px solid var(--warning);
+		border-radius: 6px;
+		background: var(--surface);
+	}
+
+	.owner-claim-pending p {
+		margin: 0;
 	}
 
 	/* The owner marker is the shared `Badge`; its wrapper only spaces it

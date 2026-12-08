@@ -39,3 +39,32 @@ export function requestAdminRecovery(
 export function confirmAdminRecovery(token: string): Promise<{ recovered: boolean }> {
 	return api.post<{ recovered: boolean }>('/api/organization/owner/recover/confirm', { token });
 }
+
+/** An admin's open claim on the workspace's ownership (decisions §703). */
+export interface OwnerClaim {
+	claimant_user_id: string;
+	claimant_name: string;
+	started_at: string;
+	completes_at: string;
+	/** The owner was not one of the workspace's own admins: the short wait. */
+	expedited: boolean;
+}
+
+/** The open claim, for admins and the owner. */
+export function getOwnerClaim(): Promise<{ claim: OwnerClaim | null }> {
+	return api.get<{ claim: OwnerClaim | null }>('/api/organization/owner/claim');
+}
+
+/** An independent admin who is not the owner claims ownership (account
+ *  step-up). `409 owner_claim_open` when one is open already;
+ *  `403 owner_claim_not_allowed` for anyone but an independent admin. */
+export function startOwnerClaim(stepUp: StepUpProof): Promise<{ claim: OwnerClaim | null }> {
+	return api.post<{ claim: OwnerClaim | null }>('/api/organization/owner/claim', {
+		step_up: stepUp
+	});
+}
+
+/** The owner cancels the open claim (one click). */
+export function cancelOwnerClaim(): Promise<void> {
+	return api.post<void>('/api/organization/owner/claim/cancel', {});
+}

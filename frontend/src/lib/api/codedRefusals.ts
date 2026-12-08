@@ -1116,6 +1116,14 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/partner.py::PARTNER_OWNER_EMAIL_IS_CALLER` — provisioning names the
 	// caller as the client's owner.
 	partner_owner_email_is_caller: fixed('refusal.partnerOwnerEmailIsCaller'),
+	// `api/partner.py::PARTNER_OWNER_EMAIL_IS_STAFF` — the named owner is a
+	// member of the partner's own workspace (decisions §703).
+	partner_owner_email_is_staff: fixed('refusal.partnerOwnerEmailIsStaff'),
+	// Ownership claims (`services/owner_claims.py`, decisions §703): an
+	// independent admin claims ownership of a workspace whose owner has left.
+	owner_claim_open: fixed('refusal.ownerClaimOpen'),
+	owner_claim_not_allowed: fixed('refusal.ownerClaimNotAllowed'),
+	owner_claim_none: fixed('refusal.ownerClaimNone'),
 	// Admin independence and suspended settings (decisions §703,
 	// `services/admin_independence.py`, `services/config_suspension.py`): only
 	// the owner or one of the workspace's own admins confirms either.

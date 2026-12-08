@@ -39,6 +39,7 @@ export type StepUpOperation =
 	| 'workspace_owner_transfer'
 	| 'workspace_admin_recovery'
 	| 'membership_leave'
+	| 'workspace_owner_claim'
 	| 'admin_independence_confirm'
 	| 'config_reconfirm';
 
@@ -134,6 +135,11 @@ interface User {
 	// wrote them left (decisions §703). `layout/SuspendedConfigNotice` shows
 	// it. Absent reads as none.
 	suspended_config_count?: number;
+	// For the owner: an admin's open ownership claim (decisions §703) —
+	// who claimed, and when ownership moves to them unless cancelled.
+	// `layout/OwnerClaimNotice` shows it with Cancel.
+	owner_claim_by?: string | null;
+	owner_claim_completes_at?: string | null;
 }
 
 interface TokenResponse {

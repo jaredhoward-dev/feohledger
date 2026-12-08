@@ -3,6 +3,7 @@
 	import Sidebar from '#lib/components/layout/Sidebar.svelte';
 	import NoAdminNotice from '#lib/components/layout/NoAdminNotice.svelte';
 	import SuspendedConfigNotice from '#lib/components/layout/SuspendedConfigNotice.svelte';
+	import OwnerClaimNotice from '#lib/components/layout/OwnerClaimNotice.svelte';
 	import SectionTabs from '#lib/components/layout/SectionTabs.svelte';
 	import Toast from '#lib/components/ui/Toast.svelte';
 	import UnsavedChangesDialog from '#lib/components/ui/UnsavedChangesDialog.svelte';
@@ -282,6 +283,7 @@
 			<SectionTabs />
 			<NoAdminNotice />
 			<SuspendedConfigNotice />
+			<OwnerClaimNotice />
 			{@render children()}
 		</main>
 	</div>
