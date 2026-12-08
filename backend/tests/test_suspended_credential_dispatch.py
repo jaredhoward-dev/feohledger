@@ -101,3 +101,68 @@ async def test_the_erp_status_sync_pass_calls_nothing(suspended, monkeypatch):
     result = erp_status_sync.StatusSyncResult()
     await erp_status_sync.sync_org(org, now=datetime.now(UTC), result=result)
     assert result == erp_status_sync.StatusSyncResult()
+
+
+async def test_the_card_webhook_defers_only_a_genuine_delivery(realdb):
+    """A suspended `cards` credential applies no event (§703, round 5). A
+    delivery that verifies against the suspended key is answered 503 so the
+    processor redelivers; a bad one gets the silent 204 any tenant gives.
+    Once confirmed, the redelivery settles the card."""
+    import json
+    import uuid
+
+    from sqlalchemy import select
+
+    from app.models.virtual_card import VirtualCard
+    from tests.test_card_leg_suspended_credential import _confirm_credentials
+    from tests.test_card_webhook_provider_cross_check import (
+        _nium_headers,
+        _seed_charged_card,
+        _set_webhook_secret,
+    )
+
+    a = realdb.info("a")
+    mk = realdb.sessionmaker("a")
+    token = f"tok_{uuid.uuid4().hex[:12]}"
+    card_id = await _seed_charged_card(mk, a.org_id, provider="nium", token=token)
+    await _set_webhook_secret(realdb, org_id=a.org_id)
+    await _suspend_credential(realdb, a.org_id, "cards")
+    body = json.dumps(
+        {
+            "template": "CARD_SETTLEMENT_DEBIT_WEBHOOK",
+            "cardHashId": token,
+            "authAmount": "250.00",
+            "authCurrency": "USD",
+            "merchantName": "Deferred Merchant",
+        }
+    ).encode()
+
+    async def _status() -> str:
+        async with mk() as s:
+            return (
+                await s.execute(select(VirtualCard.status).where(VirtualCard.id == card_id))
+            ).scalar_one()
+
+    try:
+        async with realdb.client(key="a", role=None) as c:
+            bad = {**_nium_headers(), "x-partner-key": "not-the-key"}
+            r = await c.post("/api/cards/webhook/nium", content=body, headers=bad)
+            assert r.status_code == 204 and not r.content
+            delivery = _nium_headers()
+            r = await c.post("/api/cards/webhook/nium", content=body, headers=delivery)
+            assert r.status_code == 503 and not r.content
+            assert await _status() == "charged"
+            await _confirm_credentials(realdb, a.org_id, uuid.uuid4())
+            # The processor's redelivery, same delivery id: not a duplicate.
+            r = await c.post("/api/cards/webhook/nium", content=body, headers=delivery)
+            assert r.status_code == 204
+        assert await _status() == "completed"
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                WorkspaceConfigWrite.__table__.delete().where(
+                    WorkspaceConfigWrite.organization_id == a.org_id
+                )
+            )
+            await s.commit()
+

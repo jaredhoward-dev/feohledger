@@ -265,3 +265,52 @@ async def test_decisions_stay_silent_204(fake_redis, mutate, why):
         )
 
     assert result is None, f"{why} is a decision, not our failure"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("signed", [True, False])
+async def test_a_suspended_erp_credential_defers_only_a_genuine_delivery(
+    fake_redis, monkeypatch, signed
+):
+    """§703, round 5: a delivery that verifies against a SUSPENDED ERP
+    credential is answered a bodyless 503 with nothing claimed or applied;
+    a bad signature gets the silent 204 and spends the source's budget, as
+    on any tenant."""
+    from app.api.erp_webhook import erp_webhook
+    from app.services import config_suspension
+
+    async def _suspended(org_id, block, *, db=None):  # noqa: ARG001
+        return block == "erp"
+
+    monkeypatch.setattr(config_suspension, "credential_suspended", _suspended)
+    unverified = AsyncMock()
+    monkeypatch.setattr("app.api.erp_webhook._record_unverified_unseal", unverified)
+    org = _org()
+    body = json.dumps(
+        {
+            "tenant_slug": org.slug,
+            "correlation_id": str(uuid.uuid4()),
+            "erp_document_id": "doc_1",
+            "status": "posted",
+            "event_id": "ev_s",
+        }
+    ).encode("utf-8")
+    signature = _sign(body) if signed else _sign(b"another body")
+    factory, db = _tenant_factory(None)
+    with (
+        patch("app.api.erp_webhook.control_session_factory", _ctrl_session_for_org(org)),
+        patch("app.api.erp_webhook.get_tenant_engine", return_value=MagicMock()),
+        patch("app.api.erp_webhook.async_sessionmaker", return_value=factory),
+    ):
+        result = await erp_webhook(
+            erp_type="generic",
+            request=_fake_request(body, {"X-Webhook-Signature": signature}),
+        )
+    if signed:
+        assert result.status_code == 503 and result.body == b""
+        unverified.assert_not_awaited()
+    else:
+        assert result is None
+        unverified.assert_awaited_once()
+    db.execute.assert_not_awaited()
+    assert await fake_redis.get(f"webhook:event:erp:generic:{org.id}:ev_s") is None

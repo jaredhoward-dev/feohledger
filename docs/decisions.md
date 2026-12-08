@@ -37794,8 +37794,8 @@ to change the account another relies on (item 5).
     event is parsed or applied either way. The person who made the
     credential suspect may know that key; all it buys them is a 503. Past
     the processor's retry window the reconciler is the backstop, once the
-    credential is confirmed. The card and ERP webhooks still drop deliveries
-    for a suspended credential (`docs/followups.md`).
+    credential is confirmed. The card and ERP webhooks follow the same rule
+    since round 5 (below).
   * *Detective controls on an owner a partner names* (security H1, fraud
     round-4 N3). A partner names a client's owner at provisioning and, for a
     workspace left without one, later. Nothing proves that address is the
@@ -37886,6 +37886,18 @@ to change the account another relies on (item 5).
     revoked ones included. Workspaces already waiting at the migration get
     the migration time: no honest source dates their handover, and starting
     the clock then lets no claim in sooner than the invitation already did.
+  * *The card and per-tenant ERP webhooks defer like the payment webhook.*
+    They read a suspended key as absent, so a genuine delivery failed
+    verification and was dropped with the silent 204. Now each opens the
+    suspended key only to check the signature (`include_suspended`, still
+    used nowhere else: the payment, card and ERP webhook signature checks),
+    answers a delivery that verifies with a bodyless 503 and applies
+    nothing, and gives anything else the same silent 204 (and, on the ERP
+    routes, the same unseal-budget spend) as any tenant. The QuickBooks and
+    Xero app-level webhooks verify with the platform's own key, not the
+    tenant's, so they are unchanged; the status-sync pass that applies
+    their events skips a suspended workspace (above), and its first pass
+    after the confirmation reads everything since.
 
 **Rejected.**
 

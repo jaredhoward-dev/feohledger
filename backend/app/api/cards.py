@@ -1918,8 +1918,19 @@ async def card_webhook(provider: str, request: Request):
                 # anything else.
                 # The signing secret is sealed. Failing to open it is OUR
                 # failure, not a verdict on the event: ask for a retry.
+                # A suspended `cards` credential (decisions §703) applies no
+                # event. Its key is opened for ONE thing, checking the
+                # signature below, so a genuine delivery is deferred (503: the
+                # processor redelivers once it is confirmed) instead of
+                # dropped. Anything else gets the same silent 204 as on any
+                # tenant, so the answer tells an unauthenticated caller
+                # nothing. The payment webhook's rule, in `api/payments.py`.
+                from app.services import config_suspension
+
+                suspended = await config_suspension.credential_suspended(org_obj.id, "cards")
                 try:
-                    card_config = await provider_config(org_obj, "cards") or {}
+                    opened = {"include_suspended": True} if suspended else {}
+                    card_config = await provider_config(org_obj, "cards", **opened) or {}
                 except CredentialCryptoError:
                     logger.error("Card webhook: the tenant's card credentials could not be opened")
                     return Response(status_code=503)
@@ -1932,6 +1943,9 @@ async def card_webhook(provider: str, request: Request):
                     provider, signing_secret, raw_body, dict(request.headers), str(event_id)
                 ):
                     return  # silent 204 on bad / missing / stale signature
+                if suspended:
+                    logger.info("Card webhook deferred: the tenant's cards credential is suspended")
+                    return Response(status_code=503)
 
                 # Dedup: if this tenant has processed this event id already,
                 # short-circuit. Same response as first delivery so the
