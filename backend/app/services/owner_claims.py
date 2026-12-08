@@ -341,6 +341,12 @@ def claim_notice_email(
     link: str,
 ):
     from app.services.email_adapters.base import EmailMessage
+    from app.services.email_text import address_for_email, name_for_email
+
+    full_name = name_for_email(full_name, fallback="there")
+    org_name = name_for_email(org_name, fallback="your workspace")
+    claimant_name = name_for_email(claimant_name, fallback="An admin")
+    claimant_email = address_for_email(claimant_email)
 
     open_line = (
         f"To keep ownership, sign in to {org_name} and choose Cancel claim on the notice "
@@ -370,6 +376,11 @@ def claim_completed_email(
     *, to: str, full_name: str, org_name: str, claimant_name: str, for_partner: bool
 ):
     from app.services.email_adapters.base import EmailMessage
+    from app.services.email_text import name_for_email
+
+    full_name = name_for_email(full_name, fallback="there")
+    org_name = name_for_email(org_name, fallback="the workspace")
+    claimant_name = name_for_email(claimant_name, fallback="An admin")
 
     where = f"{org_name}, a workspace your firm manages," if for_partner else org_name
     return EmailMessage(

@@ -637,6 +637,10 @@ def invitation_email(
     invite it stands beside. With no ``link`` (the account has no workspace it
     can sign in to) it still tells the person what happened and that nothing
     was granted."""
+    from app.services.email_text import name_for_email
+
+    full_name = name_for_email(full_name, fallback="there")
+    org_name = name_for_email(org_name, fallback="a workspace")
     if link:
         how = (
             "You already have a FeohLedger account with this address. Sign in to it "

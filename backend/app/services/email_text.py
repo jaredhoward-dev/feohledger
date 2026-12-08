@@ -1,0 +1,60 @@
+"""Names in the platform's own emails (#614 Phase 3, decisions §703).
+
+A workspace name, a partner's name and a person's name are typed by
+whoever created them, and the owner-model emails put them in front of
+other people: an invitation, the no-admin notice, owner recovery, an
+ownership claim, a handover. Sent from FeohLedger's own address, a name
+carrying a sentence, a link or a forged second line would read as ours.
+
+:func:`name_for_email` is the one filter every such builder runs its names
+through: no line breaks or other control and format characters (so no
+header or line injection in a subject), no markup brackets, no links (a
+scheme or ``www.`` address is dropped, a bare domain is defanged so no mail
+client makes it a link), whitespace collapsed, and a bounded length.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+
+#: A name longer than this is cut, with an ellipsis.
+MAX_NAME_LENGTH = 80
+
+_SCHEME_URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://\S*")
+_WWW = re.compile(r"(?i)\bwww\.\S*")
+# A bare domain (`example.com`, `pay.example.co.uk`): its dots are defanged.
+_DOMAIN = re.compile(r"(?i)\b(?:[a-z0-9-]+\.)+[a-z]{2,24}\b")
+_MARKUP = re.compile(r"[<>]")
+_SPACE = re.compile(r"\s+")
+
+
+def _printable(text: str) -> str:
+    # Cc (controls, CR/LF/TAB), Cf (bidi overrides, zero-width), Zl/Zp
+    # (line / paragraph separators): each becomes a space.
+    return "".join(
+        " " if unicodedata.category(ch) in ("Cc", "Cf", "Zl", "Zp") else ch for ch in text
+    )
+
+
+def name_for_email(value: object, *, fallback: str = "", max_length: int = MAX_NAME_LENGTH) -> str:
+    """``value`` made safe to print in an email body or subject: one line,
+    no markup, no link. ``fallback`` when nothing is left."""
+    text = unicodedata.normalize("NFKC", str(value or ""))
+    text = _printable(text)
+    text = _SCHEME_URL.sub(" ", text)
+    text = _WWW.sub(" ", text)
+    text = _DOMAIN.sub(lambda m: m.group(0).replace(".", "[.]"), text)
+    text = _MARKUP.sub("", text)
+    text = _SPACE.sub(" ", text).strip()
+    if len(text) > max_length:
+        text = text[: max_length - 1].rstrip() + "…"
+    return text or fallback
+
+
+def address_for_email(value: object) -> str:
+    """An email address shown in an email's text: one line, no markup. Its
+    own dots stay (it names the person), but nothing else rides along."""
+    text = _printable(unicodedata.normalize("NFKC", str(value or "")))
+    text = _MARKUP.sub("", text)
+    return _SPACE.sub("", text)[:320]

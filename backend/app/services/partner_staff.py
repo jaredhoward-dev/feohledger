@@ -667,6 +667,11 @@ def no_admin_email(
     failing that, support. ``dependent_only``: admins remain, but all of them
     were added by the partner's team."""
     from app.services.email_adapters.base import EmailMessage
+    from app.services.email_text import name_for_email
+
+    full_name = name_for_email(full_name, fallback="there")
+    child_name = name_for_email(child_name, fallback="A client workspace")
+    partner_name = name_for_email(partner_name, fallback="The partner")
 
     if dependent_only:
         state = (

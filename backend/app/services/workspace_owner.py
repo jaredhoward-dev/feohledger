@@ -565,6 +565,10 @@ def recovery_url(base: str, token: str) -> str:
 
 def recovery_email(*, to: str, full_name: str, org_name: str, link: str):
     from app.services.email_adapters.base import EmailMessage
+    from app.services.email_text import name_for_email
+
+    full_name = name_for_email(full_name, fallback="there")
+    org_name = name_for_email(org_name, fallback="your workspace")
 
     minutes = RECOVERY_TTL_SECONDS // 60
     return EmailMessage(
@@ -588,6 +592,11 @@ def admin_recovered_email(
     *, to: str, full_name: str, org_name: str, owner_name: str, for_partner: bool
 ):
     from app.services.email_adapters.base import EmailMessage
+    from app.services.email_text import name_for_email
+
+    full_name = name_for_email(full_name, fallback="there")
+    org_name = name_for_email(org_name, fallback="the workspace")
+    owner_name = name_for_email(owner_name, fallback="The owner")
 
     where = f"{org_name}, a workspace your firm manages," if for_partner else org_name
     return EmailMessage(
