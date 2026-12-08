@@ -998,3 +998,176 @@ async def test_a_recovery_link_that_was_not_sent_is_discarded(realdb, monkeypatc
         assert redis.strings == {}
     finally:
         await _set_active(realdb, b.users["admin"], b.org_id, True)
+
+
+# ---------------------------------------------------------------------------
+# The partner re-sends any not-yet-joined owner's link (admin review R4, F7)
+# ---------------------------------------------------------------------------
+
+
+async def _owner_pending(realdb, child_id) -> bool:
+    async with realdb.client(key="a", role="admin") as c:
+        overview = (await c.get("/api/partner")).json()
+    (row,) = [ch for ch in overview["children"] if ch["id"] == str(child_id)]
+    return row["owner_pending"]
+
+
+async def _resend_owner(realdb, child_id, role="admin"):
+    async with realdb.client(key="a", role=role) as c:
+        return await c.post(f"/api/partner/children/{child_id}/owner-invitation/resend")
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_the_partner_resends_a_handover_invitation_with_no_live_row(realdb, monkeypatch):
+    """The interim staffer left and the client owner's invitation is gone
+    (withdrawn, or never written): the partner's resend issues a fresh
+    ``makes_owner`` invitation, and accepting it still makes the client the
+    owner. Nobody else is needed."""
+    from tests.partner_capability_helpers import granted_partner
+
+    sent = capture_outbox(monkeypatch)
+    a, b = realdb.info("a"), realdb.info("b")
+    staffer = a.users["ap_manager"]
+    slug = f"rs{uuid.uuid4().hex[:10]}"
+    try:
+        async with granted_partner(realdb, "a"), _grant(realdb, staffer, a.org_id):
+            r = await _provision_for_existing(realdb, slug, caller_role="ap_manager")
+            assert r.status_code == 201, r.text
+            child = await _child(realdb, slug)
+            assert await _owner_pending(realdb, child.id) is True
+            async with realdb.client(key="a", role="admin") as c:
+                r = await c.patch(f"/api/admin/users/{staffer}", json={"is_active": False})
+                assert r.status_code == 200, r.text
+            async with realdb.control_sessionmaker()() as s:
+                await s.execute(
+                    delete(MembershipInvitation).where(
+                        MembershipInvitation.organization_id == child.id,
+                        MembershipInvitation.makes_owner.is_(True),
+                    )
+                )
+                await s.commit()
+            sent.clear()
+
+            r = await _resend_owner(realdb, child.id)
+            assert r.status_code == 200, r.text
+            assert r.json()["expires_at"]
+            (mail,) = [m for m in sent if m.to == realdb.email("b", "admin")]
+            async with realdb.control_sessionmaker()() as s:
+                inv = (
+                    await s.execute(
+                        select(MembershipInvitation).where(
+                            MembershipInvitation.organization_id == child.id,
+                            MembershipInvitation.makes_owner.is_(True),
+                        )
+                    )
+                ).scalar_one()
+                assert inv.invited_user_id == b.users["admin"]
+                assert inv.accepted_at is None and inv.revoked_at is None
+
+            r = await _accept_in_b_admin(realdb, mail)
+            assert r.status_code == 200, r.text
+            child = await _child(realdb, slug)
+            assert child.owner_membership_id == await _mid(realdb, b.users["admin"], child.id)
+            assert child.owner_handover_email is None
+            assert await _owner_pending(realdb, child.id) is False
+            # Joined: nothing to re-send.
+            r = await _resend_owner(realdb, child.id)
+            assert r.status_code == 409, r.text
+            assert _code(r) == "partner_owner_already_joined"
+            row = await _last_audit_in(realdb, child.db_name, "user.invitation_resent")
+            assert row.details["owner"] is True
+    finally:
+        await _set_active(realdb, staffer, a.org_id, True)
+        await _drop_child(realdb, slug)
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_the_partner_resends_an_expired_handover_invitation(realdb, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    from tests.partner_capability_helpers import granted_partner
+
+    sent = capture_outbox(monkeypatch)
+    slug = f"rx{uuid.uuid4().hex[:10]}"
+    try:
+        async with granted_partner(realdb, "a"):
+            r = await _provision_for_existing(realdb, slug)
+            assert r.status_code == 201, r.text
+            child = await _child(realdb, slug)
+            async with realdb.control_sessionmaker()() as s:
+                inv = (
+                    await s.execute(
+                        select(MembershipInvitation).where(
+                            MembershipInvitation.organization_id == child.id,
+                            MembershipInvitation.makes_owner.is_(True),
+                        )
+                    )
+                ).scalar_one()
+                inv.expires_at = datetime.now(UTC) - timedelta(hours=1)
+                inv_id = inv.id
+                await s.commit()
+            sent.clear()
+            r = await _resend_owner(realdb, child.id)
+            assert r.status_code == 200, r.text
+            assert [m.to for m in sent] == [realdb.email("b", "admin")]
+            async with realdb.control_sessionmaker()() as s:
+                inv = await s.get(MembershipInvitation, inv_id)
+                assert inv.expires_at > datetime.now(UTC)
+            # Another partner's admin cannot reach this child.
+            async with realdb.client(key="b", role="admin") as c:
+                r = await c.post(f"/api/partner/children/{child.id}/owner-invitation/resend")
+                assert r.status_code in (403, 404), r.text
+    finally:
+        await _drop_child(realdb, slug)
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_the_partner_resends_a_new_owners_set_password_link(realdb, monkeypatch):
+    """A new address: its account was created for the child and never set a
+    password. The partner's resend mails a new set-password link."""
+    from tests.partner_capability_helpers import granted_partner
+    from tests.set_password_mail import link_mode
+
+    sent = capture_outbox(monkeypatch)
+    slug = f"rn{uuid.uuid4().hex[:10]}"
+    address = f"owner@{slug}.test"
+    try:
+        async with granted_partner(realdb, "a"):
+            async with realdb.client(key="a", role="admin") as c:
+                r = await c.post(
+                    "/api/partner/children/provision",
+                    json={"name": "New Co", "slug": slug, "owner_email": address},
+                )
+            assert r.status_code == 201, r.text
+            child = await _child(realdb, slug)
+            assert await _owner_pending(realdb, child.id) is True
+            sent.clear()
+            r = await _resend_owner(realdb, child.id)
+            assert r.status_code == 200, r.text
+            (mail,) = sent
+            assert mail.to == address and link_mode(mail) == "set"
+            assert "replaces any earlier link" in mail.body_text
+            async with realdb.control_sessionmaker()() as s:
+                m = await s.get(Membership, child.owner_membership_id)
+                assert m.invite_expires_at is not None
+            # A clerk of the partner is refused.
+            r = await _resend_owner(realdb, child.id, role="ap_clerk")
+            assert r.status_code == 403, r.text
+    finally:
+        await _drop_child(realdb, slug)
+
+
+async def _last_audit_in(realdb, db_name, action):
+    engine = create_async_engine(_make_tenant_url(db_name))
+    try:
+        async with async_sessionmaker(engine)() as s:
+            return (
+                await s.execute(
+                    select(AuditLog)
+                    .where(AuditLog.action == action)
+                    .order_by(AuditLog.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one_or_none()
+    finally:
+        await engine.dispose()
