@@ -297,7 +297,7 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   emailed once when it starts. The claimant withdraws their own claim with
   one click on the roster's claim notice
   (`POST /api/organization/owner/claim/withdraw`, the claimant only,
-  `workspace.owner_claim_withdrawn`). If nobody cancels, ownership moves to the
+  `workspace.owner_claim_withdrawn`; a withdrawal holds back the same claimant's next claim for the owner's cancel cooldown, `409 owner_claim_withdrawn_cooldown`). If nobody cancels, ownership moves to the
   claimant after 14 days, or after 24 hours when the workspace has no owner
   or the owner is not one of the workspace's own admins (partner-held, or
   made admin by a partner's team and never confirmed). While the workspace

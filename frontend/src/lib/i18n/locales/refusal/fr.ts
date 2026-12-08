@@ -492,6 +492,7 @@ export const messages = {
 	'refusal.ownerClaimNotAllowed': "Seul l'un des administrateurs propres à l'espace de travail peut revendiquer la propriété. Un administrateur ajouté par l'équipe d'un partenaire ne le peut pas.",
 	'refusal.ownerClaimNone': "Aucune revendication de propriété n'est ouverte pour cet espace de travail.",
 	'refusal.ownerClaimCooldown': "Le propriétaire a récemment annulé une revendication de propriété ; une nouvelle ne peut donc pas encore être lancée. Réessayez dans quelques jours.",
+	'refusal.ownerClaimWithdrawnCooldown': "Vous avez récemment retiré une revendication de propriété ; vous ne pouvez donc pas encore en lancer une nouvelle. Réessayez dans quelques jours.",
 	'refusal.ownerClaimCancelLimit': "Vous avez annulé plusieurs revendications de propriété récemment et vous n'êtes pas administrateur de cet espace de travail ; cette revendication ne peut donc pas être annulée. La propriété revient au demandeur à l'échéance, sauf s'il la retire.",
 	'refusal.partnerOwnerEmailIsStaff': "Indiquez le propriétaire du client lui-même. Cette adresse appartient à un membre de l'espace de travail de votre cabinet.",
 	'refusal.independentAdminRequired': "Seul le propriétaire de l'espace de travail ou l'un de ses propres administrateurs peut confirmer ceci. Un administrateur ajouté par l'équipe d'un partenaire ne le peut pas.",

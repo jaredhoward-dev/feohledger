@@ -490,6 +490,7 @@ export const enRefusal = {
 	'refusal.ownerClaimNotAllowed': "Only one of the workspace's own admins can claim ownership. An admin added by a partner's staff cannot.",
 	'refusal.ownerClaimNone': "There is no open ownership claim on this workspace.",
 	'refusal.ownerClaimCooldown': "The owner cancelled an ownership claim recently, so a new one cannot be started yet. Try again in a few days.",
+	'refusal.ownerClaimWithdrawnCooldown': "You withdrew an ownership claim recently, so you cannot start a new one yet. Try again in a few days.",
 	'refusal.ownerClaimCancelLimit': "You have cancelled several ownership claims recently and are not an admin of this workspace, so this claim cannot be cancelled. Ownership moves to the claimant when it completes unless they withdraw it.",
 	'refusal.partnerOwnerEmailIsStaff': "Name the client's own owner. This address belongs to a member of your firm's workspace.",
 	'refusal.independentAdminRequired': "Only the workspace's owner or one of its own admins can confirm this. An admin added by a partner's team cannot.",

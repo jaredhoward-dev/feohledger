@@ -521,6 +521,9 @@ async def start_owner_claim(
             status_code=status.HTTP_409_CONFLICT,
             detail=coded_refusal(claims_svc.OWNER_CLAIM_OPEN, claims_svc.OWNER_CLAIM_OPEN_MESSAGE),
         )
+    cooldown = await claims_svc.claim_cooldown_refusal(db, org, user.id)
+    if cooldown is not None:
+        raise HTTPException(status_code=cooldown.status, detail=cooldown.detail)
     # Before the lock: a passkey proof commits this session.
     proofs = await require_account_step_up(
         user,

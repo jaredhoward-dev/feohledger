@@ -30,7 +30,8 @@ and cancel.
 takes the owner's account step-up (still one action: the dialog, then done).
 Each cancel starts a cooldown (:data:`CANCEL_COOLDOWN`, or
 :data:`EXPEDITED_CANCEL_COOLDOWN` after an expedited claim) before a new
-claim may start. An owner who is NOT an admin and has cancelled
+claim may start; the claimant's own withdrawal starts the same cooldown
+before that claimant may claim again. An owner who is NOT an admin and has cancelled
 :data:`CANCEL_CAP` claims within :data:`CANCEL_CAP_WINDOW` can no longer
 cancel: the next claim only lapses or completes.
 
@@ -85,6 +86,7 @@ OWNER_CLAIM_OPEN = "owner_claim_open"
 OWNER_CLAIM_NOT_ALLOWED = "owner_claim_not_allowed"
 OWNER_CLAIM_NONE = "owner_claim_none"
 OWNER_CLAIM_COOLDOWN = "owner_claim_cooldown"
+OWNER_CLAIM_WITHDRAWN_COOLDOWN = "owner_claim_withdrawn_cooldown"
 OWNER_CLAIM_CANCEL_LIMIT = "owner_claim_cancel_limit"
 
 OWNER_CLAIM_OPEN_MESSAGE = (
@@ -276,6 +278,57 @@ def _cooldown_refusal(until: datetime) -> OwnerClaimRefused:
     )
 
 
+async def withdrawal_cooldown_until(
+    db: AsyncSession, org: Organization, user_id: uuid.UUID
+) -> datetime | None:
+    """When ``user_id`` may claim again after withdrawing their own last
+    claim on ``org``, or None when nothing holds them back. The owner's
+    cancel cooldown, for the claimant's withdrawal (round 5, §703): every
+    start mails the owner and the admins, so start and withdraw cannot be
+    traded by the minute either."""
+    last = (
+        await db.execute(
+            select(OwnerClaim)
+            .where(
+                OwnerClaim.organization_id == org.id,
+                OwnerClaim.claimant_user_id == user_id,
+                OwnerClaim.outcome == OUTCOME_CANCELLED,
+                OwnerClaim.resolution_reason == REASON_CLAIMANT_WITHDREW,
+            )
+            .order_by(OwnerClaim.resolved_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if last is None:
+        return None
+    until = last.resolved_at + (EXPEDITED_CANCEL_COOLDOWN if last.expedited else CANCEL_COOLDOWN)
+    return until if until > _now() else None
+
+
+def _withdrawn_cooldown_refusal(until: datetime) -> OwnerClaimRefused:
+    return OwnerClaimRefused(
+        409,
+        OWNER_CLAIM_WITHDRAWN_COOLDOWN,
+        "You withdrew an ownership claim recently. You can start a new one after "
+        f"{_when(until)}.",
+        until=until.isoformat(),
+    )
+
+
+async def claim_cooldown_refusal(
+    db: AsyncSession, org: Organization, user_id: uuid.UUID
+) -> OwnerClaimRefused | None:
+    """The cooldown that holds a new claim by ``user_id`` back, if any: the
+    owner's last cancel, then the claimant's own last withdrawal."""
+    until = await cooldown_until(db, org)
+    if until is not None:
+        return _cooldown_refusal(until)
+    until = await withdrawal_cooldown_until(db, org, user_id)
+    if until is not None:
+        return _withdrawn_cooldown_refusal(until)
+    return None
+
+
 async def cancel_capped(db: AsyncSession, org: Organization, *, owner_is_admin: bool) -> bool:
     """Whether the owner may no longer cancel: not an admin, and
     :data:`CANCEL_CAP` cancels inside :data:`CANCEL_CAP_WINDOW`."""
@@ -320,9 +373,9 @@ async def start_claim(
         raise OwnerClaimRefused(403, OWNER_CLAIM_NOT_ALLOWED, OWNER_CLAIM_NOT_ALLOWED_MESSAGE)
     if await open_claim(db, org.id) is not None:
         raise OwnerClaimRefused(409, OWNER_CLAIM_OPEN, OWNER_CLAIM_OPEN_MESSAGE)
-    until = await cooldown_until(db, org)
-    if until is not None:
-        raise _cooldown_refusal(until)
+    refusal = await claim_cooldown_refusal(db, org, user_id)
+    if refusal is not None:
+        raise refusal
     # The short wait is for the workspace's own admins against an owner who
     # is not: a claimant who is not independent (a stale handover) waits the
     # full period.
@@ -462,7 +515,9 @@ async def withdraw_claim(db: AsyncSession, org: Organization, *, user_id: uuid.U
     """The claimant withdraws their own open claim, audited
     ``workspace.owner_claim_withdrawn``. No step-up: like the owner's cancel,
     it only keeps things as they are. Under the org row lock, so a withdrawal
-    and a completion racing take the same lock and exactly one wins. Commits."""
+    and a completion racing take the same lock and exactly one wins. It
+    starts the claimant's own cooldown (:func:`withdrawal_cooldown_until`)
+    before they may claim again. Commits."""
     from app.tenant import lock_organization
 
     org = await lock_organization(db, org)

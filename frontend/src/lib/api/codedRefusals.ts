@@ -1125,6 +1125,7 @@ const BUILDERS: Record<string, Builder> = {
 	owner_claim_not_allowed: fixed('refusal.ownerClaimNotAllowed'),
 	owner_claim_none: fixed('refusal.ownerClaimNone'),
 	owner_claim_cooldown: fixed('refusal.ownerClaimCooldown'),
+	owner_claim_withdrawn_cooldown: fixed('refusal.ownerClaimWithdrawnCooldown'),
 	owner_claim_cancel_limit: fixed('refusal.ownerClaimCancelLimit'),
 	// Admin independence and suspended settings (decisions §703,
 	// `services/admin_independence.py`, `services/config_suspension.py`): only

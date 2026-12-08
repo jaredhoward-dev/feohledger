@@ -771,3 +771,29 @@ async def test_revoking_or_erasing_the_owner_invitation_never_holds_a_handover_o
     assert await _stale(now + svc.STALE_HANDOVER_AFTER)
     # Nothing dates it at all: still waiting.
     assert not await _stale(now + timedelta(days=365), owner_handover_sent_at=None)
+
+
+@pytest.mark.usefixtures("session_redis", "claims")
+async def test_a_withdrawal_holds_back_the_same_claimants_next_claim(realdb, monkeypatch):
+    """Round 5 (§703): withdrawing starts the claimant's own cooldown, so
+    start and withdraw cannot be traded to mail the owner and the admins on
+    demand. Another admin is not held back by it."""
+    sent = capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    await _set_owner(realdb, a.org_id, a.users["cfo"])
+    assert (await _start(realdb)).status_code == 201
+    async with realdb.client(key="a", role="admin") as c:
+        assert (await c.post(f"{URL}/withdraw")).status_code == 204
+    sent.clear()
+    r = await _start(realdb)
+    assert r.status_code == 409 and _code(r) == "owner_claim_withdrawn_cooldown"
+    assert r.json()["detail"]["params"]["until"]
+    assert not sent  # nobody was mailed by the refused start
+    async with _grant(realdb, a.users["ap_manager"], a.org_id):
+        r = await _start(realdb, "ap_manager")
+        assert r.status_code == 201, r.text
+        async with realdb.client(key="a", role="ap_manager") as c:
+            assert (await c.post(f"{URL}/withdraw")).status_code == 204
+    # Past the cooldown, the first claimant may claim again.
+    await _age_cancels(realdb, a.org_id, svc.CANCEL_COOLDOWN)
+    assert (await _start(realdb)).status_code == 201
