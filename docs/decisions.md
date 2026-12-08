@@ -37876,6 +37876,16 @@ to change the account another relies on (item 5).
     Role-addressed notices (`resolve_role_user_ids`) leave out every held
     money role, a custom role conferring a money permission included, by
     the rule `roles_in_force` applies.
+  * *A handover is dated by itself, not only by its invitations.* Staleness
+    read the newest live owner invitation, so revoking or erasing it left
+    nothing to age: the workspace waited for its named owner for ever, and
+    no claim could start. `organizations.owner_handover_sent_at` (migration
+    0176) is set when the owner is named and on every re-send, cleared when
+    the handover ends, and moved by nothing else. A handover is stale 7 days
+    after the later of that stamp and the newest owner invitation's expiry,
+    revoked ones included. Workspaces already waiting at the migration get
+    the migration time: no honest source dates their handover, and starting
+    the clock then lets no claim in sooner than the invitation already did.
 
 **Rejected.**
 

@@ -302,8 +302,10 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   or the owner is not one of the workspace's own admins (partner-held, or
   made admin by a partner's team and never confirmed). While the workspace
   waits for an owner its partner named, a claim is refused
-  (`409 workspace_owner_handover_pending`) until that invitation has been
-  expired for 7 days with no re-send; from then any active admin who is not
+  (`409 workspace_owner_handover_pending`) until 7 days have passed with no
+  re-send since the later of that invitation's expiry and the handover's own
+  date (set when the owner is named and on each re-send; revoking or erasing
+  the invitation does not move it); from then any active admin who is not
   the partner's own staff may claim, with the 14-day wait when they are not
   independent, the partner's admins are told, a re-send ends the claim, and
   an owner who gets it that way confirms it like any owner a partner's side

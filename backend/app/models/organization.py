@@ -152,6 +152,13 @@ class Organization(Base, TimestampMixin):
     owner_handover_email: Mapped[str | None] = mapped_column(
         String(320), nullable=True, default=None
     )
+    # When that handover was named or last re-sent (§703, migration 0176):
+    # with the newest owner invitation's expiry, what dates a handover as
+    # stale (`services/owner_claims.handover_stale`). Set and cleared only
+    # with the handover, so revoking or erasing an invitation cannot reset it.
+    owner_handover_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
+    )
     # When the owner was confirmed as the client's own person (§703, migration
     # 0175). Only a confirmed owner who is not partner-held counts as an
     # INDEPENDENT root (`services/admin_independence`). Set with ownership

@@ -1111,6 +1111,8 @@ async def resend_child_owner_invitation(
             ),
             log_ref=f"invitation={invitation.id}",
         )
+        # The re-send restarts the handover's clock toward stale (§703).
+        workspace_owner.note_handover_sent(child)
         expires_at = invitation.expires_at
         entity_id = invitation.id
         kind = "handover_invitation"

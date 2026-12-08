@@ -35,10 +35,11 @@ claim may start. An owner who is NOT an admin and has cancelled
 cancel: the next claim only lapses or completes.
 
 **A handover the partner never completes is not a dead end.** A claim is
-refused while the workspace waits for its named owner, until the owner
-invitation has been expired for :data:`STALE_HANDOVER_AFTER` with no
-re-send. From then any active admin of the workspace who is not the
-partner's own staff may claim, with the full wait when they are not
+refused while the workspace waits for its named owner, until
+:data:`STALE_HANDOVER_AFTER` has passed with no re-send since the later of
+the owner invitation's expiry and the handover's own stamp
+(:func:`handover_stale`). From then any active admin of the workspace who
+is not the partner's own staff may claim, with the full wait when they are not
 independent; a re-send or the named owner's acceptance lapses the claim.
 """
 
@@ -176,11 +177,15 @@ async def owner_is_independent(db: AsyncSession, org: Organization) -> bool:
 async def handover_stale(
     db: AsyncSession, org: Organization, *, now: datetime | None = None
 ) -> bool:
-    """Whether ``org`` waits for a named owner whose invitation the partner
-    let lapse: every owner invitation to that address has been expired for
-    :data:`STALE_HANDOVER_AFTER` (a re-send moves the expiry, so it restarts
-    the count). With no owner invitation on record nothing shows it lapsed,
-    so the handover still counts as waiting."""
+    """Whether ``org`` waits for a named owner whose handover the partner
+    let lapse: :data:`STALE_HANDOVER_AFTER` has passed since the LATER of
+    the newest owner invitation's expiry (revoked ones included) and the
+    handover's own stamp (``owner_handover_sent_at``: set when the owner is
+    named and on every re-send). A re-send moves both, so it restarts the
+    count. Revoking or erasing an invitation moves neither: the stamp stands
+    when no invitation is left, so the partner cannot hold the workspace
+    waiting by withdrawing what it sent (§703, round 5). With neither on
+    record nothing dates the handover, so it still counts as waiting."""
     from app.models.membership_invitation import MembershipInvitation
     from app.utils.emails import normalize_email
 
@@ -192,12 +197,12 @@ async def handover_stale(
                 MembershipInvitation.organization_id == org.id,
                 MembershipInvitation.makes_owner.is_(True),
                 MembershipInvitation.accepted_at.is_(None),
-                MembershipInvitation.revoked_at.is_(None),
                 func.lower(MembershipInvitation.email) == normalize_email(org.owner_handover_email),
             )
         )
     ).scalar_one_or_none()
-    return latest is not None and latest + STALE_HANDOVER_AFTER <= (now or _now())
+    dates = [d for d in (latest, org.owner_handover_sent_at) if d is not None]
+    return bool(dates) and max(dates) + STALE_HANDOVER_AFTER <= (now or _now())
 
 
 async def claim_blocked_by_handover(db: AsyncSession, org: Organization) -> bool:

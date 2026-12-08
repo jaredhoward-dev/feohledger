@@ -98,7 +98,12 @@ async def owners(realdb):
         await s.execute(
             update(Organization)
             .where(Organization.id.in_([realdb.info("a").org_id, realdb.info("b").org_id]))
-            .values(owner_membership_id=None, owner_handover_email=None, owner_confirmed_at=None)
+            .values(
+                owner_membership_id=None,
+                owner_handover_email=None,
+                owner_handover_sent_at=None,
+                owner_confirmed_at=None,
+            )
         )
         # a is never anyone's child in the harness; a test may make it one.
         await s.execute(
@@ -1165,6 +1170,9 @@ async def test_the_partner_resends_a_handover_invitation_with_no_live_row(realdb
             assert r.status_code == 201, r.text
             child = await _child(realdb, slug)
             assert await _owner_pending(realdb, child.id) is True
+            # Naming the owner dates the handover (§703, round 5).
+            named_at = child.owner_handover_sent_at
+            assert named_at is not None
             async with realdb.client(key="a", role="admin") as c:
                 r = await c.patch(f"/api/admin/users/{staffer}", json={"is_active": False})
                 assert r.status_code == 200, r.text
@@ -1181,6 +1189,8 @@ async def test_the_partner_resends_a_handover_invitation_with_no_live_row(realdb
             r = await _resend_owner(realdb, child.id)
             assert r.status_code == 200, r.text
             assert r.json()["expires_at"]
+            # The re-send restarts the handover's clock.
+            assert (await _child(realdb, slug)).owner_handover_sent_at > named_at
             (mail,) = [m for m in sent if m.to == realdb.email("b", "admin")]
             async with realdb.control_sessionmaker()() as s:
                 inv = (
@@ -1199,6 +1209,7 @@ async def test_the_partner_resends_a_handover_invitation_with_no_live_row(realdb
             child = await _child(realdb, slug)
             assert child.owner_membership_id == await _mid(realdb, b.users["admin"], child.id)
             assert child.owner_handover_email is None
+            assert child.owner_handover_sent_at is None
             assert await _owner_pending(realdb, child.id) is False
             # Joined: nothing to re-send.
             r = await _resend_owner(realdb, child.id)

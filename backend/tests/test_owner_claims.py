@@ -707,21 +707,14 @@ async def test_a_held_admin_cannot_claim(realdb, monkeypatch):
 async def test_a_held_admin_cannot_claim_a_stale_handover_either(realdb, monkeypatch):
     """The stale-handover branch (any admin not the partner's staff) reads
     the same definition: a held admin is not an admin there either."""
-    from app.models.membership_invitation import MembershipInvitation
-
     capture_outbox(monkeypatch)
     a = realdb.info("a")
     claimant = a.users["admin"]
     now = svc._now()
-    inv = await _owner_invitation(
+    await _owner_invitation(
         realdb, a.org_id, "stale-owner@example.test", expires_at=now - timedelta(days=30)
     )
     async with realdb.control_sessionmaker()() as s:
-        await s.execute(
-            update(MembershipInvitation)
-            .where(MembershipInvitation.id == inv)
-            .values(created_at=now - timedelta(days=40))
-        )
         await s.execute(
             update(Membership)
             .where(Membership.user_id == claimant, Membership.organization_id == a.org_id)
@@ -732,3 +725,49 @@ async def test_a_held_admin_cannot_claim_a_stale_handover_either(realdb, monkeyp
     r = await _start(realdb)
     assert r.status_code == 403 and _code(r) == "owner_claim_not_allowed"
     assert await _claim_row(realdb, a.org_id) is None
+
+
+@pytest.mark.usefixtures("cleanup", "claims")
+async def test_revoking_or_erasing_the_owner_invitation_never_holds_a_handover_open(realdb):
+    """Round 5 (§703): staleness runs from the later of the newest owner
+    invitation's expiry, a revoked one included, and the handover's own
+    stamp. A revoke or an erasure moves neither, so withdrawing what was
+    sent cannot keep the workspace waiting for ever."""
+    from app.models.membership_invitation import MembershipInvitation
+
+    a = realdb.info("a")
+    now = svc._now()
+    inv = await _owner_invitation(
+        realdb, a.org_id, "gone-owner@example.test", expires_at=now - timedelta(days=30)
+    )
+
+    async def _stale(at, **org_values) -> bool:
+        async with realdb.control_sessionmaker()() as s:
+            if org_values:
+                await s.execute(
+                    update(Organization).where(Organization.id == a.org_id).values(**org_values)
+                )
+                await s.commit()
+            return await svc.handover_stale(s, await s.get(Organization, a.org_id), now=at)
+
+    # Sent (named or re-sent) a day ago: waiting, whatever the old expiry.
+    assert not await _stale(now, owner_handover_sent_at=now - timedelta(days=1))
+    assert await _stale(now + svc.STALE_HANDOVER_AFTER)
+    # Revoked: the clock is where it was.
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(MembershipInvitation)
+            .where(MembershipInvitation.id == inv)
+            .values(revoked_at=now, expires_at=now + timedelta(days=1))
+        )
+        await s.commit()
+    assert not await _stale(now + svc.STALE_HANDOVER_AFTER)
+    assert await _stale(now + timedelta(days=1) + svc.STALE_HANDOVER_AFTER)
+    # Erased: the stamp alone dates it.
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(delete(MembershipInvitation).where(MembershipInvitation.id == inv))
+        await s.commit()
+    assert not await _stale(now + timedelta(days=5))
+    assert await _stale(now + svc.STALE_HANDOVER_AFTER)
+    # Nothing dates it at all: still waiting.
+    assert not await _stale(now + timedelta(days=365), owner_handover_sent_at=None)

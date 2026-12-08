@@ -369,14 +369,33 @@ def missing_owner_state(org: Organization) -> str:
 
 
 def begin_handover(org: Organization, email: str) -> None:
+    """The partner named ``email`` as the client's owner: the handover waits
+    for them, dated now (``owner_handover_sent_at``, what ages it toward
+    stale for a claim, §703)."""
     org.owner_handover_email = normalize_email(email)
+    note_handover_sent(org)
+
+
+def note_handover_sent(org: Organization) -> None:
+    """The handover's owner invitation was (re-)sent: restart its clock.
+    Nothing else moves it, so revoking or erasing an invitation cannot."""
+    from datetime import UTC, datetime
+
+    org.owner_handover_sent_at = datetime.now(UTC)
+
+
+def clear_handover(org: Organization) -> None:
+    """The handover is over (the owner joined, another owner was set, or the
+    workspace's own people ended it): nothing waits any more."""
+    org.owner_handover_email = None
+    org.owner_handover_sent_at = None
 
 
 def end_handover(org: Organization) -> None:
     """A detached workspace's own people withdrew or re-addressed the owner
     invitation its partner sent (§703, money-path review M1a): nobody becomes
     owner by it. The caller holds the org row lock."""
-    org.owner_handover_email = None
+    clear_handover(org)
 
 
 async def handover_invitation_pending(db: AsyncSession, invitation) -> bool:
@@ -467,7 +486,7 @@ async def complete_handover(
     previous = org.owner_membership_id
     # The partner named this person: they confirm it themselves (§703).
     set_owner(org, membership.id, confirmed=False)
-    org.owner_handover_email = None
+    clear_handover(org)
     return Handover(from_membership_id=previous, to_membership_id=membership.id)
 
 
@@ -830,6 +849,6 @@ async def set_owner_by_operator(
         details=details,
     )
     set_owner(org, membership.id, confirmed=True)
-    org.owner_handover_email = None
+    clear_handover(org)
     await db.flush()
     return from_user_id, user.id
