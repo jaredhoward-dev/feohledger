@@ -76,7 +76,7 @@ test.describe('/organization — Partner access', () => {
 		const confirm = page.getByRole('dialog', { name: 'Turn on partner access?' });
 		await expect(confirm).toContainText('Create new client workspaces');
 		await expect(confirm).toContainText('once its admin gives you a link code');
-		await expect(confirm).toContainText('Only support can turn it off.');
+		await expect(confirm).toContainText('Only support (support@feohledger.com) can turn it off.');
 		// Nothing is sent until the confirm.
 		expect(posted).toEqual([]);
 		await confirm.getByTestId('partner-access-confirm').click();

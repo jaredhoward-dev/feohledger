@@ -7,55 +7,78 @@ import { expect, test } from '../fixtures/helpers';
  *
  *   - an admin with `suspended_config_count > 0` sees the banner, which opens
  *     the list;
- *   - the owner or an independent admin confirms an item again, and the list
+ *   - the owner or an independent admin confirms an item again through a
+ *     dialog that names the setting, its target, who last changed it and why
+ *     it was paused (single sign-on with a stronger warning), and the list
  *     and the banner follow;
- *   - anyone else sees the list without the action.
+ *   - discarding a webhook says what is deleted, and the item goes;
+ *   - anyone else sees the list without the actions, and is told who can
+ *     confirm (the owner, by name).
  *
  * The suspension itself (which writes are tracked, what each reader refuses,
- * who may confirm) is pinned by the backend's `test_config_suspension.py`;
- * here `/api/auth/me` and the two suspended-config routes are answered so
- * the shared worker workspace is left untouched.
+ * who may confirm or discard) is pinned by the backend's
+ * `test_config_suspension.py` and `test_config_suspension_review.py`; here
+ * `/api/auth/me` and the suspended-config routes are answered so the shared
+ * worker workspace is left untouched.
  */
 
-const ITEM = {
+const WRITER = { written_by_name: 'Pat Staffer', written_by_email: 'pat@firm.example' };
+
+const SSO = {
 	id: '00000000-0000-4000-8000-000000000001',
 	kind: 'sso',
 	item_key: 'sso',
 	label: 'oidc',
+	target: 'https://idp.example.com/.well-known/openid-configuration',
 	written_by_id: '00000000-0000-4000-8000-000000000002',
+	...WRITER,
 	suspended_at: '2026-12-01T10:00:00Z',
 	reason: 'partner_staff_removed'
 };
 
-async function answer(page: Page, { canConfirm }: { canConfirm: boolean }) {
-	let remaining = 1;
+const WEBHOOK = {
+	...SSO,
+	id: '00000000-0000-4000-8000-000000000003',
+	kind: 'webhook',
+	item_key: '00000000-0000-4000-8000-000000000004',
+	label: 'hooks.example.com',
+	target: 'https://hooks.example.com/in',
+	reason: 'partner_detached'
+};
+
+const OWNER = { owner_name: 'Olive Owner', owner_email: 'olive@client.example' };
+
+async function answer(page: Page, items: object[], { canConfirm }: { canConfirm: boolean }) {
+	let remaining = [...items] as { id: string }[];
+	const list = () => ({ items: remaining, can_confirm: canConfirm, ...OWNER });
 	await page.route(
 		(url) => url.pathname === '/api/auth/me',
 		async (route) => {
 			const real = await route.fetch();
 			const body = await real.json();
-			await route.fulfill({ response: real, json: { ...body, suspended_config_count: remaining } });
+			await route.fulfill({
+				response: real,
+				json: { ...body, suspended_config_count: remaining.length }
+			});
 		}
 	);
 	await page.route(
 		(url) => url.pathname === '/api/organization/suspended-config',
-		(route) =>
-			route.fulfill({
-				json: { items: remaining ? [ITEM] : [], can_confirm: canConfirm }
-			})
+		(route) => route.fulfill({ json: list() })
 	);
 	await page.route(
-		(url) => url.pathname === `/api/organization/suspended-config/${ITEM.id}/confirm`,
+		(url) => /^\/api\/organization\/suspended-config\/[^/]+\/(confirm|discard)$/.test(url.pathname),
 		async (route) => {
-			remaining = 0;
-			await route.fulfill({ json: { items: [], can_confirm: true } });
+			const id = new URL(route.request().url()).pathname.split('/')[4];
+			remaining = remaining.filter((i) => i.id !== id);
+			await route.fulfill({ json: list() });
 		}
 	);
 }
 
 test.describe('suspended settings', () => {
-	test('the banner opens the list and the owner confirms an item again', async ({ page }) => {
-		await answer(page, { canConfirm: true });
+	test('the banner opens the list and the owner confirms SSO through the dialog', async ({ page }) => {
+		await answer(page, [SSO], { canConfirm: true });
 		await page.goto('/');
 		const banner = page.getByTestId('suspended-config-notice');
 		await expect(banner).toContainText('1 setting is switched off');
@@ -65,16 +88,69 @@ test.describe('suspended settings', () => {
 		const item = page.getByTestId('suspended-config-item');
 		await expect(item).toHaveCount(1);
 		await expect(item).toContainText('Single sign-on');
+		await expect(item.getByTestId('suspended-config-target')).toContainText(SSO.target);
+		await expect(item.getByTestId('suspended-config-writer')).toHaveText(
+			'Last changed by Pat Staffer (pat@firm.example)'
+		);
 		await item.getByRole('button', { name: 'Confirm again' }).click();
+
+		const dialog = page.getByTestId('suspended-config-dialog');
+		await expect(dialog).toHaveAttribute('data-action', 'confirm');
+		await expect(page.getByRole('dialog', { name: 'Turn Single sign-on back on?' })).toBeVisible();
+		await expect(dialog.getByTestId('suspended-config-dialog-target')).toHaveText(SSO.target);
+		await expect(dialog.getByTestId('suspended-config-dialog-writer')).toHaveText(
+			'Pat Staffer (pat@firm.example)'
+		);
+		await expect(dialog.getByTestId('suspended-config-dialog-reason')).toHaveText(
+			"The partner team member who last changed it left the partner's team, so their access here ended."
+		);
+		await expect(dialog.getByTestId('suspended-config-sso-warning')).toContainText(
+			'Turn it back on only if you know and trust this identity provider'
+		);
+		await dialog.getByTestId('suspended-config-dialog-submit').click();
 		await expect(page.getByTestId('suspended-config-empty')).toBeVisible();
 		await expect(page.getByTestId('suspended-config-notice')).toHaveCount(0);
 	});
 
-	test('an admin who may not confirm sees the list without the action', async ({ page }) => {
-		await answer(page, { canConfirm: false });
+	test('a webhook is discarded after a dialog that says what goes', async ({ page }) => {
+		await answer(page, [WEBHOOK], { canConfirm: true });
+		await page.goto('/organization/suspended-config');
+		const item = page.getByTestId('suspended-config-item');
+		await expect(item).toHaveAttribute('data-kind', 'webhook');
+
+		// Confirming first: the note about missed events, then cancel.
+		await item.getByRole('button', { name: 'Confirm again' }).click();
+		const dialog = page.getByTestId('suspended-config-dialog');
+		await expect(dialog.getByTestId('suspended-config-webhook-note')).toContainText(
+			'are not sent again automatically'
+		);
+		await expect(dialog.getByTestId('suspended-config-sso-warning')).toHaveCount(0);
+		await dialog.getByRole('button', { name: 'Cancel' }).click();
+		await expect(dialog).toHaveCount(0);
+
+		await item.getByRole('button', { name: 'Discard' }).click();
+		await expect(dialog).toHaveAttribute('data-action', 'discard');
+		await expect(dialog.getByTestId('suspended-config-dialog-reason')).toContainText(
+			'The partner stopped managing this workspace'
+		);
+		await expect(dialog.getByTestId('suspended-config-discard-body')).toHaveText(
+			'The webhook and its delivery log are deleted.'
+		);
+		await expect(page.getByTestId('suspended-config-notice')).toHaveCount(1);
+		await dialog.getByRole('button', { name: 'Discard setting' }).click();
+		await expect(page.getByTestId('suspended-config-empty')).toBeVisible();
+		// The banner follows once `/me` is read again.
+		await expect(page.getByTestId('suspended-config-notice')).toHaveCount(0);
+	});
+
+	test('an admin who may not confirm sees who can', async ({ page }) => {
+		await answer(page, [SSO], { canConfirm: false });
 		await page.goto('/organization/suspended-config');
 		await expect(page.getByTestId('suspended-config-item')).toHaveCount(1);
-		await expect(page.getByTestId('suspended-config-cannot-confirm')).toBeVisible();
+		await expect(page.getByTestId('suspended-config-cannot-confirm')).toHaveText(
+			"Only the workspace's owner, Olive Owner (olive@client.example), or one of its own admins can confirm these settings."
+		);
 		await expect(page.getByRole('button', { name: 'Confirm again' })).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Discard' })).toHaveCount(0);
 	});
 });
