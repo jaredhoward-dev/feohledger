@@ -44,7 +44,7 @@ async def test_get_custom_domains_any_authed_role(realdb):
     async with realdb.client(key="a", role="ap_clerk") as c:
         resp = await c.get("/api/organization/branding/custom-domains")
     assert resp.status_code == 200
-    assert resp.json() == {"custom_domains": []}
+    assert resp.json() == {"custom_domains": [], "paused_domains": []}
 
 
 @pytest.mark.asyncio

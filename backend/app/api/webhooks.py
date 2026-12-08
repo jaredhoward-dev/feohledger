@@ -153,6 +153,19 @@ class SubscriptionResponse(BaseModel):
     # only remember the window for the life of one page view, which is precisely
     # when someone is away pasting the new secret into another system.
     previous_secret_expires_at: datetime | None = None
+    #: Suspended because a partner's team member who last configured it left
+    #: (decisions §703): it delivers nothing until the workspace's owner or
+    #: one of its independent admins confirms it. A save by any other admin
+    #: answers ``true`` here: it stays paused.
+    paused: bool = False
+
+
+async def _out(db: AsyncSession, org_id: uuid.UUID, row) -> SubscriptionResponse:
+    out = SubscriptionResponse.model_validate(row)
+    out.paused = await config_suspension.is_suspended(
+        db, org_id, config_suspension.KIND_WEBHOOK, str(row.id)
+    )
+    return out
 
 
 class SubscriptionCreatedResponse(BaseModel):
@@ -243,7 +256,7 @@ async def create_subscription(
         },
     )
     return SubscriptionCreatedResponse(
-        subscription=SubscriptionResponse.model_validate(row),
+        subscription=await _out(db, org.id, row),
         signing_secret=secret,
     )
 
@@ -265,7 +278,11 @@ async def list_subscriptions(
         .scalars()
         .all()
     )
-    return [SubscriptionResponse.model_validate(r) for r in rows]
+    paused = await config_suspension.suspended_keys(db, org.id, config_suspension.KIND_WEBHOOK)
+    return [
+        SubscriptionResponse.model_validate(r).model_copy(update={"paused": str(r.id) in paused})
+        for r in rows
+    ]
 
 
 async def _get_owned_subscription(
@@ -354,7 +371,7 @@ async def update_subscription(
             entity_id=row.id,
             details=changed,
         )
-    return SubscriptionResponse.model_validate(row)
+    return await _out(db, org.id, row)
 
 
 class RotateSecretRequest(BaseModel):
@@ -453,7 +470,7 @@ async def rotate_subscription_secret(
         },
     )
     return SecretRotatedResponse(
-        subscription=SubscriptionResponse.model_validate(row),
+        subscription=await _out(db, org.id, row),
         signing_secret=result.plaintext_secret,
         previous_secret_expires_at=result.previous_expires_at,
     )

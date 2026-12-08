@@ -32,6 +32,8 @@ CALLER_LOCKS = {
     "provision_intake_token",
     "_link",
     "set_scim_hash",
+    # config_suspension: the suspended-settings discard (decisions §703).
+    "discard_item",
 }
 
 LOCK_MARKERS = ("lock_organization(", "with_for_update(")

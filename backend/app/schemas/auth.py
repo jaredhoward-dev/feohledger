@@ -303,6 +303,7 @@ STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM = "workspace_owner_claim"
 # setting suspended when a partner's staffer left (decisions §703).
 STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM = "admin_independence_confirm"
 STEP_UP_OPERATION_CONFIG_RECONFIRM = "config_reconfirm"
+STEP_UP_OPERATION_CONFIG_DISCARD = "config_discard"
 STEP_UP_OPERATIONS = (
     "totp_enroll",
     "totp_disable",
@@ -324,6 +325,7 @@ STEP_UP_OPERATIONS = (
     STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM,
     STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
     STEP_UP_OPERATION_CONFIG_RECONFIRM,
+    STEP_UP_OPERATION_CONFIG_DISCARD,
 )
 # The subset `require_sensitive_step_up` (and `require_account_step_up`)
 # gates. A passkey assertion for one of
@@ -350,6 +352,7 @@ SENSITIVE_STEP_UP_OPERATIONS = frozenset(
         STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM,
         STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
         STEP_UP_OPERATION_CONFIG_RECONFIRM,
+        STEP_UP_OPERATION_CONFIG_DISCARD,
     }
 )
 
@@ -373,7 +376,7 @@ class WebAuthnStepUpStartRequest(BaseModel):
             "|api_key_create|role_permissions_update|partner_access_grant"
             "|partner_child_provision|workspace_owner_transfer"
             "|workspace_admin_recovery|membership_leave|workspace_owner_claim"
-            "|admin_independence_confirm|config_reconfirm)$"
+            "|admin_independence_confirm|config_reconfirm|config_discard)$"
         ),
     )
 

@@ -13,6 +13,15 @@ suspension and makes them its writer.
   independent admin only (``403 config_reconfirm_requires_independent``;
   the owner need not hold ``admin``), with the sensitive step-up
   (``config_reconfirm``); audited ``config.reconfirmed`` before it commits.
+* ``POST /api/organization/suspended-config/{id}/discard`` — the same people
+  and the same step-up (``config_discard``): the setting is deleted instead
+  of re-enabled (SSO configuration cleared, credential removed, webhook
+  deleted, custom domain removed, intake address replaced and switched off);
+  audited ``config.discarded`` before it commits.
+
+Each listed item names its target (the IdP, the domain, the webhook URL, the
+credential's provider), who last wrote it (as the roster shows them to
+admins) and why it was paused; the list names the owner, who can confirm.
 """
 
 from __future__ import annotations
@@ -23,6 +32,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel
+from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_sensitive_step_up
@@ -31,8 +41,12 @@ from app.api.refusals import coded_refusal
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
-from app.schemas.auth import STEP_UP_OPERATION_CONFIG_RECONFIRM, MFAStepUpRequest
-from app.services import admin_independence, config_suspension
+from app.schemas.auth import (
+    STEP_UP_OPERATION_CONFIG_DISCARD,
+    STEP_UP_OPERATION_CONFIG_RECONFIRM,
+    MFAStepUpRequest,
+)
+from app.services import admin_independence, config_suspension, workspace_owner
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.tenant import get_tenant, lock_organization
 
@@ -49,8 +63,14 @@ class SuspendedConfigItem(BaseModel):
     #: What the item is called on screen (a provider block, a webhook's
     #: host, a domain). Never a secret.
     label: str | None = None
-    #: The account that last wrote it (id only).
+    #: What it points at: the IdP (OIDC discovery URL or SAML entity id), the
+    #: custom domain, the webhook's URL, the credential's provider, the
+    #: intake address. Shown only to the people who may see the list.
+    target: str | None = None
+    #: The account that last wrote it, as the roster shows it to admins.
     written_by_id: str | None = None
+    written_by_name: str | None = None
+    written_by_email: str | None = None
     suspended_at: datetime
     #: The ``partner.members_ended`` reason (``partner_staff_removed`` /
     #: ``partner_detached``).
@@ -61,21 +81,55 @@ class SuspendedConfigList(BaseModel):
     items: list[SuspendedConfigItem]
     #: Whether the caller may confirm them (the owner or an independent admin).
     can_confirm: bool
+    #: The workspace's owner, who can always confirm (None when it has none).
+    owner_name: str | None = None
+    owner_email: str | None = None
 
 
 class ReconfirmRequest(BaseModel):
     step_up: MFAStepUpRequest | None = None
 
 
-def _item(row) -> SuspendedConfigItem:
+def _item(row, *, target: str | None, writer: User | None) -> SuspendedConfigItem:
     return SuspendedConfigItem(
         id=str(row.id),
         kind=row.kind,
         item_key=row.item_key,
         label=row.label,
+        target=target,
         written_by_id=str(row.written_by_id) if row.written_by_id else None,
+        written_by_name=writer.full_name if writer is not None else None,
+        written_by_email=writer.email if writer is not None else None,
         suspended_at=row.suspended_at,
         reason=row.suspended_reason,
+    )
+
+
+async def _list(db: AsyncSession, org: Organization, *, can_confirm: bool) -> SuspendedConfigList:
+    rows = await config_suspension.list_suspended(db, org.id)
+    ids = {r.written_by_id for r in rows if r.written_by_id}
+    owner_id = await workspace_owner.owner_user_id(db, org.id)
+    if owner_id is not None:
+        ids.add(owner_id)
+    people = (
+        {u.id: u for u in (await db.execute(select(User).where(User.id.in_(ids)))).scalars()}
+        if ids
+        else {}
+    )
+    items = [
+        _item(
+            r,
+            target=await config_suspension.target_of(db, org, r),
+            writer=people.get(r.written_by_id) if r.written_by_id else None,
+        )
+        for r in rows
+    ]
+    owner = people.get(owner_id) if owner_id is not None else None
+    return SuspendedConfigList(
+        items=items,
+        can_confirm=can_confirm,
+        owner_name=owner.full_name if owner is not None else None,
+        owner_email=owner.email if owner is not None else None,
     )
 
 
@@ -99,11 +153,7 @@ async def list_suspended_config(
     )
     if not owner_or_independent and not _holds_admin(user):
         raise HTTPException(status_code=403, detail="Insufficient permissions")
-    rows = await config_suspension.list_suspended(db, org.id)
-    return SuspendedConfigList(
-        items=[_item(r) for r in rows],
-        can_confirm=owner_or_independent,
-    )
+    return await _list(db, org, can_confirm=owner_or_independent)
 
 
 def _requires_independent() -> HTTPException:
@@ -161,5 +211,97 @@ async def reconfirm_suspended_config(
         await db.rollback()
         raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
     await db.commit()
-    rows = await config_suspension.list_suspended(db, org.id)
-    return SuspendedConfigList(items=[_item(r) for r in rows], can_confirm=True)
+    return await _list(db, org, can_confirm=True)
+
+
+@router.post("/{item_id}/discard", response_model=SuspendedConfigList)
+async def discard_suspended_config(
+    item_id: uuid.UUID,
+    body: ReconfirmRequest,
+    org: Organization = Depends(get_tenant),
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
+) -> SuspendedConfigList:
+    """Delete a suspended item instead of turning it back on. Who may and how
+    are the confirm's; what goes is the item itself
+    (``config_suspension.discard_item``)."""
+    mid = _membership_id(user)
+    if not await admin_independence.is_owner_or_independent_admin(db, org.id, mid):
+        raise _requires_independent()
+    row = await config_suspension.get_item(db, org.id, item_id)
+    if row is None or row.suspended_at is None:
+        raise HTTPException(status_code=404, detail="Suspended setting not found")
+    # The step-up before anything is locked (decisions §678), as above.
+    proof = await require_sensitive_step_up(
+        user, body.step_up, db=db, operation=STEP_UP_OPERATION_CONFIG_DISCARD, host=host
+    )
+    user_id = user.id
+    org = await lock_organization(db, org)
+    if not await admin_independence.is_owner_or_independent_admin(db, org.id, mid):
+        raise _requires_independent()
+    row = await config_suspension.get_item(db, org.id, item_id, for_update=True)
+    if row is None or row.suspended_at is None:
+        raise HTTPException(status_code=404, detail="Suspended setting not found")
+    described = config_suspension.describe(row, for_audit=True)
+    try:
+        await config_suspension.discard_item(db, org, row)
+        await record_auth_audit_or_raise(
+            organization_id=org.id,
+            actor_id=user_id,
+            action="config.discarded",
+            entity_type="organization",
+            entity_id=org.id,
+            details={**described, "step_up": proof},
+        )
+    except Exception:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
+    await db.commit()
+    return await _list(db, org, can_confirm=True)
+
+
+#: Public: what a paused custom domain's own page tells its visitors.
+host_router = APIRouter(prefix="/custom-domain-status", tags=["organization"])
+
+
+class CustomDomainStatus(BaseModel):
+    #: The request's host is a workspace's custom domain that is suspended.
+    paused: bool
+    #: Where that workspace is reached meanwhile: its platform address.
+    platform_url: str | None = None
+
+
+@host_router.get("", response_model=CustomDomainStatus)
+async def custom_domain_status(
+    host: Annotated[str | None, Header()] = None,
+    db: AsyncSession = Depends(get_control_db),
+) -> CustomDomainStatus:
+    """Whether the request's own host is a suspended custom domain, and the
+    platform address of its workspace (decisions §703). The SPA on a vanity
+    host asks this when it starts, so a paused domain shows a page naming the
+    address to use instead of a sign-in that cannot work. Public by design:
+    the host is the caller's own, and a domain points at the platform in
+    public DNS; nothing about any other host is answered."""
+    from app.tenant import normalize_custom_domain
+    from app.utils.tenant_urls import tenant_base_url
+
+    normalized = normalize_custom_domain(host)
+    if normalized is None or not await config_suspension.custom_domain_suspended(db, normalized):
+        return CustomDomainStatus(paused=False)
+    org = (
+        (
+            await db.execute(
+                select(Organization)
+                .where(Organization.settings.contains({"brand": {"custom_domains": [normalized]}}))
+                .order_by(Organization.created_at.asc(), Organization.id.asc())
+            )
+        )
+        .scalars()
+        .first()
+    )
+    if org is None:
+        return CustomDomainStatus(paused=False)
+    # The platform address, never another custom domain: the template-free
+    # base (a custom domain may be the operator-set link template's host).
+    return CustomDomainStatus(paused=True, platform_url=tenant_base_url(org.slug, None) or None)

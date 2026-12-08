@@ -312,3 +312,121 @@ def reconfirm(row: WorkspaceConfigWrite, *, confirmer_id: uuid.UUID) -> None:
     _clear(row, confirmer_id=confirmer_id, now=now)
     row.written_by_id = confirmer_id
     row.written_at = now
+
+
+async def target_of(db: AsyncSession, org, row: WorkspaceConfigWrite) -> str | None:
+    """What a suspended item points at, for the people deciding whether to
+    confirm it: the IdP, the domain, the webhook's URL, the credential's
+    provider, the intake address. Never a secret. ``org`` is its workspace."""
+    settings_ = org.settings or {}
+    if row.kind == KIND_SSO:
+        from app.services.sso_settings import stored_sso_block
+
+        block = stored_sso_block(settings_)
+        if block.get("protocol") == "saml":
+            return block.get("idp_entity_id") or block.get("idp_sso_url")
+        return block.get("discovery_url")
+    if row.kind == KIND_CUSTOM_DOMAIN:
+        return row.item_key
+    if row.kind == KIND_WEBHOOK:
+        from app.models.webhook import WebhookSubscription
+
+        try:
+            sub_id = uuid.UUID(row.item_key)
+        except ValueError:
+            return None
+        return (
+            await db.execute(
+                select(WebhookSubscription.target_url).where(
+                    WebhookSubscription.id == sub_id,
+                    WebhookSubscription.organization_id == org.id,
+                )
+            )
+        ).scalar_one_or_none()
+    if row.kind == KIND_CREDENTIAL:
+        from app.services.provider_credentials import block_settings
+
+        cfg = block_settings(settings_, row.item_key)
+        provider = cfg.get("provider") if isinstance(cfg, dict) else None
+        return str(provider) if provider else None
+    if row.kind == KIND_EMAIL_INTAKE:
+        from app.services.email_intake import intake_address_for
+
+        return intake_address_for(org)
+    return None
+
+
+async def discard_item(db: AsyncSession, org, row: WorkspaceConfigWrite) -> None:
+    """Delete a suspended item rather than re-enable it, and stop tracking it.
+    ``org`` is the workspace's row, locked by the caller (every settings
+    writer takes that lock). In the caller's transaction; flushes.
+
+    * SSO: the IdP configuration and its sealed client secret go; SSO is off.
+      The SCIM token and group state are kept (the leaver's SCIM token was
+      already revoked when they left; a new one is minted separately).
+    * A provider credential: every stored secret of that block goes (an ERP
+      connection then needs reconnecting).
+    * A webhook: the subscription and its delivery log go.
+    * A custom domain: the host leaves the workspace's list.
+    * Email intake: a new address replaces the old one, and intake is off.
+    """
+    from sqlalchemy.orm.attributes import flag_modified
+
+    from app.services import provider_credentials
+
+    async def _nothing(_names: list[str]) -> None:
+        return None
+
+    settings_ = dict(org.settings or {})
+    if row.kind == KIND_SSO:
+        from app.services.sso_settings import (
+            CARRIED_KEYS,
+            SCIM_GROUP_ROLE_MAP_KEY,
+            stored_sso_block,
+        )
+
+        before = stored_sso_block(settings_)
+        kept = {k: before[k] for k in (*CARRIED_KEYS, SCIM_GROUP_ROLE_MAP_KEY) if k in before}
+        settings_["sso"] = {**kept, "enabled": False, "sso_only": False}
+        org.settings = settings_
+        flag_modified(org, "settings")
+        await provider_credentials.reset_block(db, org.id, "sso", before_write=_nothing)
+    elif row.kind == KIND_CREDENTIAL:
+        if row.item_key in provider_credentials.SECRET_FIELDS:
+            await provider_credentials.reset_block(db, org.id, row.item_key, before_write=_nothing)
+    elif row.kind == KIND_WEBHOOK:
+        from app.models.webhook import WebhookSubscription
+
+        try:
+            sub_id = uuid.UUID(row.item_key)
+        except ValueError:
+            sub_id = None
+        if sub_id is not None:
+            sub = (
+                await db.execute(
+                    select(WebhookSubscription).where(
+                        WebhookSubscription.id == sub_id,
+                        WebhookSubscription.organization_id == org.id,
+                    )
+                )
+            ).scalar_one_or_none()
+            if sub is not None:
+                await db.delete(sub)
+    elif row.kind == KIND_CUSTOM_DOMAIN:
+        brand = dict(settings_.get("brand") or {})
+        domains = [d for d in (brand.get("custom_domains") or []) if d != row.item_key]
+        brand["custom_domains"] = domains
+        settings_["brand"] = brand
+        org.settings = settings_
+        flag_modified(org, "settings")
+    elif row.kind == KIND_EMAIL_INTAKE:
+        from app.services.email_intake import provision_intake_token
+
+        if (settings_.get("email_intake") or {}).get("token"):
+            provision_intake_token(org)
+            intake = dict((org.settings or {}).get("email_intake") or {})
+            intake["enabled"] = False
+            org.settings = {**(org.settings or {}), "email_intake": intake}
+            flag_modified(org, "settings")
+    await db.delete(row)
+    await db.flush()

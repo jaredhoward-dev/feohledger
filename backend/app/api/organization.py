@@ -1047,6 +1047,7 @@ def _resolve_custom_domains(org: Organization) -> list[str]:
 async def get_custom_domains(
     org: Organization = Depends(get_tenant),
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_control_db),
 ):
     """Return this tenant's registered white-label vanity hostnames.
 
@@ -1055,7 +1056,10 @@ async def get_custom_domains(
     tenant resolver matches an inbound `Host` against (see
     `docs/white-label.md` § Custom domains).
     """
-    return CustomDomainsConfig(custom_domains=_resolve_custom_domains(org))
+    return CustomDomainsConfig(
+        custom_domains=_resolve_custom_domains(org),
+        paused_domains=sorted(await config_suspension.suspended_custom_domains(db, org.id)),
+    )
 
 
 @router.put("/branding/custom-domains", response_model=CustomDomainsConfig)
@@ -1211,7 +1215,10 @@ async def update_custom_domains(
         details={"count": {"old": len(before), "new": len(normalized)}},
     )
 
-    return CustomDomainsConfig(custom_domains=normalized)
+    return CustomDomainsConfig(
+        custom_domains=normalized,
+        paused_domains=sorted(await config_suspension.suspended_custom_domains(db, org.id)),
+    )
 
 
 @router.get("/erp/providers")
@@ -1474,7 +1481,8 @@ def _guard_template(prior_brand, new_brand: dict) -> dict:
             detail=coded_refusal(
                 TENANT_URL_TEMPLATE_OPERATOR_ONLY,
                 "The address your workspace's emailed links use is set by FeohLedger support "
-                "once your domain is confirmed. Contact support to change it, or clear it to "
+                f"once your domain is confirmed. Contact support at {settings.support_email} to "
+                "change it, or clear it to "
                 "use the standard address.",
             ),
         ) from None

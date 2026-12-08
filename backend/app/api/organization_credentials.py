@@ -77,6 +77,18 @@ class ProviderCredentialStatus(BaseModel):
     qms: list[str] = []
     peppol: list[str] = []
     punchout: list[str] = []
+    #: Blocks suspended because a partner's team member who last set them left
+    #: (decisions §703): they load as none until the workspace's owner or one
+    #: of its independent admins confirms them. A save by any other admin
+    #: keeps its block listed here.
+    paused_blocks: list[str] = []
+
+
+async def _status_out(db: AsyncSession, org_id) -> ProviderCredentialStatus:
+    paused = await config_suspension.suspended_keys(db, org_id, config_suspension.KIND_CREDENTIAL)
+    return ProviderCredentialStatus(
+        **await credential_status(db, org_id), paused_blocks=sorted(paused)
+    )
 
 
 class UpdateProviderCredentialsRequest(BaseModel):
@@ -155,7 +167,7 @@ async def get_provider_credentials(
     Admin only; names only. The OIDC client secret is sealed in the same store
     but reported by `GET /api/organization/sso` (`client_secret_configured`).
     """
-    return ProviderCredentialStatus(**await credential_status(db, org.id))
+    return await _status_out(db, org.id)
 
 
 @router.put(
@@ -278,7 +290,7 @@ async def update_provider_credentials(
         await db.rollback()
         raise
     await db.commit()
-    return ProviderCredentialStatus(**await credential_status(db, locked.id))
+    return await _status_out(db, locked.id)
 
 
 @router.delete("/{block}", response_model=ProviderCredentialStatus)
@@ -333,4 +345,4 @@ async def reset_provider_credentials(
         await db.rollback()
         raise
     await db.commit()
-    return ProviderCredentialStatus(**await credential_status(db, locked.id))
+    return await _status_out(db, locked.id)

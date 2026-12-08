@@ -172,6 +172,10 @@ class CustomDomainsConfig(BaseModel):
     """
 
     custom_domains: list[str] = Field(default_factory=list)
+    #: The hosts suspended because a partner's team member who added them left
+    #: (decisions §703): they resolve to no workspace until the owner or an
+    #: independent admin confirms them; another admin's save keeps them here.
+    paused_domains: list[str] = Field(default_factory=list)
 
 
 class ChatNotificationStatus(BaseModel):
@@ -278,6 +282,11 @@ class SSOSettingsStatus(BaseModel):
     oidc_redirect_uri: str = ""
     saml_acs_url: str = ""
     saml_sp_entity_id: str = ""
+    #: Suspended because a partner's team member who last configured it left
+    #: (decisions §703): sign-in treats SSO as off until the workspace's owner
+    #: or one of its independent admins confirms it. A save by any other admin
+    #: answers ``true``: it stays paused.
+    paused: bool = False
 
 
 class UpdateSSOSettingsRequest(BaseModel):

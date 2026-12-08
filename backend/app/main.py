@@ -830,6 +830,7 @@ app.include_router(organization_match_rules.router, prefix="/api")
 # workspace (services/workspace_closure, decisions §306).
 app.include_router(organization_close.router, prefix="/api")
 app.include_router(organization_suspended_config.router, prefix="/api")
+app.include_router(organization_suspended_config.host_router, prefix="/api")
 # Hangs off /api/organization/partner-link-code — any admin consenting to be
 # adopted by a partner; no partner capability needed (decisions §574).
 app.include_router(organization_partner_link.router, prefix="/api")

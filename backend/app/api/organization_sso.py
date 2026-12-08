@@ -143,7 +143,10 @@ async def _refuse_unknown_roles(db: AsyncSession, org_id, role_map: dict | None)
 async def _status(db: AsyncSession, org: Organization) -> SSOSettingsStatus:
     entitlements = await sign_in_entitlements(db, org.id)
     return SSOSettingsStatus(
-        **sso_status(org.settings, tenant_slug=org.slug, entitlements=entitlements)
+        **sso_status(org.settings, tenant_slug=org.slug, entitlements=entitlements),
+        paused=await config_suspension.is_suspended(
+            db, org.id, config_suspension.KIND_SSO, config_suspension.SSO_KEY
+        ),
     )
 
 
