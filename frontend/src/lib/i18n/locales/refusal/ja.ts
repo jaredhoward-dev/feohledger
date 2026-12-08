@@ -496,6 +496,7 @@ export const messages = {
 	'refusal.adminAlreadyIndependent': "この人はすでにワークスペース自身の管理者として扱われています。",
 	'refusal.configReconfirmRequiresIndependent': "この設定を再確認できるのは、ワークスペースのオーナーまたはワークスペース自身の管理者だけです。",
 	'refusal.partnerOwnerAlreadyJoined': "このワークスペースのオーナーはすでに参加しているため、送信するリンクはありません。",
+	'refusal.partnerOwnerNotNameable': "ここでオーナーを指定できるのは、貴社が作成し、オーナーも保留中のオーナー招待もないクライアントのワークスペースだけです。",
 	'refusal.workspaceOwnerAccountProtected': "オーナー自身のメールアドレスの変更、パスワードのリセット、セッションの終了は、ワークスペースのオーナー本人だけが行えます。",
 	'refusal.workspaceOwnerConfirmed': "このワークスペースがご自身のものであることは確認済みです。",
 	'refusal.ownerConfirmPartnerHeld': "このワークスペースへのアクセスはパートナー経由のため、ご自身のものとして確認できません。顧客側の担当者がオーナーになった後に確認します。",

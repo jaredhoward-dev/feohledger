@@ -127,6 +127,9 @@ interface User {
 	no_admin_dependent_only?: boolean;
 	no_admin_contact?: string | null;
 	no_admin_owner?: string | null;
+	/** With no active owner: a named owner still to join (`pending`), the
+	 *  partner can name one (`partner_can_name`), or neither (`none`). */
+	no_admin_owner_state?: 'pending' | 'partner_can_name' | 'none' | null;
 	// This account's membership owns the workspace (decisions §703): only the
 	// owner transfers ownership, and nothing removes the owner. Absent (an
 	// older response) reads as not the owner.

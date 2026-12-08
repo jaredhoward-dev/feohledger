@@ -496,6 +496,7 @@ export const messages = {
 	'refusal.adminAlreadyIndependent': "Cette personne compte déjà comme administrateur de l'espace de travail.",
 	'refusal.configReconfirmRequiresIndependent': "Seul le propriétaire de l'espace de travail ou l'un de ses propres administrateurs peut confirmer à nouveau ce paramètre.",
 	'refusal.partnerOwnerAlreadyJoined': "Le propriétaire de cet espace de travail l'a déjà rejoint ; il n'y a pas de lien à envoyer.",
+	'refusal.partnerOwnerNotNameable': "Seul un espace de travail client créé par votre cabinet, sans propriétaire ni invitation de propriétaire en attente, peut recevoir un propriétaire ici.",
 	'refusal.workspaceOwnerAccountProtected': "Seul le propriétaire de l'espace de travail peut changer sa propre adresse e-mail, réinitialiser son mot de passe ou fermer ses sessions.",
 	'refusal.workspaceOwnerConfirmed': "Vous avez déjà confirmé que cet espace de travail est le vôtre.",
 	'refusal.ownerConfirmPartnerHeld': "Votre accès à cet espace de travail passe par un partenaire : vous ne pouvez pas le confirmer comme le vôtre. La personne du client le confirme une fois propriétaire.",

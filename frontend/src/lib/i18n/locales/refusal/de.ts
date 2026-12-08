@@ -496,6 +496,7 @@ export const messages = {
 	'refusal.adminAlreadyIndependent': "Diese Person zählt bereits als eigener Admin des Arbeitsbereichs.",
 	'refusal.configReconfirmRequiresIndependent': "Nur der Inhaber des Arbeitsbereichs oder einer seiner eigenen Admins kann diese Einstellung erneut bestätigen.",
 	'refusal.partnerOwnerAlreadyJoined': "Der Inhaber dieses Arbeitsbereichs ist bereits beigetreten; es gibt keinen Link zu senden.",
+	'refusal.partnerOwnerNotNameable': "Nur ein Kunden-Arbeitsbereich, den Ihre Firma erstellt hat und der weder einen Inhaber noch eine offene Inhaber-Einladung hat, kann hier einen Inhaber erhalten.",
 	'refusal.workspaceOwnerAccountProtected': "Nur der Inhaber des Arbeitsbereichs kann seine eigene E-Mail-Adresse ändern, sein Passwort zurücksetzen oder seine Sitzungen beenden.",
 	'refusal.workspaceOwnerConfirmed': "Sie haben bereits bestätigt, dass dieser Arbeitsbereich Ihnen gehört.",
 	'refusal.ownerConfirmPartnerHeld': "Ihr Zugang zu diesem Arbeitsbereich besteht über einen Partner, daher können Sie ihn nicht als Ihren bestätigen. Die eigene Person des Kunden bestätigt ihn, sobald sie Inhaber ist.",

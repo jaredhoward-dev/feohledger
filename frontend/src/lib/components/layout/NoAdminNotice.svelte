@@ -38,7 +38,11 @@
 				? m('org.noAdmin.askOwnerOrPartner', { owner, partner })
 				: m('org.noAdmin.askOwner', { owner });
 		}
-		return partner ? m('org.noAdmin.noOwner', { partner }) : m('org.noAdmin.noOwnerNoPartner');
+		// Never "has not joined yet" when nobody was named (decisions §703).
+		const state = auth.user?.no_admin_owner_state;
+		if (partner && state === 'pending') return m('org.noAdmin.noOwner', { partner });
+		if (partner && state === 'partner_can_name') return m('org.noAdmin.nameOwner', { partner });
+		return m('org.noAdmin.noOwnerNoPartner');
 	});
 
 	let dialogOpen = $state(false);

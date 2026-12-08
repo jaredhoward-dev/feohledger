@@ -494,6 +494,7 @@ export const enRefusal = {
 	'refusal.adminAlreadyIndependent': "This person already counts as one of the workspace's own admins.",
 	'refusal.configReconfirmRequiresIndependent': "Only the workspace's owner or one of its own admins can confirm this setting again.",
 	'refusal.partnerOwnerAlreadyJoined': "This workspace's owner has already joined, so there is no link to send.",
+	'refusal.partnerOwnerNotNameable': "Only a client workspace your firm created, with no owner and no owner invitation waiting, can be given an owner here.",
 	'refusal.workspaceOwnerAccountProtected': "Only the workspace's owner can change their own email address, reset their password or end their sessions.",
 	'refusal.workspaceOwnerConfirmed': "You have already confirmed that this workspace is yours.",
 	'refusal.ownerConfirmPartnerHeld': "Your access to this workspace comes through a partner, so you cannot confirm it as yours. The client's own person confirms it once they own it.",

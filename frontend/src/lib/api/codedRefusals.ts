@@ -1141,6 +1141,7 @@ const BUILDERS: Record<string, Builder> = {
 	credential_suspended: (p, t) =>
 		p.block === 'erp' ? t('erpRefusal.credentialSuspended') : t('refusal.credentialSuspended'),
 	partner_owner_already_joined: fixed('refusal.partnerOwnerAlreadyJoined'),
+	partner_owner_not_nameable: fixed('refusal.partnerOwnerNotNameable'),
 	signup_email_account_removed: fixed('refusal.signupEmailAccountRemoved'),
 	membership_leave_only_workspace: fixed('refusal.membershipLeaveOnlyWorkspace'),
 	// `api/signup.py` — the self-service signup form and `/verify`. The

@@ -18,6 +18,7 @@
 	import { isRowOpenClick } from '#lib/utils/rowNav.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 	import { formatList } from '#lib/utils/list.ts';
+	import { isStepUpCancelled } from '#lib/utils/sensitiveStepUp.ts';
 	import { accentStrongContrast } from '#lib/stores/brandTheme.ts';
 	import { formatRatio, WCAG_AA_NORMAL } from '#lib/a11y/contrast.ts';
 	import {
@@ -33,6 +34,7 @@
 		listPartnerInvitations,
 		resendPartnerInvitation,
 		resendChildOwnerInvitation,
+		nameChildOwner,
 		withdrawPartnerInvitation
 	} from '#lib/api/partner.ts';
 	import type {
@@ -428,6 +430,58 @@
 		}
 	}
 
+	// A child this partner created that has no owner and nobody named (one
+	// from before owners existed): the partner names the client's owner,
+	// through the same invitation and rules as provisioning (decisions §703).
+	let nameOwnerChild = $state<ChildTenant | null>(null);
+	let nameOwnerEmail = $state('');
+	let nameOwnerName = $state('');
+	let namingOwner = $state(false);
+
+	function openNameOwner(child: ChildTenant) {
+		nameOwnerEmail = '';
+		nameOwnerName = '';
+		nameOwnerChild = child;
+	}
+
+	async function submitNameOwner() {
+		const child = nameOwnerChild;
+		const email = nameOwnerEmail.trim();
+		if (!child || namingOwner) return;
+		if (!EMAIL_RE.test(email)) {
+			toast(m('admin.partner.toast.invalidEmail'), 'error');
+			return;
+		}
+		namingOwner = true;
+		try {
+			const name = nameOwnerName.trim();
+			const sent = await nameChildOwner(child.id, {
+				owner_email: email,
+				...(name ? { owner_name: name } : {})
+			});
+			nameOwnerChild = null;
+			toast(
+				m('admin.partner.nameOwner.sent', {
+					email: sent.owner_email,
+					date: formatDate(sent.expires_at, '—', {
+						month: 'short',
+						day: 'numeric',
+						hour: 'numeric',
+						minute: '2-digit'
+					})
+				}),
+				'success'
+			);
+			await load();
+		} catch (e) {
+			if (!isStepUpCancelled(e)) {
+				toast(e instanceof Error ? e.message : m('admin.partner.nameOwner.failed'), 'error');
+			}
+		} finally {
+			namingOwner = false;
+		}
+	}
+
 	async function withdrawInvitation(inv: PartnerInvitation) {
 		if (invitationBusyId) return;
 		invitationBusyId = inv.id;
@@ -523,6 +577,10 @@
 								<span class="owner-pending" data-testid="child-owner-pending"
 									><Badge tone="warning">{m('admin.partner.ownerPending')}</Badge></span
 								>
+							{:else if child.can_name_owner}
+								<span class="owner-pending" data-testid="child-owner-missing"
+									><Badge tone="warning">{m('admin.partner.ownerMissing')}</Badge></span
+								>
 							{/if}
 						</td>
 						<td class="mono">{child.slug}</td>
@@ -541,6 +599,16 @@
 									})}
 								>
 									{m('admin.partner.row.resendOwner')}
+								</RowAction>
+							{:else if child.can_name_owner}
+								<RowAction
+									onclick={() => openNameOwner(child)}
+									ariaLabel={m('common.rowActionAria', {
+										action: m('admin.partner.row.nameOwner'),
+										name: child.name
+									})}
+								>
+									{m('admin.partner.row.nameOwner')}
 								</RowAction>
 							{/if}
 							<RowAction
@@ -658,9 +726,11 @@
 			     have no owner either (an interim owner yields to the client). -->
 			{#if detachPreview.leaves_no_admin}
 				<p class="modal-hint" data-testid="detach-no-admin">
-					{detachPreview.leaves_no_owner
-						? m('admin.partner.detach.noAdminNoOwner', { name: detachTarget?.name ?? '' })
-						: m('admin.partner.detach.noAdmin', { name: detachTarget?.name ?? '' })}
+					{!detachPreview.leaves_no_owner
+						? m('admin.partner.detach.noAdmin', { name: detachTarget?.name ?? '' })
+						: detachPreview.owner_pending
+							? m('admin.partner.detach.noAdminNoOwner', { name: detachTarget?.name ?? '' })
+							: m('admin.partner.detach.noAdminNoOwnerNamed', { name: detachTarget?.name ?? '' })}
 				</p>
 			{/if}
 			<ul class="detach-consequences" data-testid="detach-consequences">
@@ -796,6 +866,46 @@
 			<button type="button" class="btn-cancel" onclick={() => (showAttach = false)}>{m('common.cancel')}</button>
 			<button type="submit" class="btn-primary" disabled={attaching}>
 				{attaching ? m('admin.partner.attach.attaching') : m('admin.partner.attach.attach')}
+			</button>
+		</div>
+	</form>
+</Modal>
+
+<!-- Name the client's owner of a child with none (decisions §703) -->
+<Modal
+	open={nameOwnerChild !== null}
+	ariaLabel={nameOwnerChild ? m('admin.partner.nameOwner.title', { name: nameOwnerChild.name }) : ''}
+	title={nameOwnerChild ? m('admin.partner.nameOwner.title', { name: nameOwnerChild.name }) : ''}
+	width="sm"
+	onclose={() => (nameOwnerChild = null)}
+>
+	<form
+		onsubmit={(e) => {
+			e.preventDefault();
+			submitNameOwner();
+		}}
+	>
+		<p class="modal-hint">{m('admin.partner.nameOwner.hint', { name: nameOwnerChild?.name ?? '' })}</p>
+		<label>
+			<span>{m('admin.partner.field.ownerEmail')} <em class="required">*</em></span>
+			<input
+				type="email"
+				bind:value={nameOwnerEmail}
+				required
+				placeholder={m('admin.partner.field.ownerEmailPlaceholder')}
+				aria-describedby="name-owner-help"
+				data-testid="name-owner-email"
+			/>
+		</label>
+		<small id="name-owner-help" class="field-help">{m('admin.partner.field.ownerEmailHelp')}</small>
+		<label>
+			<span>{m('admin.partner.field.ownerName')}</span>
+			<input type="text" bind:value={nameOwnerName} maxlength="200" data-testid="name-owner-name" />
+		</label>
+		<div class="modal-footer">
+			<button type="button" class="btn-cancel" onclick={() => (nameOwnerChild = null)}>{m('common.cancel')}</button>
+			<button type="submit" class="btn-primary" disabled={namingOwner}>
+				{namingOwner ? m('admin.partner.member.sending') : m('admin.partner.nameOwner.send')}
 			</button>
 		</div>
 	</form>

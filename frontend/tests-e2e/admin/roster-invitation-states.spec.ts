@@ -159,6 +159,8 @@ test.describe('/admin roster — invitation states', () => {
 		await stubNoAdmin(page, {
 			no_admin_dependent_only: true,
 			no_admin_owner: null,
+			// A named client owner is still to join.
+			no_admin_owner_state: 'pending',
 			no_admin_contact: 'Northwind Bookkeeping'
 		});
 		await page.reload();

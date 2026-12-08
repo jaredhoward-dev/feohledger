@@ -19,6 +19,10 @@ export interface ChildTenant {
 	 *  invitation, or a new account that never set its password): the partner
 	 *  can send them a new link (decisions §703). */
 	owner_pending?: boolean;
+	/** Nobody owns it and nobody has been named (a workspace the partner
+	 *  created before owners existed): the partner names the client's owner
+	 *  (`POST /api/partner/children/{id}/owner`, decisions §703). */
+	can_name_owner?: boolean;
 }
 
 /** The partner overview — the caller's own identity + its child tenants.
@@ -131,4 +135,6 @@ export interface DetachPreview {
 	/** The child would have no owner either: it has none, or its interim
 	 *  owner (a pending handover) is among those losing access (§703). */
 	leaves_no_owner?: boolean;
+	/** A named client owner is still to join. False when nobody was named. */
+	owner_pending?: boolean;
 }

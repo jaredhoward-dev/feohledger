@@ -159,6 +159,22 @@ export function resendChildOwnerInvitation(
 	);
 }
 
+/** Name the client's owner of a child the partner created that has none
+ *  (decisions §703): a new address becomes its owner with a set-password
+ *  link; an existing account gets the owner invitation. Always asks for the
+ *  second factor, collected by the root step-up prompt. */
+export function nameChildOwner(
+	childId: string,
+	body: { owner_email: string; owner_name?: string }
+): Promise<{ child_id: string; owner_email: string; expires_at: string }> {
+	return withSensitiveStepUp('partner_child_provision', (stepUp) =>
+		api.post<{ child_id: string; owner_email: string; expires_at: string }>(
+			`/api/partner/children/${childId}/owner`,
+			stepUp ? { ...body, step_up: stepUp } : body
+		)
+	);
+}
+
 /** Withdraw one pending invitation: its link stops working, nothing is granted. */
 export function withdrawPartnerInvitation(id: string): Promise<void> {
 	return api.delete<void>(`/api/partner/invitations/${id}`);
