@@ -122,6 +122,12 @@
 	// subtree.
 	const LEGAL_PREFIX = '/legal';
 
+	// The public website — the marketing home, pricing and the landing pages,
+	// the `(site)` route group (docs/decisions.md §711). Matched by route, not
+	// path: the apex's `/` renders the home route through `hooks.ts`'s
+	// reroute, while a workspace host's `/` is the dashboard.
+	const publicSitePage = $derived(page.route.id?.startsWith('/(site)/') ?? false);
+
 	// The supplier portal runs on the tenant subdomain but uses a separate
 	// auth surface (VendorUser, not User). Bypass the root-layout's
 	// employee-auth logic for any /portal path — `/portal/+layout.svelte`
@@ -159,6 +165,10 @@
 		// privacy policy would land on a sign-in form instead — which for a
 		// data subject with no account is a dead end, not a detour.
 		if (path.startsWith(LEGAL_PREFIX)) return;
+
+		// Nor a public website page (pricing, a landing page): the same page on
+		// every host, signed in or not.
+		if (publicSitePage) return;
 
 		// QuickBooks' Disconnect URL lands here signed out, on whichever host
 		// (decisions §692): a static page, never a sign-in form.
@@ -269,11 +279,14 @@
 	});
 </script>
 
+<!-- A public page sets its own title and description (`SeoHead`). -->
 <svelte:head>
-	<title>{brand.productName}</title>
+	{#if !publicSitePage && !page.url.pathname.startsWith(LEGAL_PREFIX)}
+		<title>{brand.productName}</title>
+	{/if}
 </svelte:head>
 
-{#if page.url.pathname.startsWith(LEGAL_PREFIX) || isPublicErpPage(page.url.pathname) || isDownloadPage(page.url.pathname)}
+{#if publicSitePage || page.url.pathname.startsWith(LEGAL_PREFIX) || isPublicErpPage(page.url.pathname) || isDownloadPage(page.url.pathname)}
 	<!--
 		Legal documents render standalone and first — ahead of the tenant probe,
 		because they are identical on the apex and on every tenant subdomain and
@@ -281,7 +294,9 @@
 		them for a beat on load, and on the apex would hand the reader the
 		marketing Landing page instead of the document they asked for. The
 		QuickBooks disconnect page and the Android download page are the same:
-		static, signed-out, any host.
+		static, signed-out, any host. So is the public website, the `(site)`
+		group — and it must be: those pages are prerendered (decisions §711),
+		and a branch that waited on `hasTenant` would write an empty document.
 	-->
 	{@render children()}
 {:else if hasTenant === undefined}

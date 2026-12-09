@@ -18,10 +18,9 @@ import {
  * nothing in the app could close it.
  *
  * The remedy sits ON the void rather than beside it (`docs/decisions.md` §96,
- * §132). `POST /api/cards/{id}/cancel` would also close the card, but it is
- * reachable on a LIVE payment, where it kills the card while the payment and
- * its invoice still claim money is in flight — two controls that both close a
- * card and leave the ledger in different states.
+ * §132). `POST /api/cards/{id}/cancel` was then reachable on a LIVE payment,
+ * where it would kill the card while the payment and its invoice still claim
+ * money is in flight; it now refuses that card (§712).
  *
  * The void / retry responses are driven through `page.route()` — real responses
  * the page parses — because manufacturing a card payment whose provider refused

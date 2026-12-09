@@ -616,7 +616,7 @@
 					<span class="document-empty">{m('contracts.modal.document.empty')}</span>
 				{/if}
 				{#if canEdit}
-					<input type="file" accept=".pdf,.png,.jpg,.jpeg,.tiff,.doc,.docx" bind:this={fileInput} onchange={handleUpload} hidden />
+					<input type="file" accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff,.doc,.docx" bind:this={fileInput} onchange={handleUpload} hidden />
 					<button type="button" class="btn-secondary" disabled={uploading} onclick={() => fileInput?.click()}>
 						{uploading ? m('contracts.modal.document.uploading') : contract!.file_key ? m('contracts.modal.document.replace') : m('contracts.modal.document.upload')}
 					</button>

@@ -7,6 +7,7 @@ import {
 	resolveApiBase,
 	tenantSlugForHost,
 	tenantStorageKeyForHost,
+	reroutedPath,
 } from './hostRouting';
 
 // These cover `#lib/tenant.ts`'s behaviour through `#lib/hostRouting.ts`, which
@@ -226,5 +227,35 @@ describe('apexPageUrl', () => {
 		expect(apexPageUrl('feohledger.com', '/find-workspace')).toBeNull();
 		expect(apexPageUrl('javascript:alert(1)', '/x')).toBeNull();
 		expect(apexPageUrl('https://feohledger.com/app', '/x')).toBeNull();
+	});
+});
+
+describe('reroutedPath (hooks.ts reroute)', () => {
+	const HOME = '/home';
+	const domains = ['example.com'];
+
+	it("routes the platform apex's / to the marketing home", () => {
+		expect(reroutedPath('example.com', '/', domains, HOME)).toBe(HOME);
+		expect(reroutedPath('EXAMPLE.com.', '/', domains, HOME)).toBe(HOME);
+	});
+
+	it("leaves a workspace's / and a vanity host's / as the dashboard", () => {
+		expect(reroutedPath('acme.example.com', '/', domains, HOME)).toBe('/');
+		expect(reroutedPath('ap.customer.example', '/', domains, HOME)).toBe('/');
+	});
+
+	it('leaves every other path alone, on any host', () => {
+		expect(reroutedPath('example.com', '/pricing', domains, HOME)).toBe('/pricing');
+		expect(reroutedPath('example.com', '/invoices', domains, HOME)).toBe('/invoices');
+		expect(reroutedPath('acme.example.com', '/home', domains, HOME)).toBe('/home');
+	});
+
+	it('follows the legacy rule with no declared domains', () => {
+		expect(reroutedPath('localhost', '/', [], HOME)).toBe(HOME);
+		expect(reroutedPath('acme.localhost', '/', [], HOME)).toBe('/');
+	});
+
+	it('leaves / alone with no hostname', () => {
+		expect(reroutedPath('', '/', domains, HOME)).toBe('/');
 	});
 });

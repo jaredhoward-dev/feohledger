@@ -33,6 +33,7 @@
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import PlanUpgradeNotice from '#lib/components/ui/PlanUpgradeNotice.svelte';
 	import InviteVendorPortalUserModal from '#lib/components/modals/InviteVendorPortalUserModal.svelte';
+	import VendorPortalUsersModal from '#lib/components/modals/VendorPortalUsersModal.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { isRowOpenClick } from '#lib/utils/rowNav.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
@@ -83,6 +84,9 @@
 	// `require_roles(ADMIN, AP_MANAGER)`, the plain-role gate (like ERP sync /
 	// CSV import), hence `auth.isManager` not the granular permission.
 	let inviteVendor = $state<Vendor | null>(null);
+	// The vendor's portal logins and the AP-side password reset — the same
+	// `require_roles(ADMIN, AP_MANAGER)` gate as the invite.
+	let portalUsersVendor = $state<Vendor | null>(null);
 	// Confirmation of a sent invite. Deliberately NOT a credential: the backend
 	// emails the supplier a set-password link and never returns it, so there is
 	// nothing here to reveal-once, copy, or leave in the DOM.
@@ -1061,6 +1065,15 @@
 						{/if}
 						{#if auth.isManager}
 							<RowAction onclick={() => (inviteVendor = v)}>{m('vendors.row.invite')}</RowAction>
+							<RowAction
+								ariaLabel={m('common.rowActionAria', {
+									action: m('vendors.row.portalUsers'),
+									name: v.name
+								})}
+								onclick={() => (portalUsersVendor = v)}
+							>
+								{m('vendors.row.portalUsers')}
+							</RowAction>
 						{/if}
 					</td>
 				</tr>
@@ -1150,6 +1163,14 @@
 		vendorName={inviteVendor.name}
 		onclose={() => (inviteVendor = null)}
 		oninvited={(result) => (inviteResult = result)}
+	/>
+{/if}
+
+{#if portalUsersVendor}
+	<VendorPortalUsersModal
+		vendorId={portalUsersVendor.id}
+		vendorName={portalUsersVendor.name}
+		onclose={() => (portalUsersVendor = null)}
 	/>
 {/if}
 

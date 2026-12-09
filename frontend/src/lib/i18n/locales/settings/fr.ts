@@ -1394,7 +1394,7 @@ export const messages = {
 
 	// Closing a workspace (Organization → Close workspace, decisions §306)
 	'org.close.title': "Fermer cet espace de travail",
-	'org.close.intro': "Fermer un espace de travail le supprime définitivement : ses factures, fournisseurs, documents et paramètres, ainsi que tous les comptes utilisateur qu’il contient. Utilisez cette option pour un espace de travail dont vous n’avez plus besoin, par exemple un essai que vous n’avez pas poursuivi. Sa fermeture libère les adresses e-mail de ses utilisateurs, qui peuvent alors être ajoutées à un autre espace de travail.",
+	'org.close.intro': "Fermer un espace de travail le supprime définitivement : ses factures, fournisseurs, documents et paramètres, ainsi que l’appartenance de chacun à cet espace. Un compte qui n’appartient qu’à cet espace de travail est supprimé avec lui, ce qui libère son adresse e-mail. Un compte qui appartient aussi à un autre espace de travail est conservé, avec sa connexion et ses autres espaces ; seul son accès à celui-ci prend fin. Utilisez cette option pour un espace de travail dont vous n’avez plus besoin, comme un essai créé puis abandonné.",
 	'org.close.checking': "Vérification de la possibilité de fermer cet espace de travail…",
 	'org.close.loadFailed': "Impossible de vérifier si cet espace de travail peut être fermé.",
 	'org.close.blockedTitle': "Cet espace de travail ne peut pas être fermé ici",

@@ -108,15 +108,19 @@ The welcome email carries the **Set your password** button (with the paste-this 
 
 ## Closing a workspace the signer-up no longer wants
 
-The address used at signup becomes that workspace's one account, and one address
-can belong to only one workspace (`docs/decisions.md` §291). A trial that is
-abandoned therefore holds its admin's address: if that person is later added to
-another workspace — their employer's, typically — the add is refused
-`email_in_other_workspace`. The way out is self-service, not support: they sign
-in to the abandoned workspace (**Forgot password** works if they never set one)
-and close it from **Organization → Close workspace**. Closing deletes the
-workspace and every account in it, through the operator's own deletion code, so
-the address is free at once.
+The address used at signup becomes an account homed in that workspace. Since
+#614 Phase 3 one account can belong to several workspaces, so when that person
+is later added to another workspace — their employer's, typically — the add
+invites their existing account rather than being refused (`docs/decisions.md`
+§703). Someone who would rather have the address free, or simply wants the
+abandoned trial gone, closes it themselves: they sign in to it (**Forgot
+password** works if they never set one) and close it from **Organization →
+Close workspace**. Closing deletes the workspace — its records, documents,
+settings and every membership in it — through the operator's own deletion
+code. An account that belongs only to that workspace is deleted with it, so its
+address is free at once. An account that also belongs to another workspace is
+kept: only its place in the closed one ends, and it is re-homed to its oldest
+other membership (decisions §713).
 
 It is a narrow door on purpose: a workspace that holds anything that must be
 kept — approved invoices, payments, other active users, a paid subscription and

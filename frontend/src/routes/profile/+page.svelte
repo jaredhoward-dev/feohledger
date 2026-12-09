@@ -12,6 +12,7 @@
 	import SettingsRail from '#lib/components/ui/SettingsRail.svelte';
 	import ThemePicker from '#lib/components/ui/ThemePicker.svelte';
 	import DelegationPanel from '#lib/components/profile/DelegationPanel.svelte';
+	import LeaveWorkspacePanel from '#lib/components/profile/LeaveWorkspacePanel.svelte';
 	import { SUPPORTED_LOCALES, LOCALE_LABELS, type Locale } from '#lib/i18n/locale.ts';
 	import { currentLocale, setLocale, m } from '#lib/i18n/store.svelte.ts';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
@@ -754,6 +755,10 @@
 						</div>
 					</form>
 				</section>
+				<!-- Ending this workspace's membership, the account's own act
+				     (decisions §703, §714): an account-level panel, so it sits
+				     under Account rather than in a rail entry of its own. -->
+				<LeaveWorkspacePanel />
 			{/if}
 
 			{#if section === 'password'}

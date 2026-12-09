@@ -164,6 +164,11 @@ class PortalUserResponse(BaseModel):
     full_name: str
     is_active: bool
     must_change_password: bool
+    # Whether the supplier has chosen a password yet. False after an invite or
+    # an AP reset until the emailed link is redeemed: the vendors page states
+    # it, so AP can tell a link that was never used from an account in use.
+    # Whether one is set, never anything about it.
+    password_set: bool = False
     last_login_at: datetime | None = None
     created_at: datetime
 

@@ -547,6 +547,7 @@ def test_caddyfile_serves_only_the_api_and_vanity_hosts() -> None:
     assert sites == [
         "{",
         "request_body {",  # inside the (api) snippet: the body cap, decisions §658
+        "reverse_proxy {",  # the (api) snippet's proxy; its upstream is imported (§710)
         "{$API_DOMAIN} {",
         "reverse_proxy https://{$APP_DOMAIN} {",
         "transport http {",
@@ -568,7 +569,7 @@ def test_the_vanity_snippet_keeps_api_on_the_vanity_host_and_proxies_the_spa() -
     # with the Host untouched.
     api_block = text.split("(api) {", 1)[1].split("\n}\n", 1)[0]
     assert "max_size 26MiB" in api_block
-    assert "reverse_proxy api:8000" in api_block
+    assert "reverse_proxy {\n\t\timport api-upstream.caddy" in api_block
     assert "header_up" not in api_block, "the API must see the vanity Host"
     spa_block = body.split("handle {", 1)[1]
     assert "reverse_proxy https://{$APP_DOMAIN} {" in spa_block
@@ -694,7 +695,11 @@ def _caddy_reload(
     deploy, seen = tmp_path / "deploy", tmp_path / "container"
     deploy.mkdir()
     seen.mkdir()
-    for name, text in {"Caddyfile": "site {}\n", "tenants.caddy": "acme.example {}\n"}.items():
+    for name, text in {
+        "Caddyfile": "site {}\n",
+        "tenants.caddy": "acme.example {}\n",
+        "api-upstream.caddy": "to api:8000\n",
+    }.items():
         (deploy / name).write_text(text)
         (seen / name).write_text("old\n" if name == stale else text)
     result = _lib(
@@ -713,7 +718,7 @@ def test_caddy_reloads_when_it_sees_the_config_on_disk(tmp_path: Path) -> None:
     assert "--force-recreate" not in calls
 
 
-@pytest.mark.parametrize("stale", ["Caddyfile", "tenants.caddy"])
+@pytest.mark.parametrize("stale", ["Caddyfile", "tenants.caddy", "api-upstream.caddy"])
 def test_caddy_is_recreated_when_a_mounted_file_is_a_stale_copy(tmp_path: Path, stale: str) -> None:
     """A file replaced by rename keeps its old inode in a single-file bind mount,
     and a reload would reload the old config and report success."""
@@ -745,6 +750,208 @@ def test_tenant_scripts_never_touch_caddy(script: str) -> None:
     assert not re.search(r"(grep|awk|sed)\b[^\n]*tenants\.caddy", code), script
     assert "feoh_caddy_reload" not in code
     assert "caddy reload" not in code
+
+
+# ── feoh_roll_api: the api side by side (issue #855, docs/decisions.md §710) ──
+#
+# A stub docker that keeps the api's containers in a file: `ps -q api` lists
+# the running ones, `ps -a -q api` every one, the `--scale` call adds a
+# container (or, with ROLL_UNHEALTHY, adds one and fails as `--wait` would),
+# and `stop` / `rm` take them away. Every `caddy reload` records the upstream
+# file Caddy is reloaded with, so a test reads what Caddy pointed at and when.
+
+ROLL_DOCKER_STUB = """#!/bin/sh
+printf '%s\\n' "$*" >> "$STUB_DIR/calls"
+cs="$STUB_DIR/containers"   # lines: <id> <running|exited>
+case "$*" in
+  *"config --services"*) printf '%s\\n' $SERVICES ;;
+  *"ps -a -q api"*) cut -d' ' -f1 "$cs" ;;
+  *"ps -q api"*) grep ' running$' "$cs" | cut -d' ' -f1 ;;
+  *"--scale api="*)
+    echo "new-api running" >> "$cs"
+    [ -z "${ROLL_UNHEALTHY:-}" ] || exit 1 ;;
+  "inspect -f {{.Name}} new-api") echo /feoh-prod-api-7 ;;
+  "inspect -f {{.Name}} old-api") echo /feoh-prod-api-6 ;;
+  "stop "*|"rm "*|"rm -f "*)
+    for id; do
+      case "$id" in stop|rm|-f) continue ;; esac
+      grep -v "^$id " "$cs" > "$cs.tmp"; mv "$cs.tmp" "$cs"
+    done ;;
+  "logs "*) echo "boot failed" ;;
+  *"exec -T caddy caddy reload"*)
+    printf 'RELOAD %s\\n' "$(grep '^to ' api-upstream.caddy)" >> "$STUB_DIR/calls" ;;
+  *"exec -T caddy cat /etc/caddy/"*)
+    for arg; do last=$arg; done
+    cat "${last##*/}" ;;
+esac
+exit 0
+"""
+
+
+def _roll(
+    tmp_path: Path, containers: str, *, unhealthy: bool = False, body: str = "feoh_roll_api"
+) -> tuple[subprocess.CompletedProcess[str], list[str], Path]:
+    deploy = tmp_path / "deploy"
+    deploy.mkdir()
+    for name in ("Caddyfile", "tenants.caddy"):
+        (deploy / name).write_text("site {}\n")
+    (deploy / "api-upstream.caddy").write_text("to api:8000\n")
+    (tmp_path / "containers").write_text(containers)
+    result = _lib(
+        f"COMPOSE=(docker compose -f compose.prod.yml)\n{body}",
+        deploy,
+        path=_with_stub(tmp_path, "docker", ROLL_DOCKER_STUB),
+        STUB_DIR=str(tmp_path),
+        SERVICES="postgres redis api caddy",
+        ROLL_UNHEALTHY="1" if unhealthy else "",
+    )
+    return result, (tmp_path / "calls").read_text().splitlines(), deploy
+
+
+def _index(calls: list[str], needle: str) -> int:
+    return next(i for i, c in enumerate(calls) if needle in c)
+
+
+def test_the_new_api_starts_beside_the_old_and_caddy_moves_before_the_old_stops(
+    tmp_path: Path,
+) -> None:
+    result, calls, deploy = _roll(tmp_path, "old-api running\n")
+
+    assert result.returncode == 0, result.stderr
+    scale = _index(calls, "--scale api=")
+    # Beside the running one, built from the current image, the rest untouched,
+    # and only once its own healthcheck passes.
+    assert (
+        "compose -f compose.prod.yml up -d --no-deps --no-recreate --scale api=2 "
+        "--wait --wait-timeout 300 api"
+    ) in calls[scale]
+    # Pinned to the running container while the new one boots (Docker's DNS
+    # would answer `api` with both), switched to the new one once healthy,
+    # and back to the service name once the old one is gone.
+    pin = calls.index("RELOAD to feoh-prod-api-6:8000")
+    switch = calls.index("RELOAD to feoh-prod-api-7:8000")
+    stop = calls.index("stop old-api")
+    back = calls.index("RELOAD to api:8000")
+    assert pin < scale < switch < stop < back, calls
+    assert calls.index("rm old-api") > stop
+    # No -t: the container's own stop_grace_period decides how long it drains.
+    assert not any(c.startswith("stop -t") for c in calls)
+    # The steady state names the service, never a container.
+    assert (deploy / "api-upstream.caddy").read_text().endswith("to api:8000\n")
+    assert (tmp_path / "containers").read_text() == "new-api running\n"
+    assert "feoh-prod-api-7 is serving" in result.stdout
+
+
+def test_a_new_api_that_never_comes_healthy_is_removed_and_the_old_keeps_serving(
+    tmp_path: Path,
+) -> None:
+    result, calls, deploy = _roll(tmp_path, "old-api running\n", unhealthy=True)
+
+    assert result.returncode != 0
+    assert "rm -f new-api" in calls
+    assert "stop old-api" not in calls
+    reloads = [c for c in calls if c.startswith("RELOAD")]
+    assert reloads == ["RELOAD to feoh-prod-api-6:8000", "RELOAD to api:8000"], reloads
+    assert (deploy / "api-upstream.caddy").read_text().endswith("to api:8000\n")
+    assert (tmp_path / "containers").read_text() == "old-api running\n"
+    assert "previous container is still serving" in result.stderr
+    assert "boot failed" in result.stderr, "the new container's log is shown"
+
+
+def test_a_stopped_api_container_is_removed_before_the_scale_up_not_restarted(
+    tmp_path: Path,
+) -> None:
+    result, calls, _ = _roll(tmp_path, "old-api running\ndead-api exited\n")
+
+    assert result.returncode == 0, result.stderr
+    assert _index(calls, "rm -f dead-api") < _index(calls, "--scale api=2 ")
+    assert (tmp_path / "containers").read_text() == "new-api running\n"
+
+
+def test_the_first_api_container_is_simply_started(tmp_path: Path) -> None:
+    result, calls, _ = _roll(tmp_path, "")
+
+    assert result.returncode == 0, result.stderr
+    assert any("--scale api=1 " in c for c in calls)
+    assert not any(c.startswith("stop ") for c in calls)
+    assert calls.count("RELOAD to api:8000") == 1
+
+
+def test_the_services_beside_the_api_come_up_without_touching_it(tmp_path: Path) -> None:
+    result, calls, _ = _roll(tmp_path, "", body="feoh_up_beside_api")
+
+    assert result.returncode == 0, result.stderr
+    [up] = [c for c in calls if " up " in f" {c} "]
+    assert up.endswith("up -d --no-deps --wait --wait-timeout 300 postgres redis caddy"), up
+
+
+def test_the_services_beside_the_api_refuse_an_empty_list(tmp_path: Path) -> None:
+    """`up` with no service named means every service, the api included."""
+    deploy = tmp_path / "deploy"
+    deploy.mkdir()
+    (tmp_path / "containers").write_text("")
+    result = _lib(
+        "COMPOSE=(docker compose -f compose.prod.yml)\nfeoh_up_beside_api",
+        deploy,
+        path=_with_stub(tmp_path, "docker", ROLL_DOCKER_STUB),
+        STUB_DIR=str(tmp_path),
+        SERVICES="api",
+    )
+    assert result.returncode != 0
+    assert not any(" up " in f" {c} " for c in (tmp_path / "calls").read_text().splitlines())
+
+
+def test_the_upstream_file_is_rewritten_in_place(tmp_path: Path) -> None:
+    """A single-file bind mount pins the inode, so a rename would leave Caddy
+    reading the old upstream (feoh_caddy_reload would then recreate it)."""
+    (tmp_path / "api-upstream.caddy").write_text("to x:8000\n")
+    inode = (tmp_path / "api-upstream.caddy").stat().st_ino
+    result = _lib('feoh_api_upstream "api:8000"', tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / "api-upstream.caddy").stat().st_ino == inode
+    assert (tmp_path / "api-upstream.caddy").read_text().endswith("\nto api:8000\n")
+
+
+def test_compose_lets_the_api_run_twice_and_drain_on_stop() -> None:
+    api = _compose()["services"]["api"]
+    # Two containers of one service cannot share a name or a host port.
+    assert "container_name" not in api
+    assert "ports" not in api
+    grace = re.fullmatch(r"(\d+)s", api["stop_grace_period"])
+    assert grace, api.get("stop_grace_period")
+    # uvicorn's request drain + the lifespan's job drain + its 10 s of flushes
+    # must end before Docker's SIGKILL (backend/Dockerfile, background_drain).
+    from app.services.background_drain import BACKGROUND_DRAIN_TIMEOUT_SECONDS
+
+    cmd = (REPO_ROOT / "backend" / "Dockerfile").read_text()
+    http = re.search(r'"--timeout-graceful-shutdown", "(\d+)"', cmd)
+    assert http, "uvicorn's graceful shutdown is uncapped"
+    # At least 5 s left over for the sweep cancellation and the engine disposal.
+    assert int(http.group(1)) + BACKGROUND_DRAIN_TIMEOUT_SECONDS + 10 + 5 <= int(grace.group(1))
+    caddy = _compose()["services"]["caddy"]
+    assert "./api-upstream.caddy:/etc/caddy/api-upstream.caddy:ro" in caddy["volumes"]
+
+
+def test_the_api_snippet_imports_its_upstream_and_retries_a_failed_dial() -> None:
+    text = CADDYFILE.read_text()
+    snippet = text.split("(api) {", 1)[1].split("\n}\n", 1)[0]
+    assert "max_size 26MiB" in snippet, "the request-body cap is gone"
+    proxy = snippet.split("reverse_proxy {", 1)[1]
+    assert "import api-upstream.caddy" in proxy
+    assert re.search(r"lb_try_duration \d+s", proxy)
+    assert re.search(r"lb_try_interval \d+ms", proxy)
+    # No upstream is written in the Caddyfile itself: the file decides.
+    assert "api:8000" not in snippet
+    # Not passive health: with one upstream, a single failure would mark it
+    # down and fail every request for fail_duration.
+    assert "fail_duration" not in snippet
+
+
+def test_deploy_resets_the_upstream_before_anything_is_brought_up() -> None:
+    code = _code()
+    reset = code.index('feoh_api_upstream "$FEOH_API_SERVICE_UPSTREAM"')
+    assert reset < code.index('"${COMPOSE[@]}" build api')
+    assert "up -d --wait" not in code, "a plain `up` would recreate the api in place"
 
 
 # ── feoh_smoke_check ─────────────────────────────────────────────────────────
@@ -810,14 +1017,16 @@ def test_deploy_prunes_before_the_roll_and_ends_with_the_smoke_check() -> None:
     code = _code()
     prune = code.index('feoh_prune_platform_hosts "$APP_DOMAIN"')
     build = code.index('"${COMPOSE[@]}" build api')
-    roll = code.index("up -d --wait --wait-timeout 300")
+    beside = code.index("feoh_up_beside_api ||")
     reload_ = code.index("feoh_caddy_reload ||")
+    roll = code.index("feoh_roll_api ||")
     smoke = code.index("./smoke.sh --vm ||")
     extraction = code.index("exec -T api python scripts/smoke_extraction.py; then")
     done = code.index('echo "deploy complete')
-    assert prune < build < roll < reload_ < smoke < extraction < done, (
-        "the host list is pruned before the roll recreates Caddy, and the deploy ends "
-        "by proving the stack serves, then that its real AI extraction works"
+    assert prune < build < beside < reload_ < roll < smoke < extraction < done, (
+        "the host list is pruned before Caddy is brought up or reloaded, Caddy takes "
+        "its config before the api roll reloads it, and the deploy ends by proving the "
+        "stack serves, then that its real AI extraction works"
     )
     # The smoke checks are the LAST steps (#575): nothing that could still
     # change what is served runs after them — only the extraction smoke, which
@@ -843,7 +1052,15 @@ if [ -n "${STUB_FAIL:-}" ]; then
   case "$*" in *"$STUB_FAIL"*) exit 1 ;; esac
 fi
 case "$*" in
-  *"up -d --wait --wait-timeout 300"*)
+  *"config --services"*) printf 'postgres\\nredis\\napi\\ncaddy\\n' ;;
+  # One api container runs until the side-by-side scale-up adds a second.
+  *"ps -a -q api"*|*"ps -q api"*)
+    echo old-api
+    [ -e "$STUB_DIR/scaled" ] && echo new-api ;;
+  *"--scale api="*) : > "$STUB_DIR/scaled" ;;
+  *"inspect -f {{.Name}} new-api"*) echo /feoh-prod-api-2 ;;
+  *"inspect -f {{.Name}} old-api"*) echo /feoh-prod-api-1 ;;
+  *"up -d --no-deps --wait --wait-timeout 300"*)
     n=$(grep -c 'import spa' "$REPO/deploy/tenants.caddy")
     echo "AT-ROLL $n spa block(s)" >> "$STUB_DIR/calls" ;;
   *"exec -T caddy cat /etc/caddy/"*)
@@ -955,6 +1172,7 @@ class Stack:
     ) -> subprocess.CompletedProcess[str]:
         (self.root / "calls").write_text("")
         (self.root / "curl_calls").write_text("")
+        (self.root / "scaled").unlink(missing_ok=True)
         return subprocess.run(
             ["bash", str(self.deploy / "deploy.sh"), "--no-pull", *args],
             capture_output=True,
@@ -1022,6 +1240,25 @@ def test_the_first_deploy_of_this_layout_prunes_the_legacy_host_list_before_the_
     assert stack.curled() >= {"https://shop.acmecorp.com/"}
 
 
+def test_a_deploy_rolls_the_api_side_by_side_and_recreates_nothing_else(stack: Stack) -> None:
+    """Issue #855: no `up` that names (or, naming nothing, means) the api; the
+    api is scaled up beside the running one, Caddy switched, the old stopped."""
+    result = stack.run()
+
+    assert result.returncode == 0, result.stderr
+    calls = stack.calls()
+    ups = [c for c in calls if " up " in f" {c} "]
+    beside_args = "up -d --no-deps --wait --wait-timeout 300 postgres redis caddy"
+    beside = [c for c in ups if c.endswith(beside_args)]
+    assert len(beside) == 1, ups
+    [scale] = [c for c in ups if "--scale api=2" in c]
+    assert "--no-deps --no-recreate" in scale
+    others = [c for c in ups if c not in (beside[0], scale)]
+    assert all(c.endswith("up -d postgres redis") for c in others), ups
+    assert calls.index(beside[0]) < calls.index(scale) < calls.index("stop old-api")
+    assert (stack.deploy / "api-upstream.caddy").read_text().endswith("to api:8000\n")
+
+
 def test_a_missing_host_list_is_seeded_from_the_example(stack: Stack) -> None:
     result = stack.run()
     assert result.returncode == 0, result.stderr
@@ -1071,7 +1308,7 @@ def test_a_failed_build_or_migration_fails_the_deploy_before_the_roll(
     result = stack.run(fail=fail)
 
     assert result.returncode != 0
-    assert not any("up -d --wait --wait-timeout 300" in c for c in stack.calls())
+    assert not any("up -d --no-deps" in c or "--scale api=" in c for c in stack.calls())
     assert "deploy complete" not in result.stdout
 
 
@@ -1085,7 +1322,7 @@ def test_a_deploy_ends_with_the_extraction_smoke_in_the_live_api_container(
     smoke = [
         i for i, c in enumerate(calls) if "exec -T api python scripts/smoke_extraction.py" in c
     ]
-    roll = [i for i, c in enumerate(calls) if "up -d --wait --wait-timeout 300" in c]
+    roll = [i for i, c in enumerate(calls) if "--scale api=" in c]
     assert len(smoke) == 1 and roll and roll[0] < smoke[0]
     # Inside the serving container (exec), not a fresh one (run --rm).
     assert "run --rm api python scripts/smoke_extraction.py" not in "\n".join(calls)

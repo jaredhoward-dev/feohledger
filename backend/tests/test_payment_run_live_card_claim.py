@@ -204,3 +204,58 @@ async def test_card_minted_after_the_run_is_built_stops_a_non_card_dispatch(real
         assert payment.status == "failed"
         assert payment.failure_reason == "invoice_has_live_card"
         assert payment.provider_payment_id is None
+
+
+async def test_a_card_cancelled_while_a_run_converges_on_it_is_not_booked_paid(realdb, monkeypatch):
+    """A `virtual_card` run converging on a generated card read it unlocked, so
+    a hand cancel committed in between (the Cards tab's Cancel card, decisions
+    §712) was invisible: the link waited out the cancel's row lock, then the
+    payment was booked `completed` and the invoice `payment_scheduled` on a card
+    the provider had closed, and the vendor was never paid. The converge now
+    re-reads the card under its row lock and fails the payment instead."""
+    import app.services.card_issuance as card_issuance
+
+    info = realdb.info("a")
+    mk = realdb.sessionmaker("a")
+    invoice_id, _ = await _seed(mk, info.org_id, number="CARDCLM-RACE", amount=Decimal("1000.00"))
+    await _mint_card(mk, info.org_id, invoice_id)
+
+    real_find = card_issuance.find_live_card_for_invoice
+
+    async def find_then_cancel(db, inv_id):
+        card = await real_find(db, inv_id)
+        if card is not None and str(inv_id) == invoice_id:
+            # The cancel commits between the run's unlocked read and its link.
+            async with mk() as other:
+                row = await other.get(VirtualCard, card.id)
+                row.status = "cancelled"
+                await other.commit()
+        return card
+
+    monkeypatch.setattr(card_issuance, "find_live_card_for_invoice", find_then_cancel)
+
+    async with realdb.client(key="a", role="admin") as c:
+        run_resp = await c.post(
+            "/api/payments/runs",
+            json={"items": [{"invoice_id": invoice_id, "method": "virtual_card"}]},
+        )
+        assert run_resp.status_code == 201, run_resp.text
+        run_id = run_resp.json()["id"]
+    async with realdb.client(key="a", role="ap_manager") as c2:
+        exec_resp = await c2.post(f"/api/payments/runs/{run_id}/execute")
+        assert exec_resp.status_code == 200, exec_resp.text
+        assert exec_resp.json()["payments_completed"] == 0
+
+    async with mk() as s:
+        payment = (
+            await s.execute(select(Payment).where(Payment.invoice_id == invoice_id))
+        ).scalar_one()
+        assert payment.status == "failed"
+        assert payment.failure_reason == "card_issuance_conflict"
+        card = (
+            await s.execute(select(VirtualCard).where(VirtualCard.invoice_id == invoice_id))
+        ).scalar_one()
+        assert card.status == "cancelled"
+        assert card.payment_id is None
+        invoice = await s.get(Invoice, invoice_id)
+        assert invoice.status != InvoiceStatus.payment_scheduled

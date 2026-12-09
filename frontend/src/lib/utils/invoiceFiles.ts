@@ -11,8 +11,13 @@
  * (`backend/docs/e-invoicing.md`) — could not be chosen in the file dialog at all,
  * and the one extraction path that works on a fresh production install with no
  * provider key was unreachable from the UI (#575).
+ *
+ * Both TIFF spellings are listed: a scanner's default is often `.tif`, the
+ * browser sends `image/tiff` for either, and the server's list is MIME-based —
+ * so listing `.tiff` alone refused nothing the server would and still kept the
+ * file out of the dialog and off the drop target.
  */
-export const INVOICE_FILE_ACCEPT = '.pdf,.png,.jpg,.jpeg,.tiff,.xml';
+export const INVOICE_FILE_ACCEPT = '.pdf,.png,.jpg,.jpeg,.tif,.tiff,.xml';
 
 /** Whether ``file``'s extension is one {@link INVOICE_FILE_ACCEPT} offers —
  *  the check a picker's `accept` makes, for a file dropped on the page, which

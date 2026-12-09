@@ -463,6 +463,54 @@ async def test_closing_an_abandoned_trial_releases_its_address(realdb, trial):
         await c.delete(f"/api/admin/users/{accepted.json()['id']}")
 
 
+async def test_an_owner_who_also_belongs_elsewhere_keeps_their_account(realdb, trial):
+    """The trial's owner later joined another workspace with the same address
+    (#614 Phase 3, decisions §703), so their account is homed in the trial and
+    shared. The closure used to hand that account to `delete_tenant`, which
+    refuses a shared account, and fail part-way after sealing the trail, on
+    every retry. Now it ends the owner's place in the trial the way leaving
+    does: the account is re-homed and survives with its other membership, and
+    only the workspace and the membership in it are deleted."""
+    from app.models.membership import Membership
+
+    org_id = trial["result"].organization_id
+    owner_id = trial["result"].user_id
+    other_org = realdb.info("b").org_id
+    async with realdb.control_sessionmaker()() as s:
+        owner = await s.get(User, owner_id)
+        await add_member(s, owner, organization_id=other_org)
+        await s.commit()
+
+    try:
+        resp = await _close(realdb, trial["slug"])
+        assert resp.status_code == 200, resp.text
+
+        assert not await _org_exists(realdb, org_id)
+        assert (await _closure_row(realdb, org_id)).status == CLOSURE_COMPLETED
+        async with realdb.control_sessionmaker()() as s:
+            kept = await s.get(User, owner_id)
+            assert kept is not None, "the closure deleted an account another workspace uses"
+            assert kept.organization_id == other_org
+            orgs = (
+                (
+                    await s.execute(
+                        select(Membership.organization_id).where(Membership.user_id == owner_id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            assert orgs == [other_org]
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                delete(WorkspaceClosure).where(WorkspaceClosure.organization_id == org_id)
+            )
+            await s.execute(delete(Membership).where(Membership.user_id == owner_id))
+            await s.execute(delete(User).where(User.id == owner_id))
+            await s.commit()
+
+
 async def test_the_closed_workspaces_token_is_dead(realdb, trial):
     async with realdb.client(key="t", role="admin") as c:
         assert (

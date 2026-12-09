@@ -49,7 +49,14 @@ from app.services.card_adapters.mock_adapter import (
     MOCK_WEBHOOK_LOCAL_SECRET,
     MOCK_WEBHOOK_PROVIDER,
 )
-from app.services.card_issuance import CARD_SPENT_STATUSES, CardSkip
+from app.services.card_issuance import (
+    CARD_CANCEL_ALREADY_CANCELLED,
+    CARD_CANCEL_PAYMENT_LIVE,
+    CARD_CANCEL_SPENT,
+    CARD_SPENT_STATUSES,
+    CardSkip,
+    card_cancel_refusal,
+)
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.currency_conversion import (
     card_currency_sql,
@@ -580,7 +587,10 @@ async def _require_card_adapter(org: Organization):
 
 
 def _card_response(
-    card: VirtualCard, invoice: Invoice | None = None, vendor: Vendor | None = None
+    card: VirtualCard,
+    invoice: Invoice | None = None,
+    vendor: Vendor | None = None,
+    payment_status: str | None = None,
 ) -> CardResponse:
     return CardResponse(
         id=str(card.id),
@@ -600,6 +610,8 @@ def _card_response(
         created_at=card.created_at.isoformat() if card.created_at else "",
         vendor_name=invoice.vendor_name if invoice else (vendor.name if vendor else None),
         invoice_number=invoice.invoice_number if invoice else None,
+        payment_id=str(card.payment_id) if card.payment_id else None,
+        cancel_refusal=card_cancel_refusal(card.status, payment_status),
     )
 
 
@@ -611,8 +623,13 @@ async def list_cards(
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_CFO)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
+    # The minting payment's status rides along (many-to-one, so the outer join
+    # adds no rows) for the row's `cancel_refusal` — the same rule the cancel
+    # endpoint applies (`card_issuance.card_cancel_refusal`).
     query = apply_entity_scope(
-        select(VirtualCard, Invoice).outerjoin(Invoice, VirtualCard.invoice_id == Invoice.id),
+        select(VirtualCard, Invoice, Payment.status)
+        .outerjoin(Invoice, VirtualCard.invoice_id == Invoice.id)
+        .outerjoin(Payment, VirtualCard.payment_id == Payment.id),
         VirtualCard,
         entity_id,
     )
@@ -631,7 +648,7 @@ async def list_cards(
     rows = result.all()
 
     return CardListResponse(
-        items=[_card_response(card, inv) for card, inv in rows],
+        items=[_card_response(card, inv, payment_status=ps) for card, inv, ps in rows],
         total=int(total),
         page=pagination.page,
         page_size=pagination.page_size,
@@ -1307,10 +1324,15 @@ async def cancel_card(
     open. Net effect on the four system roles: `admin` and `cfo` keep it,
     `ap_manager` loses it, `ap_clerk` never had it.
 
-    Nothing in the UI regresses — the route is deliberately unwired
-    (`docs/decisions.md` §96): a standalone Cancel is reachable on a LIVE payment,
-    where it would kill the card while that payment and its invoice still claim
-    money is in flight. The supported remedy sits ON the void.
+    **A card minted for a LIVE payment is refused** (409
+    `card_cancel_payment_live`): closing it alone would leave that payment and
+    its invoice claiming money is in flight on a dead rail, the half-reversal
+    `docs/decisions.md` §96 refused — the remedy is the payment void, which
+    closes the card too. What this route is for is a card no live payment names:
+    one minted directly by `POST /api/cards/generate` (§346), which books no
+    `Payment`, or one left live behind a payment already voided. The web Cards
+    tab offers it exactly there, off the list's `cancel_refusal` — the same
+    `card_issuance.card_cancel_refusal` rule as below (§712).
     """
     await ensure_in_entity_scope(db, VirtualCard, card_id, entity_id, detail="Card not found")
     # Locked FOR UPDATE, and every status check below reads the locked row. The
@@ -1330,8 +1352,25 @@ async def cancel_card(
     card = result.scalar_one_or_none()
     if not card:
         raise HTTPException(status_code=404, detail="Card not found")
-    if card.status in CARD_SPENT_STATUSES or card.status == "cancelled":
-        raise HTTPException(status_code=409, detail=f"Cannot cancel card in '{card.status}' status")
+    # The minting payment's status, read in this transaction after the card
+    # lock: a void of that payment takes the same card row lock
+    # (`api/payments._cancel_card_for_void`), so it cannot slip between here
+    # and the provider call.
+    payment_status = (
+        (
+            await db.execute(select(Payment.status).where(Payment.id == card.payment_id))
+        ).scalar_one_or_none()
+        if card.payment_id is not None
+        else None
+    )
+    refusal = card_cancel_refusal(card.status, payment_status)
+    if refusal in (CARD_CANCEL_SPENT, CARD_CANCEL_ALREADY_CANCELLED):
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(
+                refusal, f"Cannot cancel card in '{card.status}' status", status=card.status
+            ),
+        )
     from app.services import card_transaction_memory as card_memory
 
     if await card_memory.settlement_refused(db, card):
@@ -1347,6 +1386,18 @@ async def cancel_card(
                 "A settlement on this card was refused because it stated no usable amount, "
                 "so money may have moved on it. Reconcile the card with the provider before "
                 "cancelling it.",
+            ),
+        )
+    # After the refused-settlement check: such a card may already be spent and
+    # the void would not close it either, so that sentence is the one to act on.
+    if refusal == CARD_CANCEL_PAYMENT_LIVE:
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(
+                CARD_CANCEL_PAYMENT_LIVE,
+                "This card pays a payment that is still live. Void that payment instead: "
+                "the void closes the card and reverses the books together.",
+                payment_id=str(card.payment_id),
             ),
         )
 
@@ -1370,12 +1421,18 @@ async def cancel_card(
             "[cards] provider cancel raised for card %s: %s", card.id, exc.__class__.__name__
         )
         raise HTTPException(
-            status_code=502, detail="Card provider is unavailable; please retry."
+            status_code=502,
+            detail=coded_refusal(
+                CARD_CANCEL_UNCONFIRMED, "Card provider is unavailable; please retry."
+            ),
         ) from None
     if not cancelled_ok:
         raise HTTPException(
             status_code=502,
-            detail="Card provider did not confirm cancellation; please retry.",
+            detail=coded_refusal(
+                CARD_CANCEL_UNCONFIRMED,
+                "Card provider did not confirm cancellation; please retry.",
+            ),
         )
     prior_status = card.status
     card.status = "cancelled"
@@ -1394,7 +1451,15 @@ async def cancel_card(
         action="card.cancelled",
         entity_type="virtual_card",
         entity_id=card.id,
-        details={"last_four": card.last_four, "from": prior_status, "to": "cancelled"},
+        # `via` + `payment_id` as the void's card leg writes them, so a hand
+        # cancel of a card left behind a voided payment reads like that leg.
+        details={
+            "last_four": card.last_four,
+            "from": prior_status,
+            "to": "cancelled",
+            "via": "card_cancel",
+            **({"payment_id": str(card.payment_id)} if card.payment_id else {}),
+        },
     )
 
     await db.commit()
@@ -1534,6 +1599,9 @@ _UNAPPLIED_CLEARING_REASONS = frozenset({"provider_single_settlement", "no_amoun
 #: The coded 409 `POST /api/cards/{id}/cancel` answers for a card a refused
 #: settlement may have spent (decisions §562).
 CARD_CANCEL_SETTLEMENT_REFUSED = "card_cancel_settlement_refused"
+#: The coded 502 it answers when the provider raised or did not confirm the
+#: close: nothing was recorded and the card may still be live, so retry.
+CARD_CANCEL_UNCONFIRMED = "card_cancel_unconfirmed"
 
 
 async def _open_card_reconciliation_flag(

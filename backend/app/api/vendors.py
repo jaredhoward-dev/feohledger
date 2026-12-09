@@ -2622,6 +2622,7 @@ def _vendor_user_response(vu: VendorUser) -> PortalUserResponse:
         full_name=vu.full_name,
         is_active=vu.is_active,
         must_change_password=vu.must_change_password,
+        password_set=vu.hashed_password is not None,
         last_login_at=vu.last_login_at,
         created_at=vu.created_at,
     )

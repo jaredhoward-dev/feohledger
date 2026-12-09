@@ -182,5 +182,19 @@ export const messages = {
 	'marketing.download.iphoneHeading': "iPhone",
 	'marketing.download.iphone': "{product} pour iPhone arrive sur l’App Store.",
 	'marketing.download.privacy': "Cliquer sur le bouton de téléchargement télécharge l’application depuis GitHub, qui héberge le fichier ; GitHub voit alors votre adresse IP. Tant que vous ne cliquez pas, cette page ne contacte pas GitHub.",
-	'marketing.download.home': "Aller sur {product}"
+	'marketing.download.home': "Aller sur {product}",
+
+	// ── Public website pages (docs/decisions.md §711) ───────────────────
+	"marketing.footer.bookkeepingFirms": "Pour les cabinets comptables",
+	"marketing.footer.multiClient": "Fournisseurs multi-clients",
+	"marketing.footer.emailApproval": "Approuver les factures par e-mail",
+	"marketing.seo.homeTitle": "FeohLedger — Logiciel d’automatisation de la comptabilité fournisseurs",
+	"marketing.seo.homeDescription": "L’IA lit vos factures, les approbations suivent vos règles et les factures approuvées sont comptabilisées dans QuickBooks Online, Xero et vos autres logiciels comptables. Des forfaits mensuels fixes, utilisateurs illimités.",
+	"marketing.seo.pricingTitle": "Tarifs — FeohLedger, logiciel de comptabilité fournisseurs",
+	"marketing.seo.pricingDescription": "Des forfaits mensuels fixes par espace de travail, utilisateurs illimités, à commencer par un forfait gratuit. Voyez ce que comprend chaque forfait et ce qui se passe au-delà de son quota de factures lues par l’IA.",
+	"marketing.pricingPage.heading": "Tarifs du logiciel de comptabilité fournisseurs",
+	"marketing.pricingPage.lede": "Chaque forfait est un prix mensuel fixe par espace de travail, utilisateurs illimités. Commencez gratuitement et changez de forfait quand il vous en faut plus.",
+	"marketing.landingPage.englishOnly": "Cette page est en anglais.",
+	"marketing.landingPage.questions": "Questions",
+	"marketing.landingPage.related": "À lire ensuite"
 } satisfies MarketingMessages;

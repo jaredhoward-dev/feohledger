@@ -36,6 +36,7 @@
 	// another workspace). Information, not a failure: it renders as a neutral
 	// notice in a polite live region, and a submit clears it.
 	let notice = $state('');
+	let noticeOffersLookup = $state(false);
 	// The session token lives in localStorage; where the browser blocks it a
 	// sign-in cannot last, so say so rather than fail silently (decisions §514).
 	// Read on mount: there is no storage to ask while the page is built.
@@ -105,6 +106,8 @@
 		// that ran out while nobody was at the keyboard (the session keeper).
 		const noticeKey = loginNoticeKey(page.url.searchParams);
 		if (noticeKey) notice = m(noticeKey);
+		// Someone who just left this workspace needs another one's address.
+		noticeOffersLookup = noticeKey === 'auth.login.leftWorkspace';
 		// A tenant is configured for at most one protocol; query both — at once,
 		// not one after the other — and render whichever is enabled. Both are
 		// non-fatal: a failed call leaves password sign-in, as before. On the
@@ -211,7 +214,12 @@
 				<div class="info storage-blocked">{m('auth.login.storageBlocked')}</div>
 			{/if}
 			{#if notice}
-				<div class="info">{notice}</div>
+				<div class="info">
+					<span>{notice}</span>
+					{#if noticeOffersLookup && lookupUrl}
+						<a class="own-workspace-link" href={lookupUrl}>{m('auth.login.findWorkspace')}</a>
+					{/if}
+				</div>
 			{/if}
 		</div>
 

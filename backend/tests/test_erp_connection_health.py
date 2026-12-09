@@ -10,6 +10,7 @@ faked at their seams, which have their own suites.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
@@ -180,3 +181,131 @@ async def test_the_sweep_counts_one_orgs_failure_and_carries_on(realdb, monkeypa
     with patch.object(health, "notify_org_admins", AsyncMock(side_effect=RuntimeError("smtp"))):
         result = await health.run_connection_health_once(now=NOW)
     assert result.failures >= 1
+
+
+# ── Two replicas at once (a deploy runs two api containers, decisions §710) ──
+
+
+async def _race(realdb, *, now=NOW) -> tuple[list, AsyncMock]:
+    """Two sweeps check the same connection concurrently; the first to claim
+    is held inside its send until the second has decided."""
+    gate = asyncio.Event()
+    calls: list = []
+
+    async def send(org, rendered, **_):
+        calls.append(rendered)
+        await gate.wait()
+        return True
+
+    notify = AsyncMock(side_effect=send)
+    results = [health.ConnectionHealthResult(), health.ConnectionHealthResult()]
+    with (
+        patch.object(health, "notify_org_admins", notify),
+        patch.object(health.erp_oauth, "get_access_token", AsyncMock(return_value="tok")),
+        patch.object(health, "_resolved_erp", AsyncMock(return_value={"x": 1})),
+    ):
+        first = asyncio.create_task(
+            health.check_connection(await _org(realdb), now=now, result=results[0])
+        )
+        # The first sweep is inside its send once it has been called.
+        while not calls:
+            await asyncio.sleep(0.01)
+        second = asyncio.create_task(
+            health.check_connection(await _org(realdb), now=now, result=results[1])
+        )
+        # A second sweep that sends would block in its send too; bound that
+        # wait so the bug fails the count below instead of hanging the test.
+        await asyncio.wait({second}, timeout=5)
+        gate.set()
+        await asyncio.gather(first, second)
+    return results, notify
+
+
+async def test_two_sweeps_at_once_send_one_expiry_notice(realdb, monkeypatch):
+    monkeypatch.setattr(settings, "erp_connection_keepalive_days", 0)
+    await _connect(realdb, refresh_token_expires_at=(NOW + timedelta(days=20)).isoformat())
+
+    results, notify = await _race(realdb)
+
+    assert notify.await_count == 1
+    assert sum(r.expiry_notices for r in results) == 1
+    oauth = await _oauth(realdb)
+    assert oauth[health.EXPIRY_NOTICE_KEY]["lead_days"] == 30
+    assert health.NOTICE_CLAIM_KEY not in oauth
+
+
+async def test_two_sweeps_at_once_send_one_reconnect_notice(realdb):
+    await _connect(
+        realdb,
+        needs_reconnect=True,
+        reconnect_reason=erp_oauth.RECONNECT_REVOKED,
+        refresh_token_expires_at=(NOW + timedelta(days=50)).isoformat(),
+    )
+
+    results, notify = await _race(realdb)
+
+    assert notify.await_count == 1
+    assert sum(r.reconnect_notices for r in results) == 1
+    oauth = await _oauth(realdb)
+    assert oauth[health.RECONNECT_NOTICE_KEY] == "conn-1"
+    assert health.NOTICE_CLAIM_KEY not in oauth
+
+
+async def test_a_failed_send_gives_the_claim_back_and_the_next_tick_sends(realdb, monkeypatch):
+    monkeypatch.setattr(settings, "erp_connection_keepalive_days", 0)
+    await _connect(realdb, refresh_token_expires_at=(NOW + timedelta(days=20)).isoformat())
+    with (
+        patch.object(health, "notify_org_admins", AsyncMock(side_effect=RuntimeError("smtp"))),
+        pytest.raises(RuntimeError),
+    ):
+        await health.check_connection(
+            await _org(realdb), now=NOW, result=health.ConnectionHealthResult()
+        )
+    oauth = await _oauth(realdb)
+    assert health.NOTICE_CLAIM_KEY not in oauth
+    assert health.EXPIRY_NOTICE_KEY not in oauth
+
+    result, notify, _ = await _check(realdb)
+    assert result.expiry_notices == 1 and notify.await_count == 1
+
+
+async def test_a_live_claim_holds_off_a_second_sweep_and_a_stale_one_is_retaken(
+    realdb, monkeypatch
+):
+    """A replica that died between its claim and its record leaves the claim:
+    it blocks others while fresh, and the notice is sent once it is stale."""
+    monkeypatch.setattr(settings, "erp_connection_keepalive_days", 0)
+    claimed_at = NOW - timedelta(minutes=10)
+    await _connect(
+        realdb,
+        refresh_token_expires_at=(NOW + timedelta(days=20)).isoformat(),
+        **{
+            health.NOTICE_CLAIM_KEY: {
+                "token": "dead-replica",
+                "key": health.EXPIRY_NOTICE_KEY,
+                "claimed_at": claimed_at.isoformat(),
+            }
+        },
+    )
+
+    result, notify, _ = await _check(realdb)
+    assert notify.await_count == 0 and result.expiry_notices == 0
+
+    later = claimed_at + health.NOTICE_CLAIM_STALE + timedelta(minutes=1)
+    result, notify, _ = await _check(realdb, now=later)
+    assert notify.await_count == 1 and result.expiry_notices == 1
+    oauth = await _oauth(realdb)
+    assert health.NOTICE_CLAIM_KEY not in oauth
+    assert oauth[health.EXPIRY_NOTICE_KEY]["lead_days"] == 30
+
+
+async def test_the_metadata_editor_refuses_a_key_the_refresher_owns(realdb):
+    await _connect(realdb, refresh_token_expires_at=(NOW + timedelta(days=20)).isoformat())
+    with pytest.raises(ValueError):
+        await erp_oauth.edit_connection_metadata(
+            "quickbooks_online",
+            realdb.info("a").org_id,
+            "conn-1",
+            lambda oauth: {**oauth, "needs_reconnect": True},
+        )
+    assert "needs_reconnect" not in await _oauth(realdb)

@@ -1394,7 +1394,7 @@ export const messages = {
 
 	// Closing a workspace (Organization → Close workspace, decisions §306)
 	'org.close.title': "Cerrar este espacio de trabajo",
-	'org.close.intro': "Cerrar un espacio de trabajo lo elimina de forma permanente: sus facturas, proveedores, documentos y configuración, y todas las cuentas de usuario que contiene. Úselo para un espacio de trabajo que ya no necesite, como una prueba que creó y no continuó. Al cerrarlo, las direcciones de correo de sus usuarios quedan libres para añadirlas a otro espacio de trabajo.",
+	'org.close.intro': "Cerrar un espacio de trabajo lo elimina de forma permanente: sus facturas, proveedores, documentos y configuración, y la pertenencia de todas las personas a él. Una cuenta que solo pertenece a este espacio de trabajo se elimina con él, lo que libera su dirección de correo. Una cuenta que también pertenece a otro espacio de trabajo se conserva, con su inicio de sesión y sus otros espacios de trabajo; solo termina su acceso a este. Úselo para un espacio de trabajo que ya no necesita, como una prueba que creó y no continuó.",
 	'org.close.checking': "Comprobando si este espacio de trabajo se puede cerrar…",
 	'org.close.loadFailed': "No se pudo comprobar si este espacio de trabajo se puede cerrar.",
 	'org.close.blockedTitle': "Este espacio de trabajo no se puede cerrar aquí",

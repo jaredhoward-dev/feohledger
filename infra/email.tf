@@ -34,6 +34,10 @@ locals {
   apex_txt = compact([
     "v=spf1 include:spf.migadu.com -all",
     try("hosted-email-verify=${var.migadu_verification_token}", ""),
+    # Google Search Console's domain-property proof (decisions §711). It
+    # shares this record set: a second TXT record at the apex made by hand
+    # would be replaced by the next apply.
+    try("google-site-verification=${var.google_site_verification_token}", ""),
   ])
 
   dmarc = join(" ", compact([

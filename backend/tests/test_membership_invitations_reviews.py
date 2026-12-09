@@ -710,6 +710,47 @@ async def test_a_member_can_leave_a_workspace_but_not_their_only_one(
     assert (await _membership(realdb, user_id, b.org_id)).is_active
 
 
+async def test_a_leave_refused_for_the_last_admin_or_an_unrecorded_trail_is_coded(
+    realdb, session_redis, cleanup, monkeypatch
+):
+    """The profile page's Leave this workspace states every refusal in the
+    reader's language, so the last-admin guard and the audit failure are coded
+    like the others; neither ends the membership."""
+    import app.api.memberships as memberships_api
+    from app.services.admin_lockout import LastAdminLockout
+
+    a = realdb.info("a")
+    user_id = realdb.info("b").users["ap_clerk"]
+    mid = await _join(realdb, user_id, a.org_id)
+    from app.api.deps import create_access_token
+
+    in_a = create_access_token(user_id, a.org_id, mid)
+
+    async def last_admin(*args, **kwargs):
+        raise LastAdminLockout()
+
+    monkeypatch.setattr(memberships_api, "guard_against_last_admin_lockout", last_admin)
+    async with _token_client(realdb, "a", in_a) as c:
+        r = await c.post("/api/auth/memberships/leave", json={"step_up": {"password": PASSWORD}})
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["code"] == "membership_leave_last_admin"
+    assert await _membership(realdb, user_id, a.org_id) is not None
+
+    async def passes(*args, **kwargs):
+        return None
+
+    async def unrecorded(*args, **kwargs):
+        raise RuntimeError("audit down")
+
+    monkeypatch.setattr(memberships_api, "guard_against_last_admin_lockout", passes)
+    monkeypatch.setattr(memberships_api, "record_auth_audit_or_raise", unrecorded)
+    async with _token_client(realdb, "a", in_a) as c:
+        r = await c.post("/api/auth/memberships/leave", json={"step_up": {"password": PASSWORD}})
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["code"] == "membership_leave_unrecorded"
+    assert await _membership(realdb, user_id, a.org_id) is not None
+
+
 # --- Account-bound invitations (security L2) ---------------------------------
 
 

@@ -102,10 +102,20 @@
 	 * *inside* an English-only document set.
 	 */
 
+	// The documents are prerendered (docs/decisions.md §711), and a prerendered
+	// page knows no visitor: it is written with the anonymous "Sign in".
+	// Hydration keeps a server-rendered `href` rather than correcting it, so
+	// the signed-in doors are chosen once mounted — a synchronous token read
+	// one frame later, still no fetch and no wait.
+	let mounted = $state(false);
+	$effect(() => {
+		mounted = true;
+	});
+
 	const destination = $derived(
-		auth.loggedIn
+		mounted && auth.loggedIn
 			? { href: '/', label: 'Back to app' }
-			: portalAuth.loggedIn
+			: mounted && portalAuth.loggedIn
 				? { href: '/portal', label: 'Back to portal' }
 				: { href: '/login', label: 'Sign in' }
 	);

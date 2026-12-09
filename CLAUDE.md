@@ -634,7 +634,7 @@ If you spot a candidate fix that fits one of those patterns: stop, surface the u
 
 ## Conventions and gotchas
 
-- **Static frontend** — no SSR. All dynamic data goes through the backend API.
+- **Static frontend** — no SSR. All dynamic data goes through the backend API. The public website (home, pricing, landing pages, legal) is prerendered at build time for search engines; the app stays a client-rendered SPA (`docs/decisions.md` §711).
 - **Svelte 5 runes** — `$state`, `$derived`, `$effect`, `$props` — not the legacy options API.
 - **API client** — all frontend fetches go through `frontend/src/lib/api.ts` (auto-adds JWT + tenant header).
 - **Python style** — ruff for lint/format. Line length 100. Python 3.12+ features allowed.

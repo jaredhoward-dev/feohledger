@@ -181,5 +181,19 @@ export const messages = {
 	'marketing.download.iphoneHeading': "iPhone",
 	'marketing.download.iphone': "{product} für das iPhone kommt in den App Store.",
 	'marketing.download.privacy': "Ein Klick auf die Download-Schaltfläche lädt die App von GitHub herunter, wo die Datei liegt; GitHub sieht dabei Ihre IP-Adresse. Bis Sie darauf klicken, nimmt diese Seite keinen Kontakt zu GitHub auf.",
-	'marketing.download.home': "Zu {product}"
+	'marketing.download.home': "Zu {product}",
+
+	// ── Public website pages (docs/decisions.md §711) ───────────────────
+	"marketing.footer.bookkeepingFirms": "Für Buchhaltungsbüros",
+	"marketing.footer.multiClient": "Kreditoren für mehrere Mandanten",
+	"marketing.footer.emailApproval": "Rechnungen per E-Mail freigeben",
+	"marketing.seo.homeTitle": "FeohLedger — Software zur Automatisierung der Kreditorenbuchhaltung",
+	"marketing.seo.homeDescription": "KI liest Ihre Rechnungen, Freigaben folgen Ihren Regeln, und freigegebene Rechnungen werden in QuickBooks Online, Xero und Ihre anderen Buchhaltungssysteme gebucht. Feste Monatspläne mit unbegrenzt vielen Benutzern.",
+	"marketing.seo.pricingTitle": "Preise — FeohLedger, Software für die Kreditorenbuchhaltung",
+	"marketing.seo.pricingDescription": "Feste Monatspläne pro Arbeitsbereich mit unbegrenzt vielen Benutzern, beginnend mit einem kostenlosen Plan. Sehen Sie, was jeder Plan enthält und was nach seinem Kontingent an KI-gelesenen Rechnungen geschieht.",
+	"marketing.pricingPage.heading": "Preise für die Kreditorenbuchhaltung",
+	"marketing.pricingPage.lede": "Jeder Plan ist ein fester Monatspreis pro Arbeitsbereich, mit unbegrenzt vielen Benutzern. Starten Sie kostenlos und wechseln Sie, wenn Sie mehr brauchen.",
+	"marketing.landingPage.englishOnly": "Diese Seite ist auf Englisch.",
+	"marketing.landingPage.questions": "Fragen",
+	"marketing.landingPage.related": "Weiterlesen"
 } satisfies MarketingMessages;

@@ -816,7 +816,10 @@ still names (decisions §651, §652); receipts stored before that keep
 `<org_id>/expenses/<expense_id>/<safe-filename>` and are still served (the
 leading `org_id` segment is the cross-tenant download gate). It accepts
 the invoice-grade content types (PDF / PNG / JPEG / TIFF / XML — receipts are
-photographed; no Word). Download reuses the module-level `get_file`.
+photographed; no Word). The receipt picker offers exactly those (`.tif` and
+`.tiff` both; it no longer offers HEIC / WebP, which this list refuses —
+`backend/tests/test_invoice_upload_types.py` pins the pickers to it). Download
+reuses the module-level `get_file`.
 
 ### Total recompute
 

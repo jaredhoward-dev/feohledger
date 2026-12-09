@@ -15,6 +15,8 @@ secrets-bucket
 .secrets-applied.tmp
 # Per-VM tenant host list — seeded from tenants.caddy.example.
 tenants.caddy
+# Caddy's api upstream, written in place by lib.sh (feoh_roll_api).
+api-upstream.caddy
 # deploy.sh's one-deploy-at-a-time lock (flock).
 .deploy.lock
 # The published SPA releases Caddy serves (releases/<id>, current, previous) —
