@@ -220,12 +220,21 @@ async def test_reset_clears_the_password_and_mails_a_new_link(realdb, mk, fake_r
             )
             assert pre.status_code == 200, pre.text
 
+        listed = await admin_client.get(f"/api/vendors/{vendor_id}/portal-users")
+        assert listed.status_code == 200, listed.text
+        assert [(u["id"], u["password_set"]) for u in listed.json()] == [(vendor_user_id, True)]
+
         resp = await admin_client.post(
             f"/api/vendors/{vendor_id}/portal-users/{vendor_user_id}/reset-password"
         )
+        # The vendors page's Portal users list states the reset: no password
+        # until the supplier redeems the new link.
+        relisted = await admin_client.get(f"/api/vendors/{vendor_id}/portal-users")
+        assert [u["password_set"] for u in relisted.json()] == [False]
     assert resp.status_code == 200, resp.text
     body = resp.json()
     assert body["user"]["id"] == vendor_user_id
+    assert body["user"]["password_set"] is False
     assert body["user"]["must_change_password"] is False
     assert "temp_password" not in body
     assert len(sent_mail) == 2
