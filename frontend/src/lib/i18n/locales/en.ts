@@ -74,6 +74,7 @@ export const en = {
 	'nav.accessReview': 'Access Review',
 	'nav.privacy': 'Privacy & DSAR',
 	'nav.sweepHealth': 'Sweep Health',
+	'nav.ownershipDisputes': "Ownership Disputes",
 
 	// App shell / sidebar (Sidebar.svelte, +layout.svelte)
 	'shell.appName': 'FeohLedger',

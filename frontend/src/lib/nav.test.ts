@@ -120,7 +120,9 @@ const NAV_GATES: Record<
 	'/admin/partner': { roles: ['admin'], capability: 'partner' },
 	'/admin/api-keys': { roles: ['admin'] },
 	'/admin/webhooks': { roles: ['admin'] },
-	'/admin/health': { roles: ['admin'] }
+	'/admin/health': { roles: ['admin'] },
+	// Only for an admin of the platform-support workspace (decisions §709).
+	'/admin/ownership-disputes': { roles: ['admin'], capability: 'platformSupport' }
 };
 
 test('every nav row carries exactly the gate the role matrix pins', () => {
@@ -570,6 +572,7 @@ test('the Settings split preserves every destination exactly once', () => {
 			'/admin/api-keys',
 			'/admin/webhooks',
 			'/admin/health',
+			'/admin/ownership-disputes',
 			'/audit',
 			'/admin/access-review',
 			'/admin/retention',
@@ -579,8 +582,9 @@ test('the Settings split preserves every destination exactly once', () => {
 			'/adaptive',
 		])
 	);
-	// 15 from the split, plus Subscription, moved in from Billing (§314).
-	expect(split).toHaveLength(16);
+	// 15 from the split, plus Subscription, moved in from Billing (§314), plus
+	// Ownership Disputes for platform support (§709).
+	expect(split).toHaveLength(17);
 });
 
 // ---------------------------------------------------------------------------

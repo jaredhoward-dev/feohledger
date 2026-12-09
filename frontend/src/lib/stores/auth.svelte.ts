@@ -41,6 +41,10 @@ export type StepUpOperation =
 	| 'membership_leave'
 	| 'workspace_owner_claim'
 	| 'workspace_owner_claim_cancel'
+	| 'workspace_owner_claim_back'
+	| 'workspace_owner_claim_cosign'
+	| 'ownership_dispute_file'
+	| 'ownership_dispute_decide'
 	| 'workspace_owner_account'
 	| 'workspace_owner_confirm'
 	| 'admin_independence_confirm'
@@ -151,6 +155,18 @@ interface User {
 	// `layout/OwnerClaimNotice` shows it with Cancel.
 	owner_claim_by?: string | null;
 	owner_claim_completes_at?: string | null;
+	// How that claim is backed (decisions §709): by proof of the owner's
+	// email domain or by the workspace's admins, who backed it, and whether
+	// the owner can still cancel it (not once backed, nor after their
+	// workspace's identity provider deactivated them). Absent reads as an
+	// unbacked claim the owner can cancel.
+	owner_claim_backing?: 'domain' | 'admins' | null;
+	owner_claim_backers?: string[];
+	owner_claim_backing_domain?: string | null;
+	owner_claim_cancellable?: boolean;
+	// An admin of the platform-support workspace: decides ownership
+	// disputes on /admin/ownership-disputes (decisions §709).
+	is_platform_support?: boolean;
 	// The owner of a workspace a partner named them owner of, who has not
 	// confirmed it as theirs yet (decisions §703): `layout/NoAdminNotice`
 	// offers "Confirm ownership" (`POST /api/organization/owner/confirm`).
@@ -452,10 +468,12 @@ function createAuthStore() {
 	}
 
 	/** True if the operator granted the caller's workspace `capability`
-	 * (`#lib/nav.ts` `OrgCapability`). Mirrors the backend's
+	 * (`#lib/nav.ts` `OrgCapability`), or for `platformSupport`, the caller
+	 * is an admin of the platform-support workspace (decisions §709). Mirrors the backend's
 	 * `require_partner_capability` so the Partner Admin row, its page and the
 	 * API agree; absent reads as "not granted", as the server does. */
 	function hasCapability(capability: OrgCapability): boolean {
+		if (capability === 'platformSupport') return user?.is_platform_support === true;
 		return capability === 'partner' && user?.is_partner === true;
 	}
 

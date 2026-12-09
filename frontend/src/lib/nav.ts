@@ -126,7 +126,7 @@ export type RoleCheck = (...roles: string[]) => boolean;
 export type PermissionCheck = (perm: string) => boolean;
 
 /** A capability a workspace holds (not a role, not a plan). */
-export type OrgCapability = 'partner';
+export type OrgCapability = 'partner' | 'platformSupport';
 
 /** Matches the signature of `auth.hasCapability`. */
 export type CapabilityCheck = (capability: OrgCapability) => boolean;
@@ -423,6 +423,17 @@ export const NAV: NavEntry[] = [
 			// reports none of this, so this row is the only way to see a dead or
 			// stalled sweep (backend/docs/background-sweeps.md).
 			{ label: 'Sweep Health', labelKey: 'nav.sweepHealth', href: '/admin/health', roles: ['admin'] },
+			// Ownership disputes put to platform support (decisions §709): only
+			// for an admin of the platform-support workspace, which every
+			// /api/platform-support route requires (`platformSupport`, read off
+			// `/api/auth/me` `is_platform_support`).
+			{
+				label: 'Ownership Disputes',
+				labelKey: 'nav.ownershipDisputes',
+				href: '/admin/ownership-disputes',
+				roles: ['admin'],
+				capability: 'platformSupport'
+			},
 		],
 	},
 ];

@@ -19,13 +19,13 @@
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import AccountStepUpDialog from '#lib/components/ui/AccountStepUpDialog.svelte';
 	import {
-		cancelOwnerClaim,
 		getOwnerClaim,
 		startOwnerClaim,
-		withdrawOwnerClaim,
 		transferOwnership,
 		type OwnerClaim
 	} from '#lib/api/workspaceOwner.ts';
+	import OwnerClaimPanel from '#lib/components/admin/OwnerClaimPanel.svelte';
+	import OwnershipDisputePanel from '#lib/components/admin/OwnershipDisputePanel.svelte';
 	import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { isStepUpCancelled } from '#lib/utils/sensitiveStepUp.ts';
@@ -202,13 +202,14 @@
 	}
 	let transferTarget = $state<AdminUser | null>(null);
 
-	// Ownership claim (decisions §703): an independent admin who is not the
-	// owner claims ownership of a workspace whose owner has left; the owner
-	// is emailed and can cancel. Offered in the owner's edit dialog; an open
-	// claim shows above the table to admins and the owner.
+	// Ownership claim (decisions §703, §709): an independent admin who is not
+	// the owner claims ownership of a workspace whose owner has left; the
+	// owner is emailed and can cancel until the claim is backed. Offered in
+	// the owner's edit dialog; an open claim shows above the table to admins
+	// and the owner (`OwnerClaimPanel`, with its backing and the dispute
+	// fallback, `OwnershipDisputePanel`).
 	let ownerClaim = $state<OwnerClaim | null>(null);
 	let claimDialogOpen = $state(false);
-	let cancellingClaim = $state(false);
 	const callerIndependent = $derived(
 		adminStore.users.some((u) => u.id === auth.user?.id && u.independent === true)
 	);
@@ -244,40 +245,7 @@
 		toast(m('admin.users.toast.claimStarted'), 'success');
 	}
 
-	/** The claimant takes their own claim back (decisions §703). */
-	async function handleWithdrawClaim() {
-		if (cancellingClaim) return;
-		cancellingClaim = true;
-		try {
-			await withdrawOwnerClaim();
-			ownerClaim = null;
-			toast(m('admin.users.toast.claimWithdrawn'), 'success');
-		} catch (err) {
-			toast(apiErrorMessage(err, m('admin.users.toast.claimWithdrawFailed')), 'error');
-		} finally {
-			cancellingClaim = false;
-		}
-	}
-
-	/** The owner cancels the claim with their account step-up (decisions
-	 *  §703); a refusal is shown in the dialog. */
-	let cancelClaimOpen = $state(false);
-	async function handleCancelClaim(proof: StepUpProof) {
-		await cancelOwnerClaim(proof);
-		cancelClaimOpen = false;
-		ownerClaim = null;
-		toast(m('admin.users.toast.claimCancelled'), 'success');
-		await auth.fetchUser();
-	}
-
 	const ownerRow = $derived(adminStore.users.find((u) => u.is_owner) ?? null);
-	const CLAIM_WHEN_OPTS: Intl.DateTimeFormatOptions = {
-		month: 'short',
-		day: 'numeric',
-		hour: 'numeric',
-		minute: '2-digit'
-	};
-
 	function canTransferTo(user: AdminUser): boolean {
 		return callerIsOwner && !isSelf(user.id) && user.is_active && !user.pending;
 	}
@@ -611,27 +579,10 @@
      directory asserting "No users found." with no toast, no banner and no
      retry, on the page an admin opens precisely when access is misbehaving. -->
 {#if ownerClaim}
-	<!-- An open ownership claim (decisions §703): admins and the owner see who
-	     claimed and when it completes; the owner can cancel it and the
-	     claimant can withdraw it. -->
-	<div class="owner-claim-pending" role="status" data-testid="owner-claim-pending">
-		<p>
-			{m('admin.users.claim.pending', {
-				claimant: ownerClaim.claimant_name,
-				date: formatDate(ownerClaim.completes_at, '—', CLAIM_WHEN_OPTS)
-			})}
-		</p>
-		{#if callerIsOwner}
-			<RowAction onclick={() => (cancelClaimOpen = true)}>
-				{m('admin.users.claim.cancel')}
-			</RowAction>
-		{:else if ownerClaim.claimant_user_id === auth.user?.id}
-			<RowAction busy={cancellingClaim} onclick={handleWithdrawClaim}>
-				{m('admin.users.claim.withdraw')}
-			</RowAction>
-		{/if}
-	</div>
+	<!-- An open ownership claim (decisions §703, §709). -->
+	<OwnerClaimPanel claim={ownerClaim} {callerIsOwner} onchange={(next) => (ownerClaim = next)} />
 {/if}
+<OwnershipDisputePanel claim={ownerClaim} />
 
 <div class="users-table">
 <DataTable
@@ -1040,22 +991,6 @@
 	</p>
 </AccountStepUpDialog>
 
-<!-- The owner cancels a claim: one action, with their account step-up -->
-<AccountStepUpDialog
-	open={cancelClaimOpen}
-	operation="workspace_owner_claim_cancel"
-	title={m('admin.users.claim.cancelTitle')}
-	confirmLabel={m('admin.users.claim.cancel')}
-	busyLabel={m('admin.users.claim.cancelBusy')}
-	testId="owner-claim-cancel-dialog"
-	submit={handleCancelClaim}
-	oncancel={() => (cancelClaimOpen = false)}
->
-	<p class="modal-hint">
-		{m('admin.users.claim.cancelBody', { claimant: ownerClaim?.claimant_name ?? '' })}
-	</p>
-</AccountStepUpDialog>
-
 <!-- The owner's own new address: their account step-up -->
 <AccountStepUpDialog
 	open={ownerEmailChange !== null}
@@ -1168,23 +1103,6 @@
 		border-radius: 8px;
 		background: var(--accent-tint);
 		color: var(--accent-on-tint);
-	}
-
-	.owner-claim-pending {
-		display: flex;
-		flex-wrap: wrap;
-		align-items: center;
-		gap: 0.5rem 1rem;
-		margin: 0 0 0.75rem;
-		padding: 0.6rem 0.9rem;
-		border: 1px solid var(--border);
-		border-left: 4px solid var(--warning);
-		border-radius: 6px;
-		background: var(--surface);
-	}
-
-	.owner-claim-pending p {
-		margin: 0;
 	}
 
 	/* The owner marker is the shared `Badge`; its wrapper only spaces it

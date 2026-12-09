@@ -64,6 +64,7 @@ export const messages = {
 	'nav.accessReview': 'Revue des accès',
 	'nav.privacy': 'Confidentialité & RGPD',
 	'nav.sweepHealth': 'Tâches de fond',
+	'nav.ownershipDisputes': "Litiges de propriété",
 
 	// App shell / sidebar
 	'shell.appName': 'FeohLedger',
