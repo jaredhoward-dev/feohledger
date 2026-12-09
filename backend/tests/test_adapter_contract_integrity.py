@@ -75,6 +75,7 @@ FAMILY_REGISTRIES: dict[str, str] = {
     "positive_pay_adapters": "app.services.positive_pay_adapters.dispatcher._REGISTRY",
     "punchout_adapters": "app.services.punchout_adapters.dispatcher._ADAPTER_REGISTRY",
     "push_adapters": "app.services.push_adapters.dispatcher._ADAPTER_REGISTRY",
+    "dns_resolver_adapters": "app.services.dns_resolver_adapters.dispatcher._ADAPTER_REGISTRY",
     "qms_adapters": "app.services.qms_adapters.dispatcher._REGISTRY",
     "sanctions_adapters": "app.services.sanctions_adapters.dispatcher._REGISTRY",
     "tax_filing_adapters": "app.services.tax_filing_adapters.dispatcher._REGISTRY",

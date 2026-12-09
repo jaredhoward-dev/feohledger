@@ -277,6 +277,7 @@ def test_the_registries_populate_themselves_before_refusing():
 FAIL_CLOSED_DISPATCHERS = {
     "audit_shipping",
     "card_adapters",
+    "dns_resolver_adapters",
     "enrichment_adapters",
     "erp_adapters",
     "extraction_adapters",
