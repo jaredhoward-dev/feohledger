@@ -133,7 +133,7 @@ import logging
 import secrets
 import time
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -1295,6 +1295,24 @@ def reconnect_reason(oauth: dict, *, now: datetime | None = None) -> str:
     return RECONNECT_EXPIRED if expires is not None and expires <= moment else RECONNECT_REVOKED
 
 
+#: Keys of ``settings.erp.oauth`` no metadata writer may set or change: the
+#: refresher's and the connect flow's.
+_NOT_METADATA = frozenset(
+    {
+        "provider",
+        "connection_id",
+        "org_id",
+        "external_tenant_id",
+        "access_token",
+        "refresh_token",
+        "expires_at",
+        "refresh_token_expires_at",
+        "client_source",
+        "needs_reconnect",
+    }
+)
+
+
 async def update_connection_metadata(
     spec_key: str,
     org_id: uuid.UUID,
@@ -1311,25 +1329,35 @@ async def update_connection_metadata(
     sent); never a token, and never a key the refresher or the connect flow
     owns.
     """
+    forbidden = set(updates) & _NOT_METADATA
+    if forbidden:
+        raise ValueError(f"not connection metadata this writer may set: {sorted(forbidden)}")
+    return await edit_connection_metadata(
+        spec_key, org_id, connection_id, lambda oauth: {**oauth, **updates}, block=block
+    )
+
+
+async def edit_connection_metadata(
+    spec_key: str,
+    org_id: uuid.UUID,
+    connection_id: str,
+    edit: Callable[[dict[str, Any]], dict[str, Any] | None],
+    *,
+    block: str = ERP_BLOCK,
+) -> bool:
+    """Replace ``settings.erp.oauth`` with ``edit(current)``, decided and written
+    under the org row lock, so a read-check-write on its bookkeeping is one
+    atomic step across replicas (the connection-health sweep's notice claim,
+    decisions §710). ``edit`` gets a copy of the CURRENT block and returns the
+    new one, or None to write nothing. Only while the stored connection is still
+    ``connection_id`` for ``spec_key``; a change to a key the refresher or the
+    connect flow owns is refused. Returns whether it wrote.
+    """
     from sqlalchemy.orm.attributes import flag_modified
 
     from app.database import control_session_factory
     from app.models.organization import Organization
 
-    forbidden = set(updates) & {
-        "provider",
-        "connection_id",
-        "org_id",
-        "external_tenant_id",
-        "access_token",
-        "refresh_token",
-        "expires_at",
-        "refresh_token_expires_at",
-        "client_source",
-        "needs_reconnect",
-    }
-    if forbidden:
-        raise ValueError(f"not connection metadata this writer may set: {sorted(forbidden)}")
     async with control_session_factory() as session:
         org = (
             await session.execute(
@@ -1347,7 +1375,15 @@ async def update_connection_metadata(
         ):
             await session.rollback()
             return False
-        erp["oauth"] = {**oauth, **updates}
+        edited = edit(dict(oauth))
+        if edited is None:
+            await session.rollback()
+            return False
+        changed = {k for k in _NOT_METADATA if edited.get(k) != oauth.get(k)}
+        if changed:
+            await session.rollback()
+            raise ValueError(f"not connection metadata this writer may set: {sorted(changed)}")
+        erp["oauth"] = edited
         current[block] = erp
         org.settings = current
         flag_modified(org, "settings")

@@ -38599,6 +38599,195 @@ answer); requiring both backings (a small business often has neither a
 company domain nor two admins, which is what the dispute is for); an
 operator script for disputes (above).
 
+## 710. A deploy rolls the api side by side: the new container beside the old, Caddy switched by name, the old one stopped gracefully (#855)
+
+`deploy.sh` rolled the stack with `docker compose up -d --wait`, which
+recreates a changed service by stopping the old container before it starts the
+new one. For the new container's boot every API call failed with a 502 from
+Caddy while the SPA, on CloudFront, kept loading: `/find-workspace` could not
+load, and an upload or approval in flight failed with no way to tell whether it
+went through. Nothing chose that; it was the single-VM default. Measured on a
+local production-shaped copy of the stack under about 200 requests/s through
+Caddy: 4,606 and 4,612 failed requests over 15–16 s per deploy.
+
+- **The roll (`deploy/lib.sh` `feoh_roll_api`).** `up -d --no-deps
+  --no-recreate --scale api=<running + 1> --wait api` starts one container
+  from the new image beside the running one and waits for its own healthcheck;
+  one that never comes healthy is removed and the old one keeps serving. Caddy
+  is then pointed at the new container by name and reloaded, the old container
+  gets `docker stop`, and Caddy goes back to the service name. The other
+  services come up first with `--no-deps` and the api left out
+  (`feoh_up_beside_api`), so nothing else is recreated unless its own config
+  changed. Measured the same way: 0 failed requests of about 20,000 in each of
+  eight deploys, and 0 while a new image that never came healthy was
+  refused. This is the approach docker-rollout packages (scale to two with
+  `--no-recreate`, wait for health, remove the old); it lives in `lib.sh`
+  with its tests rather than as a CLI plugin the VM would have to install and
+  pin, because the Caddy switch below is ours either way.
+- **Why Caddy is switched by name, not left on `api:8000`.** Docker's DNS
+  answers the service name with every container of it, so with two running
+  Caddy spreads requests over both, and stopping the old one would close its
+  listener under connections the kernel had already accepted for it, a race a
+  POST cannot be retried out of. The `(api)` snippet imports its one `to` line
+  from `deploy/api-upstream.caddy` (gitignored, written in place because a
+  single-file mount pins the inode, and covered by `feoh_caddy_reload`'s
+  staleness check). Between deploys it names the service, so no container name
+  outlives a deploy, and `deploy.sh` resets it at its start. For the same
+  reason Caddy is pinned to the running container by name **before** the
+  scale-up: otherwise the new container, in Docker's DNS from its start, would
+  get requests before its healthcheck passed (refused while uvicorn is not yet
+  bound, and retried, but nothing should rest on that). Four graceful reloads
+  per deploy; 80 reloads under load dropped no request.
+- **`lb_try_duration 10s` / `lb_try_interval 250ms`.** A failed dial (nothing
+  listening yet, a first deploy, a restart) is retried instead of answered with
+  a 502. No `fail_duration`: with one upstream, passive health would mark it
+  down on the first failure and fail every request for that long.
+- **A graceful stop.** `stop_grace_period: 90s` on the api. uvicorn's request
+  drain is capped at 30 s (`--timeout-graceful-shutdown` in
+  `backend/Dockerfile`), so the lifespan shutdown always runs; it now waits up
+  to 40 s for the in-process jobs (local extraction queue, ERP pushes, payment
+  sync-backs: `services/background_drain.py`), after the sweeps are cancelled
+  and before the engines are disposed. Before, Docker's 10 s default killed
+  whatever was running.
+- **Two containers run every enabled sweep for about a minute**, and the new
+  one ticks at boot (`sweep_health.run_sweep_loop` ticks first). The sweeps
+  are written for replicas (`backend/docs/background-sweeps.md` § Locking), and
+  the three on by default (extraction reaper, audit outbox, owner claims) lock
+  per row. Of the rest, three had real gaps on two replicas. **The ERP
+  connection-health sweep, which production runs, is fixed here:** it sent
+  each admin notice (reconnect, expiry) and only then marked it, reading the
+  marker from the org row loaded at the start of its tick, so two replicas
+  could both send. Now each notice is claimed first, under the org row lock
+  (`erp_oauth.edit_connection_metadata`, a read-check-write in one locked
+  step): the claim re-checks that the notice is still due and that no other
+  replica holds a fresh claim (`settings.erp.oauth.notice_claim`). Only the
+  holder sends; afterwards one locked step records the marker and drops the
+  claim, or, when nobody was notified or the send raised, just drops it, so
+  the next tick retries as before. A replica that dies holding a claim leaves
+  it to go stale after an hour (`NOTICE_CLAIM_STALE`; the sweep runs daily),
+  so a crash still repeats a notice rather than losing one, which is what the
+  old send-then-mark order was for. The other two, both off by default in
+  production too, are `docs/followups.md` entries: the auto-send re-drive
+  releases its lock before the push stamps its attempt (a possible duplicate
+  bill on an ERP with no provider-side idempotency); the escalation sweep's
+  chain-conflict exception has no claim (a duplicate exception and webhook). The audit-log shipper ships the same rows from both
+  (duplicate archive copies, accepted: at-least-once by design, each copy
+  carries the row id). The payment-void path of the ERP status sync has no
+  claim either; QuickBooks' `SyncToken` refuses the second void, and the other
+  ERPs' behaviour was not verified.
+- **Migrations must work with the previous release's code.** They always ran
+  while the old code served; now both releases also serve on the migrated
+  schema at once. The rule is written down (`deploy/README.md` § Migrations run
+  under the old code, `backend/docs/database.md` § Migration safety checks).
+  The automated check already exists: CI lints every changed revision's SQL
+  with squawk, whose default rules refuse dropped or renamed columns and
+  tables, changed types and a new `NOT NULL` column without a default. No
+  second check was added; what squawk cannot see (a backfill or constraint the
+  old code's writes break) is not something a cheap check can see either.
+- **The first deploy carrying this** recreates Caddy once, because its volumes
+  gain the upstream file: about a second of refused connections (379 requests
+  over 0.7 s locally). Every later deploy is the roll.
+
+Rejected: a second compose service (`api-blue` / `api-green`), which every
+script that names `api` (`exec`, `run --rm`, the smoke, the tenant scripts)
+would have to learn; Caddy's `dynamic a` upstreams with passive health, which
+still race the old listener and cannot retry a POST; `docker network
+disconnect` to take the old container out of DNS, which cuts its in-flight
+requests; installing docker-rollout (above); and leaving the 502 window to
+the retry alone, since a request already sent to a stopping container is not
+retried unless it is a GET.
+
+## 711. The public website is prerendered and the apex answers unknown paths with a real 404; the signed-in app stays a client-rendered SPA (#858; supersedes §10's "SEO is irrelevant" for public pages, amends §278)
+
+§10 accepted "no server-side rendering for SEO" because "the app is behind a
+login". The public pages that came later — the marketing home, pricing, the
+legal documents — are not, and measured against production (2026-12-09)
+search engines could barely read them: every page was the empty SPA shell
+with its text drawn by JavaScript (Bing, Brave and every link unfurler run
+none; Google runs it late and partially), no page had a `<title>` in its
+HTML, all shared one description, `/robots.txt` and `/sitemap.xml` returned
+the shell, and every unknown path answered 200 with the shell — a soft 404
+that reads as duplicate content.
+
+§10's other half holds: no SSR adapter, no runtime, the build is still static
+files on S3 + CloudFront. What changed is that some of those files are now
+rendered at build time.
+
+- **Prerender the public website only.** The `(site)` route group (the home
+  page, `/pricing`, the landing pages) and `legal/` set
+  `prerender = true`, and `adapter-static` writes one `.html` file each, its
+  text, title, description, canonical URL and Open Graph tags in the HTML
+  (`components/marketing/SeoHead.svelte`). Every other route is still the one
+  client-rendered `index.html` fallback. Prerendering the app was rejected: it
+  would render pages for a visitor nobody knows (signed out, no tenant), and
+  it buys nothing behind a login.
+- **One list of public pages,** `frontend/src/lib/seo/sitePages.ts`. The
+  sitemap and `robots.txt` are generated from it at build time
+  (`routes/sitemap.xml/+server.ts`, `routes/robots.txt/+server.ts`: prerendered
+  endpoints, which adapter-static writes as files and refuses to ship any
+  other way, so they are build steps, not the "SvelteKit endpoints" §10 ruled
+  out). `sitePages.test.ts` fails when a prerendered route is missing from the
+  list, `spaRouter.test.ts` when the CloudFront router's copy disagrees.
+- **`/` is two pages, chosen by host.** On the platform apex it is the
+  marketing home; on a workspace (or vanity) host it is the dashboard. One
+  file cannot be both, and `index.html` must stay the shell every app route is
+  served. So the home page is built from an internal route, `(site)/home`, to
+  `home.html`; `hooks.ts`'s `reroute` maps the apex's `/` to it in the
+  browser (and under `vite dev` / `preview`), and the router serves
+  `home.html` for the apex's `/`. Rejected: renaming the fallback so `/` could
+  be prerendered as `index.html` — it moves the shell's name under the publish
+  script, the smoke check, the router and `default_root_object` at once, for
+  no gain.
+- **The router decides by host** (`infra/cloudfront/spa-router.js`). On the
+  apex: a public page → its file; an app route the apex really serves
+  (signup and its emailed steps, find-your-workspace, the apex `/login` that
+  forwards there, QuickBooks' registered connect and disconnect URLs, the
+  Android download page — `APEX_APP_ROUTES`) → `index.html`; anything else →
+  a 404 the function answers itself, with a small inline page and
+  `noindex`. On every other host nothing changed: every route is
+  `index.html`, so no workspace deep link can 404. A workspace host's
+  `robots.txt` is a disallow-everything answer from the function: a
+  workspace is somebody's books. The rewritten URI is the cache key and names
+  a host-independent file, so the host-dependent choice cannot mix cached
+  copies. A vanity host arrives through the VM's Caddy with `Host` rewritten
+  to the apex; Caddy's `reverse_proxy` sends the visitor's host in
+  `X-Forwarded-Host`, so the function treats a request as the apex's only
+  when that header is absent or the apex too. Rejected for the 404: a
+  CloudFront custom error response, for the reason §278 gave (it also turns a
+  missing asset into an HTML page, which the smoke check refuses).
+- **Hydration keeps what the HTML said** for `href` and `src`: Svelte does not
+  correct those attributes during hydration. A prerendered page knows no
+  visitor, so anything that depends on one is chosen only after mount: the
+  legal header's "Back to app" / "Back to portal", and the tally render lit
+  for the visitor's theme. The render is left out of the prerendered HTML
+  altogether and created once mounted, in a box that holds its aspect ratio:
+  an `<img>` in the HTML would start with one theme's file and keep it, so a
+  visitor with a stored Light choice would fetch and see the dark render
+  first (§289, §312). A `<picture>` was rejected because its media queries
+  follow the OS, not the stored choice. Text is corrected, so a visitor in another locale
+  sees English for a moment, then their language.
+- **The generic description stays for the shell.** `app.html` keeps one
+  description and og:title for the SPA (unfurlers read it for app links);
+  `hooks.server.ts` removes that block, at build time, from any page that
+  brought its own (`lib/seo/headTags.ts`). Server hooks run only where Kit
+  renders — the build, `vite dev`, `vite preview` — never in production.
+- **The landing pages are English, and draft.** They answer English
+  searches, and the prerendered HTML a crawler reads is English for every
+  public page anyway. Their copy is data (`lib/marketing/landingPages.ts`)
+  rendered `lang="en"`, like the help centre's guide prose (§244), with the
+  chrome around them catalogued in all six locales and a notice, in the
+  reader's language, that the page is English. The copy carries no figures,
+  so it has no rows in `docs/marketing-substantiation.md` to keep true;
+  `landingPages.test.ts` fails on a digit. Translating it, once the operator
+  approves the copy, is in `docs/followups.md`.
+
+The trade-offs accepted: the 404 alarm (`frontend_404`) now also counts a
+crawler or scanner asking the apex for a path it does not have (its durable
+fix is in `docs/followups.md`); a non-English visitor's first frame of a
+public page is English; and the router must be applied after the first
+release that ships `home.html`, or the apex's `/` is a 404 (the PR names the
+order). Search Console / Bing Webmaster verification is an owner step.
+
 ---
 
 ## 712. A card no live payment names can be cancelled from the Cards tab; one a live payment names cannot be cancelled on its own (amends §96)

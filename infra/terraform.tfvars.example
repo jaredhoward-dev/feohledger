@@ -57,6 +57,12 @@ budget_alert_emails = ["alerts@example.com"]
 # dmarc_report_email        = "ops@feohledger.com"
 # dmarc_policy              = "none"   # raise to "quarantine" once reports align
 
+# --- Search engines ----------------------------------------------------------------
+# Google Search Console's Domain-property token (decisions §711): the value after
+# google-site-verification= in the TXT record it shows. Published in the apex TXT
+# record beside the SPF and Migadu token. Bing imports the site from Search Console.
+# google_site_verification_token = "REPLACE"
+
 # --- Workload stack ----------------------------------------------------------
 # Infrastructure alarms (VM health, database CPU/memory/storage). Required, no
 # default — the repo is public. Each address confirms an SNS subscription once.

@@ -21,13 +21,13 @@ The whole flow is four commands on a fresh VM:
 | File | Purpose |
 |---|---|
 | `bootstrap-vm.sh` | One-time, idempotent VM setup (Amazon Linux 2023): docker + compose plugin at exactly `COMPOSE_VERSION` (the one place that version is written — CI installs it from this line, and a re-run replaces any other version) + sops + cronie (AL2023 ships no cron daemon) + AWS CLI, automatic security updates (dnf-automatic; docker/containerd excluded so the stack never bounces at a random hour), 2 GB swap, nightly backup cron, IMDSv2 hop-limit fix. Other distros get the manual list. |
-| `compose.prod.yml` | Redis (AOF) + API + Caddy, plus Postgres (pgvector) under the `localdb` profile for container mode only. No DB host ports; S3 is real AWS. API healthcheck lets deploys verify themselves. Container logs capped (json-file, 10 MB × 5 per service) so they can't fill the 30 GB disk; the api's log goes to CloudWatch Logs instead (`awslogs`, non-blocking, `API_LOG_GROUP` defaulting to `/feohledger/prod/api`) with the same cap on its local copy, so the sweep alert lines email the operator (`infra/README.md` § Sweep alerts; apply `infra/` before the first deploy carrying it). `FEOH_DATABASE_URL` (set → RDS) and `FEOH_REDIS_URL` are override seams; `PGSSLMODE` is passed to the api (default `prefer`). The one-shot `pgtools` service (same Postgres image, RDS CA bundle mounted, `tools` profile) carries the pg client tools for RDS. No SPA: nothing builds or serves the frontend here (§ The SPA on S3 + CloudFront). Every image is `repo:tag@sha256:…`, bumped by Dependabot (`backend/docs/docker.md` § Image pinning). |
-| `Caddyfile` | TLS + the `api.feohledger.com` reverse proxy, and the `vanity` snippet for customer domains (`/api` to the backend under the vanity `Host`, the page proxied from CloudFront). Domains via env. No apex or tenant block: those hosts are CloudFront's (`docs/decisions.md` §364). CI validates it with the pinned Caddy image (`scripts/check_deploy_caddyfile.sh`). |
+| `compose.prod.yml` | Redis (AOF) + API + Caddy, plus Postgres (pgvector) under the `localdb` profile for container mode only. No DB host ports; S3 is real AWS. API healthcheck lets deploys verify themselves; the api has no `container_name` or host port (a deploy runs two of it for a moment) and a 90 s `stop_grace_period` to drain (§ The api roll). Container logs capped (json-file, 10 MB × 5 per service) so they can't fill the 30 GB disk; the api's log goes to CloudWatch Logs instead (`awslogs`, non-blocking, `API_LOG_GROUP` defaulting to `/feohledger/prod/api`) with the same cap on its local copy, so the sweep alert lines email the operator (`infra/README.md` § Sweep alerts; apply `infra/` before the first deploy carrying it). `FEOH_DATABASE_URL` (set → RDS) and `FEOH_REDIS_URL` are override seams; `PGSSLMODE` is passed to the api (default `prefer`). The one-shot `pgtools` service (same Postgres image, RDS CA bundle mounted, `tools` profile) carries the pg client tools for RDS. No SPA: nothing builds or serves the frontend here (§ The SPA on S3 + CloudFront). Every image is `repo:tag@sha256:…`, bumped by Dependabot (`backend/docs/docker.md` § Image pinning). |
+| `Caddyfile` | TLS + the `api.feohledger.com` reverse proxy (its upstream imported from the per-VM, gitignored `api-upstream.caddy`, which `deploy.sh` writes; a failed dial retried for up to 10 s, § The api roll), and the `vanity` snippet for customer domains (`/api` to the backend under the vanity `Host`, the page proxied from CloudFront). Domains via env. No apex or tenant block: those hosts are CloudFront's (`docs/decisions.md` §364). CI validates it with the pinned Caddy image (`scripts/check_deploy_caddyfile.sh`). |
 | `tenants.caddy.example` | Template for the per-VM vanity host list (`tenants.caddy`, gitignored), one `import vanity` block per customer domain, added by hand (`docs/founder-runbooks/custom-domain-provisioning.md` § 3a). `deploy.sh` drops any platform-host block an older `add-tenant.sh` wrote. |
-| `lib.sh` | Sourced by every script below, never run: decides the database mode from `deploy/.env` (`FEOH_DATABASE_URL` set → RDS, else the local container), builds the compose command (`--profile localdb` in container mode), and runs pg client tools in that mode (`feoh_pg`: `exec` into `postgres`, or `pgtools` against RDS with the password — or, with `FEOH_DATABASE_IAM_AUTH` on, a fresh IAM token minted per run — passed through the environment, never an argv). Also `feoh_sync_source`, `deploy.sh`'s checkout step: main's tip, or with `--ref` exactly one commit that must be on `origin/main`, always leaving the checkout on `main`. And the serving half: `feoh_prune_platform_hosts` (takes the apex and `*.<domain>` blocks out of `tenants.caddy`, in place), `feoh_caddy_reload` (reload, or recreate when Caddy's single-file mounts are stale) and `feoh_smoke_check` (one post-deploy fetch, through the VM's own Caddy or public DNS). Small readers shared so two scripts cannot disagree: `feoh_signup_enabled` (decrypt-env.sh and smoke.sh), `feoh_compose_pin` (deploy.sh and CI's installer). |
+| `lib.sh` | Sourced by every script below, never run: decides the database mode from `deploy/.env` (`FEOH_DATABASE_URL` set → RDS, else the local container), builds the compose command (`--profile localdb` in container mode), and runs pg client tools in that mode (`feoh_pg`: `exec` into `postgres`, or `pgtools` against RDS with the password — or, with `FEOH_DATABASE_IAM_AUTH` on, a fresh IAM token minted per run — passed through the environment, never an argv). Also `feoh_sync_source`, `deploy.sh`'s checkout step: main's tip, or with `--ref` exactly one commit that must be on `origin/main`, always leaving the checkout on `main`. And the serving half: `feoh_prune_platform_hosts` (takes the apex and `*.<domain>` blocks out of `tenants.caddy`, in place), `feoh_caddy_reload` (reload, or recreate when Caddy's single-file mounts are stale), `feoh_up_beside_api` and `feoh_roll_api` (§ The api roll) and `feoh_smoke_check` (one post-deploy fetch, through the VM's own Caddy or public DNS). Small readers shared so two scripts cannot disagree: `feoh_signup_enabled` (decrypt-env.sh and smoke.sh), `feoh_compose_pin` (deploy.sh and CI's installer). |
 | `smoke.sh` | The post-deploy smoke check: `api/health`, a tenant host's TLS, and `/api/public-config` matching the env, plus the apex outside `--vm` (§ Deploys). `--vm` reads `.env` and goes through this VM's Caddy (deploy.sh's last step), so it checks only what the VM serves: the API and the first vanity host; with explicit flags it goes through public DNS (the last job of both `vm-deploy.yml` and `aws-deploy.yml`). Exit 1 on any failed check, 2 on bad usage. |
 | `compose.sh` / `psql.sh` | Ad-hoc `docker compose` / `psql` with the database mode applied — use these instead of a bare `docker compose -f compose.prod.yml …`, which in container mode would start the stack without its database. |
-| `deploy.sh` | Preflight → lock (one deploy at a time, `flock` on the gitignored `.deploy.lock`) → pull main, or check out `--ref <sha>` → re-run the `deploy.sh` just checked out → decrypt secrets → prune platform hosts from `tenants.caddy` → backend build → migrate (control plane + all tenants) **before** rolling → `up -d --wait` → Caddy reload (or recreate, if its mounted config is stale) → `smoke.sh --vm`, last: the API, a vanity host's TLS and `public-config` against the env, through the VM's own Caddy. No SPA build (`docs/decisions.md` §364). Flags: `--no-pull`, `--ref <sha>` (what a release runs over SSM), and `--backend-only`, accepted for compatibility; `--frontend-only` is refused. |
+| `deploy.sh` | Preflight → lock (one deploy at a time, `flock` on the gitignored `.deploy.lock`) → pull main, or check out `--ref <sha>` → re-run the `deploy.sh` just checked out → decrypt secrets → prune platform hosts from `tenants.caddy` → backend build → migrate (control plane + all tenants) **before** rolling, under the old code (§ Migrations run under the old code) → bring up the services beside the api → Caddy reload (or recreate, if its mounted config is stale) → roll the api side by side, no downtime (§ The api roll) → `smoke.sh --vm`, last: the API, a vanity host's TLS and `public-config` against the env, through the VM's own Caddy. No SPA build (`docs/decisions.md` §364). Flags: `--no-pull`, `--ref <sha>` (what a release runs over SSM), and `--backend-only`, accepted for compatibility; `--frontend-only` is refused. |
 | `add-tenant.sh` | Tenant DB + org + admin user (same `provision_tenant` path as signup), in one shot. Nothing on the web side: the tenant host is CloudFront's wildcard. The admin gets no password: the same single-use set-password link "Invite User" sends is emailed to them, and the script prints only the address, never the link (SSM retains output); if the email fails it exits 3, and once mail works `--resend-link` sends a fresh link (or the admin uses Forgot password). |
 | `remove-tenant.sh` | The inverse of `add-tenant.sh`, and the deletion `/legal/dpa` § 13 promises within 60 days of termination: runs `scripts/delete_tenant.py` in the api container (documents → tenant DB → control-plane rows), which first records the removal in `workspace_closures`. It deletes **no backup**: nothing on the VM may (`docs/decisions.md` §490); the tenant's dumps are erased by the approval-gated `.github/workflows/backup-erasure.yml`, and the slug stays held until then. `--dry-run` prints the inventory and changes nothing; otherwise it makes you type the slug back. `delete_tenant.py`'s exit 4 (no such organisation, removal on record) ends it cleanly, exit 5 (nothing on record) is refused as a likely typo, and any other inventory failure (api down, database unreachable, a partner organisation refused) stops it before it changes anything. On a deployment with no backups at all the operator passes `--no-backup-store`, and the removal is recorded with nothing owed; an empty `BACKUP_S3_BUCKET` without that flag is an error, never inferred. Prints the written confirmation of the live-data deletion (send the backup confirmation once the workflow has cleared the row), the residues it does NOT reach, and a reminder that a vanity domain's `tenants.caddy` block is removed by hand. |
 | `backup-erasure-queue.sh` | The VM's half of backup erasure (§490), run only by the SSM documents in `infra/backup_erasure.tf`: `summary` (counts), `owed` (the queue, with slugs) and `mark-cleared <org-uuid> <run-id>`, each `scripts/workspace_closures.py` in the api container. Deletes nothing. |
@@ -180,8 +180,8 @@ workflow): `../infra/README.md` § Release deploys.
 main's tip, and `--ref <sha>` deploys one commit. Either way it preflights its
 own prerequisites and required env keys, runs migrations before the new API
 serves traffic, and fails loudly (via the compose healthcheck) if the API
-doesn't come up. If the build or migration step fails, the previously-running
-containers keep serving. Only one deploy runs at a time — a second one, manual
+doesn't come up. If the build or migration step fails, or the new api container
+never comes healthy, the previously-running container keeps serving. Only one deploy runs at a time — a second one, manual
 or released, refuses to start while the first holds `.deploy.lock`.
 
 The deploy ends with a **smoke check**, `./smoke.sh --vm` — the same script the
@@ -214,6 +214,91 @@ Elastic IP or security-group fault on `api.` fails the release that the
 on-VM check above cannot see. It reads the repository variables `APP_URL`,
 `PUBLIC_API_URL` and `SIGNUP_ENABLED`, and uses the synthetic tenant host
 `smoke-check.<apex>`.
+
+### The api roll
+
+A deploy takes the API offline for no request (issue #855, `docs/decisions.md`
+§710). `up -d` would recreate the `api` container by stopping the old one
+first, and every API call failed until the new one booted: measured locally,
+about 4,600 failed requests over 15 s per deploy. Instead `deploy.sh` does, in
+`lib.sh`:
+
+1. `feoh_up_beside_api` — `up -d --no-deps --wait` for every service but the
+   api (Postgres in container mode, Redis, Caddy). A no-op unless one of them
+   changed (an image bump recreates that one); the api is never named.
+2. `feoh_caddy_reload` — Caddy takes the Caddyfile and host list on disk.
+3. `feoh_roll_api`:
+   - `api-upstream.caddy` names the running container and Caddy reloads, so
+     the new one gets no request before its healthcheck passes (Docker's DNS
+     answers `api` with it from its start).
+   - `up -d --no-deps --no-recreate --scale api=<running + 1> --wait api` starts
+     a container from the new image **beside** the running one and waits for
+     its own healthcheck. If it never comes healthy (300 s), it is removed, its
+     last log lines are printed, the old one keeps serving, and the deploy fails.
+   - `api-upstream.caddy` is rewritten to name the new container
+     (`to feoh-prod-api-<n>:8000`) and Caddy reloads, gracefully: from then on
+     no new request reaches the old container.
+   - `docker stop` on the old container: SIGTERM, then its `stop_grace_period`
+     (90 s) to finish. uvicorn completes its in-flight requests (capped at
+     30 s, `--timeout-graceful-shutdown` in `backend/Dockerfile`), and the
+     lifespan shutdown waits up to 40 s for the in-process jobs it holds: the
+     local extraction queue, ERP pushes and payment sync-backs
+     (`backend/app/services/background_drain.py`). Then it is removed.
+   - `api-upstream.caddy` goes back to `to api:8000` and Caddy reloads once
+     more. Between deploys Caddy names the service, which Docker's DNS resolves
+     to the one api container, so no container name outlives a deploy.
+     `deploy.sh` also resets the file to that at its start, whatever an
+     interrupted roll left.
+
+Caddy's `(api)` snippet carries `lb_try_duration 10s` / `lb_try_interval
+250ms`: a request whose connection to the api fails (nothing listening yet, a
+first deploy, a restart) is dialled again for up to 10 s instead of answering
+502 at once. A failed dial is retried for every method; a request already sent
+is retried only if it is a GET (Caddy's default).
+
+Measured locally on this compose file (a production-shaped stack: Postgres,
+Redis, the api image, Caddy with TLS on a loopback port, four request loops at
+about 200 requests/s through Caddy): the old `up -d --wait` failed 4,606 and
+4,612 requests (502) over 15–16 s; the side-by-side roll failed 0 of about
+20,000 in each of eight deploys, and recreated nothing but the api.
+
+For the minute both containers run, both run every enabled background sweep,
+and the new one starts its sweeps at once. The sweeps are written to run on
+several replicas (`backend/docs/background-sweeps.md` § Locking); the gaps
+that analysis found are listed in `docs/decisions.md` §710 and
+`docs/followups.md`.
+
+**The first deploy carrying this** recreates Caddy once (its volumes gain
+`api-upstream.caddy`), which drops requests for about a second; measured
+locally, 379 requests over 0.7 s. Every later deploy is the roll above. A
+`./compose.sh up -d` by hand still recreates the api in place if its config
+changed: deploy through `deploy.sh`.
+
+### Migrations run under the old code
+
+`deploy.sh` migrates every database **before** the new code serves, while the
+previous release is still serving, and during the roll both releases serve at
+once. So **every migration must work with the previous release's code as well
+as the new one**:
+
+- add a column nullable, or with a server default; the old code does not write
+  it;
+- never drop or rename a column, table or enum value the previous release
+  reads or writes in the same release that stops using it: release the code
+  that stops using it first, and drop it in a later release;
+- a backfill or a new constraint must hold for rows the old code keeps writing
+  during the roll.
+
+The same rule makes a rollback safe (migrations are forward-only, § Deploys).
+CI already refuses the commonest breaks: its Migration safety job lints the SQL
+every changed revision runs with squawk, whose default rules (all on but the
+few `backend/.squawk.toml` names) include `ban-drop-column`, `ban-drop-table`,
+`renaming-column`, `renaming-table`, `changing-column-type` and
+`adding-required-field`. A deliberate one takes a `-- squawk-ignore <rule>`
+line with its reason in the revision, which is where the two-release plan is
+written down (`backend/docs/database.md` § Migration safety checks). What no
+linter sees — a backfill or constraint the old code's writes break, a value
+the old code does not know — is the reviewer's to check.
 
 ### Extraction smoke
 
@@ -299,7 +384,7 @@ refuse a deploy the same way.
 **After that, the first deploy of this layout needs nothing by hand.** `deploy.sh` drops
 every apex and `<slug>.<APP_DOMAIN>` block an older `add-tenant.sh` wrote to
 `tenants.caddy` (it lists them), moves any vanity block still on `import spa`
-to `import vanity`, and `up -d --wait` recreates Caddy because its volumes
+to `import vanity`, and the deploy's `up` recreates Caddy because its volumes
 changed. It then prints a NOTE for each leftover it leaves to you, once the
 deploy is verified:
 

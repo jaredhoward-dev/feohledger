@@ -180,5 +180,19 @@ export const messages = {
 	'marketing.download.iphoneHeading': "iPhone",
 	'marketing.download.iphone': "iPhone 版 {product} は App Store で公開予定です。",
 	'marketing.download.privacy': "ダウンロードボタンをクリックすると、ファイルをホストしている GitHub からアプリがダウンロードされ、GitHub にはお使いの IP アドレスが伝わります。クリックするまで、このページが GitHub に接続することはありません。",
-	'marketing.download.home': "{product} へ移動"
+	'marketing.download.home': "{product} へ移動",
+
+	// ── Public website pages (docs/decisions.md §711) ───────────────────
+	"marketing.footer.bookkeepingFirms": "会計事務所の方へ",
+	"marketing.footer.multiClient": "複数クライアントの買掛金管理",
+	"marketing.footer.emailApproval": "メールで請求書を承認",
+	"marketing.seo.homeTitle": "FeohLedger — 買掛金業務の自動化ソフトウェア",
+	"marketing.seo.homeDescription": "AI が請求書を読み取り、承認はルールどおりに進み、承認済みの請求書は QuickBooks Online、Xero などお使いの会計システムに計上されます。ユーザー数無制限の月額固定プラン。",
+	"marketing.seo.pricingTitle": "料金 — FeohLedger 買掛金管理ソフトウェア",
+	"marketing.seo.pricingDescription": "ワークスペースごとの月額固定プランで、ユーザー数は無制限。無料プランから始められます。各プランの内容と、AI 読み取りの請求書数が上限を超えたときの扱いをご確認ください。",
+	"marketing.pricingPage.heading": "買掛金管理ソフトウェアの料金",
+	"marketing.pricingPage.lede": "どのプランもワークスペースごとの月額固定料金で、ユーザー数は無制限です。無料で始めて、必要になったらアップグレードできます。",
+	"marketing.landingPage.englishOnly": "このページは英語です。",
+	"marketing.landingPage.questions": "よくある質問",
+	"marketing.landingPage.related": "関連ページ"
 } satisfies MarketingMessages;
