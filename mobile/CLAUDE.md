@@ -220,7 +220,7 @@ tab after it from scratch:
 
 | Tab | Visible to |
 |-----|-----------|
-| Home (dashboard) | All roles |
+| Home (dashboard) | All roles. Its "Needs you" rows follow the gate of the page each opens (invoices to approve on `canApproveInvoice`, open exceptions on `canApprove`, overdue for everyone) and switch the shell's tab — and, for Approvals, its segment, which the shell owns — never push a copy of the screen |
 | Invoices | All roles |
 | Approvals | `canApproveInvoice \|\| canApprove`. Its two segments carry their own gates: **To approve** on `canApproveInvoice` — anyone holding `invoice.approve` (Admin, AP Manager, CFO by default, or a custom role, read from `/auth/me`'s `permissions`); **Exceptions** on `canApprove` (Admin, AP Manager). One permitted segment shows alone, with no control. The control is one widget in the tab's own bar, outside the `IndexedStack` of pages (a control inside a page loses focus when its page is hidden). The gate is for the tab only: Approve / Reject on an invoice come from the server's verdict, never this gate — the detail bar from `GET /api/invoices/{id}/review-actions` (a placeholder while it loads, "couldn't check" when the read fails), the queue swipe from the list's `review_actions` |
 | Pay (Queue · Runs · History) | Admin, AP Manager, CFO (`canViewPayments`) |
@@ -281,6 +281,7 @@ role-gated; the backend scopes the list to the caller via `require_roles(*ALL_RO
 
 The **cash-flow forecast** is likewise not a bottom tab — it's reached from
 the `CashFlowButton` app-bar action (chart icon) in the Home tab's app bar,
+and from the Home tab's "Cash flow forecast" row, both
 visible only to **CFO + admin** (`AuthStore.canViewCashFlow`, mirroring the
 backend `_CFO_ROLES = (admin, cfo)` gate on `/api/analytics/cashflow_forecast`
 + `/cash_position`). `ap_manager` is deliberately excluded — it's a privileged
@@ -351,8 +352,8 @@ Follow these conventions on every new screen/widget:
   not the test font's squares), and `expectNoClippedText` /
   `expectNoClippedTextWhileScrolling`, which fail on an overflow, a `Text`
   shorter than its lines, or a `Text` cut by a clipping ancestor. The
-  screens with KPI cards (dashboard, Pay, cash flow, contract detail) and
-  the invoices list run it; a new screen with cards or a chip row adds a
+  screens with KPI cards (Pay, cash flow, contract detail), the Home tab
+  (in every catalogue) and the invoices list run it; a new screen with cards or a chip row adds a
   `group('on a 360dp phone', …)` the same way.
 
 **Regression guard** (mirrors the web axe pass) — `test/a11y/accessibility_test.dart`.
@@ -415,7 +416,9 @@ deactivated row merges into one announcement carrying "inactive" so the Inactive
 badge isn't an unlabelled colour cue; the in-app-bar Material `SearchBar` is a
 24px framework field exempt from the whole-screen tap-target sweep, same as the
 invoices/vendors screens) and `OrgSettingsScreen` (form fields meet tap-target +
-label + contrast), and the navigation shell (the five-tab bar, the workspace
+label + contrast), the Home tab's rows (`ActionRow` — one labelled button per jump with a full-size
+target; `TotalRow` — one "label, count, amounts" announcement, not a button),
+and the navigation shell (the five-tab bar, the workspace
 bar whose initial is not announced, the Approvals segments, and the More list,
 whose section headers are headings).
 `textContrastGuideline` is strict

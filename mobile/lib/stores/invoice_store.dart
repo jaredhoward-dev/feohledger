@@ -167,6 +167,11 @@ class InvoiceStore extends ChangeNotifier
   Object? get pendingLoadError => _pendingLoadError;
   bool get pendingFromCache => _pendingFromCache;
 
+  /// The approvals queue has been read at least once this session (live or
+  /// from the offline cache), so [pendingTotal] is a count, not the `0` it
+  /// starts at. The Home tab's "Needs you" list reads a count only then.
+  bool get pendingLoaded => _pendingLoaded;
+
   /// Every invoice awaiting review, per the server — the queue's count. Not
   /// `pending.length`, which is only the pages loaded so far.
   int get pendingTotal => _pendingPages.total;

@@ -99,40 +99,13 @@ class AppLocalizationsDe extends AppLocalizations {
   String get settingsLanguageSystem => 'Systemstandard';
 
   @override
-  String get dashboardTotalInvoices => 'Rechnungen gesamt';
-
-  @override
   String get dashboardUpcoming => 'Anstehend';
-
-  @override
-  String get dashboardForReview => 'Zur Prüfung';
 
   @override
   String get dashboardOverdue => 'Überfällig';
 
   @override
-  String get dashboardOverdueOpen => 'Zeigt die überfälligen Rechnungen';
-
-  @override
-  String get dashboardApproved => 'Freigegeben';
-
-  @override
-  String get dashboardAging => 'Rechnungsalter';
-
-  @override
   String get dashboardTopVendors => 'Top-Lieferanten';
-
-  @override
-  String get dashboardAgingCurrent => 'Aktuell';
-
-  @override
-  String get dashboardAgingDays30 => '30 Tage';
-
-  @override
-  String get dashboardAgingDays60 => '60 Tage';
-
-  @override
-  String get dashboardAgingDays90plus => 'über 90';
 
   @override
   String get dashboardCachedBanner =>
@@ -145,9 +118,6 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String get dashboardRefreshFailed =>
       'Aktualisierung fehlgeschlagen – dies sind die zuletzt geladenen Zahlen. Tippen Sie auf „Erneut versuchen“.';
-
-  @override
-  String get dashboardNeedsAttention => 'Ihre Aufmerksamkeit erforderlich';
 
   @override
   String get dashboardOverview => 'Übersicht';
@@ -5660,5 +5630,80 @@ class AppLocalizationsDe extends AppLocalizations {
   @override
   String approvalsBadgePair(String first, String second) {
     return '$first, $second';
+  }
+
+  @override
+  String get homeSectionNeedsYou => 'Wartet auf Sie';
+
+  @override
+  String homeOverdueInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Rechnungen überfällig',
+      one: '1 Rechnung überfällig',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeToApproveDetail => 'Warten auf Ihre Entscheidung';
+
+  @override
+  String get homeExceptionsDetail => 'Warten auf Klärung';
+
+  @override
+  String get homeOverdueDetail => 'Fällig und noch nicht bezahlt';
+
+  @override
+  String get homeNothingNeedsYou => 'Gerade wartet nichts auf Sie.';
+
+  @override
+  String get homeNeedsYouUnchecked =>
+      'Nicht alles konnte geprüft werden. Zum Aktualisieren nach unten ziehen.';
+
+  @override
+  String get homeSectionComingDue => 'Demnächst fällig';
+
+  @override
+  String get homeDueSoon => 'Fällig in den nächsten 7 Tagen';
+
+  @override
+  String get homeSectionAging => 'Offene Beträge nach Alter';
+
+  @override
+  String get homeAgingNotDue => 'Noch nicht fällig';
+
+  @override
+  String get homeAgingDays1to30 => '1 bis 30 Tage überfällig';
+
+  @override
+  String get homeAgingDays31to60 => '31 bis 60 Tage überfällig';
+
+  @override
+  String get homeAgingDays61to90 => '61 bis 90 Tage überfällig';
+
+  @override
+  String get homeAgingOver90 => 'Über 90 Tage überfällig';
+
+  @override
+  String homeAgingBarLabel(String bands) {
+    return 'Offene Beträge nach Alter: $bands';
+  }
+
+  @override
+  String get homeAgingNothingOwed => 'Derzeit ist nichts offen.';
+
+  @override
+  String get homeAllInvoices => 'Alle Rechnungen';
+
+  @override
+  String actionRowLabel(String title, String detail) {
+    return '$title, $detail';
+  }
+
+  @override
+  String totalRowLabel(String label, String count, String amount) {
+    return '$label, $count, $amount';
   }
 }

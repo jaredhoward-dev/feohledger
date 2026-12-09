@@ -286,10 +286,23 @@ class VendorSpend {
   }
 }
 
+/// Open AP by days past its effective due date — the API's five bands
+/// (`services/open_ap_due.AGING_BANDS`): not yet due, 1–30, 31–60, 61–90 and
+/// over 90 days late.
 class AgingReport {
   final double current;
+
+  /// 1 to 30 days late (`days_30`).
   final double thirtyDays;
+
+  /// 31 to 60 days late (`days_60`).
   final double sixtyDays;
+
+  /// 61 to 90 days late (`days_90`). The app used to read only the other
+  /// four keys, so every invoice in this band was missing from the screen.
+  final double ninetyDays;
+
+  /// Over 90 days late (`days_90_plus`).
   final double ninetyPlus;
 
   /// ONE count for the whole band set (`aging_reporting.unconverted_count`):
@@ -304,6 +317,7 @@ class AgingReport {
     required this.current,
     required this.thirtyDays,
     required this.sixtyDays,
+    this.ninetyDays = 0,
     required this.ninetyPlus,
     this.unconvertedCount = 0,
   });
@@ -313,6 +327,7 @@ class AgingReport {
       current: (json['current'] as num?)?.toDouble() ?? 0,
       thirtyDays: ((json['days_30'] ?? json['30_days']) as num?)?.toDouble() ?? 0,
       sixtyDays: ((json['days_60'] ?? json['60_days']) as num?)?.toDouble() ?? 0,
+      ninetyDays: ((json['days_90'] ?? json['90_days']) as num?)?.toDouble() ?? 0,
       ninetyPlus: ((json['days_90_plus'] ?? json['90_plus']) as num?)?.toDouble() ?? 0,
       unconvertedCount: unconvertedCountOf(json['unconverted_count']),
     );

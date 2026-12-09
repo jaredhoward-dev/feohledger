@@ -97,40 +97,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get settingsLanguageSystem => 'システムの既定値';
 
   @override
-  String get dashboardTotalInvoices => '請求書合計';
-
-  @override
   String get dashboardUpcoming => '予定';
-
-  @override
-  String get dashboardForReview => '確認待ち';
 
   @override
   String get dashboardOverdue => '期限超過';
 
   @override
-  String get dashboardOverdueOpen => '期限超過の請求書を表示します';
-
-  @override
-  String get dashboardApproved => '承認済み';
-
-  @override
-  String get dashboardAging => '請求書の経過日数';
-
-  @override
   String get dashboardTopVendors => '上位の取引先';
-
-  @override
-  String get dashboardAgingCurrent => '期限内';
-
-  @override
-  String get dashboardAgingDays30 => '30日';
-
-  @override
-  String get dashboardAgingDays60 => '60日';
-
-  @override
-  String get dashboardAgingDays90plus => '90日以上';
 
   @override
   String get dashboardCachedBanner => 'キャッシュデータを表示中 — サーバーに接続できませんでした';
@@ -141,9 +114,6 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get dashboardRefreshFailed =>
       '更新できませんでした。最後に読み込んだ数値を表示しています。「再試行」をタップしてください。';
-
-  @override
-  String get dashboardNeedsAttention => '対応が必要';
 
   @override
   String get dashboardOverview => '概要';
@@ -5384,5 +5354,78 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String approvalsBadgePair(String first, String second) {
     return '$first、$second';
+  }
+
+  @override
+  String get homeSectionNeedsYou => '対応が必要';
+
+  @override
+  String homeOverdueInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '期限超過の請求書 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeToApproveDetail => 'あなたの判断を待っています';
+
+  @override
+  String get homeExceptionsDetail => '解決を待っています';
+
+  @override
+  String get homeOverdueDetail => '支払期日を過ぎ、未払いです';
+
+  @override
+  String get homeNothingNeedsYou => '今、対応が必要なものはありません。';
+
+  @override
+  String get homeNeedsYouUnchecked => '一部を確認できませんでした。下に引いて更新してください。';
+
+  @override
+  String get homeSectionComingDue => 'まもなく期日';
+
+  @override
+  String get homeDueSoon => '7日以内に期日';
+
+  @override
+  String get homeSectionAging => '未払い額（経過日数別）';
+
+  @override
+  String get homeAgingNotDue => '期日前';
+
+  @override
+  String get homeAgingDays1to30 => '1～30日超過';
+
+  @override
+  String get homeAgingDays31to60 => '31～60日超過';
+
+  @override
+  String get homeAgingDays61to90 => '61～90日超過';
+
+  @override
+  String get homeAgingOver90 => '90日超過';
+
+  @override
+  String homeAgingBarLabel(String bands) {
+    return '未払い額（経過日数別）: $bands';
+  }
+
+  @override
+  String get homeAgingNothingOwed => '現在、未払いはありません。';
+
+  @override
+  String get homeAllInvoices => 'すべての請求書';
+
+  @override
+  String actionRowLabel(String title, String detail) {
+    return '$title、$detail';
+  }
+
+  @override
+  String totalRowLabel(String label, String count, String amount) {
+    return '$label、$count、$amount';
   }
 }

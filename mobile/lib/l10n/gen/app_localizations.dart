@@ -276,23 +276,11 @@ abstract class AppLocalizations {
   /// **'System default'**
   String get settingsLanguageSystem;
 
-  /// No description provided for @dashboardTotalInvoices.
-  ///
-  /// In en, this message translates to:
-  /// **'Total Invoices'**
-  String get dashboardTotalInvoices;
-
   /// No description provided for @dashboardUpcoming.
   ///
   /// In en, this message translates to:
   /// **'Upcoming'**
   String get dashboardUpcoming;
-
-  /// No description provided for @dashboardForReview.
-  ///
-  /// In en, this message translates to:
-  /// **'For Review'**
-  String get dashboardForReview;
 
   /// Dashboard KPI title: open invoices past their due date, counted over the whole book.
   ///
@@ -300,53 +288,11 @@ abstract class AppLocalizations {
   /// **'Overdue'**
   String get dashboardOverdue;
 
-  /// Screen-reader hint on the dashboard Overdue card: tapping it opens the Invoices tab filtered to overdue invoices.
-  ///
-  /// In en, this message translates to:
-  /// **'Shows the overdue invoices'**
-  String get dashboardOverdueOpen;
-
-  /// No description provided for @dashboardApproved.
-  ///
-  /// In en, this message translates to:
-  /// **'Approved'**
-  String get dashboardApproved;
-
-  /// No description provided for @dashboardAging.
-  ///
-  /// In en, this message translates to:
-  /// **'Invoice Aging'**
-  String get dashboardAging;
-
   /// No description provided for @dashboardTopVendors.
   ///
   /// In en, this message translates to:
   /// **'Top Vendors'**
   String get dashboardTopVendors;
-
-  /// No description provided for @dashboardAgingCurrent.
-  ///
-  /// In en, this message translates to:
-  /// **'Current'**
-  String get dashboardAgingCurrent;
-
-  /// No description provided for @dashboardAgingDays30.
-  ///
-  /// In en, this message translates to:
-  /// **'30 Days'**
-  String get dashboardAgingDays30;
-
-  /// No description provided for @dashboardAgingDays60.
-  ///
-  /// In en, this message translates to:
-  /// **'60 Days'**
-  String get dashboardAgingDays60;
-
-  /// No description provided for @dashboardAgingDays90plus.
-  ///
-  /// In en, this message translates to:
-  /// **'90+'**
-  String get dashboardAgingDays90plus;
 
   /// No description provided for @dashboardCachedBanner.
   ///
@@ -365,12 +311,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t refresh — these are the last figures loaded. Tap Retry to try again.'**
   String get dashboardRefreshFailed;
-
-  /// No description provided for @dashboardNeedsAttention.
-  ///
-  /// In en, this message translates to:
-  /// **'Needs your attention'**
-  String get dashboardNeedsAttention;
 
   /// No description provided for @dashboardOverview.
   ///
@@ -8009,6 +7949,126 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{first}, {second}'**
   String approvalsBadgePair(String first, String second);
+
+  /// Home tab section heading over the list of work waiting on the reader (approvals, exceptions, overdue invoices). Shown in capitals.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs you'**
+  String get homeSectionNeedsYou;
+
+  /// Home tab 'Needs you' row title: how many invoices are past their due date and still owed.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 invoice overdue} other{{count} invoices overdue}}'**
+  String homeOverdueInvoices(int count);
+
+  /// Second line of the Home 'invoices to approve' row.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for your decision'**
+  String get homeToApproveDetail;
+
+  /// Second line of the Home 'open exceptions' row: the exceptions are open or escalated.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting to be resolved'**
+  String get homeExceptionsDetail;
+
+  /// Second line of the Home 'invoices overdue' row.
+  ///
+  /// In en, this message translates to:
+  /// **'Past due and not yet paid'**
+  String get homeOverdueDetail;
+
+  /// Home tab: shown instead of the 'Needs you' list when every count is known and zero.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing needs you right now.'**
+  String get homeNothingNeedsYou;
+
+  /// Home tab: shown instead of the 'Needs you' list when nothing is listed but at least one count could not be read.
+  ///
+  /// In en, this message translates to:
+  /// **'Some of your work couldn\'t be checked. Pull down to refresh.'**
+  String get homeNeedsYouUnchecked;
+
+  /// Home tab section heading over the due-soon and overdue totals. Shown in capitals.
+  ///
+  /// In en, this message translates to:
+  /// **'Coming due'**
+  String get homeSectionComingDue;
+
+  /// Home tab total row: invoices due today through seven days from now.
+  ///
+  /// In en, this message translates to:
+  /// **'Due in the next 7 days'**
+  String get homeDueSoon;
+
+  /// Home tab section heading over the bar of open amounts by days past due. Shown in capitals.
+  ///
+  /// In en, this message translates to:
+  /// **'What you owe, by age'**
+  String get homeSectionAging;
+
+  /// Aging band: open invoices not yet past their due date.
+  ///
+  /// In en, this message translates to:
+  /// **'Not yet due'**
+  String get homeAgingNotDue;
+
+  /// Aging band: 1 to 30 days past the due date.
+  ///
+  /// In en, this message translates to:
+  /// **'1 to 30 days late'**
+  String get homeAgingDays1to30;
+
+  /// Aging band: 31 to 60 days past the due date.
+  ///
+  /// In en, this message translates to:
+  /// **'31 to 60 days late'**
+  String get homeAgingDays31to60;
+
+  /// Aging band: 61 to 90 days past the due date.
+  ///
+  /// In en, this message translates to:
+  /// **'61 to 90 days late'**
+  String get homeAgingDays61to90;
+
+  /// Aging band: more than 90 days past the due date.
+  ///
+  /// In en, this message translates to:
+  /// **'Over 90 days late'**
+  String get homeAgingOver90;
+
+  /// Screen-reader label of the aging bar. {bands} is each band's name and amount, comma separated.
+  ///
+  /// In en, this message translates to:
+  /// **'What you owe, by age: {bands}'**
+  String homeAgingBarLabel(String bands);
+
+  /// Home tab aging section when nothing is owed.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing owed right now.'**
+  String get homeAgingNothingOwed;
+
+  /// Home tab total row: every invoice in the workspace.
+  ///
+  /// In en, this message translates to:
+  /// **'All invoices'**
+  String get homeAllInvoices;
+
+  /// Screen-reader label of a Home row: its title, then its second line.
+  ///
+  /// In en, this message translates to:
+  /// **'{title}, {detail}'**
+  String actionRowLabel(String title, String detail);
+
+  /// Screen-reader label of a Home total row: its label, the invoice count, then the amount.
+  ///
+  /// In en, this message translates to:
+  /// **'{label}, {count}, {amount}'**
+  String totalRowLabel(String label, String count, String amount);
 }
 
 class _AppLocalizationsDelegate

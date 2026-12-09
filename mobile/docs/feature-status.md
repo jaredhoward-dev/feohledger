@@ -9,7 +9,22 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
 
 **Done:**
 - Login with tenant selection
-- Dashboard (KPIs, aging buckets, top vendors). The upcoming-payments total
+- Home tab (`dashboard_screen.dart`): a **"Needs you" list that jumps to the
+  work** — invoices to approve (the approvals queue's `pendingTotal`, for
+  `invoice.approve`) → the Approvals tab on To approve; open exceptions (the
+  `/exceptions/summary` tally, admin / AP manager) → Approvals on Exceptions;
+  invoices overdue (`overdue_count`) → the Invoices tab on its Overdue view.
+  Each row is left out when the role cannot open its page or its count is
+  zero; with no rows it says "Nothing needs you right now" only when every
+  count was read. Then **totals as full-width rows** (due in the next 7 days,
+  overdue — one figure per currency), owed by age as a bar + legend over the
+  API's five bands (61–90 days was previously dropped), the cash-flow forecast
+  row (CFO / admin), the book total and top vendors. Gaps, for want of a
+  backend figure: the approvals row has no money total (no aggregate over the
+  `awaiting_my_decision` queue), the overdue row no "oldest is N days late"
+  (no oldest-overdue figure on `/api/dashboard`), and the exceptions row does
+  not say how many hold a payment (`/exceptions/summary` has no
+  payment-blocking count). The upcoming-payments total
   (`DashboardData.upcoming.totalAmount`) reads the backend's server-computed
   `upcoming_total_amount` field directly — it is never folded from the
   `upcoming_payments` list on-device, mirroring the payment-queue and
@@ -17,27 +32,27 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   **Every reporting-currency rollup it renders discloses its
   `unconverted_count`** — invoices with no rate into the reporting currency,
   added at FACE value rather than dropped — beside the figure it touches, via
-  the shared `PartialConversionNote`: one line per money KPI
-  (`reporting.unconverted_count` for Total Invoices,
-  `upcoming_unconverted_count` for Upcoming), one for the aging band set
+  the shared `PartialConversionNote`: one line per money total
+  (`reporting.unconverted_count` for All invoices,
+  `upcoming_unconverted_count` for the legacy Upcoming row), one for the aging band set
   (`aging_reporting.unconverted_count`, a single count by the API's design),
   and one for the top-five vendor ranking (the sum over the rows it renders)
   with each affected row's subtitle naming its own count. Nothing renders at
   zero. The monthly trend's per-bar count is not read, because mobile draws no
-  trend. **Overdue and Upcoming are whole-book counts, never read off the
+  trend. **Overdue and due soon are whole-book counts, never read off the
   `upcoming_payments` list** (the server caps it at ten rows, overdue first):
-  the Overdue card reads `overdue_count` / `overdue_total`, the Upcoming card
-  `due_soon_count` / `due_soon_total` (due today through seven days out), each
-  money line one compact figure per currency in the invoices' own code
-  (`€1K · $2.1K`, `DueRollup`), summed on the server and converting nothing. A
-  payload (or offline cache) predating those fields shows no Overdue card and
-  the legacy Upcoming figure, never a `0` nobody reported. **Tapping the Overdue
-  card opens the Invoices tab on its Overdue quick view** (`HomeScreen` passes
-  `DashboardScreen.onShowOverdue` → `InvoiceStore.showOverdue`), which reads
-  `GET /api/invoices?overdue=true`, the same `services/open_ap_due` set the
-  count reads, with every other filter cleared so the list holds exactly the
-  invoices counted. The card is a button to a screen reader, with a hint
-  (`dashboardOverdueOpen`); the other KPI cards stay plain figures
+  the Overdue row reads `overdue_count` / `overdue_total`, the "Due in the
+  next 7 days" row `due_soon_count` / `due_soon_total` (due today through
+  seven days out), each one full figure per currency in the invoices' own
+  code, stacked (`DueRollup`), summed on the server and converting nothing. A
+  payload (or offline cache) predating those fields shows no Overdue row and
+  the legacy Upcoming figure, never a `0` nobody reported. **Tapping the
+  overdue "Needs you" row opens the Invoices tab on its Overdue quick view**
+  (`HomeScreen` passes `DashboardScreen.onShowOverdue` →
+  `InvoiceStore.showOverdue`), which reads `GET /api/invoices?overdue=true`,
+  the same `services/open_ap_due` set the count reads, with every other filter
+  cleared so the list holds exactly the invoices counted. Each jump row is one
+  button to a screen reader; the total rows stay plain figures
 - Invoice list with search + status filter chips, plus an **Overdue** quick-view chip (`InvoiceStore.setOverdueOnly`, `overdue=true`): owed and past due across statuses, so it and a status chip are mutually exclusive; search and advanced filters still narrow it, and it caches under its own offline key
 - Advanced search — `AdvancedSearchSheet` (app-bar `tune` action; a dot badge marks an active advanced filter) filters the list by vendor, PO number, amount range and due-date range via `InvoiceStore.setFilters` → `GET /api/invoices` (`vendor` / `po_number` / `amount_min` / `amount_max` / `due_date_from` / `due_date_to`). Seeded from the live filters; validates min ≤ max + plain-decimal amounts; Apply / Clear / dismiss. The advanced filters compose with the quick status chips + search box (all carried into the same request + offline cache key)
 - Invoice detail with approve/reject

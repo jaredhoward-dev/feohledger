@@ -45,6 +45,11 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   /// different screen.
   HomeTab _selected = HomeTab.home;
 
+  /// The Approvals tab's page. The shell owns it, not the tab, so a Home
+  /// "Needs you" row can open the page it names ([_openApprovals]); `null`
+  /// is the tab's first page.
+  ApprovalsSegment? _approvalsSegment;
+
   /// One key per tab, held for the shell's lifetime. [IndexedStack] wraps
   /// each child in an unkeyed scope, so when a tab ahead of another appears
   /// or disappears the wrappers are re-matched by position and an ordinary
@@ -89,18 +94,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     }
   }
 
-  /// The dashboard Overdue card's tap-through: the Invoices tab, on its
+  /// The Home "invoices overdue" row's tap-through: the Invoices tab, on its
   /// Overdue quick view.
   void _showOverdueInvoices() {
     InvoiceStore.instance.showOverdue();
     setState(() => _selected = HomeTab.invoices);
   }
 
+  /// A Home "Needs you" row's tap-through: the Approvals tab, on [segment].
+  /// Selected the way a tap on the bar selects it, so the queue and the
+  /// exception tally are re-read on arrival.
+  void _openApprovals(ApprovalsSegment segment) {
+    _approvalsSegment = segment;
+    _selectTab(HomeTab.approvals);
+  }
+
   Widget _screenFor(HomeTab tab) {
     final screen = switch (tab) {
-      HomeTab.home => DashboardScreen(onShowOverdue: _showOverdueInvoices),
+      HomeTab.home => DashboardScreen(
+        onShowOverdue: _showOverdueInvoices,
+        onOpenApprovals: _openApprovals,
+      ),
       HomeTab.invoices => const InvoicesScreen(),
-      HomeTab.approvals => const ApprovalsTabScreen(),
+      HomeTab.approvals => ApprovalsTabScreen(
+        segment: _approvalsSegment,
+        onSegmentSelected: (s) => setState(() => _approvalsSegment = s),
+      ),
       HomeTab.pay => const PaymentQueueScreen(tabRoot: true),
       HomeTab.more => const MoreScreen(),
     };

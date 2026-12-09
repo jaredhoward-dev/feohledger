@@ -65,6 +65,7 @@ class DashboardStore extends ChangeNotifier {
             'current': d.aging.current,
             'days_30': d.aging.thirtyDays,
             'days_60': d.aging.sixtyDays,
+            'days_90': d.aging.ninetyDays,
             'days_90_plus': d.aging.ninetyPlus,
             'unconverted_count': d.aging.unconvertedCount,
           },

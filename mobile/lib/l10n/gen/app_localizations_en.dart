@@ -98,40 +98,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get settingsLanguageSystem => 'System default';
 
   @override
-  String get dashboardTotalInvoices => 'Total Invoices';
-
-  @override
   String get dashboardUpcoming => 'Upcoming';
-
-  @override
-  String get dashboardForReview => 'For Review';
 
   @override
   String get dashboardOverdue => 'Overdue';
 
   @override
-  String get dashboardOverdueOpen => 'Shows the overdue invoices';
-
-  @override
-  String get dashboardApproved => 'Approved';
-
-  @override
-  String get dashboardAging => 'Invoice Aging';
-
-  @override
   String get dashboardTopVendors => 'Top Vendors';
-
-  @override
-  String get dashboardAgingCurrent => 'Current';
-
-  @override
-  String get dashboardAgingDays30 => '30 Days';
-
-  @override
-  String get dashboardAgingDays60 => '60 Days';
-
-  @override
-  String get dashboardAgingDays90plus => '90+';
 
   @override
   String get dashboardCachedBanner =>
@@ -144,9 +117,6 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String get dashboardRefreshFailed =>
       'Couldn\'t refresh — these are the last figures loaded. Tap Retry to try again.';
-
-  @override
-  String get dashboardNeedsAttention => 'Needs your attention';
 
   @override
   String get dashboardOverview => 'Overview';
@@ -5619,5 +5589,80 @@ class AppLocalizationsEn extends AppLocalizations {
   @override
   String approvalsBadgePair(String first, String second) {
     return '$first, $second';
+  }
+
+  @override
+  String get homeSectionNeedsYou => 'Needs you';
+
+  @override
+  String homeOverdueInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count invoices overdue',
+      one: '1 invoice overdue',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeToApproveDetail => 'Waiting for your decision';
+
+  @override
+  String get homeExceptionsDetail => 'Waiting to be resolved';
+
+  @override
+  String get homeOverdueDetail => 'Past due and not yet paid';
+
+  @override
+  String get homeNothingNeedsYou => 'Nothing needs you right now.';
+
+  @override
+  String get homeNeedsYouUnchecked =>
+      'Some of your work couldn\'t be checked. Pull down to refresh.';
+
+  @override
+  String get homeSectionComingDue => 'Coming due';
+
+  @override
+  String get homeDueSoon => 'Due in the next 7 days';
+
+  @override
+  String get homeSectionAging => 'What you owe, by age';
+
+  @override
+  String get homeAgingNotDue => 'Not yet due';
+
+  @override
+  String get homeAgingDays1to30 => '1 to 30 days late';
+
+  @override
+  String get homeAgingDays31to60 => '31 to 60 days late';
+
+  @override
+  String get homeAgingDays61to90 => '61 to 90 days late';
+
+  @override
+  String get homeAgingOver90 => 'Over 90 days late';
+
+  @override
+  String homeAgingBarLabel(String bands) {
+    return 'What you owe, by age: $bands';
+  }
+
+  @override
+  String get homeAgingNothingOwed => 'Nothing owed right now.';
+
+  @override
+  String get homeAllInvoices => 'All invoices';
+
+  @override
+  String actionRowLabel(String title, String detail) {
+    return '$title, $detail';
+  }
+
+  @override
+  String totalRowLabel(String label, String count, String amount) {
+    return '$label, $count, $amount';
   }
 }

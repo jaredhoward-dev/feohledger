@@ -27,28 +27,15 @@
   "settingsLanguage": "Language",
   "settingsLanguageHint": "Choose the language used across the app. Your choice is saved on this device.",
   "settingsLanguageSystem": "System default",
-  "dashboardTotalInvoices": "Total Invoices",
   "dashboardUpcoming": "Upcoming",
-  "dashboardForReview": "For Review",
   "dashboardOverdue": "Overdue",
   "@dashboardOverdue": {
     "description": "Dashboard KPI title: open invoices past their due date, counted over the whole book."
   },
-  "dashboardOverdueOpen": "Shows the overdue invoices",
-  "@dashboardOverdueOpen": {
-    "description": "Screen-reader hint on the dashboard Overdue card: tapping it opens the Invoices tab filtered to overdue invoices."
-  },
-  "dashboardApproved": "Approved",
-  "dashboardAging": "Invoice Aging",
   "dashboardTopVendors": "Top Vendors",
-  "dashboardAgingCurrent": "Current",
-  "dashboardAgingDays30": "30 Days",
-  "dashboardAgingDays60": "60 Days",
-  "dashboardAgingDays90plus": "90+",
   "dashboardCachedBanner": "Showing cached data — couldn't reach the server",
   "dashboardLoadError": "Couldn't load the dashboard. Check your connection and tap Retry.",
   "dashboardRefreshFailed": "Couldn't refresh — these are the last figures loaded. Tap Retry to try again.",
-  "dashboardNeedsAttention": "Needs your attention",
   "dashboardOverview": "Overview",
   "dashboardEmpty": "No invoices yet. Captured and uploaded invoices will appear here.",
   "dashboardTopVendorsEmpty": "No vendor spend yet.",
@@ -5262,6 +5249,115 @@
         "type": "String"
       },
       "second": {
+        "type": "String"
+      }
+    }
+  },
+  "homeSectionNeedsYou": "Needs you",
+  "@homeSectionNeedsYou": {
+    "description": "Home tab section heading over the list of work waiting on the reader (approvals, exceptions, overdue invoices). Shown in capitals."
+  },
+  "homeOverdueInvoices": "{count, plural, =1{1 invoice overdue} other{{count} invoices overdue}}",
+  "@homeOverdueInvoices": {
+    "description": "Home tab 'Needs you' row title: how many invoices are past their due date and still owed.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "homeToApproveDetail": "Waiting for your decision",
+  "@homeToApproveDetail": {
+    "description": "Second line of the Home 'invoices to approve' row."
+  },
+  "homeExceptionsDetail": "Waiting to be resolved",
+  "@homeExceptionsDetail": {
+    "description": "Second line of the Home 'open exceptions' row: the exceptions are open or escalated."
+  },
+  "homeOverdueDetail": "Past due and not yet paid",
+  "@homeOverdueDetail": {
+    "description": "Second line of the Home 'invoices overdue' row."
+  },
+  "homeNothingNeedsYou": "Nothing needs you right now.",
+  "@homeNothingNeedsYou": {
+    "description": "Home tab: shown instead of the 'Needs you' list when every count is known and zero."
+  },
+  "homeNeedsYouUnchecked": "Some of your work couldn't be checked. Pull down to refresh.",
+  "@homeNeedsYouUnchecked": {
+    "description": "Home tab: shown instead of the 'Needs you' list when nothing is listed but at least one count could not be read."
+  },
+  "homeSectionComingDue": "Coming due",
+  "@homeSectionComingDue": {
+    "description": "Home tab section heading over the due-soon and overdue totals. Shown in capitals."
+  },
+  "homeDueSoon": "Due in the next 7 days",
+  "@homeDueSoon": {
+    "description": "Home tab total row: invoices due today through seven days from now."
+  },
+  "homeSectionAging": "What you owe, by age",
+  "@homeSectionAging": {
+    "description": "Home tab section heading over the bar of open amounts by days past due. Shown in capitals."
+  },
+  "homeAgingNotDue": "Not yet due",
+  "@homeAgingNotDue": {
+    "description": "Aging band: open invoices not yet past their due date."
+  },
+  "homeAgingDays1to30": "1 to 30 days late",
+  "@homeAgingDays1to30": {
+    "description": "Aging band: 1 to 30 days past the due date."
+  },
+  "homeAgingDays31to60": "31 to 60 days late",
+  "@homeAgingDays31to60": {
+    "description": "Aging band: 31 to 60 days past the due date."
+  },
+  "homeAgingDays61to90": "61 to 90 days late",
+  "@homeAgingDays61to90": {
+    "description": "Aging band: 61 to 90 days past the due date."
+  },
+  "homeAgingOver90": "Over 90 days late",
+  "@homeAgingOver90": {
+    "description": "Aging band: more than 90 days past the due date."
+  },
+  "homeAgingBarLabel": "What you owe, by age: {bands}",
+  "@homeAgingBarLabel": {
+    "description": "Screen-reader label of the aging bar. {bands} is each band's name and amount, comma separated.",
+    "placeholders": {
+      "bands": {
+        "type": "String"
+      }
+    }
+  },
+  "homeAgingNothingOwed": "Nothing owed right now.",
+  "@homeAgingNothingOwed": {
+    "description": "Home tab aging section when nothing is owed."
+  },
+  "homeAllInvoices": "All invoices",
+  "@homeAllInvoices": {
+    "description": "Home tab total row: every invoice in the workspace."
+  },
+  "actionRowLabel": "{title}, {detail}",
+  "@actionRowLabel": {
+    "description": "Screen-reader label of a Home row: its title, then its second line.",
+    "placeholders": {
+      "title": {
+        "type": "String"
+      },
+      "detail": {
+        "type": "String"
+      }
+    }
+  },
+  "totalRowLabel": "{label}, {count}, {amount}",
+  "@totalRowLabel": {
+    "description": "Screen-reader label of a Home total row: its label, the invoice count, then the amount.",
+    "placeholders": {
+      "label": {
+        "type": "String"
+      },
+      "count": {
+        "type": "String"
+      },
+      "amount": {
         "type": "String"
       }
     }

@@ -51,6 +51,7 @@ import 'package:feohledger_mobile/stores/inspection_store.dart';
 import 'package:feohledger_mobile/stores/invoice_store.dart';
 import 'package:feohledger_mobile/stores/notification_store.dart';
 import 'package:feohledger_mobile/stores/workflow_store.dart';
+import 'package:feohledger_mobile/widgets/action_row.dart';
 import 'package:feohledger_mobile/widgets/activity_timeline.dart';
 import 'package:feohledger_mobile/widgets/advanced_search_sheet.dart';
 import 'package:feohledger_mobile/widgets/bulk_action_bar.dart';
@@ -65,9 +66,11 @@ import 'package:feohledger_mobile/widgets/invoice_warnings_panel.dart';
 import 'package:feohledger_mobile/widgets/kpi_card.dart';
 import 'package:feohledger_mobile/widgets/notification_bell.dart';
 import 'package:feohledger_mobile/widgets/notification_list_tile.dart';
+import 'package:feohledger_mobile/widgets/outlined_list_card.dart';
 import 'package:feohledger_mobile/widgets/partial_conversion_note.dart';
 import 'package:feohledger_mobile/widgets/record_payment_dialog.dart';
 import 'package:feohledger_mobile/widgets/status_badge.dart';
+import 'package:feohledger_mobile/widgets/total_row.dart';
 import 'package:feohledger_mobile/widgets/update_available_banner.dart';
 import 'package:feohledger_mobile/widgets/vendor_list_tile.dart';
 import 'package:feohledger_mobile/widgets/vendor_status_badge.dart';
@@ -347,6 +350,79 @@ void main() {
 
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       expect(find.bySemanticsLabel(message), findsOneWidget);
+      handle.dispose();
+    });
+  });
+
+  group('Home rows (ActionRow, TotalRow)', () {
+    testWidgets('a jump row is one labelled button with a full-size target; '
+        'a total row is one announcement; both clear contrast', (tester) async {
+      final handle = tester.ensureSemantics();
+      var taps = 0;
+      await tester.pumpWidget(
+        _host(
+          ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              OutlinedListCard(
+                children: [
+                  ActionRow(
+                    icon: Icons.check_circle_outline,
+                    iconColor: Colors.blue.shade800,
+                    tint: Colors.blue.shade50,
+                    title: '3 invoices to approve',
+                    subtitle: 'Waiting for your decision',
+                    onTap: () => taps++,
+                  ),
+                  ActionRow(
+                    icon: Icons.schedule,
+                    iconColor: Colors.red.shade800,
+                    tint: Colors.red.shade50,
+                    title: '4 invoices overdue',
+                    subtitle: 'Past due and not yet paid',
+                    onTap: () => taps++,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              const OutlinedListCard(
+                children: [
+                  TotalRow(
+                    label: 'Overdue',
+                    detail: '4 invoices',
+                    amounts: [r'$1,480.00', '€200.00'],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+
+      final row = find.bySemanticsLabel(
+        '3 invoices to approve, Waiting for your decision',
+      );
+      expect(row, findsOneWidget);
+      expect(
+        tester.getSemantics(row),
+        isSemantics(isButton: true, hasTapAction: true),
+      );
+      expect(find.bySemanticsLabel('Waiting for your decision'), findsNothing);
+      expect(
+        find.bySemanticsLabel(r'Overdue, 4 invoices, $1,480.00, €200.00'),
+        findsOneWidget,
+      );
+      expect(
+        tester.getSemantics(
+          find.bySemanticsLabel(r'Overdue, 4 invoices, $1,480.00, €200.00'),
+        ),
+        isSemantics(isButton: false, hasTapAction: false),
+      );
       handle.dispose();
     });
   });

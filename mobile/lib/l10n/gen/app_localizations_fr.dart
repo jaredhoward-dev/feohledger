@@ -99,40 +99,13 @@ class AppLocalizationsFr extends AppLocalizations {
   String get settingsLanguageSystem => 'Paramètre du système';
 
   @override
-  String get dashboardTotalInvoices => 'Total des factures';
-
-  @override
   String get dashboardUpcoming => 'À venir';
-
-  @override
-  String get dashboardForReview => 'À examiner';
 
   @override
   String get dashboardOverdue => 'En retard';
 
   @override
-  String get dashboardOverdueOpen => 'Affiche les factures en retard';
-
-  @override
-  String get dashboardApproved => 'Approuvées';
-
-  @override
-  String get dashboardAging => 'Ancienneté des factures';
-
-  @override
   String get dashboardTopVendors => 'Principaux fournisseurs';
-
-  @override
-  String get dashboardAgingCurrent => 'À jour';
-
-  @override
-  String get dashboardAgingDays30 => '30 jours';
-
-  @override
-  String get dashboardAgingDays60 => '60 jours';
-
-  @override
-  String get dashboardAgingDays90plus => '90 et +';
 
   @override
   String get dashboardCachedBanner => 'Données en cache — serveur injoignable';
@@ -144,9 +117,6 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String get dashboardRefreshFailed =>
       'Actualisation impossible : voici les derniers chiffres chargés. Appuyez sur Réessayer.';
-
-  @override
-  String get dashboardNeedsAttention => 'Requiert votre attention';
 
   @override
   String get dashboardOverview => 'Vue d’ensemble';
@@ -5665,5 +5635,80 @@ class AppLocalizationsFr extends AppLocalizations {
   @override
   String approvalsBadgePair(String first, String second) {
     return '$first, $second';
+  }
+
+  @override
+  String get homeSectionNeedsYou => 'À traiter';
+
+  @override
+  String homeOverdueInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count factures en retard',
+      one: '1 facture en retard',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeToApproveDetail => 'En attente de votre décision';
+
+  @override
+  String get homeExceptionsDetail => 'En attente de résolution';
+
+  @override
+  String get homeOverdueDetail => 'Échéance dépassée, paiement en attente';
+
+  @override
+  String get homeNothingNeedsYou => 'Rien ne vous attend pour le moment.';
+
+  @override
+  String get homeNeedsYouUnchecked =>
+      'Tout n’a pas pu être vérifié. Tirez vers le bas pour actualiser.';
+
+  @override
+  String get homeSectionComingDue => 'Échéances à venir';
+
+  @override
+  String get homeDueSoon => 'À payer dans les 7 prochains jours';
+
+  @override
+  String get homeSectionAging => 'Ce que vous devez, par ancienneté';
+
+  @override
+  String get homeAgingNotDue => 'Pas encore échu';
+
+  @override
+  String get homeAgingDays1to30 => '1 à 30 jours de retard';
+
+  @override
+  String get homeAgingDays31to60 => '31 à 60 jours de retard';
+
+  @override
+  String get homeAgingDays61to90 => '61 à 90 jours de retard';
+
+  @override
+  String get homeAgingOver90 => 'Plus de 90 jours de retard';
+
+  @override
+  String homeAgingBarLabel(String bands) {
+    return 'Ce que vous devez, par ancienneté : $bands';
+  }
+
+  @override
+  String get homeAgingNothingOwed => 'Rien à payer pour le moment.';
+
+  @override
+  String get homeAllInvoices => 'Toutes les factures';
+
+  @override
+  String actionRowLabel(String title, String detail) {
+    return '$title, $detail';
+  }
+
+  @override
+  String totalRowLabel(String label, String count, String amount) {
+    return '$label, $count, $amount';
   }
 }
