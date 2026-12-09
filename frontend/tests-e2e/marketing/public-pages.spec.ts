@@ -83,7 +83,9 @@ test.describe('without JavaScript', () => {
 
 	test('a landing page has its article text', async ({ page }) => {
 		await page.goto('/bookkeeping-firms');
-		await expect(page.locator('article[lang="en"]')).toContainText('Partner access is a setting');
+		// English, whoever asks: the prerendered HTML knows no reader (§711).
+		await expect(page.locator('article.landing-article')).toContainText('Partner access is a setting');
+		await expect(page.locator('article.landing-article')).toContainText('Sage Intacct and SYSPRO');
 	});
 });
 
@@ -124,11 +126,29 @@ test.describe('with JavaScript', () => {
 		await expect(page.locator('h1')).toHaveText(HEADINGS['/pricing']);
 	});
 
-	test('a reader in another language is told the landing copy is English', async ({ page }) => {
+	test('a reader in another language reads the landing copy in that language', async ({ page }) => {
+		// The copy is catalogued in every locale (decisions §716). The HTML that
+		// arrives is English; hydration replaces it with the reader's language,
+		// head included, and nothing on the page is marked as English any more.
 		await page.addInitScript(() => localStorage.setItem('feoh_locale', 'de'));
 		await page.goto('/approve-bills-by-email');
-		await expect(page.getByTestId('landing-english-notice')).toHaveText('Diese Seite ist auf Englisch.');
-		await expect(page.locator('article[lang="en"] h1')).toHaveText(HEADINGS['/approve-bills-by-email']);
+		const article = page.locator('article.landing-article');
+		await expect(article.locator('h1')).toHaveText(
+			'Rechnungen per E-Mail freigeben und dann in QuickBooks oder Xero buchen',
+		);
+		await expect(page).toHaveTitle(
+			'Rechnungen per E-Mail freigeben, in QuickBooks oder Xero buchen | FeohLedger',
+		);
+		await expect(article).toContainText('Links, die sich nicht wiederverwenden lassen');
+		// The systems list is joined the German way, inside a German sentence.
+		await expect(article).toContainText('Sage Intacct und SYSPRO');
+		await expect(article).not.toContainText('Links that cannot be reused');
+		await expect(article.getByRole('link', { name: 'Für Buchhaltungsbüros' })).toHaveAttribute(
+			'href',
+			'/bookkeeping-firms',
+		);
+		await expect(page.locator('[lang="en"]')).toHaveCount(0);
+		await expect(page.locator('html')).toHaveAttribute('lang', 'de');
 	});
 });
 

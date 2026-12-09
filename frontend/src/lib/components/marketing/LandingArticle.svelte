@@ -2,53 +2,43 @@
 	/**
 	 * One landing page (`lib/marketing/landingPages.ts`): its head, its
 	 * sections, its questions and the pages to read next, inside the public
-	 * site's frame. The copy is English, rendered `lang="en"`; a reader in
-	 * another locale is told so, in their language, and everything around it
-	 * — header, footer, call to action — is in their language already
-	 * (docs/decisions.md §711).
+	 * site's frame. The copy is in the `marketing` catalogue slice in every
+	 * locale (docs/decisions.md §716). The prerendered page is English, as
+	 * every public page's is, and the reader's language replaces it once the
+	 * page hydrates (§711).
 	 */
 	import MarketingCta from '#lib/components/marketing/MarketingCta.svelte';
 	import MarketingFrame from '#lib/components/marketing/MarketingFrame.svelte';
 	import MarketingPageHead from '#lib/components/marketing/MarketingPageHead.svelte';
 	import SeoHead from '#lib/components/marketing/SeoHead.svelte';
-	import { currentLocale, m } from '#lib/i18n/store.svelte.ts';
-	import type { LandingPageCopy } from '#lib/marketing/landingPages.ts';
+	import type { MessageKey } from '#lib/i18n/messages.ts';
+	import { m } from '#lib/i18n/store.svelte.ts';
+	import { LANDING_ERP_NAMES_MESSAGE, type LandingPageCopy } from '#lib/marketing/landingPages.ts';
 
 	let { copy }: { copy: LandingPageCopy } = $props();
 
-	// The prerendered page is English, and the reader's locale is applied
-	// after hydration: the notice appears then, never in the HTML a crawler
-	// reads.
-	let mounted = $state(false);
-	$effect(() => {
-		mounted = true;
-	});
-	const showEnglishNotice = $derived(mounted && currentLocale() !== 'en');
+	// Sentences that name the accounting systems carry `{erps}`; the list is
+	// its own key so each language joins it its own way.
+	const t = (key: MessageKey) => m(key, { erps: m(LANDING_ERP_NAMES_MESSAGE) });
 </script>
 
-<SeoHead title={copy.title} description={copy.description} path={copy.path} />
+<SeoHead title={t(copy.title)} description={t(copy.description)} path={copy.path} />
 
 <MarketingFrame>
-	<article class="landing-article" lang="en">
-		<MarketingPageHead eyebrow={copy.eyebrow} heading={copy.heading} lede={copy.lede} />
-
-		{#if showEnglishNotice}
-			<p class="english-notice" lang={currentLocale()} data-testid="landing-english-notice">
-				{m('marketing.landingPage.englishOnly')}
-			</p>
-		{/if}
+	<article class="landing-article">
+		<MarketingPageHead eyebrow={t(copy.eyebrow)} heading={t(copy.heading)} lede={t(copy.lede)} />
 
 		<div class="sections">
 			{#each copy.sections as section (section.heading)}
 				<section class="section">
-					<h2>{section.heading}</h2>
+					<h2>{t(section.heading)}</h2>
 					{#each section.body as paragraph (paragraph)}
-						<p>{paragraph}</p>
+						<p>{t(paragraph)}</p>
 					{/each}
 					{#if section.points?.length}
 						<ul>
 							{#each section.points as point (point)}
-								<li>{point}</li>
+								<li>{t(point)}</li>
 							{/each}
 						</ul>
 					{/if}
@@ -58,21 +48,21 @@
 
 		{#if copy.questions.length}
 			<section class="questions" aria-labelledby="questions-heading">
-				<h2 id="questions-heading" lang={currentLocale()}>{m('marketing.landingPage.questions')}</h2>
+				<h2 id="questions-heading">{m('marketing.landingPage.questions')}</h2>
 				<dl>
 					{#each copy.questions as qa (qa.question)}
-						<dt>{qa.question}</dt>
-						<dd>{qa.answer}</dd>
+						<dt>{t(qa.question)}</dt>
+						<dd>{t(qa.answer)}</dd>
 					{/each}
 				</dl>
 			</section>
 		{/if}
 
 		<nav class="related" aria-label={m('marketing.landingPage.related')}>
-			<h2 lang={currentLocale()}>{m('marketing.landingPage.related')}</h2>
+			<h2>{m('marketing.landingPage.related')}</h2>
 			<ul>
 				{#each copy.related as link (link.href)}
-					<li><a href={link.href}>{link.label}</a></li>
+					<li><a href={link.href}>{t(link.label)}</a></li>
 				{/each}
 			</ul>
 		</nav>
@@ -86,14 +76,6 @@
 		max-width: 760px;
 		margin: 0 auto;
 		padding: 0 32px 72px;
-	}
-	.english-notice {
-		margin: 0 0 32px;
-		padding: 10px 14px;
-		border-radius: var(--radius-sm);
-		background: var(--muted-tint);
-		color: var(--muted-on-tint);
-		font-size: 0.875rem;
 	}
 	/* The reading column sits on an opaque surface, so no text depends on
 	   the atmosphere behind it for contrast. */
