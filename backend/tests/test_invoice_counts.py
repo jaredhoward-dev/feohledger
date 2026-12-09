@@ -10,6 +10,7 @@ status, and a status with more rows than the list page_size (25) is counted
 in full — the exact case the old page-1 tally got wrong.
 """
 
+import uuid
 from decimal import Decimal
 
 import pytest
@@ -46,7 +47,7 @@ async def test_counts_empty_tenant(realdb):
     async with realdb.client(key="a") as c:
         resp = await c.get("/api/invoices/counts")
     assert resp.status_code == 200
-    assert resp.json() == {"counts": {}, "total": 0}
+    assert resp.json() == {"counts": {}, "total": 0, "totals": []}
 
 
 @pytest.mark.asyncio
@@ -146,3 +147,124 @@ async def test_counts_requires_auth(realdb):
     async with realdb.client(key="a", role=None) as c:
         resp = await c.get("/api/invoices/counts")
     assert resp.status_code == 401
+
+
+# ---------------------------------------------------------------------------
+# `totals`: the money of the counted rows, per currency
+# ---------------------------------------------------------------------------
+
+
+async def _add_priced(mk, org_id, rows, *, entity_id=None, vendor_name="Priced Co") -> None:
+    """`rows` is `(status, amount, currency)` per invoice."""
+    async with mk() as s:
+        for i, (status, amount, currency) in enumerate(rows):
+            s.add(
+                Invoice(
+                    organization_id=org_id,
+                    entity_id=entity_id,
+                    invoice_number=f"PR-{vendor_name[:3]}-{i}",
+                    vendor_name=vendor_name,
+                    amount=Decimal(amount),
+                    currency=currency,
+                    status=status,
+                )
+            )
+        await s.commit()
+
+
+def _totals(body: dict) -> list[tuple]:
+    """`totals` as `(currency, exact amount, count)`, in the order served."""
+    return [(r["currency"], Decimal(str(r["amount"])), r["count"]) for r in body["totals"]]
+
+
+@pytest.mark.asyncio
+async def test_totals_are_per_currency_at_face_value_and_never_blended(realdb):
+    """One row per currency, each the exact sum of its own invoices' header
+    amounts across every status counted. Codes are grouped as written modulo
+    case and padding; an invoice with no code (NULL or blank) is its own
+    group, served last with `currency: null`, never folded into another."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    await _add_priced(
+        mk,
+        org_id,
+        [
+            (InvoiceStatus.new, "0.10", "USD"),
+            (InvoiceStatus.approved, "0.20", "USD"),  # 0.1 + 0.2 is 0.30 exactly
+            (InvoiceStatus.new, "4310.00", "usd"),
+            (InvoiceStatus.new, "250.55", "EUR"),
+            (InvoiceStatus.paid, "99.45", "EUR"),
+            (InvoiceStatus.new, "7.00", None),
+            (InvoiceStatus.new, "3.00", ""),
+        ],
+    )
+
+    async with realdb.client(key="a") as c:
+        body = (await c.get("/api/invoices/counts")).json()
+
+    assert _totals(body) == [
+        ("EUR", Decimal("350.00"), 2),
+        ("USD", Decimal("4310.30"), 3),
+        (None, Decimal("10.00"), 2),
+    ]
+    # Counts and totals are one statement: they describe the same rows.
+    assert sum(r["count"] for r in body["totals"]) == body["total"] == 7
+    assert body["counts"] == {"new": 5, "approved": 1, "paid": 1}
+
+
+@pytest.mark.asyncio
+async def test_totals_follow_the_same_filters_as_the_counts(realdb):
+    """A filter narrows the money exactly as it narrows the chips, and
+    `status` (the tallied dimension) narrows neither."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    await _add_priced(
+        mk,
+        org_id,
+        [(InvoiceStatus.new, "100.00", "USD"), (InvoiceStatus.approved, "40.00", "EUR")],
+        vendor_name="Globex Corp",
+    )
+    await _add_priced(mk, org_id, [(InvoiceStatus.new, "999.00", "USD")], vendor_name="Initech")
+
+    async with realdb.client(key="a") as c:
+        searched = (await c.get("/api/invoices/counts", params={"search": "globex"})).json()
+        with_status = (
+            await c.get("/api/invoices/counts", params={"search": "globex", "status": "new"})
+        ).json()
+        nothing = (await c.get("/api/invoices/counts", params={"search": "zzz-none"})).json()
+
+    assert _totals(searched) == [("EUR", Decimal("40.00"), 1), ("USD", Decimal("100.00"), 1)]
+    assert searched["total"] == 2
+    assert with_status == searched
+    assert nothing == {"counts": {}, "total": 0, "totals": []}
+
+
+# Creates a second entity: multi-entity is plan-gated (docs/decisions.md §258).
+@pytest.mark.plan("scale")
+@pytest.mark.asyncio
+async def test_totals_are_scoped_to_the_selected_entity(realdb):
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.post("/api/entities", json={"name": "Totals Sub", "slug": "totals-sub"})
+        assert r.status_code == 201, r.text
+        sub_id = r.json()["id"]
+        default_id = next(e["id"] for e in (await c.get("/api/entities")).json() if e["is_default"])
+    await _add_priced(
+        mk, org_id, [(InvoiceStatus.new, "10.00", "USD")], entity_id=uuid.UUID(default_id)
+    )
+    await _add_priced(
+        mk,
+        org_id,
+        [(InvoiceStatus.new, "25.00", "USD"), (InvoiceStatus.new, "5.00", "GBP")],
+        entity_id=uuid.UUID(sub_id),
+        vendor_name="Sub Vendor",
+    )
+
+    async with realdb.client(key="a", role="admin") as c:
+        consolidated = (await c.get("/api/invoices/counts")).json()
+        scoped = (await c.get("/api/invoices/counts", headers={"X-Entity-ID": sub_id})).json()
+
+    assert _totals(consolidated) == [("GBP", Decimal("5.00"), 1), ("USD", Decimal("35.00"), 2)]
+    assert _totals(scoped) == [("GBP", Decimal("5.00"), 1), ("USD", Decimal("25.00"), 1)]
+    assert scoped["total"] == 2

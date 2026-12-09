@@ -241,6 +241,10 @@ class DashboardResponse(BaseModel):
     #: never derived from `upcoming_payments`, which is capped at ten rows.
     overdue_count: int = 0
     overdue_total: list[DueByCurrency] = []
+    #: Days past due of the OLDEST invoice `overdue_count` counts (today, UTC,
+    #: less its effective due date), from the same statement as the count.
+    #: `null` when nothing is overdue, else at least 1.
+    overdue_oldest_days: int | None = None
     #: The same population, due today through seven days out.
     due_soon_count: int = 0
     due_soon_total: list[DueByCurrency] = []
