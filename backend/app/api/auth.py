@@ -587,7 +587,7 @@ async def _reject_login(
         # `None` for an address with no account: there is no tenant DB to
         # route the row to. Passed rather than branched on, so this call site
         # is reached identically from both rejections. The caller names the
-        # workspace (#614 Phase 2): the account's oldest active membership's.
+        # workspace (`_account_event_workspace`).
         organization_id=organization_id,
         actor_id=None,
         action="auth.login.failure",
@@ -611,34 +611,89 @@ _ATTEMPTED_WORKSPACE_MAX = 63
 WORKSPACE_REQUIRED = "workspace_required"
 
 
+#: The most workspaces the wrong-workspace refusal lists (oldest membership
+#: first). Far above what one bookkeeper holds; it bounds the response and the
+#: per-workspace reads behind it.
+WRONG_WORKSPACE_MAX_LISTED = 50
+
+
+async def _page_workspace(
+    db: AsyncSession, *, x_tenant_slug: str | None, host: str | None
+) -> tuple[str | None, Organization | None]:
+    """The workspace the sign-in page names, and its row when it exists.
+
+    The page names its workspace by `X-Tenant-Slug`, or on a vanity domain by
+    its Host, exactly as `tenant.get_tenant_slug` reads it; a request naming
+    none (an API client) gives ``(None, None)``. Read from the request alone,
+    BEFORE anything is known about the address, so an unknown address and a
+    known one cost the same round trips (enumeration parity).
+    """
+    requested = x_tenant_slug or await resolve_tenant_slug_by_custom_domain(db, host)
+    if not requested:
+        return None, None
+    org = (
+        await db.execute(select(Organization).where(Organization.slug == requested))
+    ).scalar_one_or_none()
+    return requested, org
+
+
+def _membership_on_page(memberships: list, page_org: Organization | None):
+    """The account's ACTIVE membership in the page's workspace, or None."""
+    if page_org is None:
+        return None
+    return next((m for m in memberships if m.organization_id == page_org.id), None)
+
+
+def _account_event_workspace(
+    memberships: list, page_org: Organization | None, user: User | None
+) -> uuid.UUID | None:
+    """The workspace an ACCOUNT's pre-sign-in event belongs to: whose audit
+    trail a failed sign-in is written to, and which workspace a reset request
+    is mailed and audited for (#614 Phase 5, decisions §NEW-A-4).
+
+    * The page's workspace, when the account is an active member there: the
+      attempt happened on that workspace's page against one of its members,
+      and no other workspace the person belongs to is told.
+    * Otherwise the account's oldest active workspace, never the page's: that
+      workspace holds no such member, and a row there would tell its admins
+      the address has an account somewhere else (decisions §291).
+    * No active membership at all (every workspace has removed them): the
+      account's home. Unknown address: nowhere.
+    """
+    on_page = _membership_on_page(memberships, page_org)
+    if on_page is not None:
+        return on_page.organization_id
+    if memberships:
+        return memberships[0].organization_id
+    return user.organization_id if user is not None else None
+
+
 async def _sign_in_membership(
     db: AsyncSession,
+    user: User,
     memberships: list,
     *,
-    x_tenant_slug: str | None,
-    host: str | None,
+    requested: str | None,
+    page_org: Organization | None,
     email: str,
     ip: str | None,
 ):
     """The membership a verified sign-in enters, and its workspace (#614 Phase 2).
 
     The ACCOUNT is already authenticated (the password verified); this picks
-    the MEMBERSHIP. The page names its workspace by `X-Tenant-Slug`, or on a
-    vanity domain by its Host, exactly as `tenant.get_tenant_slug` reads it,
-    and the account must hold an active membership there. A request naming
-    none (an API client) enters the account's only workspace, and is refused
+    the MEMBERSHIP. The page names its workspace (`_page_workspace`) and the
+    account must hold an active membership there. A request naming none (an
+    API client) enters the account's only workspace, and is refused
     `workspace_required` when there are several. Anything else is the
     `wrong_workspace` refusal (`_refuse_other_workspace`).
     """
-    by_org = {m.organization_id: m for m in memberships}
-    requested = x_tenant_slug or await resolve_tenant_slug_by_custom_domain(db, host)
     if requested:
-        org = (
-            await db.execute(select(Organization).where(Organization.slug == requested))
-        ).scalar_one_or_none()
-        if org is not None and org.id in by_org:
-            return by_org[org.id], org
-        await _refuse_other_workspace(db, memberships, requested=requested, email=email, ip=ip)
+        membership = _membership_on_page(memberships, page_org)
+        if membership is not None:
+            return membership, page_org
+        await _refuse_other_workspace(
+            db, user, memberships, requested=requested, email=email, ip=ip
+        )
     if len(memberships) == 1:
         return memberships[0], await _load_user_org(db, memberships[0].organization_id)
     raise HTTPException(
@@ -650,8 +705,59 @@ async def _sign_in_membership(
     )
 
 
+def workspace_sign_in_url(org: Organization, *, email: str) -> str | None:
+    """A workspace's sign-in page as it appears in a LIST of the account's
+    workspaces (the wrong-workspace picker, `GET /auth/memberships`): on the
+    platform host or the operator-set template, never on a custom domain a
+    workspace's admin registered.
+
+    The single-workspace refusal link prefers the custom domain (decisions
+    §288): there the page names the one workspace the person already works
+    in. A list is different. Joining a workspace takes one accepted
+    invitation, after which that workspace's admin chooses its name and its
+    custom domain; listed beside the person's real workspaces, inside the
+    product's own screen, those would be a link to a host of the admin's
+    choosing under a name of the admin's choosing. So a list links only where
+    the platform routes (the rule mailed links follow, §703); the slug page
+    signs in to the same workspace (decisions §NEW-A-2).
+    """
+    return sign_in_url(org.slug, org.settings, email=email)
+
+
+async def _workspace_choices(db: AsyncSession, memberships: list, *, email: str) -> list[dict]:
+    """The wrong-workspace picker: `{name, sign_in_url}` for each workspace the
+    account may enter WITH THE PASSWORD IT JUST PROVED, oldest membership first.
+
+    A workspace that asks more than the password of its members (it requires a
+    second factor, or has closed password sign-in for single sign-on) is left
+    out: the password alone does not open it, so the password alone does not
+    name it. Each link is `workspace_sign_in_url`'s, on the platform host.
+    """
+    listed = memberships[:WRONG_WORKSPACE_MAX_LISTED]
+    orgs = {
+        org.id: org
+        for org in (
+            await db.execute(
+                select(Organization).where(Organization.id.in_([m.organization_id for m in listed]))
+            )
+        ).scalars()
+    }
+    choices: list[dict] = []
+    for membership in listed:
+        org = orgs.get(membership.organization_id)
+        if org is None or mfa.org_requires_mfa(org.settings):
+            continue
+        if _org_closes_password_sign_in(org, await _sso_only_entitlements(db, org)):
+            continue
+        url = workspace_sign_in_url(org, email=email)
+        if url is not None:
+            choices.append({"name": org.name, "sign_in_url": url})
+    return choices
+
+
 async def _refuse_other_workspace(
     db: AsyncSession,
+    user: User,
     memberships: list,
     *,
     requested: str,
@@ -670,11 +776,22 @@ async def _refuse_other_workspace(
     or on a vanity domain by its Host, exactly as `get_tenant_slug` reads it; a
     request naming none (an API client) is unaffected.
 
-    Checked only after the password verified, so the account's own sign-in
-    link it returns tells nobody anything they could not already learn by
-    signing in. With one membership the refusal links to it, as before
-    Phase 2; with several it names none of them (the Phase 4 picker will list
-    them), so the message is the same whichever workspaces they are.
+    Checked only after the password verified, so what it returns tells nobody
+    anything they could not already learn by signing in:
+
+    * one membership: the refusal links to it (`params.sign_in_url`), as
+      before Phase 2;
+    * several, and the account has NO second factor: `params.workspaces`
+      lists the ones the password opens (`_workspace_choices`), the picker of
+      #614 Phase 4 (decisions §NEW-A-2);
+    * several, and the account has a second factor (TOTP or a passkey): it
+      names none. The person chose not to let a password alone speak for the
+      account, and the list of an accounting firm's clients is exactly what a
+      stolen password should not buy. They sign in on a workspace's own page,
+      or ask for their workspaces by email (`/api/workspace-lookup`).
+
+    `params.workspaces` is always present (empty when nothing is listed), so
+    a client reads one shape.
     """
     # The account's event goes to the log of its OLDEST active workspace: with
     # one membership that is the account's own workspace, exactly as before.
@@ -714,20 +831,26 @@ async def _refuse_other_workspace(
         if org is not None and len(memberships) == 1
         else None
     )
+    workspaces: list[dict] = []
+    if len(memberships) > 1:
+        has_second_factor = bool(user.mfa_enabled) or bool(await _user_passkeys(db, user.id))
+        if not has_second_factor:
+            workspaces = await _workspace_choices(db, memberships, email=email)
     # The sentence names the workspace by host only: the URL carries the
     # address as a percent-encoded `?email=`, which is unreadable in prose and
     # is the link's job (`params.sign_in_url`), not the message's.
     workspace = urlsplit(url).netloc if url else ""
+    if workspace:
+        message = f"This account belongs to another workspace, {workspace}. Sign in there instead."
+    elif workspaces:
+        message = "This account belongs to other workspaces. Choose one to sign in."
+    else:
+        message = (
+            "This account belongs to a different workspace. Sign in on that workspace's own page."
+        )
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail=coded_refusal(
-            WRONG_WORKSPACE,
-            f"This account belongs to another workspace, {workspace}. Sign in there instead."
-            if workspace
-            else "This account belongs to a different workspace."
-            " Sign in on that workspace's own page.",
-            sign_in_url=url,
-        ),
+        detail=coded_refusal(WRONG_WORKSPACE, message, sign_in_url=url, workspaces=workspaces),
     )
 
 
@@ -771,6 +894,9 @@ async def login(
     # Queried for an unknown address too (a random id matches nothing), so
     # both rejections cost the same round trips (enumeration parity).
     memberships = await active_memberships(db, user.id if user is not None else uuid.uuid4())
+    # The workspace the page names, read from the request alone and for every
+    # address alike, before either rejection below.
+    requested, page_org = await _page_workspace(db, x_tenant_slug=x_tenant_slug, host=host)
 
     if not user or not user.hashed_password or not user.is_active or not memberships:
         # `is_active` belongs HERE, beside "no such account", not after the
@@ -798,13 +924,10 @@ async def login(
                 if user is None
                 else ("no_password" if not user.hashed_password else "inactive")
             ),
-            # A removed member's failure still lands in the workspace that
-            # removed them: their account's own, while each has one (Phase 2).
-            organization_id=(
-                memberships[0].organization_id
-                if memberships
-                else (user.organization_id if user is not None else None)
-            ),
+            # A failure on a page of a workspace the account belongs to is
+            # that workspace's row; a removed member's still lands in the
+            # account's home (`_account_event_workspace`).
+            organization_id=_account_event_workspace(memberships, page_org, user),
         )
     if not await verify_password(body.password, user.hashed_password):
         raise await _reject_login(
@@ -813,7 +936,7 @@ async def login(
             email=normalize_email(body.email),
             ip=ip,
             reason="bad_password",
-            organization_id=memberships[0].organization_id,
+            organization_id=_account_event_workspace(memberships, page_org, user),
         )
 
     # The password checked out — wipe the budget so earlier typos (or someone
@@ -824,9 +947,10 @@ async def login(
 
     membership, org = await _sign_in_membership(
         db,
+        user,
         memberships,
-        x_tenant_slug=x_tenant_slug,
-        host=host,
+        requested=requested,
+        page_org=page_org,
         email=normalize_email(body.email),
         ip=ip,
     )
@@ -1001,7 +1125,6 @@ async def _issue_and_send_reset(
     to: str,
     full_name: str,
     ip: str | None,
-    platform_host: bool = False,
 ) -> None:
     """Mint, mail and audit one account's forgot-password link — detached.
 
@@ -1015,6 +1138,13 @@ async def _issue_and_send_reset(
     """
     async with control_session_factory() as db:
         org = await _load_user_org(db, org_id)
+        # An account several workspaces share gets its link on the PLATFORM
+        # host of the workspace, never one built from a workspace's own
+        # branding URL (#614 Phase 3, decisions §703): the password is the
+        # account's, so its link is the platform's. A sole account keeps its
+        # workspace's own host, as before. Counted here, off the response
+        # path, like everything else only a matching address does.
+        platform_host = await membership_count(db, user_id) > 1
     if org is None:
         return
     try:
@@ -1050,13 +1180,17 @@ async def forgot_password(
     body: ForgotPasswordRequest,
     request: Request,
     db: AsyncSession = Depends(get_control_db),
+    # Last, after the injected dependencies (see `login`).
+    host: Annotated[str | None, Header()] = None,
+    x_tenant_slug: Annotated[str | None, Header()] = None,
 ):
     """Request a password-reset link. Public, unauthenticated.
 
     `User.email` is globally unique across the control plane (see
     `app/models/user.py`), so — exactly like `/auth/login` — this resolves the
-    account without any tenant header; the user's own `organization_id` is
-    what picks the tenant subdomain the reset link points at.
+    account without any tenant header. The workspace the link points at and
+    is audited in is the page's, when the account is an active member there,
+    and otherwise its oldest workspace (`_account_event_workspace`).
 
     Always returns the same generic response regardless of whether `email`
     matched a real account, and every step only a match takes (org lookup,
@@ -1088,22 +1222,21 @@ async def forgot_password(
     # account, so `is_active` alone would let a removed employee set a
     # password. Queried for an unknown address too, so both cost the same.
     memberships = await active_memberships(db, user.id if user is not None else uuid.uuid4())
+    # The page's workspace, read for every address alike (`_page_workspace`).
+    _, page_org = await _page_workspace(db, x_tenant_slug=x_tenant_slug, host=host)
 
     if user is not None and user.is_active and memberships:
-        # An account several workspaces share gets its link on the PLATFORM
-        # host of a workspace it belongs to, never one built from a
-        # workspace's own branding URL (#614 Phase 3, decisions §703): the
-        # password is the account's, so its link is the platform's. A sole
-        # account keeps its workspace's own host, as before.
-        shared = await membership_count(db, user.id) > 1
         spawn_detached(
             _issue_and_send_reset(
                 user_id=user.id,
-                org_id=memberships[0].organization_id,
+                # The link and its audit row belong to the workspace whose
+                # page asked, when the account is a member there; otherwise
+                # to its oldest workspace, never to the page's (decisions
+                # §NEW-A-4).
+                org_id=_account_event_workspace(memberships, page_org, user),
                 to=user.email,
                 full_name=user.full_name,
                 ip=_client_ip(request),
-                platform_host=shared,
             ),
             name="auth.forgot_password",
         )
