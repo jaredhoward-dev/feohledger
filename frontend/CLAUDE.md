@@ -306,6 +306,13 @@ through `ui/LinkedMessage.svelte`; fragmenting it into `…Pre`/`…Post` entrie
 fixes the link order and cannot be translated (`frontend/docs/i18n.md` § A
 sentence with a link inside it).
 
+**The landing pages' body copy is English too** (`lib/marketing/landingPages.ts`,
+rendered `lang="en"` by `marketing/LandingArticle.svelte` with a localized
+"this page is in English" notice; `docs/decisions.md` §711). It is draft copy
+for English searches; translating it once approved is in `docs/followups.md`.
+Their header, footer, call to action and meta tags for the home and pricing
+pages are catalogued in all six locales like any other UI.
+
 **The help centre's guide prose is the other, narrower exception** (`docs/decisions.md`
 §244): chrome, glossary term names + one-liners and diagram labels are catalogued
 in all six locales; guide bodies under `src/lib/help/` are English, rendered
@@ -482,12 +489,15 @@ That last point is stronger here than it sounds, and it is why deleting these is
 safe rather than merely usually-safe: `routes/+layout.svelte` renders **nothing**
 until its `browser`-guarded `$effect` resolves `hasTenant` (the tri-state guard
 that stops the marketing page flashing on a tenant host). Effects run during
-neither SSR nor prerender, so no route's markup exists in the served document —
-`pnpm build` emits a single `index.html` whose body is an empty
-`<div style="display: contents">`, with no `<form>` and no `<input>` in it, and
-`adapter-static`'s `fallback` hands that same document to every path under
-`vite preview` (what CI serves). So waiting for **any** element in the app shell
-transitively proves hydration completed. `fixtures/helpers.ts::signIn` carries
+neither SSR nor prerender, so no app route's markup exists in the served
+document — the SPA shell `pnpm build` writes as `index.html` has an empty
+`<div style="display: contents">` body, with no `<form>` and no `<input>` in it,
+and every app path is served that document. So waiting for **any** element in
+the app shell transitively proves hydration completed. **The public website is
+the exception:** the `(site)` group (home, pricing, landing pages) and `legal/`
+are prerendered with their text in the HTML (`docs/decisions.md` §711), so on
+those pages a visible element proves nothing about hydration — wait on a state
+the page sets once it is interactive, or click and assert the outcome. `fixtures/helpers.ts::signIn` carries
 the long-form version of this, because its JSDoc used to claim the opposite.
 
 Three shapes need a real substitute rather than a deletion, and one keeps it:
@@ -550,6 +560,7 @@ biometric login, swipe-to-approve.
 ## Deployment
 
 - **S3 + CloudFront** (`infra/frontend.tf`, `docs/decisions.md` §278): a published release runs `.github/workflows/vm-deploy.yml`. Its ungated `build-frontend` job runs `pnpm build`. After the approved job has deployed the backend to the VM, it publishes the build with `deploy/publish-frontend.sh` and checks the edge with `deploy/smoke-frontend.sh`. **Never `aws s3 sync --delete` the bucket**: an open page lazy-loads chunks from the build it started on, so the publish uploads hashed assets first, the entry documents last, and only prunes old unused files after 30 days.
-- **Routing is a CloudFront Function, not a file-existence check.** `infra/cloudfront/spa-router.js` passes through `/_app/*`, `/marketing/*` and a named list of root files from `static/`, and rewrites everything else to `/index.html`. **Adding a new root-level file or directory to `static/` means adding it to that list.** `src/lib/deploy/spaRouter.test.ts` fails until you do. A route segment with a dot in it is still a route.
+- **Routing is a CloudFront Function, not a file-existence check.** `infra/cloudfront/spa-router.js` passes through `/_app/*`, `/marketing/*` and a named list of root files from `static/`. On the platform apex it serves each public page's prerendered file, the SPA for the few app routes the apex serves, and a real 404 for anything else; on every other host it rewrites every route to `/index.html` (`docs/decisions.md` §711). **Adding a new root-level file or directory to `static/` means adding it to that list.** `src/lib/deploy/spaRouter.test.ts` fails until you do. A route segment with a dot in it is still a route.
+- **The public website is prerendered.** A page in the `(site)` route group or under `legal/` is written to its own `.html` at build time; `src/lib/seo/sitePages.ts` is the one list of them, which the generated `/sitemap.xml` and `/robots.txt` and the router's `PAGES` read. A new public page goes in that group, in `SITE_PAGES` and in the router's `PAGES` — `seo/sitePages.test.ts` and `deploy/spaRouter.test.ts` fail until all three agree — and renders `marketing/SeoHead.svelte` (title, description, canonical, Open Graph). On the apex `/` is the `(site)/home` route (`src/hooks.ts`'s `reroute`); on a workspace host it is the dashboard. A prerendered page knows no visitor: anything visitor-specific in an `href` or `src` is chosen after mount, because hydration keeps the HTML's attribute (§711). A new app route the apex itself must serve goes in `APEX_APP_ROUTES`, or the apex 404s it.
 - Until the DNS cutover, the VM's Caddy also serves a copy built by `deploy/deploy.sh`, and it is the rollback path.
 - Served from the bucket root, so the build sets no `BASE_PATH`.

@@ -29,7 +29,7 @@ infra/
 ├── backup_erasure.tf            # backup erasure (decisions §490): two OIDC roles (daily check; approved erase) + three SSM documents on the VM
 ├── secrets_delivery.tf          # secrets delivery (decisions §591): the ciphertext bucket + infra-secrets' upload role (put one key, no KMS)
 ├── frontend.tf                  # the SPA: private S3 bucket + CloudFront (OAC, SPA router, headers, logs, alarms) + the deploy role's publish grant
-├── cloudfront/spa-router.js     # the CloudFront Function: built files pass through, routes become /index.html
+├── cloudfront/spa-router.js     # the CloudFront Function: built files pass through; public pages, app routes and 404s by host
 ├── outputs.tf                   # exports for downstream modules
 ├── backend.config.example       # state-bucket shape for `terraform init` (real one gitignored)
 ├── terraform.tfvars.example     # committed template
@@ -147,6 +147,8 @@ Bring it up in this order:
    ```
 5. **Request SES production access** (SES console → Account dashboard). A new account is sandboxed and delivers only to verified addresses; until access is granted, keep `FEOH_EMAIL_PROVIDER=console` in the deploy env.
 6. **Tighten DMARC** once a few days of reports show both senders passing: `dmarc_policy = "quarantine"`, later `"reject"`.
+
+The apex TXT record also carries Google Search Console's ownership token when `google_site_verification_token` is set (decisions §711): add the apex as a **Domain** property in Search Console, put the value after `google-site-verification=` in the same tfvars file, apply, then press Verify. A TXT record added at the apex by hand would be replaced by the next apply, because Route 53 keeps one TXT record set per name.
 
 The VM sends with its instance profile, so grant it `ses:SendEmail` on the `ses_identity_arn` output (`../docs/minimal-deployment.md` § 1).
 
@@ -395,9 +397,14 @@ creates:
   CachingOptimized policy's 1 s minimum would override). A response-headers
   policy sets the same four headers Caddy sets, and still no CSP.
 - **The SPA router**, a CloudFront Function on viewer-request
-  (`cloudfront/spa-router.js`): built files pass through and everything else
-  becomes `/index.html`. It names the files rather than testing for an
-  extension, because a route can contain a dot (`/invoices/INV-2026.001`).
+  (`cloudfront/spa-router.js`): built files pass through. On the apex a public
+  page becomes its prerendered `.html`, an app route the apex serves becomes
+  `/index.html` and anything else is a 404 the function answers itself; on
+  every other host every route becomes `/index.html`, and `robots.txt` is a
+  disallow-everything answer (`docs/decisions.md` §711). Terraform substitutes
+  `var.domain_name` for the file's `__APEX_HOST__` placeholder. It names the
+  files rather than testing for an extension, because a route can contain a
+  dot (`/invoices/INV-2026.001`).
   `frontend/src/lib/deploy/spaRouter.test.ts` runs it against `frontend/static/`.
 - **Access logs** through CloudWatch log delivery into the access-logs sink under
   `cloudfront/`. Not the legacy `logging_config`, which needs bucket ACLs the

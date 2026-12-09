@@ -38598,3 +38598,89 @@ owner with no wait (the owner must have time to see who backed it and
 answer); requiring both backings (a small business often has neither a
 company domain nor two admins, which is what the dispute is for); an
 operator script for disputes (above).
+
+## 711. The public website is prerendered and the apex answers unknown paths with a real 404; the signed-in app stays a client-rendered SPA (#858; supersedes §10's "SEO is irrelevant" for public pages, amends §278)
+
+§10 accepted "no server-side rendering for SEO" because "the app is behind a
+login". The public pages that came later — the marketing home, pricing, the
+legal documents — are not, and measured against production (2026-12-09)
+search engines could barely read them: every page was the empty SPA shell
+with its text drawn by JavaScript (Bing, Brave and every link unfurler run
+none; Google runs it late and partially), no page had a `<title>` in its
+HTML, all shared one description, `/robots.txt` and `/sitemap.xml` returned
+the shell, and every unknown path answered 200 with the shell — a soft 404
+that reads as duplicate content.
+
+§10's other half holds: no SSR adapter, no runtime, the build is still static
+files on S3 + CloudFront. What changed is that some of those files are now
+rendered at build time.
+
+- **Prerender the public website only.** The `(site)` route group (the home
+  page, `/pricing`, the landing pages) and `legal/` set
+  `prerender = true`, and `adapter-static` writes one `.html` file each, its
+  text, title, description, canonical URL and Open Graph tags in the HTML
+  (`components/marketing/SeoHead.svelte`). Every other route is still the one
+  client-rendered `index.html` fallback. Prerendering the app was rejected: it
+  would render pages for a visitor nobody knows (signed out, no tenant), and
+  it buys nothing behind a login.
+- **One list of public pages,** `frontend/src/lib/seo/sitePages.ts`. The
+  sitemap and `robots.txt` are generated from it at build time
+  (`routes/sitemap.xml/+server.ts`, `routes/robots.txt/+server.ts`: prerendered
+  endpoints, which adapter-static writes as files and refuses to ship any
+  other way, so they are build steps, not the "SvelteKit endpoints" §10 ruled
+  out). `sitePages.test.ts` fails when a prerendered route is missing from the
+  list, `spaRouter.test.ts` when the CloudFront router's copy disagrees.
+- **`/` is two pages, chosen by host.** On the platform apex it is the
+  marketing home; on a workspace (or vanity) host it is the dashboard. One
+  file cannot be both, and `index.html` must stay the shell every app route is
+  served. So the home page is built from an internal route, `(site)/home`, to
+  `home.html`; `hooks.ts`'s `reroute` maps the apex's `/` to it in the
+  browser (and under `vite dev` / `preview`), and the router serves
+  `home.html` for the apex's `/`. Rejected: renaming the fallback so `/` could
+  be prerendered as `index.html` — it moves the shell's name under the publish
+  script, the smoke check, the router and `default_root_object` at once, for
+  no gain.
+- **The router decides by host** (`infra/cloudfront/spa-router.js`). On the
+  apex: a public page → its file; an app route the apex really serves
+  (signup and its emailed steps, find-your-workspace, the apex `/login` that
+  forwards there, QuickBooks' registered connect and disconnect URLs, the
+  Android download page — `APEX_APP_ROUTES`) → `index.html`; anything else →
+  a 404 the function answers itself, with a small inline page and
+  `noindex`. On every other host nothing changed: every route is
+  `index.html`, so no workspace deep link can 404. A workspace host's
+  `robots.txt` is a disallow-everything answer from the function: a
+  workspace is somebody's books. The rewritten URI is the cache key and names
+  a host-independent file, so the host-dependent choice cannot mix cached
+  copies. A vanity host arrives through the VM's Caddy with `Host` rewritten
+  to the apex; Caddy's `reverse_proxy` sends the visitor's host in
+  `X-Forwarded-Host`, so the function treats a request as the apex's only
+  when that header is absent or the apex too. Rejected for the 404: a
+  CloudFront custom error response, for the reason §278 gave (it also turns a
+  missing asset into an HTML page, which the smoke check refuses).
+- **Hydration keeps what the HTML said** for `href` and `src`: Svelte does not
+  correct those attributes during hydration. A prerendered page knows no
+  visitor, so anything that depends on one — the legal header's "Back to
+  app" / "Back to portal", the tally render lit for the visitor's theme — is
+  chosen only after mount. Text is corrected, so a visitor in another locale
+  sees English for a moment, then their language.
+- **The generic description stays for the shell.** `app.html` keeps one
+  description and og:title for the SPA (unfurlers read it for app links);
+  `hooks.server.ts` removes that block, at build time, from any page that
+  brought its own (`lib/seo/headTags.ts`). Server hooks run only where Kit
+  renders — the build, `vite dev`, `vite preview` — never in production.
+- **The landing pages are English, and draft.** They answer English
+  searches, and the prerendered HTML a crawler reads is English for every
+  public page anyway. Their copy is data (`lib/marketing/landingPages.ts`)
+  rendered `lang="en"`, like the help centre's guide prose (§244), with the
+  chrome around them catalogued in all six locales and a notice, in the
+  reader's language, that the page is English. The copy carries no figures,
+  so it has no rows in `docs/marketing-substantiation.md` to keep true;
+  `landingPages.test.ts` fails on a digit. Translating it, once the operator
+  approves the copy, is in `docs/followups.md`.
+
+The trade-offs accepted: the 404 alarm (`frontend_404`) now also counts a
+crawler or scanner asking the apex for a path it does not have (its durable
+fix is in `docs/followups.md`); a non-English visitor's first frame of a
+public page is English; and the router must be applied after the first
+release that ships `home.html`, or the apex's `/` is a 404 (the PR names the
+order). Search Console / Bing Webmaster verification is an owner step.
