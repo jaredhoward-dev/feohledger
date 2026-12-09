@@ -2621,22 +2621,19 @@ async def import_vendors_from_csv(
 
 #: Coded refusals of the portal-login routes; the SPA states each one
 #: (`frontend/src/lib/api/codedRefusals.ts`).
+PORTAL_USER_ADDRESS_DEACTIVATED = "portal_user_address_deactivated"
+PORTAL_USER_ADDRESS_DEACTIVATED_MESSAGE = (
+    "This address is a deactivated portal login of this vendor. Reactivate it under Portal users."
+)
 PORTAL_USER_DEACTIVATED = "portal_user_deactivated"
-PORTAL_USER_DEACTIVATED_INVITE_MESSAGE = (
-    "This address belongs to a deactivated portal login of this vendor. "
-    "Reactivate it from Portal users instead of inviting it again."
-)
-PORTAL_USER_DEACTIVATED_RESET_MESSAGE = (
-    "This portal login is deactivated. Reactivate it before resetting its password."
-)
+PORTAL_USER_DEACTIVATED_MESSAGE = "This portal login is deactivated. Reactivate it first."
 PORTAL_USER_ERASED = "portal_user_erased"
 PORTAL_USER_ERASED_MESSAGE = (
-    "This portal login was erased under a privacy request and cannot be reactivated. "
-    "Invite the supplier again instead."
+    "This portal login was erased under a privacy request and cannot be reactivated."
 )
 PORTAL_USER_REACTIVATE_UNAVAILABLE = "portal_user_reactivate_unavailable"
 PORTAL_USER_REACTIVATE_UNAVAILABLE_MESSAGE = (
-    "The login could not be reactivated right now. Nothing was changed. Try again shortly."
+    "The login could not be reactivated right now. Nothing was changed; try again."
 )
 
 
@@ -2743,7 +2740,7 @@ async def invite_vendor_portal_user(
             raise HTTPException(
                 status_code=409,
                 detail=coded_refusal(
-                    PORTAL_USER_DEACTIVATED, PORTAL_USER_DEACTIVATED_INVITE_MESSAGE
+                    PORTAL_USER_ADDRESS_DEACTIVATED, PORTAL_USER_ADDRESS_DEACTIVATED_MESSAGE
                 ),
             )
         raise HTTPException(status_code=409, detail="A portal user with this email already exists.")
@@ -3048,7 +3045,7 @@ async def reset_vendor_portal_user_password(
     if not vu.is_active:
         raise HTTPException(
             status_code=409,
-            detail=coded_refusal(PORTAL_USER_DEACTIVATED, PORTAL_USER_DEACTIVATED_RESET_MESSAGE),
+            detail=coded_refusal(PORTAL_USER_DEACTIVATED, PORTAL_USER_DEACTIVATED_MESSAGE),
         )
 
     require_link_base(org.slug, org.settings)

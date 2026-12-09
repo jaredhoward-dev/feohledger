@@ -665,7 +665,7 @@ async def test_inviting_a_deactivated_address_points_at_reactivate_for_its_own_v
             json={"email": email, "full_name": "Back Again"},
         )
     assert same.status_code == 409, same.text
-    assert same.json()["detail"]["code"] == "portal_user_deactivated"
+    assert same.json()["detail"]["code"] == "portal_user_address_deactivated"
     # Under another vendor the answer is the one an active login gets: it says
     # nothing about the state of a login the caller did not ask about.
     assert other.status_code == 409, other.text

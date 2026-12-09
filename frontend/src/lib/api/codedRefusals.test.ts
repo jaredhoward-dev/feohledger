@@ -1860,6 +1860,30 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 	});
 
+	it('states every portal-login refusal the backend defines, in every shipped locale', () => {
+		const codes = [
+			...backendSource('api/vendors.py').matchAll(/^PORTAL_USER_[A-Z_]+ = "(portal_user_[a-z_]+)"/gm)
+		]
+			.map((x) => x[1])
+			.sort();
+		expect(codes).toEqual([
+			'portal_user_address_deactivated',
+			'portal_user_deactivated',
+			'portal_user_erased',
+			'portal_user_reactivate_unavailable'
+		]);
+		for (const code of codes) {
+			for (const [locale, messages] of LOCALES) {
+				const out = localizeApiDetail(
+					detail(code),
+					translator(messages as Record<string, string>, locale)
+				);
+				expect(out, `${locale} ${code}`).toBeTruthy();
+				expect(out).not.toBe('server English');
+			}
+		}
+	});
+
 	it('names the invoice status, the exception type and the vendor status by their labels', () => {
 		expect(codedRefusalText('card_skip_not_payable', { status: 'ready_for_review' }, enT)).toContain(
 			`(this one is ${EN_ALL['invoices.status.readyForReview']})`

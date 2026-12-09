@@ -1,20 +1,28 @@
 <script lang="ts">
 	/**
-	 * A vendor's supplier-portal logins, and the AP-side password reset
-	 * (`POST /api/vendors/{id}/portal-users/{userId}/reset-password`).
+	 * A vendor's supplier-portal logins, with the three things AP does to one:
+	 * reset its password, deactivate it and reactivate it
+	 * (`POST /api/vendors/{id}/portal-users/{userId}/reset-password`,
+	 * `.../deactivate`, `.../reactivate`).
 	 *
-	 * The reset had a route and no button, while the invite confirmation told
-	 * AP to "use Reset password" when a set-password link never arrived or
-	 * expired. Offered to admin / ap_manager (`auth.isManager`), the route's own
+	 * Offered to admin / ap_manager (`auth.isManager`), the routes' own
 	 * `require_roles` — the plain-role gate the invite uses too. Nothing
-	 * credential-bearing comes back: the link is emailed to the address on file,
-	 * so success names that address and nothing else (decisions §283).
+	 * credential-bearing comes back from a reset: the link is emailed to the
+	 * address on file, so success names that address and nothing else
+	 * (decisions §283).
 	 *
-	 * A reset clears the password at once and ends every portal session, so it
-	 * confirms first, inline on the row's own line, and says so.
+	 * Deactivating is how a login is removed: the person is signed out and can
+	 * no longer sign in, and the row stays so its history still names someone
+	 * (decisions §715). A login a privacy erasure redacted is offered nothing:
+	 * it cannot come back.
+	 *
+	 * Each action changes someone's access, so it confirms first, inline under
+	 * the list, and says what it does. A refusal is stated there too.
 	 */
 	import {
+		deactivateVendorPortalUser,
 		listVendorPortalUsers,
+		reactivateVendorPortalUser,
 		resetVendorPortalUserPassword,
 		type VendorPortalUser
 	} from '#lib/api/vendors.ts';
@@ -25,6 +33,8 @@
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { formatDate } from '#lib/utils/time.ts';
+
+	type Action = 'reset' | 'deactivate' | 'reactivate';
 
 	let {
 		vendorId,
@@ -39,9 +49,9 @@
 	let users = $state<VendorPortalUser[]>([]);
 	let loading = $state(true);
 	let errored = $state(false);
-	let confirming = $state<VendorPortalUser | null>(null);
+	let confirming = $state<{ user: VendorPortalUser; action: Action } | null>(null);
 	let busy = $state(false);
-	let resetError = $state<string | null>(null);
+	let actionError = $state<string | null>(null);
 
 	const COLUMNS = $derived([
 		{ label: m('vendors.portalUsers.col.name') },
@@ -67,6 +77,7 @@
 	});
 
 	function statusText(u: VendorPortalUser): string {
+		if (u.erased) return m('vendors.portalUsers.status.erased');
 		if (!u.is_active) return m('vendors.portalUsers.status.inactive');
 		// An older backend does not say; it then reads as in use.
 		if (u.password_set === false) return m('vendors.portalUsers.status.pending');
@@ -75,31 +86,74 @@
 			: m('vendors.portalUsers.status.neverSignedIn');
 	}
 
-	function askReset(u: VendorPortalUser) {
-		confirming = u;
-		resetError = null;
+	function ask(user: VendorPortalUser, action: Action) {
+		confirming = { user, action };
+		actionError = null;
 	}
 
-	function cancelReset() {
+	function cancel() {
 		if (busy) return;
 		confirming = null;
-		resetError = null;
+		actionError = null;
 	}
 
-	async function commitReset() {
+	const confirmBody = $derived.by(() => {
+		if (!confirming) return '';
+		const { user, action } = confirming;
+		if (action === 'reset') {
+			return m('vendors.portalUsers.confirm.body', { name: user.full_name, email: user.email });
+		}
+		return m(
+			action === 'deactivate'
+				? 'vendors.portalUsers.deactivate.body'
+				: 'vendors.portalUsers.reactivate.body',
+			{ name: user.full_name }
+		);
+	});
+
+	const confirmCta = $derived.by(() => {
+		if (!confirming) return '';
+		if (confirming.action === 'reset') {
+			return busy ? m('vendors.portalUsers.confirm.busy') : m('vendors.portalUsers.confirm.cta');
+		}
+		// One word, and the button is disabled while it runs.
+		return m(
+			confirming.action === 'deactivate'
+				? 'vendors.portalUsers.deactivate'
+				: 'vendors.portalUsers.reactivate'
+		);
+	});
+
+	async function commit() {
 		if (!confirming || busy) return;
-		const target = confirming;
+		const { user, action } = confirming;
 		busy = true;
-		resetError = null;
+		actionError = null;
 		try {
-			const result = await resetVendorPortalUserPassword(vendorId, target.id);
-			toast(m('vendors.portalUsers.reset.sent', { email: result.user.email }), 'success');
+			if (action === 'reset') {
+				const result = await resetVendorPortalUserPassword(vendorId, user.id);
+				toast(m('vendors.portalUsers.reset.sent', { email: result.user.email }), 'success');
+			} else if (action === 'deactivate') {
+				await deactivateVendorPortalUser(vendorId, user.id);
+				toast(m('vendors.portalUsers.deactivate.done', { name: user.full_name }), 'success');
+			} else {
+				await reactivateVendorPortalUser(vendorId, user.id);
+				toast(m('vendors.portalUsers.reactivate.done', { name: user.full_name }), 'success');
+			}
 			confirming = null;
 			await load();
 		} catch (err) {
-			// In place, not a fading toast: a refused reset (no link base, mail
-			// down) changed nothing, and the reader needs the reason to act.
-			resetError = err instanceof Error ? err.message : m('vendors.portalUsers.reset.failed');
+			// In place, not a fading toast: a refused action (no link base, mail
+			// down, an erased login) changed nothing, and the reader needs the
+			// reason to act.
+			actionError =
+				err instanceof Error
+					? err.message
+					: m(
+							action === 'reset'
+								? 'vendors.portalUsers.reset.failed'
+								: 'vendors.screening.queue.toast.actionFailed'
+						);
 		} finally {
 			busy = false;
 		}
@@ -135,13 +189,32 @@
 						</td>
 						<td class="muted" data-testid="portal-user-status">{statusText(u)}</td>
 						<td class="actions">
-							<RowAction
-								onclick={() => askReset(u)}
-								ariaLabel={m('vendors.portalUsers.resetAria', { name: u.full_name })}
-								disabled={busy}
-							>
-								{m('vendors.portalUsers.reset')}
-							</RowAction>
+							{#if u.erased}
+								<!-- Erased under a privacy request: it cannot come back. -->
+							{:else if u.is_active}
+								<RowAction
+									onclick={() => ask(u, 'reset')}
+									ariaLabel={m('vendors.portalUsers.resetAria', { name: u.full_name })}
+									disabled={busy}
+								>
+									{m('vendors.portalUsers.reset')}
+								</RowAction>
+								<RowAction
+									onclick={() => ask(u, 'deactivate')}
+									ariaLabel={m('vendors.portalUsers.deactivateAria', { name: u.full_name })}
+									disabled={busy}
+								>
+									{m('vendors.portalUsers.deactivate')}
+								</RowAction>
+							{:else}
+								<RowAction
+									onclick={() => ask(u, 'reactivate')}
+									ariaLabel={m('vendors.portalUsers.reactivateAria', { name: u.full_name })}
+									disabled={busy}
+								>
+									{m('vendors.portalUsers.reactivate')}
+								</RowAction>
+							{/if}
 						</td>
 					</tr>
 				{/each}
@@ -150,28 +223,27 @@
 	{/if}
 
 	{#if confirming}
-		<div class="confirm" role="group" aria-labelledby="portal-reset-confirm-text">
-			<p id="portal-reset-confirm-text" data-testid="portal-reset-confirm">
-				{m('vendors.portalUsers.confirm.body', {
-					name: confirming.full_name,
-					email: confirming.email
-				})}
+		<div class="confirm" role="group" aria-labelledby="portal-user-confirm-text">
+			<p id="portal-user-confirm-text" data-testid="portal-{confirming.action}-confirm">
+				{confirmBody}
 			</p>
-			{#if resetError}
-				<p class="state error" role="alert" data-testid="portal-reset-error">{resetError}</p>
+			{#if actionError}
+				<p class="state error" role="alert" data-testid="portal-{confirming.action}-error">
+					{actionError}
+				</p>
 			{/if}
 			<div class="modal-footer">
-				<button type="button" class="btn-cancel" onclick={cancelReset} disabled={busy}>
+				<button type="button" class="btn-cancel" onclick={cancel} disabled={busy}>
 					{m('common.cancel')}
 				</button>
 				<button
 					type="button"
-					class="btn-danger armed"
-					data-testid="portal-reset-submit"
+					class={confirming.action === 'reactivate' ? 'btn-primary' : 'btn-danger armed'}
+					data-testid="portal-{confirming.action}-submit"
 					disabled={busy}
-					onclick={commitReset}
+					onclick={commit}
 				>
-					{busy ? m('vendors.portalUsers.confirm.busy') : m('vendors.portalUsers.confirm.cta')}
+					{confirmCta}
 				</button>
 			</div>
 		</div>

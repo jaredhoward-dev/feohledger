@@ -531,4 +531,8 @@ export const enRefusal = {
 	'refusal.partnerMemberNotConfirmable': "This person's access comes through a partner, so they cannot count as one of the workspace's own people. Invite them yourself if they should.",
 	'refusal.credentialSuspended': "These provider credentials are paused because the person who last set them can no longer vouch for them. The workspace's owner or one of its own admins confirms them on Suspended settings first. Nothing was sent.",
 	'erpRefusal.credentialSuspended': "The ERP credentials are paused because the person who last set them can no longer vouch for them, so nothing was sent. The workspace's owner or one of its own admins confirms them on Suspended settings, then retry.",
+	'refusal.portalUserAddressDeactivated': "This address is a deactivated portal login of this vendor. Reactivate it under Portal users.",
+	'refusal.portalUserDeactivated': "This portal login is deactivated. Reactivate it first.",
+	'refusal.portalUserErased': "This portal login was erased under a privacy request and cannot be reactivated.",
+	'refusal.portalUserReactivateUnavailable': "The login could not be reactivated right now. Nothing was changed; try again.",
 };
