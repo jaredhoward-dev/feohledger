@@ -335,6 +335,16 @@ env:
   # /organization 78; settings 39, refusal 20), largest chunk 100 (the main
   # catalogue, 102,154 bytes). Next trims: /payments, and the main catalogue
   # is at the per-chunk ceiling.
+  # 2026-12-09 — no ceiling change. PR #860 (Cancel card on the Cards tab,
+  # the Portal users dialog, Leave workspace) measured 481 KB on CI once
+  # #859's public pages were on main: /payments had grown 82 → 83. The trim
+  # the last entry named, taken from /payments: RunDetailModal (~56 KB raw,
+  # opened per run) is no longer a static import of the page but a lazy chunk
+  # it starts fetching as it loads and renders through {#await} when a run
+  # opens, as InvoiceModal is on /invoices. Measured locally: gated 477 KB of
+  # 480 (shell 207, heaviest route 78 /organization, then /payments 75),
+  # largest chunk 98 (the main catalogue). Next trims: /organization again,
+  # and the shell.
   MAX_TOTAL_KB: 480
   MAX_LARGEST_CHUNK_KB: 100
 
