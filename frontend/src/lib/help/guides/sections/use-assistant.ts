@@ -59,7 +59,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'Your organization has a monthly AI usage allowance, shared by everyone using the assistant and the Cash-Flow Copilot. The usage meter on both pages shows how much has been used this period. Once it runs out, new questions are refused until the next period starts. Nothing you already have is affected.'
+				text: 'Your organization has a monthly AI usage allowance, shared by everyone using the assistant and the Cash-Flow Copilot. The usage meter on both pages shows how much has been used this period. Once it runs out, new questions are refused until the next period starts. Nothing you already have is affected. So that one person can\'t use it all, each person can use only part of the allowance (half, unless your organization has changed it) when they have colleagues, and can ask up to 60 questions an hour. If you are refused while the meter still shows some left, you have reached your own share or the hourly limit.'
 			}
 		]
 	},

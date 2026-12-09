@@ -944,13 +944,13 @@
 			</fieldset>
 			{#if editingUser.is_owner}
 				<!-- What Owner means, visible on touch (not only the badge's title). -->
-				<p class="modal-hint" data-testid="owner-help">{m('admin.users.ownerHelp')}</p>
+				<p class="modal-hint"><span data-testid="owner-help">{m('admin.users.ownerHelp')}</span> <HelpTip term="workspace-owner" /></p>
 			{/if}
 			{#if canClaimFrom(editingUser)}
 				{@const owner = editingUser}
 				<fieldset class="action-fieldset" data-testid="claim-ownership">
 					<legend>{m('admin.users.ownership.legend')}</legend>
-					<p class="modal-hint">{m('admin.users.claim.hint', { name: owner.full_name })}</p>
+					<p class="modal-hint">{m('admin.users.claim.hint', { name: owner.full_name })} <HelpTip term="ownership-claim" /></p>
 					<RowAction onclick={openClaim}>{m('admin.users.claim.action')}</RowAction>
 				</fieldset>
 			{/if}

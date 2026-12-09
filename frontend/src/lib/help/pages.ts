@@ -40,7 +40,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
 		guide: 'work-exceptions'
 	},
 	'/purchase-orders': {
-		summary: 'Purchase orders from your ERP, the documents invoices are matched against.',
+		summary: 'Purchase orders synced from your ERP or created from requisitions and contracts: the documents invoices are matched against.',
 		guide: 'purchase-orders-receipts'
 	},
 	'/goods-receipts': {
@@ -100,8 +100,8 @@ export const PAGE_HELP: Record<string, PageHelp> = {
 		guide: 'reconcile-bank'
 	},
 	'/billing': {
-		summary: 'Your organization\'s own FeohLedger subscription: plan, usage and billing.',
-		guide: 'configure-organization'
+		summary: 'Your organization\'s own FeohLedger subscription: plan, usage, AI reading allowance and spending cap, cards and receipts.',
+		guide: 'manage-subscription'
 	},
 	'/assistant': {
 		summary: 'Ask questions about your payables in plain language and get answers drawn from your own data.',
@@ -116,7 +116,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
 		guide: 'use-assistant'
 	},
 	'/tax': {
-		summary: 'Track 1099-reportable payments by vendor and tax year, and see which vendors cross the filing threshold.',
+		summary: 'Track 1099-reportable payments by vendor and tax year, see which vendors cross the filing threshold, collect W-9s, verify TINs and file 1099s.',
 		guide: 'reports-and-analytics'
 	},
 	'/reports': {
@@ -144,7 +144,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
 		guide: 'audit-and-compliance'
 	},
 	'/admin/retention': {
-		summary: 'Set how long each kind of record is kept before it may be deleted.',
+		summary: 'Set how long finished invoices and audit-log entries are kept. Past the window, invoices are archived; the audit log is never deleted.',
 		guide: 'audit-and-compliance'
 	},
 	'/admin/privacy': {
@@ -156,7 +156,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
 		guide: 'configure-organization'
 	},
 	'/admin?tab=users': {
-		summary: 'Invite people, change their roles, and deactivate or sign out accounts.',
+		summary: 'Invite people (including someone who already uses FeohLedger elsewhere), change their roles, deactivate, remove or sign out accounts, and see the workspace\'s owner.',
 		guide: 'manage-users-roles'
 	},
 	'/admin?tab=roles': {
@@ -168,8 +168,8 @@ export const PAGE_HELP: Record<string, PageHelp> = {
 		guide: 'manage-entities'
 	},
 	'/admin/partner': {
-		summary: 'For accounting and bookkeeping firms: create and manage the client workspaces you run.',
-		guide: 'configure-organization'
+		summary: 'For accounting and bookkeeping firms: create or link client workspaces, give your team access to each, name a client\'s owner, and stop managing a client.',
+		guide: 'accounting-firms'
 	},
 	'/admin/api-keys': {
 		summary: 'Create and revoke API keys that let other systems use the FeohLedger API.',
@@ -184,7 +184,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
 	},
 	'/admin/ownership-disputes': {
 		summary: 'For FeohLedger support: read the ownership disputes workspaces have sent, with their documents, and grant or deny each one.',
-		guide: 'manage-users-roles'
+		guide: 'workspace-ownership'
 	},
 	'/profile': {
 		summary: 'Your own account: name, password, language, two-factor sign-in, passkeys, signed-in devices, out of office and notifications.',

@@ -59,22 +59,22 @@ export const LIFECYCLE: LifecycleStage[] = [
 		id: 'erp',
 		statuses: ['sending_to_erp', 'sent_to_erp', 'posted_in_erp'],
 		branches: ['failed'],
-		text: 'If your organization has an ERP connected, the approved invoice is posted to it, and FeohLedger follows it until the ERP confirms. Without an ERP, an approved invoice goes straight on to payment.',
+		text: 'If your organization has an ERP connected, the approved invoice is posted to it, and FeohLedger follows it until the ERP confirms. Without an ERP, an approved invoice goes straight on to payment. If a bill in the ERP turns out to be wrong, {ui:invoices.modal.voidErp.open} voids it there and takes the invoice back to {ui:invoices.status.approved}, so its approval can be recalled and corrected.',
 		who: 'Automatic.',
 		guide: 'connect-erp'
 	},
 	{
 		id: 'scheduled',
 		statuses: ['payment_scheduled'],
-		text: 'The invoice is in a [[payment-run]]. The run is approved (by the CFO, above your threshold), then executed on a [[payment-rail]] such as ACH, wire or virtual card.',
-		who: 'AP managers build runs; approvers and the CFO sign them off.',
+		text: 'The invoice\'s [[payment-run]] has been executed on a [[payment-rail]] such as ACH, wire or virtual card (or a virtual card was issued for it), and the money is on its way. Until the run is executed the invoice still shows approved.',
+		who: 'Admins, AP managers or CFOs build runs; a CFO signs off runs above your threshold; usually someone other than the run\'s creator executes it.',
 		guide: 'run-payments'
 	},
 	{
 		id: 'paid',
 		statuses: ['paid', 'done'],
-		text: 'The payment has gone out and the invoice is {ui:invoices.status.paid}, then {ui:invoices.status.done} once nothing is left to do. A payment that has to be reversed is [[void|voided]], which sends the invoice back to {ui:invoices.status.approved} so it can be paid again correctly.',
-		who: 'Automatic, from the payment provider’s confirmation.',
+		text: 'The payment has gone out and the invoice is {ui:invoices.status.paid}, then {ui:invoices.status.done} once nothing is left to do. A payment that has to be reversed is [[void|voided]], which sends the invoice back to {ui:invoices.status.approved} so it can be paid again correctly, once any payment-reconciliation hold the void opened is cleared.',
+		who: 'Automatic, from the payment provider’s confirmation, or recorded by a person when you pay outside FeohLedger.',
 		guide: 'how-payments-work'
 	}
 ];

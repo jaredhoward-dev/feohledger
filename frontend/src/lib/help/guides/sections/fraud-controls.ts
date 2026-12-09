@@ -22,7 +22,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'Suspected duplicates, fraud flags and line-total disagreements are [[payment-blocking-exception|payment-blocking]]. An invoice can still be approved, but no payment run will include it until someone who is not implicated in the invoice resolves or dismisses the exception.'
+				text: 'Suspected duplicates, fraud flags and line-total disagreements are [[payment-blocking-exception|payment-blocking]], as are PO mismatches, quality holds and payment-reconciliation holds (see [[guide:how-matching-works|How matching works]]). An invoice can still be approved, but no payment run will include it until someone who is not implicated in the invoice resolves or dismisses the exception.'
 			}
 		]
 	},
@@ -90,7 +90,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: '[[step-up|Step-up]] asks you to prove it is really you, with your authenticator code or passkey, before an especially sensitive action: changing your own sign-in factors, or exporting a privacy request that includes unmasked bank details. A stolen session on its own is not enough to do either.'
+				text: '[[step-up|Step-up]] asks you to prove it is really you, with your authenticator code or passkey, before an especially sensitive action, such as changing your own sign-in factors, granting someone an admin role or changing a role\'s permissions, creating an API key, changing single sign-on or payment-provider credentials, closing the workspace, or exporting a privacy request with unmasked bank details. A stolen session on its own is not enough for any of these.'
 			}
 		]
 	}

@@ -17,6 +17,10 @@ const sections: GuideSection[] = [
 				]
 			},
 			{
+				type: 'p',
+				text: 'If the address already has a FeohLedger account in another workspace, the same steps send that person an invitation instead, and nothing is granted until they accept it while signed in. Until then their row reads {ui:admin.users.statusInvited}, with when the link expires. You can change the roles it will grant, send it again, or remove the row to withdraw it. You see nothing about their other workspaces, and their roles there never carry over. See [[guide:work-in-several-workspaces|Work in more than one workspace]].'
+			},
+			{
 				type: 'note',
 				tone: 'role',
 				text: 'Administrators manage users. Your organization can also give the user-management permission to a custom role, which then sees the {ui:nav.users} tab too. Only administrators can create or edit roles.'
@@ -79,7 +83,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'If your organization uses single sign-on, a person’s first sign-in through your identity provider creates their account automatically, as an AP Clerk. Give them more access here when they need it. You can limit which email domains may create accounts this way in the organization’s {ui:orgSso.title} settings. See [[guide:configure-organization|Configure your organization]].'
+				text: 'If your organization uses single sign-on, a person’s first sign-in through your identity provider creates their account automatically, as an AP Clerk. An address that already has an account in another workspace is not added this way: invite it as above. Give them more access here when they need it. You can limit which email domains may create accounts this way in the organization’s {ui:orgSso.title} settings. See [[guide:configure-organization|Configure your organization]].'
 			},
 			{
 				type: 'p',
@@ -100,7 +104,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'Prefer deactivating to deleting. A deactivated account keeps its history in the [[audit-trail]] and can be reactivated later. {ui:admin.users.row.delete} is for accounts created by mistake, and it is refused while the person still has open invoices, pending approvals or active workflows.'
+				text: 'Prefer deactivating to removing. A deactivated person keeps their history in the [[audit-trail]] and can be reactivated later. {ui:admin.users.row.remove} takes them out of this workspace and ends their sessions here; if this is the only workspace their account belongs to, the account is deleted, otherwise they keep signing in to their other workspaces. Removing is refused while the person still has open invoices, pending approvals or active workflows. Neither applies to the workspace’s [[workspace-owner|owner]].'
 			},
 			{
 				type: 'note',
@@ -110,31 +114,15 @@ const sections: GuideSection[] = [
 		]
 	},
 	{
-		heading: 'When the owner has left: claim ownership',
+		heading: 'The workspace owner',
 		blocks: [
 			{
 				type: 'p',
-				text: 'Every workspace has one owner, whom nobody else can remove. If the owner has left and no longer answers, one of the workspace’s own admins can claim ownership: open the owner’s row on the {ui:nav.users} tab and click {ui:admin.users.claim.action}. The owner is emailed at once and every day, and can cancel the claim. If nobody cancels it, ownership moves to you after 14 days.'
+				text: 'One person on the list is marked {ui:admin.users.owner}: the person the workspace belongs to. Nobody else can deactivate or remove them, change their email address, reset their password or take away their admin role. The owner hands ownership on from the other person’s row, and if the owner has left, one of the workspace’s own admins can claim ownership. See [[guide:workspace-ownership|Workspace ownership]].'
 			},
 			{
 				type: 'p',
-				text: 'A claim the owner could simply cancel cannot settle a real disagreement, so a claim can be backed by evidence from outside the two of you. A backed claim cannot be cancelled, and ownership moves 14 days after it is backed.'
-			},
-			{
-				type: 'list',
-				items: [
-					'By the owner’s email domain: when the owner signs in on a company domain, publish the TXT record shown under {ui:admin.users.claim.backTitle} in that domain’s DNS and click {ui:admin.users.claim.domainCheck}. The record is read again before ownership moves, so leave it in place. While the claim runs, the owner’s approval and payment roles are on hold.',
-					'By the workspace’s own admins: each of them clicks {ui:admin.users.claim.cosign} on the claim. A majority of the workspace’s own admins other than the owner, and at least two people (you count), back it.'
-				]
-			},
-			{
-				type: 'p',
-				text: 'While a backed claim runs, the owner cannot transfer ownership to someone else, and nobody else can remove or demote you or the admins who co-signed. The owner keeps access and sees who backed the claim and how. If your identity provider deactivates the owner, their cancel no longer stops a claim either.'
-			},
-			{
-				type: 'note',
-				tone: 'tip',
-				text: 'If neither backing is possible, for example the owner uses a personal email address and you are the only admin, use {ui:admin.users.dispute.title} under your claim. Explain why you speak for the business and attach documents such as incorporation papers; FeohLedger support decides within 5 business days and tells you and the owner why.'
+				text: 'If an accounting firm helps run your workspace, some admins may be marked {ui:admin.users.dependentAdmin}: confirm the ones who are your own people with {ui:admin.users.row.confirmIndependent}. See [[guide:accounting-firms|Accounting firms and their clients]].'
 			}
 		]
 	},

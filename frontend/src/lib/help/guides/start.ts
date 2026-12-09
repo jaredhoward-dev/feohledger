@@ -52,7 +52,7 @@ export const START_GUIDES: GuideMeta[] = [
 		kind: 'start',
 		roles: ['admin'],
 		route: '/organization',
-		terms: ['organization', 'entity', 'role', 'permission', 'workflow', 'erp-sync'],
+		terms: ['organization', 'workspace-owner', 'entity', 'role', 'permission', 'workflow', 'erp-sync'],
 		related: ['configure-organization', 'manage-users-roles', 'connect-erp', 'design-workflows']
 	}
 ];

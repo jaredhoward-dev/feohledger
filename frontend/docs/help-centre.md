@@ -147,6 +147,21 @@ the supplier guides and a short glossary on one page, and
   written in the buyer's voice ("your order to a supplier"), so the PO and
   tax-form guides carry no term.
 
+## Workspaces, owners and partners
+
+Since #614 one account can belong to several workspaces, and four guides
+carry that story: `work-in-several-workspaces` (everyone: what a workspace
+is, roles per workspace, signing in to each, invitations, leaving),
+`workspace-ownership` (the owner, transfer, restoring admin access, claims,
+backing and support disputes), `accounting-firms` (partner access, client
+workspaces, staff access and offboarding, what a client confirms) and
+`manage-users-roles` (adding an address that already has an account). Their
+glossary terms are `organization` (named "Organization (workspace)"),
+`membership`, `workspace-owner`, `ownership-claim` and `partner`, tipped on
+the Users edit dialog (owner, claim), Partner Admin and the invitation page.
+When the owner model, invitations or the partner path change, check those
+four guides against `docs/user-management.md` and `docs/white-label.md`.
+
 ## HelpTips in the app
 
 `<HelpTip term="three-way-match" />` — an ⓘ toggletip (click / Enter / Space,
@@ -183,7 +198,7 @@ Now `content.ts` holds only what lists and links guides, and:
   is whole on the first frame;
 - `/help/search`'s `+page.ts` awaits `loadGuides(GUIDES)` and passes
   `data.guides` to `searchHelp`, because search scores the prose. That is the
-  one page that still downloads every guide (~70 KB as 45 chunks), and only
+  one page that still downloads every guide (~70 KB as 45 chunks when measured; one chunk per guide), and only
   when someone searches. A build-time plain-text index would be ~47 KB as one
   chunk — measured, not built, because it duplicates the prose behind a
   generator and its drift guard for a page few readers open.

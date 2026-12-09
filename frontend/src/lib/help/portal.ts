@@ -44,7 +44,6 @@ export const PORTAL_GLOSSARY: string[] = [
 	'invoice',
 	'extraction',
 	'e-invoice',
-	'mfa',
 	'bank-change-request',
 	'payment-rail',
 	'settlement',
@@ -67,7 +66,7 @@ export const PORTAL_GUIDES: Guide[] = [
 				blocks: [
 					{
 						type: 'p',
-						text: 'Your customer’s accounts-payable team creates your portal account. You then get an email with a link to set your password. The link works once, and the AP team never sees or chooses your password.'
+						text: 'Your customer’s accounts-payable team creates your portal account. You then get an email with a link to set your password. The link works once, and the AP team never sees or chooses your password. Once you are in, your customer will usually ask you to upload your W-9 (or W-8) and to send your tax ID and bank details from your company page.'
 					},
 					{
 						type: 'steps',
@@ -103,7 +102,7 @@ export const PORTAL_GUIDES: Guide[] = [
 				blocks: [
 					{
 						type: 'p',
-						text: '[[mfa|Two-factor sign-in]] asks for a code from an app on your phone as well as your password, so someone who learns your password still cannot get in. It is optional, and we recommend it: this account can change where your customer sends your payments.'
+						text: 'Two-factor sign-in asks for a code from an app on your phone as well as your password, so someone who learns your password still cannot get in. It is optional, and we recommend it: this account can change where your customer sends your payments.'
 					},
 					{
 						type: 'steps',
@@ -132,14 +131,14 @@ export const PORTAL_GUIDES: Guide[] = [
 							'{ui:portal.nav.purchaseOrders} — your customer’s orders to you; you can turn one into an invoice.',
 							'{ui:portal.nav.payments} — payments made to you, with remittance advice to download.',
 							'{ui:portal.nav.discounts} — offers to pay you early in return for a discount ([[dynamic-discounting]]).',
-							'{ui:portal.nav.company} — your contact details, bank details, tax ID and two-factor sign-in.',
+							'{ui:portal.nav.company} — your contact details, bank details, tax ID, your W-9 or W-8, and two-factor sign-in.',
 							'{ui:portal.nav.notifications} — which emails you get about your invoices.'
 						]
 					}
 				]
 			}
 		],
-		terms: ['supplier-portal', 'mfa'],
+		terms: ['supplier-portal'],
 		related: ['portal-submit-invoice', 'portal-track-payment', 'portal-chat']
 	},
 	{
@@ -157,7 +156,7 @@ export const PORTAL_GUIDES: Guide[] = [
 						type: 'steps',
 						items: [
 							'Open [[page:/portal/invoices|your invoices]] and select {ui:portal.invoices.submit}.',
-							'Choose the invoice file: a PDF or a photo.',
+							'Choose the invoice file: a PDF, a PNG, JPEG or TIFF photo or scan, or an XML e-invoice, up to 25 MB.',
 							'The invoice appears in your list as {ui:portal.invoices.phase.submitted}. Its details are read from the document automatically ([[extraction]]) and then reviewed by your customer’s AP team.'
 						]
 					},

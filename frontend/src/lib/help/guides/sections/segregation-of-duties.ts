@@ -40,8 +40,13 @@ const sections: GuideSection[] = [
 				items: [
 					'The person who entered it: whoever uploaded the file, created it by hand, or imported it from a CSV.',
 					'For a [[recurring-invoice]], the person who set up the template, plus anyone who later made a material change to it (vendor, amount, currency, GL coding or schedule). One person could otherwise edit a template and approve every invoice it produces.',
-					'For an [[intercompany]] mirror payable, everyone implicated in the original invoice. The mirror copies the original\'s terms, so shaping a payable under one entity bars you from approving its mirror under another.'
+					'For an [[intercompany]] mirror payable, everyone implicated in the original invoice. The mirror copies the original\'s terms, so shaping a payable under one entity bars you from approving its mirror under another.',
+					'Anyone who typed in the figures of a bill the AI couldn\'t read, an AP clerk who changed an invoice someone else entered, and anyone who recalled an earlier approval of it.'
 				]
+			},
+			{
+				type: 'p',
+				text: 'Receiving and inspecting are separate duties too: whoever records a goods receipt or a quality inspection by hand for the invoice\'s purchase order can\'t approve the invoices billed against it.'
 			},
 			{
 				type: 'p',
@@ -49,7 +54,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'Some invoices have no employee who created them: ones that arrived by [[email-intake|email]], over [[peppol|PEPPOL]], or from a supplier through the [[supplier-portal]]. Nobody on your team is implicated, so anyone with approval rights may approve them. Suppliers can never reach an approval, so this does not let a supplier approve their own invoice.'
+				text: 'Some invoices have no employee who created them: ones that arrived by [[email-intake|email]], over [[peppol|PEPPOL]], or from a supplier through the [[supplier-portal]]. Nobody on your team is implicated at the start, so anyone with approval rights may approve them, unless they later keyed its figures by hand or recorded its receipts. Suppliers can never reach an approval, so this does not let a supplier approve their own invoice.'
 			}
 		]
 	},
@@ -58,7 +63,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'Some exceptions stop an invoice from being paid until a person clears them: suspected duplicates, fraud flags, line totals that do not add up to the header, and payments whose outcome is uncertain. These are [[payment-blocking-exception|payment-blocking exceptions]]. Resolving or dismissing one is effectively a sign-off to pay, so the same rule applies: anyone implicated in the invoice cannot clear its blocking exceptions.'
+				text: 'Some exceptions stop an invoice from being paid until a person clears them: suspected duplicates, fraud flags, line totals that do not add up to the header, PO mismatches, quality holds, and payments whose outcome is uncertain. These are [[payment-blocking-exception|payment-blocking exceptions]]. Resolving or dismissing one is effectively a sign-off to pay, so the same rule applies: anyone implicated in the invoice cannot clear its blocking exceptions, and on a PO mismatch or quality hold, neither can whoever approved it.'
 			},
 			{
 				type: 'p',
@@ -72,7 +77,7 @@ const sections: GuideSection[] = [
 			{
 				type: 'list',
 				items: [
-					'**Vendor bank details.** A change to where a vendor is paid is staged, not applied. A second person must approve it on [[page:/vendors/change-requests]], and the person who proposed it cannot. If a supplier submitted the change through the portal, anyone who has held that supplier\'s portal password (for example, the colleague who invited them) is also barred. This is the main defence against bank-redirect fraud.',
+					'**Vendor bank details.** A change to where a vendor is paid is staged, not applied. A second person must approve it on [[page:/vendors/change-requests]], and the person who proposed it cannot. If a supplier submitted the change through the portal, anyone who set up that supplier\'s portal login (the colleague who invited them, or who reset their password) is also barred. This is the main defence against bank-redirect fraud.',
 					'**After a bank change.** Once a change is approved, every unpaid invoice for that vendor gets a fraud flag that blocks payment. The person who approved the change cannot clear those flags, so a third look happens before money goes to the new account.',
 					'**Payment runs.** The person who creates a [[payment-run]] cannot execute it or give the CFO sign-off on it. Someone else has to press the button that moves money.'
 				]

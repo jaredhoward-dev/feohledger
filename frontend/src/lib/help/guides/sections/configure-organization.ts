@@ -86,20 +86,15 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'If your firm keeps the books for clients, turn on {ui:org.partnerAccess.heading}. It adds [[page:/admin/partner]], where you create a workspace for each client, link a client’s existing workspace, and set their branding. You can also tick {ui:auth.signup.clientBooks} when you sign up. Turning it on asks for a code from your authenticator app or a passkey.'
+				text: 'If your firm keeps the books for clients, turn on {ui:org.partnerAccess.heading}. It adds [[page:/admin/partner]], where you create a workspace for each client, link a client’s existing workspace, give your team access and set the client’s branding. You can also tick {ui:auth.signup.clientBooks} when you sign up. Turning it on asks for a code from your authenticator app or a passkey.'
 			},
 			{
 				type: 'p',
-				text: 'Linking a client’s existing workspace needs a link code from that workspace’s administrator, from {ui:org.partnerLink.heading} in their settings. They enter your workspace address when they generate it, and only your workspace can use the code. Their administrators are told when you link it, and their settings show that you manage it. Turning on partner access does not show you any client’s data until you create or link their workspace.'
+				text: 'If you are the client, {ui:org.partnerLink.heading} generates the link code a firm needs to manage your existing workspace. You enter the firm’s workspace address when you generate it, and only that firm can use the code.'
 			},
 			{
 				type: 'p',
-				text: 'Creating your first client workspace asks for a code from your authenticator app or a passkey, so set up a second factor on your profile first. A new partner can create a small number of client workspaces at first. To create more, contact support and they will raise your limit. Linking a client’s existing workspace does not count toward it. A workspace that you created, or that a partner manages, cannot turn on partner access itself.'
-			},
-			{
-				type: 'note',
-				tone: 'role',
-				text: 'Only administrators can turn partner access on. To turn it off, contact support.'
+				text: 'See [[guide:accounting-firms|Accounting firms and their clients]] for the whole setup, and for what a client confirms.'
 			}
 		]
 	},
@@ -108,7 +103,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: '{ui:org.section.close} permanently deletes the workspace: its invoices, vendors, documents and settings, and every user account in it. It is meant for a workspace that was never really used, such as an abandoned trial. Because one email address can belong to only one workspace, closing it is also how its people free their addresses to be added somewhere else.'
+				text: '{ui:org.section.close} permanently deletes the workspace: its invoices, vendors, documents and settings, and everyone’s access to it. An account that belongs only to this workspace is deleted with it; an account that also belongs to another workspace is kept and still works there. It is meant for a workspace that was never really used, such as an abandoned trial.'
 			},
 			{
 				type: 'p',
@@ -117,7 +112,7 @@ const sections: GuideSection[] = [
 			{
 				type: 'note',
 				tone: 'caution',
-				text: 'Closing cannot be undone. You type the workspace’s address to confirm, and where two-factor sign-in is on you also confirm a code or a passkey. Export anything you want to keep first.'
+				text: 'Only the workspace’s [[workspace-owner|owner]] can close it. Closing cannot be undone. You type the workspace’s address to confirm, and where two-factor sign-in is on you also confirm a code or a passkey. Export anything you want to keep first.'
 			}
 		]
 	}
