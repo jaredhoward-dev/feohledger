@@ -88,14 +88,20 @@
 	);
 
 	// The tally render is lit for the visitor's theme, which the prerendered
-	// HTML cannot know. Hydration keeps a server-rendered `src` rather than
-	// correcting it, so the theme's render is chosen only once mounted; until
-	// then the dark one (the default ground) stands in.
+	// HTML cannot know (docs/decisions.md §711). An <img> in that HTML would
+	// start with one theme's file whatever the visitor chose, and hydration
+	// keeps a server-rendered `src` rather than correcting it — a visitor with
+	// a stored Light choice would be shown, and fetch, the dark render. So the
+	// image is not in the prerendered page at all: it is created once mounted,
+	// when `theme.resolved` is the visitor's own, with that theme's file from
+	// its first `src` (a11y/light-theme.spec.ts pins the first src). The box
+	// keeps the image's aspect ratio meanwhile, so nothing moves when it lands.
+	// A `<picture>` cannot do this: its media queries follow the OS, not the
+	// visitor's stored choice (`lib/marketing/ornament.ts`).
 	let mounted = $state(false);
 	$effect(() => {
 		mounted = true;
 	});
-	const ornamentTheme = $derived(mounted ? theme.resolved : 'dark');
 </script>
 
 <!-- Follows the visitor's theme like every other surface (docs/decisions.md
@@ -202,15 +208,17 @@
 				</div>
 
 				<div class="tally-art" use:reveal={{ delay: 120 }}>
-					<img
-						src={asset(TALLY_ORNAMENT[ornamentTheme])}
-						width={TALLY_ORNAMENT_SIZE.width}
-						height={TALLY_ORNAMENT_SIZE.height}
-						loading="lazy"
-						decoding="async"
-						draggable="false"
-						alt={m('marketing.tally.alt')}
-					/>
+					{#if mounted}
+						<img
+							src={asset(TALLY_ORNAMENT[theme.resolved])}
+							width={TALLY_ORNAMENT_SIZE.width}
+							height={TALLY_ORNAMENT_SIZE.height}
+							loading="lazy"
+							decoding="async"
+							draggable="false"
+							alt={m('marketing.tally.alt')}
+						/>
+					{/if}
 				</div>
 			</div>
 
@@ -593,6 +601,9 @@
 	}
 	.tally-art {
 		position: relative;
+		/* The image's own ratio (TALLY_ORNAMENT_SIZE), held before it is
+		   created after mount, so its arrival moves nothing. */
+		aspect-ratio: 1100 / 460;
 	}
 	.tally-art img {
 		/* Same reasoning as `AuthShell`'s `.panel-art`: illustration, not a file

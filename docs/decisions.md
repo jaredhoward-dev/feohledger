@@ -38659,9 +38659,14 @@ rendered at build time.
   missing asset into an HTML page, which the smoke check refuses).
 - **Hydration keeps what the HTML said** for `href` and `src`: Svelte does not
   correct those attributes during hydration. A prerendered page knows no
-  visitor, so anything that depends on one — the legal header's "Back to
-  app" / "Back to portal", the tally render lit for the visitor's theme — is
-  chosen only after mount. Text is corrected, so a visitor in another locale
+  visitor, so anything that depends on one is chosen only after mount: the
+  legal header's "Back to app" / "Back to portal", and the tally render lit
+  for the visitor's theme. The render is left out of the prerendered HTML
+  altogether and created once mounted, in a box that holds its aspect ratio:
+  an `<img>` in the HTML would start with one theme's file and keep it, so a
+  visitor with a stored Light choice would fetch and see the dark render
+  first (§289, §312). A `<picture>` was rejected because its media queries
+  follow the OS, not the stored choice. Text is corrected, so a visitor in another locale
   sees English for a moment, then their language.
 - **The generic description stays for the shell.** `app.html` keeps one
   description and og:title for the SPA (unfurlers read it for app links);
