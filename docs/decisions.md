@@ -38598,3 +38598,56 @@ owner with no wait (the owner must have time to see who backed it and
 answer); requiring both backings (a small business often has neither a
 company domain nor two admins, which is what the dispute is for); an
 operator script for disputes (above).
+
+---
+
+## 710. A card no live payment names can be cancelled from the Cards tab; one a live payment names cannot be cancelled on its own (amends §96)
+
+§96 left `POST /api/cards/{id}/cancel` unwired because every card the app
+minted came from a payment run's card leg, whose `Payment` the void reverses
+while it closes the card. §346 then wired Generate card, which mints a card
+with no `Payment` row. No void reaches such a card, so once issued it could not
+be closed from the app at all: a bearer-spendable card for an invoice someone
+had decided not to pay that way (a help-centre audit found it).
+
+- **The rule is one function**, `card_issuance.card_cancel_refusal(status,
+  payment_status)`: refused when the card is spent (`card_cancel_spent`),
+  already cancelled (`card_cancel_already_cancelled`), or minted for a payment
+  that is still LIVE, meaning any status outside `LIVE_PAYMENT_TERMINAL_STATUSES`
+  (`card_cancel_payment_live`). The endpoint raises from it. The card list
+  carries it on each row as `cancel_refusal`, plus `payment_id`, so the button
+  is offered exactly where the endpoint would act.
+- **The endpoint now refuses a card a live payment names.** That was §96's
+  objection to the button. Closing it alone would leave the payment and its
+  invoice saying money is in flight on a dead rail, so the endpoint now refuses
+  what the UI does not offer, instead of only being unwired. A card left live
+  behind a voided, failed or cancelled payment may be cancelled here. That is
+  the same act as the void's `retry-card-cancel`, and the books already
+  agree.
+- **Order of refusals:** status, then the refused settlement (§562), then the
+  live payment. Where a refused settlement and a live payment both apply, the
+  void would not close the card either, so "reconcile first" is the sentence
+  to act on.
+- **Every refusal is coded**, including the provider's 502
+  (`card_cancel_unconfirmed`), and the web client states each one in all six
+  locales.
+- **UI:** a Cancel card row action for holders of `payment.void` (the
+  endpoint's gate, §132), with a confirm dialog that says the close is
+  irreversible and that the invoice stays ready for payment. Errors stay in the
+  dialog, because an unconfirmed close means the card may still be live. The
+  list is re-read after every attempt.
+
+Money path: no new write. The provider-first ordering, the `FOR UPDATE` card
+lock, the `card.cancelled` audit row and the idempotent adapter close are
+unchanged. The new read of the minting payment's status happens after the
+card lock, and the void takes the same lock, so a void cannot run between the
+check and the provider call. Pinned in `test_card_cancel_provider_guard.py`
+(live vs finished payment, coded refusals, the list and the endpoint agreeing),
+`test_card_settlement_refused.py` (a run card is refused while its leg is
+live and cancels once it is voided), `codedRefusals.test.ts`, and
+`tests-e2e/payments/card-cancel.spec.ts`.
+
+Rejected: offering Cancel on a run card and letting it void the payment too.
+That is the void with a second entry point, and its reason, rail and
+settled-void rules live on the History tab. Rejected too: a client-side status
+list. A restated rule drifts, and it would have offered the button on run cards.

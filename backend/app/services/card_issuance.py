@@ -102,6 +102,47 @@ async def _reissue_sequence(db: AsyncSession, invoice_id) -> int:
 # permanently. Mirrors the spend split in `api/cards.py`'s dashboard queries.
 CARD_SPENT_STATUSES = frozenset({"charged", "completed"})
 
+#: Why `POST /api/cards/{id}/cancel` would refuse a card, by what the card list
+#: already knows (:func:`card_cancel_refusal`). The coded 409s that endpoint
+#: answers with; the web Cards tab offers Cancel only where this is ``None``.
+CARD_CANCEL_SPENT = "card_cancel_spent"
+CARD_CANCEL_ALREADY_CANCELLED = "card_cancel_already_cancelled"
+CARD_CANCEL_PAYMENT_LIVE = "card_cancel_payment_live"
+
+
+def card_cancel_refusal(card_status: str, payment_status: str | None) -> str | None:
+    """Why a card may not be cancelled on its own, or ``None`` when it may.
+
+    ``payment_status`` is the status of the ``Payment`` the card was minted
+    for (``virtual_cards.payment_id``), ``None`` when it was minted directly
+    (`POST /api/cards/generate`, decisions §346) and no payment names it.
+
+    * spent (``charged`` / ``completed``) — the funds are committed or moved,
+      and no provider un-spends a card;
+    * already ``cancelled``;
+    * minted for a payment that is still LIVE (any status outside
+      ``LIVE_PAYMENT_TERMINAL_STATUSES`` — a run's card leg books it
+      ``completed``). Closing that card alone would leave the payment and its
+      invoice saying money is in flight on a dead rail, the half-reversal
+      decisions §96 refused; the payment void closes the card *and* reverses
+      the books. Once that payment is voided, failed or cancelled, a card left
+      live behind it may be cancelled here like a directly minted one.
+
+    One rule for the endpoint and for the card list's ``cancel_refusal``, so
+    the button is offered exactly where the endpoint would act (decisions
+    §710). A refused settlement (§562) is the endpoint's further check; it
+    needs a query per card, so the list does not pre-judge it.
+    """
+    from app.models.payment import LIVE_PAYMENT_TERMINAL_STATUSES
+
+    if card_status in CARD_SPENT_STATUSES:
+        return CARD_CANCEL_SPENT
+    if card_status == "cancelled":
+        return CARD_CANCEL_ALREADY_CANCELLED
+    if payment_status is not None and payment_status not in LIVE_PAYMENT_TERMINAL_STATUSES:
+        return CARD_CANCEL_PAYMENT_LIVE
+    return None
+
 
 async def find_live_card_for_invoice(db: AsyncSession, invoice_id) -> VirtualCard | None:
     """The card currently occupying this invoice's live-card slot, if any.

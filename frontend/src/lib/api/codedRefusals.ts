@@ -52,7 +52,7 @@ import type { MessageKey } from '#lib/i18n/messages.ts';
 import { formatMoney } from '#lib/utils/money.ts';
 import { formatPercent } from '#lib/utils/percent.ts';
 import { invoiceStatusLabelKey } from '#lib/types/invoice.ts';
-import { paymentStatusLabelKey } from '#lib/types/payment.ts';
+import { cardStatusLabelKey, paymentStatusLabelKey } from '#lib/types/payment.ts';
 import { exceptionTypeFallback, exceptionTypeLabelKey } from '#lib/types/exception.ts';
 import { nachaFieldLabelKey } from '#lib/types/paymentExecution.ts';
 import { localizeGlChartRefusal, parseGlChartRefusal } from '#lib/api/glChartRefusal.ts';
@@ -1563,6 +1563,19 @@ const BUILDERS: Record<string, Builder> = {
 	card_skip_issue_failed: fixed('refusal.cardSkipIssueFailed'),
 	// The whole `/cards/generate` call, on a tenant whose programme is off.
 	cards_not_enabled: fixed('refusal.cardsNotEnabled'),
+	// `POST /api/cards/{id}/cancel` (`services/card_issuance.card_cancel_refusal`
+	// and `api/cards.py`, decisions §710): why the Cards tab's Cancel did not
+	// close the card.
+	card_cancel_payment_live: fixed('refusal.cardCancelPaymentLive'),
+	card_cancel_spent: (p, t) => {
+		const status = str(p, 'status');
+		return status === null
+			? null
+			: t('refusal.cardCancelSpent', { status: statusLabel(status, cardStatusLabelKey, t) });
+	},
+	card_cancel_already_cancelled: fixed('refusal.cardCancelAlreadyCancelled'),
+	card_cancel_settlement_refused: fixed('refusal.cardCancelSettlementRefused'),
+	card_cancel_unconfirmed: fixed('refusal.cardCancelUnconfirmed'),
 	// `POST /organization/erp/oauth/status-sync` (`api/erp_oauth.py`, §386):
 	// why an on-request payment check cannot run.
 	status_sync_off: fixed('refusal.statusSyncOff'),

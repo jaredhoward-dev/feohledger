@@ -210,8 +210,18 @@ async def test_repeated_refusals_record_each_delivery_but_open_one_flag(realdb):
 
 async def test_a_card_with_no_refused_settlement_still_cancels(realdb):
     """The gate reads the fact, not the status: an unspent card nobody's
-    settlement was refused on cancels as before."""
-    card_id, _pay_id, _token = await _leg_with_card(realdb, "mock")
+    settlement was refused on cancels as before — once its leg no longer
+    claims it. While the leg is live the hand cancel is refused for that
+    instead (`card_cancel_payment_live`, decisions §710); a voided leg whose
+    card stayed live is the case a hand cancel is for."""
+    card_id, pay_id, _token = await _leg_with_card(realdb, "mock")
+    resp = await _cancel(realdb, card_id)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "card_cancel_payment_live"
+    async with realdb.sessionmaker(TENANT)() as s:
+        payment = await s.get(Payment, pay_id)
+        payment.status = "voided"
+        await s.commit()
     resp = await _cancel(realdb, card_id)
     assert resp.status_code == 200, resp.text
     card = await _card(realdb, card_id)

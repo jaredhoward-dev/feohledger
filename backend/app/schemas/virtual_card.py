@@ -34,6 +34,13 @@ class CardResponse(BaseModel):
     # Joined fields
     vendor_name: str | None = None
     invoice_number: str | None = None
+    # The payment this card was minted for (a run's card leg); None for a card
+    # minted directly by `POST /api/cards/generate`.
+    payment_id: str | None = None
+    # Why `POST /api/cards/{id}/cancel` would refuse it (`card_cancel_spent`,
+    # `card_cancel_already_cancelled`, `card_cancel_payment_live`), or None when
+    # Cancel is on offer — `services/card_issuance.card_cancel_refusal`.
+    cancel_refusal: str | None = None
 
     model_config = {"from_attributes": True}
 

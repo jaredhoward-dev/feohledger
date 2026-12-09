@@ -60,7 +60,8 @@
 	import {
 		PERM_PAYMENT_EXECUTE,
 		PERM_PAYMENT_RECORD_EXTERNAL,
-		PERM_PAYMENT_RUN_APPROVE
+		PERM_PAYMENT_RUN_APPROVE,
+		PERM_PAYMENT_VOID
 	} from '#lib/types/admin.ts';
 	import GenerateCardsModal from '#lib/components/payments/GenerateCardsModal.svelte';
 	import { isAllowed, type ActionRefusal } from '#lib/api/actionVerdicts.ts';
@@ -90,6 +91,7 @@
 	import RecordPaymentFields from '#lib/components/payments/RecordPaymentFields.svelte';
 	import ErpPaymentSplit from '#lib/components/payments/ErpPaymentSplit.svelte';
 	import {
+		cancelCard,
 		confirmCardRebate,
 		listCardRebates,
 		markCardRebatePaid
@@ -1837,6 +1839,12 @@
 		created_at: string;
 		vendor_name: string | null;
 		invoice_number: string | null;
+		/** The payment this card was minted for; null for a generated card. */
+		payment_id?: string | null;
+		/** Why `POST /api/cards/{id}/cancel` would refuse it, or null when Cancel
+		 *  is on offer (`card_issuance.card_cancel_refusal`). Absent from an older
+		 *  backend, which offers nothing — fail closed. */
+		cancel_refusal?: string | null;
 	}
 
 	// Tone and label per virtual-card status live in `#lib/types/payment`
@@ -1989,6 +1997,56 @@
 		} catch (err) {
 			toast(err instanceof Error ? err.message : m('payments.cards.revealFailed'), 'error');
 		}
+	}
+
+	// --- Cancel a card (`POST /api/cards/{id}/cancel`) ------------------------
+	// Offered where the server's own rule says the endpoint would act — the
+	// row's `cancel_refusal` is null (`card_issuance.card_cancel_refusal`: not
+	// spent, not cancelled, no LIVE payment naming it) — never a status list
+	// restated here, and only to a holder of `payment.void`, the endpoint's gate.
+	// A card behind a live payment is closed by voiding that payment on the
+	// History tab, which reverses the books too (decisions §96, §710). What the
+	// list cannot pre-judge (a refused settlement, an unconfirmed provider close)
+	// comes back as a coded refusal, stated in the dialog.
+	let cancelTarget = $state<CardItem | null>(null);
+	let cancelBusy = $state(false);
+	let cancelError = $state<string | null>(null);
+
+	function canCancelCard(card: CardItem): boolean {
+		return auth.can(PERM_PAYMENT_VOID) && card.cancel_refusal === null;
+	}
+
+	function openCancelCard(card: CardItem) {
+		cancelTarget = card;
+		cancelError = null;
+	}
+
+	function closeCancelCard() {
+		if (cancelBusy) return;
+		cancelTarget = null;
+		cancelError = null;
+	}
+
+	async function commitCancelCard() {
+		if (!cancelTarget) return;
+		const id = cancelTarget.id;
+		cancelBusy = true;
+		cancelError = null;
+		try {
+			await cancelCard(id);
+			toast(m('payments.cards.cancelled'), 'success');
+			cancelBusy = false;
+			closeCancelCard();
+		} catch (err) {
+			// Kept in the dialog, not a fading toast: an unconfirmed close means
+			// the card may still be live, which the reader must see to retry.
+			cancelError = err instanceof Error ? err.message : m('payments.cards.cancelDialog.failed');
+			cancelBusy = false;
+		}
+		// Re-read either way: a refusal can mean the row moved under the reader
+		// (charged, or cancelled by someone else), and the dashboard's active
+		// count moves on a cancel.
+		await loadCards();
 	}
 
 	// --- Card-rebate lifecycle (`pending` → `confirmed` → `paid_out`) --------
@@ -3440,6 +3498,14 @@
 							{#if card.status === 'created' || card.status === 'sent' || card.status === 'active'}
 								<RowAction onclick={() => revealCard(card.id)}>{m('payments.cards.reveal')}</RowAction>
 							{/if}
+							{#if canCancelCard(card)}
+								<RowAction
+									onclick={() => openCancelCard(card)}
+									ariaLabel={m('payments.cards.cancelAria', { number: card.invoice_number ?? '—' })}
+								>
+									{m('payments.cards.cancel')}
+								</RowAction>
+							{/if}
 						</td>
 					</tr>
 				{/each}
@@ -3507,6 +3573,48 @@
 		<div class="modal-footer">
 			<button type="button" class="btn-cancel" onclick={() => (revealedCard = null)}>
 				{m('payments.cardDetails.close')}
+			</button>
+		</div>
+	{/if}
+</Modal>
+
+<!-- Cancel one virtual card. Destructive and irreversible: the card is closed
+     at the provider, so the confirm button is danger-tinted and the copy says
+     what happens to the invoice it was paying. -->
+<Modal
+	open={cancelTarget !== null}
+	ariaLabel={m('payments.cards.cancelDialog.title')}
+	title={m('payments.cards.cancelDialog.title')}
+	onclose={closeCancelCard}
+>
+	{#if cancelTarget}
+		<p class="modal-hint">
+			<strong>{cancelTarget.card_provider}</strong>
+			{#if cancelTarget.last_four}<span class="mono">•••• {cancelTarget.last_four}</span>{/if}
+			{#if cancelTarget.vendor_name}· {cancelTarget.vendor_name}{/if}
+			· <span class="mono">{formatCurrency(cancelTarget.amount_limit, cancelTarget.currency)}</span>
+		</p>
+		<p class="modal-note" data-testid="card-cancel-body">{m('payments.cards.cancelDialog.body')}</p>
+		<p class="modal-note">
+			{m('payments.cards.cancelDialog.invoice', { number: cancelTarget.invoice_number ?? '—' })}
+		</p>
+
+		{#if cancelError}
+			<p class="state error" role="alert" data-testid="card-cancel-error">{cancelError}</p>
+		{/if}
+
+		<div class="modal-footer">
+			<button type="button" class="btn-cancel" onclick={closeCancelCard} disabled={cancelBusy}>
+				{m('payments.cards.cancelDialog.keep')}
+			</button>
+			<button
+				type="button"
+				class="btn-danger armed"
+				data-testid="card-cancel-confirm"
+				disabled={cancelBusy}
+				onclick={commitCancelCard}
+			>
+				{cancelBusy ? m('payments.cards.cancelDialog.busy') : m('payments.cards.cancelDialog.confirm')}
 			</button>
 		</div>
 	{/if}
