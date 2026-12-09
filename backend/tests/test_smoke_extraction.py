@@ -109,7 +109,13 @@ async def test_a_correct_read_of_both_fixtures_passes(monkeypatch, capsys, platf
     assert [c["model"] for c in fake.calls] == [settings.extraction_model] * 2
     # The adapter built the request, from the fixture bytes.
     first_block = fake.calls[0]["messages"][0]["content"][0]
+    assert first_block["type"] == "document"
     assert first_block["source"]["media_type"] == "application/pdf"
+    # The PNG goes as an image. Sent as a PDF, the real API refuses it
+    # (`media_processing_failed`), which is how v0.11.0's smoke failed.
+    second_block = fake.calls[1]["messages"][0]["content"][0]
+    assert second_block["type"] == "image"
+    assert second_block["source"]["media_type"] == "image/png"
 
 
 async def test_the_smoke_sends_what_an_upload_sends(monkeypatch, capsys, platform_key):
@@ -120,7 +126,7 @@ async def test_the_smoke_sends_what_an_upload_sends(monkeypatch, capsys, platfor
 
     async def spy(config, file_bytes, file_key):
         out = await real(config, file_bytes, file_key)
-        seen.append(out[1])
+        seen.append(out[2])
         return out
 
     monkeypatch.setattr(smoke.extraction, "adapter_input", spy)
@@ -129,7 +135,7 @@ async def test_the_smoke_sends_what_an_upload_sends(monkeypatch, capsys, platfor
     code, _ = await _run(capsys)
 
     assert code == smoke.EXIT_OK
-    assert len(seen) == 2
+    assert seen == ["application/pdf", "image/png"]
 
 
 async def test_the_smoke_never_resolves_a_tenants_byok_config(monkeypatch, capsys, platform_key):
