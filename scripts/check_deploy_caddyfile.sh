@@ -32,6 +32,8 @@ cp "$root/deploy/Caddyfile" "$work/Caddyfile"
 # What deploy.sh seeds, plus one vanity host as the runbook writes it.
 cat "$root/deploy/tenants.caddy.example" >"$work/tenants.caddy"
 printf '\nacme.acmecorp.example {\n\timport vanity\n}\n' >>"$work/tenants.caddy"
+# The api upstream as deploy.sh writes it, through the same function.
+(cd "$work" && bash -c '. "$1" && feoh_api_upstream "$FEOH_API_SERVICE_UPSTREAM"' _ "$root/deploy/lib.sh")
 
 # A scratch deploy/ with a placeholder .env, only so compose can interpolate the
 # file (the api's `env_file: .env` must exist) and list its images.
@@ -53,5 +55,6 @@ docker run --rm --network none \
 	-e ACME_EMAIL=ops@feohledger.example \
 	-v "$work/Caddyfile:/etc/caddy/Caddyfile:ro" \
 	-v "$work/tenants.caddy:/etc/caddy/tenants.caddy:ro" \
+	-v "$work/api-upstream.caddy:/etc/caddy/api-upstream.caddy:ro" \
 	"$image" caddy validate --adapter caddyfile --config /etc/caddy/Caddyfile
 echo "deploy/Caddyfile adapts and validates with the pinned Caddy image."

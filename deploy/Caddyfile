@@ -22,11 +22,25 @@
 # document upload plus multipart framing; docs/decisions.md §658). Caddy
 # answers 413 for a body over it, declared or chunked. The `(api)` snippet
 # carries both, so the vanity hosts below get the same cap.
+#
+# The upstream is not written here: api-upstream.caddy (gitignored, written in
+# place by deploy/lib.sh feoh_roll_api) holds one `to` line. It is `to
+# api:8000`, the service name, except for the moment of a deploy, when it names
+# the new container so the old one gets no new request before it is stopped
+# (issue #855, docs/decisions.md §710). lb_try_duration holds a request whose
+# connection to the api fails (a container not listening yet, a reload's
+# switch) and dials again every lb_try_interval for up to that long, instead of
+# answering 502 at once. Only a failed DIAL is retried for every method; a
+# request already sent is retried only if it is a GET, Caddy's default.
 (api) {
 	request_body {
 		max_size 26MiB
 	}
-	reverse_proxy api:8000
+	reverse_proxy {
+		import api-upstream.caddy
+		lb_try_duration 10s
+		lb_try_interval 250ms
+	}
 }
 
 {$API_DOMAIN} {
