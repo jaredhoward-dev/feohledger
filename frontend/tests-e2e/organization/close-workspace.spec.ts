@@ -126,7 +126,9 @@ test.describe('/organization close workspace', () => {
 
 		await expect(page).toHaveURL(/\/login\?reason=workspace_closed$/);
 		await expect(
-			page.getByText('This workspace has been closed and its accounts deleted.')
+			page.getByText(
+				'This workspace has been closed. Accounts that belonged only to it were deleted'
+			)
 		).toBeVisible();
 		expect(posted).toEqual([
 			{ confirm_slug: SLUG },

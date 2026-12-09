@@ -3,9 +3,10 @@
 	 * Organization → Close workspace (`docs/decisions.md` §306).
 	 *
 	 * An administrator deletes an UNUSED workspace — typically an abandoned
-	 * trial — which also frees its users' email addresses, so they can be
-	 * added to another workspace (one address is one account in one workspace,
-	 * §291). The server refuses, fail-closed, any workspace holding records
+	 * trial — with every membership in it. An account that belongs only here is
+	 * deleted, freeing its address; one that also belongs to another workspace
+	 * is kept and re-homed (#614 Phase 3, §711). The server refuses,
+	 * fail-closed, any workspace holding records
 	 * that must be kept or other people's accounts; this panel reads that
 	 * verdict first (`GET /api/organization/close`) and, when there are
 	 * blockers, says what they are and that support closes it instead — it

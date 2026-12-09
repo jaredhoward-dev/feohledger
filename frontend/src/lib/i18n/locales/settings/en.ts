@@ -1412,7 +1412,7 @@ export const enSettings = {
 
 	// Closing a workspace (Organization → Close workspace, decisions §306)
 	'org.close.title': "Close this workspace",
-	'org.close.intro': "Closing a workspace permanently deletes it: its invoices, vendors, documents and settings, and every user account in it. Use this for a workspace you no longer need, such as a trial you set up and did not continue. Closing it frees its users' email addresses, so they can be added to another workspace.",
+	'org.close.intro': "Closing a workspace permanently deletes it: its invoices, vendors, documents and settings, and everyone’s membership in it. An account that belongs only to this workspace is deleted with it, which frees its email address. An account that also belongs to another workspace is kept, with its sign-in and its other workspaces; only its access to this one ends. Use this for a workspace you no longer need, such as a trial you set up and did not continue.",
 	'org.close.checking': "Checking whether this workspace can be closed…",
 	'org.close.loadFailed': "Could not check whether this workspace can be closed.",
 	'org.close.blockedTitle': "This workspace can't be closed here",

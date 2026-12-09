@@ -1,13 +1,13 @@
 """Self-service workspace closure — an administrator deletes an UNUSED workspace.
 
-Why it exists (`docs/decisions.md` §306): `users.email` is globally unique and
-one address is one account in one workspace (§291). Someone who signs up with
-an address, abandons the trial and is later added to another workspace with
-the same address is refused `email_in_other_workspace`, and before this the
-only way out was support, because deleting a tenant was operator-only
-(`scripts/delete_tenant.py`). Closing the abandoned workspace releases the
-address: the deletion removes its user rows, so `identity_provisioning.
-email_holder` no longer finds the address anywhere.
+Why it exists (`docs/decisions.md` §306): `users.email` is globally unique, and
+until #614 Phase 3 one address was one account in one workspace (§291), so an
+abandoned trial held its signer-up's address and only support could delete it
+(`scripts/delete_tenant.py`). Since §703 an account can belong to several
+workspaces, and closing deletes the workspace with every membership in it: an
+account that belongs only here is deleted (its address is free afterwards), and
+one that also belongs elsewhere is re-homed and kept (`_rehome_shared_accounts`,
+§711).
 
 The deletion itself is `services/tenant_deletion.delete_tenant` — the tenant
 database, then documents, then the control-plane rows. What this module adds is
@@ -1126,11 +1126,82 @@ async def _guard_and_delete(
 DELETE_LOCK_TIMEOUT = "30s"
 
 
+async def _rehome_shared_accounts(session: AsyncSession, org_id: uuid.UUID) -> int:
+    """Move every account HOMED in this workspace that also belongs to another
+    one out of it before the deletion, and return how many moved.
+
+    `delete_tenant` deletes the accounts homed in the workspace, so it refuses
+    one another workspace still uses (`SharedAccountError`, decisions §698) and
+    leaves the operator to decide. A self-service closure has already decided:
+    no OTHER active member may remain (`BLOCKER_OTHER_USERS`), so what is left
+    is the closer's own account, or someone this workspace already removed,
+    who joined or created another workspace with the same address (#614 Phase
+    3, §703). Each ends their place here the way leaving does
+    (`memberships.remove_membership`: the account is re-homed to its oldest
+    other membership, and an account-level delegation is cleared), and the
+    deletion goes on to delete the workspace with their membership in it and
+    not their account. Before this, such a closure failed part-way
+    (`ClosureIncomplete`) after its audit trail was sealed, and every retry
+    failed the same way. The rows are already locked (`close_workspace`).
+    """
+    from app.models.membership import Membership
+    from app.models.user import User
+    from app.services.memberships import remove_membership
+
+    shared = (
+        (
+            await session.execute(
+                select(User).where(
+                    User.organization_id == org_id,
+                    exists().where(
+                        Membership.user_id == User.id, Membership.organization_id != org_id
+                    ),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for user in shared:
+        here = (
+            await session.execute(
+                select(Membership).where(
+                    Membership.user_id == user.id, Membership.organization_id == org_id
+                )
+            )
+        ).scalar_one_or_none()
+        if here is not None:
+            await remove_membership(session, user, here)
+        else:
+            # Homed here with no membership here: only the home is wrong.
+            user.organization_id = (
+                await session.execute(
+                    select(Membership.organization_id)
+                    .where(Membership.user_id == user.id)
+                    .order_by(Membership.is_active.desc(), Membership.created_at, Membership.id)
+                    .limit(1)
+                )
+            ).scalar_one()
+            await session.flush()
+    return len(shared)
+
+
 async def _delete(slug: str, session: AsyncSession) -> tenant_deletion.TenantDeletionResult:
     """`delete_tenant`, with the control-plane rows deleted on ``session`` — the
-    transaction holding the organisation row's lock."""
+    transaction holding the organisation row's lock. Accounts other workspaces
+    still use are moved out first (:func:`_rehome_shared_accounts`)."""
     await session.execute(text(f"SET LOCAL lock_timeout = '{DELETE_LOCK_TIMEOUT}'"))
     try:
+        org_id = (
+            await session.execute(select(Organization.id).where(Organization.slug == slug))
+        ).scalar_one_or_none()
+        if org_id is not None:
+            moved = await _rehome_shared_accounts(session, org_id)
+            if moved:
+                # Ids and counts only (module docstring).
+                logger.info(
+                    "[workspace-close] org %s: %d shared account(s) re-homed", org_id, moved
+                )
         return await tenant_deletion.delete_tenant(slug, control_session=session)
     except Exception as exc:
         raise ClosureIncomplete from exc

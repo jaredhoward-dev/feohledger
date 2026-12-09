@@ -38637,11 +38637,32 @@ had decided not to pay that way (a help-centre audit found it).
   dialog, because an unconfirmed close means the card may still be live. The
   list is re-read after every attempt.
 
-Money path: no new write. The provider-first ordering, the `FOR UPDATE` card
-lock, the `card.cancelled` audit row and the idempotent adapter close are
-unchanged. The new read of the minting payment's status happens after the
-card lock, and the void takes the same lock, so a void cannot run between the
-check and the provider call. Pinned in `test_card_cancel_provider_guard.py`
+Money path. The provider-first ordering, the `FOR UPDATE` card lock and the
+idempotent adapter close are unchanged. The `card.cancelled` audit row now also
+carries `via: card_cancel` and the minting `payment_id`, as the void's card leg
+does. The minting payment's status is read after the card lock, and the void
+takes the same lock, so a void cannot run between the check and the provider
+call.
+
+**A review of this change found a race the button made reachable**, and it is
+fixed here. A `virtual_card` run converging on an existing card
+(`_execute_single_payment`, the card a Generate card minted) read it unlocked.
+A hand cancel committed after that read was invisible to the run: its link
+update waited out the cancel's lock, and the payment was then booked
+`completed`, with the invoice `payment_scheduled`, on a card the provider had
+closed. The vendor was never paid. The converge now re-reads the card
+`FOR UPDATE` (invoice, then card, the void's order) and fails the payment
+`card_issuance_conflict` when the card is `cancelled`. That is the same
+outcome as losing the mint race to a cancelled card.
+`test_payment_run_live_card_claim.py::test_a_card_cancelled_while_a_run_converges_on_it_is_not_booked_paid`
+pins it.
+
+**Accepted cost.** A run's card leg books its payment `completed` at mint,
+before any charge, so an unspent run card is always behind a live payment.
+Its only exit is the payment void, and a void of a `completed` payment opens
+the settled-void hold (§646), which a second person clears. That is §96's
+choice unchanged, so §710 keeps it. Letting the hold skip an unspent card's
+void would be a separate decision. Pinned in `test_card_cancel_provider_guard.py`
 (live vs finished payment, coded refusals, the list and the endpoint agreeing),
 `test_card_settlement_refused.py` (a run card is refused while its leg is
 live and cancels once it is voided), `codedRefusals.test.ts`, and
@@ -38651,3 +38672,43 @@ Rejected: offering Cancel on a run card and letting it void the payment too.
 That is the void with a second entry point, and its reason, rail and
 settled-void rules live on the History tab. Rejected too: a client-side status
 list. A restated rule drifts, and it would have offered the button on run cards.
+
+---
+
+## 711. Closing a workspace keeps an account that another workspace also uses, and the closing text says what closing deletes (amends §306)
+
+§306's text predates #614. The Close workspace panel said that closing deletes
+"every user account in it" and frees its users' addresses "so they can be added
+to another workspace". Since §703 an address that has an account elsewhere is
+invited rather than refused, and one account can belong to several workspaces.
+A help-centre audit found the sentence stale. Reading what the closure does
+also found a defect behind it.
+
+- **The defect.** `tenant_deletion.delete_tenant` deletes the accounts homed in
+  the workspace, so it refuses (`SharedAccountError`, §698) when one of them
+  also belongs to another workspace. The self-service closure handed it exactly
+  that case: an owner who signed up here and later joined or created another
+  workspace with the same address, or a member this workspace removed who had
+  done the same. The preflight said "closable". The closure then failed
+  part-way with `ClosureIncomplete`, after it had written its `started` row and
+  sealed the trail, and every retry failed the same way.
+- **The fix.** Before the deletion, in the transaction that already holds those
+  accounts' row locks, `workspace_closure._rehome_shared_accounts` ends each
+  such account's place here through `memberships.remove_membership`. That is
+  the same act as leaving: the account is re-homed to its oldest other
+  membership and an account-level delegation is cleared. The deletion then
+  removes the workspace and the memberships in it, but not those accounts.
+  `delete_tenant`'s refusal stays for the operator's own script, where someone
+  should look first. A self-service closure has nobody else's account left to
+  decide about, because another active member blocks it (`other_users`).
+  `delete_tenant` now reads its plan, and with it that refusal, on the
+  caller's transaction when it is given one, instead of a fresh session that
+  saw only the last committed state.
+- **The text, in all six locales:** closing deletes the workspace's records,
+  documents, settings and everyone's membership in it. An account that belongs
+  only to this workspace is deleted with it, which frees its address. An
+  account that also belongs elsewhere is kept with its sign-in and its other
+  workspaces, and only its access to this one ends. `docs/self-service-signup.md`
+  and `docs/user-management.md` say the same.
+
+Pinned in `test_workspace_closure.py::test_an_owner_who_also_belongs_elsewhere_keeps_their_account`.

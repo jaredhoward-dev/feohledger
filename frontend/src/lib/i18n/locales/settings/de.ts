@@ -1395,7 +1395,7 @@ export const messages = {
 
 	// Closing a workspace (Organization → Close workspace, decisions §306)
 	'org.close.title': "Diesen Workspace schließen",
-	'org.close.intro': "Wenn Sie einen Workspace schließen, wird er dauerhaft gelöscht: seine Rechnungen, Lieferanten, Dokumente und Einstellungen sowie alle Benutzerkonten darin. Nutzen Sie dies für einen Workspace, den Sie nicht mehr benötigen, etwa eine Testphase, die Sie nicht fortgesetzt haben. Danach sind die E-Mail-Adressen seiner Benutzer wieder frei und können einem anderen Workspace hinzugefügt werden.",
+	'org.close.intro': "Wenn Sie einen Workspace schließen, wird er dauerhaft gelöscht: seine Rechnungen, Lieferanten, Dokumente und Einstellungen sowie die Mitgliedschaften aller Personen darin. Ein Konto, das nur zu diesem Workspace gehört, wird mit ihm gelöscht; seine E-Mail-Adresse wird dadurch frei. Ein Konto, das auch zu einem anderen Workspace gehört, bleibt mit seiner Anmeldung und seinen anderen Workspaces erhalten; nur der Zugang zu diesem endet. Verwenden Sie dies für einen Workspace, den Sie nicht mehr brauchen, etwa eine Testversion, die Sie eingerichtet und nicht weitergeführt haben.",
 	'org.close.checking': "Es wird geprüft, ob dieser Workspace geschlossen werden kann …",
 	'org.close.loadFailed': "Es konnte nicht geprüft werden, ob dieser Workspace geschlossen werden kann.",
 	'org.close.blockedTitle': "Dieser Workspace kann hier nicht geschlossen werden",

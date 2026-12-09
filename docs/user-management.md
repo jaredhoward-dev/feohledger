@@ -563,9 +563,14 @@ workspace's side:
   Delete). The row goes, so the address is free at once.
 - **The person closes the workspace**, when they are its only active user:
   **Organization → Close workspace** (`/organization?section=close`, admin only).
-  Closing deletes the workspace — its documents, its database and every account
-  in it — through the same code as the operator's `scripts/delete_tenant.py`, so
-  every address in it is free afterwards. It is refused, with the reasons listed
+  Closing deletes the workspace — its documents, its database and every
+  membership in it — through the same code as the operator's
+  `scripts/delete_tenant.py`. An account that belongs only to this workspace is
+  deleted with it, so its address is free afterwards. An account that also
+  belongs to another workspace (#614 Phase 3) is kept: the closure ends its
+  place here the way leaving does, re-homing it to its oldest other membership,
+  and its sign-in and other workspaces are untouched
+  (`workspace_closure._rehome_shared_accounts`, decisions §711). It is refused, with the reasons listed
   on the page, whenever the workspace holds anything that must be kept: other
   active users, a supplier-portal login, approved invoices, payments, payment
   runs, virtual cards, applied credit memos, approved expense reports, card
