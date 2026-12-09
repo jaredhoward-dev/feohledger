@@ -29,8 +29,10 @@ export const CATALOGUE_LOADERS: Record<Locale, () => Promise<Messages>> = {
 //
 //   help     — glossary, guide chrome, diagram labels. Loaded by /help and by
 //              every ⓘ HelpTip (decisions §261).
-//   settings — org / SSO / admin / billing / sweep-health screens. Loaded by
-//              /organization, /admin, /billing and /help (§300).
+//   settings — org / SSO / admin / billing / sweep-health screens, and the
+//              /adaptive and /experiments automation screens. Loaded by
+//              /organization, /admin, /billing, /adaptive, /experiments and
+//              /help (§300).
 //   portal   — the supplier portal. Loaded by /portal (§300).
 //   marketing — the apex landing page's copy and /find-workspace. Loaded by
 //              `Landing.svelte` (which the root layout renders on the apex, so
@@ -126,7 +128,7 @@ export const SLICE_LOADERS: { [S in SliceName]: Record<Locale, () => Promise<Sli
  */
 export const SLICE_PREFIXES: Record<SliceName, readonly string[]> = {
 	help: ['help.'],
-	settings: ['org.', 'orgSso.', 'admin.', 'billing.', 'sweepHealth.'],
+	settings: ['org.', 'orgSso.', 'admin.', 'billing.', 'sweepHealth.', 'adaptive.', 'experiments.'],
 	portal: ['portal.'],
 	marketing: ['marketing.'],
 	refusal: ['refusal.', 'erpRefusal.'],
