@@ -18,7 +18,6 @@
 	import { appendUnique } from '#lib/utils/pagination.ts';
 	import { api, ApiError } from '#lib/api.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
-	import RunDetailModal from '#lib/components/modals/RunDetailModal.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import RowLink from '#lib/components/ui/RowLink.svelte';
@@ -64,6 +63,13 @@
 		PERM_PAYMENT_VOID
 	} from '#lib/types/admin.ts';
 	import GenerateCardsModal from '#lib/components/payments/GenerateCardsModal.svelte';
+
+	// The run detail dialog is opened per run and is the heaviest thing this
+	// page carries, so it is its own chunk rather than part of the route's
+	// weight (web bundle budget, .github/workflows/web-bundle-budget.yml), as
+	// the invoice dialog is on /invoices. The fetch starts as the page loads,
+	// so it has normally landed before a run opens.
+	const runDetailModal = import('#lib/components/modals/RunDetailModal.svelte');
 	import { isAllowed, type ActionRefusal } from '#lib/api/actionVerdicts.ts';
 	import {
 		acceptPaymentSettlement,
@@ -3537,13 +3543,15 @@
 {/if}
 
 {#if activeRunId}
-	<RunDetailModal
-		runId={activeRunId}
-		{executionMode}
-		onclose={() => (activeRunId = null)}
-		onchange={onRunChanged}
-		onshowheld={showHeldPayments}
-	/>
+	{#await runDetailModal then { default: RunDetailModal }}
+		<RunDetailModal
+			runId={activeRunId}
+			{executionMode}
+			onclose={() => (activeRunId = null)}
+			onchange={onRunChanged}
+			onshowheld={showHeldPayments}
+		/>
+	{/await}
 {/if}
 
 <Modal
