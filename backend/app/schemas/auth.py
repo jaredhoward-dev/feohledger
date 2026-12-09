@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
 
@@ -501,6 +502,21 @@ class SessionRenewResponse(BaseModel):
     token_type: str = "bearer"
     expires_at: datetime
     session_expires_at: datetime
+
+
+#: `POST /auth/sessions/revoke-others` scopes (decisions §NEW-A-5).
+SESSION_SCOPE_WORKSPACE = "workspace"
+SESSION_SCOPE_ACCOUNT = "account"
+
+
+class SessionRevokeOthersRequest(BaseModel):
+    """Which other sessions to end. `workspace` (the default, and what a
+    request with no body means): the caller's other sessions in the workspace
+    this session acts in. `account`: every other session of the account, in
+    every workspace, which only a session signed in with the account's own
+    password may ask for (403 `account_proof_required` otherwise)."""
+
+    scope: Literal["workspace", "account"] = SESSION_SCOPE_WORKSPACE
 
 
 class SessionRevokeResponse(BaseModel):

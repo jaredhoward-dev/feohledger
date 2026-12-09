@@ -346,9 +346,9 @@ async def test_removing_a_passkey_signs_out_every_other_session(audit, monkeypat
 
     async def _revoke(user_id, keep_jti):
         calls.append((user_id, keep_jti, db.commit.await_count))
-        return ["other-1"]
+        return {"other-1": None}
 
-    monkeypatch.setattr("app.api.auth.revoke_other_sessions", _revoke)
+    monkeypatch.setattr("app.api.auth.revoke_other_account_sessions", _revoke)
     with (
         patch("app.api.auth.settings.mfa_enabled", True),
         patch("app.api.auth._require_mfa_step_up", AsyncMock()),
@@ -580,9 +580,9 @@ async def test_disabling_totp_signs_out_every_other_session(audit, monkeypatch):
     async def _revoke(user_id, keep_jti):
         # After the commit: the factor is already off when sessions end.
         calls.append((user_id, keep_jti, user.mfa_enabled, db.commit.await_count))
-        return ["other-1", "other-2"]
+        return {"other-1": None, "other-2": None}
 
-    monkeypatch.setattr("app.api.auth.revoke_other_sessions", _revoke)
+    monkeypatch.setattr("app.api.auth.revoke_other_account_sessions", _revoke)
     with patch("app.api.auth.settings.mfa_enabled", True):
         await disable_mfa(body=MFADisableRequest(code=pyotp.TOTP(secret).now()), user=user, db=db)
 

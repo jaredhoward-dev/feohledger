@@ -242,3 +242,177 @@ async def test_membership_revocation_spares_the_other_workspaces_sessions(sessio
     assert await is_token_blocked("jti-b")
     assert not await is_token_blocked("jti-a")
     assert "jti-a" in await get_session_meta(user_id)
+
+
+# ---------------------------------------------------------------------------
+# Sessions are capped, listed and revoked per membership (decisions §NEW-A-5)
+# ---------------------------------------------------------------------------
+
+
+async def _sign_in(realdb, key: str, f) -> str:
+    """A password sign-in on workspace ``key``'s page; returns the token."""
+    async with realdb.client(key=key, role=None) as c:
+        r = await c.post("/api/auth/login", json={"email": f["email"], "password": PASSWORD})
+        assert r.status_code == 200, r.text
+        return r.json()["access_token"]
+
+
+async def _idp_session(f, key: str) -> str:
+    """A session in workspace ``key`` recorded as established by that
+    workspace's identity provider, as the SSO callback records it."""
+    from app.api.deps import create_access_token_with_jti
+    from app.services.session_management import register_session
+
+    org_id = f[key].org_id
+    token, jti = create_access_token_with_jti(
+        f["user_id"], org_id, membership_id=f[f"membership_{key}"], method="sso:okta"
+    )
+    await register_session(f["user_id"], jti, method="sso:okta", organization_id=org_id)
+    return token
+
+
+async def _session_rows(realdb, key: str, user_id) -> list[dict]:
+    from app.models.workflow import AuditLog
+
+    async with realdb.sessionmaker(key)() as s:
+        rows = (
+            (
+                await s.execute(
+                    select(AuditLog)
+                    .where(AuditLog.action == "auth.session.revoked", AuditLog.actor_id == user_id)
+                    .order_by(AuditLog.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        return [dict(r.details or {}) for r in rows]
+
+
+@pytest.mark.asyncio
+async def test_the_session_cap_counts_per_membership(session_redis, monkeypatch):
+    """Signing in to workspace b never evicts a session in a."""
+    from app.config import settings
+    from app.redis import get_session_meta, is_token_blocked
+    from app.services.session_management import register_session
+
+    monkeypatch.setattr(settings, "max_concurrent_sessions", 2)
+    user_id, org_a, org_b = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    for jti in ("a1", "a2"):
+        assert await register_session(user_id, jti, organization_id=org_a) == []
+    for jti in ("b1", "b2"):
+        assert await register_session(user_id, jti, organization_id=org_b) == []
+
+    # A third in b pushes out b's oldest, and nothing of a's.
+    assert await register_session(user_id, "b3", organization_id=org_b) == ["b1"]
+    assert await is_token_blocked("b1")
+    assert sorted(await get_session_meta(user_id)) == ["a1", "a2", "b2", "b3"]
+    # A session recorded with no workspace competes only with its own kind.
+    assert await register_session(user_id, "legacy") == []
+    assert not await is_token_blocked("a1")
+
+
+@pytest.mark.asyncio
+async def test_the_list_and_both_revocations_stay_inside_the_sessions_workspace(
+    realdb, two_workspace_clerk, session_redis
+):
+    from app.utils import jwt_hs256
+
+    f = two_workspace_clerk
+    a_one, a_two = await _sign_in(realdb, "a", f), await _sign_in(realdb, "a", f)
+    b_one = await _sign_in(realdb, "b", f)
+    b_jti = jwt_hs256.decode(b_one)["jti"]
+
+    async with _client_with(realdb, "a", a_one) as c:
+        listed = (await c.get("/api/auth/sessions")).json()
+        assert {s["id"] for s in listed} == {
+            jwt_hs256.decode(a_one)["jti"],
+            jwt_hs256.decode(a_two)["jti"],
+        }
+        # b's session is not this membership's to end, by handle or in bulk:
+        # the same 404 as a handle that does not exist.
+        assert (await c.delete(f"/api/auth/sessions/{b_jti}")).status_code == 404
+        assert (await c.delete("/api/auth/sessions/no-such-session")).status_code == 404
+        r = await c.post("/api/auth/sessions/revoke-others")
+        assert r.status_code == 200 and r.json() == {"revoked": 1}
+        assert (await c.get("/api/auth/me")).status_code == 200
+
+    async with _client_with(realdb, "a", a_two) as c:
+        assert (await c.get("/api/auth/me")).status_code == 401
+    async with _client_with(realdb, "b", b_one) as c:
+        assert (await c.get("/api/auth/me")).status_code == 200
+        assert [s["id"] for s in (await c.get("/api/auth/sessions")).json()] == [b_jti]
+    # a's trail has the row; b's has none.
+    assert await _session_rows(realdb, "a", f["user_id"]) == [{"scope": "others", "revoked": 1}]
+    assert await _session_rows(realdb, "b", f["user_id"]) == []
+
+
+@pytest.mark.asyncio
+async def test_account_wide_sign_out_needs_the_accounts_own_proof(
+    realdb, two_workspace_clerk, session_redis
+):
+    f = two_workspace_clerk
+    a_password = await _sign_in(realdb, "a", f)
+    a_other = await _sign_in(realdb, "a", f)
+    b_password = await _sign_in(realdb, "b", f)
+    a_idp = await _idp_session(f, "a")
+
+    # A session a's identity provider established speaks for a only.
+    async with _client_with(realdb, "a", a_idp) as c:
+        r = await c.post("/api/auth/sessions/revoke-others", json={"scope": "account"})
+        assert r.status_code == 403
+        assert r.json()["detail"]["code"] == "account_proof_required"
+    async with _client_with(realdb, "b", b_password) as c:
+        assert (await c.get("/api/auth/me")).status_code == 200
+
+    # The account's own password session ends every other one, everywhere.
+    async with _client_with(realdb, "a", a_password) as c:
+        r = await c.post("/api/auth/sessions/revoke-others", json={"scope": "account"})
+        assert r.status_code == 200 and r.json() == {"revoked": 3}
+        assert (await c.get("/api/auth/me")).status_code == 200
+    for key, token in (("a", a_other), ("a", a_idp), ("b", b_password)):
+        async with _client_with(realdb, key, token) as c:
+            assert (await c.get("/api/auth/me")).status_code == 401, key
+    # Each workspace's trail counts its own sessions only.
+    assert await _session_rows(realdb, "a", f["user_id"]) == [{"scope": "account", "revoked": 2}]
+    assert await _session_rows(realdb, "b", f["user_id"]) == [{"scope": "account", "revoked": 1}]
+
+
+@pytest.mark.asyncio
+async def test_a_password_session_is_not_own_proof_once_the_account_has_a_second_factor(
+    realdb, two_workspace_clerk, session_redis, monkeypatch
+):
+    from app.config import settings
+    from app.models.user import User
+
+    f = two_workspace_clerk
+    token = await _sign_in(realdb, "a", f)
+    monkeypatch.setattr(settings, "mfa_enabled", True)
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(update(User).where(User.id == f["user_id"]).values(mfa_enabled=True))
+        await s.commit()
+    try:
+        async with _client_with(realdb, "a", token) as c:
+            r = await c.post("/api/auth/sessions/revoke-others", json={"scope": "account"})
+            assert r.status_code == 403
+            assert r.json()["detail"]["code"] == "account_proof_required"
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(update(User).where(User.id == f["user_id"]).values(mfa_enabled=False))
+            await s.commit()
+
+
+@pytest.mark.asyncio
+async def test_account_revocation_ends_the_sessions_of_every_workspace(session_redis):
+    """The account-level events (password reset, erasure, an operator's
+    revoke) keep ending both workspaces' sessions."""
+    from app.redis import get_session_meta, is_token_blocked
+    from app.services.session_management import register_session, revoke_user_sessions
+
+    user_id, org_a, org_b = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    await register_session(user_id, "jti-a", organization_id=org_a)
+    await register_session(user_id, "jti-b", organization_id=org_b)
+
+    assert sorted(await revoke_user_sessions(user_id)) == ["jti-a", "jti-b"]
+    assert await is_token_blocked("jti-a") and await is_token_blocked("jti-b")
+    assert await get_session_meta(user_id) == {}

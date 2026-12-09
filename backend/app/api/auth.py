@@ -41,6 +41,7 @@ from app.models.organization import Organization
 from app.models.user import User
 from app.models.webauthn_credential import WebAuthnCredential
 from app.schemas.auth import (
+    SESSION_SCOPE_ACCOUNT,
     ChangePasswordRequest,
     ForgotPasswordRequest,
     ForgotPasswordResponse,
@@ -59,6 +60,7 @@ from app.schemas.auth import (
     ResetPasswordResponse,
     SessionRenewResponse,
     SessionResponse,
+    SessionRevokeOthersRequest,
     SessionRevokeResponse,
     TokenResponse,
     UpdateProfileRequest,
@@ -117,14 +119,17 @@ from app.services.session_management import (
     absolute_session_seconds,
     describe_user_agent,
     end_session,
+    is_own_proof_method,
     is_sso_method,
     list_sessions,
     record_renewal,
     register_session,
     renewable_session,
     revoke_one_session,
+    revoke_other_account_sessions,
     revoke_other_sessions,
     revoke_user_sessions,
+    session_method,
     user_agent_digest,
 )
 from app.services.sso import SAML_PROTOCOL, is_sso_only, sso_only_requested, sso_sign_in_available
@@ -2735,7 +2740,48 @@ async def renew_session(
 #
 # No step-up gate on purpose: all three only ever REMOVE access, so requiring a
 # second factor would slow down the one action a compromised user needs fastest.
+#
+# A session acts through ONE membership, and so do these routes (decisions
+# §NEW-A-5): the list shows, and the two revocations end, only the sessions
+# that act in the caller's workspace. A session workspace A's identity provider
+# established therefore never sees or ends the same person's sessions in B.
+# The account-wide sign-out (`scope: "account"`) is for a session the account
+# itself established (`session_is_own_proof`).
 # ---------------------------------------------------------------------------
+
+#: An account-level read or act was asked of a session the account's own
+#: password did not establish (a workspace's identity provider did).
+ACCOUNT_PROOF_REQUIRED = "account_proof_required"
+
+
+async def session_is_own_proof(db: AsyncSession, user: User) -> bool:
+    """Whether the caller's session was established by the ACCOUNT's own
+    proof: its password, and its second factor when it has one.
+
+    Read from the session's own record, written at sign-in
+    (`session_management.session_method`): `password` or
+    `password+mfa:<factor>`. A session an identity provider established
+    (`sso:` / `saml:`), one that is not tracked, and one with no method
+    recorded are all NOT own-proof: workspace A's admin controls A's IdP and
+    can have it assert any address, so such a session speaks for the
+    membership in A and nothing else of the account (#614 Security items 1
+    and 4, decisions §NEW-A-1). A bare `password` session is not own-proof
+    either once a sign-in now would demand a second factor (the account
+    enrolled one, or this workspace began requiring it): the test
+    `_renewal_refusal` applies to the same session.
+    """
+    method = await session_method(user.id, getattr(user, "session_jti", None))
+    if not is_own_proof_method(method):
+        return False
+    if method == "password" and settings.mfa_enabled:
+        org = await _load_user_org(db, user.workspace_id)
+        if (
+            user.mfa_enabled
+            or mfa.org_requires_mfa(org.settings if org else None)
+            or await _user_passkeys(db, user.id)
+        ):
+            return False
+    return True
 
 
 def _session_to_response(info: SessionInfo, current_jti: str | None) -> SessionResponse:
@@ -2755,8 +2801,8 @@ def _session_to_response(info: SessionInfo, current_jti: str | None) -> SessionR
 
 @router.get("/sessions", response_model=list[SessionResponse])
 async def list_my_sessions(user: User = Depends(get_current_user)):
-    """List the caller's own live sessions, newest first."""
-    sessions = await list_sessions(user.id)
+    """List the caller's own live sessions in THIS workspace, newest first."""
+    sessions = await list_sessions(user.id, user.workspace_id)
     current_jti = getattr(user, "session_jti", None)
     return [_session_to_response(s, current_jti) for s in sessions]
 
@@ -2766,10 +2812,11 @@ async def revoke_my_session(jti: str, user: User = Depends(get_current_user)):
     """End one of the caller's own sessions.
 
     404 when the JTI isn't in the caller's set — the same answer for "belongs
-    to someone else" and "already gone", so the response can't be used to probe
-    whether a JTI is live on another account.
+    to someone else", "already gone" and "acts in another of the account's
+    workspaces", so the response can't be used to probe whether a JTI is live
+    on another account or in another workspace.
     """
-    if not await revoke_one_session(user.id, jti):
+    if not await revoke_one_session(user.id, jti, user.workspace_id):
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Session not found")
     await dispatch_auth_audit(
         organization_id=user.workspace_id,
@@ -2782,13 +2829,39 @@ async def revoke_my_session(jti: str, user: User = Depends(get_current_user)):
 
 
 @router.post("/sessions/revoke-others", response_model=SessionRevokeResponse)
-async def revoke_my_other_sessions(user: User = Depends(get_current_user)):
+async def revoke_my_other_sessions(
+    body: SessionRevokeOthersRequest | None = None,
+    user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_control_db),
+):
     """Sign out everywhere except the session making this request.
+
+    By default "everywhere" is this workspace: the caller's other sessions
+    that act through the same membership. `{"scope": "account"}` ends the
+    account's other sessions in EVERY workspace, and is refused 403
+    `account_proof_required` unless this session was signed in with the
+    account's own password (`session_is_own_proof`); the refusal depends only
+    on how this session signed in, never on what other workspaces exist.
 
     Idempotent: with nothing else signed in it reports `revoked: 0` rather than
     failing — the caller's intent ("only this device is signed in") already holds.
     """
-    revoked = await revoke_other_sessions(user.id, getattr(user, "session_jti", None))
+    account_wide = body is not None and body.scope == SESSION_SCOPE_ACCOUNT
+    if account_wide and not await session_is_own_proof(db, user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=coded_refusal(
+                ACCOUNT_PROOF_REQUIRED,
+                "Sign in with your password to sign out of every workspace.",
+            ),
+        )
+    if account_wide:
+        return SessionRevokeResponse(
+            revoked=await _revoke_other_account_sessions(user, scope=SESSION_SCOPE_ACCOUNT)
+        )
+    revoked = await revoke_other_sessions(
+        user.id, getattr(user, "session_jti", None), user.workspace_id
+    )
     await dispatch_auth_audit(
         organization_id=user.workspace_id,
         actor_id=user.id,
@@ -2950,14 +3023,43 @@ async def _revoke_other_sessions_after(user: User, *, reason: str) -> None:
     sign out everywhere else from the sessions list. Audited PII-free, same row
     `POST /auth/sessions/revoke-others` writes.
     """
-    revoked = await revoke_other_sessions(user.id, getattr(user, "session_jti", None))
-    await dispatch_auth_audit(
-        organization_id=user.workspace_id,
-        actor_id=user.id,
-        action="auth.session.revoked",
-        entity_id=user.id,
-        details={"scope": "others", "revoked": len(revoked), "reason": reason},
-    )
+    await _revoke_other_account_sessions(user, scope="others", reason=reason)
+
+
+async def _revoke_other_account_sessions(
+    user: User, *, scope: str, reason: str | None = None
+) -> int:
+    """End every session of the ACCOUNT except the caller's, in every
+    workspace, and audit it; returns how many ended.
+
+    Each workspace's trail gets one `auth.session.revoked` row carrying the
+    count of ITS OWN sessions that ended, so no workspace's log says how many
+    sessions the person held elsewhere, or that they held any (#614 Security
+    item 7, decisions §NEW-A-5). The caller's workspace always gets its row,
+    even at zero; a session recorded with no workspace is counted there.
+    """
+    here = str(user.workspace_id)
+    revoked = await revoke_other_account_sessions(user.id, getattr(user, "session_jti", None))
+    counts: dict[str, int] = {here: 0}
+    for workspace in revoked.values():
+        org = workspace or here
+        counts[org] = counts.get(org, 0) + 1
+    for org, count in counts.items():
+        try:
+            organization_id = uuid.UUID(org)
+        except ValueError:
+            continue
+        details: dict = {"scope": scope, "revoked": count}
+        if reason is not None:
+            details["reason"] = reason
+        await dispatch_auth_audit(
+            organization_id=organization_id,
+            actor_id=user.id,
+            action="auth.session.revoked",
+            entity_id=user.id,
+            details=details,
+        )
+    return len(revoked)
 
 
 @router.patch("/me", response_model=UserResponse)
