@@ -942,6 +942,15 @@ void main() {
         find.byKey(const ValueKey('home-cash-flow'), skipOffstage: false),
         cashFlow ? findsOneWidget : findsNothing,
       );
+      // ...and is the only way in: the top bar carries no second chart
+      // action beside the workspace name, for any role (#846).
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('workspace-app-bar')),
+          matching: find.byIcon(Icons.show_chart),
+        ),
+        findsNothing,
+      );
       handle.dispose();
     });
   }

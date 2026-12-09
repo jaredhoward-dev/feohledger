@@ -12,7 +12,6 @@ import 'package:feohledger_mobile/stores/invoice_store.dart';
 import 'package:feohledger_mobile/utils/money.dart';
 import 'package:feohledger_mobile/widgets/action_row.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
-import 'package:feohledger_mobile/widgets/cash_flow_button.dart';
 import 'package:feohledger_mobile/widgets/load_error_state.dart';
 import 'package:feohledger_mobile/widgets/outlined_list_card.dart';
 import 'package:feohledger_mobile/widgets/partial_conversion_note.dart';
@@ -82,9 +81,10 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return Scaffold(
-      // The Home tab's root: the workspace bar, the cash-flow action before
-      // its notification bell.
-      appBar: const WorkspaceAppBar(actions: [CashFlowButton()]),
+      // The Home tab's root: the workspace bar and its notification bell. The
+      // cash-flow forecast is the full-width row below, not a top-bar icon
+      // crowding the workspace name.
+      appBar: const WorkspaceAppBar(),
       body: ListenableBuilder(
         listenable: Listenable.merge([
           DashboardStore.instance,

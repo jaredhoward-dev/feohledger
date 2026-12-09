@@ -13,6 +13,7 @@ import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/bulk_action_bar.dart';
 import 'package:feohledger_mobile/widgets/exception_list_tile.dart';
 import 'package:feohledger_mobile/widgets/filter_chip_bar.dart';
+import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
 /// Exception queue — list flagged invoices with status filters and act on each
@@ -48,14 +49,10 @@ class ExceptionsScreen extends StatefulWidget {
     if (store.selectionMode) {
       return AppBar(
         title: Text(l.bulkSelectedCount(store.selectedCount)),
-        leading: Semantics(
+        leading: LabelledIconButton(
           label: l.bulkCancelSelection,
-          button: true,
-          child: IconButton(
-            icon: const Icon(Icons.close),
-            tooltip: l.bulkCancelSelection,
-            onPressed: store.exitSelectionMode,
-          ),
+          icon: const Icon(Icons.close),
+          onPressed: store.exitSelectionMode,
         ),
       );
     }
@@ -64,14 +61,10 @@ class ExceptionsScreen extends StatefulWidget {
         // Admin / AP manager act on exceptions in bulk (the backend's
         // require_roles(ROLE_ADMIN, ROLE_AP_MANAGER) on the bulk routes).
         if (AuthStore.instance.canApprove)
-          Semantics(
+          LabelledIconButton(
             label: l.exceptionsSelectMultiple,
-            button: true,
-            child: IconButton(
-              icon: const Icon(Icons.checklist),
-              tooltip: l.exceptionsSelectMultiple,
-              onPressed: store.enterSelectionMode,
-            ),
+            icon: const Icon(Icons.checklist),
+            onPressed: store.enterSelectionMode,
           ),
       ],
       bottom: bottom,

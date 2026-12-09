@@ -601,6 +601,10 @@ class _UserTile extends StatelessWidget {
     return Semantics(
       label: _semanticLabel(l),
       button: true,
+      // The row's tap rides on the labelled node itself: excludeSemantics
+      // drops the ListTile's own action, so without it the row would be a
+      // named "button" that does nothing for TalkBack (#846).
+      onTap: onTap,
       excludeSemantics: true,
       child: ListTile(
         onTap: onTap,

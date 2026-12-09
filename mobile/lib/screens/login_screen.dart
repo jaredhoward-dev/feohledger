@@ -6,6 +6,7 @@ import 'package:feohledger_mobile/screens/mfa_screen.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/utils/a11y.dart';
 import 'package:feohledger_mobile/widgets/brand_mark.dart';
+import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 
 class LoginScreen extends StatefulWidget {
   /// Called once the user is fully signed in (password-only or after the MFA
@@ -164,26 +165,19 @@ class _LoginScreenState extends State<LoginScreen> {
                           labelText: l.loginPassword,
                           prefixIcon: const Icon(Icons.lock),
                           border: const OutlineInputBorder(),
-                          // Labelled, ≥48dp show/hide toggle (WCAG 4.1.2). The
-                          // explicit Semantics label is the screen-reader name;
-                          // the tooltip serves sighted hover/long-press.
-                          suffixIcon: Semantics(
+                          // Labelled, ≥48dp show/hide toggle (WCAG 4.1.2): one
+                          // node whose name says what the next tap does.
+                          suffixIcon: LabelledIconButton(
                             label: _obscurePassword
                                 ? l.loginShowPassword
                                 : l.loginHidePassword,
-                            button: true,
-                            child: IconButton(
-                              tooltip: _obscurePassword
-                                  ? l.loginShowPassword
-                                  : l.loginHidePassword,
-                              icon: Icon(
-                                _obscurePassword
-                                    ? Icons.visibility
-                                    : Icons.visibility_off,
-                              ),
-                              onPressed: () => setState(
-                                () => _obscurePassword = !_obscurePassword,
-                              ),
+                            icon: Icon(
+                              _obscurePassword
+                                  ? Icons.visibility
+                                  : Icons.visibility_off,
+                            ),
+                            onPressed: () => setState(
+                              () => _obscurePassword = !_obscurePassword,
                             ),
                           ),
                         ),

@@ -388,13 +388,13 @@ void main() {
 
     // A selection gives the bottom to the bulk bar. (The scaffold animates a
     // floating button out before it leaves the tree: let that finish.)
-    await tester.tap(find.byTooltip('Select multiple'));
+    await tester.tap(find.bySemanticsLabel('Select multiple'));
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(fab, findsNothing);
     expect(find.byType(BulkActionBar), findsOneWidget);
-    await tester.tap(find.byTooltip('Cancel selection'));
+    await tester.tap(find.bySemanticsLabel('Cancel selection'));
     for (var i = 0; i < 6; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
@@ -449,7 +449,7 @@ void main() {
     final size = tester.getSize(button);
     expect(size.width, greaterThanOrEqualTo(48));
     expect(size.height, greaterThanOrEqualTo(48));
-    expect(find.byTooltip('Advanced Search'), findsOneWidget);
+    expect(find.bySemanticsLabel('Advanced Search'), findsOneWidget);
     expect(find.bySemanticsLabel('Advanced Search'), findsOneWidget);
 
     // An active advanced filter: the dot shows and the label says so.

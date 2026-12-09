@@ -4,6 +4,7 @@ import 'package:flutter/scheduler.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/notifications_screen.dart';
 import 'package:feohledger_mobile/stores/notification_store.dart';
+import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 
 /// App-bar bell that opens the notification center and shows the live unread
 /// count as a [Badge]. Drop it into any screen's `AppBar.actions`. Refreshes
@@ -43,25 +44,18 @@ class _NotificationBellState extends State<NotificationBell> {
         final label = unread > 0
             ? l.notificationBellUnread(unread)
             : l.notificationsTitle;
-        // Merge into one node and exclude the inner IconButton/Badge semantics
-        // (the Badge count + the IconButton tooltip would otherwise produce
-        // competing labels) so screen readers announce one sensible phrase that
-        // carries the live unread count.
-        return Semantics(
+        // One node: the label carries the live unread count, and the Badge's
+        // bare numeral is kept out of it.
+        return LabelledIconButton(
           label: label,
-          button: true,
-          container: true,
-          excludeSemantics: true,
-          child: IconButton(
-            tooltip: l.notificationsTitle,
-            onPressed: _open,
-            icon: unread > 0
-                ? Badge(
-                    label: Text(unread > 99 ? '99+' : '$unread'),
-                    child: const Icon(Icons.notifications),
-                  )
-                : const Icon(Icons.notifications_none),
-          ),
+          tooltip: l.notificationsTitle,
+          onPressed: _open,
+          icon: unread > 0
+              ? Badge(
+                  label: Text(unread > 99 ? '99+' : '$unread'),
+                  child: const Icon(Icons.notifications),
+                )
+              : const Icon(Icons.notifications_none),
         );
       },
     );

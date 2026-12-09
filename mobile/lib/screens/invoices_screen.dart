@@ -19,6 +19,7 @@ import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/bulk_action_bar.dart';
 import 'package:feohledger_mobile/widgets/filter_chip_bar.dart';
 import 'package:feohledger_mobile/widgets/invoice_list_tile.dart';
+import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 import 'package:feohledger_mobile/widgets/reject_reason_dialog.dart';
 import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
@@ -245,14 +246,10 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
         // /cfo), mirroring the backend bulk endpoints. Long-press a row also
         // enters selection mode.
         if (_canBulk)
-          Semantics(
+          LabelledIconButton(
             label: l.invoicesSelectMultiple,
-            button: true,
-            child: IconButton(
-              tooltip: l.invoicesSelectMultiple,
-              icon: const Icon(Icons.checklist),
-              onPressed: () => InvoiceStore.instance.enterSelectionMode(),
-            ),
+            icon: const Icon(Icons.checklist),
+            onPressed: () => InvoiceStore.instance.enterSelectionMode(),
           ),
       ],
       bottom: PreferredSize(
@@ -271,22 +268,17 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
                 listenable: InvoiceStore.instance,
                 builder: (context, _) {
                   final active = !InvoiceStore.instance.filters.isEmpty;
-                  // The name rides on the icon, so it lands on the button's
-                  // own semantics node with its tap action and tooltip. A
-                  // `Semantics(label:)` wrapped around an IconButton labels
-                  // a separate node instead (a tappable node named only by
-                  // its tooltip, beside a named one that does nothing).
-                  return IconButton(
+                  // The spoken name says when a filter is active; the dot
+                  // is only its sighted twin.
+                  return LabelledIconButton(
                     key: const ValueKey('invoices-advanced-search'),
+                    label: active
+                        ? l.invoicesAdvancedSearchActive
+                        : l.invoicesAdvancedSearch,
                     tooltip: l.invoicesAdvancedSearch,
                     icon: Badge(
                       isLabelVisible: active,
-                      child: Icon(
-                        Icons.tune,
-                        semanticLabel: active
-                            ? l.invoicesAdvancedSearchActive
-                            : l.invoicesAdvancedSearch,
-                      ),
+                      child: const Icon(Icons.tune),
                     ),
                     onPressed: _openAdvancedSearch,
                   );
@@ -306,25 +298,17 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
   AppBar _selectionAppBar(AppLocalizations l) {
     final store = InvoiceStore.instance;
     return AppBar(
-      leading: Semantics(
+      leading: LabelledIconButton(
         label: l.bulkCancelSelection,
-        button: true,
-        child: IconButton(
-          tooltip: l.bulkCancelSelection,
-          icon: const Icon(Icons.close),
-          onPressed: store.exitSelectionMode,
-        ),
+        icon: const Icon(Icons.close),
+        onPressed: store.exitSelectionMode,
       ),
       title: Text(l.bulkSelectedCount(store.selectedCount)),
       actions: [
-        Semantics(
+        LabelledIconButton(
           label: l.bulkSelectAll,
-          button: true,
-          child: IconButton(
-            tooltip: l.bulkSelectAll,
-            icon: const Icon(Icons.select_all),
-            onPressed: store.selectAll,
-          ),
+          icon: const Icon(Icons.select_all),
+          onPressed: store.selectAll,
         ),
       ],
     );

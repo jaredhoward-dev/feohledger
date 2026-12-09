@@ -280,13 +280,12 @@ tab root's `WorkspaceAppBar`, so it's available to **all roles** (notifications 
 role-gated; the backend scopes the list to the caller via `require_roles(*ALL_ROLES)`).
 
 The **cash-flow forecast** is likewise not a bottom tab — it's reached from
-the `CashFlowButton` app-bar action (chart icon) in the Home tab's app bar,
-and from the Home tab's "Cash flow forecast" row, both
-visible only to **CFO + admin** (`AuthStore.canViewCashFlow`, mirroring the
-backend `_CFO_ROLES = (admin, cfo)` gate on `/api/analytics/cashflow_forecast`
-+ `/cash_position`). `ap_manager` is deliberately excluded — it's a privileged
-CFO surface, not the operational dashboard. The button renders nothing for
-everyone else.
+the Home tab's full-width "Cash flow forecast" row, visible only to **CFO +
+admin** (`AuthStore.canViewCashFlow`, mirroring the backend `_CFO_ROLES =
+(admin, cfo)` gate on `/api/analytics/cashflow_forecast` + `/cash_position`).
+`ap_manager` is deliberately excluded — it's a privileged CFO surface, not the
+operational dashboard. There is no top-bar chart icon: it duplicated the row
+for exactly the same roles and crowded the workspace name (#846).
 
 ## Feature status
 
@@ -301,15 +300,28 @@ on the approve-on-the-go path rather than mirroring every web page.
 The app targets WCAG 2.2 AA / EU EAA / ADA via Flutter's accessibility APIs.
 Follow these conventions on every new screen/widget:
 
-- **Label every icon-only / custom tappable.** A bare tooltip is *not* reliably
-  exposed as a screen-reader label on all platforms (verified — `IconButton`'s
-  `tooltip` shows up via `find.byTooltip` but not `find.bySemanticsLabel`). Wrap
-  icon-only buttons in `Semantics(label: ..., button: true, child: IconButton(...))`
-  and keep the `tooltip` for sighted hover (e.g. the login password show/hide
-  toggle, the invoices advanced-search button in the search box). A control
-  with visible words (the invoices capture button, an extended FAB) is named
-  by those words. Swipe-action affordances carry a visible
-  text label beside the icon (see `approvals_screen._swipeBackground`).
+- **Every icon-only button is a `LabelledIconButton`**
+  (`lib/widgets/labelled_icon_button.dart`), never a bare `IconButton`. It
+  gives a screen reader ONE node carrying the name, the tap action, the
+  button role and the enabled / selected state: the label rides on the icon
+  inside the button, and the sighted tooltip (`tooltip:`, default the label)
+  is kept out of semantics. A tooltip alone is not a name (Android 9+ hands it
+  to TalkBack as tooltip text), and the old `Semantics(label:, button: true,
+  child: IconButton(...))` wrapper was wrong because it built two nodes: a
+  named "button" that does nothing, then the real button named only by its
+  tooltip. Carrying label and tooltip together is wrong too: iOS reads them
+  as one string, so VoiceOver says the name twice. Put live state in the
+  label ("Show password" / "Hide password", "Notifications, 3 unread"). An
+  icon `PopupMenuButton` takes `icon: LabelledIconButton.labelledGlyph(...)`,
+  `tooltip: ''`, inside `Tooltip(excludeFromSemantics: true)` (the Pay tab's
+  run menu). A control with visible words (the invoices capture button, an
+  extended FAB) is named by those words. Swipe-action affordances carry a
+  visible text label beside the icon (see `approvals_screen._swipeBackground`).
+- **A custom tappable that excludes its children's semantics carries the tap
+  itself.** `Semantics(label:, button: true, excludeSemantics: true, child:
+  ListTile(onTap: ...))` drops the `ListTile`'s action with the rest, leaving a
+  named button that does nothing; pass `onTap:` (and `onLongPress:`) to the
+  `Semantics` too, as the list tiles, `KpiCard` and `ActionRow` do.
 - **Compose one announcement per row/card.** List tiles, KPI cards and status
   badges wrap their inner spans in `Semantics(label: '...', excludeSemantics: true)`
   so assistive tech reads one sensible phrase ("Acme Supplies, $1,500, invoice
@@ -335,7 +347,7 @@ Follow these conventions on every new screen/widget:
   `amber.shade50` was 2.6:1; it is `brown.shade700` (8.8:1).
 - **Decorative icons** (the `BrandMark` widget, placeholder camera glyph, aging dots) are
   wrapped in `ExcludeSemantics` so they aren't announced.
-- **Tap targets ≥48dp** — use `IconButton` defaults; don't shrink hit areas.
+- **Tap targets ≥48dp** — `LabelledIconButton` keeps `IconButton`'s 48dp default; don't shrink hit areas.
 - **Don't disable text scaling / reduce-motion.** The app uses default Material
   transitions only, which already honour the platform settings; no custom
   animation caps scaling or ignores `MediaQuery.disableAnimations`.
@@ -363,10 +375,22 @@ In a `testWidgets`, call `tester.ensureSemantics()`, pump the widget/screen, the
 await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
 await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
 await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
 await expectLater(tester, meetsGuideline(textContrastGuideline));
 ```
 
-plus `find.bySemanticsLabel(...)` to confirm icon buttons expose labels. Covers
+`namedTapTargetGuideline` (`test/support/named_tap_targets.dart`) is ours:
+Flutter's `labeledTapTargetGuideline` accepts a node named only by its
+tooltip and the old two-node wrapper, so ours fails a tappable node with no
+label, a labelled button node with no tap action, and a node whose label
+equals its tooltip. `test/a11y/icon_button_source_test.dart` fails on a bare
+`IconButton(` outside `LabelledIconButton`, an icon-only FAB, and an icon
+`PopupMenuButton` without `labelledGlyph`, including on screens this test never
+pumps. Find an icon button by its name, which is now on the tappable node
+itself: `tester.tap(find.bySemanticsLabel('Show password'))` and
+`tester.getSemantics(find.bySemanticsLabel('Advanced Search'))` reach the
+button, with its tap action. `find.byTooltip` does not find a
+`LabelledIconButton`, since its tooltip is kept out of semantics. Covers
 the invoice list tile, KPI card (alone, and two side by side in a list `Row`,
 which must stay two announcements: a label-only `Semantics` is not a node
 boundary, so `KpiCard` is `container: true`), status badge, login screen, the invoices capture button and in-field advanced search,

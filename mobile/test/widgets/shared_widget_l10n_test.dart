@@ -26,9 +26,7 @@ import 'package:feohledger_mobile/models/inspection.dart';
 import 'package:feohledger_mobile/models/invoice.dart';
 import 'package:feohledger_mobile/models/notification.dart';
 import 'package:feohledger_mobile/models/vendor.dart';
-import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/notification_store.dart';
-import 'package:feohledger_mobile/widgets/cash_flow_button.dart';
 import 'package:feohledger_mobile/widgets/contract_list_tile.dart';
 import 'package:feohledger_mobile/widgets/exception_list_tile.dart';
 import 'package:feohledger_mobile/widgets/inspection_list_tile.dart';
@@ -322,17 +320,6 @@ void main() {
           expect(NotificationStore.instance.unread, 3);
           await tester.pump();
         },
-      );
-    });
-
-    testWidgets('CashFlowButton names its action', (tester) async {
-      final result =
-          await AuthStore.instance.login('demo@acme.com', 'demo', 'acme');
-      expect(result.isSuccess, isTrue);
-      await _expectLocalized(
-        tester,
-        'CashFlowButton',
-        () => const Row(children: [CashFlowButton()]),
       );
     });
   });

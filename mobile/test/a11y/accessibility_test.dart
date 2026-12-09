@@ -76,6 +76,8 @@ import 'package:feohledger_mobile/widgets/vendor_list_tile.dart';
 import 'package:feohledger_mobile/widgets/vendor_status_badge.dart';
 import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
+import '../support/named_tap_targets.dart';
+
 final _en = lookupAppLocalizations(const Locale('en'));
 
 // Regression guard mirroring the web axe pass: every key surface must clear
@@ -211,6 +213,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -267,6 +270,7 @@ void main() {
 
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // The count is the selection app bar's title, announced there; the
       // bar itself carries only the actions (issue: "2 sel…" at 360dp).
@@ -402,6 +406,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
 
       final row = find.bySemanticsLabel(
@@ -478,6 +483,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // One merged announcement leads with the vendor name + status.
       expect(
@@ -567,6 +573,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // The icon-only close + date-clear controls announce their purpose.
       expect(find.bySemanticsLabel('Close edit form'), findsOneWidget);
@@ -593,6 +600,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // The lock notice + the per-field helper text must clear AA over the
       // secondary-container tint they sit on.
       await expectLater(tester, meetsGuideline(textContrastGuideline));
@@ -747,6 +755,7 @@ void main() {
         await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
         await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
         await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
         await expectLater(tester, meetsGuideline(textContrastGuideline));
         handle.dispose();
       });
@@ -829,6 +838,7 @@ void main() {
         await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
         await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
         await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
         await expectLater(tester, meetsGuideline(textContrastGuideline));
         // The boundary a screen reader lands on states the button's own
         // state, so a refused Approve is announced (and contrast-exempt) as
@@ -858,6 +868,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // The icon-only close control announces its purpose.
       expect(find.bySemanticsLabel('Close advanced search'), findsOneWidget);
@@ -880,6 +891,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -893,7 +905,8 @@ void main() {
       // The icon-only visibility toggle must announce its purpose (WCAG 4.1.2).
       expect(find.bySemanticsLabel('Show password'), findsOneWidget);
       // Toggling flips the label so its state is conveyed too.
-      await tester.tap(find.byTooltip('Show password'));
+      // The label is on the tappable node itself, so tapping it toggles.
+      await tester.tap(find.bySemanticsLabel('Show password'));
       await tester.pump();
       expect(find.bySemanticsLabel('Hide password'), findsOneWidget);
       handle.dispose();
@@ -956,10 +969,18 @@ void main() {
       // Advanced search: an icon-only button inside the search box, labelled
       // for a screen reader and still a 48dp target there.
       final advanced = find.byKey(const ValueKey('invoices-advanced-search'));
-      // One node: the name, the tap action and the tooltip together.
+      // One node: the name, the tap action and the button role together,
+      // and the label is that node's own (the finder lands on it).
       expect(
-        tester.getSemantics(advanced),
-        isSemantics(label: 'Advanced Search', hasTapAction: true),
+        tester.getSemantics(find.bySemanticsLabel('Advanced Search')),
+        isSemantics(
+          label: 'Advanced Search',
+          isButton: true,
+          hasTapAction: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          isFocusable: true,
+        ),
       );
       expect(tester.getSize(advanced).width, greaterThanOrEqualTo(48));
       expect(tester.getSize(advanced).height, greaterThanOrEqualTo(48));
@@ -967,6 +988,7 @@ void main() {
       // field is a framework control exempt from the tap-target sweep, as
       // noted for the other in-bar SearchBars).
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -1016,6 +1038,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -1034,6 +1057,7 @@ void main() {
           findsOneWidget);
 
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -1050,6 +1074,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -1114,6 +1139,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -1176,6 +1202,7 @@ void main() {
 
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -1242,6 +1269,7 @@ void main() {
 
         await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
         await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
         await expectLater(tester, meetsGuideline(textContrastGuideline));
         handle.dispose();
       });
@@ -1259,6 +1287,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -1316,6 +1345,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       expect(find.bySemanticsLabel('Notifications, 3 unread'), findsOneWidget);
       handle.dispose();
     });
@@ -1348,6 +1378,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // The mark-all-read action announces its purpose (WCAG 4.1.2).
       expect(find.bySemanticsLabel('Mark all notifications read'),
@@ -1432,6 +1463,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // Catches sub-AA red/grey money + alert text (textContrastGuideline is
       // strict — it caught earlier muted-grey defects in this suite).
       await expectLater(tester, meetsGuideline(textContrastGuideline));
@@ -1539,6 +1571,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // The two new chips render darkened text over a pale tint; this is what
       // proves they clear AA rather than shipping a colour-only cue.
       await expectLater(tester, meetsGuideline(textContrastGuideline));
@@ -1629,6 +1662,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
 
       // The action names its invoice, so two "Record as paid" buttons are
@@ -1732,6 +1766,7 @@ void main() {
       expect(menuData.hasAction(SemanticsAction.tap), isTrue);
       expect(menuData.flagsCollection.isButton, isTrue);
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       handle.dispose();
     });
   });
@@ -1918,6 +1953,7 @@ void main() {
       // tap-target, label and contrast guidelines.
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       expect(find.text('New user'), findsOneWidget);
       handle.dispose();
@@ -1957,6 +1993,7 @@ void main() {
 
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -2015,6 +2052,7 @@ void main() {
 
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // Covers the Active/Inactive + Default badges (darkened-accent text).
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // The inactive row merges into one announcement carrying "Inactive" so
@@ -2130,6 +2168,7 @@ void main() {
 
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // Covers the outcome badges (darkened accent over a pale tint) and the
       // muted row subtitles.
       await expectLater(tester, meetsGuideline(textContrastGuideline));
@@ -2188,6 +2227,7 @@ void main() {
 
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // The consequence note and the amber "no match will read this" callout
       // both render tinted text — brown.shade800 over a pale orange, which is
       // what clears AA where a true orange does not.
@@ -2320,6 +2360,7 @@ void main() {
 
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // Covers the status badge (darkened accent over a pale tint) and the
       // muted rationale / confidence text.
       await expectLater(tester, meetsGuideline(textContrastGuideline));
@@ -2345,6 +2386,7 @@ void main() {
       await tester.tap(find.widgetWithText(Tab, 'Approval patterns'));
       await tester.pumpAndSettle();
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // The unconverted-approvals disclosure renders in the amber-reading
       // brown.shade800; a true orange would fail here.
       await expectLater(tester, meetsGuideline(textContrastGuideline));
@@ -2352,6 +2394,7 @@ void main() {
       await tester.tap(find.widgetWithText(Tab, 'Anomalies'));
       await tester.pumpAndSettle();
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // Covers both severity tints (error red.shade900, warning brown.shade800).
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
@@ -2427,6 +2470,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // Each tab announces its label (and its place in the bar).
       for (final label in [
@@ -2460,6 +2504,7 @@ void main() {
       expect(find.bySemanticsLabel('A'), findsNothing);
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -2482,6 +2527,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -2499,6 +2545,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // Section headers are headings a screen reader can jump between.
       expect(
@@ -2541,6 +2588,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       expect(
         find.bySemanticsLabel(_en.updateAvailableDownloadLabel('1.2.0')),

@@ -16,6 +16,7 @@ import 'package:feohledger_mobile/utils/money.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/kpi_card.dart';
 import 'package:feohledger_mobile/widgets/kpi_grid.dart';
+import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 import 'package:feohledger_mobile/widgets/record_payment_dialog.dart';
 import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
@@ -835,18 +836,21 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
         PopupMenuItem(value: 'record', child: Text(l.payRunActionRecord)),
     ];
     if (items.isEmpty) return null;
-    // MergeSemantics makes the label and the menu button ONE node. A bare
-    // `Semantics(label:)` is not a semantics boundary, so its label bubbled
-    // up into the ListTile's own node (the row read "… Run actions") while
-    // the tappable button underneath was announced only as "Show menu".
-    return MergeSemantics(
-      child: Semantics(
-        label: l.payRunActions,
-        button: true,
-        child: PopupMenuButton<String>(
-          onSelected: (v) => _runMenuAction(run, v),
-          itemBuilder: (_) => items,
+    // The name rides on the icon, so it lands on the menu button's own node
+    // with its tap action (the LabelledIconButton shape). The button's own
+    // "Show menu" tooltip is turned off (an empty tooltip builds none) and a
+    // sighted one is kept out of semantics, so VoiceOver says the name once.
+    return Tooltip(
+      message: l.payRunActions,
+      excludeFromSemantics: true,
+      child: PopupMenuButton<String>(
+        tooltip: '',
+        icon: LabelledIconButton.labelledGlyph(
+          l.payRunActions,
+          Icon(Icons.adaptive.more),
         ),
+        onSelected: (v) => _runMenuAction(run, v),
+        itemBuilder: (_) => items,
       ),
     );
   }

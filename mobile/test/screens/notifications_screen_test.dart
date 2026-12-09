@@ -409,15 +409,15 @@ void main() {
     await _pumpUntil(tester, find.byType(NotificationListTile));
 
     // The mark-all-read action is present while there's an unread row.
-    expect(find.byTooltip('Mark all read'), findsOneWidget);
+    expect(find.bySemanticsLabel('Mark all notifications read'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('Mark all read'));
+    await tester.tap(find.bySemanticsLabel('Mark all notifications read'));
     await _pumpUntilTrue(tester, () => readAllPosts >= 1 && store.unread == 0);
 
     expect(readAllPosts, 1);
     expect(store.unread, 0);
     // With nothing unread, the action disappears.
     await tester.pump();
-    expect(find.byTooltip('Mark all read'), findsNothing);
+    expect(find.bySemanticsLabel('Mark all notifications read'), findsNothing);
   });
 }

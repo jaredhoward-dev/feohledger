@@ -217,7 +217,7 @@ void main() {
     expect(find.widgetWithText(AppBar, '0 selected'), findsOneWidget);
 
     // Cancelling the selection brings the control back.
-    await tester.tap(find.byTooltip('Cancel selection'));
+    await tester.tap(find.bySemanticsLabel('Cancel selection'));
     await tester.pump();
     expect(segments(), findsOneWidget);
   });

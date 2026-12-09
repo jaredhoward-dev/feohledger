@@ -722,7 +722,7 @@ void main() {
     await tester.pumpWidget(_localized());
     await _pumpUntil(tester, find.text('Acme Corp'));
 
-    expect(find.byTooltip('Edit'), findsOneWidget);
+    expect(find.bySemanticsLabel('Edit invoice'), findsOneWidget);
   });
 
   // Entering and coding invoices is the AP clerk's job
@@ -739,7 +739,7 @@ void main() {
     await tester.pumpWidget(_localized());
     await _pumpUntil(tester, find.text('Acme Corp'));
 
-    expect(find.byTooltip('Edit'), findsOneWidget);
+    expect(find.bySemanticsLabel('Edit invoice'), findsOneWidget);
   });
 
   testWidgets('hides the Edit action from a clerk once submitted for review', (
@@ -755,7 +755,7 @@ void main() {
     await tester.pumpWidget(_localized());
     await _pumpUntil(tester, find.text('Acme Corp'));
 
-    expect(find.byTooltip('Edit'), findsNothing);
+    expect(find.bySemanticsLabel('Edit invoice'), findsNothing);
   });
 
   testWidgets('hides the Edit action from a clerk once approved', (
@@ -771,7 +771,7 @@ void main() {
     await tester.pumpWidget(_localized());
     await _pumpUntil(tester, find.text('Acme Corp'));
 
-    expect(find.byTooltip('Edit'), findsNothing);
+    expect(find.bySemanticsLabel('Edit invoice'), findsNothing);
   });
 
   testWidgets('hides the Edit action from a clerk after an ERP failure', (
@@ -787,7 +787,7 @@ void main() {
     await tester.pumpWidget(_localized());
     await _pumpUntil(tester, find.text('Acme Corp'));
 
-    expect(find.byTooltip('Edit'), findsNothing);
+    expect(find.bySemanticsLabel('Edit invoice'), findsNothing);
   });
 
   testWidgets('a manager keeps the Edit action on an approved invoice', (
@@ -803,7 +803,7 @@ void main() {
     await tester.pumpWidget(_localized());
     await _pumpUntil(tester, find.text('Acme Corp'));
 
-    expect(find.byTooltip('Edit'), findsOneWidget);
+    expect(find.bySemanticsLabel('Edit invoice'), findsOneWidget);
   });
 
   testWidgets('hides the Edit action for an immutable-status invoice', (
@@ -816,7 +816,7 @@ void main() {
     await tester.pumpWidget(_localized());
     await _pumpUntil(tester, find.text('Acme Corp'));
 
-    expect(find.byTooltip('Edit'), findsNothing);
+    expect(find.bySemanticsLabel('Edit invoice'), findsNothing);
   });
 
   testWidgets('editing a field PATCHes the change and confirms', (
@@ -849,9 +849,9 @@ void main() {
     await AuthStore.instance.login('demo@acme.com', 'demo', 'acme');
 
     await tester.pumpWidget(_localized());
-    await _pumpUntil(tester, find.byTooltip('Edit'));
+    await _pumpUntil(tester, find.bySemanticsLabel('Edit invoice'));
 
-    await tester.tap(find.byTooltip('Edit'));
+    await tester.tap(find.bySemanticsLabel('Edit invoice'));
     await tester.pumpAndSettle();
 
     // The edit sheet is open.
@@ -898,8 +898,8 @@ void main() {
     await AuthStore.instance.login('demo@acme.com', 'demo', 'acme');
 
     await tester.pumpWidget(_localized());
-    await _pumpUntil(tester, find.byTooltip('Edit'));
-    await tester.tap(find.byTooltip('Edit'));
+    await _pumpUntil(tester, find.bySemanticsLabel('Edit invoice'));
+    await tester.tap(find.bySemanticsLabel('Edit invoice'));
     await tester.pumpAndSettle();
 
     await tester.enterText(find.widgetWithText(TextFormField, '6100'), '9999');
@@ -941,8 +941,8 @@ void main() {
     await AuthStore.instance.login('demo@acme.com', 'demo', 'acme');
 
     await tester.pumpWidget(_localized());
-    await _pumpUntil(tester, find.byTooltip('Edit'));
-    await tester.tap(find.byTooltip('Edit'));
+    await _pumpUntil(tester, find.bySemanticsLabel('Edit invoice'));
+    await tester.tap(find.bySemanticsLabel('Edit invoice'));
     await tester.pumpAndSettle();
 
     await tester.enterText(find.widgetWithText(TextFormField, '6100'), '9999');
@@ -985,9 +985,9 @@ void main() {
     await AuthStore.instance.login('demo@acme.com', 'demo', 'acme');
 
     await tester.pumpWidget(_localized());
-    await _pumpUntil(tester, find.byTooltip('Edit'));
+    await _pumpUntil(tester, find.bySemanticsLabel('Edit invoice'));
 
-    await tester.tap(find.byTooltip('Edit'));
+    await tester.tap(find.bySemanticsLabel('Edit invoice'));
     await tester.pumpAndSettle();
 
     // The amount field is seeded with the plain decimal text.
@@ -1020,9 +1020,9 @@ void main() {
     await AuthStore.instance.login('demo@acme.com', 'demo', 'acme');
 
     await tester.pumpWidget(_localized());
-    await _pumpUntil(tester, find.byTooltip('Edit'));
+    await _pumpUntil(tester, find.bySemanticsLabel('Edit invoice'));
 
-    await tester.tap(find.byTooltip('Edit'));
+    await tester.tap(find.bySemanticsLabel('Edit invoice'));
     await tester.pumpAndSettle();
 
     // A bare dot is not a valid decimal — the input filter strips letters, but
@@ -1783,7 +1783,7 @@ void main() {
 
       await tester.pumpWidget(_localized());
       await _pumpUntil(tester, find.text('Recall approval'));
-      await tester.tap(find.byTooltip('Edit'));
+      await tester.tap(find.bySemanticsLabel('Edit invoice'));
       await tester.pumpAndSettle();
 
       final notice = tester
