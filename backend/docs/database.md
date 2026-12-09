@@ -627,6 +627,15 @@ plane and a tenant, each loaded from `tests/fixtures/pre_0001_schema/`):
    [Index parity](#index-parity-between-the-two-provisioning-paths) and
    [Whole-schema parity](#whole-schema-parity-575) compare their definitions.
 
+**Every revision must work with the previous release's code.** A deploy
+migrates while the previous release serves, and during the api roll both
+releases serve on the migrated schema (`deploy/README.md` § Migrations run
+under the old code, `docs/decisions.md` §710). squawk's default rules catch
+the usual breaks (a dropped or renamed column or table, a changed type, a new
+`NOT NULL` column without a default); an intended one is split over two
+releases — stop using it, then drop it — and its `-- squawk-ignore` names
+the release that stopped using it.
+
 `tests/test_check_migrations_script.py` covers the parts that decide the
 verdict without a database (which statements reach squawk, where the capture
 starts, the expression-index filter, the config's shape).

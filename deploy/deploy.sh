@@ -4,9 +4,12 @@
 # commit, --ref) → hand over to the deploy.sh just checked out → decrypt
 # secrets → build the backend → run migrations BEFORE the new code serves
 # traffic (control plane + every tenant DB — same ordering contract as the
-# future ECS pipeline) → roll containers and wait for the API healthcheck →
-# reload Caddy → smoke-check the API through this VM's own Caddy → read a
-# synthetic invoice through the live container's real AI extraction.
+# future ECS pipeline) → bring up the services beside the api and reload
+# Caddy → roll the api with no downtime (the new container beside the old,
+# its healthcheck, Caddy switched, the old one stopped gracefully; lib.sh
+# feoh_roll_api, docs/decisions.md §710) → smoke-check the API through this
+# VM's own Caddy → read a synthetic invoice through the live container's real
+# AI extraction.
 #
 # The VM builds and serves no SPA (docs/decisions.md §364). The release
 # workflow builds it in CI and publishes it to S3 + CloudFront after this
@@ -139,6 +142,11 @@ echo "==> database: ${DB_MODE}"
 # names, and their `import spa` names a snippet the Caddyfile no longer has, so
 # the Caddy the roll below recreates would refuse the whole config (lib.sh).
 [ -f tenants.caddy ] || cp tenants.caddy.example tenants.caddy
+# Caddy's api upstream (lib.sh feoh_roll_api): reset to the service name every
+# deploy. Docker's DNS resolves it to whatever api container runs, so this is
+# right whatever an interrupted roll left behind, and it exists before any
+# `up` mounts it (a missing source would be created as a directory).
+feoh_api_upstream "$FEOH_API_SERVICE_UPSTREAM" || die "could not write deploy/${FEOH_API_UPSTREAM_FILE}."
 APP_DOMAIN=$(feoh_env APP_DOMAIN)
 feoh_prune_platform_hosts "$APP_DOMAIN" || die "could not prune the platform hosts from deploy/tenants.caddy."
 
@@ -156,13 +164,23 @@ echo "==> running migrations (control plane + every tenant DB)"
 "${COMPOSE[@]}" run --rm api sh scripts/deploy_migrate.sh
 
 # ── Roll + verify ────────────────────────────────────────────────────────────
-echo "==> rolling containers"
-"${COMPOSE[@]}" up -d --wait --wait-timeout 300
+# Everything but the api first: a no-op unless a service's own config changed
+# (an image bump recreates that service). The api is never touched here.
+echo "==> bringing up the services beside the api"
+feoh_up_beside_api || die "the services beside the api did not come up (above); the api was not rolled."
 
 # Pick up Caddyfile / tenants.caddy edits — a reload, or a recreate when the
-# container's single-file mounts are stale (lib.sh). A failure here is a real
-# config error — do not suppress it.
+# container's single-file mounts are stale (lib.sh). Before the api roll, which
+# reloads Caddy through the (api) snippet's upstream file. A failure here is a
+# real config error — do not suppress it.
 feoh_caddy_reload || die "caddy did not take the new config — see the error above; the site may be serving the previous config."
+
+# The api, side by side: the old container serves until the new one is healthy
+# and Caddy sends it nothing more (lib.sh feoh_roll_api, docs/decisions.md §710).
+# Migrations ran above while the OLD code served, so each must work with both
+# releases' code (deploy/README.md § Migrations run under the old code).
+echo "==> rolling the api (new container beside the old, no downtime)"
+feoh_roll_api || die "the api roll failed (above, which says which container is serving)."
 
 # Reclaim disk: every deploy leaves the previous api image dangling, and on
 # a 30 GB volume months of deploys pile up until Postgres runs out of space.

@@ -25,8 +25,18 @@ Every tick, for each org with an OAuth connection:
    email (``notify_event``, preference-gated), once per (expiry, lead):
    ``settings.erp.oauth.expiry_notice = {"expires_at", "lead_days"}``. A new
    expiry (a rotation, a reconnect) re-arms every lead; a more urgent lead
-   sends again. The notification goes first and the marker after it, so a
-   crash between them repeats a warning rather than losing one.
+   sends again.
+
+Each notice is claimed before it is sent (``_send_once``): under the org row
+lock the sweep re-reads the block, checks the notice is still due and that no
+other replica holds a fresh claim, and records one
+(``settings.erp.oauth.notice_claim``). Only the holder sends. Once sent, the
+marker is written and the claim dropped in one locked step; a send that
+notified nobody, or failed, drops the claim so the next tick tries again; a
+replica that dies holding a claim leaves it to go stale (``NOTICE_CLAIM_STALE``)
+and be taken again. So two replicas at once send one notice (a deploy runs two
+api containers for a minute, decisions §710), and a crash still repeats a
+warning rather than losing one.
 
 Never moves money, never touches a tenant's books. Disabled by default
 (``FEOH_ERP_CONNECTION_HEALTH_ENABLED``), like every outbound sweep.
@@ -36,8 +46,10 @@ from __future__ import annotations
 
 import logging
 import uuid
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
+from typing import Any
 
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import async_sessionmaker
@@ -59,6 +71,11 @@ logger = logging.getLogger(__name__)
 #: ``settings.erp.oauth`` keys this sweep owns (non-secret bookkeeping).
 EXPIRY_NOTICE_KEY = "expiry_notice"
 RECONNECT_NOTICE_KEY = "reconnect_notified"
+#: A notice being sent right now: ``{"token", "key", "claimed_at"}``.
+NOTICE_CLAIM_KEY = "notice_claim"
+#: A claim older than this is a replica that died between claim and settle;
+#: the next tick takes it again (the sweep runs daily by default).
+NOTICE_CLAIM_STALE = timedelta(hours=1)
 
 ADMIN_ROLE = "admin"
 
@@ -129,6 +146,64 @@ async def notify_org_admins(
     return bool(notified)
 
 
+def _claim_is_live(held: Any, now: datetime) -> bool:
+    if not isinstance(held, dict):
+        return False
+    claimed_at = erp_oauth.parse_timestamp(held.get("claimed_at"))
+    return claimed_at is not None and now - claimed_at < NOTICE_CLAIM_STALE
+
+
+async def _send_once(
+    spec,
+    org: Organization,
+    connection_id: str,
+    *,
+    now: datetime,
+    marker_key: str,
+    due: Callable[[dict], Any],
+    rendered,
+) -> bool:
+    """Claim the notice, send it, then record it or give the claim back.
+
+    ``due(oauth)`` reads the CURRENT block under the org row lock and returns
+    the marker value to record for this notice, or None when it is no longer
+    due (sent already, by this tick's other replica or an earlier one). Whether
+    this call sent it.
+    """
+    token = uuid.uuid4().hex
+    marker: list[Any] = []
+
+    def claim(oauth: dict) -> dict | None:
+        value = due(oauth)
+        if value is None or _claim_is_live(oauth.get(NOTICE_CLAIM_KEY), now):
+            return None
+        marker.append(value)
+        return {
+            **oauth,
+            NOTICE_CLAIM_KEY: {"token": token, "key": marker_key, "claimed_at": now.isoformat()},
+        }
+
+    if not await erp_oauth.edit_connection_metadata(spec.key, org.id, connection_id, claim):
+        return False
+    sent = False
+    try:
+        sent = await notify_org_admins(org, rendered)
+    finally:
+
+        def settle(oauth: dict) -> dict | None:
+            held = oauth.get(NOTICE_CLAIM_KEY)
+            if not (isinstance(held, dict) and held.get("token") == token):
+                return None  # taken over as stale; its holder records it
+            out = {k: v for k, v in oauth.items() if k != NOTICE_CLAIM_KEY}
+            if sent:
+                out[marker_key] = marker[0]
+            return out
+
+        # A failure here leaves the claim to go stale: the notice repeats.
+        await erp_oauth.edit_connection_metadata(spec.key, org.id, connection_id, settle)
+    return sent
+
+
 async def _resolved_erp(org: Organization) -> dict:
     from app.services.provider_credentials import provider_config
 
@@ -164,15 +239,25 @@ async def check_connection(
         if oauth.get(RECONNECT_NOTICE_KEY) == connection_id:
             return
         reason = str(oauth.get("reconnect_reason") or erp_oauth.reconnect_reason(oauth, now=now))
-        if await notify_org_admins(
+
+        def reconnect_due(current: dict) -> str | None:
+            if not current.get("needs_reconnect"):
+                return None
+            if current.get(RECONNECT_NOTICE_KEY) == connection_id:
+                return None
+            return connection_id
+
+        if await _send_once(
+            spec,
             org,
-            render_erp_connection(
+            connection_id,
+            now=now,
+            marker_key=RECONNECT_NOTICE_KEY,
+            due=reconnect_due,
+            rendered=render_erp_connection(
                 notice=ERP_NOTICE_RECONNECT, erp_name=spec.display_name, reason=reason
             ),
         ):
-            await erp_oauth.update_connection_metadata(
-                spec.key, org.id, connection_id, {RECONNECT_NOTICE_KEY: connection_id}
-            )
             result.reconnect_notices += 1
         return
 
@@ -206,13 +291,27 @@ async def check_connection(
         expires_on=expires.date(),
         days_left=max(0, int(days_left)),
     )
-    if await notify_org_admins(org, rendered):
-        await erp_oauth.update_connection_metadata(
-            spec.key,
-            org.id,
-            connection_id,
-            {EXPIRY_NOTICE_KEY: {"expires_at": expires_at, "lead_days": lead}},
-        )
+
+    def expiry_due(current: dict) -> dict | None:
+        # Still this expiry, and still this lead unsent: what was rendered.
+        current_expires = erp_oauth.parse_timestamp(current.get("refresh_token_expires_at"))
+        if current.get("needs_reconnect") or current_expires is None:
+            return None
+        if current_expires.isoformat() != expires_at:
+            return None
+        if due_lead(days_left, current.get(EXPIRY_NOTICE_KEY), expires_at) != lead:
+            return None
+        return {"expires_at": expires_at, "lead_days": lead}
+
+    if await _send_once(
+        spec,
+        org,
+        connection_id,
+        now=now,
+        marker_key=EXPIRY_NOTICE_KEY,
+        due=expiry_due,
+        rendered=rendered,
+    ):
         result.expiry_notices += 1
 
 

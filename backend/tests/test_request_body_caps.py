@@ -205,7 +205,9 @@ def test_ceiling_sits_above_the_largest_upload_and_matches_caddy():
     assert sizes, "deploy/Caddyfile must cap request bodies"
     assert {int(s) * 1024 * 1024 for s in sizes} == {settings.max_request_body_bytes}
     # The api site and the vanity hosts' /api both go through the capped snippet.
-    assert caddyfile.count("import api") == 2
+    # Match the `(api)` snippet import only: `import api-upstream.caddy` (the
+    # per-VM upstream file, decisions §710) is a different import.
+    assert len(re.findall(r"^\s*import api\s*$", caddyfile, re.MULTILINE)) == 2
 
 
 def test_no_handler_reads_a_whole_request_body():

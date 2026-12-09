@@ -73,4 +73,12 @@ EXPOSE 8000
 # `python -m awslambdaric` + its handler, so no Lambda-specific image is
 # built. The awslambdaric runtime client is bundled via requirements.lock —
 # see pyproject.toml + docs/production-deployment.md → Lambda workers.
-CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000"]
+#
+# --timeout-graceful-shutdown: on SIGTERM uvicorn stops accepting, then waits
+# for in-flight requests; without a cap a request that never ends would hold
+# the stop until the orchestrator's SIGKILL, and the lifespan shutdown (which
+# drains in-process jobs, app/services/background_drain.py) would never run.
+# 30 s for requests + that drain's 40 s + its 10 s of audit/detached flushes
+# fit inside deploy/compose.prod.yml's stop_grace_period of 90 s
+# (docs/decisions.md §710).
+CMD ["uvicorn", "app.main:app", "--host", "0.0.0.0", "--port", "8000", "--timeout-graceful-shutdown", "30"]

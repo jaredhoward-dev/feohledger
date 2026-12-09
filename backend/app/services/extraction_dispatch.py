@@ -97,40 +97,71 @@ def _extraction_worker() -> None:
             logger.info("[extraction] Worker idle — exiting")
             break  # idle timeout — exit
 
-        # Tolerant unpack: a job enqueued before the options slot existed is a
-        # 3-tuple, and must not crash the worker (which would strand the
-        # invoice in `pending` with no `failed` transition).
-        invoice_id, org_id, actor_id = job[0], job[1], job[2]
-        options = (
-            job[3]
-            if len(job) > 3 and isinstance(job[3], ExtractionOptions)
-            else (ExtractionOptions())
-        )
-
-        logger.info("[extraction] Worker picked up job for invoice %s", invoice_id)
-        loop = asyncio.new_event_loop()
-        asyncio.set_event_loop(loop)
         try:
-            loop.run_until_complete(_run_local(invoice_id, org_id, actor_id, options))
-        except Exception as exc:
-            # Class name only — a pipeline exception can carry extracted PII.
-            logger.error(
-                "[extraction] Unexpected error for invoice %s: %s",
-                invoice_id,
-                exc.__class__.__name__,
-            )
-            try:
-                loop.run_until_complete(
-                    _mark_failed(invoice_id, org_id, "Extraction crashed unexpectedly")
-                )
-            except Exception as mark_exc:
-                logger.error(
-                    "[extraction] Failed to mark invoice %s failed after crash: %s",
-                    invoice_id,
-                    mark_exc.__class__.__name__,
-                )
+            _process_job(job)
         finally:
-            loop.close()
+            # Counted done only once the job has finished, crashed or not:
+            # `drain_local_jobs` waits on this count at shutdown.
+            _job_queue.task_done()
+
+
+def _process_job(job: tuple) -> None:
+    """Run one queued extraction on a fresh event loop; never raises."""
+    # Tolerant unpack: a job enqueued before the options slot existed is a
+    # 3-tuple, and must not crash the worker (which would strand the
+    # invoice in `pending` with no `failed` transition).
+    invoice_id, org_id, actor_id = job[0], job[1], job[2]
+    options = (
+        job[3] if len(job) > 3 and isinstance(job[3], ExtractionOptions) else (ExtractionOptions())
+    )
+
+    logger.info("[extraction] Worker picked up job for invoice %s", invoice_id)
+    loop = asyncio.new_event_loop()
+    asyncio.set_event_loop(loop)
+    try:
+        loop.run_until_complete(_run_local(invoice_id, org_id, actor_id, options))
+    except Exception as exc:
+        # Class name only — a pipeline exception can carry extracted PII.
+        logger.error(
+            "[extraction] Unexpected error for invoice %s: %s",
+            invoice_id,
+            exc.__class__.__name__,
+        )
+        try:
+            loop.run_until_complete(
+                _mark_failed(invoice_id, org_id, "Extraction crashed unexpectedly")
+            )
+        except Exception as mark_exc:
+            logger.error(
+                "[extraction] Failed to mark invoice %s failed after crash: %s",
+                invoice_id,
+                mark_exc.__class__.__name__,
+            )
+    finally:
+        loop.close()
+
+
+def _wait_for_jobs(timeout: float) -> int:
+    with _job_queue.all_tasks_done:
+        _job_queue.all_tasks_done.wait_for(lambda: _job_queue.unfinished_tasks == 0, timeout)
+        return _job_queue.unfinished_tasks
+
+
+async def drain_local_jobs(*, timeout: float) -> int:
+    """Wait up to ``timeout`` seconds for every queued and running local
+    extraction to finish; return how many were still unfinished.
+
+    The lifespan shutdown's step (`services/background_drain`), so a deploy
+    that stops this container (deploy/lib.sh feoh_roll_api) lets the jobs it
+    holds finish instead of killing them with the process: the queue is in
+    memory and the workers are daemon threads. One still unfinished at the
+    deadline dies with the process, and its invoice stays `pending` until the
+    extraction reaper fails it (`extraction_timeout_seconds`) for a retry.
+    Lambda mode queues nothing here, so it returns 0 at once.
+    """
+    if _job_queue.unfinished_tasks == 0:
+        return 0
+    return await asyncio.to_thread(_wait_for_jobs, timeout)
 
 
 # ---------------------------------------------------------------------------
