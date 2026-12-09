@@ -61,7 +61,7 @@ test.describe('/vendors portal users — reset password (acme admin)', () => {
 			// Invited, link not redeemed yet.
 			await expect(row.getByTestId('portal-user-status')).toHaveText('Has not set a password yet');
 
-			await row.getByRole('button', { name: 'Reset the portal password of E2E Reset Contact' }).click();
+			await row.getByRole('button', { name: 'Reset password for E2E Reset Contact' }).click();
 			const confirm = dialog.getByTestId('portal-reset-confirm');
 			await expect(confirm).toContainText('Their current password stops working now');
 			await expect(confirm).toContainText(email);
@@ -111,7 +111,7 @@ test.describe('/vendors portal users — reset password (acme admin)', () => {
 			);
 			const dialog = await openPortalUsers(page, vendorName);
 			await dialog
-				.getByRole('button', { name: 'Reset the portal password of E2E Reset Contact' })
+				.getByRole('button', { name: 'Reset password for E2E Reset Contact' })
 				.click();
 			await dialog.getByTestId('portal-reset-submit').click();
 			const error = dialog.getByTestId('portal-reset-error');

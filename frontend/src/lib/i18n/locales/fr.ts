@@ -1466,7 +1466,7 @@ export const messages = {
 	'vendors.portalUsers.status.lastLogin': "Dernière connexion le {date}",
 	'vendors.portalUsers.status.neverSignedIn': "Mot de passe défini, jamais connecté",
 	'vendors.portalUsers.reset': "Réinitialiser le mot de passe",
-	'vendors.portalUsers.resetAria': "Réinitialiser le mot de passe du portail de {name}",
+	'vendors.portalUsers.resetAria': "Réinitialiser le mot de passe de {name}",
 	'vendors.portalUsers.confirm.body': "Réinitialiser le mot de passe de {name} ? Son mot de passe actuel cesse de fonctionner dès maintenant et la personne est déconnectée du portail. Nous envoyons à {email} un lien pour en choisir un nouveau.",
 	'vendors.portalUsers.confirm.cta': "Réinitialiser et envoyer le lien",
 	'vendors.portalUsers.confirm.busy': "Réinitialisation…",

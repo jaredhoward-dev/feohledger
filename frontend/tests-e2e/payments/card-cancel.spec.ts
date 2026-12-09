@@ -120,7 +120,7 @@ async function openCards(page: Page) {
 }
 
 const cancelFor = (page: Page, number: string) =>
-	page.getByRole('button', { name: `Cancel the card for invoice ${number}` });
+	page.getByRole('button', { name: `Cancel card for invoice ${number}` });
 
 test.describe('/payments Cards tab — Cancel card', () => {
 	test('is offered only where the server says the cancel would act', async ({ page }) => {

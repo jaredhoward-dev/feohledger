@@ -1453,7 +1453,7 @@ export const messages = {
 	'vendors.portalUsers.status.lastLogin': "最終サインイン: {date}",
 	'vendors.portalUsers.status.neverSignedIn': "パスワード設定済み、サインイン履歴なし",
 	'vendors.portalUsers.reset': "パスワードをリセット",
-	'vendors.portalUsers.resetAria': "{name} のポータルパスワードをリセット",
+	'vendors.portalUsers.resetAria': "{name} のパスワードをリセット",
 	'vendors.portalUsers.confirm.body': "{name} のパスワードをリセットしますか？現在のパスワードはすぐに使えなくなり、ポータルからサインアウトされます。新しいパスワードを設定するリンクを {email} に送信します。",
 	'vendors.portalUsers.confirm.cta': "リセットしてリンクを送信",
 	'vendors.portalUsers.confirm.busy': "リセット中…",

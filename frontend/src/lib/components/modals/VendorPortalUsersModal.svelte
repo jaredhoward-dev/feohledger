@@ -202,7 +202,7 @@
 		margin-top: 12px;
 		padding: 12px;
 		border: 1px solid var(--border);
-		border-radius: var(--radius-md, 6px);
+		border-radius: var(--radius-sm);
 	}
 	.confirm p {
 		margin: 0 0 8px;
