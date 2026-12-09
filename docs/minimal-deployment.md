@@ -275,8 +275,10 @@ redeploy can never pick up an upstream retag; bumps arrive as Dependabot
   §553); compose's `:-` default also fills an empty value from the sops env, so
   only a deliberate override changes it.
 - `caddy` — ports 80/443. `deploy/Caddyfile` (domains via env) has one site,
-  `api.feohledger.com` → `reverse_proxy api:8000` behind `request_body {
-  max_size 26MiB }` (the same ceiling the backend enforces as
+  `api.feohledger.com` → `reverse_proxy` to the api (its upstream imported from
+  the per-VM `deploy/api-upstream.caddy`, `api:8000` between deploys, with a
+  10 s `lb_try_duration` for a failed dial; `docs/decisions.md` §710) behind
+  `request_body { max_size 26MiB }` (the same ceiling the backend enforces as
   `FEOH_MAX_REQUEST_BODY_BYTES`; keep them equal, `docs/decisions.md` §658),
   and a `vanity` snippet for
   customer domains, listed one block each in the per-VM, gitignored
@@ -348,9 +350,15 @@ keys (clear errors before any work happens), pulls main, fetches and decrypts se
 builds the backend image, runs
 `sh scripts/deploy_migrate.sh` (`init_control_plane.py`, `alembic upgrade head`, `migrate_all_tenants.py`) **before**
 the new API serves traffic (same ordering contract as the future ECS
-pipeline), then rolls the containers with `up -d --wait` — the deploy fails
-loudly if the API healthcheck never passes, and a failed build or migration
-leaves the previous containers serving. Then a Caddy reload and, last, a
+pipeline), so every migration must work with the previous release's code too
+(`deploy/README.md` § Migrations run under the old code). It then brings up
+the services beside the api, reloads Caddy, and rolls the api **without
+downtime**: the new container starts beside the old one, Caddy is switched to it
+once its own healthcheck passes, and only then is the old one stopped, with 90 s
+to finish its requests and in-process jobs (`deploy/README.md` § The api roll,
+`docs/decisions.md` §710). The deploy fails loudly if the new API never comes
+healthy, and that, a failed build or a failed migration leaves the previous
+container serving. Last, a
 **smoke check** (`deploy/smoke.sh --vm`): `curl` from the VM, through its own
 Caddy, must get a 200 with a non-empty body from
 `https://<API_DOMAIN>/api/health` and the first vanity host if there is one

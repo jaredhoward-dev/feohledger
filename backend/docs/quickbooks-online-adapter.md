@@ -264,7 +264,9 @@ inside a lead of `FEOH_ERP_CONNECTION_EXPIRY_NOTICE_DAYS` (`[30, 7, 1]`) — the
 hard cap — gets an in-app + email notice to the org's admins
 (`erp_connection_expiring`, once per (reported expiry, lead), marker
 `settings.erp.oauth.expiry_notice`); a connection the provider already refused
-gets one "reconnect" notice. The refresher now records why it was refused
+gets one "reconnect" notice. Each notice is claimed under the org row lock
+before it is sent and recorded after, so two api containers running the sweep
+at once (every deploy, decisions §710) send it once. The refresher now records why it was refused
 (`reconnect_reason`: `refresh_token_expired` when past the expiry Intuit last
 reported, else `refresh_token_revoked`); `/status` returns it and
 `expires_soon`, and the ERP panel states the reason and offers Reconnect while
