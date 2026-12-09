@@ -581,7 +581,8 @@ workspace's side:
   and its sign-in and other workspaces are untouched
   (`workspace_closure._rehome_shared_accounts`, decisions §713). It is refused, with the reasons listed
   on the page, whenever the workspace holds anything that must be kept: other
-  active users, a supplier-portal login, approved invoices, payments, payment
+  active users, an active supplier-portal login (a deactivated one does not
+  count, decisions §715), approved invoices, payments, payment
   runs, virtual cards, applied credit memos, approved expense reports, card
   transactions, bank statements, tax filings or records, Positive Pay files,
   e-invoices, goods receipts, stock pushed to a commerce platform, contracts

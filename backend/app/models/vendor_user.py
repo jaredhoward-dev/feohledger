@@ -47,6 +47,11 @@ class VendorUser(Base, TimestampMixin):
     email: Mapped[str] = mapped_column(String(320), nullable=False)
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     hashed_password: Mapped[str | None] = mapped_column(String(255))
+    # False: no portal access. AP sets it to remove a login and clears it to
+    # bring one back (`POST /api/vendors/{id}/portal-users/{id}/deactivate`,
+    # `.../reactivate`); a privacy erasure sets it for good. AP never deletes
+    # the row, because chat messages, change requests and acknowledgements
+    # store its id with no foreign key (decisions §715).
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     must_change_password: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
     last_login_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -65,7 +70,7 @@ class VendorUser(Base, TimestampMixin):
     # then approve their own request — because `approve_change_request`'s
     # requester-is-not-approver check only ever compared the AP column.
     # `_stage_change` copies this value onto the change request at staging time
-    # so the evidence survives the portal user being deleted afterwards.
+    # so the evidence survives whatever happens to the portal user afterwards.
     #
     # NULL means "no AP actor in this system has ever held this credential"
     # (a legacy row, or a supplier who has always managed their own password) —

@@ -435,7 +435,8 @@ concurrency) and `tests/test_card_reveal_endpoint.py` (handler ordering).
 | GET    | `/vendors/{id}/portal-users`                         | List portal users for a vendor (admin, ap_manager, cfo). Each row carries `password_set` — whether the supplier has redeemed a set-password link yet — and never anything about the password itself |
 | POST   | `/vendors/{id}/portal-users`                         | Invite — the account has **no password**; a single-use set-password link is **emailed only**, never returned. The email also says the portal will ask for the W-9 (or W-8), tax ID and bank details (decisions §701). Stamps `provisioned_by_user_id` |
 | POST   | `/vendors/{id}/portal-users/{vendor_user_id}/reset-password` | Clear the password on the SAME row, end its portal sessions, email a fresh set-password link. Re-stamps `provisioned_by_user_id` (admin, ap_manager). Web: the vendors page's **Portal users** row action (`components/modals/VendorPortalUsersModal.svelte`) lists the logins and offers **Reset password** behind an inline confirmation; success names the address the link went to, a refusal stays in the dialog (`tests-e2e/vendors/portal-user-reset.spec.ts`) |
-| DELETE | `/vendors/{id}/portal-users/{vendor_user_id}`        | Remove a portal user                  |
+| POST   | `/vendors/{id}/portal-users/{vendor_user_id}/deactivate` | **How AP removes a portal login** (admin, ap_manager). Sets `is_active = false` on the SAME row and ends its sessions and outstanding set-password links; the row is never deleted (see § Removing a portal login). Idempotent. Audited `vendor_user.deactivated`, keyed on the vendor, ids only. |
+| POST   | `/vendors/{id}/portal-users/{vendor_user_id}/reactivate` | Give a deactivated login its access back (admin, ap_manager), with the password it had. Ends any session or link from before first, as a required step (`503 portal_user_reactivate_unavailable` if it cannot). `409 portal_user_erased` for a login a privacy erasure redacted. Idempotent. Audited `vendor_user.reactivated`. |
 | GET    | `/vendors/change-requests/counts`                    | Whole-set tallies for the queue — `{total, pending, by_status}` (admin, ap_manager — **exactly** the queue list's gate, decisions §48: it previously admitted `cfo`, who cannot read the queue, so the size of the staged-bank-change review set was visible to a role excluded from it); counts only, PII-free. A nav badge driven off a page of results undercounts once the queue paginates — the same reason `/vendors/counts` exists |
 | GET    | `/vendors/change-requests`                           | Pending change-request queue (admin, ap_manager); value masked |
 | GET    | `/vendors/{id}/change-requests`                      | One vendor's requests (admin, ap_manager — the queue's gate; CFO excluded because the value is revealed) |
@@ -545,11 +546,11 @@ Three properties are deliberate and easy to get wrong:
   cannot sign in as it without going through invite or reset, both of which
   stamp the column. Fail-closing on NULL would refuse every genuine
   supplier-initiated bank change forever and buy nothing.
-- **The value is copied, not joined.** `DELETE /portal-users/{id}` carries no FK
-  into `vendor_change_requests`, so resolving the provisioner at approval time
-  would let an approver delete the portal identity between staging and approving
-  and walk their own request through. A frozen column cannot be un-stamped by a
-  later delete.
+- **The value is copied, not joined.** Nothing ties a `vendor_users` row to
+  `vendor_change_requests` by foreign key, so the provisioner is frozen onto
+  the request at staging instead of resolved at approval time. Whatever
+  happens to the portal identity afterwards (AP deactivating it, a vendor
+  delete cascading to it) cannot un-stamp the request.
 - **The supplier changing — or setting — their own password does NOT clear the stamp.**
   `POST /portal/auth/change-password` requires the *current* password, and
   `POST /portal/auth/reset-password` the invite's link, either of which the
@@ -576,6 +577,45 @@ Regression coverage is two files, because the fix has two failure modes:
   would reopen the hole silently with every other test green. It AST-scans for a
   `VendorUser(...)` construction or a `.hashed_password =` write that neither
   stamps the column nor carries a reasoned exemption.
+
+## Removing a portal login
+
+AP removes a supplier's portal login by **deactivating** it, from **Portal
+users** on `/vendors` (`POST /vendors/{id}/portal-users/{vendor_user_id}/deactivate`).
+There is no route that deletes one (`docs/decisions.md` §715).
+
+- **Why not delete.** Supplier chat messages (`supplier_chat_messages.author_user_id`),
+  portal-submitted change requests (`requested_by_vendor_user_id`) and Privacy
+  Policy acknowledgements (`vendor_user_legal_acceptances.vendor_user_id`)
+  store the login's id with no foreign key. A deleted row leaves them naming
+  nobody, and "who asked for this bank change" is the question a fraud review
+  asks.
+- **What deactivation does.** `is_active = false`. Every authenticated portal
+  request (`portal_deps.get_current_vendor_user`), sign-in, MFA step, emailed
+  set-password or reset link (`_vendor_user_for_link`) and supplier notice
+  (`vendor_notifications`) already reads that flag, so access ends on the
+  person's next request. The route also revokes the login's sessions and
+  supersedes its outstanding links, best-effort after the commit.
+- **Reactivation** (`.../reactivate`) flips the flag back on the same row. It
+  repeats the session and link cleanup first, as a required step, so nothing
+  minted before a deactivation works again even if that deactivation's own
+  cleanup failed. The password is the one the login had: when a mailbox was
+  compromised, follow with **Reset password**. Reactivation does not stamp
+  `provisioned_by_user_id`: it hands no credential to the AP actor.
+- **A deactivated login keeps its address**, so inviting that address again is
+  refused: `409 portal_user_address_deactivated` when the login is this
+  vendor's own (reactivate it instead), the generic 409 otherwise. A reset of
+  a deactivated login is `409 portal_user_deactivated`.
+- **An erased login stays deactivated for good.** A privacy erasure
+  (`privacy_erasure._redact_vendor_user`) redacts the address and clears the
+  password; `reactivate` refuses it (`409 portal_user_erased`), and the list
+  marks it `erased` so the page offers it nothing. The supplier's real address
+  is free again, so a new invite works.
+- **Workspace closure** is blocked by an *active* portal login only
+  (`workspace_closure.TENANT_CHECKS`), as it is by another active user.
+
+Tests: `tests/test_vendor_portal_user_password_reset.py` (§ Deactivate /
+reactivate), `frontend/tests-e2e/vendors/portal-user-deactivate.spec.ts`.
 
 ## Security invariants
 
@@ -699,7 +739,10 @@ Add these when there's demand from the first paying customer:
 - Portal users have no relationship to the control-plane `User` table. Adding
   one via the admin UI (or SCIM) does not create a portal login.
 - Deleting a `Vendor` cascades to `vendor_users` (`ON DELETE CASCADE`). An
-  orphaned portal user row is therefore impossible.
+  orphaned portal user row is therefore impossible. That is the only way a
+  row goes: a vendor can be deleted only while it has no invoices, POs,
+  contracts, cards, credit memos or discount offers. AP removing one login
+  deactivates it (§ Removing a portal login).
 - **No password is ever handed out — a set-password link is emailed, and
   nothing else.** Invite creates the portal account with no password, and
   reset clears it (the old one dies at once); each mints a single-use, expiring

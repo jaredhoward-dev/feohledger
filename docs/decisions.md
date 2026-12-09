@@ -38747,3 +38747,78 @@ Tests: `test_membership_invitations_reviews.py` (the two new codes, and
 nothing ends), `codedRefusals.test.ts` (every `MEMBERSHIP_LEAVE_*` constant is
 stated in six locales), `sessionRejection.test.ts`,
 `tests-e2e/auth/leave-workspace.spec.ts`.
+
+---
+
+## 715. Removing a supplier's portal login deactivates it; the login's row is never deleted by AP, and it can be reactivated
+
+`DELETE /api/vendors/{id}/portal-users/{vendor_user_id}` deleted the
+`VendorUser` row and had no button. The help-centre audit (§712–§714) found
+the missing button and left the question open: delete, or deactivate.
+
+- **Why a login is removed at all.** A supplier's portal login is a person who
+  can submit invoices, see payments and ask for the bank details to be
+  changed. AP has to be able to end that when the person leaves the supplier,
+  the invite went to the wrong address, or the supplier says a mailbox was
+  compromised. Until now the only way was to deactivate the whole vendor,
+  which also stops paying it.
+- **Deactivate, because history points at the row.** Supplier chat messages
+  (`author_user_id`), portal-submitted change requests
+  (`requested_by_vendor_user_id`) and Privacy Policy acknowledgements store
+  the login's id with no foreign key, by design (they cross tables and
+  databases). Deleting the row leaves them naming nobody, and "who asked for
+  this bank change" is what a fraud review asks. The privacy erasure already
+  works this way: it redacts the row and sets `is_active = False`, and keeps
+  it.
+- **What it costs nothing to rely on.** Every authenticated portal request,
+  the sign-in, the MFA steps, the emailed set-password and reset links and the
+  supplier notices already read `is_active`. Deactivation therefore ends
+  access on the person's next request with no new check. The route also ends
+  the login's sessions and supersedes its links.
+- **Reactivate**, on the same row, so a login removed by mistake or a contact
+  who returns keeps one identity. It first ends any session and link from
+  before, as a required step (503 if Redis cannot), because the
+  deactivation's own cleanup is best-effort and must not be the only thing
+  keeping an old session dead. The password is the one the login had; the
+  confirmation says to reset it when a mailbox may have been compromised.
+  Reactivation does not stamp `provisioned_by_user_id` (§283's provenance):
+  it hands the AP actor no credential.
+- **An erased login cannot come back** (409 `portal_user_erased`). Its address
+  and password are gone, and an erasure is not undone from a vendor's row.
+  The list marks it `erased` and the page offers it nothing.
+- **A deactivated login keeps its address.** Inviting that address again for
+  the same vendor answers 409 `portal_user_address_deactivated`, which points
+  at Reactivate. Under another vendor it is the same plain 409 an active login
+  gets, so the invite says nothing new about logins the caller did not ask
+  about. A reset of a deactivated login is refused (409
+  `portal_user_deactivated`): it would mail a link the login cannot redeem.
+- **Workspace closure counts active logins only** (amends §306). Closure was
+  blocked by any `vendor_users` row, and the way through was to delete them.
+  With no delete, a trial that ever invited a supplier could not be closed.
+  A deactivated login is nobody's account any more, which is the rule
+  `other_users` already applies to deactivated employees.
+- **The delete route is removed**, not kept beside the new ones. A row still
+  goes when its vendor is deleted (the FK cascades), which is only possible
+  for a vendor with no invoices, POs, contracts, cards, credit memos or
+  discount offers. Personal data is removed by the erasure flow.
+
+Rejected: keeping the hard delete for a login that never signed in. It is the
+one case where nothing points at the row, but the invite's audit row and the
+`provisioned_by_user_id` evidence still do, and a second rule for "may this be
+deleted" is one more thing to get wrong. Rejected: freeing the address on
+deactivation by rewriting it, as erasure does. That would make reactivation
+impossible and hide which address the login had.
+
+Audit: `vendor_user.deactivated` and `vendor_user.reactivated`, keyed on the
+vendor like `vendor_user.invited`, ids only. Rows from before carry
+`vendor_user.deleted`, whose label stays.
+
+Tests: `test_vendor_portal_user_password_reset.py` (a live session and a
+sign-in are refused, the row and its password survive, reactivation restores
+the sign-in but no earlier session or link, the required cleanup, the erased
+login, the two invite answers, scope and roles),
+`test_vendor_portal_invite.py` (no delete route),
+`test_vendor_bank_change_provisioner_sod.py` (removing the login does not
+un-stamp a staged request), `test_workspace_closure.py` (a deactivated login
+does not block), `codedRefusals.test.ts`,
+`tests-e2e/vendors/portal-user-deactivate.spec.ts`.

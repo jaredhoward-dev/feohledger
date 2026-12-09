@@ -75,11 +75,11 @@ class VendorChangeRequest(Base, TimestampMixin):
     # out that identity's password, if any.
     #
     # Copied here rather than resolved by a join at approval time for one
-    # reason: `DELETE /api/vendors/{id}/portal-users/{id}` carries no FK to this
-    # table, so an approver who provisioned the identity could otherwise erase
-    # the evidence (delete the portal user) between staging and approving and
-    # walk the request through alone. A frozen column cannot be un-stamped by a
-    # later delete.
+    # reason: no FK ties a `vendor_users` row to this table, so evidence read
+    # through a join would depend on what happens to the portal identity
+    # between staging and approving. AP can only deactivate a login now
+    # (decisions §715), but a vendor delete still cascades to it. A frozen
+    # column cannot be un-stamped by anything done to the login later.
     #
     # NULL is the normal case: a supplier who manages their own credential.
     # `approve_change_request` refuses only when this equals the approver.
