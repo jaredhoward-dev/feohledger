@@ -12,6 +12,9 @@ and its words, which live in the `marketing` catalogue slice
 the pricing keys in the main catalogues — plus the meta and Open Graph
 descriptions in `frontend/src/app.html`, which repeat the English hero. A claim
 is the same claim in every translation: re-check all six when one changes.
+The three landing pages (`lib/marketing/landingPages.ts`, `marketing.landing.*`
+in the same slice) carry no figures at all, in any locale, so they have no rows
+here; `landingPages.test.ts` fails on a digit in any of the six (decisions §716).
 The published legal pages are governed separately (`docs/decisions.md` §175).
 
 **The rule:** a number on the page either comes from a generated module, or has
