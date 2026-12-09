@@ -164,7 +164,7 @@
 	open
 	ariaLabel={m('vendors.portalUsers.aria')}
 	title={m('vendors.portalUsers.title', { vendor: vendorName })}
-	width="md"
+	width="lg"
 	{onclose}
 >
 	<p class="hint">{m('vendors.portalUsers.hint')}</p>
@@ -183,7 +183,7 @@
 			{#snippet body()}
 				{#each users as u (u.id)}
 					<tr data-testid="portal-user-row">
-						<td>
+						<td class="person">
 							<span class="name">{u.full_name}</span>
 							<span class="email">{u.email}</span>
 						</td>
@@ -259,6 +259,11 @@
 		margin: 0 0 12px;
 		font-size: 12px;
 		color: var(--text-muted);
+	}
+	/* Two actions sit beside it, so the column keeps room for a name and an
+	   address; on a narrow screen the table scrolls instead of crushing it. */
+	.person {
+		min-width: 12rem;
 	}
 	.name {
 		display: block;
