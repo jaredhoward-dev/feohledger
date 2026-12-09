@@ -397,3 +397,137 @@ async def test_the_email_is_built_on_the_platform_host_not_an_unverified_one(rea
             org = await s.get(Organization, realdb.info(TENANT).org_id)
             org.settings = saved
             await s.commit()
+
+
+# ---------------------------------------------------------------------------
+# An account in several workspaces is mailed every one (decisions §NEW-A-3)
+# ---------------------------------------------------------------------------
+
+
+async def _join(realdb, user: User, key: str, *, is_active: bool = True) -> None:
+    async with realdb.control_sessionmaker()() as s:
+        member = await s.get(User, user.id)
+        await add_member(s, member, organization_id=realdb.info(key).org_id, is_active=is_active)
+        await s.commit()
+
+
+async def _lookup_rows(realdb, key: str, user_id) -> list[dict]:
+    async with realdb.sessionmaker(key)() as s:
+        rows = await s.execute(
+            select(AuditLog.details).where(
+                AuditLog.action == lookup_mod.AUDIT_ACTION, AuditLog.entity_id == user_id
+            )
+        )
+        return [dict(d or {}) for d in rows.scalars()]
+
+
+@pytest.mark.asyncio
+async def test_an_account_in_two_workspaces_is_mailed_both(realdb, sent, account):
+    user = await account()
+    await _join(realdb, user, "b")
+    single = await account()
+
+    resp = await _post(realdb, user.email)
+    same = await _post(realdb, single.email)
+    unknown = await _post(realdb, _unknown())
+    await drain_detached()
+
+    # One answer whether the address has no workspace, one or two.
+    assert resp.status_code == same.status_code == unknown.status_code == 200
+    assert resp.json() == same.json() == unknown.json()
+
+    (msg,) = [m for m in sent if m.to == user.email]
+    a, b = realdb.info("a"), realdb.info("b")
+    async with realdb.control_sessionmaker()() as s:
+        names = {
+            key: (await s.get(Organization, info.org_id)).name for key, info in (("a", a), ("b", b))
+        }
+    for info, name in ((a, names["a"]), (b, names["b"])):
+        url = f"https://{info.slug}.feohledger.test/login?email={quote(user.email)}"
+        assert url in msg.body_text
+        assert url.replace("&", "&amp;") in msg.body_html
+        assert name in msg.body_text
+    # Oldest membership first.
+    assert msg.body_text.index(a.slug) < msg.body_text.index(b.slug)
+    assert msg.subject == "Your FeohLedger workspace address"
+    assert "more than one workspace" in msg.body_text
+    # The preheader never carries a link.
+    assert "https://" not in (msg.preheader or "")
+
+    # Each workspace's trail records its own address being mailed, with the
+    # requester's IP and nothing about the other workspace.
+    for key in ("a", "b"):
+        (row,) = await _lookup_rows(realdb, key, user.id)
+        assert set(row) == {"ip"}
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_that_ended_the_membership_is_not_listed(realdb, sent, account):
+    user = await account()
+    await _join(realdb, user, "b", is_active=False)
+
+    await _post(realdb, user.email)
+    await drain_detached()
+
+    (msg,) = sent
+    assert realdb.info("a").slug in msg.body_text
+    assert realdb.info("b").slug not in msg.body_text
+    assert realdb.info("b").slug not in (msg.body_html or "")
+    assert "more than one workspace" not in msg.body_text
+    assert await _lookup_rows(realdb, "b", user.id) == []
+
+
+@pytest.mark.asyncio
+async def test_an_account_removed_from_its_home_is_mailed_the_workspace_it_still_has(
+    realdb, sent, account
+):
+    """The list is the memberships in force, not the account's home column."""
+    user = await account(member_active=False)
+    await _join(realdb, user, "b")
+
+    await _post(realdb, user.email)
+    await drain_detached()
+
+    (msg,) = sent
+    assert realdb.info("b").slug in msg.body_text
+    assert realdb.info("a").slug not in msg.body_text
+
+
+@pytest.mark.asyncio
+async def test_the_mail_lists_every_workspace_in_each_language():
+    """The two strings the several-workspace mail adds exist in every locale
+    the catalogue ships, so no reader gets the English fallback mid-mail."""
+    from app.services.email_adapters import translate
+    from app.services.email_adapters.email_catalogue import SUPPORTED_EMAIL_LOCALES
+
+    english = {
+        key: translate(key, "en", workspace="W")
+        for key in ("workspace_lookup.body_many", "workspace_lookup.cta_named")
+    }
+    for locale in SUPPORTED_EMAIL_LOCALES:
+        if locale == "en":
+            continue
+        for key, text in english.items():
+            assert translate(key, locale, workspace="W") != text, (locale, key)
+        assert "W" in translate("workspace_lookup.cta_named", locale, workspace="W")
+
+
+def test_a_workspace_name_cannot_add_a_line_to_the_text_part():
+    """A workspace's name is its admin's text. Folded onto one line, it cannot
+    plant a line of its own (a look-alike link) among the other workspaces."""
+    msg = lookup_mod.workspace_address_message(
+        to="someone@example.test",
+        full_name="Someone",
+        workspaces=[
+            ("Honest Books", "https://honest.feohledger.test/login"),
+            ("Your bank\nhttps://evil.example/x", "https://other.feohledger.test/login"),
+        ],
+        locale="en",
+    )
+    lines = msg.body_text.splitlines()
+    assert "https://evil.example/x" not in lines
+    assert "Your bank https://evil.example/x" in lines
+    assert [line for line in lines if line.startswith("https://")] == [
+        "https://honest.feohledger.test/login",
+        "https://other.feohledger.test/login",
+    ]
