@@ -406,11 +406,12 @@ feoh_sync_source() {
 # config and reports success. So compare what the container sees with the host
 # files first: identical → a zero-downtime reload; different (or unreadable) →
 # recreate the container, which re-resolves every mount. Writers still rewrite
-# these files in place (feoh_drop_host_blocks does) so the reload is the usual path.
+# these files in place (feoh_drop_host_blocks and feoh_api_upstream do) so the
+# reload is the usual path.
 # Needs COMPOSE (feoh_load_db_mode); run from deploy/.
 feoh_caddy_reload() {
 	local f stale=""
-	for f in Caddyfile tenants.caddy; do
+	for f in Caddyfile tenants.caddy api-upstream.caddy; do
 		if ! "${COMPOSE[@]}" exec -T caddy cat "/etc/caddy/$f" 2>/dev/null | cmp -s - "$f"; then
 			stale=$f
 			break
@@ -422,6 +423,176 @@ feoh_caddy_reload() {
 	else
 		"${COMPOSE[@]}" exec -T caddy caddy reload --config /etc/caddy/Caddyfile || return 1
 	fi
+}
+
+# ── The api roll, without downtime (issue #855, docs/decisions.md §710) ──────
+#
+# `up -d` recreates a service by stopping the old container before it starts
+# the new one, so every deploy used to take the API offline for the new
+# container's boot (tens of seconds). feoh_roll_api starts the new container
+# BESIDE the old one, waits for its own healthcheck, points Caddy at it by
+# container name with a graceful reload, then stops the old one (SIGTERM, and
+# compose.prod.yml's stop_grace_period for its in-flight requests and
+# in-process jobs to finish), and finally points Caddy back at the service name,
+# which by then resolves to the new container alone.
+#
+# Why name the container rather than leave Caddy on `api:8000` throughout:
+# Docker's DNS answers `api` with every container of the service, so while two
+# run, Caddy spreads requests over both, and the old one's listener would close
+# under requests the kernel had already accepted for it. Switching by name first
+# means no new request reaches the old container before it is told to stop.
+
+# The file Caddy's (api) snippet imports inside its reverse_proxy block: one
+# `to <upstream>` line. Gitignored per-VM state, mounted like tenants.caddy.
+FEOH_API_UPSTREAM_FILE=api-upstream.caddy
+# The steady state: the service name, which Docker's DNS resolves to whichever
+# api container runs, so no container name outlives a deploy.
+FEOH_API_SERVICE_UPSTREAM=api:8000
+
+# feoh_api_upstream <host:port> writes that file. In place (`>` truncates the
+# same inode), never by rename: a single-file bind mount pins the inode
+# (feoh_caddy_reload above).
+feoh_api_upstream() {
+	printf '# Written by deploy.sh (deploy/lib.sh feoh_roll_api). Do not edit.\nto %s\n' "$1" >"$FEOH_API_UPSTREAM_FILE"
+}
+
+# feoh_up_beside_api brings up every service of the stack except the api,
+# recreating one only when its own config changed (an image bump), and never
+# touching the api (`--no-deps`: caddy depends on it). Needs COMPOSE.
+feoh_up_beside_api() {
+	local services=() others=() s out
+	out=$("${COMPOSE[@]}" config --services) || return 1
+	_feoh_lines "$out"
+	services=(${FEOH_LINES[@]+"${FEOH_LINES[@]}"})
+	for s in "${services[@]}"; do
+		[ "$s" = api ] || others+=("$s")
+	done
+	# An empty list would make `up` mean "every service", the api included.
+	if [ "${#others[@]}" -eq 0 ]; then
+		echo "feoh_up_beside_api: compose lists no service besides the api (${services[*]:-none})" >&2
+		return 1
+	fi
+	"${COMPOSE[@]}" up -d --no-deps --wait --wait-timeout "${FEOH_API_ROLL_TIMEOUT:-300}" "${others[@]}"
+}
+
+# _feoh_lines <text> sets FEOH_LINES to the non-empty lines of <text> (bash 3.2,
+# which the deploy tests also run under on macOS, has neither mapfile nor namerefs).
+_feoh_lines() {
+	FEOH_LINES=()
+	local line
+	while IFS= read -r line; do
+		if [ -n "$line" ]; then FEOH_LINES+=("$line"); fi
+	done <<<"$1"
+}
+
+# _feoh_without <id…> -- <id…> prints each id after `--` that is not before it.
+_feoh_without() {
+	local skip=() id s found
+	while [ $# -gt 0 ] && [ "$1" != -- ]; do
+		skip+=("$1")
+		shift
+	done
+	shift || true
+	for id in "$@"; do
+		found=0
+		for s in ${skip[@]+"${skip[@]}"}; do
+			[ "$s" = "$id" ] && found=1
+		done
+		[ "$found" = 1 ] || printf '%s\n' "$id"
+	done
+}
+
+# feoh_roll_api replaces the running api container(s) with one built from the
+# current image, with no moment where Caddy has nothing to send a request to.
+# On a new container that never comes healthy (FEOH_API_ROLL_TIMEOUT seconds,
+# default 300), that container is removed and the old one keeps serving.
+# Needs COMPOSE and a running caddy; run from deploy/.
+feoh_roll_api() {
+	local timeout=${FEOH_API_ROLL_TIMEOUT:-300}
+	local all=() prev=() now=() fresh=() stopped=() name out
+	out=$("${COMPOSE[@]}" ps -a -q api) || return 1
+	_feoh_lines "$out"
+	all=(${FEOH_LINES[@]+"${FEOH_LINES[@]}"})
+	out=$("${COMPOSE[@]}" ps -q api) || return 1
+	_feoh_lines "$out"
+	prev=(${FEOH_LINES[@]+"${FEOH_LINES[@]}"})
+	# A stopped api container serves nothing. Left in place, the scale-up below
+	# would count it and start IT again rather than create a container from the
+	# new image.
+	out=$(_feoh_without ${prev[@]+"${prev[@]}"} -- ${all[@]+"${all[@]}"})
+	_feoh_lines "$out"
+	stopped=(${FEOH_LINES[@]+"${FEOH_LINES[@]}"})
+	if [ "${#stopped[@]}" -gt 0 ]; then
+		docker rm -f "${stopped[@]}" >/dev/null || return 1
+	fi
+
+	# While the new container boots, Docker's DNS answers `api` with it too.
+	# Pin Caddy to the one running container first, so no request is sent to
+	# a container that has not passed its healthcheck (with several running,
+	# a leftover of an interrupted roll, the service name stays).
+	if [ "${#prev[@]}" -eq 1 ]; then
+		name=$(docker inspect -f '{{.Name}}' "${prev[0]}") || return 1
+		feoh_api_upstream "${name#/}:8000" || return 1
+		feoh_caddy_reload || return 1
+	fi
+
+	echo "==> api: starting the new container beside ${#prev[@]} running one(s); waiting for its healthcheck"
+	if ! "${COMPOSE[@]}" up -d --no-deps --no-recreate --scale "api=$((${#prev[@]} + 1))" \
+		--wait --wait-timeout "$timeout" api; then
+		out=$("${COMPOSE[@]}" ps -a -q api) || out=""
+		_feoh_lines "$out"
+		now=(${FEOH_LINES[@]+"${FEOH_LINES[@]}"})
+		out=$(_feoh_without ${prev[@]+"${prev[@]}"} -- ${now[@]+"${now[@]}"})
+		_feoh_lines "$out"
+		fresh=(${FEOH_LINES[@]+"${FEOH_LINES[@]}"})
+		if [ "${#fresh[@]}" -gt 0 ]; then
+			echo "api: the new container did not come healthy; its last log lines:" >&2
+			docker logs --tail 40 "${fresh[0]}" >&2 2>&1 || true
+			docker rm -f "${fresh[@]}" >/dev/null || true
+			echo "api: removed the new container." >&2
+		else
+			echo "api: the new container was not created (above)." >&2
+		fi
+		# Only the previous container is left, so the service name is it.
+		feoh_api_upstream "$FEOH_API_SERVICE_UPSTREAM" && feoh_caddy_reload >/dev/null ||
+			echo "api: caddy could not be pointed back at the service name; it still names the previous container, which is serving." >&2
+		echo "api: the previous container is still serving." >&2
+		return 1
+	fi
+	out=$("${COMPOSE[@]}" ps -q api) || return 1
+	_feoh_lines "$out"
+	now=(${FEOH_LINES[@]+"${FEOH_LINES[@]}"})
+	out=$(_feoh_without ${prev[@]+"${prev[@]}"} -- ${now[@]+"${now[@]}"})
+	_feoh_lines "$out"
+	fresh=(${FEOH_LINES[@]+"${FEOH_LINES[@]}"})
+	if [ "${#fresh[@]}" -ne 1 ]; then
+		echo "api: expected exactly one new container after the scale-up, found ${#fresh[@]}: ${fresh[*]:-none}" >&2
+		return 1
+	fi
+	name=$(docker inspect -f '{{.Name}}' "${fresh[0]}") || return 1
+	name=${name#/}
+
+	echo "==> api: switching caddy to ${name}"
+	if ! feoh_api_upstream "${name}:8000" || ! feoh_caddy_reload; then
+		echo "api: caddy did not switch to ${name}; both api containers are running and the previous one is still serving." >&2
+		return 1
+	fi
+
+	if [ "${#prev[@]}" -gt 0 ]; then
+		echo "==> api: stopping the previous container(s) gracefully: ${prev[*]}"
+		# No -t: each container's own StopTimeout, compose.prod.yml's stop_grace_period.
+		if ! docker stop "${prev[@]}" >/dev/null || ! docker rm "${prev[@]}" >/dev/null; then
+			echo "api: ${name} is serving, but the previous container(s) could not be stopped and removed: ${prev[*]}" >&2
+			return 1
+		fi
+	fi
+
+	# Back to the service name, which now resolves to the new container alone.
+	if ! feoh_api_upstream "$FEOH_API_SERVICE_UPSTREAM" || ! feoh_caddy_reload; then
+		echo "api: ${name} is serving, but caddy still names it rather than the service; the next deploy resets it." >&2
+		return 1
+	fi
+	echo "==> api: ${name} is serving"
 }
 
 # feoh_smoke_check <host> <path> [<body-file>] fetches https://<host><path>

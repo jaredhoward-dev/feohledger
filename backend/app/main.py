@@ -482,6 +482,17 @@ async def lifespan(app: FastAPI):
                 except (asyncio.CancelledError, Exception):
                     pass
 
+        # In-process jobs this process holds (extraction queue, ERP pushes,
+        # payment sync-backs): with the sweeps stopped nothing starts new ones,
+        # and a deploy has already moved traffic to the next container
+        # (deploy/lib.sh feoh_roll_api), so let them finish, bounded
+        # (services/background_drain, docs/decisions.md §710). Before the
+        # flushes below and the engine disposal: the ERP tasks commit through
+        # those engines.
+        from app.services.background_drain import drain_background_work
+
+        await drain_background_work()
+
         # Flush queued auth audit rows before the engines go away.
         # `queue_auth_audit` deliberately does NOT await its write — that is
         # what stops `/api/auth/login` leaking account existence through a

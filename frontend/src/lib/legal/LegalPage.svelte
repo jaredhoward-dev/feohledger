@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { LAST_UPDATED, OPERATOR, OPERATOR_FACTS_COMPLETE, PENDING, PENDING_FACT_LABELS } from './operator';
-	import { LEGAL_PAGES } from './pages';
+	import { LEGAL_PAGES, legalPage } from './pages';
+	import { page } from '$app/state';
+	import SeoHead from '#lib/components/marketing/SeoHead.svelte';
 	import { minWidth } from '#lib/breakpoints.ts';
 	import { smoothNextFragmentJump } from './smoothJump.ts';
 
@@ -26,6 +28,8 @@
 		intro?: string;
 		children: import('svelte').Snippet;
 	} = $props();
+
+	const meta = $derived(legalPage(page.url.pathname));
 
 	/* ---------------------------- table of contents ----------------------------
 	   Six documents and 91 top-level sections between them — the DPA alone has
@@ -149,9 +153,14 @@
 	});
 </script>
 
-<svelte:head>
-	<title>{title} · {OPERATOR.serviceName}</title>
-</svelte:head>
+<!-- Prerendered (docs/decisions.md §711): the title, the blurb from
+     `pages.ts` as the description, and the canonical URL on the apex — a
+     workspace host serves the same document, and its copy points there. -->
+<SeoHead
+	title="{title} · {OPERATOR.serviceName}"
+	description={meta?.blurb ?? title}
+	path={meta?.path ?? page.url.pathname}
+/>
 
 <div class="legal-shell">
 	<header class="legal-header">

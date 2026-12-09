@@ -171,8 +171,18 @@ services:
         required: false
       redis:
         condition: service_healthy
-    # Lets `deploy.sh` roll out with `up -d --wait`: the deploy fails loudly
-    # if the API never comes healthy instead of leaving a silently-broken box.
+    # deploy.sh rolls this service side by side (deploy/lib.sh feoh_roll_api,
+    # docs/decisions.md §710): a second container starts beside the running
+    # one, so this service must never get a `container_name` or a host port
+    # (two containers could not share either). On `docker stop` the old one
+    # gets SIGTERM and this long to finish: uvicorn's own in-flight requests
+    # (capped by --timeout-graceful-shutdown in backend/Dockerfile), then the
+    # lifespan shutdown's drain of in-process jobs (extraction queue, ERP sends,
+    # payment sync-backs: app/services/background_drain.py). Past it, SIGKILL.
+    stop_grace_period: 90s
+    # The roll waits on this healthcheck for the NEW container before Caddy is
+    # switched to it: the deploy fails loudly, and the old container keeps
+    # serving, if the API never comes healthy.
     healthcheck:
       test: ["CMD", "python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://localhost:8000/api/health', timeout=3).status==200 else 1)"]
       interval: 10s
@@ -208,6 +218,10 @@ services:
       # bind mount (#579, §277); deploy/lib.sh refuses to deploy a commit whose
       # compose file does.
       - ./tenants.caddy:/etc/caddy/tenants.caddy:ro
+      # The api upstream the Caddyfile's (api) snippet imports: one `to` line,
+      # written in place by deploy/lib.sh (gitignored; deploy.sh writes it
+      # before any `up`, as a missing source would be created as a directory).
+      - ./api-upstream.caddy:/etc/caddy/api-upstream.caddy:ro
       # Certificates + ACME account state — must persist across restarts or
       # Let's Encrypt rate limits will bite.
       - caddy_data:/data

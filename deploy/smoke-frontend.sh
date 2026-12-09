@@ -20,6 +20,16 @@
 #     browser then parses as a broken script);
 #   - HSTS is set.
 #
+# The platform apex is checked as the public website instead, once the
+# CloudFront router serves it (docs/decisions.md §711): an origin whose
+# /robots.txt is this build's own is the apex, and there `/` and /pricing must
+# be this build's prerendered pages, an apex app route (/find-workspace with a
+# query string) the SPA, /sitemap.xml this build's, and an unknown path a real
+# 404 that is not the SPA shell. Any other origin — a workspace host, the
+# distribution's own name, or the apex before the router change is applied —
+# keeps the SPA checks above, and its /robots.txt must be either the SPA (the
+# old router) or the router's disallow-everything answer.
+#
 # vm-deploy.yml passes the distribution's own domain, the apex and a tenant
 # host (smoke-check.<apex>), so the tenant-route reload runs on a tenant
 # subdomain. curl, not Playwright: each check is the status, content type or
@@ -64,19 +74,48 @@ for origin in "$@"; do
 		fail "/_app/version.json is $(cat "$work/body"), expected ${want_version} — the edge is not serving this build"
 	fi
 
-	for path in / '/invoices?status=ready_for_review' /smoke-check/route.with.dots; do
-		fetch "${origin}${path}"
-		if [ "$status" != 200 ]; then
-			fail "${path}: HTTP ${status}, expected the SPA with 200"
-		elif ! grep -qi '^content-type: text/html' "$work/headers"; then
-			fail "${path}: not served as text/html"
-		elif ! cmp -s "$work/body" "$build/index.html"; then
-			fail "${path}: did not return this build's index.html"
+	fetch "${origin}/robots.txt"
+	if [ "$status" = 200 ] && [ -s "$build/robots.txt" ] && cmp -s "$work/body" "$build/robots.txt"; then
+		echo "    the public website (apex)"
+		# "<request path> <the build file it must be, byte for byte>"
+		for pair in "/ home.html" "/pricing pricing.html" "/find-workspace?next=%2Ferp%2Fquickbooks%2Fconnect index.html" "/sitemap.xml sitemap.xml"; do
+			url_path=${pair% *}
+			file=${pair##* }
+			fetch "${origin}${url_path}"
+			if [ "$status" != 200 ]; then
+				fail "${url_path}: HTTP ${status}, expected this build's ${file} with 200"
+			elif ! cmp -s "$work/body" "$build/${file}"; then
+				fail "${url_path}: did not return this build's ${file}"
+			fi
+			if [ "$file" != sitemap.xml ] && ! grep -qi '^strict-transport-security: max-age=31536000; includeSubDomains' "$work/headers"; then
+				fail "${url_path}: Strict-Transport-Security missing or changed"
+			fi
+		done
+		fetch "${origin}/smoke-check/route.with.dots"
+		if [ "$status" != 404 ]; then
+			fail "an unknown path on the apex returned HTTP ${status}, expected 404"
+		elif cmp -s "$work/body" "$build/index.html"; then
+			fail "an unknown path on the apex returned the SPA shell under a 404"
 		fi
-		if ! grep -qi '^strict-transport-security: max-age=31536000; includeSubDomains' "$work/headers"; then
-			fail "${path}: Strict-Transport-Security missing or changed"
+	else
+		if [ "$status" = 200 ] && ! cmp -s "$work/body" "$build/index.html" &&
+			[ "$(cat "$work/body")" != "$(printf 'User-agent: *\nDisallow: /')" ]; then
+			fail "/robots.txt is neither the SPA nor the router's disallow-everything answer"
 		fi
-	done
+		for path in / '/invoices?status=ready_for_review' /smoke-check/route.with.dots; do
+			fetch "${origin}${path}"
+			if [ "$status" != 200 ]; then
+				fail "${path}: HTTP ${status}, expected the SPA with 200"
+			elif ! grep -qi '^content-type: text/html' "$work/headers"; then
+				fail "${path}: not served as text/html"
+			elif ! cmp -s "$work/body" "$build/index.html"; then
+				fail "${path}: did not return this build's index.html"
+			fi
+			if ! grep -qi '^strict-transport-security: max-age=31536000; includeSubDomains' "$work/headers"; then
+				fail "${path}: Strict-Transport-Security missing or changed"
+			fi
+		done
+	fi
 
 	fetch "${origin}/_app/immutable/feoh-smoke-missing.js"
 	if [ "$status" != 404 ]; then
