@@ -84,7 +84,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'Ask an admin of that workspace to remove you on its {ui:nav.users} tab. That ends your access and your sessions there only. If it was the only workspace your account belonged to, the account is deleted. The owner of a workspace cannot be removed; they hand ownership to someone else first.'
+				text: 'Open {ui:shell.profileAndSecurity} in that workspace and select {ui:profile.leave.button} under {ui:profile.leave.heading}. That ends your access and your sessions there only; your account and your other workspaces stay as they are. You cannot leave a workspace you own (hand ownership to another admin first), one where you are the last active admin, or the only workspace your account belongs to. An admin can also remove you on the workspace’s {ui:nav.users} tab; if it was the only workspace your account belonged to, the account is then deleted.'
 			}
 		]
 	},

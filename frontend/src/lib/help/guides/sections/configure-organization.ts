@@ -103,7 +103,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: '{ui:org.section.close} permanently deletes the workspace: its invoices, vendors, documents and settings, and everyone’s access to it. It is meant for a workspace that was never really used, such as an abandoned trial.'
+				text: '{ui:org.section.close} permanently deletes the workspace: its invoices, vendors, documents and settings, and everyone’s access to it. An account that belongs only to this workspace is deleted with it; an account that also belongs to another workspace is kept and still works there. It is meant for a workspace that was never really used, such as an abandoned trial.'
 			},
 			{
 				type: 'p',

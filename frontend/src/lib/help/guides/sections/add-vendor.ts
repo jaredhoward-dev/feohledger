@@ -70,7 +70,7 @@ const sections: GuideSection[] = [
 				items: [
 					'On the vendor\'s row, select {ui:vendors.row.invite}.',
 					'Enter the supplier contact\'s {ui:vendors.invite.field.fullName} and {ui:vendors.invite.field.email}, then select {ui:vendors.invite.send}.',
-					'The supplier is emailed a link to choose their own password. It is never shown to you, so no one in AP ever knows a supplier\'s password. If the link expires, or they later forget their password, they can select {ui:auth.login.forgotPassword} on the portal sign-in page to be emailed a new link.',
+					'The supplier is emailed a link to choose their own password. It is never shown to you, so no one in AP ever knows a supplier\'s password. If the link expires, or they later forget their password, they can select {ui:auth.login.forgotPassword} on the portal sign-in page to be emailed a new link. You can also send one: select {ui:vendors.row.portalUsers} on the vendor\'s row, then {ui:vendors.portalUsers.reset} beside the person.',
 					'In the portal the supplier is asked to upload their W-9 (or W-8) and to send their tax ID and bank details. The tax ID and bank details wait on [[page:/vendors/change-requests]] for a second person to approve before they apply.'
 				]
 			},

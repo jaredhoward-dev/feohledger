@@ -51,7 +51,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'To cancel a card paid through a run, void its payment (see [[guide:void-payment|Void a payment]]). That closes the card and reverses the payment together, so your books and the card provider stay in agreement. A card issued with {ui:payments.cards.generate} has no payment to void, and the app has no control to cancel it on its own yet; blocking or deactivating the vendor cancels their open cards.'
+				text: 'To cancel a card paid through a run, void its payment (see [[guide:void-payment|Void a payment]]). That closes the card and reverses the payment together, so your books and the card provider stay in agreement. A card issued with {ui:payments.cards.generate} has no payment to void: select {ui:payments.cards.cancel} on its row in {ui:payments.tab.cards}. That closes the card at the card provider and leaves the invoice ready to pay another way. The action is refused for a card that has been charged or whose payment is still live. Blocking or deactivating the vendor also cancels their open cards.'
 			}
 		]
 	},
