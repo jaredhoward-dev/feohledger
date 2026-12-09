@@ -250,7 +250,7 @@ void main() {
   });
 
   group('BulkActionBar', () {
-    testWidgets('labels the count + actions and clears contrast',
+    testWidgets('labels the actions and clears contrast',
         (tester) async {
       final handle = tester.ensureSemantics();
       await tester.pumpWidget(_host(
@@ -265,7 +265,10 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
-      expect(find.bySemanticsLabel('3 selected'), findsOneWidget);
+      // The count is the selection app bar's title, announced there; the
+      // bar itself carries only the actions (issue: "2 sel…" at 360dp).
+      expect(find.bySemanticsLabel('3 selected'), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('Export')), findsOneWidget);
       handle.dispose();
     });
   });

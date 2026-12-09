@@ -395,8 +395,9 @@ and the cash-flow forecast (the `CashFlowScreen` with a breached period — the
 low-balance alert exposes one merged "Low balance alert …" announcement, and the
 red projected-end / breached-closing money + alert copy all clear contrast at
 AA via `.shade900`), the invoice list tile in **selection mode** (exposes a
-`checked` state + keeps its tap target) and the `BulkActionBar` (labelled count +
-the export / status / delete actions, contrast), the read-only `WorkflowsScreen`
+`checked` state + keeps its tap target) and the `BulkActionBar` (the labelled
+export / status / delete actions, contrast; the count is the selection app
+bar's title, not repeated in the bar), the read-only `WorkflowsScreen`
 (loaded list meets tap-target + label + contrast; the inactive row merges into
 one announcement carrying "Inactive" so the status badge isn't an unlabelled
 colour cue), the quality-inspection surface (every `InspectionResultBadge` tint — pass /

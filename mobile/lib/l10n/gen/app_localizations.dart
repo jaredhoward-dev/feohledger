@@ -1455,7 +1455,7 @@ abstract class AppLocalizations {
   /// **'Delete'**
   String get commonDelete;
 
-  /// Selected-row count in the multi-select app bar and the shared BulkActionBar. Generic across lists (invoices, exceptions), so it names no noun.
+  /// Selected-row count, the title of the multi-select app bar (the BulkActionBar below it does not repeat it). Generic across lists (invoices, exceptions), so it names no noun.
   ///
   /// In en, this message translates to:
   /// **'{count, plural, one {{count} selected} other {{count} selected}}'**
