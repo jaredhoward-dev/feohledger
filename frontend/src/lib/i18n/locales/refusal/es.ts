@@ -215,6 +215,8 @@ export const messages = {
 	'refusal.tenantUrlTemplateOperatorOnly': "La dirección que usan sus enlaces por correo la configura el soporte de FeohLedger cuando se confirma su dominio. Contacte con soporte ({supportEmail}) para cambiarla o bórrela para usar la dirección de la plataforma.",
 	'refusal.signupEmailAccountRemoved': "Esta dirección pertenece a una cuenta de FeohLedger que ya no usa ningún espacio de trabajo. Pida al espacio que le quitó que vuelva a añadirle, o regístrese con otra dirección.",
 	'refusal.membershipLeaveOnlyWorkspace': "Es el único espacio de trabajo de su cuenta, así que no puede abandonarlo. Pida a su administrador que le quite, o cierre el espacio.",
+	'refusal.membershipLeaveLastAdmin': "Es el último administrador activo de este espacio de trabajo, así que no puede salir de él. Primero haga administrador a otro usuario.",
+	'refusal.membershipLeaveUnrecorded': "No se pudo registrar la salida en el registro de auditoría de este espacio de trabajo, así que no se realizó. Inténtelo de nuevo.",
 	'refusal.partnerMemberAlreadyInChild': "Esta persona ya es miembro de ese espacio de trabajo. Sus roles allí los cambia el administrador de ese espacio de trabajo.",
 	'refusal.signupEmailHasWorkspaceNoLink': "Esta dirección de correo ya tiene un espacio de trabajo de FeohLedger. Inicie sesión en la página de su espacio de trabajo.",
 	'refusal.slugRequired': "Introduce una dirección de espacio de trabajo.",

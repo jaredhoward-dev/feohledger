@@ -212,6 +212,8 @@ export const enRefusal = {
 	'refusal.tenantUrlTemplateOperatorOnly': "The address your emailed links use is set by FeohLedger support once your domain is confirmed. Contact support ({supportEmail}) to change it, or clear it to use the platform address.",
 	'refusal.signupEmailAccountRemoved': "This email address belongs to a FeohLedger account that no workspace uses any more. Ask the workspace that removed you to add you back, or sign up with a different address.",
 	'refusal.membershipLeaveOnlyWorkspace': "This is the only workspace your account belongs to, so it can't be left. Ask its admin to remove you, or close the workspace.",
+	'refusal.membershipLeaveLastAdmin': "You are this workspace’s last active admin, so you can’t leave it. Make another user an admin first.",
+	'refusal.membershipLeaveUnrecorded': "Leaving could not be recorded in this workspace’s audit trail, so it did not happen. Try again.",
 	'refusal.partnerMemberAlreadyInChild': "This person is already a member of that workspace. Their roles there are changed by that workspace's admin.",
 	'refusal.signupEmailHasWorkspaceNoLink': "This email address already has a FeohLedger workspace. Sign in on your workspace's own page.",
 	'refusal.slugRequired': "Enter a workspace address.",

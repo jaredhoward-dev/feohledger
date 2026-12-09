@@ -55,6 +55,12 @@ from app.tenant import get_tenant
 router = APIRouter(prefix="/auth/memberships", tags=["auth"])
 
 MEMBERSHIP_LEAVE_ONLY_WORKSPACE = "membership_leave_only_workspace"
+#: The workspace's last active admin may not leave it (the same guard as every
+#: admin removal); coded so the profile page states it in the reader's language.
+MEMBERSHIP_LEAVE_LAST_ADMIN = "membership_leave_last_admin"
+#: The leave could not be written to the workspace's audit trail, so nothing
+#: changed; retry.
+MEMBERSHIP_LEAVE_UNRECORDED = "membership_leave_unrecorded"
 
 
 class LeaveRequest(BaseModel):
@@ -125,7 +131,10 @@ async def leave_workspace(
             new_role_names=[],
         )
     except LastAdminLockout:
-        raise HTTPException(status_code=409, detail=LAST_ADMIN_MESSAGE) from None
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(MEMBERSHIP_LEAVE_LAST_ADMIN, LAST_ADMIN_MESSAGE),
+        ) from None
     try:
         await partner_staff.mark_ended_by_workspace(db, organization_id=org_id, user_ids=[user_id])
         ended = await partner_staff.offboard_partner_staff(
@@ -143,8 +152,11 @@ async def leave_workspace(
         await db.rollback()
         raise HTTPException(
             status_code=503,
-            detail="Leaving could not be recorded in the workspace's audit trail, so it did "
-            "not happen. Try again.",
+            detail=coded_refusal(
+                MEMBERSHIP_LEAVE_UNRECORDED,
+                "Leaving could not be recorded in the workspace's audit trail, so it did "
+                "not happen. Try again.",
+            ),
         ) from None
     await db.commit()
     await partner_staff.revoke_ended_sessions(ended)

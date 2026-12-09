@@ -215,6 +215,8 @@ export const messages = {
 	'refusal.tenantUrlTemplateOperatorOnly': "メールのリンクに使うアドレスは、ドメインの確認後に FeohLedger サポートが設定します。変更はサポート（{supportEmail}）にご連絡ください。消去するとプラットフォームのアドレスが使われます。",
 	'refusal.signupEmailAccountRemoved': "このメールアドレスの FeohLedger アカウントは、もうどのワークスペースでも使われていません。削除したワークスペースに再追加を依頼するか、別のアドレスで登録してください。",
 	'refusal.membershipLeaveOnlyWorkspace': "これはアカウントが所属する唯一のワークスペースのため、退出できません。管理者に削除を依頼するか、ワークスペースを閉鎖してください。",
+	'refusal.membershipLeaveLastAdmin': "あなたはこのワークスペースの最後の有効な管理者のため、退出できません。先に別のユーザーを管理者にしてください。",
+	'refusal.membershipLeaveUnrecorded': "退出をこのワークスペースの監査ログに記録できなかったため、退出は行われませんでした。もう一度お試しください。",
 	'refusal.partnerMemberAlreadyInChild': "この方はすでにそのワークスペースのメンバーです。そこでのロールは、そのワークスペースの管理者が変更します。",
 	'refusal.signupEmailHasWorkspaceNoLink': "このメールアドレスには FeohLedger のワークスペースがすでにあります。ご自身のワークスペースのページでサインインしてください。",
 	'refusal.slugRequired': "ワークスペースアドレスを入力してください。",

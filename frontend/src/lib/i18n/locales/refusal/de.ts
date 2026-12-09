@@ -215,6 +215,8 @@ export const messages = {
 	'refusal.tenantUrlTemplateOperatorOnly': "Die Adresse, die Ihre E-Mail-Links verwenden, legt der FeohLedger-Support fest, sobald Ihre Domain bestätigt ist. Wenden Sie sich an den Support ({supportEmail}), um sie zu ändern, oder entfernen Sie sie, um die Plattformadresse zu verwenden.",
 	'refusal.signupEmailAccountRemoved': "Diese E-Mail-Adresse gehört zu einem FeohLedger-Konto, das kein Arbeitsbereich mehr nutzt. Bitten Sie den Arbeitsbereich, der Sie entfernt hat, Sie wieder hinzuzufügen, oder registrieren Sie sich mit einer anderen Adresse.",
 	'refusal.membershipLeaveOnlyWorkspace': "Dies ist der einzige Arbeitsbereich Ihres Kontos und kann daher nicht verlassen werden. Bitten Sie seinen Administrator, Sie zu entfernen, oder schließen Sie den Arbeitsbereich.",
+	'refusal.membershipLeaveLastAdmin': "Sie sind der letzte aktive Admin dieses Workspaces und können ihn daher nicht verlassen. Machen Sie zuerst einen anderen Benutzer zum Admin.",
+	'refusal.membershipLeaveUnrecorded': "Das Verlassen konnte nicht im Prüfprotokoll dieses Workspaces erfasst werden und hat daher nicht stattgefunden. Versuchen Sie es erneut.",
 	'refusal.partnerMemberAlreadyInChild': "Diese Person ist bereits Mitglied dieses Arbeitsbereichs. Ihre Rollen dort ändert der Administrator dieses Arbeitsbereichs.",
 	'refusal.signupEmailHasWorkspaceNoLink': "Für diese E-Mail-Adresse gibt es bereits einen FeohLedger-Arbeitsbereich. Melden Sie sich auf der Seite Ihres Arbeitsbereichs an.",
 	'refusal.slugRequired': "Geben Sie eine Arbeitsbereichsadresse ein.",

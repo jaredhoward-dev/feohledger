@@ -230,7 +230,16 @@ removes the person from this workspace only.
 **decline**. A member can later **leave** a workspace themselves (`POST
 /api/auth/memberships/leave`, confirming their password and, if they have one,
 their second factor: [`authentication.md`](authentication.md), the account
-step-up), except their only one, as its last admin, or as its owner.
+step-up), except their only one, as its last admin, or as its owner. In the
+web app that is **Profile → Account → Leave this workspace**
+(`components/profile/LeaveWorkspacePanel.svelte`, decisions §712): the panel says
+what leaving means first; the owner sees "transfer ownership first" and no
+button; everyone else gets the account step-up dialog, which states each
+refusal (`membership_leave_only_workspace`, `membership_leave_last_admin`,
+`membership_leave_unrecorded`, `workspace_owner_protected`) in the reader's
+language and stays open. A leave ends this workspace's sessions, so the page
+clears its token and lands on `/login?reason=left_workspace`, which says what
+happened and links the workspace-address lookup.
 
 ### The workspace owner
 

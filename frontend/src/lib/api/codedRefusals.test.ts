@@ -1834,6 +1834,32 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		);
 	});
 
+	it('states every leave-workspace refusal the backend defines, in every shipped locale', () => {
+		const codes = [
+			...backendSource('api/memberships.py').matchAll(
+				/^MEMBERSHIP_LEAVE_[A-Z_]+ = "(membership_leave_[a-z_]+)"/gm
+			)
+		]
+			.map((x) => x[1])
+			.sort();
+		expect(codes).toEqual([
+			'membership_leave_last_admin',
+			'membership_leave_only_workspace',
+			'membership_leave_unrecorded'
+		]);
+		// The owner's refusal comes from `services/workspace_owner.py`.
+		for (const code of [...codes, 'workspace_owner_protected']) {
+			for (const [locale, messages] of LOCALES) {
+				const out = localizeApiDetail(
+					detail(code),
+					translator(messages as Record<string, string>, locale)
+				);
+				expect(out, `${locale} ${code}`).toBeTruthy();
+				expect(out).not.toBe('server English');
+			}
+		}
+	});
+
 	it('names the invoice status, the exception type and the vendor status by their labels', () => {
 		expect(codedRefusalText('card_skip_not_payable', { status: 'ready_for_review' }, enT)).toContain(
 			`(this one is ${EN_ALL['invoices.status.readyForReview']})`

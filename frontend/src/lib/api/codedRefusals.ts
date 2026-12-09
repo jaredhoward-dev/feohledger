@@ -1170,6 +1170,11 @@ const BUILDERS: Record<string, Builder> = {
 	partner_owner_not_nameable: fixed('refusal.partnerOwnerNotNameable'),
 	signup_email_account_removed: fixed('refusal.signupEmailAccountRemoved'),
 	membership_leave_only_workspace: fixed('refusal.membershipLeaveOnlyWorkspace'),
+	// `POST /api/auth/memberships/leave` (`api/memberships.py`): the last active
+	// admin's leave, and one the audit trail could not record (profile →
+	// Leave this workspace).
+	membership_leave_last_admin: fixed('refusal.membershipLeaveLastAdmin'),
+	membership_leave_unrecorded: fixed('refusal.membershipLeaveUnrecorded'),
 	// `api/signup.py` — the self-service signup form and `/verify`. The
 	// workspace-address rules are `utils/slug.py`'s (the slug-check reports
 	// the same codes, with the address it checked as `slug`); the captcha's

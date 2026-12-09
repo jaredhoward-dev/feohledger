@@ -38712,3 +38712,38 @@ also found a defect behind it.
   and `docs/user-management.md` say the same.
 
 Pinned in `test_workspace_closure.py::test_an_owner_who_also_belongs_elsewhere_keeps_their_account`.
+
+---
+
+## 712. A member leaves a workspace from their profile; the page offers it to everyone but the owner and states every refusal (#614 Phase 3 UI)
+
+`POST /api/auth/memberships/leave` (§703) had no screen: a person who
+accepted an invitation by mistake, or whose client relationship ended, could
+not leave the workspace without asking an admin. A help-centre audit found
+the gap.
+
+- **Where:** Profile → Account, as a card under the account details. Leaving
+  is about the account, so it does not get its own rail entry.
+- **What it says first:** only this workspace's access ends. The account, its
+  sign-in and its other workspaces stay as they are, the work done here stays
+  in this workspace's records, and coming back takes a new invitation.
+- **Mirrors what the page can know:** the owner (`/me`'s `is_owner`) gets
+  "transfer ownership first" and no button. The page cannot know in advance
+  that this is the account's only workspace or that the person is its last
+  admin. Those come back as coded refusals, and `ui/AccountStepUpDialog`
+  states each one in the reader's language and stays open. The last-admin 409
+  and the audit-trail 503 were plain English and are now coded
+  (`membership_leave_last_admin`, `membership_leave_unrecorded`). A count of
+  memberships on `/me` was rejected: it would add a query to every page load
+  for one panel, and the refusal is already exact.
+- **Proof:** the account step-up (`membership_leave`), as the endpoint
+  requires.
+- **After:** the server has already ended this workspace's sessions, so the
+  page clears its token and goes to `/login?reason=left_workspace`. That page
+  says what happened and links the workspace-address lookup, because the
+  person's other workspaces are on other hosts.
+
+Tests: `test_membership_invitations_reviews.py` (the two new codes, and
+nothing ends), `codedRefusals.test.ts` (every `MEMBERSHIP_LEAVE_*` constant is
+stated in six locales), `sessionRejection.test.ts`,
+`tests-e2e/auth/leave-workspace.spec.ts`.
