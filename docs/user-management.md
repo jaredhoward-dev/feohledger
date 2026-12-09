@@ -291,10 +291,9 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   (`POST /api/organization/owner/claim/cancel`, `{"step_up"}`); transferring
   ownership cancels it too. After a cancel, a new claim waits 7 days (24
   hours after a claim that had the short wait; `409 owner_claim_cooldown`).
-  An owner who is not an admin and has cancelled 3 claims in 60 days can no
-  longer cancel (`409 owner_claim_cancel_limit`): the next claim only lapses
-  or completes. The workspace's other independent admins are
-  emailed once when it starts. The claimant withdraws their own claim with
+  There is no cap on cancels: a lone admin never displaces an owner who
+  answers. The workspace's other independent admins are emailed once when it
+  starts. The claimant withdraws their own claim with
   one click on the roster's claim notice
   (`POST /api/organization/owner/claim/withdraw`, the claimant only,
   `workspace.owner_claim_withdrawn`; a withdrawal holds back the same claimant's next claim for the owner's cancel cooldown, `409 owner_claim_withdrawn_cooldown`). If nobody cancels, ownership moves to the
@@ -315,6 +314,52 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
   `workspace.owner_claim_cancelled`, `workspace.owner_claim_withdrawn`,
   `workspace.owner_claimed`,
   `workspace.owner_claim_lapsed` (decisions §703).
+* **Backing a claim** (decisions §709). A claim the owner can cancel settles
+  nothing when the owner and an admin disagree, so a claim can be backed by
+  evidence from outside the two people. A backed claim cannot be cancelled
+  (`409 owner_claim_backed`) and completes 14 days after it was backed:
+  * *Domain backing* (the claimant, account step-up,
+    `POST /api/organization/owner/claim/back-domain`): only when the owner
+    signs in with an address on a company domain (public mail providers,
+    `backend/app/utils/public_mail_domains.py`, are excluded). The claimant
+    publishes the claim's own TXT value (`feohledger-claim=<token>`, shown to
+    them alone) at `_feohledger-claim.<domain>`. It is read when the backing
+    is added (`409 owner_claim_domain_not_found` until it is there,
+    `503 owner_claim_dns_unavailable` when DNS cannot answer) and again when
+    the claim settles: a record taken down lapses the claim
+    (`domain_proof_gone`). The backing holds the owner's money roles at once
+    (the §703 role hold); a claim that ends without moving ownership
+    releases it, one that completes leaves it for the new owner to confirm.
+  * *Admin backing* (`POST /api/organization/owner/claim/cosign`, account
+    step-up): the workspace's independent admins other than the owner and
+    the claimant co-sign; once a majority of the independent admins other
+    than the owner, and at least two people, have signed (the claimant
+    counts), the claim is backed.
+  While a backed claim runs the owner cannot transfer ownership, and nobody
+  but the person themselves can remove the claimant or a co-signer or take
+  their admin role (`409 owner_claim_party_protected`; SCIM `400
+  mutability`). The owner keeps their access, is emailed at once and every
+  day, and sees who backed it and how. Audited
+  `workspace.owner_claim_backed`, `workspace.owner_claim_cosigned`.
+* **The identity provider's word** (decisions §709). A SCIM deprovision of
+  the owner is still refused, but when the workspace's SCIM token was minted
+  by one of its own (independent) people, the owner is recorded as departed
+  (`memberships.idp_deactivated_at`, `workspace.owner_idp_departed`) and can
+  no longer cancel a claim (`409 owner_claim_owner_departed`). The IdP
+  sending the owner `active: true` again clears it.
+* **Asking support to decide** (decisions §709). When no backing is
+  possible, an admin who could claim asks FeohLedger support from the
+  claim on the Users page (`POST /api/organization/owner/dispute`, a
+  statement and the account step-up, then up to five PDF / PNG / JPEG
+  documents of 10 MB each, `POST .../dispute/documents`). One open dispute
+  per workspace. The owner is emailed. Support answers within 5 business
+  days on its own screen (`/admin/ownership-disputes`, for admins of the
+  workspace `FEOH_PLATFORM_SUPPORT_ORG_SLUG` names), granting (the requester
+  becomes the owner, an open claim ends) or denying, with a reason both
+  sides are emailed; never by a script. The requester can withdraw it; a
+  transfer or a completed claim closes it. Audited
+  `workspace.ownership_dispute_filed`, `…_document_added`, `…_withdrawn`,
+  `…_closed`, `…_decided` and, on a grant, `workspace.owner_set_by_support`.
 * **Recovering admin access.** In a workspace with no **independent** active
   admin (below: none at all, or only admins a partner's team added; a
   partner's leaver was its last one, or the owner dropped their own), the

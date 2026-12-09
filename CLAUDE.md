@@ -220,6 +220,7 @@ before changing any router; the summaries below are only an index.
 | `/organization/email-intake`, `/signup`, `/workspace-lookup` | Per-tenant intake address; self-service tenant signup (requires Terms / Privacy acceptance; an address that already has an account continues signed in as it, `POST /signup/continue`, §703); public "email me my workspace address" (same answer for every address, sent after the response, decisions §518) |
 | `/public/mobile` | Public: the website APK's current release (`GET /android-latest`), read from GitHub by the server so no visitor's device contacts GitHub (decisions §708) |
 | `/v1`, `/api-keys`, `/webhooks` | Public Developer API (`X-API-Key`) + published OpenAPI; API-key mgmt; outbound webhooks |
+| `/platform-support/ownership-disputes` | Platform support decides ownership disputes in the app (admins of the `FEOH_PLATFORM_SUPPORT_ORG_SLUG` workspace only; decisions §709) |
 | `/health` | Health check (public, static) + `GET /health/sweeps` (admin-gated) |
 
 ### Key services (`backend/app/services/`)
@@ -246,7 +247,8 @@ the whole app runs with no cloud account (guard rail 7). Families:
 `financing_adapters` · `qms_adapters` · `sanctions_adapters` ·
 `email_adapters` · `chat_notification_adapters` · `email_intake_adapters` ·
 `embedding_adapters` · `peppol_adapters` · `billing_adapters` ·
-`enrichment_adapters` · `commerce_adapters` · `push_adapters`
+`enrichment_adapters` · `commerce_adapters` · `push_adapters` ·
+`dns_resolver_adapters`
 
 **Read `backend/CLAUDE.md` § Adapter patterns before adding or changing one** —
 it lists every provider per family, which are real vs fail-closed skeletons, and
