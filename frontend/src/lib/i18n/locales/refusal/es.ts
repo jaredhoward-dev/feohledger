@@ -533,4 +533,8 @@ export const messages = {
 	'refusal.partnerMemberNotConfirmable': "El acceso de esta persona viene de un socio, así que no puede contar como alguien propio del espacio de trabajo. Invítela usted si debe serlo.",
 	'refusal.credentialSuspended': "Estas credenciales del proveedor están en pausa porque quien las configuró por última vez ya no puede responder por ellas. El propietario o uno de los administradores propios del espacio las confirma primero en Ajustes suspendidos. No se envió nada.",
 	'erpRefusal.credentialSuspended': "Las credenciales del ERP están en pausa porque quien las configuró por última vez ya no puede responder por ellas, así que no se envió nada. El propietario o un administrador propio las confirma en Ajustes suspendidos y luego vuelva a intentarlo.",
+	'refusal.portalUserAddressDeactivated': "Esta dirección es un acceso al portal desactivado de este proveedor. Reactívelo en Usuarios del portal.",
+	'refusal.portalUserDeactivated': "Este acceso al portal está desactivado. Reactívelo primero.",
+	'refusal.portalUserErased': "Este acceso al portal se borró por una solicitud de privacidad y no se puede reactivar.",
+	'refusal.portalUserReactivateUnavailable': "No se pudo reactivar el acceso en este momento. No se cambió nada; inténtelo de nuevo.",
 } satisfies RefusalMessages;

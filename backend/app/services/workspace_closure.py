@@ -266,7 +266,13 @@ TENANT_CHECKS: tuple[TenantCheck, ...] = (
     TenantCheck(
         BLOCKER_PRIVACY_REQUESTS, "data_subject_requests", _any_row("data_subject_requests")
     ),
-    TenantCheck(BLOCKER_SUPPLIER_PORTAL_USERS, "vendor_users", _any_row("vendor_users")),
+    # Another person's account, as `other_users` is: a login AP deactivated is
+    # nobody's way in any more, and since AP cannot delete one (decisions §715)
+    # counting it would make a workspace that ever invited a supplier
+    # unclosable.
+    TenantCheck(
+        BLOCKER_SUPPLIER_PORTAL_USERS, "vendor_users", _any_row("vendor_users", "is_active")
+    ),
 )
 
 
@@ -296,9 +302,10 @@ CLOSURE_ALLOWED: dict[str, str] = {
     "po_line_items": _covered_by("purchase_orders"),
     "requisition_line_items": _covered_by("purchase_requisitions"),
     "contract_line_items": _covered_by("contracts"),
-    # A portal user's Privacy Policy acknowledgements (decisions §499): any
-    # portal login blocks the closure, so rows here mean a supplier that was
-    # since deleted, and the acknowledgement goes with the rest of the tenant.
+    # A portal user's Privacy Policy acknowledgements (decisions §499): an
+    # active portal login blocks the closure, so rows here belong to a login AP
+    # deactivated or a privacy erasure redacted (decisions §715), and the
+    # acknowledgement goes with the rest of the tenant, as that login's row does.
     "vendor_user_legal_acceptances": _covered_by("vendor_users"),
     # Master and reference data: a trial plausibly holds it, and nothing in it is
     # a transaction that happened.

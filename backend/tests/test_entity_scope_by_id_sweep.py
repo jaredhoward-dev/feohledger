@@ -265,7 +265,16 @@ async def test_vendor_by_id_routes_are_entity_scoped(realdb):
                     vid,
                     {"json": {"email": f"p-{_tag()}@example.com", "full_name": "P"}},
                 ),
-                ("DELETE", f"/api/vendors/{{id}}/portal-users/{uuid.uuid4()}", vid),
+                (
+                    "POST",
+                    f"/api/vendors/{{id}}/portal-users/{uuid.uuid4()}/deactivate",
+                    vid,
+                ),
+                (
+                    "POST",
+                    f"/api/vendors/{{id}}/portal-users/{uuid.uuid4()}/reactivate",
+                    vid,
+                ),
                 (
                     "POST",
                     f"/api/vendors/{{id}}/portal-users/{uuid.uuid4()}/reset-password",

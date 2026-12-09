@@ -418,6 +418,9 @@ export interface PortalInviteResult {
 		must_change_password: boolean;
 		/** Whether the supplier has chosen a password (absent on an older backend). */
 		password_set?: boolean;
+		/** A privacy erasure redacted this login; it cannot be reactivated
+		 *  (absent on an older backend). */
+		erased?: boolean;
 		last_login_at: string | null;
 		created_at: string;
 	};
@@ -451,8 +454,41 @@ export function resetVendorPortalUserPassword(
 	);
 }
 
+/**
+ * `POST /api/vendors/{id}/portal-users/{userId}/deactivate` — admin /
+ * ap_manager. How AP removes a portal login: the person is signed out and can
+ * no longer sign in, and the login's row (so its history) is kept (decisions
+ * §715). Idempotent. Audited `vendor_user.deactivated`.
+ */
+export function deactivateVendorPortalUser(
+	vendorId: string,
+	vendorUserId: string
+): Promise<VendorPortalUser> {
+	return api.post<VendorPortalUser>(
+		`/api/vendors/${vendorId}/portal-users/${vendorUserId}/deactivate`,
+		{}
+	);
+}
+
+/**
+ * `POST /api/vendors/{id}/portal-users/{userId}/reactivate` — admin /
+ * ap_manager. Gives a deactivated login its access back, with the password it
+ * had. 409 `portal_user_erased` for a login a privacy erasure redacted.
+ * Idempotent. Audited `vendor_user.reactivated`.
+ */
+export function reactivateVendorPortalUser(
+	vendorId: string,
+	vendorUserId: string
+): Promise<VendorPortalUser> {
+	return api.post<VendorPortalUser>(
+		`/api/vendors/${vendorId}/portal-users/${vendorUserId}/reactivate`,
+		{}
+	);
+}
+
 /** `POST /api/vendors/{id}/portal-users` — admin / ap_manager. 409 if a portal
- *  user with that email already exists. */
+ *  user with that email already exists; coded `portal_user_address_deactivated`
+ *  when it is this vendor's own deactivated login. */
 export function inviteVendorPortalUser(
 	vendorId: string,
 	payload: PortalInvitePayload

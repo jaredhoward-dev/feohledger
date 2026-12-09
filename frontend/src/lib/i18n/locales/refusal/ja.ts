@@ -533,4 +533,8 @@ export const messages = {
 	'refusal.partnerMemberNotConfirmable': "この人のアクセスはパートナー経由のため、ワークスペース自身のメンバーとして扱えません。必要ならご自身で招待してください。",
 	'refusal.credentialSuspended': "最後に設定した人が保証できなくなったため、このプロバイダーの認証情報は一時停止中です。ワークスペースのオーナーまたは自身の管理者が、先に「一時停止中の設定」で確認してください。何も送信されていません。",
 	'erpRefusal.credentialSuspended': "最後に設定した人が保証できなくなったため ERP の認証情報は一時停止中で、何も送信されていません。オーナーまたは自身の管理者が「一時停止中の設定」で確認してから、再試行してください。",
+	'refusal.portalUserAddressDeactivated': "このアドレスは、この取引先の無効化されたポータルログインです。ポータルユーザーから再有効化してください。",
+	'refusal.portalUserDeactivated': "このポータルログインは無効化されています。先に再有効化してください。",
+	'refusal.portalUserErased': "このポータルログインはプライバシー請求により消去されたため、再有効化できません。",
+	'refusal.portalUserReactivateUnavailable': "現在ログインを再有効化できません。何も変更されていません。もう一度お試しください。",
 } satisfies RefusalMessages;

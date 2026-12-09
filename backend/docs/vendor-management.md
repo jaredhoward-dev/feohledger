@@ -491,6 +491,8 @@ for its unaudited neighbours, so three vendor-touching paths ran without one.
 | `POST /api/vendors/sync-erp` | `vendor.synced_from_erp` | `change`, `erp_vendor_id`, `name`, `code` |
 | `POST /api/vendors/import-csv` | `vendor.imported_csv` | `name`, `code`, `source` |
 | `POST /api/vendors/{id}/portal-users` | `vendor_user.invited` | `vendor_user_id` |
+| `POST /api/vendors/{id}/portal-users/{vendor_user_id}/deactivate` | `vendor_user.deactivated` | `vendor_user_id` |
+| `POST /api/vendors/{id}/portal-users/{vendor_user_id}/reactivate` | `vendor_user.reactivated` | `vendor_user_id` |
 
 **CSV import** goes through `services/csv_import`, which writes one row per
 vendor actually created (a skipped duplicate creates nothing and writes
@@ -500,11 +502,13 @@ importer writes the same row for each vendor stub it mints for an unknown
 supplier. See [`csv-import.md`](csv-import.md) § Audit trail.
 
 **Portal invites** write `vendor_user.invited`, keyed on the **vendor** so it
-sits on the same trail as the `vendor_user.deleted` row the revoke has always
-written. Provisioning a supplier credential is the segregation-of-duties half
-that used to leave no trace: an account that can submit invoices and stage
-bank-detail changes could be created, used and deleted, and the trail would show
-only the deletion. `details` is `{"vendor_user_id": ...}` — never the supplier's
+sits on the same trail as the removal: `vendor_user.deactivated`, and
+`vendor_user.reactivated` when the login is brought back (a real change only;
+a repeat call writes nothing). Rows written before decisions §715 carry
+`vendor_user.deleted`, from the hard delete that route replaced. Provisioning
+a supplier credential is the segregation-of-duties half that used to leave no
+trace: an account that can submit invoices and stage bank-detail changes could
+be created, used and removed, and the trail would show only the removal. `details` is `{"vendor_user_id": ...}` — never the supplier's
 login address, and never the set-password link the invite email carries (the
 response body carries no credential at all).
 

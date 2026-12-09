@@ -228,7 +228,8 @@ async def test_an_unapproved_trial_does_not_block(realdb):
     """What an abandoned trial plausibly holds: draft and in-review invoices,
     one whose AI read failed, an open credit memo, a draft expense report and
     contract, a discount still on offer, a supplier change awaiting review,
-    vendors and purchase orders (typically pulled from an ERP)."""
+    vendors and purchase orders (typically pulled from an ERP), a supplier
+    portal login that was deactivated."""
     org_id = realdb.info("a").org_id
     mk = realdb.sessionmaker("a")
     async with mk() as s:
@@ -243,6 +244,9 @@ async def test_an_unapproved_trial_does_not_block(realdb):
         await _insert_row(s, "purchase_requisitions", org_id, status="draft")
         await _insert_row(s, "intake_requests", org_id, status="open")
         await _insert_row(s, "expense_preapprovals", org_id, status="pending")
+        # A supplier login AP deactivated: nobody's account any more, and AP
+        # cannot delete one (decisions §715).
+        await _insert_row(s, "vendor_users", org_id, is_active=False)
         await s.commit()
 
     body = (await _preflight(realdb)).json()
@@ -1709,8 +1713,8 @@ async def test_a_closure_clears_the_deleted_accounts_redis_keys(realdb, trial, m
 
 
 async def test_a_closure_clears_its_suppliers_set_password_links(realdb, trial, monkeypatch):
-    """A closure needs every portal account already deleted, but a link minted
-    before that deletion outlives the row. The closure deletes every portal
+    """A closure needs every portal account already deactivated (decisions
+    §715), but a link minted before that can outlive it. The closure deletes every portal
     link bound to its slug and the counter of each supplier they name; another
     tenant's supplier keeps theirs."""
     from app.services import password_reset

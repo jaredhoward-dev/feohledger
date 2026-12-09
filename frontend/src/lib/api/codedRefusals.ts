@@ -1175,6 +1175,13 @@ const BUILDERS: Record<string, Builder> = {
 	// Leave this workspace).
 	membership_leave_last_admin: fixed('refusal.membershipLeaveLastAdmin'),
 	membership_leave_unrecorded: fixed('refusal.membershipLeaveUnrecorded'),
+	// `api/vendors.py` — a vendor's supplier-portal logins (Portal users on
+	// /vendors): inviting an address this vendor's deactivated login holds, a
+	// reset of a deactivated login, and the two refused reactivations.
+	portal_user_address_deactivated: fixed('refusal.portalUserAddressDeactivated'),
+	portal_user_deactivated: fixed('refusal.portalUserDeactivated'),
+	portal_user_erased: fixed('refusal.portalUserErased'),
+	portal_user_reactivate_unavailable: fixed('refusal.portalUserReactivateUnavailable'),
 	// `api/signup.py` — the self-service signup form and `/verify`. The
 	// workspace-address rules are `utils/slug.py`'s (the slug-check reports
 	// the same codes, with the address it checked as `slug`); the captcha's

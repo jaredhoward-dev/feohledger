@@ -1578,6 +1578,15 @@ export const en = {
 	'vendors.portalUsers.confirm.busy': "Resetting…",
 	'vendors.portalUsers.reset.sent': "Password reset. We emailed {email} a link to choose a new one.",
 	'vendors.portalUsers.reset.failed': "The password could not be reset.",
+	'vendors.portalUsers.status.erased': "Erased under a privacy request",
+	'vendors.portalUsers.deactivate': "Deactivate",
+	'vendors.portalUsers.deactivateAria': "Deactivate {name}",
+	'vendors.portalUsers.deactivate.body': "Deactivate {name}? They are signed out and can no longer sign in to the portal. Their history is kept, and you can reactivate them later.",
+	'vendors.portalUsers.deactivate.done': "{name} can no longer sign in to the portal.",
+	'vendors.portalUsers.reactivate': "Reactivate",
+	'vendors.portalUsers.reactivateAria': "Reactivate {name}",
+	'vendors.portalUsers.reactivate.body': "Reactivate {name}? They can sign in again with the password they had. If their mailbox may be compromised, reset the password next.",
+	'vendors.portalUsers.reactivate.done': "{name} can sign in to the portal again.",
 	'vendors.portalUsers.close': "Close",
 	// --- Shared vendor picker (`ui/VendorPicker.svelte`) ---
 	// The count line is load-bearing, not decoration: this control shows one

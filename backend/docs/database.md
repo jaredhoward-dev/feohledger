@@ -676,8 +676,9 @@ HAVING count(*) > 1;
 For each group, decide with the workspace's administrator which account keeps
 the address, then move the other one off it through the app, so the change is
 audited: give it a different address (`PATCH /api/admin/users/{id}`) or delete
-it (`DELETE /api/admin/users/{id}`); a supplier-portal user is deleted from its
-vendor's portal users. The app's own lookups already treat the pair as one
+it (`DELETE /api/admin/users/{id}`); a supplier-portal user has no delete route (AP
+deactivates one, which keeps the address, decisions §715), so free its address
+with a privacy erasure of that login (Admin → Privacy), which redacts it. The app's own lookups already treat the pair as one
 address, so this works before the migration has run. Re-run the migration
 (`alembic upgrade head`, or `scripts/migrate_all_tenants.py` for tenants);
 it re-checks before touching anything.

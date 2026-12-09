@@ -533,4 +533,8 @@ export const messages = {
 	'refusal.partnerMemberNotConfirmable': "Der Zugang dieser Person besteht über einen Partner, daher zählt sie nicht zu den eigenen Personen des Arbeitsbereichs. Laden Sie sie selbst ein, wenn sie dazugehören soll.",
 	'refusal.credentialSuspended': "Diese Anbieter-Zugangsdaten sind pausiert, weil die Person, die sie zuletzt gesetzt hat, nicht mehr für sie bürgen kann. Der Inhaber oder ein eigener Admin des Arbeitsbereichs bestätigt sie zuerst unter Ausgesetzte Einstellungen. Es wurde nichts gesendet.",
 	'erpRefusal.credentialSuspended': "Die ERP-Zugangsdaten sind pausiert, weil die Person, die sie zuletzt gesetzt hat, nicht mehr für sie bürgen kann; es wurde nichts gesendet. Der Inhaber oder ein eigener Admin bestätigt sie unter Ausgesetzte Einstellungen, dann erneut versuchen.",
+	'refusal.portalUserAddressDeactivated': "Diese Adresse ist eine deaktivierte Portalanmeldung dieses Lieferanten. Reaktivieren Sie sie unter Portalnutzer.",
+	'refusal.portalUserDeactivated': "Diese Portalanmeldung ist deaktiviert. Reaktivieren Sie sie zuerst.",
+	'refusal.portalUserErased': "Diese Portalanmeldung wurde auf eine Datenschutzanfrage hin gelöscht und kann nicht reaktiviert werden.",
+	'refusal.portalUserReactivateUnavailable': "Die Anmeldung konnte gerade nicht reaktiviert werden. Es wurde nichts geändert; versuchen Sie es erneut.",
 } satisfies RefusalMessages;

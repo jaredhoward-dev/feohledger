@@ -533,4 +533,8 @@ export const messages = {
 	'refusal.partnerMemberNotConfirmable': "L'accès de cette personne passe par un partenaire : elle ne peut pas compter parmi les personnes propres à l'espace de travail. Invitez-la vous-même si elle doit l'être.",
 	'refusal.credentialSuspended': "Ces identifiants du fournisseur sont en pause, car la personne qui les a définis en dernier ne peut plus en répondre. Le propriétaire ou l'un des administrateurs propres à l'espace les confirme d'abord dans Paramètres suspendus. Rien n'a été envoyé.",
 	'erpRefusal.credentialSuspended': "Les identifiants de l'ERP sont en pause, car la personne qui les a définis en dernier ne peut plus en répondre : rien n'a été envoyé. Le propriétaire ou un administrateur propre les confirme dans Paramètres suspendus, puis réessayez.",
+	'refusal.portalUserAddressDeactivated': "Cette adresse est un accès au portail désactivé de ce fournisseur. Réactivez-le dans Utilisateurs du portail.",
+	'refusal.portalUserDeactivated': "Cet accès au portail est désactivé. Réactivez-le d’abord.",
+	'refusal.portalUserErased': "Cet accès au portail a été effacé à la suite d’une demande de confidentialité et ne peut pas être réactivé.",
+	'refusal.portalUserReactivateUnavailable': "L’accès n’a pas pu être réactivé pour le moment. Rien n’a été modifié ; réessayez.",
 } satisfies RefusalMessages;

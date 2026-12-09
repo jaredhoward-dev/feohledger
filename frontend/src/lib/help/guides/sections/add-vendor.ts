@@ -75,6 +75,10 @@ const sections: GuideSection[] = [
 				]
 			},
 			{
+				type: 'p',
+				text: 'To take a supplier contact\'s access away, for example when they leave the supplier or their mailbox was compromised, select {ui:vendors.row.portalUsers} on the vendor\'s row, then {ui:vendors.portalUsers.deactivate} beside the person. They are signed out and can no longer sign in. Their invoices, messages and change requests stay on record, so a login is never deleted. {ui:vendors.portalUsers.reactivate} gives the same person their access back; if their mailbox was compromised, reset their password afterwards.'
+			},
+			{
 				type: 'note',
 				tone: 'role',
 				text: 'Admins and AP managers can create, verify, reject and invite vendors. CFOs can view the vendor list; AP clerks don\'t see it.'

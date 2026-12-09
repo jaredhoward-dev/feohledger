@@ -1,5 +1,5 @@
-import type { Page } from '@playwright/test';
-import { API_BASE, authedTenantHeaders, deleteVendorsWhere, expect, test } from '../fixtures/helpers';
+import { expect, test } from '../fixtures/helpers';
+import { openPortalUsers, withVendorPortalUser } from './portal-users';
 
 /**
  * /vendors — a vendor's supplier-portal users, and the AP-side password reset.
@@ -12,47 +12,15 @@ import { API_BASE, authedTenantHeaders, deleteVendorsWhere, expect, test } from 
  * nothing credential-bearing.
  *
  * Against the real backend (the console email adapter takes the mail). The
- * vendor is created fresh and removed in `finally` through `deleteVendorsWhere`
- * (the teardown guard's owner of the vendors graph). The refusal path is stubbed:
+ * vendor is created fresh and removed by `withVendorPortalUser`
+ * (`./portal-users.ts`). The refusal path is stubbed:
  * a mail outage cannot be produced on demand.
  */
-
-async function createVendorWithPortalUser(page: Page, stamp: number) {
-	const headers = await authedTenantHeaders(page);
-	const vendorName = `E2E Portal Reset ${stamp}`;
-	const email = `e2e-portal-reset-${stamp}@example.test`;
-	const created = await page.request.post(`${API_BASE}/api/vendors`, {
-		headers,
-		data: { name: vendorName }
-	});
-	expect(created.status()).toBe(201);
-	const vendorId = (await created.json()).id as string;
-	const invited = await page.request.post(`${API_BASE}/api/vendors/${vendorId}/portal-users`, {
-		headers,
-		data: { email, full_name: 'E2E Reset Contact' }
-	});
-	expect(invited.status()).toBe(201);
-	return { vendorId, vendorName, email };
-}
-
-async function openPortalUsers(page: Page, vendorName: string) {
-	await page.goto(`/vendors?search=${encodeURIComponent(vendorName)}`);
-	const row = page.locator('table tbody tr', { hasText: vendorName });
-	await expect(row).toHaveCount(1);
-	await row.getByRole('button', { name: `Portal users for ${vendorName}` }).click();
-	const dialog = page.getByRole('dialog', { name: 'Supplier portal users' });
-	await expect(dialog).toBeVisible();
-	return dialog;
-}
 
 test.describe('/vendors portal users — reset password (acme admin)', () => {
 	test('lists the vendor’s portal user and resets their password', async ({ page }) => {
 		await page.goto('/vendors');
-		const { vendorId, vendorName, email } = await createVendorWithPortalUser(
-			page,
-			Date.now()
-		);
-		try {
+		await withVendorPortalUser(page, 'Reset', async ({ vendorId, vendorName, email }) => {
 			const dialog = await openPortalUsers(page, vendorName);
 			const row = dialog.getByTestId('portal-user-row');
 			await expect(row).toHaveCount(1);
@@ -85,16 +53,12 @@ test.describe('/vendors portal users — reset password (acme admin)', () => {
 			).toBeVisible();
 			await expect(confirm).toHaveCount(0);
 			await expect(row.getByTestId('portal-user-status')).toHaveText('Has not set a password yet');
-		} finally {
-			// The vendor and its portal user (`vendor_users` cascades).
-			deleteVendorsWhere(`id='${vendorId}'`);
-		}
+		});
 	});
 
 	test('a refused reset is stated in place and keeps the confirmation open', async ({ page }) => {
 		await page.goto('/vendors');
-		const { vendorId, vendorName } = await createVendorWithPortalUser(page, Date.now());
-		try {
+		await withVendorPortalUser(page, 'Reset', async ({ vendorName }) => {
 			await page.route(
 				(url) => /\/api\/vendors\/[^/]+\/portal-users\/[^/]+\/reset-password$/.test(url.pathname),
 				(route) =>
@@ -120,9 +84,6 @@ test.describe('/vendors portal users — reset password (acme admin)', () => {
 			await expect(error).not.toHaveText('server English');
 			await expect(error).not.toBeEmpty();
 			await expect(dialog.getByTestId('portal-reset-submit')).toBeEnabled();
-		} finally {
-			// The vendor and its portal user (`vendor_users` cascades).
-			deleteVendorsWhere(`id='${vendorId}'`);
-		}
+		});
 	});
 });
