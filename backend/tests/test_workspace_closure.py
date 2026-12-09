@@ -1713,8 +1713,8 @@ async def test_a_closure_clears_the_deleted_accounts_redis_keys(realdb, trial, m
 
 
 async def test_a_closure_clears_its_suppliers_set_password_links(realdb, trial, monkeypatch):
-    """A closure needs every portal account already deleted, but a link minted
-    before that deletion outlives the row. The closure deletes every portal
+    """A closure needs every portal account already deactivated (decisions
+    §715), but a link minted before that can outlive it. The closure deletes every portal
     link bound to its slug and the counter of each supplier they name; another
     tenant's supplier keeps theirs."""
     from app.services import password_reset

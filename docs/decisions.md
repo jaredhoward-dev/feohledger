@@ -38796,7 +38796,10 @@ the missing button and left the question open: delete, or deactivate.
   blocked by any `vendor_users` row, and the way through was to delete them.
   With no delete, a trial that ever invited a supplier could not be closed.
   A deactivated login is nobody's account any more, which is the rule
-  `other_users` already applies to deactivated employees.
+  `other_users` already applies to deactivated employees. Accepted with it:
+  a deactivated login's row and its Terms / Privacy acknowledgements
+  (`vendor_user_legal_acceptances`) are deleted with the tenant, where before
+  only acknowledgements whose login was already deleted could be.
 - **The delete route is removed**, not kept beside the new ones. A row still
   goes when its vendor is deleted (the FK cascades), which is only possible
   for a vendor with no invoices, POs, contracts, cards, credit memos or
