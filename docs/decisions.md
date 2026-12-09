@@ -38598,3 +38598,90 @@ owner with no wait (the owner must have time to see who backed it and
 answer); requiring both backings (a small business often has neither a
 company domain nor two admins, which is what the dispute is for); an
 operator script for disputes (above).
+
+## 710. A deploy rolls the api side by side: the new container beside the old, Caddy switched by name, the old one stopped gracefully (#855)
+
+`deploy.sh` rolled the stack with `docker compose up -d --wait`, which
+recreates a changed service by stopping the old container before it starts the
+new one. For the new container's boot every API call failed with a 502 from
+Caddy while the SPA, on CloudFront, kept loading: `/find-workspace` could not
+load, and an upload or approval in flight failed with no way to tell whether it
+went through. Nothing chose that; it was the single-VM default. Measured on a
+local production-shaped copy of the stack under about 200 requests/s through
+Caddy: 4,606 and 4,612 failed requests over 15–16 s per deploy.
+
+- **The roll (`deploy/lib.sh` `feoh_roll_api`).** `up -d --no-deps
+  --no-recreate --scale api=<running + 1> --wait api` starts one container
+  from the new image beside the running one and waits for its own healthcheck;
+  one that never comes healthy is removed and the old one keeps serving. Caddy
+  is then pointed at the new container by name and reloaded, the old container
+  gets `docker stop`, and Caddy goes back to the service name. The other
+  services come up first with `--no-deps` and the api left out
+  (`feoh_up_beside_api`), so nothing else is recreated unless its own config
+  changed. Measured the same way: 0 failed requests of about 20,000 in each of
+  eight deploys, and 0 while a new image that never came healthy was
+  refused. This is the approach docker-rollout packages (scale to two with
+  `--no-recreate`, wait for health, remove the old); it lives in `lib.sh`
+  with its tests rather than as a CLI plugin the VM would have to install and
+  pin, because the Caddy switch below is ours either way.
+- **Why Caddy is switched by name, not left on `api:8000`.** Docker's DNS
+  answers the service name with every container of it, so with two running
+  Caddy spreads requests over both, and stopping the old one would close its
+  listener under connections the kernel had already accepted for it, a race a
+  POST cannot be retried out of. The `(api)` snippet imports its one `to` line
+  from `deploy/api-upstream.caddy` (gitignored, written in place because a
+  single-file mount pins the inode, and covered by `feoh_caddy_reload`'s
+  staleness check). Between deploys it names the service, so no container name
+  outlives a deploy, and `deploy.sh` resets it at its start. For the same
+  reason Caddy is pinned to the running container by name **before** the
+  scale-up: otherwise the new container, in Docker's DNS from its start, would
+  get requests before its healthcheck passed (refused while uvicorn is not yet
+  bound, and retried, but nothing should rest on that). Four graceful reloads
+  per deploy; 80 reloads under load dropped no request.
+- **`lb_try_duration 10s` / `lb_try_interval 250ms`.** A failed dial (nothing
+  listening yet, a first deploy, a restart) is retried instead of answered with
+  a 502. No `fail_duration`: with one upstream, passive health would mark it
+  down on the first failure and fail every request for that long.
+- **A graceful stop.** `stop_grace_period: 90s` on the api. uvicorn's request
+  drain is capped at 30 s (`--timeout-graceful-shutdown` in
+  `backend/Dockerfile`), so the lifespan shutdown always runs; it now waits up
+  to 40 s for the in-process jobs (local extraction queue, ERP pushes, payment
+  sync-backs: `services/background_drain.py`), after the sweeps are cancelled
+  and before the engines are disposed. Before, Docker's 10 s default killed
+  whatever was running.
+- **Two containers run every enabled sweep for about a minute**, and the new
+  one ticks at boot (`sweep_health.run_sweep_loop` ticks first). The sweeps
+  are written for replicas (`backend/docs/background-sweeps.md` § Locking), and
+  the three on by default (extraction reaper, audit outbox, owner claims) lock
+  per row. Of the rest, three have real gaps on two replicas, all off by
+  default and all now `docs/followups.md` entries: the ERP connection-health
+  notices are sent before they are marked (a duplicate admin email); the
+  auto-send re-drive releases its lock before the push stamps its attempt (a
+  possible duplicate bill on an ERP with no provider-side idempotency); the
+  escalation sweep's chain-conflict exception has no claim (a duplicate
+  exception and webhook). The audit-log shipper ships the same rows from both
+  (duplicate archive copies, accepted: at-least-once by design, each copy
+  carries the row id). The payment-void path of the ERP status sync has no
+  claim either; QuickBooks' `SyncToken` refuses the second void, and the other
+  ERPs' behaviour was not verified.
+- **Migrations must work with the previous release's code.** They always ran
+  while the old code served; now both releases also serve on the migrated
+  schema at once. The rule is written down (`deploy/README.md` § Migrations run
+  under the old code, `backend/docs/database.md` § Migration safety checks).
+  The automated check already exists: CI lints every changed revision's SQL
+  with squawk, whose default rules refuse dropped or renamed columns and
+  tables, changed types and a new `NOT NULL` column without a default. No
+  second check was added; what squawk cannot see (a backfill or constraint the
+  old code's writes break) is not something a cheap check can see either.
+- **The first deploy carrying this** recreates Caddy once, because its volumes
+  gain the upstream file: about a second of refused connections (379 requests
+  over 0.7 s locally). Every later deploy is the roll.
+
+Rejected: a second compose service (`api-blue` / `api-green`), which every
+script that names `api` (`exec`, `run --rm`, the smoke, the tenant scripts)
+would have to learn; Caddy's `dynamic a` upstreams with passive health, which
+still race the old listener and cannot retry a POST; `docker network
+disconnect` to take the old container out of DNS, which cuts its in-flight
+requests; installing docker-rollout (above); and leaving the 502 window to
+the retry alone, since a request already sent to a stopping container is not
+retried unless it is a GET.

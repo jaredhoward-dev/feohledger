@@ -465,6 +465,18 @@ The cluster-wide view is the log sink: every replica emits the same PII-free
 `NOT MAKING PROGRESS` line, which is the alertable signal in a deployed
 environment.
 
+### Two replicas on every VM deploy
+
+The single VM runs one api container, but every deploy now runs two for about
+a minute: the new one starts beside the old, and the old is stopped only after
+Caddy has moved to the new one (`deploy/README.md` § The api roll,
+`docs/decisions.md` §710). Both run every enabled sweep, and the new one ticks
+at boot. So "safe on several replicas" (§ Locking above) is a requirement on
+the VM too, not only on ECS. The known gaps are in `docs/followups.md`
+(§ Surfaced by rolling the api side by side). On SIGTERM a sweep is cancelled
+mid-tick: whatever its open transaction held rolls back, and the other
+container's next tick picks the row up.
+
 ## Drift guards
 
 `tests/test_sweep_health.py` pins three things a rename would otherwise break
