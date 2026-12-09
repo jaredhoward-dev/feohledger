@@ -41,7 +41,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'Four types are [[payment-blocking-exception|payment-blocking]]: {ui:exceptions.type.duplicate}, {ui:exceptions.type.fraudFlag}, {ui:exceptions.type.lineTotalMismatch} and {ui:exceptions.type.paymentReconciliation}. While one is open or escalated, its invoice can\'t go into a payment run, even if it has been approved. Resolving or dismissing it is the sign-off that lets the money move.'
+				text: 'Six types are [[payment-blocking-exception|payment-blocking]]: {ui:exceptions.type.duplicate}, {ui:exceptions.type.fraudFlag}, {ui:exceptions.type.lineTotalMismatch}, {ui:exceptions.type.paymentReconciliation}, {ui:exceptions.type.poMismatch} and {ui:exceptions.type.qualityHold}. While one is open or escalated, its invoice can\'t go into a payment run, even if it has been approved. Resolving or dismissing it is the sign-off that lets the money move.'
 			},
 			{
 				type: 'diagram',
@@ -52,7 +52,11 @@ const sections: GuideSection[] = [
 			{
 				type: 'note',
 				tone: 'caution',
-				text: 'You can\'t clear a payment-blocking exception on an invoice you brought in or shaped, or one you raised yourself. Otherwise one person could create a payable and wave its fraud flag through. Escalate it instead, or ask a colleague. When you resolve several at once, any you are involved in are left open and counted in the result.'
+				text: 'You can\'t clear a payment-blocking exception on an invoice you brought in or shaped, or one you raised yourself. On a {ui:exceptions.type.poMismatch} or {ui:exceptions.type.qualityHold}, anyone who approved the invoice can\'t clear it either, because those holds wait for a receipt or inspection the approver did not supply. Otherwise one person could create a payable and wave its fraud flag through. Escalate it instead, or ask a colleague. When you resolve several at once, any you are involved in are left open and counted in the result.'
+			},
+			{
+				type: 'p',
+				text: 'Two flags can need action in your ERP as well. When a {ui:exceptions.type.duplicate} or {ui:exceptions.type.fraudFlag} is raised on an invoice whose bill is already in the ERP, the ERP could still pay it: the resolve dialog offers {ui:exceptions.erpVoid.open} to void the bill there first (this needs the payment-void permission). When the ERP reports a bill paid that FeohLedger did not pay, its exception shows what the ERP reported and offers {ui:exceptions.erpPayment.record}, which marks the invoice paid and sends no money.'
 			}
 		]
 	},
@@ -72,7 +76,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'Agents act on their own only when your organization has allowed it and they are confident enough. By default every case is escalated to a person. Today agents can fix small purchase-order amount differences, link a missing PO, and fill in missing GL coding; payment-blocking types always go to a person.'
+				text: 'Agents act on their own only when your organization has allowed it and they are confident enough. By default every case is escalated to a person. Today agents can fix small purchase-order amount differences, link a missing PO or split an invoice across several POs, and fill in missing GL coding. Duplicates and fraud flags always go to a person.'
 			}
 		]
 	}

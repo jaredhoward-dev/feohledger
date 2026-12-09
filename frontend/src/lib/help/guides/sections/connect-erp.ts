@@ -56,6 +56,23 @@ const sections: GuideSection[] = [
 		]
 	},
 	{
+		heading: 'Disconnect or reconnect',
+		blocks: [
+			{
+				type: 'p',
+				text: 'For an ERP you connected with a button (QuickBooks Online, Xero, Sage Business Cloud Accounting, Blackbaud Financial Edge NXT), the {ui:org.section.erp} section has a **Disconnect** button. It stops invoices going to the ERP and payments syncing back; nothing already sent is deleted. FeohLedger asks the ERP to revoke its access too. If the ERP does not confirm that, the section says so: remove FeohLedger from the connected apps in the ERP yourself.'
+			},
+			{
+				type: 'p',
+				text: 'If the connection expires, or someone disconnects FeohLedger inside the ERP, the section says so and offers **Reconnect**, and a connection that is about to expire is flagged ahead of time. Click it and approve access in the ERP again. If you disconnected from inside QuickBooks, its page to connect again asks which workspace you use and brings you, signed in, to this section.'
+			},
+			{
+				type: 'p',
+				text: 'The section also shows how many calls to the ERP have been made today. When the ERP asks FeohLedger to slow down, or the day’s share is used up, calls pause until the time shown, and invoices refused meanwhile can be sent again after that.'
+			}
+		]
+	},
+	{
 		heading: 'Keep master data in step',
 		blocks: [
 			{

@@ -529,6 +529,7 @@
 
 	<p class="page-hint">
 		{m('admin.partner.hint')}
+		<HelpTip term="partner" />
 		<HelpTip term="organization" />
 	</p>
 

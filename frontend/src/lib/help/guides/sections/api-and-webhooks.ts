@@ -16,6 +16,7 @@ const sections: GuideSection[] = [
 				items: [
 					'Open [[page:/admin/api-keys]] under {ui:nav.group.settings} and click {ui:admin.apiKeys.createKey}.',
 					'Give the key a name that says what uses it, such as the reporting tool, and click {ui:admin.apiKeys.create.create}.',
+					'Confirm with a code from your authenticator app or a passkey. Set one up on your profile first if you have none.',
 					'Copy the key straight away and store it somewhere safe. It is shown only once.'
 				]
 			},
@@ -26,7 +27,7 @@ const sections: GuideSection[] = [
 			{
 				type: 'note',
 				tone: 'role',
-				text: 'Only administrators can create and revoke API keys and webhooks.'
+				text: 'Only administrators can create and revoke API keys and webhooks. Creating keys and webhooks needs the Growth or Scale plan; revoking a key and rotating a secret work on any plan.'
 			}
 		]
 	},

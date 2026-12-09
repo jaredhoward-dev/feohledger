@@ -15,7 +15,7 @@ const sections: GuideSection[] = [
 				type: 'list',
 				items: [
 					'A {ui:payments.status.failed} payment never moved money, so there is nothing to void.',
-					'A payment on {ui:payments.status.pendingCompliance} is held for a compliance check, so it can\'t be voided. Use {ui:payments.history.complianceDismiss} instead, which also closes its compliance exception.',
+					'A payment on {ui:payments.status.pendingCompliance} is held for a compliance check, so it can\'t be voided. Use {ui:payments.history.complianceDismiss} instead, which also closes its compliance exception. Dismissing needs the same payment-void permission as voiding.',
 					'A draft run that hasn\'t been executed is canceled from the run itself with {ui:paymentRuns.runDetail.cancelRun}.'
 				]
 			},
@@ -47,8 +47,8 @@ const sections: GuideSection[] = [
 				type: 'list',
 				items: [
 					'The payment shows {ui:payments.status.voided}. If it had settled, the original settlement date is kept. The void is recorded separately.',
-					'The invoice returns to {ui:invoices.status.approved} and reappears in the payment queue, ready for a new run.',
-					'If the payment processor supports reversals, FeohLedger asks it to reverse the payment. If it doesn\'t, the void is recorded in FeohLedger only, and someone has to recover the money from the bank or the vendor.',
+					'The invoice returns to {ui:invoices.status.approved} and reappears in the payment queue. If the payment had settled, or was still in flight and the processor did not confirm the reversal, a {ui:exceptions.type.paymentReconciliation} exception holds the invoice out of every run until someone other than you resolves it on [[page:/exceptions]], once the money is confirmed back or never left.',
+					'If the payment processor supports reversals, FeohLedger asks it to reverse the payment. If it doesn\'t, the void is recorded in FeohLedger only, and someone has to recover the money from the bank or the vendor. If the payment had been recorded in your ERP, FeohLedger voids it there too.',
 					'If an early-payment discount was recorded as captured by this payment, it goes back to {ui:discounts.status.accepted}. Nothing was paid, so nothing was saved.'
 				]
 			},

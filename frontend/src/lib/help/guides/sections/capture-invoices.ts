@@ -11,7 +11,7 @@ const sections: GuideSection[] = [
 				type: 'steps',
 				items: [
 					'Open [[page:/invoices]].',
-					'Click {ui:invoices.action.upload} and pick one or more files. PDF, PNG, JPG and TIFF files are accepted, and you can select several at once.',
+					'Click {ui:invoices.action.upload} and pick one or more files, or drop them on the list. PDF, PNG, JPEG and TIFF files are accepted, and XML e-invoices, up to 25 MB each. A photo or scan of a paper invoice is read just like a PDF.',
 					'Each file becomes its own invoice and starts at {ui:invoices.status.pending} while FeohLedger reads it.',
 					'To key in an invoice by hand instead, use {ui:invoices.action.create}.'
 				]
@@ -100,7 +100,29 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'If reading fails, the invoice shows {ui:invoices.status.failed}. Open it and click {ui:invoices.modal.reExtract}, or fill in the fields yourself. If your organization has switched on auto-approval for high-confidence invoices, some may go straight to {ui:invoices.status.approved} — but never one above the amount that needs a CFO.'
+				text: 'If your organization has switched on auto-approval for high-confidence invoices, some may go straight to {ui:invoices.status.approved}, but never one above the amount that needs a CFO.'
+			}
+		]
+	},
+	{
+		heading: 'When an invoice cannot be read',
+		blocks: [
+			{
+				type: 'p',
+				text: 'If reading fails, the invoice shows {ui:invoices.status.failed} and a message says why, for example that the file is empty, too large for the AI to read, or could not be read as an invoice, or that the AI service could not be reached. Click **Show** on the message to jump to the entry in the invoice’s activity log.'
+			},
+			{
+				type: 'list',
+				items: [
+					'For a temporary problem, such as the AI service being unreachable or taking too long, open the invoice and click {ui:invoices.modal.reExtract} a little later.',
+					'For a file the AI cannot read, type the details in yourself. Your first save turns the invoice into a draft ({ui:invoices.status.new}); click {ui:invoices.modal.submit.forReview} when it is complete.',
+					'If the message says the AI provider is not set up correctly, ask an admin to check {ui:org.section.extraction} in the organization settings.'
+				]
+			},
+			{
+				type: 'note',
+				tone: 'tip',
+				text: 'When your plan’s monthly allowance of AI-read invoices is used up, reading pauses instead of failing: new invoices arrive at {ui:invoices.status.new} with a warning, ready to be keyed in by hand. See [[guide:manage-subscription|Manage your FeohLedger subscription]].'
 			}
 		]
 	}

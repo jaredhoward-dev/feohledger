@@ -702,7 +702,6 @@ export const messages = {
 	'admin.users.statusInactive': '無効',
 	'admin.users.row.deactivate': '無効化',
 	'admin.users.row.activate': '有効化',
-	'admin.users.row.delete': '削除',
 	'admin.users.row.confirm': '確認',
 	'admin.users.row.revokeSessions': 'すべての端末からサインアウト',
 	'admin.users.loadMore': 'さらに読み込む（{total} 件中 {shown} 件）',

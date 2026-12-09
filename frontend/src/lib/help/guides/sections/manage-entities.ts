@@ -9,7 +9,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'An [[entity]] is a legal entity or subsidiary inside your organization. Every organization starts with one default entity. Add more when you need separate books for each company.'
+				text: 'An [[entity]] is a legal entity or subsidiary inside your organization. Every organization starts with one default entity. Add more when you need separate books for each company. Adding a second entity needs the Scale plan; entities you already have keep working after a downgrade.'
 			},
 			{
 				type: 'steps',
