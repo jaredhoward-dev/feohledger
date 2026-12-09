@@ -1,5 +1,6 @@
-"""AP-admin-triggered supplier-portal user password reset, and the portal
-set-password link it and the invite send.
+"""AP-admin-triggered supplier-portal user password reset, the portal
+set-password link it and the invite send, and deactivating / reactivating a
+portal login (the only way AP removes one, decisions §715).
 
 Before `POST /api/vendors/{vendor_id}/portal-users/{vendor_user_id}/reset-password`
 existed, the only recovery for a locked-out vendor portal user was AP deleting
@@ -417,3 +418,283 @@ async def test_a_session_revoke_failure_does_not_fail_a_completed_set_password(
         )
     assert "portal.password.changed" in actions
     assert "portal.session.revoked" not in actions
+
+
+# ---------------------------------------------------------------------------
+# Deactivate / reactivate: how AP removes a portal login (decisions §715)
+# ---------------------------------------------------------------------------
+
+
+async def _signed_in_supplier(realdb, sent_mail, *, email: str, password: str = "Original-Pass9"):
+    """Invite a supplier, redeem the link, sign in. Returns ids and the token."""
+    async with realdb.client(key=TENANT, role="admin") as admin_client:
+        vendor_id = await _create_vendor(admin_client)
+        invited = await _invite_portal_user(admin_client, vendor_id, email)
+    async with realdb.client(key=TENANT, role=None) as anon:
+        assert (await _set_password(anon, link_token(sent_mail[-1]), password)).status_code == 200
+        login = await anon.post(
+            "/api/portal/auth/login", json={"email": email, "password": password}
+        )
+    assert login.status_code == 200, login.text
+    return vendor_id, invited["user"]["id"], login.json()["access_token"]
+
+
+async def _portal_me(realdb, token: str):
+    async with realdb.client(key=TENANT, role=None) as anon:
+        return await anon.get("/api/portal/auth/me", headers={"Authorization": f"Bearer {token}"})
+
+
+async def _vendor_user_audit(mk, vendor_user_id: str) -> list[AuditLog]:
+    async with mk() as s:
+        rows = (
+            (
+                await s.execute(
+                    select(AuditLog)
+                    .where(AuditLog.action.like("vendor_user.%"))
+                    .order_by(AuditLog.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+    return [r for r in rows if r.details.get("vendor_user_id") == vendor_user_id]
+
+
+@pytest.mark.asyncio
+async def test_deactivating_ends_the_session_and_the_sign_in_and_keeps_the_row(
+    realdb, mk, fake_redis, sent_mail
+):
+    email = f"leaver-{uuid.uuid4().hex[:8]}@vendor.test"
+    vendor_id, vendor_user_id, token = await _signed_in_supplier(realdb, sent_mail, email=email)
+    assert (await _portal_me(realdb, token)).status_code == 200
+
+    async with realdb.client(key=TENANT, role="ap_manager") as client:
+        resp = await client.post(
+            f"/api/vendors/{vendor_id}/portal-users/{vendor_user_id}/deactivate"
+        )
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["id"] == vendor_user_id
+        assert resp.json()["is_active"] is False
+        # Idempotent: the same answer, and no second audit row (below).
+        again = await client.post(
+            f"/api/vendors/{vendor_id}/portal-users/{vendor_user_id}/deactivate"
+        )
+        assert again.status_code == 200, again.text
+        listed = await client.get(f"/api/vendors/{vendor_id}/portal-users")
+    assert [(u["id"], u["is_active"], u["erased"]) for u in listed.json()] == [
+        (vendor_user_id, False, False)
+    ]
+
+    # The live session is refused on its next request, and so is a new sign-in.
+    assert (await _portal_me(realdb, token)).status_code == 401
+    async with realdb.client(key=TENANT, role=None) as anon:
+        login = await anon.post(
+            "/api/portal/auth/login", json={"email": email, "password": "Original-Pass9"}
+        )
+    assert login.status_code == 401
+
+    # The row survives with its address and password: history still names it.
+    async with mk() as s:
+        vu = (
+            await s.execute(select(VendorUser).where(VendorUser.id == uuid.UUID(vendor_user_id)))
+        ).scalar_one()
+    assert vu.email == email
+    assert vu.hashed_password is not None
+
+    trail = await _vendor_user_audit(mk, vendor_user_id)
+    assert [r.action for r in trail] == ["vendor_user.invited", "vendor_user.deactivated"]
+    row = trail[-1]
+    assert (row.entity_type, str(row.entity_id)) == ("vendor", vendor_id)
+    assert row.actor_id is not None
+    # PII-free: the id, never the supplier's login address.
+    assert email not in str(row.details)
+
+
+@pytest.mark.asyncio
+async def test_reactivating_restores_the_sign_in_but_nothing_minted_before(
+    realdb, mk, fake_redis, sent_mail
+):
+    email = f"returner-{uuid.uuid4().hex[:8]}@vendor.test"
+    vendor_id, vendor_user_id, token = await _signed_in_supplier(realdb, sent_mail, email=email)
+    base = f"/api/vendors/{vendor_id}/portal-users/{vendor_user_id}"
+
+    async with realdb.client(key=TENANT, role="admin") as client:
+        assert (await client.post(f"{base}/deactivate")).status_code == 200
+        resp = await client.post(f"{base}/reactivate")
+        assert resp.status_code == 200, resp.text
+        assert resp.json()["is_active"] is True
+        assert (await client.post(f"{base}/reactivate")).status_code == 200
+
+    # The session from before the deactivation stays dead; the password works.
+    assert (await _portal_me(realdb, token)).status_code == 401
+    async with realdb.client(key=TENANT, role=None) as anon:
+        login = await anon.post(
+            "/api/portal/auth/login", json={"email": email, "password": "Original-Pass9"}
+        )
+    assert login.status_code == 200, login.text
+    assert (await _portal_me(realdb, login.json()["access_token"])).status_code == 200
+
+    trail = await _vendor_user_audit(mk, vendor_user_id)
+    assert [r.action for r in trail] == [
+        "vendor_user.invited",
+        "vendor_user.deactivated",
+        "vendor_user.reactivated",
+    ]
+    assert email not in str(trail[-1].details)
+
+
+@pytest.mark.asyncio
+async def test_a_link_mailed_before_deactivation_never_works_again(realdb, fake_redis, sent_mail):
+    """An invite's set-password link is refused while the login is deactivated
+    and stays dead after a reactivation: AP sends a new one with a reset."""
+    email = f"pending-{uuid.uuid4().hex[:8]}@vendor.test"
+    async with realdb.client(key=TENANT, role="admin") as client:
+        vendor_id = await _create_vendor(client)
+        invited = await _invite_portal_user(client, vendor_id, email)
+        base = f"/api/vendors/{vendor_id}/portal-users/{invited['user']['id']}"
+        token = link_token(sent_mail[0])
+        assert (await client.post(f"{base}/deactivate")).status_code == 200
+
+        async with realdb.client(key=TENANT, role=None) as anon:
+            check = await anon.post("/api/portal/auth/reset-password/check", json={"token": token})
+            assert check.status_code == 400
+            assert (await _set_password(anon, token, "Supplier-Chosen9")).status_code == 400
+
+        # A reset would mail a link the login cannot redeem: refused, coded.
+        reset = await client.post(f"{base}/reset-password")
+        assert reset.status_code == 409, reset.text
+        assert reset.json()["detail"]["code"] == "portal_user_deactivated"
+        assert len(sent_mail) == 1
+
+        assert (await client.post(f"{base}/reactivate")).status_code == 200
+        async with realdb.client(key=TENANT, role=None) as anon:
+            assert (await _set_password(anon, token, "Supplier-Chosen9")).status_code == 400
+
+        assert (await client.post(f"{base}/reset-password")).status_code == 200
+    async with realdb.client(key=TENANT, role=None) as anon:
+        assert (
+            await _set_password(anon, link_token(sent_mail[-1]), "Supplier-Chosen9")
+        ).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_reactivation_is_refused_when_earlier_links_cannot_be_ended(
+    realdb, mk, sent_mail, monkeypatch
+):
+    """The reactivation's cleanup is required: if it fails, the login stays
+    deactivated and nothing is audited."""
+    async with realdb.client(key=TENANT, role="admin") as client:
+        vendor_id = await _create_vendor(client)
+        invited = await _invite_portal_user(
+            client, vendor_id, f"stuck-{uuid.uuid4().hex[:8]}@vendor.test"
+        )
+        vendor_user_id = invited["user"]["id"]
+        base = f"/api/vendors/{vendor_id}/portal-users/{vendor_user_id}"
+        assert (await client.post(f"{base}/deactivate")).status_code == 200
+
+        async def _down(_vendor_user_id):
+            raise RuntimeError("redis down")
+
+        monkeypatch.setattr("app.services.password_reset.revoke_outstanding_portal", _down)
+        resp = await client.post(f"{base}/reactivate")
+    assert resp.status_code == 503, resp.text
+    assert resp.json()["detail"]["code"] == "portal_user_reactivate_unavailable"
+
+    async with mk() as s:
+        vu = (
+            await s.execute(select(VendorUser).where(VendorUser.id == uuid.UUID(vendor_user_id)))
+        ).scalar_one()
+    assert vu.is_active is False
+    assert [r.action for r in await _vendor_user_audit(mk, vendor_user_id)][-1] == (
+        "vendor_user.deactivated"
+    )
+
+
+@pytest.mark.asyncio
+async def test_an_erased_login_cannot_be_reactivated(realdb, mk, sent_mail):
+    from app.services.privacy_erasure import _redact_vendor_user
+
+    async with realdb.client(key=TENANT, role="admin") as client:
+        vendor_id = await _create_vendor(client)
+        invited = await _invite_portal_user(
+            client, vendor_id, f"erased-{uuid.uuid4().hex[:8]}@vendor.test"
+        )
+        vendor_user_id = invited["user"]["id"]
+        async with mk() as s:
+            vu = (
+                await s.execute(
+                    select(VendorUser).where(VendorUser.id == uuid.UUID(vendor_user_id))
+                )
+            ).scalar_one()
+            assert _redact_vendor_user(vu) is True
+            await s.commit()
+
+        resp = await client.post(
+            f"/api/vendors/{vendor_id}/portal-users/{vendor_user_id}/reactivate"
+        )
+        listed = await client.get(f"/api/vendors/{vendor_id}/portal-users")
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"]["code"] == "portal_user_erased"
+    assert [(u["is_active"], u["erased"]) for u in listed.json()] == [(False, True)]
+    assert "vendor_user.reactivated" not in [
+        r.action for r in await _vendor_user_audit(mk, vendor_user_id)
+    ]
+
+
+@pytest.mark.asyncio
+async def test_inviting_a_deactivated_address_points_at_reactivate_for_its_own_vendor_only(
+    realdb, sent_mail
+):
+    email = f"again-{uuid.uuid4().hex[:8]}@vendor.test"
+    async with realdb.client(key=TENANT, role="admin") as client:
+        vendor_id = await _create_vendor(client)
+        other_vendor_id = await _create_vendor(client)
+        invited = await _invite_portal_user(client, vendor_id, email)
+        deactivated = await client.post(
+            f"/api/vendors/{vendor_id}/portal-users/{invited['user']['id']}/deactivate"
+        )
+        assert deactivated.status_code == 200
+
+        same = await client.post(
+            f"/api/vendors/{vendor_id}/portal-users",
+            # Any case: the address is the login.
+            json={"email": email.upper(), "full_name": "Back Again"},
+        )
+        other = await client.post(
+            f"/api/vendors/{other_vendor_id}/portal-users",
+            json={"email": email, "full_name": "Back Again"},
+        )
+    assert same.status_code == 409, same.text
+    assert same.json()["detail"]["code"] == "portal_user_deactivated"
+    # Under another vendor the answer is the one an active login gets: it says
+    # nothing about the state of a login the caller did not ask about.
+    assert other.status_code == 409, other.text
+    assert other.json()["detail"] == "A portal user with this email already exists."
+    assert len(sent_mail) == 1
+
+
+@pytest.mark.asyncio
+async def test_deactivate_and_reactivate_are_scoped_to_the_vendor_and_the_role(realdb, sent_mail):
+    async with realdb.client(key=TENANT, role="admin") as client:
+        vendor_id = await _create_vendor(client)
+        other_vendor_id = await _create_vendor(client)
+        invited = await _invite_portal_user(
+            client, vendor_id, f"scoped-{uuid.uuid4().hex[:8]}@vendor.test"
+        )
+        vendor_user_id = invited["user"]["id"]
+        for action in ("deactivate", "reactivate"):
+            wrong_vendor = await client.post(
+                f"/api/vendors/{other_vendor_id}/portal-users/{vendor_user_id}/{action}"
+            )
+            assert wrong_vendor.status_code == 404, wrong_vendor.text
+            unknown = await client.post(
+                f"/api/vendors/{vendor_id}/portal-users/{uuid.uuid4()}/{action}"
+            )
+            assert unknown.status_code == 404
+    for role in ("ap_clerk", "cfo"):
+        async with realdb.client(key=TENANT, role=role) as client:
+            for action in ("deactivate", "reactivate"):
+                resp = await client.post(
+                    f"/api/vendors/{vendor_id}/portal-users/{vendor_user_id}/{action}"
+                )
+                assert resp.status_code == 403, (role, action, resp.text)

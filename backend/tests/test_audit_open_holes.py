@@ -190,7 +190,7 @@ async def _make_vendor(realdb, key: str, name: str) -> uuid.UUID:
 async def test_invite_portal_user_audits_without_the_email_or_the_link(realdb, monkeypatch):
     """Minting a supplier credential is the provisioning half of the
     segregation-of-duties chain: this account can submit invoices and stage
-    bank-detail changes. `vendor_user.deleted` already audited the revoke, so
+    bank-detail changes. The removal was already audited (`vendor_user.deactivated` today), so
     without this the trail recorded the end of a credential's life but not its
     start. The row names the actor, the vendor and the new VendorUser — never
     the login address, and never the set-password link.

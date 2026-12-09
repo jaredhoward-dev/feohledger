@@ -41,7 +41,12 @@ from app.api.permissions import (
     PERM_VENDOR_MANAGE,
     PERM_VENDOR_SANCTIONS_ADJUDICATE,
 )
-from app.api.refusals import ActionRefusal, erp_pull_failure, role_not_permitted
+from app.api.refusals import (
+    ActionRefusal,
+    coded_refusal,
+    erp_pull_failure,
+    role_not_permitted,
+)
 from app.api.set_password_links import (
     expiry_sentence,
     link_unavailable,
@@ -116,6 +121,7 @@ from app.services.credential_crypto import CredentialCryptoError
 from app.services.csv_import import MAX_CSV_IMPORT_SIZE, import_vendors_csv
 from app.services.email_adapters import EmailMessage
 from app.services.erp_link_realm import connection_realm
+from app.services.privacy_erasure import vendor_user_is_erased
 from app.services.provider_credentials import (
     CREDENTIALS_UNAVAILABLE_DETAIL,
     provider_config,
@@ -2613,6 +2619,26 @@ async def import_vendors_from_csv(
 
 # ---------- Supplier-portal user management ----------
 
+#: Coded refusals of the portal-login routes; the SPA states each one
+#: (`frontend/src/lib/api/codedRefusals.ts`).
+PORTAL_USER_DEACTIVATED = "portal_user_deactivated"
+PORTAL_USER_DEACTIVATED_INVITE_MESSAGE = (
+    "This address belongs to a deactivated portal login of this vendor. "
+    "Reactivate it from Portal users instead of inviting it again."
+)
+PORTAL_USER_DEACTIVATED_RESET_MESSAGE = (
+    "This portal login is deactivated. Reactivate it before resetting its password."
+)
+PORTAL_USER_ERASED = "portal_user_erased"
+PORTAL_USER_ERASED_MESSAGE = (
+    "This portal login was erased under a privacy request and cannot be reactivated. "
+    "Invite the supplier again instead."
+)
+PORTAL_USER_REACTIVATE_UNAVAILABLE = "portal_user_reactivate_unavailable"
+PORTAL_USER_REACTIVATE_UNAVAILABLE_MESSAGE = (
+    "The login could not be reactivated right now. Nothing was changed. Try again shortly."
+)
+
 
 def _vendor_user_response(vu: VendorUser) -> PortalUserResponse:
     return PortalUserResponse(
@@ -2623,6 +2649,7 @@ def _vendor_user_response(vu: VendorUser) -> PortalUserResponse:
         is_active=vu.is_active,
         must_change_password=vu.must_change_password,
         password_set=vu.hashed_password is not None,
+        erased=vendor_user_is_erased(vu),
         last_login_at=vu.last_login_at,
         created_at=vu.created_at,
     )
@@ -2702,10 +2729,23 @@ async def invite_vendor_portal_user(
     email = normalize_email(body.email)
     existing = (
         await db.execute(
-            select(VendorUser.id).where(email_matches(VendorUser.email, email)).limit(1)
+            select(VendorUser.vendor_id, VendorUser.is_active)
+            .where(email_matches(VendorUser.email, email))
+            .limit(1)
         )
-    ).scalar_one_or_none()
+    ).first()
     if existing:
+        # A deactivated login keeps its address, so the way back is to
+        # reactivate it. Said only for THIS vendor's own login, which the
+        # caller can already list; an address held under another vendor gets
+        # the same sentence as before.
+        if existing.vendor_id == vendor.id and not existing.is_active:
+            raise HTTPException(
+                status_code=409,
+                detail=coded_refusal(
+                    PORTAL_USER_DEACTIVATED, PORTAL_USER_DEACTIVATED_INVITE_MESSAGE
+                ),
+            )
         raise HTTPException(status_code=409, detail="A portal user with this email already exists.")
 
     # Nowhere to point the set-password link → refuse before creating anything.
@@ -2747,11 +2787,11 @@ async def invite_vendor_portal_user(
     await db.refresh(vu)
 
     # Provisioning a supplier credential is an access-control change, and it is
-    # the one end of the pair that had no record: `vendor_user.deleted` audits
-    # the revoke, so a portal account could be created, used to submit invoices
-    # and stage bank-detail changes, then deleted — and the trail would show
-    # only the deletion. Keyed on the VENDOR (the durable entity), matching the
-    # delete row, so both ends of the credential's life sit on the same trail.
+    # one that had no record: a portal account could be created, used to submit
+    # invoices and stage bank-detail changes, then removed — and the trail
+    # would show only the removal. Keyed on the VENDOR (the durable entity),
+    # matching `vendor_user.deactivated` / `.reactivated`, so every turn of the
+    # credential's life sits on the same trail.
     # PII-free by construction: the AP actor, the vendor and the new
     # `VendorUser` id — never the supplier's login address, and never the
     # set-password link (which is emailed, but must not be written into an
@@ -2808,11 +2848,28 @@ async def invite_vendor_portal_user(
     return PortalInviteResponse(user=_vendor_user_response(vu), portal_url=portal_url)
 
 
-@router.delete(
-    "/{vendor_id}/portal-users/{vendor_user_id}",
-    status_code=status.HTTP_204_NO_CONTENT,
+async def _lock_portal_user_or_404(
+    db: AsyncSession, vendor_id: uuid.UUID, vendor_user_id: uuid.UUID
+) -> VendorUser:
+    """This vendor's portal login, row-locked, so two clicks decide in turn and
+    a deactivation or reactivation is audited once."""
+    vu = (
+        await db.execute(
+            select(VendorUser)
+            .where(VendorUser.id == vendor_user_id, VendorUser.vendor_id == vendor_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if not vu:
+        raise HTTPException(status_code=404, detail="Portal user not found")
+    return vu
+
+
+@router.post(
+    "/{vendor_id}/portal-users/{vendor_user_id}/deactivate",
+    response_model=PortalUserResponse,
 )
-async def delete_vendor_portal_user(
+async def deactivate_vendor_portal_user(
     vendor_id: uuid.UUID,
     vendor_user_id: uuid.UUID,
     org_id: uuid.UUID = Depends(get_org_id),
@@ -2820,35 +2877,121 @@ async def delete_vendor_portal_user(
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
+    """Take a supplier's portal access away, keeping the login's row.
+
+    This is how AP removes a portal login: a person who left the supplier, an
+    invite sent to the wrong address, a mailbox the supplier says was
+    compromised. The row is kept, never deleted (`docs/decisions.md` §715):
+    chat messages, portal-submitted change requests and Privacy Policy
+    acknowledgements store this id with no foreign key, so a deleted row would
+    leave them naming nobody.
+
+    Access ends at once. Every portal request, sign-in, emailed link and
+    supplier notice already reads `is_active`; the login's sessions and
+    outstanding set-password links are ended as well, so nothing minted before
+    comes back with a reactivation. Idempotent: a login that is already
+    deactivated answers the same row and writes nothing.
+    """
     await ensure_in_entity_scope(
         db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
     )
-    result = await db.execute(
-        select(VendorUser).where(
-            VendorUser.id == vendor_user_id,
-            VendorUser.vendor_id == vendor_id,
+    vu = await _lock_portal_user_or_404(db, vendor_id, vendor_user_id)
+    if vu.is_active:
+        vu.is_active = False
+        # Keyed on the VENDOR, like the invite's row, so both ends of the
+        # credential's life sit on one trail. PII-free: ids only, never the
+        # supplier's login address.
+        await dispatch_audit(
+            db,
+            correlation_id=uuid.uuid4(),
+            organization_id=org_id,
+            actor_id=user.id,
+            action="vendor_user.deactivated",
+            entity_type="vendor",
+            entity_id=vendor_id,
+            details={"vendor_user_id": str(vu.id)},
         )
+        await db.commit()
+        await db.refresh(vu)
+
+    # After the commit, and on a repeat call too, so a retry finishes a cleanup
+    # that failed. Neither is what refuses the supplier: `is_active` is, on
+    # every request and at every link. A Redis failure must not 500 a
+    # deactivation that has happened; the reactivation repeats both as a
+    # required step, so nothing minted before it can come back.
+    try:
+        await revoke_user_sessions(vu.id)
+        await password_reset.revoke_outstanding_portal(vu.id)
+    except Exception:  # noqa: BLE001
+        logger.exception("Portal cleanup after deactivation failed (vendor_user=%s)", vu.id)
+
+    return _vendor_user_response(vu)
+
+
+@router.post(
+    "/{vendor_id}/portal-users/{vendor_user_id}/reactivate",
+    response_model=PortalUserResponse,
+)
+async def reactivate_vendor_portal_user(
+    vendor_id: uuid.UUID,
+    vendor_user_id: uuid.UUID,
+    org_id: uuid.UUID = Depends(get_org_id),
+    db: AsyncSession = Depends(get_tenant_db),
+    user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)),
+    entity_id: uuid.UUID | None = Depends(get_entity_id),
+):
+    """Give a deactivated portal login its access back: the same row, so its
+    history stays attached to one identity.
+
+    Refused for a login a privacy erasure redacted: its address and password
+    are gone, and erasure is not undone from here. The supplier signs in again
+    with the password they had; no session or emailed link from before the
+    deactivation works (both are ended here, before the login is reopened). A
+    login whose mailbox was compromised wants **Reset password** next, which
+    clears that password. Idempotent: an active login answers the same row and
+    writes nothing.
+    """
+    await ensure_in_entity_scope(
+        db, Vendor, vendor_id, entity_id, detail="Vendor not found", include_shared=True
     )
-    vu = result.scalar_one_or_none()
-    if not vu:
-        raise HTTPException(status_code=404, detail="Portal user not found")
-    # Revoking a supplier's portal credential is an access-control change, and
-    # it was the one that left no trace. Audited BEFORE the delete, and keyed on
-    # the VENDOR (the surviving entity) so the row remains reachable from the
-    # vendor's own trail once the user row is gone. PII-free: the vendor-user id
-    # only, never the supplier's login address.
+    vu = await _lock_portal_user_or_404(db, vendor_id, vendor_user_id)
+    if vendor_user_is_erased(vu):
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(PORTAL_USER_ERASED, PORTAL_USER_ERASED_MESSAGE),
+        )
+    if vu.is_active:
+        return _vendor_user_response(vu)
+
+    # Required, and before the login reopens: the deactivation's own cleanup is
+    # best-effort, so this is what guarantees a session or link minted before
+    # it stays dead. Nothing has changed if it fails.
+    try:
+        await revoke_user_sessions(vu.id)
+        await password_reset.revoke_outstanding_portal(vu.id)
+    except Exception as exc:  # noqa: BLE001
+        logger.exception("Portal reactivation refused: cleanup failed (vendor_user=%s)", vu.id)
+        raise HTTPException(
+            status_code=503,
+            detail=coded_refusal(
+                PORTAL_USER_REACTIVATE_UNAVAILABLE, PORTAL_USER_REACTIVATE_UNAVAILABLE_MESSAGE
+            ),
+        ) from exc
+
+    vu.is_active = True
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),
         organization_id=org_id,
         actor_id=user.id,
-        action="vendor_user.deleted",
+        action="vendor_user.reactivated",
         entity_type="vendor",
         entity_id=vendor_id,
         details={"vendor_user_id": str(vu.id)},
     )
-    await db.delete(vu)
     await db.commit()
+    await db.refresh(vu)
+    return _vendor_user_response(vu)
 
 
 @router.post(
@@ -2872,7 +3015,8 @@ async def reset_vendor_portal_user_password(
     that breaks anything referencing the old one (chat authorship, audit rows,
     the notification-preferences row) and forces the vendor to re-learn a new
     login. This resets the SAME row instead: same permission gate as
-    invite/delete (admin/ap_manager). The password is cleared — the old one
+    invite / deactivate (admin/ap_manager). A deactivated login is refused
+    (409 `portal_user_deactivated`): reactivate it first. The password is cleared — the old one
     stops working at once, with no separate "revoke" step — every portal
     session of the supplier is ended, and a single-use, expiring set-password
     link bound to this tenant is mailed to the portal user's own stored
@@ -2899,6 +3043,13 @@ async def reset_vendor_portal_user_password(
     vu = result.scalar_one_or_none()
     if not vu:
         raise HTTPException(status_code=404, detail="Portal user not found")
+    # A deactivated login cannot redeem a link (`_vendor_user_for_link`), so a
+    # reset would clear nothing useful and mail a link that does not work.
+    if not vu.is_active:
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(PORTAL_USER_DEACTIVATED, PORTAL_USER_DEACTIVATED_RESET_MESSAGE),
+        )
 
     require_link_base(org.slug, org.settings)
 

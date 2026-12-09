@@ -261,11 +261,12 @@ async def test_a_supplier_holding_their_own_credential_is_untouched(realdb, mk):
 
 
 @pytest.mark.asyncio
-async def test_deleting_the_portal_user_cannot_erase_the_evidence(realdb, mk, sent_mail):
-    """`DELETE /portal-users/{id}` carries no FK into `vendor_change_requests`,
-    so resolving the provisioner by join at approval time would let the
-    approver delete the identity first and walk their own request through.
-    The value is frozen onto the request at staging, so it survives."""
+async def test_removing_the_portal_user_cannot_erase_the_evidence(realdb, mk, sent_mail):
+    """The provisioner is frozen onto the request at staging, not resolved by
+    a join at approval time, so nothing the approver does to the portal login
+    afterwards changes it. Removing the login (a deactivation, decisions §715;
+    it used to be a delete, which no FK into `vendor_change_requests` stopped)
+    does not let them walk their own request through."""
     org_id = realdb.info(TENANT).org_id
     vendor_id = await _create_vendor(mk, org_id, name="Evidence Erasure Co")
     invited = await _invite(
@@ -279,8 +280,10 @@ async def test_deleting_the_portal_user_cannot_erase_the_evidence(realdb, mk, se
     req = await _pending_request(mk, vendor_id)
 
     async with realdb.client(key=TENANT, role="ap_manager") as client:
-        deleted = await client.delete(f"/api/vendors/{vendor_id}/portal-users/{vendor_user_id}")
-        assert deleted.status_code in (200, 204), deleted.text
+        removed = await client.post(
+            f"/api/vendors/{vendor_id}/portal-users/{vendor_user_id}/deactivate"
+        )
+        assert removed.status_code == 200, removed.text
         approve = await client.post(f"/api/vendors/change-requests/{req.id}/approve")
     assert approve.status_code == 403, approve.text
 

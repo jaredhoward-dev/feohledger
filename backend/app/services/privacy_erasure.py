@@ -190,6 +190,17 @@ _SCREEN_KEYS_KEPT = (RAW_RESPONSE_CATEGORIES_KEY, SCREENED_INPUTS_KEY, "match_fi
 SCREEN_ERASED_KEY = "_provider_payload_erased_at"
 
 
+def vendor_user_is_erased(vu: VendorUser) -> bool:
+    """Has an erasure tombstoned this portal login?
+
+    The tombstone address is the mark: nothing else on the row says so, and a
+    login AP merely deactivated keeps its real address. Read by the AP-side
+    reactivation (`api/vendors.py`), which must not hand an erased identity
+    back its access.
+    """
+    return vu.email.startswith("erased+") and vu.email.endswith("@redacted.invalid")
+
+
 def _redact_vendor_user(vu: VendorUser) -> bool:
     """Tombstone one portal user's PII and credentials. False if already done.
 
@@ -199,7 +210,7 @@ def _redact_vendor_user(vu: VendorUser) -> bool:
     credential, not the supplier, and the segregation-of-duties check on bank
     changes reads it (``models/vendor_user``).
     """
-    if vu.email.startswith("erased+") and vu.email.endswith("@redacted.invalid"):
+    if vendor_user_is_erased(vu):
         changed = False
     else:
         vu.email = _redacted_email(vu.id)

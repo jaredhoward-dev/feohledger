@@ -169,6 +169,9 @@ class PortalUserResponse(BaseModel):
     # it, so AP can tell a link that was never used from an account in use.
     # Whether one is set, never anything about it.
     password_set: bool = False
+    # A privacy erasure redacted this login: it stays deactivated for good, so
+    # the vendors page offers it neither Reactivate nor Reset password.
+    erased: bool = False
     last_login_at: datetime | None = None
     created_at: datetime
 
