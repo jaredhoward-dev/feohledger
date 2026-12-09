@@ -361,6 +361,8 @@ export const messages = {
 		"Les autorisations ajoutées à un rôle sont accordées à tous ceux qui le détiennent. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
 	'stepUpPrompt.hint.partnerAccessGrant':
 		"L’accès partenaire permet aux administrateurs de cet espace de créer et de gérer des espaces clients. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
+	'stepUpPrompt.hint.adminIndependenceConfirm': "Confirmer quelqu'un comme administrateur de cet espace de travail nécessite un second facteur. Saisissez un code actuel de votre application d'authentification ou utilisez une clé d'accès enregistrée.",
+	'stepUpPrompt.hint.configReconfirm': "Réactiver un paramètre suspendu nécessite un second facteur. Saisissez un code actuel de votre application d'authentification ou utilisez une clé d'accès enregistrée.",
 	'stepUpPrompt.hint.partnerChildProvision':
 		"Votre premier espace client demande un second facteur, pour qu'une simple inscription ne suffise pas à créer des espaces. Saisissez un code actuel de votre application d’authentification ou utilisez une clé d’accès enregistrée.",
 	'privacyDsar.includeBanking':
@@ -835,6 +837,8 @@ export const messages = {
 	'exceptions.description.erpDiscountCreditPendingUnidentified': "{erp} a enregistré le paiement de cette facture, mais elle y affiche encore {amount} restant dû. FeohLedger a peut-être comptabilisé un avoir pour cet escompte : recherchez « {marker} » avant d'en comptabiliser un.",
 	'exceptions.description.erpDiscountCreditPendingUnidentifiedUnnamed': "Votre ERP a enregistré le paiement de cette facture, mais elle y affiche encore {amount} restant dû. FeohLedger a peut-être comptabilisé un avoir pour cet escompte : recherchez « {marker} » avant d'en comptabiliser un.",
 	'exceptions.description.erpPaymentVoidWritebackFailed': "{erp} affiche toujours cette facture comme payée par un paiement annulé dans FeohLedger, car son annulation dans l'ERP a échoué. Annulez ce paiement dans l'ERP pour que les comptes concordent.",
+	'exceptions.description.erpPaymentWritebackDeferred': "{erp} n'a pas été informé des paiements effectués ici : ses identifiants sont suspendus jusqu'à leur confirmation dans Paramètres suspendus. Ces factures y restent ouvertes, ne les payez donc pas là-bas ; FeohLedger enregistre les paiements dès que les identifiants sont confirmés.",
+	'exceptions.description.erpPaymentWritebackDeferredUnnamed': "Votre ERP n'a pas été informé des paiements effectués ici : ses identifiants sont suspendus jusqu'à leur confirmation dans Paramètres suspendus. Ces factures y restent ouvertes, ne les payez donc pas là-bas ; FeohLedger enregistre les paiements dès que les identifiants sont confirmés.",
 	'exceptions.description.erpPaymentVoidWritebackFailedUnnamed': "Votre ERP affiche toujours cette facture comme payée par un paiement annulé dans FeohLedger, car son annulation dans l'ERP a échoué. Annulez ce paiement dans l'ERP pour que les comptes concordent.",
 	'exceptions.description.erpDiscountCreditStalled': "{erp} contient peut-être un avoir d'escompte pour paiement anticipé que FeohLedger a créé pour le paiement de cette facture sans pouvoir l'imputer ni l'annuler automatiquement. Recherchez-y l'avoir marqué « FeohLedger discount » avec l'identifiant de ce paiement, puis imputez-le ou supprimez-le pour que l'escompte ne soit compté qu'une fois.",
 	'exceptions.description.erpDiscountCreditStalledUnnamed': "Votre ERP contient peut-être un avoir d'escompte pour paiement anticipé que FeohLedger a créé pour le paiement de cette facture sans pouvoir l'imputer ni l'annuler automatiquement. Recherchez-y l'avoir marqué « FeohLedger discount » avec l'identifiant de ce paiement, puis imputez-le ou supprimez-le pour que l'escompte ne soit compté qu'une fois.",
@@ -5648,9 +5652,9 @@ export const messages = {
 	'vendors.toast.syncEmailHeldInvalid': "E-mail non modifié, car la valeur de l'ERP n'est pas une adresse e-mail : {names}.",
 	'vendors.toast.syncDeactivated': "{n, plural, one {# fournisseur désactivé} other {# fournisseurs désactivés}}, car l'ERP les a rendus inactifs.",
 	'erpSync.listingFetchFailed': "{provider} n'a pas pu être lu en entier, donc rien n'a été synchronisé. Réessayez dans quelques minutes.",
-	'erpSync.listingTruncated': "{provider} contient plus d'enregistrements qu'une synchronisation ne peut en lire, donc rien n'a été synchronisé. Contactez le support.",
+	'erpSync.listingTruncated': "{provider} contient plus d'enregistrements qu'une synchronisation ne peut en lire, donc rien n'a été synchronisé. Contactez le support ({supportEmail}).",
 	'erpSync.listingFetchFailedPartial': "{provider} n'a pas pu être lu en entier, donc seuls les enregistrements déjà liés {pages, plural, one {de la # page lue} other {des # pages lues}} ont été mis à jour ; rien n'a été lié, créé ni délié. Réessayez dans quelques minutes.",
-	'erpSync.listingTruncatedPartial': "{provider} contient plus d'enregistrements qu'une synchronisation ne peut en lire, donc seuls les enregistrements déjà liés {pages, plural, one {de la # page lue} other {des # pages lues}} ont été mis à jour ; rien n'a été lié, créé ni délié. Contactez le support.",
+	'erpSync.listingTruncatedPartial': "{provider} contient plus d'enregistrements qu'une synchronisation ne peut en lire, donc seuls les enregistrements déjà liés {pages, plural, one {de la # page lue} other {des # pages lues}} ont été mis à jour ; rien n'a été lié, créé ni délié. Contactez le support ({supportEmail}).",
 	'glAccounts.erpLink.needsDecision': "Décision requise",
 	'glAccounts.erpLink.choose': "Choisir le compte ERP",
 	'glAccounts.erpLink.chooseAria': "Choisir le compte ERP de {code}",
@@ -5874,4 +5878,5 @@ export const messages = {
 	'supplierChat.error.resolve': "Impossible de résoudre la conversation",
 	'supplierChat.error.reopen': "Impossible de rouvrir la conversation",
 	'supplierChat.error.download': "Échec du téléchargement",
+	'stepUpPrompt.hint.configDiscard': "Supprimer un paramètre suspendu demande un second facteur. Saisissez un code actuel de votre application d'authentification ou utilisez une clé d'accès enregistrée.",
 } satisfies Messages;

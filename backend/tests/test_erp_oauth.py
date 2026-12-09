@@ -839,7 +839,15 @@ async def test_callback_returns_to_the_platform_address_not_a_vanity_one(
 ):
     """A connect starts only from ``<slug>.<app domain>`` — that is where the
     admin's session is, so it is where the callback sends them back."""
-    await _set_settings(realdb, {"brand": {"tenant_url_template": "https://ap.acme-vanity.test"}})
+    await _set_settings(
+        realdb,
+        {
+            "brand": {
+                "tenant_url_template": "https://ap.acme-vanity.test",
+                "tenant_url_template_operator_set": True,
+            }
+        },
+    )
     provider.handler = lambda url, data: _resp(200, _token_body())
     state = _state_of(await _authorize(realdb))
     resp = await _callback(realdb, {"code": "c", "state": state, "realmId": REALM})
@@ -2737,6 +2745,49 @@ async def test_status_sync_now_refuses_a_connection_that_needs_reconnecting(real
         resp = await c.post("/api/organization/erp/oauth/status-sync")
     assert resp.status_code == 409
     assert resp.json()["detail"]["code"] == "status_sync_needs_reconnect"
+
+
+@pytest.mark.plan("scale")
+async def test_status_sync_now_refuses_a_suspended_erp_credential_before_auditing(
+    realdb, monkeypatch
+):
+    """A suspended ERP credential (§703): no pass could read anything, so the
+    POST answers the settings-review refusal (``credential_suspended``, block
+    ``erp``) before the audit row and the hourly allowance, and the status
+    states it; once confirmed, the pass runs."""
+    from app.services import erp_status_sync, rate_limit
+    from tests.test_card_leg_suspended_credential import (
+        _confirm_credentials,
+        _suspend_credential,
+    )
+
+    org_id = realdb.info("a").org_id
+    await _set_settings(realdb, {"erp": _config(_connected_block(org_id))})
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", True)
+    dispatch = AsyncMock(return_value=True)
+    monkeypatch.setattr(erp_status_sync, "dispatch_sync_org_now", dispatch)
+    limiter = AsyncMock()
+    monkeypatch.setattr(rate_limit, "check_rate_limit", limiter)
+    await _suspend_credential(realdb, org_id, "erp")
+
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post("/api/organization/erp/oauth/status-sync")
+    assert resp.status_code == 409
+    detail = resp.json()["detail"]
+    assert detail["code"] == "credential_suspended"
+    assert detail["params"] == {"block": "erp"}
+    dispatch.assert_not_awaited()
+    limiter.assert_not_awaited()
+    assert await _audit_actions(realdb) == []
+    body = await _status_body(realdb)
+    assert body["status_sync_available"] is False
+    assert body["status_sync_refusal"] == "credential_suspended"
+
+    await _confirm_credentials(realdb, org_id, realdb.info("a").users["admin"])
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post("/api/organization/erp/oauth/status-sync")
+    assert resp.status_code == 202, resp.text
+    dispatch.assert_awaited_once()
 
 
 @pytest.mark.plan("scale")

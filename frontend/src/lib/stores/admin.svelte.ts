@@ -1,4 +1,5 @@
 import type { AdminUser, PermissionCatalogEntry, Role } from '#lib/types/admin.ts';
+import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 import { api } from '#lib/api.ts';
 import { withSensitiveStepUp } from '#lib/stores/sensitiveStepUp.svelte.ts';
 import { appendUnique } from '#lib/utils/pagination.ts';
@@ -19,7 +20,8 @@ interface CreateUserResponse extends AdminUser {
  *  (`false` when the server could not revoke the user's sessions after the
  *  reset committed). */
 interface ResetUserPasswordResponse extends CreateUserResponse {
-	sessions_revoked: boolean;
+	/** `null` when no session was involved (a fresh link for someone not yet joined). */
+	sessions_revoked: boolean | null;
 }
 
 interface FetchUsersOptions {
@@ -209,16 +211,24 @@ function createAdminStore() {
 			email: string;
 			is_active: boolean;
 			role_names: string[];
-		}>
+		}>,
+		accountStepUp?: StepUpProof
 	): Promise<AdminUser> {
 		// Adding admin / ap_manager / cfo, or a custom role holding catalog
-		// permissions, asks for a second factor (decisions §678).
-		const updated = await withSensitiveStepUp('admin_role_grant', (stepUp) =>
-			api.patch<AdminUser>(
-				`/api/admin/users/${id}`,
-				stepUp ? { ...changes, step_up: stepUp } : changes
-			)
-		);
+		// permissions, asks for a second factor (decisions §678). The owner
+		// changing their own address brings the ACCOUNT step-up instead
+		// (`ui/AccountStepUpDialog`, decisions §703).
+		const updated = accountStepUp
+			? await api.patch<AdminUser>(`/api/admin/users/${id}`, {
+					...changes,
+					step_up: accountStepUp
+				})
+			: await withSensitiveStepUp('admin_role_grant', (stepUp) =>
+					api.patch<AdminUser>(
+						`/api/admin/users/${id}`,
+						stepUp ? { ...changes, step_up: stepUp } : changes
+					)
+				);
 		usersSequence.supersedeInFlight();
 		users = users.map((u) => (u.id === id ? updated : u));
 		return updated;
@@ -255,6 +265,23 @@ function createAdminStore() {
 		return api.post<{ revoked: number }>(`/api/admin/users/${id}/revoke-sessions`, {});
 	}
 
+	/**
+	 * Confirm a member as the client's own person (decisions §703): an admin a
+	 * partner's team onboarded then counts as independent. Only the owner or an
+	 * independent admin may (`403 independent_admin_required`); the second
+	 * factor is collected by the root step-up prompt. The row is replaced.
+	 */
+	async function confirmIndependent(id: string): Promise<AdminUser> {
+		const row = await withSensitiveStepUp('admin_independence_confirm', (stepUp) =>
+			api.post<AdminUser>(
+				`/api/admin/users/${id}/confirm-independent`,
+				stepUp ? { step_up: stepUp } : {}
+			)
+		);
+		users = users.map((u) => (u.id === id ? row : u));
+		return row;
+	}
+
 	async function deleteUser(id: string): Promise<void> {
 		await api.delete(`/api/admin/users/${id}`);
 		usersSequence.supersedeInFlight();
@@ -270,8 +297,7 @@ function createAdminStore() {
 			| 'forbidden'
 			| 'blocked'
 			| 'last_admin'
-			| 'audit_unavailable'
-			| 'shared_account';
+			| 'audit_unavailable';
 		references: {
 			open_invoice_assignments: number;
 			pending_approval_steps: number;
@@ -355,6 +381,7 @@ function createAdminStore() {
 		updateUser,
 		resetUserPassword,
 		revokeUserSessions,
+		confirmIndependent,
 		deleteUser,
 		bulkDeleteUsers,
 		createRole,

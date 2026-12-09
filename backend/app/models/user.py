@@ -194,9 +194,27 @@ class User(Base, TimestampMixin):
 
     @property
     def roles(self) -> list[Role]:
-        """The roles of the bound membership. There are no account-level roles."""
+        """The roles IN FORCE on the bound membership: what this person may
+        do in that workspace. There are no account-level roles.
+
+        Money roles HELD until the client confirms the person
+        (`memberships.roles_held_at`, decisions §703) are left out here, at
+        the source, so every authority read (permissions, approval links,
+        approver routing, delegation, notification routing) sees the hold
+        whoever loaded the person. `granted_roles` is the raw grant."""
         if self.membership is None:
             raise RuntimeError("User.roles read with no membership bound")
+        from app.models.membership import roles_in_force
+
+        return roles_in_force(self.membership)
+
+    @property
+    def granted_roles(self) -> list[Role]:
+        """Every role the bound membership was GRANTED, held or not: for the
+        roster, the role editor's diff, access reviews, the audit trail and a
+        data-subject export, never for deciding what the person may do."""
+        if self.membership is None:
+            raise RuntimeError("User.granted_roles read with no membership bound")
         return self.membership.roles
 
     # Transient (non-persisted) request-scoped cache of the user's effective

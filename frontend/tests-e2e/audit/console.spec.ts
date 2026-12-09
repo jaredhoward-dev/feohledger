@@ -179,3 +179,54 @@ test.describe('audit console (clerk RBAC)', () => {
 		await expect(page.locator('aside.sidebar a[href="/audit"]')).toHaveCount(0);
 	});
 });
+
+test.describe('audit console — rows that came through a partner', () => {
+	test('a via-partner row names the partner', async ({ page }) => {
+		// The export answered here with one row of each kind; that the backend
+		// writes `partner_name` on via-partner rows is pinned by
+		// `backend/tests/test_membership_invitations_reviews.py` (#614 Phase 3,
+		// admin review U3).
+		const row = (id: string, action: string, details: Record<string, unknown>) => ({
+			id,
+			correlation_id: '',
+			actor_id: null,
+			actor_name: 'Ada Admin',
+			actor_email: null,
+			action,
+			entity_type: 'auth',
+			entity_id: id,
+			details,
+			created_at: '2026-12-01T10:00:00+00:00'
+		});
+		await page.route(
+			(url) => url.pathname === '/api/audit/export',
+			(route) =>
+				route.fulfill({
+					json: [
+						row('00000000-0000-4000-8000-0000000007a1', 'user.invited', {
+							email: 'staff@firm.test',
+							role_names: ['ap_clerk'],
+							delivery: 'invitation',
+							via: 'partner',
+							partner_name: 'Northwind Bookkeeping'
+						}),
+						row('00000000-0000-4000-8000-0000000007a2', 'user.invited', {
+							email: 'new@acme.test',
+							role_names: ['ap_clerk'],
+							delivery: 'invitation',
+							via: 'admin'
+						})
+					]
+				})
+		);
+		await page.goto('/audit');
+		await page.getByRole('button', { name: 'Run query' }).click();
+
+		const rows = page.locator('.grid-container tbody tr');
+		await expect(rows).toHaveCount(2);
+		await expect(rows.nth(0).getByTestId('audit-via-partner')).toHaveText(
+			'Through partner Northwind Bookkeeping'
+		);
+		await expect(rows.nth(1).getByTestId('audit-via-partner')).toHaveCount(0);
+	});
+});

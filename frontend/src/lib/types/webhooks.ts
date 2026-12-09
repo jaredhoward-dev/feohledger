@@ -28,6 +28,9 @@ export const WEBHOOK_EVENT_TYPES: WebhookEventType[] = [
 
 export interface WebhookSubscription {
 	id: string;
+	/** Suspended until the owner or an independent admin confirms it; a save
+	 *  by any other admin answers true (decisions §703). */
+	paused?: boolean;
 	name: string;
 	target_url: string;
 	event_types: string[];

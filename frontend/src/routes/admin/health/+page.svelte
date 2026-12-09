@@ -149,6 +149,11 @@
 	{/snippet}
 
 	<p class="page-hint">{m('sweepHealth.intro')}</p>
+	{#if report?.erp_writebacks_deferred}
+		<p class="page-hint" role="status" data-testid="sweep-health-deferred-writebacks">
+			{m('org.suspendedConfig.deferredErpWritebacks', { n: report.erp_writebacks_deferred })}
+		</p>
+	{/if}
 
 	<!-- KPI row — rendered on EVERY state, never gated on the response.
 	     `docs/decisions.md` §125: an absent figure is a dash, and whether it is

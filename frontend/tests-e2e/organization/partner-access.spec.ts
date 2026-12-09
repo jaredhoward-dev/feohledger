@@ -76,7 +76,7 @@ test.describe('/organization — Partner access', () => {
 		const confirm = page.getByRole('dialog', { name: 'Turn on partner access?' });
 		await expect(confirm).toContainText('Create new client workspaces');
 		await expect(confirm).toContainText('once its admin gives you a link code');
-		await expect(confirm).toContainText('Only support can turn it off.');
+		await expect(confirm).toContainText('Only support (support@feohledger.com) can turn it off.');
 		// Nothing is sent until the confirm.
 		expect(posted).toEqual([]);
 		await confirm.getByTestId('partner-access-confirm').click();
@@ -153,7 +153,7 @@ test.describe('/organization — Partner access', () => {
 		const confirm = page.getByRole('dialog', { name: 'Turn on partner access?' });
 		await confirm.getByTestId('partner-access-confirm').click();
 		await expect(confirm.getByTestId('partner-access-failure')).toHaveText(
-			"This workspace is managed by a partner, so it can't become one itself. Contact support if your firm needs its own partner workspace."
+			"This workspace is managed by a partner, so it can't become one itself. Contact support (support@feohledger.com) if your firm needs its own partner workspace."
 		);
 		await expect(page.getByTestId('partner-access-on')).toHaveCount(0);
 	});
@@ -168,6 +168,6 @@ test.describe('/organization — Partner access', () => {
 		await expect(panel.getByTestId('partner-access-on')).toBeVisible();
 		await expect(panel.getByTestId('partner-access-open')).toBeVisible();
 		await expect(panel.getByTestId('partner-access-turn-on')).toHaveCount(0);
-		await expect(panel).toContainText('To turn it off, contact support.');
+		await expect(panel).toContainText('To turn it off, contact support (support@feohledger.com).');
 	});
 });

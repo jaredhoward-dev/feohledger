@@ -136,7 +136,7 @@ _EN: dict[str, str] = {
         "their partner account. They can now change its branding and unlink it. "
         "They cannot see its invoices, vendors or other data unless one of your "
         "administrators adds them as a user. If nobody here expected this, unlink "
-        "it by contacting support, and check who generated a link code in "
+        "it by contacting support at {support}, and check who generated a link code in "
         "Settings → Join a partner."
     ),
     "notif.open_run.label": "Open payment runs",
@@ -246,7 +246,7 @@ _DE: dict[str, str] = {
         "und die Verknüpfung lösen. Rechnungen, Lieferanten und andere Daten "
         "sieht er nur, wenn einer Ihrer Administratoren ihn als Benutzer "
         "hinzufügt. Wenn das hier niemand erwartet hat, lassen Sie die "
-        "Verknüpfung über den Support lösen und prüfen Sie unter Einstellungen → "
+        "Verknüpfung über den Support ({support}) lösen und prüfen Sie unter Einstellungen → "
         "Partner beitreten, wer einen Verknüpfungscode erstellt hat."
     ),
     "notif.open_run.label": "Zahlungsläufe öffnen",
@@ -367,7 +367,7 @@ _FR: dict[str, str] = {
         "image de marque et le détacher. Il ne voit ses factures, ses "
         "fournisseurs ni ses autres données que si l'un de vos administrateurs "
         "l'ajoute comme utilisateur. Si personne ici ne s'y attendait, faites-le "
-        "détacher en contactant le support, et vérifiez qui a généré un code de "
+        "détacher en contactant le support ({support}), et vérifiez qui a généré un code de "
         "liaison dans Paramètres → Rejoindre un partenaire."
     ),
     "notif.open_run.label": "Ouvrir les lots de paiements",
@@ -486,7 +486,7 @@ _ES: dict[str, str] = {
         "{workspace}, a su cuenta de socio. Ahora puede cambiar su marca y "
         "desvincularlo. No ve sus facturas, proveedores ni otros datos salvo que "
         "uno de sus administradores lo añada como usuario. Si nadie aquí lo "
-        "esperaba, pida a soporte que lo desvincule y revise quién generó un "
+        "esperaba, pida a soporte ({support}) que lo desvincule y revise quién generó un "
         "código de vinculación en Configuración → Unirse a un socio."
     ),
     "notif.open_run.label": "Abrir lotes de pago",
@@ -601,7 +601,7 @@ _PT_BR: dict[str, str] = {
         "{workspace}, à conta de parceiro dele. Agora ele pode alterar a marca e "
         "desvinculá-lo. Ele não vê faturas, fornecedores nem outros dados, a "
         "menos que um dos seus administradores o adicione como usuário. Se "
-        "ninguém aqui esperava isso, peça ao suporte para desvincular e verifique "
+        "ninguém aqui esperava isso, peça ao suporte ({support}) para desvincular e verifique "
         "quem gerou um código de vínculo em Configurações → Entrar em um "
         "parceiro."
     ),
@@ -713,7 +713,7 @@ _JA: dict[str, str] = {
         "{partner} の管理者が、このワークスペース（{workspace}）を自"
         "社のパートナーアカウントに連携しました。今後はブランド設定の変更と連携の解除がで"
         "きます。貴社の管理者がユーザーとして追加しない限り、請求書・仕入先などのデータは"
-        "見られません。心当たりがない場合は、サポートに連携の解除を依頼し、設定 → パー"
+        "見られません。心当たりがない場合は、サポート（{support}）に連携の解除を依頼し、設定 → パー"
         "トナーに参加 でリンクコードを発行した人を確認してください。"
     ),
     "notif.open_run.label": "支払いバッチを開く",
@@ -812,6 +812,11 @@ def translate(key: str, locale: str | None = None, /, **params: object) -> str:
     template = catalogue.get(key)
     if template is None:
         template = _EN.get(key, key)
+    if "{support}" in template:
+        # The platform's support contact, wherever a message names support.
+        from app.config import settings
+
+        params = {"support": settings.support_email, **params}
     if not params:
         return template
     return template.format_map(_DefaultDict(params))

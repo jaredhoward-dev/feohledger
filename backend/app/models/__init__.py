@@ -7,6 +7,7 @@ from app.models.assistant import (
     Conversation,
     ConversationMessage,
 )
+from app.models.audit_outbox import AuditOutbox
 from app.models.bank_reconciliation import BankStatement, BankTransaction
 from app.models.base import Base
 from app.models.billing import Plan, Subscription, SubscriptionAudit
@@ -36,8 +37,10 @@ from app.models.invoice import Invoice, InvoiceExtractionResult, InvoiceLineItem
 from app.models.invoice_embedding import InvoiceEmbedding
 from app.models.legal_acceptance import LegalAcceptance
 from app.models.membership import Membership
+from app.models.membership_invitation import MembershipInvitation
 from app.models.notification import Notification
 from app.models.organization import Organization
+from app.models.owner_claim import OwnerClaim
 from app.models.payment import Payment, PaymentRun, PaymentSchedule
 from app.models.pending_object_deletion import PendingObjectDeletion
 from app.models.peppol_transmission import PeppolTransmission
@@ -97,6 +100,7 @@ from app.models.webhook import WebhookDelivery, WebhookSubscription
 from app.models.workflow import AuditLog, WorkflowDefinition, WorkflowInstance, WorkflowStep
 from app.models.workflow_experiment import WorkflowExperiment
 from app.models.workspace_closure import WorkspaceClosure
+from app.models.workspace_config_write import WorkspaceConfigWrite
 
 __all__ = [
     "Base",
@@ -106,16 +110,20 @@ __all__ = [
     "Plan",
     "Subscription",
     "SubscriptionAudit",
+    "AuditOutbox",
     "Organization",
+    "OwnerClaim",
     "ProviderCredential",
     "User",
     "Role",
     "UserRole",
     "Membership",
+    "MembershipInvitation",
     "WebAuthnCredential",
     "WebhookSubscription",
     "WebhookDelivery",
     "WorkspaceClosure",
+    "WorkspaceConfigWrite",
     "SubprocessorNotice",
     "LegalAcceptance",
     # Tenant-scoped models

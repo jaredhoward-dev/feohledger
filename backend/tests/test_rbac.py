@@ -297,6 +297,16 @@ PUBLIC_BY_DESIGN: tuple[PublicProbe, ...] = (
         needs_db=True,
     ),
     PublicProbe(
+        "GET",
+        "/custom-domain-status",
+        "/api/custom-domain-status",
+        "Whether the request's own Host is a paused custom domain, and its "
+        "workspace's platform address (decisions §703): a paused vanity host's "
+        "page shows it to visitors who, by definition, cannot sign in there. "
+        "Answers only for the caller's own host.",
+        needs_db=True,
+    ),
+    PublicProbe(
         "POST",
         "/workspace-lookup",
         "/api/workspace-lookup",

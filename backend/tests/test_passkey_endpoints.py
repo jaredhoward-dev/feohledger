@@ -23,6 +23,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+from tests.members import membership_double
 from tests.sealed_fakes import sealed_user_seed
 from tests.test_webauthn import RP_ID, SoftAuthenticator, _challenge_from_options
 
@@ -31,11 +32,21 @@ from tests.test_webauthn import RP_ID, SoftAuthenticator, _challenge_from_option
 pytestmark = pytest.mark.usefixtures("no_auth_audit_write")
 
 
+@pytest.fixture(autouse=True)
+def _sole_workspace_account(monkeypatch):
+    """These accounts belong to one workspace. The fake session cannot count
+    memberships, and a first factor on a shared account asks for the
+    password first (#614 Phase 3, decisions §703), so answer the count."""
+    from unittest.mock import AsyncMock
+
+    monkeypatch.setattr("app.api.auth.membership_count", AsyncMock(return_value=1))
+
+
 def _fake_user(*, mfa_enabled: bool = False):
     user_id, org_id = uuid.uuid4(), uuid.uuid4()
     # Acting through its home membership (#614 Phase 2): `workspace_id` and
     # `roles` are that membership's, as on a resolved request user.
-    membership = SimpleNamespace(
+    membership = membership_double(
         id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True, roles=[]
     )
     return SimpleNamespace(

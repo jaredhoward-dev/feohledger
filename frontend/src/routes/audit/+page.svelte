@@ -397,6 +397,11 @@
 							<span class="action-label">{actionLabel}</span>
 						{/if}
 						<code class="action-token" data-testid="audit-action-token">{entry.action}</code>
+						{#if typeof entry.details?.partner_name === 'string' && entry.details.partner_name}
+							<span class="via-partner" data-testid="audit-via-partner"
+								>{m('audit.viaPartner', { partner: entry.details.partner_name })}</span
+							>
+						{/if}
 					</td>
 					<td>{entry.entity_type ?? ''}{entry.entity_id ? ` · ${entry.entity_id.slice(0, 8)}` : ''}</td>
 					<td>{entry.actor_name ?? entry.actor_email ?? '—'}</td>
@@ -743,6 +748,10 @@
 		font-size: 0.8em;
 		color: var(--text-muted);
 		overflow-wrap: anywhere;
+	}
+	.via-partner {
+		display: block;
+		font-size: 0.85em;
 	}
 
 	/* --- Approval-signature verification panel --- */

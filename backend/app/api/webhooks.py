@@ -34,6 +34,7 @@ from app.models.webhook import (
     WebhookDelivery,
     WebhookSubscription,
 )
+from app.services import config_suspension
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.billing.plan_catalog import FEATURE_PUBLIC_API
 from app.services.webhooks.rotation import (
@@ -152,6 +153,19 @@ class SubscriptionResponse(BaseModel):
     # only remember the window for the life of one page view, which is precisely
     # when someone is away pasting the new secret into another system.
     previous_secret_expires_at: datetime | None = None
+    #: Suspended because a partner's team member who last configured it left
+    #: (decisions §703): it delivers nothing until the workspace's owner or
+    #: one of its independent admins confirms it. A save by any other admin
+    #: answers ``true`` here: it stays paused.
+    paused: bool = False
+
+
+async def _out(db: AsyncSession, org_id: uuid.UUID, row) -> SubscriptionResponse:
+    out = SubscriptionResponse.model_validate(row)
+    out.paused = await config_suspension.is_suspended(
+        db, org_id, config_suspension.KIND_WEBHOOK, str(row.id)
+    )
+    return out
 
 
 class SubscriptionCreatedResponse(BaseModel):
@@ -181,6 +195,17 @@ class DeliveryResponse(BaseModel):
 # ---------------------------------------------------------------------------
 
 
+def _target_label(url: str | None) -> str | None:
+    """A subscription's on-screen name in the suspended-settings list: the
+    target's host only (a URL's path or query may carry a token)."""
+    from urllib.parse import urlsplit
+
+    try:
+        return urlsplit(url or "").hostname
+    except ValueError:
+        return None
+
+
 @router.post("", response_model=SubscriptionCreatedResponse, status_code=status.HTTP_201_CREATED)
 async def create_subscription(
     body: CreateSubscriptionRequest,
@@ -206,6 +231,17 @@ async def create_subscription(
         active=True,
     )
     db.add(row)
+    await db.flush()
+    # Who pointed deliveries here, for the partner-leaver suspension (§703).
+    await config_suspension.record_write(
+        db,
+        org_id=org.id,
+        kind=config_suspension.KIND_WEBHOOK,
+        item_key=str(sub_id),
+        writer=user,
+        label=_target_label(body.target_url),
+        replaces_all=True,
+    )
     await db.commit()
     await db.refresh(row)
 
@@ -221,7 +257,7 @@ async def create_subscription(
         },
     )
     return SubscriptionCreatedResponse(
-        subscription=SubscriptionResponse.model_validate(row),
+        subscription=await _out(db, org.id, row),
         signing_secret=secret,
     )
 
@@ -243,7 +279,11 @@ async def list_subscriptions(
         .scalars()
         .all()
     )
-    return [SubscriptionResponse.model_validate(r) for r in rows]
+    paused = await config_suspension.suspended_keys(db, org.id, config_suspension.KIND_WEBHOOK)
+    return [
+        SubscriptionResponse.model_validate(r).model_copy(update={"paused": str(r.id) in paused})
+        for r in rows
+    ]
 
 
 async def _get_owned_subscription(
@@ -299,19 +339,30 @@ async def update_subscription(
         await _require_public_target(body.target_url)
     row = await _get_owned_subscription(db, sub_id, org.id)
     changed: dict = {}
-    if body.name is not None:
+    if body.name is not None and body.name != row.name:
         row.name = body.name
         changed["name"] = body.name
-    if body.target_url is not None:
+    if body.target_url is not None and body.target_url != row.target_url:
         row.target_url = body.target_url
         changed["target_url_changed"] = True  # never log the URL value (may carry a token)
-    if body.event_types is not None:
+    if body.event_types is not None and body.event_types != row.event_types:
         row.event_types = body.event_types
         changed["event_types"] = body.event_types
-    if body.active is not None:
+    if body.active is not None and body.active != row.active:
         row.active = body.active
         changed["active"] = body.active
     if changed:
+        if set(changed) != {"active"} or body.active:
+            # Anything but switching it off is a write of where and what it
+            # delivers (§703): its writer is this caller now.
+            await config_suspension.record_write(
+                db,
+                org_id=org.id,
+                kind=config_suspension.KIND_WEBHOOK,
+                item_key=str(row.id),
+                writer=user,
+                label=_target_label(row.target_url),
+            )
         await db.commit()
         await db.refresh(row)
         await dispatch_auth_audit(
@@ -321,7 +372,7 @@ async def update_subscription(
             entity_id=row.id,
             details=changed,
         )
-    return SubscriptionResponse.model_validate(row)
+    return await _out(db, org.id, row)
 
 
 class RotateSecretRequest(BaseModel):
@@ -392,6 +443,14 @@ async def rotate_subscription_secret(
     row.secret_prefix = result.secret_prefix
     row.previous_signing_secret = result.previous_secret
     row.previous_secret_expires_at = result.previous_expires_at
+    await config_suspension.record_write(
+        db,
+        org_id=org.id,
+        kind=config_suspension.KIND_WEBHOOK,
+        item_key=str(row.id),
+        writer=user,
+        label=_target_label(row.target_url),
+    )
     await db.commit()
     await db.refresh(row)
 
@@ -412,7 +471,7 @@ async def rotate_subscription_secret(
         },
     )
     return SecretRotatedResponse(
-        subscription=SubscriptionResponse.model_validate(row),
+        subscription=await _out(db, org.id, row),
         signing_secret=result.plaintext_secret,
         previous_secret_expires_at=result.previous_expires_at,
     )
@@ -427,6 +486,9 @@ async def delete_subscription(
 ) -> None:
     row = await _get_owned_subscription(db, sub_id, org.id)
     await db.delete(row)  # CASCADE removes its deliveries
+    await config_suspension.record_removed(
+        db, org_id=org.id, kind=config_suspension.KIND_WEBHOOK, item_key=str(row.id)
+    )
     await db.commit()
     await dispatch_auth_audit(
         organization_id=org.id,

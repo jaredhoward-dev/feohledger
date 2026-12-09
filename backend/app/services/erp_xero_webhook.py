@@ -123,7 +123,8 @@ async def process_xero_event(event: XeroEvent) -> None:
     Every refusal is a decision, not a failure, and does nothing: an
     organisation no tenant is connected to (or one whose tenant has moved to
     another ERP), and a tenant the sweep itself would skip (status sync off,
-    a connection that needs reconnecting): ``status_sync_now_refusal``, the
+    a connection that needs reconnecting, a suspended ERP credential, §703):
+    ``status_sync_now_refusal``, the
     rule the on-request pass and the sweep share."""
     from app.services import erp_status_sync
 

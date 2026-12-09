@@ -19,6 +19,10 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from fastapi import HTTPException
 
+# The card adapter is built only once the cards credential reads as not
+# suspended (decisions §703); that lookup is a control-plane query.
+pytestmark = pytest.mark.usefixtures("credentials_not_suspended")
+
 
 def _card_row():
     return SimpleNamespace(

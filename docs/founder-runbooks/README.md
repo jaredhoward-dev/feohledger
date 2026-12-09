@@ -40,6 +40,15 @@ PER TRIGGER
 workspace themselves (decisions §306), but its backup dumps are yours to
 remove within the DPA's 60 days. Check the queue weekly.
 
+**Paused settings left for days.** When a workspace's admins see the
+paused-settings banner and leave a provider credential suspended for more
+than a few days, follow up with its owner: payment status webhooks are
+answered 503 meanwhile and the reconciler does not poll, and a processor may
+disable an endpoint after a long run of failures. After the confirmation,
+check the processor's (and ERP's) dashboard that the webhook endpoint is
+still enabled (`docs/user-management.md` § Independent admins and suspended
+settings).
+
 `sso-break-glass.md` is per-incident too: the verified, audited way to
 reopen password sign-in for a tenant whose required identity provider has
 stopped working. Read it before the first tenant turns **Require SSO** on.

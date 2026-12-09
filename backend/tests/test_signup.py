@@ -1222,17 +1222,21 @@ async def test_complete_refuses_an_address_that_already_has_an_account(
     assert url.startswith(f"http://{realdb.info('a').slug}.")
     assert "/login?email=" in url
     assert slug not in url
-    assert url in detail["message"]
+    # The way on (#614 Phase 3, decisions §703): sign in to that account, on
+    # its own workspace, and continue there. Proving the mailbox is not
+    # proving the account, so nothing was provisioned yet.
+    continue_url = detail["params"]["continue_url"]
+    assert continue_url.startswith(f"http://{realdb.info('a').slug}.")
+    assert continue_url.endswith(f"/signup/continue?token={token}")
     provision.assert_not_awaited()
     assert capture.sent == []
 
-    # The link is spent, so it can never run provisioning again…
+    # The link is NOT spent: the continuation spends it.
     row = await _verification_row(realdb, token)
-    assert row.consumed_at is not None
-    assert row.meta["outcome"] == "email_has_workspace"
+    assert row.consumed_at is None
 
-    # …and re-opening it (a reload, a second tab) states the same refusal
-    # rather than "invalid link, sign up again".
+    # Re-opening it (a reload, a second tab) states the same answer rather
+    # than "invalid link, sign up again".
     async with realdb.client(key="a", role=None) as c:
         again = await c.post("/api/signup/complete", json={"token": token})
     assert again.status_code == 409
@@ -1284,7 +1288,9 @@ async def test_an_account_created_mid_provisioning_leaves_no_database_and_a_code
     assert signup_logs, "the refusal is logged (slug only)"
     assert email.lower() not in signup_logs.lower()
     assert not any(r.exc_info for r in caplog.records if r.name == "app.api.signup")
-    assert (await _verification_row(realdb, token)).consumed_at is not None
+    # Unspent, so the person can sign in to that account and continue
+    # (#614 Phase 3, decisions §703).
+    assert (await _verification_row(realdb, token)).consumed_at is None
 
     conn = await asyncpg.connect(**tenant_provisioning._parse_maintenance_dsn())
     try:
@@ -1759,3 +1765,300 @@ async def test_signup_still_completes_when_the_grant_fails_for_any_reason(
     assert resp.json()["partner_access"] is False
     assert resp.json()["set_password_url"]
     assert await _b_is_partner(realdb) is False
+
+
+# ---------------------------------------------------------------------------
+# POST /api/signup/continue — an existing account creates another workspace
+# (#614 Phase 3, decisions §703)
+# ---------------------------------------------------------------------------
+
+
+async def _session_for(realdb, key: str, role: str) -> str:
+    from app.api.deps import create_access_token
+    from app.models.membership import Membership
+
+    info = realdb.info(key)
+    async with realdb.control_sessionmaker()() as s:
+        mid = (
+            await s.execute(
+                select(Membership.id).where(
+                    Membership.user_id == info.users[role],
+                    Membership.organization_id == info.org_id,
+                )
+            )
+        ).scalar_one()
+    return create_access_token(info.users[role], info.org_id, mid)
+
+
+async def test_continue_requires_the_signed_in_account_the_signup_is_for(
+    realdb, monkeypatch, cleanup_signup
+):
+    """Proving the mailbox is not proving the account: no session, or a session
+    of ANY other account, is the uniform 410 and nothing is provisioned."""
+    from app.api import signup as signup_mod
+
+    slugs, _ = cleanup_signup
+    slug = _unique_slug()
+    slugs.append(slug)
+    token = await _seed_verification(realdb, slug=slug, email=realdb.email("a", "ap_clerk"))
+    provision = AsyncMock()
+    monkeypatch.setattr(signup_mod, "provision_tenant", provision)
+
+    async with realdb.client(key="a", role=None) as c:
+        anon = await c.post("/api/signup/continue", json={"token": token})
+    assert anon.status_code == 401
+
+    other = await _session_for(realdb, "a", "admin")
+    async with realdb.client(key="a", role=None) as c:
+        c.headers["Authorization"] = f"Bearer {other}"
+        wrong = await c.post("/api/signup/continue", json={"token": token})
+    assert wrong.status_code == 410
+    provision.assert_not_awaited()
+    assert (await _verification_row(realdb, token)).consumed_at is None
+
+
+async def test_continue_creates_the_workspace_as_a_membership_of_the_account(
+    realdb, monkeypatch, cleanup_signup
+):
+    from app.api import signup as signup_mod
+
+    slugs, _ = cleanup_signup
+    slug = _unique_slug()
+    slugs.append(slug)
+    user_id = realdb.info("a").users["ap_clerk"]
+    token = await _seed_verification(realdb, slug=slug, email=realdb.email("a", "ap_clerk"))
+    provision = _provision_mock(user_id, realdb.info("b").org_id)
+    monkeypatch.setattr(signup_mod, "provision_tenant", provision)
+
+    session = await _session_for(realdb, "a", "ap_clerk")
+    async with realdb.client(key="a", role=None) as c:
+        c.headers["Authorization"] = f"Bearer {session}"
+        resp = await c.post("/api/signup/continue", json={"token": token})
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert body["slug"] == slug
+        # No credential: the account already has its own.
+        assert body["set_password_url"] is None
+        assert resp.headers["cache-control"] == "no-store"
+        # Spent: a second continuation is the uniform 410.
+        again = await c.post("/api/signup/continue", json={"token": token})
+        assert again.status_code == 410
+
+    provision.assert_awaited_once()
+    kwargs = provision.await_args.kwargs
+    assert kwargs["existing_user_id"] == user_id
+    assert kwargs["slug"] == slug
+    row = await _verification_row(realdb, token)
+    assert row.consumed_at is not None
+    assert row.meta["outcome"] == "existing_account"
+
+
+async def test_continue_refuses_spent_expired_unknown_and_mismatched_tokens(
+    realdb, monkeypatch, cleanup_signup
+):
+    """Item 20 (test-gap review): every token this account may not use is the
+    uniform 410, and a slug taken since /complete is the slug 409; nothing is
+    provisioned in any case."""
+    from app.api import signup as signup_mod
+
+    slugs, _ = cleanup_signup
+    provision = AsyncMock()
+    monkeypatch.setattr(signup_mod, "provision_tenant", provision)
+    me = realdb.email("a", "ap_clerk")
+    tokens = {}
+    for case, kwargs in (
+        ("spent", {"email": me, "consumed": True}),
+        ("expired", {"email": me, "expired": True}),
+        ("mismatched", {"email": realdb.email("a", "cfo")}),
+    ):
+        slug = _unique_slug()
+        slugs.append(slug)
+        tokens[case] = await _seed_verification(realdb, slug=slug, **kwargs)
+    tokens["unknown"] = uuid.uuid4().hex
+    taken = await _seed_verification(realdb, slug=realdb.info("b").slug, email=me)
+
+    session = await _session_for(realdb, "a", "ap_clerk")
+    async with realdb.client(key="a", role=None) as c:
+        c.headers["Authorization"] = f"Bearer {session}"
+        for case, token in tokens.items():
+            r = await c.post("/api/signup/continue", json={"token": token})
+            assert r.status_code == 410, (case, r.text)
+        r = await c.post("/api/signup/continue", json={"token": taken})
+        assert r.status_code == 409, r.text
+    provision.assert_not_awaited()
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(delete(EmailVerification).where(EmailVerification.token == taken))
+        await s.commit()
+
+
+async def test_continue_with_the_real_provisioner(realdb, monkeypatch, cleanup_signup):
+    """Item 21: the real `provision_tenant`, no mock. The account becomes the
+    new workspace's admin through a membership, nothing about the account
+    changes, `user.workspace_created` and the acceptance land in the NEW
+    workspace's trail only, and the person then signs in on its page."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    import app.services.tenant_provisioning as tp
+    from app.database import _make_tenant_url
+    from app.models.legal_acceptance import LegalAcceptance
+    from app.models.membership import Membership
+    from app.models.user import UserRole
+    from app.models.workflow import AuditLog
+    from app.utils.jwt_hs256 import decode
+    from tests.test_session_management import FakeRedis
+    from tests.test_tenant_provisioning import _drop_database
+
+    fake = FakeRedis()
+
+    async def _get_redis():
+        return fake
+
+    monkeypatch.setattr("app.redis.get_redis", _get_redis)
+    engine = create_async_engine(realdb.control_db_url())
+    monkeypatch.setattr(tp, "control_session_factory", async_sessionmaker(engine))
+
+    slugs, _ = cleanup_signup
+    slug = _unique_slug()
+    slugs.append(slug)
+    a = realdb.info("a")
+    user_id = a.users["ap_clerk"]
+    async with realdb.control_sessionmaker()() as s:
+        before = await s.get(User, user_id)
+        snapshot = (before.email, before.full_name, before.organization_id, before.hashed_password)
+    token = await _seed_verification(realdb, slug=slug, email=realdb.email("a", "ap_clerk"))
+    a_rows_before = None
+    async with realdb.sessionmaker("a")() as s:
+        a_rows_before = (
+            await s.execute(select(AuditLog).where(AuditLog.action == "user.workspace_created"))
+        ).all()
+    new_org_id = None
+    try:
+        session = await _session_for(realdb, "a", "ap_clerk")
+        async with realdb.client(key="a", role=None) as c:
+            c.headers["Authorization"] = f"Bearer {session}"
+            r = await c.post("/api/signup/continue", json={"token": token})
+            assert r.status_code == 200, r.text
+        async with realdb.control_sessionmaker()() as s:
+            org = (
+                await s.execute(select(Organization).where(Organization.slug == slug))
+            ).scalar_one()
+            new_org_id = org.id
+            after = await s.get(User, user_id)
+            assert (
+                after.email,
+                after.full_name,
+                after.organization_id,
+                after.hashed_password,
+            ) == snapshot
+            membership = (
+                await s.execute(
+                    select(Membership).where(
+                        Membership.user_id == user_id, Membership.organization_id == org.id
+                    )
+                )
+            ).scalar_one()
+            await s.refresh(membership, ["roles"])
+            assert [r.name for r in membership.roles] == ["admin"]
+            # Acceptance is the person's, one row per document version
+            # (`uq_legal_acceptances_user_doc_version`): this account accepted
+            # the versions in force already, so the record stands and is
+            # audited again in the new workspace below.
+            accepted = (
+                await s.execute(select(LegalAcceptance).where(LegalAcceptance.user_id == user_id))
+            ).all()
+            assert accepted
+        new_engine = create_async_engine(_make_tenant_url(f"feoh_{slug}"))
+        try:
+            async with async_sessionmaker(new_engine)() as s:
+                rows = (
+                    (
+                        await s.execute(
+                            select(AuditLog.action).where(
+                                AuditLog.action.in_(
+                                    ["user.workspace_created", "auth.legal.accepted"]
+                                )
+                            )
+                        )
+                    )
+                    .scalars()
+                    .all()
+                )
+            assert sorted(rows) == ["auth.legal.accepted", "user.workspace_created"]
+        finally:
+            await new_engine.dispose()
+        async with realdb.sessionmaker("a")() as s:
+            assert (
+                await s.execute(select(AuditLog).where(AuditLog.action == "user.workspace_created"))
+            ).all() == a_rows_before
+
+        # A clean sign-in on the new workspace's page lands in its membership.
+        async with realdb.client(key="a", role=None) as c:
+            c.headers["X-Tenant-Slug"] = slug
+            login = await c.post(
+                "/api/auth/login",
+                json={"email": realdb.email("a", "ap_clerk"), "password": "Passw0rd!xyz"},
+            )
+        assert login.status_code == 200, login.text
+        claims = decode(login.json()["access_token"])
+        assert claims["org"] == str(new_org_id)
+        assert claims["mid"] == str(membership.id)
+    finally:
+        if new_org_id is not None:
+            async with realdb.control_sessionmaker()() as s:
+                mids = select(Membership.id).where(Membership.organization_id == new_org_id)
+                await s.execute(delete(UserRole).where(UserRole.membership_id.in_(mids)))
+                await s.execute(delete(Membership).where(Membership.organization_id == new_org_id))
+                await s.execute(
+                    delete(LegalAcceptance).where(LegalAcceptance.organization_id == new_org_id)
+                )
+                await s.commit()
+            await _drop_database(f"feoh_{slug}")
+        await engine.dispose()
+
+
+async def test_an_account_with_no_active_membership_is_not_revived_by_signup(
+    realdb, monkeypatch, cleanup_signup
+):
+    """Item 22, as decided after the security review (§703): an account no
+    workspace has any more is never attached to a new workspace by a signup
+    and never sent a set-password link (the forgot-password rule). The answer
+    says what to do instead, and nothing is provisioned."""
+    from app.api import signup as signup_mod
+
+    slugs, _ = cleanup_signup
+    slug = _unique_slug()
+    slugs.append(slug)
+    a = realdb.info("a")
+    user_id = uuid.uuid4()
+    email = f"orphan-{user_id.hex[:8]}@example.test"
+    async with realdb.control_sessionmaker()() as s:
+        user = User(
+            id=user_id,
+            email=email,
+            full_name="Removed Everywhere",
+            hashed_password=None,
+            organization_id=a.org_id,
+            is_active=True,
+            must_change_password=False,
+        )
+        s.add(user)
+        await s.flush()
+        await add_member(s, user, is_active=False)
+        await s.commit()
+    provision = AsyncMock()
+    monkeypatch.setattr(signup_mod, "provision_tenant", provision)
+    capture = _CaptureAdapter()
+    monkeypatch.setattr(signup_mod, "get_email_adapter", lambda: capture)
+    token = await _seed_verification(realdb, slug=slug, email=email)
+    try:
+        async with realdb.client(key="a", role=None) as c:
+            r = await c.post("/api/signup/complete", json={"token": token})
+        assert r.status_code == 409, r.text
+        assert r.json()["detail"]["code"] == "signup_email_account_removed"
+        assert "set_password_url" not in r.text
+        provision.assert_not_awaited()
+        assert capture.sent == []
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(User).where(User.id == user_id))
+            await s.commit()

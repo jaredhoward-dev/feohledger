@@ -348,7 +348,8 @@ async def test_detach_unlinks_and_audits(realdb, partner_key):
     try:
         async with realdb.client(key="a", role="admin") as c:
             resp = await c.delete(f"/api/partner/children/{realdb.info('b').org_id}")
-        assert resp.status_code == 204
+        assert resp.status_code == 200
+        assert resp.json() == {"members_ended": 0, "invitations_withdrawn": 0}
         assert await _parent_of(realdb, "b") is None
 
         assert await _audit_rows(realdb, "a", "partner.child_detached")

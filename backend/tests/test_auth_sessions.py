@@ -28,7 +28,9 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
+from app.models.user import User
 from app.utils import jwt_hs256
+from tests.members import membership_double
 from tests.test_session_management import FakeRedis
 
 # Mock-DB tests: session revocation writes an auth audit row through its own control-plane/tenant
@@ -36,6 +38,11 @@ from tests.test_session_management import FakeRedis
 pytestmark = pytest.mark.usefixtures("no_auth_audit_write")
 
 ORG_ID = uuid.uuid4()
+
+
+#: A membership its person has already signed in through (#614 Phase 3: the
+#: first sign-in stamps `accepted_at`, which the auth resolver reads).
+_JOINED = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -134,11 +141,17 @@ async def test_get_current_user_stashes_the_requesting_jti():
             "exp": datetime.now(UTC) + timedelta(seconds=300),
         },
     )
-    fake_user = SimpleNamespace(id=uuid.uuid4(), is_active=True, organization_id=ORG_ID)
+    # A real (transient) account: the resolver reads its `roles` property.
+    fake_user = User(id=uuid.uuid4(), is_active=True, organization_id=ORG_ID)
     # The token's membership (#614 Phase 2), answered for the resolver's
     # second read.
-    membership = SimpleNamespace(
-        id=uuid.uuid4(), user_id=fake_user.id, organization_id=ORG_ID, is_active=True, roles=[]
+    membership = membership_double(
+        id=uuid.uuid4(),
+        user_id=fake_user.id,
+        organization_id=ORG_ID,
+        is_active=True,
+        roles=[],
+        accepted_at=_JOINED,
     )
     user_result, membership_result = MagicMock(), MagicMock()
     user_result.scalar_one_or_none = MagicMock(return_value=fake_user)

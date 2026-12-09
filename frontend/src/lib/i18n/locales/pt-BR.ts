@@ -362,6 +362,8 @@ export const messages = {
 		"As permissões adicionadas a uma função valem para todos que a possuem. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
 	'stepUpPrompt.hint.partnerAccessGrant':
 		"O acesso de parceiro permite que os administradores deste espaço criem e gerenciem espaços de cliente. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
+	'stepUpPrompt.hint.adminIndependenceConfirm': "Confirmar alguém como administrador próprio deste espaço de trabalho exige um segundo fator. Digite um código atual do seu app autenticador ou use uma chave de acesso registrada.",
+	'stepUpPrompt.hint.configReconfirm': "Reativar uma configuração suspensa exige um segundo fator. Digite um código atual do seu app autenticador ou use uma chave de acesso registrada.",
 	'stepUpPrompt.hint.partnerChildProvision':
 		"Seu primeiro espaço de cliente exige um segundo fator, para que um cadastro novo sozinho não consiga criar espaços. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
 	'privacyDsar.includeBanking':
@@ -836,6 +838,8 @@ export const messages = {
 	'exceptions.description.erpDiscountCreditPendingUnidentified': "{erp} registrou o pagamento desta fatura, mas ela ainda mostra {amount} em aberto lá. O FeohLedger pode ter lançado um crédito para este desconto, então procure “{marker}” antes de lançar um.",
 	'exceptions.description.erpDiscountCreditPendingUnidentifiedUnnamed': "Seu ERP registrou o pagamento desta fatura, mas ela ainda mostra {amount} em aberto lá. O FeohLedger pode ter lançado um crédito para este desconto, então procure “{marker}” antes de lançar um.",
 	'exceptions.description.erpPaymentVoidWritebackFailed': "{erp} ainda mostra esta fatura como paga por um pagamento que foi estornado no FeohLedger, porque o estorno no ERP falhou. Estorne esse pagamento no ERP para que os livros confiram.",
+	'exceptions.description.erpPaymentWritebackDeferred': "{erp} não foi informado dos pagamentos feitos aqui: as credenciais estão pausadas até serem confirmadas em Configurações suspensas. Essas faturas continuam em aberto lá, então não as pague lá; o FeohLedger registra os pagamentos assim que as credenciais forem confirmadas.",
+	'exceptions.description.erpPaymentWritebackDeferredUnnamed': "Seu ERP não foi informado dos pagamentos feitos aqui: as credenciais estão pausadas até serem confirmadas em Configurações suspensas. Essas faturas continuam em aberto lá, então não as pague lá; o FeohLedger registra os pagamentos assim que as credenciais forem confirmadas.",
 	'exceptions.description.erpPaymentVoidWritebackFailedUnnamed': "Seu ERP ainda mostra esta fatura como paga por um pagamento que foi estornado no FeohLedger, porque o estorno no ERP falhou. Estorne esse pagamento no ERP para que os livros confiram.",
 	'exceptions.description.erpDiscountCreditStalled': "{erp} pode conter um crédito de desconto por pagamento antecipado que o FeohLedger criou para o pagamento desta fatura, mas não conseguiu aplicar nem estornar automaticamente. Procure lá o crédito marcado como “FeohLedger discount” com o id deste pagamento e aplique-o ou exclua-o para que o desconto seja contado uma única vez.",
 	'exceptions.description.erpDiscountCreditStalledUnnamed': "Seu ERP pode conter um crédito de desconto por pagamento antecipado que o FeohLedger criou para o pagamento desta fatura, mas não conseguiu aplicar nem estornar automaticamente. Procure lá o crédito marcado como “FeohLedger discount” com o id deste pagamento e aplique-o ou exclua-o para que o desconto seja contado uma única vez.",
@@ -5642,9 +5646,9 @@ export const messages = {
 	'vendors.toast.syncEmailHeldInvalid': "E-mail não alterado, porque o valor do ERP não é um endereço de e-mail: {names}.",
 	'vendors.toast.syncDeactivated': "{n, plural, one {# fornecedor desativado} other {# fornecedores desativados}} porque o ERP os tornou inativos.",
 	'erpSync.listingFetchFailed': "Não foi possível ler {provider} por completo, então nada foi sincronizado. Tente novamente em alguns minutos.",
-	'erpSync.listingTruncated': "{provider} tem mais registros do que uma sincronização consegue ler, então nada foi sincronizado. Entre em contato com o suporte.",
+	'erpSync.listingTruncated': "{provider} tem mais registros do que uma sincronização consegue ler, então nada foi sincronizado. Entre em contato com o suporte ({supportEmail}).",
 	'erpSync.listingFetchFailedPartial': "Não foi possível ler {provider} por completo, então apenas os registros já vinculados {pages, plural, one {da # página lida} other {das # páginas lidas}} foram atualizados; nada foi vinculado, criado ou desvinculado. Tente novamente em alguns minutos.",
-	'erpSync.listingTruncatedPartial': "{provider} tem mais registros do que uma sincronização consegue ler, então apenas os registros já vinculados {pages, plural, one {da # página lida} other {das # páginas lidas}} foram atualizados; nada foi vinculado, criado ou desvinculado. Entre em contato com o suporte.",
+	'erpSync.listingTruncatedPartial': "{provider} tem mais registros do que uma sincronização consegue ler, então apenas os registros já vinculados {pages, plural, one {da # página lida} other {das # páginas lidas}} foram atualizados; nada foi vinculado, criado ou desvinculado. Entre em contato com o suporte ({supportEmail}).",
 	'glAccounts.erpLink.needsDecision': "Precisa de uma decisão",
 	'glAccounts.erpLink.choose': "Escolher conta do ERP",
 	'glAccounts.erpLink.chooseAria': "Escolher conta do ERP para {code}",
@@ -5868,4 +5872,5 @@ export const messages = {
 	'supplierChat.error.resolve': "Não foi possível resolver a conversa",
 	'supplierChat.error.reopen': "Não foi possível reabrir a conversa",
 	'supplierChat.error.download': "Falha no download",
+	'stepUpPrompt.hint.configDiscard': "Descartar uma configuração suspensa exige um segundo fator. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
 } satisfies Messages;

@@ -525,6 +525,7 @@ async def issue_card_for_invoice(
 
     Returns success=False with a populated failure_reason when:
       - The org hasn't enabled cards (`cards.enabled` falsy)
+      - The card credential is suspended (`credential_suspended`, §703)
       - The invoice records no currency (`currency_unknown`)
       - The org names a card provider we have no adapter for
         (`card_provider_not_configured` — never resolved to `mock`)
@@ -577,6 +578,16 @@ async def issue_card_for_invoice(
         )
         return CardIssueResult(
             card=None, success=False, failure_reason="card_provider_not_configured"
+        )
+    # A suspended card credential mints nothing (§703, money-path review MP2):
+    # both callers refuse earlier with a coded 409, so this is the backstop
+    # for a caller that skips that gate. Asked last of the refusals, and
+    # before any provider call.
+    from app.services import config_suspension
+
+    if await config_suspension.credential_suspended(organization_id, "cards"):
+        return CardIssueResult(
+            card=None, success=False, failure_reason=config_suspension.CREDENTIAL_SUSPENDED
         )
     expiry_days = config.get("default_expiry_days", DEFAULT_CARD_EXPIRY_DAYS)
 

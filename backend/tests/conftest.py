@@ -29,12 +29,23 @@ class _FakeSortedSet:
     def __init__(self) -> None:
         self.store: dict[str, list[tuple[str, float]]] = {}
 
-    def zadd(self, key, mapping) -> None:
-        # Redis semantics: a member is held once; re-adding it moves its score.
+    def zadd(self, key, mapping) -> int:
+        # Redis semantics: a member is held once; re-adding it moves its score,
+        # and the reply counts only the members that were new.
         entries = self.store.setdefault(key, [])
+        added = 0
         for member, score in mapping.items():
+            if not any(m == member for m, _ in entries):
+                added += 1
             entries[:] = [(m, s) for m, s in entries if m != member]
             entries.append((member, score))
+        return added
+
+    def zrem(self, key, *members) -> int:
+        before = len(self.store.get(key, []))
+        if key in self.store:
+            self.store[key] = [(m, s) for m, s in self.store[key] if m not in members]
+        return before - len(self.store.get(key, []))
 
     def zremrangebyscore(self, key, low, high) -> None:
         if key in self.store:
@@ -86,8 +97,7 @@ class _FakePipeline:
                 self._sset.zremrangebyscore(call[1], call[2], call[3])
                 results.append(None)
             elif op == "zadd":
-                self._sset.zadd(call[1], call[2])
-                results.append(None)
+                results.append(self._sset.zadd(call[1], call[2]))
             elif op == "zcard":
                 results.append(self._sset.zcard(call[1]))
             elif op == "incr":
@@ -112,6 +122,9 @@ class _FakeRedis:
 
     async def zrange(self, key, start, stop, withscores=False):
         return self.sset.zrange(key, start, stop, withscores=withscores)
+
+    async def zrem(self, key, *members) -> int:
+        return self.sset.zrem(key, *members)
 
     async def set(
         self,
@@ -1039,6 +1052,15 @@ async def _ensure_test_tenants() -> dict:
             await s.execute(
                 delete(ProviderCredential).where(ProviderCredential.organization_id.in_(org_ids))
             )
+            # Who last wrote those settings, and their suspensions (#614
+            # Phase 3, `services/config_suspension`): the same state's record.
+            from app.models.workspace_config_write import WorkspaceConfigWrite
+
+            await s.execute(
+                delete(WorkspaceConfigWrite).where(
+                    WorkspaceConfigWrite.organization_id.in_(org_ids)
+                )
+            )
             # The seeded users' second factors are the same kind of state: a
             # test that enrols TOTP or a passkey on the harness admin (e.g.
             # `test_mfa_enrollment_audit`) otherwise leaves every later test in
@@ -1404,7 +1426,6 @@ class RealDB:
 _ENTITLEMENT_LOOKUPS = (
     "app.services.billing.entitlements.get_entitlements",
     "app.api.auth.get_entitlements",
-    "app.api.organization_sso.get_entitlements",
     "app.services.sso_plan.get_entitlements",
     "app.services.webhooks.dispatch.get_entitlements",
 )
@@ -1433,9 +1454,39 @@ def all_plan_features(monkeypatch, request):
     for target in _ENTITLEMENT_LOOKUPS:
         monkeypatch.setattr(target, _every_feature)
 
+    async def _not_suspended(db, organization_id):  # noqa: ARG001 - signature parity
+        return False
+
+    # Sign-in also asks whether the SSO configuration is suspended (§703); a
+    # mocked control session cannot answer that either.
+    monkeypatch.setattr("app.services.sso_plan.sso_config_suspended", _not_suspended)
+
 
 @pytest.fixture
-def provider_store_from_settings(monkeypatch, request):
+def credentials_not_suspended(monkeypatch, request):
+    """For a DB-FREE test of a money dispatch (a payment run, a card, an ERP
+    push): no provider credential is suspended.
+
+    Each of those paths first asks `config_suspension.credential_suspended`
+    (decisions §703), which opens its own control-plane session; a mock test
+    cannot answer it. `provider_store_from_settings` applies this too, since a
+    test that declares its credentials inline means them to be usable. The
+    gate itself, refusing and then letting the same call through once the
+    credential is confirmed, is covered against real Postgres in
+    `tests/test_config_suspension.py`. A `realdb` test is left alone.
+    """
+    if "realdb" in request.fixturenames:
+        return
+    from app.services import config_suspension
+
+    async def _not_suspended(org_id, block, *, db=None):  # noqa: ARG001 - signature parity
+        return False
+
+    monkeypatch.setattr(config_suspension, "credential_suspended", _not_suspended)
+
+
+@pytest.fixture
+def provider_store_from_settings(monkeypatch, request, credentials_not_suspended):  # noqa: ARG001
     """For a DB-FREE test of a path that reads provider credentials: the fake
     org's ``settings`` block stands in for the sealed store.
 
@@ -1454,7 +1505,9 @@ def provider_store_from_settings(monkeypatch, request):
         return
     from app.services import credential_crypto, provider_credentials
 
-    async def _from_settings(org_id, settings, block, *, db=None):  # noqa: ARG001
+    async def _from_settings(  # noqa: ARG001 - signature parity
+        org_id, settings, block, *, db=None, include_suspended=False
+    ):
         return (settings or {}).get(block)
 
     # The names-only read the ERP webhooks gate on before they unseal (§408):

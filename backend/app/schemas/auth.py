@@ -126,6 +126,42 @@ class UserResponse(BaseModel):
     # shows its blocking accept step until `POST /api/auth/legal-acceptance`
     # records it (decisions §495).
     legal_acceptance_required: bool = False
+    # The workspace has no INDEPENDENT active admin (a partner's leaver was its
+    # last one, decisions §703; `services/admin_independence`): the SPA shows
+    # every user a notice naming its owner, `no_admin_owner` (who can restore
+    # their admin access; None while it has no active owner), and its
+    # managing partner, `no_admin_contact`, if any. `no_admin_dependent_only`:
+    # admins remain, but a partner's team added all of them.
+    workspace_without_admin: bool = False
+    no_admin_dependent_only: bool = False
+    no_admin_contact: str | None = None
+    no_admin_owner: str | None = None
+    #: With no active owner: ``pending`` (a named client owner still to join),
+    #: ``partner_can_name`` (the managing partner can name one) or ``none``.
+    no_admin_owner_state: str | None = None
+    # The caller owns this workspace (decisions §703, Owner model), and may
+    # restore their own admin access because it has no active admin.
+    is_owner: bool = False
+    can_recover_admin: bool = False
+    #: The caller owns a workspace whose owner a partner named, and has not
+    #: confirmed it as theirs yet (`POST /api/organization/owner/confirm`);
+    #: until then they do not count as its own admin (decisions §703).
+    owner_confirmation_needed: bool = False
+    #: Money roles this person holds that count for nothing until the owner
+    #: or an independent admin confirms them (a partner's leaver added them,
+    #: decisions §703). Not in `roles` / `permissions` meanwhile.
+    held_roles: list[str] = []
+    #: For admins: how many settings are suspended because a partner's
+    #: staffer who last wrote them left (decisions §703). 0 for everyone else.
+    suspended_config_count: int = 0
+    #: For admins, while the ERP credential is suspended: how many payments
+    #: paid here wait to be written to the ERP (decisions §703), so the
+    #: banner says those bills are still open there. 0 otherwise.
+    deferred_erp_writebacks: int = 0
+    #: For the owner: an open ownership claim (decisions §703, Ownership
+    #: claim): who claimed, and when ownership moves to them unless cancelled.
+    owner_claim_by: str | None = None
+    owner_claim_completes_at: datetime | None = None
 
     model_config = {"from_attributes": True}
 
@@ -272,6 +308,22 @@ STEP_UP_OPERATION_PARTNER_ACCESS_GRANT = "partner_access_grant"
 # A partner's FIRST child-workspace provision (decisions §679): signup grants
 # partner access with no factor, so the first database it mints asks for one.
 STEP_UP_OPERATION_PARTNER_CHILD_PROVISION = "partner_child_provision"
+# The ACCOUNT step-up (`api/auth.require_account_step_up`): the password and,
+# when enrolled, a second factor (decisions §703, Owner model).
+STEP_UP_OPERATION_WORKSPACE_OWNER_TRANSFER = "workspace_owner_transfer"
+STEP_UP_OPERATION_WORKSPACE_ADMIN_RECOVERY = "workspace_admin_recovery"
+STEP_UP_OPERATION_MEMBERSHIP_LEAVE = "membership_leave"
+STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM = "workspace_owner_claim"
+STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_CANCEL = "workspace_owner_claim_cancel"
+# The owner changing their own sign-in address (only the owner may), and the
+# owner of a partner-created workspace confirming it is theirs (§703).
+STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT = "workspace_owner_account"
+STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM = "workspace_owner_confirm"
+# Marking a partner-onboarded admin as the client's own, and re-confirming a
+# setting suspended when a partner's staffer left (decisions §703).
+STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM = "admin_independence_confirm"
+STEP_UP_OPERATION_CONFIG_RECONFIRM = "config_reconfirm"
+STEP_UP_OPERATION_CONFIG_DISCARD = "config_discard"
 STEP_UP_OPERATIONS = (
     "totp_enroll",
     "totp_disable",
@@ -287,8 +339,19 @@ STEP_UP_OPERATIONS = (
     STEP_UP_OPERATION_ROLE_PERMISSIONS_UPDATE,
     STEP_UP_OPERATION_PARTNER_ACCESS_GRANT,
     STEP_UP_OPERATION_PARTNER_CHILD_PROVISION,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_TRANSFER,
+    STEP_UP_OPERATION_WORKSPACE_ADMIN_RECOVERY,
+    STEP_UP_OPERATION_MEMBERSHIP_LEAVE,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_CANCEL,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
+    STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
+    STEP_UP_OPERATION_CONFIG_RECONFIRM,
+    STEP_UP_OPERATION_CONFIG_DISCARD,
 )
-# The subset `require_sensitive_step_up` gates. A passkey assertion for one of
+# The subset `require_sensitive_step_up` (and `require_account_step_up`)
+# gates. A passkey assertion for one of
 # these must carry the authenticator's user-verified flag (PIN / biometric), not
 # just a tap — `services/webauthn._requires_user_verification`.
 SENSITIVE_STEP_UP_OPERATIONS = frozenset(
@@ -303,6 +366,19 @@ SENSITIVE_STEP_UP_OPERATIONS = frozenset(
         STEP_UP_OPERATION_ROLE_PERMISSIONS_UPDATE,
         STEP_UP_OPERATION_PARTNER_ACCESS_GRANT,
         STEP_UP_OPERATION_PARTNER_CHILD_PROVISION,
+        # The account step-up's operations (`require_account_step_up`): a
+        # passkey there may be the only proof an account without a password
+        # offers, so it carries user verification too.
+        STEP_UP_OPERATION_WORKSPACE_OWNER_TRANSFER,
+        STEP_UP_OPERATION_WORKSPACE_ADMIN_RECOVERY,
+        STEP_UP_OPERATION_MEMBERSHIP_LEAVE,
+        STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM,
+        STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_CANCEL,
+        STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
+        STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
+        STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
+        STEP_UP_OPERATION_CONFIG_RECONFIRM,
+        STEP_UP_OPERATION_CONFIG_DISCARD,
     }
 )
 
@@ -324,7 +400,10 @@ class WebAuthnStepUpStartRequest(BaseModel):
             "|dsar_unmasked_export|workspace_close|scim_token_mint"
             "|admin_role_grant|sso_settings_update|provider_credentials_update"
             "|api_key_create|role_permissions_update|partner_access_grant"
-            "|partner_child_provision)$"
+            "|partner_child_provision|workspace_owner_transfer"
+            "|workspace_admin_recovery|membership_leave|workspace_owner_claim"
+            "|workspace_owner_claim_cancel|workspace_owner_account|workspace_owner_confirm"
+            "|admin_independence_confirm|config_reconfirm|config_discard)$"
         ),
     )
 

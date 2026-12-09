@@ -63,6 +63,29 @@ def plan_scoped_settings(
     return {**org_settings, "sso": scoped}
 
 
+async def sign_in_entitlements(db: AsyncSession, org_id) -> dict[str, Any]:
+    """The org's entitlements as sign-in reads them: the plan's, with
+    ``FEATURE_SSO`` read as absent while the SSO configuration is SUSPENDED
+    (a partner's staffer who last wrote it left; decisions §703,
+    ``services/config_suspension``). So a suspended block signs nobody in and
+    creates nobody, and ``sso_only`` closes nothing: the workspace's own
+    people keep the password, the same fail-open-on-the-password posture as a
+    downgrade."""
+    entitlements = dict(await get_entitlements(db, org_id))
+    if entitlements.get(FEATURE_SSO) and await sso_config_suspended(db, org_id):
+        entitlements[FEATURE_SSO] = False
+    return entitlements
+
+
+async def sso_config_suspended(db: AsyncSession, org_id) -> bool:
+    """Whether the SSO configuration is suspended (decisions §703)."""
+    from app.services import config_suspension
+
+    return await config_suspension.is_suspended(
+        db, org_id, config_suspension.KIND_SSO, config_suspension.SSO_KEY
+    )
+
+
 async def sign_in_settings(db: AsyncSession, org: Organization | None) -> dict[str, Any] | None:
     """:func:`plan_scoped_settings` for ``org``, its entitlements loaded from ``db``.
 
@@ -75,7 +98,7 @@ async def sign_in_settings(db: AsyncSession, org: Organization | None) -> dict[s
         return None
     if not sso_switched_on(org.settings):
         return org.settings
-    return plan_scoped_settings(org.settings, await get_entitlements(db, org.id))
+    return plan_scoped_settings(org.settings, await sign_in_entitlements(db, org.id))
 
 
 def sso_switched_on(org_settings: Mapping[str, Any] | None) -> bool:

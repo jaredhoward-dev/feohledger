@@ -51,3 +51,50 @@ def user_updated_details(
 def user_deleted_details(*, email: str, role_names: list[str], was_active: bool) -> dict:
     """Who the deleted account was, captured before the row goes."""
     return {"email": email, "role_names": sorted(role_names), "was_active": was_active}
+
+
+#: A details key the tenant-facing audit readers drop (`schemas/audit.
+#: tenant_visible_details`): kept in the row and in the shipped WORM copy for
+#: the operator, never shown to the workspace. The roster's add / change /
+#: remove rows read the same whether the address already had an account
+#: elsewhere; which it was lives here (#614 Phase 3, decisions §703).
+RESTRICTED_DETAILS_KEY = "restricted"
+ACCOUNT_NEW = "new"
+ACCOUNT_EXISTING = "existing"
+
+
+def restricted(**facts: object) -> dict:
+    return {RESTRICTED_DETAILS_KEY: facts}
+
+
+#: The only shape a `restricted` block may take, and the actions that write
+#: one (`api/admin`): anything else under that top-level key is user input
+#: that reached an audit writer, and is dropped before it is stored
+#: (fraudster re-review N8; `models/workflow.AuditLog.details`).
+RESTRICTED_ACTIONS = frozenset(
+    {"user.invited", "user.updated", "user.invitation_resent", "user.deleted"}
+)
+_RESTRICTED_VALUES = {
+    "account": {ACCOUNT_NEW, ACCOUNT_EXISTING},
+    "delivery": {"set_password_link"},
+    "replaced_invitation": {True},
+    "invitation_withdrawn": {True},
+}
+
+
+def _is_restricted_block(value: object) -> bool:
+    return (
+        isinstance(value, dict)
+        and "account" in value
+        and all(k in _RESTRICTED_VALUES and v in _RESTRICTED_VALUES[k] for k, v in value.items())
+    )
+
+
+def guard_restricted(action: str | None, details: dict | None) -> dict | None:
+    """``details`` with a top-level `restricted` key kept only when it is the
+    operator-only block this module writes, on an action that writes it."""
+    if not isinstance(details, dict) or RESTRICTED_DETAILS_KEY not in details:
+        return details
+    if action in RESTRICTED_ACTIONS and _is_restricted_block(details[RESTRICTED_DETAILS_KEY]):
+        return details
+    return {k: v for k, v in details.items() if k != RESTRICTED_DETAILS_KEY}

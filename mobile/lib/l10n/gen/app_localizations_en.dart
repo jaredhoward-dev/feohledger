@@ -2525,6 +2525,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'The ERP credentials couldn\'t be opened just now. Retry in a few minutes; if it keeps failing, tell an administrator.';
 
   @override
+  String get erpRefusalCredentialSuspended =>
+      'The ERP credentials are paused because the person who last set them can no longer vouch for them, so nothing was sent. The workspace\'s owner or one of its own admins confirms them on Suspended settings, then retry.';
+
+  @override
   String erpRefusalPeriodClosed(String provider) {
     return '$provider refused this bill because its date is in a closed period (the books are closed). Change the invoice date or reopen the period in $provider, then retry.';
   }
@@ -4069,6 +4073,15 @@ class AppLocalizationsEn extends AppLocalizations {
   ) {
     return 'Your ERP recorded this invoice\'s payment, but the bill still shows $amount open there. FeohLedger may have booked a credit for this discount, so check for “$marker” before booking one.';
   }
+
+  @override
+  String exceptionDescriptionErpPaymentWritebackDeferred(String erp) {
+    return '$erp has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.';
+  }
+
+  @override
+  String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed =>
+      'Your ERP has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.';
 
   @override
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp) {

@@ -400,6 +400,7 @@ async def test_put_seals_audits_and_never_reads_back(realdb):
             "commerce": [],
             "extraction": [],
             **{block: [] for block in provider_credentials.ADAPTER_BLOCKS},
+            "paused_blocks": [],
         }
         assert SECRET not in resp.text
         status = await c.get(URL)

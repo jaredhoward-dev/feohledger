@@ -140,6 +140,17 @@ CONTROL_DELETIONS: tuple[tuple[str, str], ...] = (
     # rows would be written into is dropped with the tenant database.
     ("subscription_audits", "DELETE FROM subscription_audits WHERE organization_id = :org"),
     ("subscriptions", "DELETE FROM subscriptions WHERE organization_id = :org"),
+    # Audit rows still owed to this workspace's trail (#614 Phase 3). No FK;
+    # the trail they would be written into is dropped with the tenant database.
+    ("audit_outbox", "DELETE FROM audit_outbox WHERE organization_id = :org"),
+    # Who last wrote this workspace's access-bearing settings (#614 Phase 3).
+    # No FK; meaningless once the workspace is gone.
+    (
+        "workspace_config_writes",
+        "DELETE FROM workspace_config_writes WHERE organization_id = :org",
+    ),
+    # Ownership claims on this workspace (#614 Phase 3). No FK.
+    ("owner_claims", "DELETE FROM owner_claims WHERE organization_id = :org"),
     # The org's sealed provider credentials. Deleting the row is enough: the
     # ciphertext is useless without its wrapped data key, which goes with it.
     ("provider_credentials", "DELETE FROM provider_credentials WHERE organization_id = :org"),
@@ -166,11 +177,21 @@ CONTROL_DELETIONS: tuple[tuple[str, str], ...] = (
     # would cascade them), but the org FK is a plain reference, so a membership
     # left behind here would refuse the organisations delete at the end.
     ("memberships", "DELETE FROM memberships WHERE organization_id = :org"),
+    # Invitations into this workspace, pending or settled (#614 Phase 3). They
+    # hold the invited address and the name the inviter typed: this customer's
+    # data. `organization_id` cascades too; explicit for the same reason as
+    # the memberships above.
+    (
+        "membership_invitations",
+        "DELETE FROM membership_invitations WHERE organization_id = :org",
+    ),
     # Accounts HOMED here (`users.organization_id`, the FK that would refuse
-    # the organisations delete). Exact while every account has one membership;
-    # Phase 3 must decide what happens to an account homed here that still
-    # belongs to another workspace (re-home it rather than delete it), since
-    # this delete would cascade its other memberships away.
+    # the organisations delete). An account homed here that still belongs to
+    # another workspace refuses the whole deletion before anything is touched
+    # (the shared-account check in `delete_tenant`), since this delete would cascade its
+    # other memberships away; removing that person from this workspace first
+    # re-homes the account (`memberships.remove_membership`, #614 Phase 3,
+    # decisions §703), after which the deletion proceeds.
     ("users", "DELETE FROM users WHERE organization_id = :org"),
     # Custom roles only. A system role (admin / ap_manager / ap_clerk / cfo)
     # carries organization_id IS NULL and is shared by every tenant on the
@@ -387,8 +408,10 @@ async def _load_plan(session, slug: str) -> TenantDeletionPlan:
     # Accounts homed here that other workspaces still use would be deleted with
     # it (`DELETE FROM users WHERE organization_id = :org`), taking their other
     # memberships and the ids those workspaces' audit and SoD records key on.
-    # Refused before anything irreversible, until Phase 3 re-homes them
-    # (#614, decisions §698). Today no account has a second membership.
+    # Refused before anything irreversible (#614, decisions §698). Removing
+    # such a person from this workspace first re-homes their account to one
+    # they still belong to (`memberships.remove_membership`, §703); deleting
+    # the workspace does not do it silently, so the operator sees who first.
     shared = (
         await session.execute(
             text(

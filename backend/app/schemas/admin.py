@@ -66,6 +66,29 @@ class AdminUserResponse(BaseModel):
     is_active: bool
     roles: list[RoleResponse]
     created_at: str
+    #: Added but not yet joined: an account that has never signed in, or an
+    #: invitation not yet accepted. The same for both (decisions §703).
+    pending: bool = False
+    #: While pending: when the last link sent stops working (ISO 8601).
+    invite_expires_at: str | None = None
+    #: The partner whose invitation brought this person in, when one did.
+    via_partner: str | None = None
+    #: This member owns the workspace (decisions §703, Owner model).
+    is_owner: bool = False
+    #: On the owner's row only: the partner that named them owner, until they
+    #: confirm the workspace is theirs (the roster's "Owner named by").
+    owner_named_by: str | None = None
+    #: An active admin who counts as the workspace's own: its owner, confirmed
+    #: as the client's own, or not granted by a partner's staff (decisions
+    #: §703, admin independence). False for everyone else.
+    independent: bool = False
+    #: An active admin who is not independent only because nothing records
+    #: who made them admin (a grant from before that was recorded): the
+    #: roster says "not yet confirmed", never "added by a partner".
+    independence_unrecorded: bool = False
+    #: Money roles held until the owner or an independent admin confirms this
+    #: person: a partner's leaver added them (decisions §703). Empty when none.
+    held_roles: list[str] = []
 
     model_config = {"from_attributes": True}
 
@@ -103,7 +126,7 @@ class ResetUserPasswordResponse(AdminUserResponse):
     # False when the forced logout failed (Redis unreachable) after the reset
     # committed — the user's existing sessions may still be live, and the admin
     # should run the standalone force-logout.
-    sessions_revoked: bool = True
+    sessions_revoked: bool | None = True
 
 
 class UpdateUserRequest(BaseModel):
@@ -121,3 +144,10 @@ class UpdateUserRequest(BaseModel):
     # Hidden from the schema; any type is accepted so the refusal, not a type
     # error, is what the caller sees.
     password: SkipJsonSchema[object | None] = None
+
+
+class ConfirmIndependentRequest(BaseModel):
+    """``POST /api/admin/users/{id}/confirm-independent`` (decisions §703):
+    the sensitive step-up (``admin_independence_confirm``)."""
+
+    step_up: MFAStepUpRequest | None = None

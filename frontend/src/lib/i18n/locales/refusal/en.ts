@@ -46,17 +46,17 @@ export const enRefusal = {
 	'refusal.partnerCapabilityRequired':
 		"This workspace does not have partner access. An admin can turn it on in Organization settings → Partner access.",
 	'refusal.partnerLinkingDisabled':
-		'Partner linking is not enabled on this platform yet, so no link code can be generated. Contact support.',
+		"Partner linking is not enabled on this platform yet, so no link code can be generated. Contact support ({supportEmail}).",
 	'refusal.partnerChildLimitReached':
-		"This workspace has created the {limit} client workspaces it may. Contact support to raise the limit.",
+		"This workspace has created the {limit} client workspaces it may. Contact support ({supportEmail}) to raise the limit.",
 	'refusal.partnerAccessChildWorkspace':
-		"This workspace is managed by a partner, so it can't become one itself. Contact support if your firm needs its own partner workspace.",
+		"This workspace is managed by a partner, so it can't become one itself. Contact support ({supportEmail}) if your firm needs its own partner workspace.",
 	'refusal.partnerChildIsPartner':
 		"That workspace has partner access itself, so it can't be linked as a client.",
 	'refusal.partnerLinkCycle':
 		"That workspace manages this one, so it can't be linked as its client.",
 	'refusal.partnerAccessProvisionedWorkspace':
-		"This workspace was created by a partner, so it can't become one itself. Contact support if your firm needs its own partner workspace.",
+		"This workspace was created by a partner, so it can't become one itself. Contact support ({supportEmail}) if your firm needs its own partner workspace.",
 	'refusal.partnerLinkUnknownPartner':
 		"No partner workspace has that address. Check it with your partner: it is the first part of the address they sign in at.",
 	'refusal.partnerLinkFromPartner':
@@ -205,6 +205,14 @@ export const enRefusal = {
 	'refusal.accountSharedWithOtherWorkspaces': "This person's sign-in is shared with another workspace, so only they can change it.",
 	'refusal.workspaceRequired': "This account belongs to more than one workspace. Sign in on the workspace's own page.",
 	'refusal.signupEmailHasWorkspace': "This email address already has a FeohLedger workspace. Sign in at {url}.",
+	'refusal.signupEmailHasAccountContinue': "This email address already has a FeohLedger account. Sign in to it to create this workspace with the same account.",
+	'refusal.invitationInvalid': "This invitation can't be used. It may have expired, been withdrawn or already been accepted, or it was sent to a different address than the one you're signed in with.",
+	'refusal.partnerRoleNeedsChildAdmin': "This workspace joined your partner account by link code, so its own admin decides who holds admin, AP manager or CFO there. Invite this person as an AP clerk; that workspace's admin can change their role after they join.",
+	'refusal.partnerMemberRemovedByWorkspace': "That workspace removed this person itself, so only its admin can add them back.",
+	'refusal.tenantUrlTemplateOperatorOnly': "The address your emailed links use is set by FeohLedger support once your domain is confirmed. Contact support ({supportEmail}) to change it, or clear it to use the platform address.",
+	'refusal.signupEmailAccountRemoved': "This email address belongs to a FeohLedger account that no workspace uses any more. Ask the workspace that removed you to add you back, or sign up with a different address.",
+	'refusal.membershipLeaveOnlyWorkspace': "This is the only workspace your account belongs to, so it can't be left. Ask its admin to remove you, or close the workspace.",
+	'refusal.partnerMemberAlreadyInChild': "This person is already a member of that workspace. Their roles there are changed by that workspace's admin.",
 	'refusal.signupEmailHasWorkspaceNoLink': "This email address already has a FeohLedger workspace. Sign in on your workspace's own page.",
 	'refusal.slugRequired': "Enter a workspace address.",
 	'refusal.slugFormat': "A workspace address must be 3–30 characters: lowercase letters, digits or hyphens, starting with a letter.",
@@ -220,7 +228,7 @@ export const enRefusal = {
 	'refusal.signupEmailSendFailed': "We couldn't send the verification email. Try again.",
 	'refusal.signupLinkInvalid': "This verification link is invalid or has expired. Sign up again.",
 	'refusal.signupUnavailable': "Workspace creation is temporarily unavailable. Try again later.",
-	'refusal.signupProvisioningFailed': "Something went wrong while creating your workspace. Contact support.",
+	'refusal.signupProvisioningFailed': "Something went wrong while creating your workspace. Contact support ({supportEmail}).",
 	'refusal.legalAcceptanceRequired': "Please accept the current Terms of Service and Privacy Policy to continue.",
 	'refusal.privacyAcknowledgementRequired': "Please confirm you have read the current Privacy Policy to continue.",
 	// The shared limiter's 429 (`services/rate_limit.py`, `rate_limited`): the wait,
@@ -289,7 +297,7 @@ export const enRefusal = {
 	'refusal.commerceUnknownProvider': "That commerce platform is not supported.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.
-	'refusal.ssoEmailInOtherWorkspace': "This email address already belongs to an account in another workspace, so it can't sign in here. Sign in on your own workspace's page, or ask this workspace's administrator to have your identity provider use a different address.",
+	'refusal.ssoEmailInOtherWorkspace': "This email address belongs to an account in another workspace, so this workspace's single sign-on can't use it. Sign in on your own workspace's page. To work here too, ask this workspace's administrator to invite you, then accept the invitation while signed in.",
 	// The other SSO / SAML sign-in refusals (decisions §359): the identity refusals the
 	// OIDC callback and the SAML bridge both state, and the SAML bridge's one sentence for
 	// every response it could not verify (never more specific than that).
@@ -301,7 +309,7 @@ export const enRefusal = {
 	'refusal.samlLoginUnverified': "Your SAML sign-in could not be verified. Try signing in again.",
 	'refusal.samlNotConfigured': "SAML sign-in isn't set up for this workspace.",
 	'refusal.emailInThisWorkspace': "A user with this email address already exists in this workspace.",
-	'refusal.emailInOtherWorkspace': "This email address already has an account in another workspace. An address can belong to only one workspace, so use a different address for this person. If they no longer use that other workspace, its administrator can close it, which frees the address.",
+	'refusal.emailInOtherWorkspace': "This email address already belongs to another FeohLedger account, so this person can't be changed to it. To add whoever uses it, add them as a new user: they'll be invited and join by accepting.",
 	'refusal.emailCheckThrottled': "Too many addresses entered in this workspace recently already belonged to other workspaces, so adding users or changing their email is paused for up to an hour. Try again later.",
 	'refusal.setPasswordLinkUnavailable':
 		"A set-password link cannot be issued right now, so nothing was changed. Try again later.",
@@ -337,14 +345,14 @@ export const enRefusal = {
 	'refusal.invoiceRecallOneAtATime': "An approval is recalled one invoice at a time, with a reason: use Recall approval on the invoice.",
 	'refusal.invoiceBulkRefused': "This invoice could not be changed to {status}.",
 	'refusal.workspaceCloseConfirmationMismatch': "Type this workspace's address exactly as shown to confirm that it should be closed.",
-	'refusal.workspaceCloseRefused': "This workspace can't be closed here because it holds records that must be kept or other people's accounts. Contact support to close it.",
+	'refusal.workspaceCloseRefused': "This workspace can't be closed here because it holds records that must be kept or other people's accounts. Contact support ({supportEmail}) to close it.",
 	'refusal.workspaceCloseActorNotAdmin': "Only an active administrator of this workspace can close it.",
 	'refusal.signupSlugHeld': "This workspace address belonged to a workspace that was closed recently, and is unavailable for a while. Choose a different address.",
 	'refusal.workspaceCloseInProgress': "This workspace is already being closed.",
 	'refusal.credentialBlockUnopenable': "The stored credentials for this section can no longer be opened, so nothing was saved. An administrator can clear them and enter each one again.",
 	'refusal.cardWebhookSecretFormat': "This is not a Lithic webhook signing secret: it must start with “whsec_”. Copy the webhook’s signing secret from the Lithic dashboard. Nothing was saved.",
 	'refusal.workspaceCloseAuditUnavailable': "The workspace could not be closed right now because its audit record could not be saved. Nothing was deleted. Try again in a few minutes.",
-	'refusal.workspaceCloseIncomplete': "Closing the workspace did not finish. Try again; if it fails again, contact support.",
+	'refusal.workspaceCloseIncomplete': "Closing the workspace did not finish. Try again; if it fails again, contact support ({supportEmail}).",
 	'refusal.csvInvoiceNumberMatchesExisting': "Invoice number {number} is the same as existing invoice {existing} for this vendor once formatting is ignored, so it was not imported. Correct the number, or enter the invoice by hand if it really is a different one.",
 	'refusal.csvInvoiceNumberMatchesRow': "Invoice number {number} is the same as {other} on row {row} for this vendor once formatting is ignored, so it was not imported.",
 	'refusal.csvInvoiceNumberMatchesOtherEntity': "Invoice number {number} is the same as an invoice for this vendor in another entity once formatting is ignored, so it was not imported.",
@@ -469,4 +477,32 @@ export const enRefusal = {
 	'erpRefusal.currencyBlocksExport': "This invoice has no valid currency. Set its currency before sending it to the ERP.",
 	'erpRefusal.cardBlocksExport': "A virtual card has been issued to pay this invoice. Cancel the card before sending the invoice to the ERP.",
 	'erpRefusal.cardBlocksExportPossiblyPosted': "A virtual card has been issued to pay this invoice, and an earlier attempt may already have created the bill in the ERP. Check the ERP and make sure nobody pays the bill there as well.",
+	'refusal.workspaceOwnerProtected': "The workspace's owner can't be removed, deactivated or have their admin role taken away. Transfer ownership first. If the owner has left, an admin can claim ownership.",
+	'refusal.workspaceOwnerOnly': "Only the workspace's owner can do this.",
+	'refusal.workspaceOwnerAlready': "This person already owns the workspace.",
+	'refusal.workspaceHasAdmin': "This workspace already has an admin, so admin access can't be restored this way. Ask an admin for the access you need.",
+	'refusal.ownerRecoveryInvalid': "This confirmation link can't be used. It has expired, was already used, or is for another workspace or account.",
+	'refusal.accountStepUpRequired': "Confirm it's you to continue: your password, and a current authenticator code or a passkey if your account has one.",
+	'refusal.workspaceOwnerHandoverPending': "This workspace is waiting for its named owner to accept. Ownership moves to them when they do.",
+	'refusal.workspaceOwnerInvitationProtected': "This invitation makes the person the workspace's owner, so it can't be withdrawn or moved to another address. Send it again instead.",
+	'refusal.partnerOwnerEmailIsCaller': "Name the client's own owner, not yourself.",
+	'refusal.ownerClaimOpen': "An ownership claim is already open for this workspace. Only one can be open at a time.",
+	'refusal.ownerClaimNotAllowed': "Only one of the workspace's own admins can claim ownership. An admin added by a partner's staff cannot.",
+	'refusal.ownerClaimNone': "There is no open ownership claim on this workspace.",
+	'refusal.ownerClaimCooldown': "The owner cancelled an ownership claim recently, so a new one cannot be started yet. Try again in a few days.",
+	'refusal.ownerClaimWithdrawnCooldown': "You withdrew an ownership claim recently, so you cannot start a new one yet. Try again in a few days.",
+	'refusal.ownerClaimCancelLimit': "You have cancelled several ownership claims recently and are not an admin of this workspace, so this claim cannot be cancelled. Ownership moves to the claimant when it completes unless they withdraw it.",
+	'refusal.partnerOwnerEmailIsStaff': "Name the client's own owner. This address belongs to a member of your firm's workspace.",
+	'refusal.independentAdminRequired': "Only the workspace's owner or one of its own admins can confirm this. An admin added by a partner's team cannot.",
+	'refusal.adminAlreadyIndependent': "This person already counts as one of the workspace's own admins.",
+	'refusal.configReconfirmRequiresIndependent': "Only the workspace's owner or one of its own admins can confirm this setting again.",
+	'refusal.partnerOwnerAlreadyJoined': "This workspace's owner has already joined, so there is no link to send.",
+	'refusal.partnerOwnerNotNameable': "Only a client workspace your firm created, with no owner and no owner invitation waiting, can be given an owner here.",
+	'refusal.workspaceOwnerAccountProtected': "Only the workspace's owner can change their own email address, reset their password or end their sessions.",
+	'refusal.workspaceOwnerConfirmed': "You have already confirmed that this workspace is yours.",
+	'refusal.ownerConfirmPartnerHeld': "Your access to this workspace comes through a partner, so you cannot confirm it as yours. The client's own person confirms it once they own it.",
+	'refusal.ownerTransferTargetHeld': "This member's roles are on hold until the workspace confirms them. Confirm them on the Users page first, then make them the owner.",
+	'refusal.partnerMemberNotConfirmable': "This person's access comes through a partner, so they cannot count as one of the workspace's own people. Invite them yourself if they should.",
+	'refusal.credentialSuspended': "These provider credentials are paused because the person who last set them can no longer vouch for them. The workspace's owner or one of its own admins confirms them on Suspended settings first. Nothing was sent.",
+	'erpRefusal.credentialSuspended': "The ERP credentials are paused because the person who last set them can no longer vouch for them, so nothing was sent. The workspace's owner or one of its own admins confirms them on Suspended settings, then retry.",
 };

@@ -148,7 +148,11 @@ async def _tenant_webhook_config(tenant_slug: object, adapter_key: str, request:
        no KMS call and so is not what the budget bounds
        (``provider_credentials.stored_block_opens_from_cache``, decisions
        §527);
-    5. only then the block is opened (``provider_config``). The caller counts
+    5. only then the block is opened (``provider_config``). A suspended ERP
+       credential (decisions §703) is opened too, for ONE thing: the
+       caller's signature check, after which a verified delivery is told to
+       come back (503) and nothing is applied. The third element of the
+       answer says so. The caller counts
        an opening whose key then fails the signature
        (:func:`_record_unverified_unseal`) — a cache-served one too, so a
        source failing across warm tenants still spends its budget for the
@@ -201,8 +205,12 @@ async def _tenant_webhook_config(tenant_slug: object, adapter_key: str, request:
                 adapter_key,
             )
             return None
+        from app.services import config_suspension
+
+        suspended = await config_suspension.credential_suspended(org.id, "erp", db=ctrl_db)
         try:
-            erp_config = await provider_config(org, "erp", db=ctrl_db) or {}
+            opened = {"include_suspended": True} if suspended else {}
+            erp_config = await provider_config(org, "erp", db=ctrl_db, **opened) or {}
         except CredentialCryptoError:
             await _record_unverified_unseal(request, org)
             logger.error(
@@ -211,7 +219,17 @@ async def _tenant_webhook_config(tenant_slug: object, adapter_key: str, request:
                 adapter_key,
             )
             return None
-    return org, erp_config
+    return org, erp_config, suspended
+
+
+def _deferred_while_suspended(kind: str) -> Response:
+    """A delivery that verified against a SUSPENDED ERP credential (decisions
+    §703): nothing is applied, and the bodyless 503 asks the sender to
+    redeliver once the credential is confirmed. Only a sender holding the
+    signing key ever sees it; anything else got the same silent 204 as on
+    any tenant."""
+    logger.info("%s deferred: the tenant's ERP credential is suspended", kind)
+    return _retry_please()
 
 
 # ---------------------------------------------------------------------------
@@ -409,11 +427,13 @@ async def merge_webhook(tenant_slug: str, request: Request):
     resolved = await _tenant_webhook_config(tenant_slug, merge_events.MERGE_PROVIDER, request)
     if resolved is None:
         return  # unknown, not on Merge, no key, budget spent, or a key that cannot be opened
-    org, erp_config = resolved
+    org, erp_config, suspended = resolved
     signing_secret = erp_config.get(_WEBHOOK_KEY_PATH) or ""
     if not verify_hmac_sha256_base64url(signing_secret, raw_body, signature):
         await _record_unverified_unseal(request, org)
         return
+    if suspended:
+        return _deferred_while_suspended("Merge webhook")
 
     try:
         body = json.loads(raw_body)
@@ -556,13 +576,15 @@ async def erp_webhook(
     resolved = await _tenant_webhook_config(tenant_slug, erp_type, request)
     if resolved is None:
         return  # ... or the source's unseal budget spent (decisions §525)
-    org, erp_config = resolved
+    org, erp_config, suspended = resolved
 
     # Verify HMAC against the tenant's configured signing secret.
     signing_secret = erp_config.get(_WEBHOOK_KEY_PATH) or ""
     if not verify_hmac_sha256(signing_secret, raw_body, provided_sig):
         await _record_unverified_unseal(request, org)
         return  # silent 204 on bad / missing signature
+    if suspended:
+        return _deferred_while_suspended("ERP webhook")
 
     # Dedup by event id, scoped to the tenant whose key just verified it. An
     # event id is unique per ERP account, not across our tenants, and each

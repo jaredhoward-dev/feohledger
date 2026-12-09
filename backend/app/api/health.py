@@ -20,9 +20,11 @@ from __future__ import annotations
 from fastapi import APIRouter, Depends
 
 from app.api.deps import ROLE_ADMIN, require_roles
+from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.health import SweepHealthOut, SweepHealthReport
 from app.services import sweep_health
+from app.tenant import get_tenant
 
 router = APIRouter(tags=["health"])
 
@@ -36,6 +38,7 @@ async def health():
 @router.get("/health/sweeps", response_model=SweepHealthReport)
 async def sweep_report(
     _user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(get_tenant),
 ) -> SweepHealthReport:
     """Per-sweep health for THIS process.
 
@@ -45,8 +48,11 @@ async def sweep_report(
     ``not_started`` and flips the aggregate to ``failing`` — that is the
     "supposed to be running and isn't" case, which used to be invisible.
     """
+    from app.services.erp_payment_writeback import deferred_write_count_for
+
     rows = sweep_health.snapshot()
     return SweepHealthReport(
+        erp_writebacks_deferred=await deferred_write_count_for(org),
         state=sweep_health.overall_state(rows),
         failure_alert_streak=sweep_health.alert_streak(),
         sweeps=[

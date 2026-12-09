@@ -69,6 +69,15 @@ A UBL 2.1 or UN/CEFACT CII XML attachment is parsed deterministically by the
 
 Both are surfaced in the product — see "The UI".
 
+### Suspended intake (#614 Phase 3)
+
+When the intake settings were last written (token rotation, or a settings
+`PATCH` naming `email_intake`) by a partner's staffer whose access to the
+workspace has since ended, the intake is suspended
+(`services/config_suspension`, decisions §703): `resolve_tenants_from_recipient`
+treats it as disabled, so its mail is acknowledged and dropped like a disabled
+intake's, until the owner or an independent admin re-confirms it.
+
 ## What you (the founder) need to do
 
 ### 1. Pick an email provider

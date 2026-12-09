@@ -1078,12 +1078,78 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/signup.py::_refuse_if_email_has_account` — a verified signup for an
 	// address that already has an account; the link is that account's own
 	// sign-in page (decisions §292).
+	// With `continue_url` the person signs in to that account and creates the
+	// workspace there (#614 Phase 3, decisions §703).
 	[SIGNUP_EMAIL_HAS_WORKSPACE]: (p, t) => {
+		if (str(p, 'continue_url')) return t('refusal.signupEmailHasAccountContinue');
 		const url = str(p, 'sign_in_url');
 		return url
 			? t('refusal.signupEmailHasWorkspace', { url })
 			: t('refusal.signupEmailHasWorkspaceNoLink');
 	},
+	// `api/invitations.py` — an invitation that cannot be used: unknown,
+	// expired, withdrawn, used, or sent to another address (decisions §703).
+	invitation_invalid: fixed('refusal.invitationInvalid'),
+	// `api/partner.py::PARTNER_MEMBER_ALREADY_IN_CHILD`.
+	partner_member_already_in_child: fixed('refusal.partnerMemberAlreadyInChild'),
+	// `api/partner.py::PARTNER_ROLE_NEEDS_CHILD_ADMIN` — admin / AP manager /
+	// CFO in a child the partner adopted rather than created (decisions §703).
+	partner_role_needs_child_admin: fixed('refusal.partnerRoleNeedsChildAdmin'),
+	// Decisions §703 (the four reviews of #839).
+	partner_member_removed_by_workspace: fixed('refusal.partnerMemberRemovedByWorkspace'),
+	tenant_url_template_operator_only: fixed('refusal.tenantUrlTemplateOperatorOnly'),
+	// The workspace owner (`services/workspace_owner.py`, decisions §703):
+	// nothing removes, deactivates or demotes the owner but the owner; only the
+	// owner transfers ownership or restores their own admin access, and that
+	// takes the account step-up (`ui/AccountStepUpDialog`, which re-reads the
+	// `needs` list off the same refusal).
+	workspace_owner_protected: fixed('refusal.workspaceOwnerProtected'),
+	workspace_owner_only: fixed('refusal.workspaceOwnerOnly'),
+	workspace_owner_already: fixed('refusal.workspaceOwnerAlready'),
+	workspace_has_admin: fixed('refusal.workspaceHasAdmin'),
+	owner_recovery_invalid: fixed('refusal.ownerRecoveryInvalid'),
+	account_step_up_required: fixed('refusal.accountStepUpRequired'),
+	// A partner handover in progress (decisions §703): ownership moves when
+	// the named client owner accepts, and their invitation is only re-sent.
+	workspace_owner_handover_pending: fixed('refusal.workspaceOwnerHandoverPending'),
+	workspace_owner_invitation_protected: fixed('refusal.workspaceOwnerInvitationProtected'),
+	// `api/partner.py::PARTNER_OWNER_EMAIL_IS_CALLER` — provisioning names the
+	// caller as the client's owner.
+	partner_owner_email_is_caller: fixed('refusal.partnerOwnerEmailIsCaller'),
+	// `api/partner.py::PARTNER_OWNER_EMAIL_IS_STAFF` — the named owner is a
+	// member of the partner's own workspace (decisions §703).
+	partner_owner_email_is_staff: fixed('refusal.partnerOwnerEmailIsStaff'),
+	// Ownership claims (`services/owner_claims.py`, decisions §703): an
+	// independent admin claims ownership of a workspace whose owner has left.
+	owner_claim_open: fixed('refusal.ownerClaimOpen'),
+	owner_claim_not_allowed: fixed('refusal.ownerClaimNotAllowed'),
+	owner_claim_none: fixed('refusal.ownerClaimNone'),
+	owner_claim_cooldown: fixed('refusal.ownerClaimCooldown'),
+	owner_claim_withdrawn_cooldown: fixed('refusal.ownerClaimWithdrawnCooldown'),
+	owner_claim_cancel_limit: fixed('refusal.ownerClaimCancelLimit'),
+	// Admin independence and suspended settings (decisions §703,
+	// `services/admin_independence.py`, `services/config_suspension.py`): only
+	// the owner or one of the workspace's own admins confirms either.
+	independent_admin_required: fixed('refusal.independentAdminRequired'),
+	admin_already_independent: fixed('refusal.adminAlreadyIndependent'),
+	config_reconfirm_requires_independent: fixed('refusal.configReconfirmRequiresIndependent'),
+	// Round 3 hardening of the owner model (decisions §703): the owner's own
+	// account, the owner's confirmation, a partner's member who cannot be
+	// confirmed, and a money dispatch refused on a suspended credential (an
+	// ERP push's own sentence names the ERP).
+	workspace_owner_account_protected: fixed('refusal.workspaceOwnerAccountProtected'),
+	workspace_owner_confirmed: fixed('refusal.workspaceOwnerConfirmed'),
+	owner_confirm_partner_held: fixed('refusal.ownerConfirmPartnerHeld'),
+	// Round 6: an owner's roles are never held, so a transfer to a member whose
+	// roles are on hold waits for their confirmation (decisions §703).
+	owner_transfer_target_held: fixed('refusal.ownerTransferTargetHeld'),
+	partner_member_not_confirmable: fixed('refusal.partnerMemberNotConfirmable'),
+	credential_suspended: (p, t) =>
+		p.block === 'erp' ? t('erpRefusal.credentialSuspended') : t('refusal.credentialSuspended'),
+	partner_owner_already_joined: fixed('refusal.partnerOwnerAlreadyJoined'),
+	partner_owner_not_nameable: fixed('refusal.partnerOwnerNotNameable'),
+	signup_email_account_removed: fixed('refusal.signupEmailAccountRemoved'),
+	membership_leave_only_workspace: fixed('refusal.membershipLeaveOnlyWorkspace'),
 	// `api/signup.py` — the self-service signup form and `/verify`. The
 	// workspace-address rules are `utils/slug.py`'s (the slug-check reports
 	// the same codes, with the address it checked as `slug`); the captcha's

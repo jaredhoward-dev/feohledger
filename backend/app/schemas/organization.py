@@ -150,6 +150,15 @@ class BrandConfig(BaseModel):
         return (v or "").strip()
 
 
+class BrandingResponse(BrandConfig):
+    """`GET`/`PUT /organization/branding`'s answer: the brand, plus whether
+    the stored `tenant_url_template` is the operator-confirmed one mailed links
+    are built on (decisions §703). A stored value without the operator's
+    confirmation is shown, but no link uses it. Read-only: never accepted."""
+
+    tenant_url_template_confirmed: bool = False
+
+
 class CustomDomainsConfig(BaseModel):
     """The tenant's registered white-label vanity hostnames.
 
@@ -163,6 +172,10 @@ class CustomDomainsConfig(BaseModel):
     """
 
     custom_domains: list[str] = Field(default_factory=list)
+    #: The hosts suspended because a partner's team member who added them left
+    #: (decisions §703): they resolve to no workspace until the owner or an
+    #: independent admin confirms them; another admin's save keeps them here.
+    paused_domains: list[str] = Field(default_factory=list)
 
 
 class ChatNotificationStatus(BaseModel):
@@ -269,6 +282,11 @@ class SSOSettingsStatus(BaseModel):
     oidc_redirect_uri: str = ""
     saml_acs_url: str = ""
     saml_sp_entity_id: str = ""
+    #: Suspended because a partner's team member who last configured it left
+    #: (decisions §703): sign-in treats SSO as off until the workspace's owner
+    #: or one of its independent admins confirms it. A save by any other admin
+    #: answers ``true``: it stays paused.
+    paused: bool = False
 
 
 class UpdateSSOSettingsRequest(BaseModel):

@@ -35,7 +35,17 @@ export type StepUpOperation =
 	| 'api_key_create'
 	| 'role_permissions_update'
 	| 'partner_access_grant'
-	| 'partner_child_provision';
+	| 'partner_child_provision'
+	| 'workspace_owner_transfer'
+	| 'workspace_admin_recovery'
+	| 'membership_leave'
+	| 'workspace_owner_claim'
+	| 'workspace_owner_claim_cancel'
+	| 'workspace_owner_account'
+	| 'workspace_owner_confirm'
+	| 'admin_independence_confirm'
+	| 'config_reconfirm'
+	| 'config_discard';
 
 /** Re-proof of account control, sent with any change to an existing second
  * factor. Any ONE of the three satisfies the server: the account password, a
@@ -109,6 +119,46 @@ interface User {
 	// `acceptLegal()` clears it (§497). Optional: an older response omits it,
 	// which reads as nothing to accept.
 	legal_acceptance_required?: boolean;
+	// The workspace has no INDEPENDENT active admin (decisions §703): none, or
+	// only admins a partner's team added (`no_admin_dependent_only`).
+	// `layout/NoAdminNotice` shows it to every user, naming the owner who can
+	// restore admin access (`no_admin_owner`, null while there is no active
+	// owner) and the managing partner (`no_admin_contact`), if any.
+	workspace_without_admin?: boolean;
+	no_admin_dependent_only?: boolean;
+	no_admin_contact?: string | null;
+	no_admin_owner?: string | null;
+	/** With no active owner: a named owner still to join (`pending`), the
+	 *  partner can name one (`partner_can_name`), or neither (`none`). */
+	no_admin_owner_state?: 'pending' | 'partner_can_name' | 'none' | null;
+	// This account's membership owns the workspace (decisions §703): only the
+	// owner transfers ownership, and nothing removes the owner. Absent (an
+	// older response) reads as not the owner.
+	is_owner?: boolean;
+	// The owner, in a workspace with no active admin: `layout/NoAdminNotice`
+	// offers "Restore admin access" (`POST /api/organization/owner/recover`).
+	can_recover_admin?: boolean;
+	// For admins: settings suspended because a partner's team member who last
+	// wrote them left (decisions §703). `layout/SuspendedConfigNotice` shows
+	// it. Absent reads as none.
+	suspended_config_count?: number;
+	// For admins, while the ERP credential is suspended: payments paid here
+	// still waiting to be written to the ERP (decisions §703). The same
+	// notice says those bills stay open there. Absent reads as none.
+	deferred_erp_writebacks?: number;
+	// For the owner: an admin's open ownership claim (decisions §703) —
+	// who claimed, and when ownership moves to them unless cancelled.
+	// `layout/OwnerClaimNotice` shows it with Cancel.
+	owner_claim_by?: string | null;
+	owner_claim_completes_at?: string | null;
+	// The owner of a workspace a partner named them owner of, who has not
+	// confirmed it as theirs yet (decisions §703): `layout/NoAdminNotice`
+	// offers "Confirm ownership" (`POST /api/organization/owner/confirm`).
+	owner_confirmation_needed?: boolean;
+	// Money roles held until the workspace confirms this person (a partner's
+	// team member who added them left, decisions §703). Not in `roles`
+	// meanwhile. `layout/HeldRolesNotice` names them.
+	held_roles?: string[];
 }
 
 interface TokenResponse {

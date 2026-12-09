@@ -342,6 +342,54 @@ async def test_the_sweep_reads_changed_bills_and_applies_them(realdb, monkeypatc
     assert (await _invoice(realdb, inv_id)).status == InvoiceStatus.paid
 
 
+async def test_the_sweep_and_the_on_request_rule_skip_a_suspended_erp_credential(
+    realdb, monkeypatch
+):
+    """A suspended ERP credential (§703) is one of the conditions the sweep, the
+    on-request pass and both ERP webhooks share (`status_sync_now_refusal`):
+    the tenant is not scanned, no adapter is built (resolving one reads the
+    sealed keys) and the invoice is untouched; once confirmed, it syncs."""
+    from app.config import settings
+    from tests.test_card_leg_suspended_credential import (
+        _confirm_credentials,
+        _suspend_credential,
+    )
+
+    company = f"realm-{uuid.uuid4().hex[:8]}"
+    await _connect(realdb, "a", company)
+    inv_id, corr = await _seed(
+        realdb, status=InvoiceStatus.posted_in_erp, realm=f"quickbooks_online:{company}"
+    )
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", True)
+    org_id = realdb.info("a").org_id
+    await _suspend_credential(realdb, org_id, "erp")
+
+    class FakeQbo:
+        erp_type = "quickbooks_online"
+        supports_status_sync = True
+        bills_match_by_reference = False
+        changed_bills = AsyncMock(return_value=[BILL])
+        bill_report = AsyncMock(
+            return_value=_report(corr, ErpBillState.paid, external_payment_ids=("901",))
+        )
+
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, org_id)
+    with patch.object(erp_status_sync, "_adapter_or_none", return_value=FakeQbo()) as build:
+        assert await erp_status_sync.status_sync_now_refusal(org) == "credential_suspended"
+        build.assert_not_called()
+        result = await erp_status_sync.run_status_sync_once()
+        assert result.orgs_scanned == 0 and result.failures == 0
+        FakeQbo.changed_bills.assert_not_awaited()
+        assert (await _invoice(realdb, inv_id)).status == InvoiceStatus.posted_in_erp
+
+        await _confirm_credentials(realdb, org_id, realdb.info("a").users["admin"])
+        assert await erp_status_sync.status_sync_now_refusal(org) is None
+        result = await erp_status_sync.run_status_sync_once()
+    assert result.invoices_changed == 1
+    assert (await _invoice(realdb, inv_id)).status == InvoiceStatus.paid
+
+
 async def _configure_netsuite(realdb, key: str, account: str, **extra) -> str:
     """A tenant on NetSuite: stored credentials, no OAuth connection block,
     opted in to status sync (decisions §541) unless ``extra`` says otherwise.

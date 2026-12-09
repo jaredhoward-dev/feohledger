@@ -32,21 +32,27 @@ audit (booleans only, never raw values). Admin-only on every mutation.
 """
 
 import logging
+import secrets
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, status
-from pydantic import BaseModel, Field
-from sqlalchemy import select
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from pydantic import AliasChoices, BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
+from app.api.admin import (
+    _authorize_role_grant,
+    _require_role_grant_step_up,
+    _step_up_gated_roles,
+)
 from app.api.auth import require_sensitive_step_up
-from app.api.deps import ROLE_ADMIN, require_roles
+from app.api.deps import ALL_ROLES, ROLE_ADMIN, require_roles
 from app.api.organization import _resolve_brand
-from app.api.refusals import coded_refusal
+from app.api.refusals import EMAIL_CHECK_THROTTLED_DETAIL, coded_refusal
 from app.api.set_password_links import (
     link_expires_at,
     mint_employee_link,
@@ -56,18 +62,30 @@ from app.api.set_password_links import (
 )
 from app.config import settings
 from app.database import get_control_db
+from app.models.membership_invitation import (
+    INVITATION_VIA_ADMIN,
+    INVITATION_VIA_PARTNER,
+    MembershipInvitation,
+)
 from app.models.organization import Organization
-from app.models.user import User
+from app.models.user import Role, User
 from app.schemas.auth import STEP_UP_OPERATION_PARTNER_CHILD_PROVISION, MFAStepUpRequest
 from app.schemas.organization import BrandConfig
-from app.services.audit_dispatch import dispatch_auth_audit
+from app.services import email_budget, membership_invitations, partner_staff, workspace_owner
+from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.billing.entitlements import live_plan_codes
+from app.services.memberships import list_members, load_member, membership_in
 from app.services.partner_capability import child_limit_reached, effective_child_limit
-from app.services.partner_link_notices import notify_partner_linked
+from app.services.partner_link_notices import (
+    notify_partner_admins_owner_named,
+    notify_partner_linked,
+)
 from app.services.partner_link_token import verify_link_code
+from app.services.rate_limit import RateLimitExceeded, check_rate_limit
 from app.services.tenant_provisioning import provision_tenant
+from app.services.workspace_owner import split_owner_memberships
 from app.tenant import get_tenant, lock_organization
-from app.utils.emails import looks_like_email
+from app.utils.emails import email_matches, looks_like_email, normalize_email
 from app.utils.slug import SlugError, ensure_slug_available, validate_slug_format
 
 logger = logging.getLogger(__name__)
@@ -122,10 +140,45 @@ PARTNER_CHILD_IS_PARTNER = "partner_child_is_partner"
 #: partner's own parent or an ancestor of it (decisions §679).
 PARTNER_LINK_CYCLE = "partner_link_cycle"
 
+#: The coded 422 when a partner provisioning names the caller's own address
+#: as the client's owner (decisions §703, Owner model).
+PARTNER_OWNER_EMAIL_IS_CALLER = "partner_owner_email_is_caller"
+PARTNER_OWNER_EMAIL_IS_CALLER_MSG = "Name the client's own owner, not yourself."
+#: The coded 422 when the named owner is a member of the partner's own
+#: workspace (decisions §703, Owner model): the client's owner is the
+#: client's person, never one of the firm's own accounts, which offboarding
+#: and detach could never reach once it owned the client.
+PARTNER_OWNER_EMAIL_IS_STAFF = "partner_owner_email_is_staff"
+PARTNER_OWNER_EMAIL_IS_STAFF_MSG = (
+    "Name the client's own owner. This address belongs to a member of your firm's workspace."
+)
+
+#: The coded 409 when the partner may not name this child's owner: it is not
+#: a workspace this partner created and still holds through that, or it has
+#: an owner, or an owner invitation is waiting (decisions §703, Owner model).
+PARTNER_OWNER_NOT_NAMEABLE = "partner_owner_not_nameable"
+PARTNER_OWNER_NOT_NAMEABLE_MSG = (
+    "Only a client workspace your firm created, with no owner and no owner invitation "
+    "waiting, can be given an owner here."
+)
+
 #: How far up a parent chain the cycle check walks. Partners cannot be
 #: adopted (above), so a real chain is one link deep; the bound only stops a
 #: corrupt chain looping forever.
 _MAX_ANCESTRY = 32
+
+
+async def _member_of(db: AsyncSession, user_id: uuid.UUID, org_id: uuid.UUID) -> bool:
+    """Whether the account has a membership row (active or not) in ``org_id``."""
+    from app.models.membership import Membership
+
+    return (
+        await db.execute(
+            select(Membership.id)
+            .where(Membership.user_id == user_id, Membership.organization_id == org_id)
+            .limit(1)
+        )
+    ).first() is not None
 
 
 async def require_partner_capability(
@@ -174,7 +227,7 @@ def _require_child_slot(org: Organization) -> None:
             detail=coded_refusal(
                 PARTNER_CHILD_LIMIT_REACHED,
                 f"This partner has created the {limit} client workspaces it may. "
-                "Contact support to raise the limit.",
+                f"Contact support at {settings.support_email} to raise the limit.",
                 limit=limit,
             ),
         )
@@ -240,6 +293,19 @@ class ChildTenantSummary(BaseModel):
     slug: str
     plan: str
     product_name: str  # the child's resolved white-label product name ("" = default)
+    #: How this partner holds the child: "provision" (it created it; any role
+    #: may be offered to its staff) or "attach" (by link code; clerk only).
+    partner_link_via: str | None = None
+    #: The owner the partner named has not joined yet: a client owner still
+    #: to accept the handover invitation, or a new account whose owner never
+    #: set a password. The partner can send them a new link
+    #: (``POST /children/{id}/owner-invitation/resend``).
+    owner_pending: bool = False
+    #: Nobody owns it and nobody has been named: a workspace this partner
+    #: created that is stranded without an owner (one from before owners
+    #: existed). The partner names the client's owner
+    #: (``POST /children/{id}/owner``).
+    can_name_owner: bool = False
 
 
 class PartnerOverview(BaseModel):
@@ -280,7 +346,27 @@ async def _resolve_child(
     return child
 
 
-def _child_summary(child: Organization, *, plan: str) -> ChildTenantSummary:
+async def _owners_not_joined(db: AsyncSession, children) -> set[uuid.UUID]:
+    """The children (ids) whose named owner has not joined yet: a pending
+    handover, or an owner membership never accepted (a new account that has
+    not set its password)."""
+    from app.models.membership import Membership
+
+    pending = {c.id for c in children if c.owner_handover_email}
+    owner_ids = [c.owner_membership_id for c in children if c.owner_membership_id]
+    if owner_ids:
+        rows = await db.execute(
+            select(Membership.organization_id).where(
+                Membership.id.in_(owner_ids), Membership.accepted_at.is_(None)
+            )
+        )
+        pending |= set(rows.scalars().all())
+    return pending
+
+
+def _child_summary(
+    child: Organization, *, plan: str, owner_pending: bool = False
+) -> ChildTenantSummary:
     """``plan`` is the child's LIVE subscription plan code
     (`entitlements.live_plan_codes`) — never the legacy ``Organization.plan``
     string, which no plan change updates (decisions §482)."""
@@ -290,12 +376,16 @@ def _child_summary(child: Organization, *, plan: str) -> ChildTenantSummary:
         slug=child.slug,
         plan=plan,
         product_name=_resolve_brand(child).product_name,
+        partner_link_via=child.partner_link_via,
+        owner_pending=owner_pending,
+        can_name_owner=workspace_owner.owner_nameable_by_partner(child),
     )
 
 
 async def _one_child_summary(db: AsyncSession, child: Organization) -> ChildTenantSummary:
     plans = await live_plan_codes(db, [child.id])
-    return _child_summary(child, plan=plans[child.id])
+    pending = await _owners_not_joined(db, [child])
+    return _child_summary(child, plan=plans[child.id], owner_pending=child.id in pending)
 
 
 @router.get("", response_model=PartnerOverview)
@@ -323,11 +413,14 @@ async def get_partner_overview(
     )
     # One query for every child's live plan, not one per row.
     plans = await live_plan_codes(db, [c.id for c in children])
+    pending = await _owners_not_joined(db, children)
     return PartnerOverview(
         organization_id=org.id,
         name=org.name,
         is_partner=org.is_partner,
-        children=[_child_summary(c, plan=plans[c.id]) for c in children],
+        children=[
+            _child_summary(c, plan=plans[c.id], owner_pending=c.id in pending) for c in children
+        ],
         child_limit=effective_child_limit(org),
         children_provisioned=org.partner_children_provisioned or 0,
     )
@@ -379,6 +472,10 @@ async def update_child_branding(
     new_brand = body.model_dump()
     if isinstance(prior_brand, dict) and "custom_domains" in prior_brand:
         new_brand["custom_domains"] = prior_brand["custom_domains"]
+    # The link URL override is operator-set, from a partner too (§703).
+    from app.api.organization import _guard_template
+
+    new_brand = _guard_template(prior_brand, new_brand)
     existing["brand"] = new_brand
     child.settings = existing
     # Mutating a nested dict in-place doesn't mark JSONB dirty on its own.
@@ -442,8 +539,18 @@ class ProvisionChildRequest(BaseModel):
 
     name: str = Field(min_length=1, max_length=200)
     slug: str = Field(min_length=1, max_length=63)
-    admin_email: str = Field(min_length=3, max_length=320)
-    admin_name: str | None = Field(default=None, max_length=200)
+    #: The client's owner (decisions §703, Owner model). ``admin_email`` /
+    #: ``admin_name`` are still accepted for callers that predate it.
+    owner_email: str = Field(
+        min_length=3,
+        max_length=320,
+        validation_alias=AliasChoices("owner_email", "admin_email"),
+    )
+    owner_name: str | None = Field(
+        default=None,
+        max_length=200,
+        validation_alias=AliasChoices("owner_name", "admin_name"),
+    )
     # Legacy, kept so existing callers do not 422: stored on the legacy
     # `Organization.plan` label only. Every new tenant starts on the real Free
     # subscription, and the summary reports that live plan (decisions §482).
@@ -466,8 +573,89 @@ class ProvisionChildResponse(ChildTenantSummary):
     """
 
     admin_email: str
+    #: The client owner's address, the same as ``admin_email`` (kept for
+    #: callers that read it).
+    owner_email: str
     set_password_email_sent: bool
     set_password_link_expires_at: datetime | None = None
+
+
+async def _vet_owner_address(
+    db: AsyncSession, *, partner: Organization, caller: User, owner_email: str
+) -> User | None:
+    """The checks a partner's choice of a client's owner passes, shared by
+    provisioning and naming a stranded child's owner (decisions §703, Owner
+    model): a well-formed address, never the caller's own, never a member of
+    the partner's own workspace. Whether the address already has an account
+    decides who becomes owner, and the answer is the same either way, so the
+    lookup spends the partner workspace's budget (§291) when it finds one, as
+    the admin "add user" path does. The account, or None for a new address."""
+    # Shape only, from the one owner in `app/utils/emails.py` — the address is
+    # the new owner's login; the real check is that person clicking their link.
+    if not looks_like_email(owner_email):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Enter a valid admin email address.",
+        )
+    # The client's own owner, never the caller: a staffer naming themselves
+    # would own the client's workspace outright (decisions §703, Owner model).
+    if normalize_email(owner_email) == normalize_email(caller.email):
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=coded_refusal(PARTNER_OWNER_EMAIL_IS_CALLER, PARTNER_OWNER_EMAIL_IS_CALLER_MSG),
+        )
+    try:
+        reservation = await email_budget.reserve(partner.id, owner_email)
+    except RateLimitExceeded as exc:
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail=EMAIL_CHECK_THROTTLED_DETAIL,
+            headers=exc.headers,
+        ) from exc
+    owner_account = await membership_invitations.account_for_email(db, owner_email)
+    if owner_account is None:
+        await reservation.release()
+    elif owner_account.id == caller.id:
+        # The same account by another spelling of the address.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=coded_refusal(PARTNER_OWNER_EMAIL_IS_CALLER, PARTNER_OWNER_EMAIL_IS_CALLER_MSG),
+        )
+    elif await _member_of(db, owner_account.id, partner.id):
+        # A member of the partner's own workspace (any membership row,
+        # deactivated included). Tells the caller nothing their own roster
+        # does not, and the reservation is spent like any existing account's.
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=coded_refusal(PARTNER_OWNER_EMAIL_IS_STAFF, PARTNER_OWNER_EMAIL_IS_STAFF_MSG),
+        )
+    # Otherwise the reservation stands: it is the spend.
+    return owner_account
+
+
+async def _provision_step_up(
+    partner: Organization,
+    caller: User,
+    step_up: MFAStepUpRequest | None,
+    *,
+    db: AsyncSession,
+    host: str | None,
+) -> str | None:
+    """The second-factor proof a partner's FIRST provision asks for
+    (decisions §679), and naming a stranded child's owner asks for alike:
+    signup grants partner access with no factor at all. Before any row lock:
+    a passkey proof commits the session to persist its signature counter
+    (§678). The counter only grows, so an unlocked 0 can only be stale
+    towards asking."""
+    if (partner.partner_children_provisioned or 0) != 0:
+        return None
+    return await require_sensitive_step_up(
+        caller,
+        step_up,
+        db=db,
+        operation=STEP_UP_OPERATION_PARTNER_CHILD_PROVISION,
+        host=host,
+    )
 
 
 @router.post(
@@ -510,14 +698,8 @@ async def provision_child(
     # the partner may create no more. Re-checked under the lock below.
     _require_child_slot(org)
 
-    # Shape only, from the one owner in `app/utils/emails.py` — the address is
-    # the new admin's login; the real check is that admin clicking their
-    # set-password link.
-    if not looks_like_email(body.admin_email):
-        raise HTTPException(
-            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
-            detail="Enter a valid admin email address.",
-        )
+    owner_email = body.owner_email
+    owner_account = await _vet_owner_address(db, partner=org, caller=user, owner_email=owner_email)
 
     # Validate slug shape (format + reserved words) before doing any work.
     try:
@@ -545,17 +727,9 @@ async def provision_child(
     # before the row lock: a passkey proof commits this session to persist its
     # signature counter, which would release the lock (§678). The counter only
     # grows, so an unlocked 0 can only be stale towards asking.
-    proof = None
-    if (org.partner_children_provisioned or 0) == 0:
-        proof = await require_sensitive_step_up(
-            user,
-            body.step_up,
-            db=db,
-            operation=STEP_UP_OPERATION_PARTNER_CHILD_PROVISION,
-            host=host,
-        )
+    proof = await _provision_step_up(org, user, body.step_up, db=db, host=host)
 
-    admin_name = body.admin_name or f"{body.name} Admin"
+    admin_name = body.owner_name or f"{body.name} Admin"
 
     # Lock the partner's row for the rest of this transaction and re-check the
     # capability under it, so an operator revoke (which counts children under the
@@ -572,18 +746,40 @@ async def provision_child(
     # or tenant-table creation fails after CREATE DATABASE, it drops the DB it
     # created. We never half-create. A slug that raced past the pre-check trips
     # the unique constraint inside provisioning → IntegrityError → clean 409.
+    #
+    # A new address: its new account is the child's first admin and OWNER
+    # (it exists only for this workspace; its set-password link is its
+    # invitation). An address that already has an account cannot be attached
+    # without the person's own act (§703), so the provisioning staffer (the
+    # caller, signed in: their own act) is the first admin and INTERIM owner,
+    # and the client is invited as admin with `makes_owner`: accepting makes
+    # them the owner (decisions §703, Owner model).
+    interim = owner_account is not None
     try:
-        result = await provision_tenant(
-            company_name=body.name,
-            slug=body.slug,
-            admin_email=body.admin_email,
-            admin_name=admin_name,
-            # No password: the child's admin chooses one through the emailed
-            # link, so the partner never holds a credential for the child.
-            admin_password=None,
-            plan=body.plan,
-            must_change_password=False,
-        )
+        if interim:
+            result = await provision_tenant(
+                company_name=body.name,
+                slug=body.slug,
+                admin_email=user.email,
+                admin_name=user.full_name,
+                admin_password=None,
+                plan=body.plan,
+                must_change_password=False,
+                existing_user_id=user.id,
+            )
+        else:
+            result = await provision_tenant(
+                company_name=body.name,
+                slug=body.slug,
+                admin_email=owner_email,
+                admin_name=admin_name,
+                # No password: the child's admin chooses one through the
+                # emailed link, so the partner never holds a credential for
+                # the child.
+                admin_password=None,
+                plan=body.plan,
+                must_change_password=False,
+            )
     except IntegrityError as exc:
         # Two provisions racing the same slug (or email) — the loser gets a 409,
         # not a 500. provision_tenant already dropped its orphan DB.
@@ -601,25 +797,63 @@ async def provision_child(
             detail="Provisioning succeeded but the new organization could not be loaded.",
         )
     child.parent_org_id = org.id
+    child.partner_link_via = "provision"
     # Who created it, kept after a detach: it may never grant itself partner
     # access (decisions §679).
     child.provisioned_by_org_id = org.id
     # Counted in the same commit as the link, under the lock taken above.
     org.partner_children_provisioned = (org.partner_children_provisioned or 0) + 1
     partner_name = org.name
+    owner_invitation = owner_token = None
+    if not interim and child.owner_membership_id is not None:
+        # The new owner has not joined until they first sign in
+        # (`deps.get_authenticated_user` stamps it), as for an account an
+        # admin adds: the partner's overview and the child's roster show them
+        # invited, and the partner can send a new link (decisions §703).
+        from app.models.membership import Membership
+
+        owner_membership = await db.get(Membership, child.owner_membership_id)
+        if owner_membership is not None:
+            owner_membership.accepted_at = None
+            owner_membership.invite_expires_at = link_expires_at()
+    if interim:
+        owner_invitation, owner_token = await _begin_owner_handover(
+            db,
+            child=child,
+            partner=org,
+            staffer=user,
+            owner_account=owner_account,
+            owner_email=owner_email,
+            owner_name=admin_name,
+        )
     await db.commit()
 
-    # The child admin's set-password link. Best-effort, unlike the admin and
-    # portal invites: the tenant and its database already exist and cannot be
-    # unwound here, so a failure is reported on the response instead and the
-    # admin's way in is Forgot password, which needs only the active account
-    # and the base URL checked above.
-    email_sent = await _send_child_admin_link(
-        child, user_id=result.user_id, admin_name=admin_name, admin_email=body.admin_email
-    )
+    # The child admin's set-password link, or the client owner's invitation.
+    # Best-effort, unlike the admin and portal invites: the tenant and its
+    # database already exist and cannot be unwound here, so a failure is
+    # reported on the response instead. A new admin's way in is then Forgot
+    # password; an invitation is re-sent from the workspace's Users page.
+    link_expiry = None
+    if owner_invitation is not None:
+        email_sent = await _send_owner_invitation(
+            db, child, invitation=owner_invitation, token=owner_token, account=owner_account
+        )
+        link_expiry = owner_invitation.expires_at if email_sent else None
+    else:
+        email_sent = await _send_child_admin_link(
+            child, user_id=result.user_id, admin_name=admin_name, admin_email=owner_email
+        )
+        link_expiry = link_expires_at() if email_sent else None
 
-    # Audit BOTH org trails, PII-free (org ids + slug only — never the admin
-    # email or the set-password link).
+    # Audit BOTH org trails. Each names the owner address the partner chose
+    # (decisions §703): whoever is named owner controls the workspace, so the
+    # address is the fact a later review needs. Never the set-password link.
+    partner_admins_told = await notify_partner_admins_owner_named(
+        partner_org_id=org.id,
+        actor_user_id=user.id,
+        child_name=child.name,
+        owner_email=owner_email,
+    )
     await dispatch_auth_audit(
         organization_id=org.id,
         actor_id=user.id,
@@ -630,6 +864,10 @@ async def provision_child(
             "child_org_id": str(child.id),
             "child_slug": child.slug,
             "set_password_email_sent": email_sent,
+            # The client owner still to join; the caller is interim owner.
+            "owner_handover": interim,
+            "owner_email": owner_email,
+            "partner_admins_notified": partner_admins_told,
             **({"step_up": proof} if proof else {}),
         },
     )
@@ -652,16 +890,104 @@ async def provision_child(
             "partner_org_id": str(org.id),
             "via": "provision",
             "admins_notified": admins_notified,
+            "owner_email": owner_email,
         },
     )
 
     summary = await _one_child_summary(db, child)
     return ProvisionChildResponse(
         **summary.model_dump(),
-        admin_email=body.admin_email,
+        admin_email=owner_email,
+        owner_email=owner_email,
         set_password_email_sent=email_sent,
-        set_password_link_expires_at=link_expires_at() if email_sent else None,
+        set_password_link_expires_at=link_expiry,
     )
+
+
+async def _begin_owner_handover(
+    db: AsyncSession,
+    *,
+    child: Organization,
+    partner: Organization,
+    staffer: User,
+    owner_account: User,
+    owner_email: str,
+    owner_name: str,
+) -> tuple[MembershipInvitation | None, str | None]:
+    """The provisioning staffer is the child's first admin and interim owner
+    (``provision_tenant`` made the membership): mark it partner-held, as an
+    accepted partner invitation does, so offboarding and detach find it; and
+    invite the client owner as admin with ``makes_owner`` (decisions §703,
+    Owner model). In the caller's transaction. The caller never names their
+    own address (refused before provisioning, ``partner_owner_email_is_caller``)."""
+    now = datetime.now(UTC)
+    admin_role = (
+        await db.execute(
+            select(Role).where(Role.name == ROLE_ADMIN, Role.organization_id.is_(None))
+        )
+    ).scalar_one()
+    db.add(
+        MembershipInvitation(
+            id=uuid.uuid4(),
+            organization_id=child.id,
+            email=staffer.email,
+            invited_user_id=staffer.id,
+            full_name=staffer.full_name,
+            role_ids=[str(admin_role.id)],
+            # Never mailed and already used: only the row's record matters.
+            token_hash=membership_invitations.hash_token(secrets.token_urlsafe(32)),
+            via=INVITATION_VIA_PARTNER,
+            partner_org_id=partner.id,
+            invited_by_id=staffer.id,
+            roles_set_by_id=staffer.id,
+            created_at=now,
+            expires_at=now,
+            accepted_at=now,
+            accepted_user_id=staffer.id,
+        )
+    )
+    await db.flush()
+    invitation, token = await membership_invitations.issue(
+        db,
+        organization_id=child.id,
+        email=owner_email,
+        full_name=owner_name,
+        roles=[admin_role],
+        invited_by_id=staffer.id,
+        via=INVITATION_VIA_ADMIN,
+        invited_user_id=owner_account.id,
+    )
+    invitation.makes_owner = True
+    workspace_owner.begin_handover(child, owner_email)
+    await db.flush()
+    return invitation, token
+
+
+async def _send_owner_invitation(
+    db: AsyncSession,
+    child: Organization,
+    *,
+    invitation: MembershipInvitation,
+    token: str,
+    account: User,
+) -> bool:
+    """Mail the client owner's invitation; ``False`` on any failure (logged by
+    ids only). It stays on the child's roster, where an admin re-sends it."""
+    try:
+        await send_set_password_email(
+            await membership_invitations.build_email(
+                db, invitation=invitation, token=token, account=account, org=child
+            ),
+            log_ref=f"invitation={invitation.id}",
+        )
+    except HTTPException:
+        return False
+    except Exception as exc:  # noqa: BLE001 — reported on the response
+        logger.error(
+            "Owner invitation failed (invitation=%s): %s", invitation.id, type(exc).__name__
+        )
+        return False
+    return True
 
 
 async def _send_child_admin_link(
@@ -684,6 +1010,402 @@ async def _send_child_admin_link(
         )
         return False
     return True
+
+
+#: The coded 409 when a child's named owner has already joined: nothing to
+#: re-send.
+PARTNER_OWNER_ALREADY_JOINED = "partner_owner_already_joined"
+PARTNER_OWNER_ALREADY_JOINED_MSG = "This workspace's owner has already joined."
+
+
+class OwnerInvitationResent(BaseModel):
+    child_id: uuid.UUID
+    #: When the new link stops working.
+    expires_at: datetime
+
+
+@router.post("/children/{child_id}/owner-invitation/resend", response_model=OwnerInvitationResent)
+async def resend_child_owner_invitation(
+    child_id: uuid.UUID,
+    request: Request,
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(require_partner_capability),
+    db: AsyncSession = Depends(get_control_db),
+) -> OwnerInvitationResent:
+    """A new link for a child's named owner who has not joined yet, whatever
+    state their first link is in (decisions §703, Owner model):
+
+    * a pending handover (``owner_handover_email``): the ``makes_owner``
+      invitation is re-sent with a fresh link; if none is live any more (it
+      was withdrawn, or never written), a fresh one is issued. The staffer who
+      was interim owner may have left: this is the partner's own act, so the
+      invitation does not depend on them.
+    * a new account that never set its password: a new set-password link (the
+      earlier ones stop working).
+
+    Partner admins only, for the partner's own children; budgeted per child
+    (5 an hour). ``409 partner_owner_already_joined`` when there is nothing to
+    re-send."""
+    from app.models.membership import Membership
+    from app.services import password_reset
+
+    child = await _resolve_child(db, partner_id=org.id, child_id=child_id)
+    await check_rate_limit(
+        "partner_owner_invitation_resend",
+        request,
+        limit=5,
+        window_seconds=3600,
+        subject=str(child.id),
+    )
+    require_link_base(child.slug, child.settings)
+    partner_id, partner_name = org.id, org.name
+
+    if child.owner_handover_email:
+        email = child.owner_handover_email
+        account = await membership_invitations.account_for_email(db, email)
+        if account is None:
+            # No account uses the address any more (renamed or erased): an
+            # invitation could never be accepted. The workspace's own admins,
+            # or an ownership claim, are the way on.
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND, detail="No account uses that address."
+            )
+        invitation = (
+            await db.execute(
+                select(MembershipInvitation)
+                .where(
+                    MembershipInvitation.organization_id == child.id,
+                    MembershipInvitation.makes_owner.is_(True),
+                    MembershipInvitation.accepted_at.is_(None),
+                    MembershipInvitation.revoked_at.is_(None),
+                    email_matches(MembershipInvitation.email, email),
+                )
+                .order_by(MembershipInvitation.created_at.desc())
+                .limit(1)
+                .with_for_update()
+            )
+        ).scalar_one_or_none()
+        if invitation is not None:
+            token = await membership_invitations.reissue(db, invitation)
+        else:
+            admin_role = (
+                await db.execute(
+                    select(Role).where(Role.name == ROLE_ADMIN, Role.organization_id.is_(None))
+                )
+            ).scalar_one()
+            invitation, token = await membership_invitations.issue(
+                db,
+                organization_id=child.id,
+                email=email,
+                full_name=account.full_name or email,
+                roles=[admin_role],
+                invited_by_id=user.id,
+                via=INVITATION_VIA_ADMIN,
+                invited_user_id=account.id,
+            )
+            invitation.makes_owner = True
+            await db.flush()
+        await send_set_password_email(
+            await membership_invitations.build_email(
+                db, invitation=invitation, token=token, account=account, org=child
+            ),
+            log_ref=f"invitation={invitation.id}",
+        )
+        # The re-send restarts the handover's clock toward stale (§703).
+        workspace_owner.note_handover_sent(child)
+        expires_at = invitation.expires_at
+        entity_id = invitation.id
+        kind = "handover_invitation"
+    else:
+        owner = None
+        if child.owner_membership_id is not None:
+            owner = (
+                await db.execute(
+                    select(Membership, User)
+                    .join(User, User.id == Membership.user_id)
+                    .where(
+                        Membership.id == child.owner_membership_id,
+                        Membership.organization_id == child.id,
+                        Membership.accepted_at.is_(None),
+                        Membership.is_active.is_(True),
+                    )
+                    .with_for_update(of=Membership)
+                )
+            ).first()
+        if owner is None:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=coded_refusal(
+                    PARTNER_OWNER_ALREADY_JOINED, PARTNER_OWNER_ALREADY_JOINED_MSG
+                ),
+            )
+        membership, account = owner
+        email = account.email
+        # Earlier links die first: only the newest one works.
+        await password_reset.revoke_outstanding(account.id)
+        link = await mint_employee_link(child.slug, child.settings, account.id, set_password=True)
+        await send_set_password_email(
+            workspace_admin_email(
+                org_name=child.name,
+                admin_name=account.full_name or email,
+                admin_email=email,
+                link=link,
+                resent=True,
+            ),
+            log_ref=f"child_org={child.id}",
+        )
+        expires_at = link_expires_at()
+        membership.invite_expires_at = expires_at
+        entity_id = account.id
+        kind = "set_password_link"
+    await db.commit()
+    for audit_org, action, details in (
+        (
+            partner_id,
+            "partner.owner_invitation_resent",
+            {"child_org_id": str(child.id), "kind": kind},
+        ),
+        (
+            child.id,
+            "user.invitation_resent",
+            {
+                "email": email,
+                "delivery": "email_link",
+                "partner_org_id": str(partner_id),
+                "partner_name": partner_name,
+                "owner": True,
+            },
+        ),
+    ):
+        await dispatch_auth_audit(
+            organization_id=audit_org,
+            actor_id=user.id,
+            action=action,
+            entity_id=entity_id,
+            details=details,
+        )
+    return OwnerInvitationResent(child_id=child.id, expires_at=expires_at)
+
+
+class NameChildOwnerRequest(BaseModel):
+    """Name the client's owner of a child this partner created that has none
+    (decisions §703, Owner model)."""
+
+    owner_email: str = Field(min_length=3, max_length=320)
+    owner_name: str | None = Field(default=None, max_length=200)
+    #: A second-factor proof: always asked for (``sensitive_step_up_required``
+    #: on a call without one; the SPA resends with one).
+    step_up: MFAStepUpRequest | None = None
+
+
+class ChildOwnerNamed(BaseModel):
+    """The same shape whether the address had an account (an owner
+    invitation) or not (a new account's set-password link)."""
+
+    child_id: uuid.UUID
+    owner_email: str
+    #: When the link mailed to the owner stops working.
+    expires_at: datetime
+
+
+@router.post("/children/{child_id}/owner", response_model=ChildOwnerNamed)
+async def name_child_owner(
+    child_id: uuid.UUID,
+    body: NameChildOwnerRequest,
+    request: Request,
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(require_partner_capability),
+    db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
+) -> ChildOwnerNamed:
+    """Name the client's owner of a child this partner created and still
+    holds through that, which has no owner and no owner invitation waiting:
+    a workspace created before owners existed is left with none (0171), and
+    without this nobody could confirm its admins or claim it. The same two
+    paths as provisioning, with the same guards (decisions §703, Owner
+    model):
+
+    * a new address: an account whose membership is the child's admin and
+      its owner from now (unconfirmed, as any owner a partner names), with a
+      set-password link;
+    * an address with an account: an ``admin`` invitation with
+      ``makes_owner``, and the handover pending; accepting makes them owner.
+      The workspace has no interim owner meanwhile: it already exists and
+      has its admins, and acceptance moves ownership from no owner.
+
+    Never the caller, never a member of the partner's own workspace; the
+    lookup spends the partner's email-check budget; budgeted 5 an hour per
+    child; always the sensitive step-up, since it grants (or offers) the
+    ``admin`` role in a client's workspace (§678). The link is mailed before
+    the commit (a failed send changes nothing), and the child's trail records
+    ``workspace.owner_named_by_partner`` before it commits."""
+    from app.models.user import UserRole
+    from app.services import admin_independence
+    from app.services.memberships import add_home_membership
+    from app.services.user_audit import ACCOUNT_EXISTING, ACCOUNT_NEW, restricted
+
+    child = await _resolve_child(db, partner_id=org.id, child_id=child_id)
+    if not workspace_owner.owner_nameable_by_partner(child):
+        raise _owner_not_nameable()
+    await check_rate_limit(
+        "partner_child_owner_name",
+        request,
+        limit=5,
+        window_seconds=3600,
+        subject=str(child.id),
+    )
+    owner_email = normalize_email(body.owner_email)
+    owner_account = await _vet_owner_address(db, partner=org, caller=user, owner_email=owner_email)
+    require_link_base(child.slug, child.settings)
+    # Before the row lock: a passkey proof commits this session (§678).
+    proof = await require_sensitive_step_up(
+        user,
+        body.step_up,
+        db=db,
+        operation=STEP_UP_OPERATION_PARTNER_CHILD_PROVISION,
+        host=host,
+    )
+    partner_id, partner_name = org.id, org.name
+    # Every ownership write holds the workspace row; re-checked under it, so
+    # two partner admins naming at once, or a claim, cannot both land.
+    child = await lock_organization(db, child)
+    if child.parent_org_id != partner_id or not workspace_owner.owner_nameable_by_partner(child):
+        raise _owner_not_nameable()
+    owner_name = body.owner_name or f"{child.name} Admin"
+    admin_role = (
+        await db.execute(
+            select(Role).where(Role.name == ROLE_ADMIN, Role.organization_id.is_(None))
+        )
+    ).scalar_one()
+
+    if owner_account is not None:
+        invitation, token = await membership_invitations.issue(
+            db,
+            organization_id=child.id,
+            email=owner_email,
+            full_name=owner_name,
+            roles=[admin_role],
+            invited_by_id=user.id,
+            via=INVITATION_VIA_ADMIN,
+            invited_user_id=owner_account.id,
+        )
+        invitation.makes_owner = True
+        workspace_owner.begin_handover(child, owner_email)
+        await db.flush()
+        message = await membership_invitations.build_email(
+            db, invitation=invitation, token=token, account=owner_account, org=child
+        )
+        log_ref = f"invitation={invitation.id}"
+        expires_at = invitation.expires_at
+        account_kind = ACCOUNT_EXISTING
+    else:
+        new_user = User(
+            email=owner_email,
+            full_name=owner_name,
+            hashed_password=None,
+            organization_id=child.id,
+            must_change_password=False,
+        )
+        try:
+            async with db.begin_nested():
+                db.add(new_user)
+                await db.flush()
+                membership = add_home_membership(db, new_user)
+                # Not joined until their first sign-in, like an account an
+                # admin adds: the partner's list and the roster show them
+                # invited, and the partner can send a new link.
+                membership.accepted_at = None
+                membership.invite_expires_at = link_expires_at()
+                await db.flush()
+        except IntegrityError:
+            # The address was taken by a concurrent add: refused, nothing kept.
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="That address was just added somewhere else. Try again.",
+            ) from None
+        db.add(UserRole(membership_id=membership.id, role_id=admin_role.id))
+        # The partner's choice, as on provisioning: not the client's own
+        # until confirmed.
+        await admin_independence.note_admin_grant(
+            db,
+            child.id,
+            membership,
+            had_admin=False,
+            has_admin=True,
+            granted_by_id=None,
+            via=admin_independence.GRANT_VIA_PROVISION,
+        )
+        workspace_owner.set_owner(child, membership.id, confirmed=False)
+        # An invitation still pending for this address here is replaced.
+        await membership_invitations.withdraw_live_for(
+            db, organization_id=child.id, email=owner_email
+        )
+        await db.flush()
+        link = await mint_employee_link(child.slug, child.settings, new_user.id, set_password=True)
+        message = workspace_admin_email(
+            org_name=child.name, admin_name=owner_name, admin_email=owner_email, link=link
+        )
+        log_ref = f"child_org={child.id}"
+        expires_at = membership.invite_expires_at
+        account_kind = ACCOUNT_NEW
+
+    # Sent before the commit: a failed send unwinds the whole request (the
+    # minted link or invitation token then resolves to nothing).
+    await send_set_password_email(message, log_ref=log_ref)
+    child_id_, child_slug, child_name_ = child.id, child.slug, child.name
+    try:
+        await record_auth_audit_or_raise(
+            organization_id=child_id_,
+            actor_id=user.id,
+            action="workspace.owner_named_by_partner",
+            entity_type="organization",
+            entity_id=child_id_,
+            details={
+                "email": owner_email,
+                "role_names": [ROLE_ADMIN],
+                "partner_org_id": str(partner_id),
+                "partner_name": partner_name,
+                "step_up": proof,
+                **restricted(account=account_kind),
+            },
+        )
+    except Exception:
+        await db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail="Naming the owner could not be recorded in the workspace's audit trail, "
+            "so it was not made.",
+        ) from None
+    await db.commit()
+    partner_admins_told = await notify_partner_admins_owner_named(
+        partner_org_id=partner_id,
+        actor_user_id=user.id,
+        child_name=child_name_,
+        owner_email=owner_email,
+    )
+    await dispatch_auth_audit(
+        organization_id=partner_id,
+        actor_id=user.id,
+        action="partner.child_owner_named",
+        entity_type="organization",
+        entity_id=child_id_,
+        details={
+            "child_org_id": str(child_id_),
+            "child_slug": child_slug,
+            "owner_email": owner_email,
+            "partner_admins_notified": partner_admins_told,
+            "step_up": proof,
+        },
+    )
+    return ChildOwnerNamed(child_id=child_id_, owner_email=owner_email, expires_at=expires_at)
+
+
+def _owner_not_nameable() -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=coded_refusal(PARTNER_OWNER_NOT_NAMEABLE, PARTNER_OWNER_NOT_NAMEABLE_MSG),
+    )
 
 
 @router.post("/children", response_model=ChildTenantSummary, status_code=status.HTTP_201_CREATED)
@@ -803,6 +1525,7 @@ async def attach_child(
         )
 
     child.parent_org_id = org.id
+    child.partner_link_via = "attach"
     partner_name, child_name, child_db = org.name, child.name, child.db_name
     await db.commit()
 
@@ -832,27 +1555,78 @@ async def attach_child(
     return await _one_child_summary(db, child)
 
 
-@router.delete("/children/{child_id}", status_code=status.HTTP_204_NO_CONTENT)
+class DetachResult(BaseModel):
+    """What a detach ended, for the partner's confirmation (admin review U4)."""
+
+    members_ended: int
+    invitations_withdrawn: int
+
+
+@router.delete("/children/{child_id}", response_model=DetachResult)
 async def detach_child(
     child_id: uuid.UUID,
     user: User = Depends(require_roles(ROLE_ADMIN)),
     org: Organization = Depends(require_partner_capability),
     db: AsyncSession = Depends(get_control_db),
-) -> None:
+) -> DetachResult:
     """Detach a child tenant from the caller's partner org.
 
     Admin-only; scoped at the data layer to the caller's OWN children via
     ``_resolve_child`` (``parent_org_id == org.id``), so a partner can only ever
     detach a tenant it actually parents — a non-child / unknown id is the same
     opaque 404 as everywhere on this surface (no enumeration). Sets
-    ``parent_org_id = NULL`` (back to standalone). Audited PII-free on BOTH
-    trails. Idempotent: ``_resolve_child`` only matches while the link exists, so
-    a second detach is a clean 404 (the link is already gone) — never a 500.
+    ``parent_org_id = NULL`` (back to standalone). Audited on BOTH trails.
+    Idempotent: ``_resolve_child`` only matches while the link exists, so a
+    second detach is a clean 404 (the link is already gone) — never a 500.
+
+    The partner's staff who joined the child THROUGH the partner leave with
+    the link, and its pending invitations into the child are withdrawn
+    (`services/partner_staff`, decisions §703); the answer says how many.
+    Never the child's owner (who keeps their membership even when they are
+    the partner's staff too), except an interim owner whose client has not
+    joined yet. Not refused when it ends the child's last active admin: the
+    owner restores their own admin access (decisions §703, Owner model), and
+    the preview says so beforehand (``leaves_no_admin``).
     """
     child = await _resolve_child(db, partner_id=org.id, child_id=child_id)
+    # Serialize with the child's own admin changes (the last-admin guard
+    # locks the same row) before counting who would be left.
+    child = await lock_organization(db, child)
 
+    # Pending invitations first, then who joined: an acceptance in flight
+    # waits on the workspace row this request holds, so nothing joins between
+    # the two (money-path review 1).
+    withdrawn = await partner_staff.withdraw_pending_partner_invitations(
+        db, partner_id=org.id, child_id=child.id
+    )
+    ending = await partner_staff.partner_path_memberships(db, partner_id=org.id, child_id=child.id)
+    ended = await partner_staff.end_memberships(db, ending)
     child.parent_org_id = None
+    child.partner_link_via = None
+    await db.flush()
+    # The child's record of who lost access is written before the detach
+    # commits, and a failure refuses it (admin review B4): ended memberships
+    # with no row saying why must not be possible.
+    ended_count = len(partner_staff.ended_only(ended))
+    try:
+        if ended_count:
+            await partner_staff.record_ended(
+                db,
+                ended,
+                partner=org,
+                actor_id=user.id,
+                reason=partner_staff.REASON_DETACHED,
+                strict=True,
+            )
+    except Exception:
+        await db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail="The detach could not be recorded in the workspace's audit trail, so it "
+            "was not made.",
+        ) from None
     await db.commit()
+    await partner_staff.revoke_ended_sessions(ended)
 
     await dispatch_auth_audit(
         organization_id=org.id,
@@ -860,7 +1634,11 @@ async def detach_child(
         action="partner.child_detached",
         entity_type="organization",
         entity_id=child.id,
-        details={"child_org_id": str(child.id)},
+        details={
+            "child_org_id": str(child.id),
+            "members_ended": ended_count,
+            "invitations_withdrawn": withdrawn,
+        },
     )
     await dispatch_auth_audit(
         organization_id=child.id,
@@ -868,5 +1646,494 @@ async def detach_child(
         action="partner.parent_unlinked",
         entity_type="organization",
         entity_id=child.id,
-        details={"partner_org_id": str(org.id)},
+        details={"partner_org_id": str(org.id), "partner_name": org.name},
+    )
+    return DetachResult(members_ended=ended_count, invitations_withdrawn=withdrawn)
+
+
+# ---------------------------------------------------------------------------
+# A partner's staff in its child workspaces (#614 Phase 3, decisions §703)
+# ---------------------------------------------------------------------------
+
+#: The partner member is already a member of the child workspace (in any
+#: state): their roles there are the child's to change, not a new invitation.
+PARTNER_MEMBER_ALREADY_IN_CHILD = "partner_member_already_in_child"
+
+#: The child itself removed this person: only it can bring them back (§703).
+PARTNER_MEMBER_REMOVED_BY_WORKSPACE = "partner_member_removed_by_workspace"
+
+#: A partner giving its staff admin / ap_manager / cfo in a child it adopted by
+#: link code rather than created: that child's own admin decides those
+#: (decisions §703).
+PARTNER_ROLE_NEEDS_CHILD_ADMIN = "partner_role_needs_child_admin"
+
+
+class InviteChildMemberRequest(BaseModel):
+    """Invite one of the partner workspace's own members into a child.
+
+    The member is named by id, from the partner's own roster, never by a typed
+    address: the partner can only bring its own people, and this endpoint can
+    never be used to ask whether an arbitrary address has an account.
+    """
+
+    user_id: uuid.UUID
+    #: System roles only (``admin``, ``ap_manager``, ``ap_clerk``, ``cfo``): a
+    #: child's custom roles are the child's. At least one.
+    role_names: list[str] = Field(min_length=1, max_length=4)
+    step_up: MFAStepUpRequest | None = None
+
+
+class InviteChildMemberResponse(BaseModel):
+    invitation_id: uuid.UUID
+    child_id: uuid.UUID
+    user_id: uuid.UUID
+    role_names: list[str]
+    expires_at: datetime
+
+
+@router.post(
+    "/children/{child_id}/members",
+    response_model=InviteChildMemberResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+async def invite_child_member(
+    child_id: uuid.UUID,
+    body: InviteChildMemberRequest,
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(require_partner_capability),
+    db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
+) -> InviteChildMemberResponse:
+    """Invite a member of the partner workspace into one of its children, with
+    the roles chosen here (#614 Phase 3, decisions §703).
+
+    The same invitation the child's own admin would send: emailed to the
+    member's own address, it grants NOTHING until the member, signed in as
+    their account, accepts it. Then they hold a membership in the child with
+    exactly these roles, and only there: their roles in the partner workspace
+    never carry over, and entering the child is a sign-in on the child's page.
+
+    Admin-only, partner-capability-gated, scoped to the caller's OWN children
+    (``_resolve_child``, the same opaque 404). The member must be an active
+    member of the partner workspace (404 otherwise, as for any id this
+    partner cannot see). A name-gated role (``admin``, ``ap_manager``,
+    ``cfo``) only into a child the partner created, never one it adopted by
+    link code (403 ``partner_role_needs_child_admin``: that child's admin
+    decides), and with a second factor, as the child's own admin granting it
+    would (decisions §678). Audited on both trails, PII-free.
+    """
+    child = await _resolve_child(db, partner_id=org.id, child_id=child_id)
+    member = await load_member(db, body.user_id, org.id)
+    if member is None or not member.is_active:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="User not found")
+    existing = await membership_in(db, member.id, child.id, active_only=False, load_roles=False)
+    if existing is not None and existing.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                PARTNER_MEMBER_ALREADY_IN_CHILD,
+                "This person is already a member of that workspace. Their roles there are "
+                "changed by that workspace's admin.",
+            ),
+        )
+    # Someone that workspace removed itself (its admin, SCIM or IdP) is its
+    # call to bring back, not the partner's (fraudster review L6). Someone
+    # whose access ended with a detach or their removal by the partner can be
+    # invited again, and acceptance brings them back (admin review B3).
+    if await partner_staff.ended_by_workspace(db, child_id=child.id, user_id=member.id) or (
+        existing is not None
+        and not await partner_staff.ended_by_partner(db, child_id=child.id, user_id=member.id)
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                PARTNER_MEMBER_REMOVED_BY_WORKSPACE,
+                "That workspace removed this person itself, so only its admin can add them back.",
+            ),
+        )
+
+    names = sorted(set(body.role_names))
+    unknown = [n for n in names if n not in ALL_ROLES]
+    if unknown:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Unknown role(s): {', '.join(unknown)}",
+        )
+    roles = list(
+        (
+            await db.execute(
+                select(Role)
+                .where(Role.name.in_(names), Role.organization_id.is_(None))
+                .order_by(Role.name)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    _authorize_role_grant(user, roles)
+    if not membership_invitations.partner_may_grant(child, org.id, roles):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=coded_refusal(
+                PARTNER_ROLE_NEEDS_CHILD_ADMIN,
+                "This workspace joined your partner account by link code, so its own admin "
+                "decides who holds admin, AP manager or CFO there. Invite this person as an "
+                "AP clerk; that workspace's admin can change their role after they join.",
+            ),
+        )
+    proof = await _require_role_grant_step_up(
+        user, body.step_up, _step_up_gated_roles(roles), db=db, host=host
+    )
+    require_link_base(child.slug, child.settings)
+
+    invitation, token = await membership_invitations.issue(
+        db,
+        organization_id=child.id,
+        email=member.email,
+        full_name=member.full_name,
+        roles=roles,
+        invited_by_id=user.id,
+        via=INVITATION_VIA_PARTNER,
+        invited_user_id=member.id,
+        partner_org_id=org.id,
+    )
+    await send_set_password_email(
+        await membership_invitations.build_email(
+            db, invitation=invitation, token=token, account=member, org=child
+        ),
+        log_ref=f"invitation={invitation.id}",
+    )
+    child_id_, invitation_id, expires_at = child.id, invitation.id, invitation.expires_at
+    member_id, partner_id = member.id, org.id
+    member_email, partner_name = member.email, org.name
+    await db.commit()
+
+    await dispatch_auth_audit(
+        organization_id=partner_id,
+        actor_id=user.id,
+        action="partner.member_invited",
+        entity_type="organization",
+        entity_id=child_id_,
+        details={
+            "child_org_id": str(child_id_),
+            "user_id": str(member_id),
+            "email": member_email,
+            "role_names": names,
+            **({"step_up": proof} if proof else {}),
+        },
+    )
+    await dispatch_auth_audit(
+        organization_id=child_id_,
+        actor_id=user.id,
+        action="user.invited",
+        entity_id=invitation_id,
+        details={
+            "email": member_email,
+            "role_names": names,
+            "delivery": "invitation",
+            "via": INVITATION_VIA_PARTNER,
+            "partner_org_id": str(partner_id),
+            "partner_name": partner_name,
+        },
+    )
+    return InviteChildMemberResponse(
+        invitation_id=invitation_id,
+        child_id=child_id_,
+        user_id=member_id,
+        role_names=names,
+        expires_at=expires_at,
+    )
+
+
+class PartnerMember(BaseModel):
+    id: uuid.UUID
+    full_name: str
+    email: str
+
+
+@router.get("/members", response_model=list[PartnerMember])
+async def list_partner_members(
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(require_partner_capability),
+    db: AsyncSession = Depends(get_control_db),
+) -> list[PartnerMember]:
+    """The partner workspace's own active members: who
+    ``invite_child_member`` can bring into a child (#614 Phase 3). Only this
+    workspace's roster, which its admin already sees in Users; pending
+    invitations are not members and are not listed."""
+    members = await list_members(db, org.id)
+    return [
+        PartnerMember(id=m.id, full_name=m.full_name, email=m.email)
+        for m in sorted(members, key=lambda m: (m.full_name.lower(), m.email))
+    ]
+
+
+# ---------------------------------------------------------------------------
+# The partner's sent invitations (admin review U5, decisions §703)
+# ---------------------------------------------------------------------------
+
+
+class PartnerInvitation(BaseModel):
+    id: uuid.UUID
+    child_id: uuid.UUID
+    child_name: str
+    user_id: uuid.UUID | None
+    full_name: str
+    email: str
+    role_names: list[str]
+    created_at: datetime
+    expires_at: datetime
+    expired: bool
+    is_active: bool
+
+
+def _partner_invitations_query(partner_id: uuid.UUID):
+    return (
+        select(MembershipInvitation, Organization.name)
+        .join(Organization, Organization.id == MembershipInvitation.organization_id)
+        .where(
+            MembershipInvitation.partner_org_id == partner_id,
+            MembershipInvitation.via == INVITATION_VIA_PARTNER,
+            MembershipInvitation.accepted_at.is_(None),
+            MembershipInvitation.revoked_at.is_(None),
+            Organization.parent_org_id == partner_id,
+        )
+    )
+
+
+async def _partner_invitation_out(
+    db: AsyncSession, invitation: MembershipInvitation, child_name: str
+) -> PartnerInvitation:
+    roles = await membership_invitations.invited_roles(db, invitation)
+    expires_at = invitation.expires_at
+    return PartnerInvitation(
+        id=invitation.id,
+        child_id=invitation.organization_id,
+        child_name=child_name,
+        user_id=invitation.invited_user_id,
+        full_name=invitation.full_name,
+        email=invitation.email,
+        role_names=sorted(r.name for r in roles),
+        created_at=invitation.created_at,
+        expires_at=expires_at,
+        expired=expires_at <= datetime.now(UTC),
+        is_active=invitation.is_active,
+    )
+
+
+async def _resolve_partner_invitation(
+    db: AsyncSession, partner_id: uuid.UUID, invitation_id: uuid.UUID
+) -> tuple[MembershipInvitation, str]:
+    """One of this partner's pending invitations into a child it still
+    parents, locked; any other id is the same opaque 404."""
+    row = (
+        await db.execute(
+            _partner_invitations_query(partner_id)
+            .where(MembershipInvitation.id == invitation_id)
+            .with_for_update(of=MembershipInvitation)
+        )
+    ).first()
+    if row is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found")
+    return row[0], row[1]
+
+
+@router.get("/invitations", response_model=list[PartnerInvitation])
+async def list_partner_invitations(
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(require_partner_capability),
+    db: AsyncSession = Depends(get_control_db),
+) -> list[PartnerInvitation]:
+    """The invitations this partner sent its staff into its children that
+    nobody has accepted or withdrawn yet, expired ones included (marked), so
+    the partner can resend or withdraw them."""
+    rows = (
+        await db.execute(
+            _partner_invitations_query(org.id).order_by(
+                Organization.name, MembershipInvitation.created_at.desc()
+            )
+        )
+    ).all()
+    return [await _partner_invitation_out(db, inv, name) for inv, name in rows]
+
+
+@router.post("/invitations/{invitation_id}/resend", response_model=PartnerInvitation)
+async def resend_partner_invitation(
+    invitation_id: uuid.UUID,
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(require_partner_capability),
+    db: AsyncSession = Depends(get_control_db),
+) -> PartnerInvitation:
+    """A fresh link (and expiry) for one of the partner's pending
+    invitations; the old link stops working. Grants are unchanged."""
+    invitation, child_name = await _resolve_partner_invitation(db, org.id, invitation_id)
+    account = await db.get(User, invitation.invited_user_id) if invitation.invited_user_id else None
+    child = await db.get(Organization, invitation.organization_id)
+    if account is None or child is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Invitation not found")
+    require_link_base(child.slug, child.settings)
+    token = await membership_invitations.reissue(db, invitation)
+    await send_set_password_email(
+        await membership_invitations.build_email(
+            db, invitation=invitation, token=token, account=account, org=child
+        ),
+        log_ref=f"invitation={invitation.id}",
+    )
+    out = await _partner_invitation_out(db, invitation, child_name)
+    partner_id, partner_name = org.id, org.name
+    await db.commit()
+    for org_id, details in (
+        (partner_id, {"child_org_id": str(out.child_id), "email": out.email}),
+        (
+            out.child_id,
+            {
+                "email": out.email,
+                "delivery": "email_link",
+                "via": INVITATION_VIA_PARTNER,
+                "partner_org_id": str(partner_id),
+                "partner_name": partner_name,
+            },
+        ),
+    ):
+        await dispatch_auth_audit(
+            organization_id=org_id,
+            actor_id=user.id,
+            action="partner.invitation_resent"
+            if org_id == partner_id
+            else "user.invitation_resent",
+            entity_id=out.id,
+            details=details,
+        )
+    return out
+
+
+@router.delete("/invitations/{invitation_id}", status_code=status.HTTP_204_NO_CONTENT)
+async def withdraw_partner_invitation(
+    invitation_id: uuid.UUID,
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(require_partner_capability),
+    db: AsyncSession = Depends(get_control_db),
+) -> None:
+    """Withdraw one of the partner's pending invitations: its link stops
+    working and nothing is granted. Recorded on both trails first."""
+    invitation, _child_name = await _resolve_partner_invitation(db, org.id, invitation_id)
+    # The owner invitation of a pending handover is only re-sent (§703).
+    if await workspace_owner.handover_invitation_pending(db, invitation):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=workspace_owner.invitation_protected_detail(),
+        )
+    roles = await membership_invitations.invited_roles(db, invitation)
+    await membership_invitations.revoke(invitation)
+    await db.flush()
+    try:
+        await record_auth_audit_or_raise(
+            organization_id=invitation.organization_id,
+            actor_id=user.id,
+            action="user.invitation_revoked",
+            entity_id=invitation.id,
+            details={
+                "email": invitation.email,
+                "role_names": sorted(r.name for r in roles),
+                "via": INVITATION_VIA_PARTNER,
+                "partner_org_id": str(org.id),
+                "partner_name": org.name,
+            },
+        )
+    except Exception:
+        await db.rollback()
+        raise HTTPException(
+            status_code=503,
+            detail="The withdrawal could not be recorded in the audit trail, so it was not made.",
+        ) from None
+    child_id = invitation.organization_id
+    email = invitation.email
+    await db.commit()
+    await dispatch_auth_audit(
+        organization_id=org.id,
+        actor_id=user.id,
+        action="partner.invitation_withdrawn",
+        entity_id=invitation_id,
+        details={"child_org_id": str(child_id), "email": email},
+    )
+
+
+# ---------------------------------------------------------------------------
+# What a detach would end, before it is confirmed (admin review U4)
+# ---------------------------------------------------------------------------
+
+
+class DetachPreviewMember(BaseModel):
+    full_name: str
+    email: str
+
+
+class DetachPreview(BaseModel):
+    members_ending: int
+    #: Who would lose access (the partner's own staff, admin review U4).
+    members: list[DetachPreviewMember] = []
+    child_name: str = ""
+    invitations_pending: int
+    leaves_no_admin: bool
+    #: The child would have no owner afterwards: it has none, or its owner is
+    #: the interim owner a pending handover makes yield (decisions §703), so
+    #: nobody there can restore admin access until the named client joins.
+    leaves_no_owner: bool = False
+    #: A named client owner is still to join (a handover is pending): they
+    #: become owner on accepting. False when nobody has been named, so the
+    #: confirmation never says a named owner will accept.
+    owner_pending: bool = False
+
+
+@router.get("/children/{child_id}/detach-preview", response_model=DetachPreview)
+async def detach_preview(
+    child_id: uuid.UUID,
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+    org: Organization = Depends(require_partner_capability),
+    db: AsyncSession = Depends(get_control_db),
+) -> DetachPreview:
+    """The counts the detach confirmation states before the click: who would
+    lose access to the child, how many pending invitations would be
+    withdrawn, and whether it would leave the child without an admin of its
+    own (information only since the owner model: the child's owner restores
+    admin access, decisions §703), and whether it would have no owner to do
+    that. The child's owner is not among those losing access unless they are
+    its interim owner. Read-only; the detach
+    itself re-counts under its lock."""
+    child = await _resolve_child(db, partner_id=org.id, child_id=child_id)
+    ending = await partner_staff.partner_path_memberships(db, partner_id=org.id, child_id=child.id)
+    split = await split_owner_memberships(db, ending, apply=False)
+    ending = split.ending
+    pending = (
+        await db.execute(
+            select(func.count())
+            .select_from(MembershipInvitation)
+            .where(
+                MembershipInvitation.partner_org_id == org.id,
+                MembershipInvitation.organization_id == child.id,
+                MembershipInvitation.via == INVITATION_VIA_PARTNER,
+                MembershipInvitation.accepted_at.is_(None),
+                MembershipInvitation.revoked_at.is_(None),
+            )
+        )
+    ).scalar_one()
+    people = (
+        (
+            await db.execute(
+                select(User.full_name, User.email)
+                .where(User.id.in_([m.user_id for m in ending]))
+                .order_by(User.full_name, User.email)
+            )
+        ).all()
+        if ending
+        else []
+    )
+    return DetachPreview(
+        members_ending=len(ending),
+        members=[DetachPreviewMember(full_name=n, email=e) for n, e in people],
+        child_name=child.name,
+        invitations_pending=int(pending),
+        leaves_no_admin=await partner_staff.would_remove_last_admin(db, child.id, ending),
+        leaves_no_owner=child.owner_membership_id is None or bool(split.yielded),
+        owner_pending=bool(child.owner_handover_email),
     )

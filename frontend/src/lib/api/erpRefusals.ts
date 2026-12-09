@@ -96,6 +96,7 @@ const CLAIM_KEYS: Record<string, { plain: MessageKey; posted: MessageKey }> = {
 /** The refusals raised outside an adapter, which name no provider. */
 const PROVIDERLESS = new Set([
 	'not_connected',
+	'credential_suspended',
 	'erp_credentials_unavailable',
 	'invoice_due_before_date'
 ]);
@@ -111,6 +112,9 @@ const UNATTEMPTED = new Set([
 
 /** Every code's sentence, each naming `{provider}` unless in `PROVIDERLESS`. */
 const KEYS: Record<string, MessageKey> = {
+	// The ERP credential is suspended (decisions §703): refused before any
+	// adapter ran.
+	credential_suspended: 'erpRefusal.credentialSuspended',
 	vendor_not_linked: 'erpRefusal.vendorNotLinked',
 	account_not_linked: 'erpRefusal.accountNotLinked',
 	not_connected: 'erpRefusal.notConnected',

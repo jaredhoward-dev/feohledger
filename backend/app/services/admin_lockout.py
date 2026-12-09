@@ -75,11 +75,17 @@ async def lock_admin_set(db: AsyncSession, org_id: uuid.UUID) -> None:
 async def org_has_active_admin_outside(
     db: AsyncSession, org_id: uuid.UUID, *, excluded_user_ids: Iterable[uuid.UUID]
 ) -> bool:
-    """Does the org have an active system-``admin`` member not in ``excluded_user_ids``?
+    """Does the org have a system-``admin`` member not in ``excluded_user_ids``
+    whose grant is in force?
 
-    Active = the membership in ``org_id`` is active and the account is not
-    switched off; the ``admin`` grant must be on that membership.
+    In force (``admin_independence.admin_in_force``) = the membership in
+    ``org_id`` is active, the account is not switched off, the ``admin``
+    grant is on that membership, and it is not HELD (decisions §703): a held
+    admin can administer nothing, so it does not keep the workspace
+    administered.
     """
+    from app.services.admin_independence import admin_in_force
+
     excluded = list(excluded_user_ids)
     stmt = (
         select(func.count(func.distinct(User.id)))
@@ -87,13 +93,7 @@ async def org_has_active_admin_outside(
         .join(User, User.id == Membership.user_id)
         .join(UserRole, UserRole.membership_id == Membership.id)
         .join(Role, Role.id == UserRole.role_id)
-        .where(
-            Membership.organization_id == org_id,
-            Membership.is_active.is_(True),
-            User.is_active.is_(True),
-            Role.name == ROLE_ADMIN,
-            Role.organization_id.is_(None),
-        )
+        .where(Membership.organization_id == org_id, *admin_in_force())
     )
     if excluded:
         stmt = stmt.where(User.id.not_in(excluded))

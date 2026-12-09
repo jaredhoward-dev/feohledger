@@ -55,6 +55,20 @@ pytestmark = pytest.mark.usefixtures("processed_events_in_memory")
 # ---------------------------------------------------------------------------
 
 
+@pytest.fixture(autouse=True)
+def _no_suspended_config(monkeypatch):
+    """The resolver also asks whether the item is suspended (decisions §703);
+    this file's mocked control session cannot answer that query, so nothing
+    is suspended here. The suspended branch runs against a real database in
+    `tests/test_config_suspension.py`."""
+    from app.services import config_suspension
+
+    async def _none(*_a, **_k):
+        return set()
+
+    monkeypatch.setattr(config_suspension, "suspended_org_ids", _none)
+
+
 def _org(*, token: str, enabled: bool, slug: str = "acme") -> SimpleNamespace:
     return SimpleNamespace(
         id=uuid.uuid4(),

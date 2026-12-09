@@ -53,6 +53,8 @@ const translator =
 		interpolate(messages[key], params, locale);
 
 const enT = translator(en, 'en');
+/** A catalogue sentence as the reader sees it: `{supportEmail}` filled in. */
+const filled = (s: string) => interpolate(s);
 const deT = translator(de, 'de');
 
 afterEach(() => setActiveFormatLocale(undefined));
@@ -177,6 +179,7 @@ describe('codedRefusalText', () => {
 		['status_sync_off', 'refusal.statusSyncOff'],
 		['status_sync_unsupported', 'refusal.statusSyncUnsupported'],
 		['status_sync_needs_reconnect', 'refusal.statusSyncNeedsReconnect'],
+		['owner_transfer_target_held', 'refusal.ownerTransferTargetHeld'],
 		['billing_provider_unavailable', 'refusal.billingProviderUnavailable'],
 		['payment_method_required', 'refusal.paymentMethodRequired'],
 		['billing_payment_declined', 'refusal.billingPaymentDeclined'],
@@ -189,7 +192,7 @@ describe('codedRefusalText', () => {
 		['user_roles_required', 'refusal.userRolesRequired'],
 		['bank_details_invalid', 'refusal.bankDetailsInvalid']
 	] as [string, RefusalTestKey][])('%s is the fixed sentence %s', (code, key) => {
-		expect(codedRefusalText(code, {}, deT)).toBe(de[key]);
+		expect(codedRefusalText(code, {}, deT)).toBe(filled(de[key]));
 	});
 
 	it('states the upgrade decline (a 402) as its own sentence, not the plan-feature gate', () => {
@@ -216,7 +219,7 @@ describe('codedRefusalText', () => {
 	it('states a refused workspace closure only when it can read the blockers', () => {
 		expect(
 			codedRefusalText('workspace_close_refused', { blockers: ['payments'] }, deT)
-		).toBe(de['refusal.workspaceCloseRefused']);
+		).toBe(filled(de['refusal.workspaceCloseRefused']));
 		expect(codedRefusalText('workspace_close_refused', {}, deT)).toBeNull();
 		expect(codedRefusalText('workspace_close_refused', { blockers: [1] }, deT)).toBeNull();
 	});
@@ -229,7 +232,7 @@ describe('codedRefusalText', () => {
 			'QuickBooks Online could not be read in full, so nothing was synced. Try again in a few minutes.'
 		);
 		expect(codedRefusalText('erp_listing_incomplete', { provider, gap: 'truncated' }, enT)).toBe(
-			'QuickBooks Online has more records than one sync can read, so nothing was synced. Contact support.'
+			'QuickBooks Online has more records than one sync can read, so nothing was synced. Contact support (support@feohledger.com).'
 		);
 		// A gap this build does not know → the server's sentence.
 		expect(codedRefusalText('erp_listing_incomplete', { provider, gap: 'other' }, enT)).toBeNull();
@@ -253,7 +256,7 @@ describe('codedRefusalText', () => {
 				enT
 			)
 		).toBe(
-			'Xero has more records than one sync can read, so only records already linked on the 1 page read were updated; nothing was linked, created or unlinked. Contact support.'
+			'Xero has more records than one sync can read, so only records already linked on the 1 page read were updated; nothing was linked, created or unlinked. Contact support (support@feohledger.com).'
 		);
 		// German plural, through the same mapping.
 		expect(
@@ -811,7 +814,7 @@ describe('the no-rail pilot refusals (issue #517)', () => {
 		['payment_settlement_covered', 'refusal.paymentSettlementCovered'],
 		['payment_settlement_not_held', 'refusal.paymentSettlementNotHeld']
 	] as [string, RefusalTestKey][])('%s is the fixed sentence %s', (code, key) => {
-		expect(codedRefusalText(code, {}, deT)).toBe(de[key]);
+		expect(codedRefusalText(code, {}, deT)).toBe(filled(de[key]));
 	});
 
 	it.each([
@@ -1241,7 +1244,7 @@ describe('Partner Admin and the link code (decisions §574)', () => {
 				['partner_link_from_partner', 'refusal.partnerLinkFromPartner']
 			] as const) {
 				expect(cat[key], `${loc} ${key}`).toBeTruthy();
-				expect(codedRefusalText(code, {}, t)).toBe(cat[key]);
+				expect(codedRefusalText(code, {}, t)).toBe(filled(cat[key]));
 			}
 		}
 		expect(CODED_REFUSAL_CODES).toContain('partner_capability_required');
@@ -1257,7 +1260,7 @@ describe('Partner Admin and the link code (decisions §574)', () => {
 			expect(CODED_REFUSAL_CODES).toContain(code);
 		}
 		expect(localizeApiDetail(detail('partner_linking_disabled', {}), deT)).toBe(
-			de['refusal.partnerLinkingDisabled']
+			filled(de['refusal.partnerLinkingDisabled'])
 		);
 	});
 
@@ -1307,7 +1310,7 @@ describe('voiding a flagged bill in the ERP (decisions §539, §542, §545)', ()
 			const cat = catalogue as Record<string, string>;
 			for (const [code, key] of codes) {
 				expect(cat[key], `${loc} ${key}`).toBeTruthy();
-				expect(codedRefusalText(code, {}, t)).toBe(cat[key]);
+				expect(codedRefusalText(code, {}, t)).toBe(filled(cat[key]));
 			}
 		}
 		// An unconfirmed void must not claim nothing changed.
@@ -1403,8 +1406,8 @@ describe('the self-service signup refusals (issue #635 finding 18)', () => {
 	];
 
 	it.each(FIXED)('%s is stated in the reader\'s language', (code, key) => {
-		expect(codedRefusalText(code, { field: 'slug' }, deT)).toBe(de[key]);
-		expect(codedRefusalText(code, {}, enT)).toBe(en[key]);
+		expect(codedRefusalText(code, { field: 'slug' }, deT)).toBe(filled(de[key]));
+		expect(codedRefusalText(code, {}, enT)).toBe(filled(en[key]));
 	});
 
 	it('names the workspace address in the reserved / taken refusals', () => {

@@ -2068,6 +2068,7 @@
     }
   },
   "erpRefusalCredentialsUnavailable": "The ERP credentials couldn't be opened just now. Retry in a few minutes; if it keeps failing, tell an administrator.",
+  "erpRefusalCredentialSuspended": "The ERP credentials are paused because the person who last set them can no longer vouch for them, so nothing was sent. The workspace's owner or one of its own admins confirms them on Suspended settings, then retry.",
   "erpRefusalPeriodClosed": "{provider} refused this bill because its date is in a closed period (the books are closed). Change the invoice date or reopen the period in {provider}, then retry.",
   "@erpRefusalPeriodClosed": {
     "placeholders": {
@@ -3618,6 +3619,15 @@
       }
     }
   },
+  "exceptionDescriptionErpPaymentWritebackDeferred": "{erp} has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.",
+  "@exceptionDescriptionErpPaymentWritebackDeferred": {
+    "placeholders": {
+      "erp": {
+        "type": "String"
+      }
+    }
+  },
+  "exceptionDescriptionErpPaymentWritebackDeferredUnnamed": "Your ERP has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.",
   "exceptionDescriptionErpPaymentVoidWritebackFailed": "{erp} still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the ERP failed. Void that payment in the ERP so the books agree.",
   "@exceptionDescriptionErpPaymentVoidWritebackFailed": {
     "placeholders": {

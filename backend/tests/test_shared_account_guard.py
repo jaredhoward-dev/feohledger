@@ -62,35 +62,27 @@ async def test_assert_sole_membership_refuses_a_shared_account(realdb, shared_cl
 
 
 @pytest.mark.asyncio
-async def test_a_workspace_admin_cannot_rename_reset_or_delete_a_shared_account(
-    realdb, shared_clerk
-):
+async def test_a_workspace_admin_cannot_rename_or_reset_a_shared_account(realdb, shared_clerk):
+    """The address and the password are the person's, so neither is one
+    workspace admin's to change. Removing the person is: it ends only this
+    workspace's membership (#614 Phase 3, decisions §703;
+    `test_membership_invitations.py`)."""
     async with realdb.client(key="a", role="admin") as c:
         renamed = await c.patch(
             f"/api/admin/users/{shared_clerk}",
             json={"email": f"moved-{uuid.uuid4().hex[:8]}@example.test"},
         )
         reset = await c.post(f"/api/admin/users/{shared_clerk}/reset-password")
-        deleted = await c.delete(f"/api/admin/users/{shared_clerk}")
-        bulk = await c.post("/api/admin/users/bulk-delete", json={"user_ids": [str(shared_clerk)]})
 
-    for r in (renamed, reset, deleted):
+    for r in (renamed, reset):
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["code"] == "account_shared_with_other_workspaces"
-    assert bulk.status_code == 200, bulk.text
-    assert bulk.json()["failed"] == [
-        {"user_id": str(shared_clerk), "reason": "shared_account", "references": None}
-    ]
     # Nothing happened to the account.
     async with realdb.control_sessionmaker()() as s:
         user = await s.get(User, shared_clerk)
         assert user is not None
         assert user.email == realdb.email("a", "ap_clerk")
-        assert (
-            (await s.execute(select(Membership).where(Membership.user_id == shared_clerk)))
-            .scalars()
-            .all()
-        )
+        assert user.hashed_password is not None
 
 
 @pytest.mark.asyncio

@@ -29,9 +29,11 @@ from app.models.billing import Subscription
 from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
+from app.services import admin_independence
 from app.services.billing.plan_catalog import ensure_plan_catalog, ensure_subscription
-from app.services.memberships import add_home_membership, load_member
+from app.services.memberships import add_home_membership, add_membership, load_member
 from app.services.schema_version import head_revision, record_head
+from app.services.workspace_owner import set_owner
 from app.utils.emails import email_matches, exact_email_first, normalize_email
 from app.utils.passwords import hash_password
 from app.utils.slug import ensure_slug_not_held, validate_slug_format
@@ -67,6 +69,9 @@ CONTROL_TABLES: frozenset[str] = frozenset(
         # An account's membership in a workspace (see app/models/membership.py,
         # #614). Keyed by user + org, beside the two it joins. Control-plane only.
         "memberships",
+        # An invitation for an existing account to join a workspace (see
+        # app/models/membership_invitation.py, #614 Phase 3). Control-plane only.
+        "membership_invitations",
         "email_verifications",
         # Programmatic API keys authenticate an org's access to the public
         # /api/v1 surface. They live alongside organizations/users in the
@@ -117,6 +122,17 @@ CONTROL_TABLES: frozenset[str] = frozenset(
         # legal_acceptance.py). Keyed by user id, outlives an erased user or a
         # deleted workspace on purpose (decisions §495). Control-plane only.
         "legal_acceptances",
+        # Audit rows owed to a workspace's trail that could not be written
+        # when the change was made (see app/models/audit_outbox.py, #614 Phase
+        # 3). Keyed by org id; drained into the tenant trail. Control-plane only.
+        "audit_outbox",
+        # Who last wrote each access-bearing setting of a workspace, and
+        # whether it is suspended (see app/models/workspace_config_write.py,
+        # #614 Phase 3). Keyed by org id. Control-plane only.
+        "workspace_config_writes",
+        # Admins' claims on a workspace's ownership (see app/models/
+        # owner_claim.py, #614 Phase 3). Keyed by org id. Control-plane only.
+        "owner_claims",
     }
 )
 
@@ -463,8 +479,23 @@ async def provision_tenant(
     admin_password: str | None,
     plan: str = "free",
     must_change_password: bool = True,
+    existing_user_id: uuid.UUID | None = None,
+    admin_grant_via: str = "provision",
 ) -> ProvisioningResult:
     """End-to-end: DB + org + admin user + tenant tables.
+
+    ``admin_grant_via`` records how the first admin got the role
+    (``services/admin_independence``: ``signup``, ``provision``,
+    ``operator``); no person grants it, so it has no granter.
+
+    The admin's membership is the new workspace's OWNER (decisions §703,
+    Owner model).
+
+    With ``existing_user_id`` no account is created: that existing account is
+    made the new workspace's admin through a new membership (#614 Phase 3,
+    decisions §703), and ``admin_email`` / ``admin_name`` / ``admin_password``
+    are not used for it. Only self-service signup by a person signed in as
+    that account passes it (``api/signup.continue_signup``).
 
     With an ``admin_password`` the admin can log in immediately at the tenant
     subdomain and, with ``must_change_password`` (the default), is forced to
@@ -494,7 +525,7 @@ async def provision_tenant(
 
     created_db = await _create_postgres_database(db_name)
     org_id = uuid.uuid4()
-    user_id = uuid.uuid4()
+    user_id = existing_user_id or uuid.uuid4()
     try:
         return await _provision_into(
             db_name=db_name,
@@ -507,6 +538,8 @@ async def provision_tenant(
             admin_password=admin_password,
             plan=plan,
             must_change_password=must_change_password,
+            existing_account=existing_user_id is not None,
+            admin_grant_via=admin_grant_via,
         )
     except Exception:
         # The control-plane insert or tenant-table creation failed after the DB
@@ -532,6 +565,8 @@ async def _provision_into(
     admin_password: str | None,
     plan: str,
     must_change_password: bool,
+    existing_account: bool = False,
+    admin_grant_via: str = "provision",
 ) -> ProvisioningResult:
     async with control_session_factory() as session:
         org = Organization(
@@ -568,13 +603,38 @@ async def _provision_into(
             raise ControlPlaneNotInitialised(_NO_ADMIN_ROLE)
 
         session.add(org)
-        session.add(user)
-        await session.flush()
-
-        # The admin's membership in the new workspace (#614, decisions §682),
-        # and the admin role granted on it.
-        membership = add_home_membership(session, user)
+        if existing_account:
+            # The person creating it already has an account (#614 Phase 3):
+            # it joins the new workspace as its admin, nothing about the
+            # account itself changes, and nothing is created for it.
+            await session.flush()
+            membership = add_membership(session, user_id=user_id, organization_id=org_id)
+        else:
+            session.add(user)
+            await session.flush()
+            # The admin's membership in the new workspace (#614, decisions
+            # §682).
+            membership = add_home_membership(session, user)
+        # The admin role, granted on that membership.
         session.add(UserRole(membership_id=membership.id, role_id=admin_role.id))
+        await admin_independence.note_admin_grant(
+            session,
+            org_id,
+            membership,
+            had_admin=False,
+            has_admin=True,
+            granted_by_id=None,
+            via=admin_grant_via,
+        )
+        # Whoever the workspace is created for owns it (decisions §703, Owner
+        # model): the signing-up account, the CLI's admin, a partner's new
+        # client account or, for a client that already has an account, the
+        # partner's provisioning staffer until the client joins
+        # (`api/partner.provision_child`).
+        await session.flush()
+        # Confirmed at once unless a partner chose the owner (§703): signup's
+        # account and the CLI's admin are the client's own.
+        set_owner(org, membership.id, confirmed=admin_grant_via != "provision")
 
         # Baseline billing so this org isn't permanently locked out of every
         # entitlement-gated feature (issue #180) and can actually use
@@ -596,7 +656,8 @@ async def _provision_into(
             )
 
         await session.commit()
-        logger.info("Provisioned org %s (%s) + admin user %s", slug, org_id, admin_email)
+        # Ids only: the address stays out of log sinks.
+        logger.info("Provisioned org %s (%s) + admin user %s", slug, org_id, user_id)
 
     try:
         await _create_tenant_tables(db_name, organization_id=org_id)

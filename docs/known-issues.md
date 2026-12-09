@@ -68,6 +68,27 @@ goes to [decisions.md](decisions.md).
 
 ---
 
+## The Spanish payment-runs Status cell overflows with two badges
+
+**Found:** 2026-12-08, running `frontend/tests-e2e/reactivity/layout-stability.spec.ts`
+"/payments runs (es)" locally on PR #839. **Not caused by that PR:** it changes
+neither `/payments`, the `Badge` component, the `payments.runs.*` strings nor
+any table CSS (`git diff origin/main...HEAD` over those paths is empty), so the
+same case fails on `main`. Reproduced on the branch at 7814/8014: three rows
+report `td "Borrador Requiere director financiero" 238px in 220px`.
+
+**Diagnosis.** A draft run that needs CFO sign-off renders two badges in the
+Status cell (`routes/payments/+page.svelte`, the `runRowLabel` badge, then
+`payments.runs.needsCfo`) on one line. In Spanish, "Borrador" plus "Requiere
+director financiero" is 238px, wider than the fixed 220px Status column; in
+English it fits. The spec seeds such a run, so it measures the widest case.
+
+**Fix.** Let the cell wrap its badges onto two lines (a flex-wrap container
+with a gap) or give the CFO badge a shorter Spanish label, and keep the column
+width fixed so the table still does not move as data lands. Check the other
+four overflow locales at the same time.
+
+
 ## ~~Merge.dev's vendor listing calls an endpoint Merge does not publish~~ — FIXED 2026-10-26
 
 **Resolved 2026-10-26** as recommended below, re-verified against Merge's

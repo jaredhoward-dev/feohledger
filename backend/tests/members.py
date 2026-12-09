@@ -9,6 +9,7 @@ reaches for an account-level role that no longer exists.
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 
 from app.models.membership import Membership
 from app.models.user import Role, User, UserRole
@@ -40,6 +41,22 @@ def fake_member(
     membership.roles = [_as_role(r) for r in roles]
     user.membership = membership
     return user
+
+
+def membership_double(**fields) -> SimpleNamespace:
+    """A plain stand-in for a ``Membership`` row, for a mocked session to hand
+    the auth resolver or a serializer: EVERY column of the model, at the value
+    a fresh row reads (``None``), with ``is_active`` true, no roles, and
+    ``fields`` over the top. Built from the model's own columns, so a column
+    added later (``roles_held_at``, say) reaches every fake at once instead
+    of failing each hand-copied one."""
+    values: dict = {column.key: None for column in Membership.__table__.columns}
+    values.update(id=uuid.uuid4(), is_active=True, roles=[])
+    unknown = set(fields) - set(values)
+    if unknown:
+        raise TypeError(f"Membership has no {sorted(unknown)}")
+    values.update(fields)
+    return SimpleNamespace(**values)
 
 
 async def add_member(

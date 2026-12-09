@@ -44,6 +44,30 @@ export interface AdminUser {
 	is_active: boolean;
 	roles: Role[];
 	created_at: string;
+	/** Added but not yet joined (a new account that never signed in, or an
+	 *  invitation not yet accepted; the same for both, decisions §703). */
+	pending?: boolean;
+	/** While pending: when the last link sent stops working. */
+	invite_expires_at?: string | null;
+	/** The partner whose invitation brought this person in, when one did. */
+	via_partner?: string | null;
+	/** This member owns the workspace (decisions §703). Nobody else can
+	 *  remove, deactivate or demote them; the owner transfers ownership first. */
+	is_owner?: boolean;
+	/** On the owner's row: the partner that named them owner, until they
+	 *  confirm the workspace is theirs. */
+	owner_named_by?: string | null;
+	/** An active admin who counts as the workspace's own: its owner, confirmed
+	 *  as the client's own, or not made admin by a partner's team (decisions
+	 *  §703). False for every other row. */
+	independent?: boolean;
+	/** Not independent only because nothing records who made them admin (a
+	 *  grant from before that was recorded): "not yet confirmed", never
+	 *  "added by a partner" (decisions §703). */
+	independence_unrecorded?: boolean;
+	/** Money roles held until the owner or an independent admin confirms this
+	 *  person: a partner's team member who added them left (decisions §703). */
+	held_roles?: string[];
 }
 
 /**

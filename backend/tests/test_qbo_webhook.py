@@ -270,7 +270,13 @@ async def test_a_bill_payment_event_syncs_the_bills_it_pays():
 
 
 @pytest.mark.parametrize(
-    "refusal", ["status_sync_off", "status_sync_unsupported", "status_sync_needs_reconnect"]
+    "refusal",
+    [
+        "status_sync_off",
+        "status_sync_unsupported",
+        "status_sync_needs_reconnect",
+        "credential_suspended",
+    ],
 )
 @pytest.mark.parametrize("entity", ["bill", "billpayment"])
 async def test_a_tenant_the_sweep_would_skip_is_skipped(refusal, entity):

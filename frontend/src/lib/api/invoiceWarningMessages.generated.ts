@@ -286,6 +286,10 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'exception.erp_discount_credit_pending_unidentified': 'exceptions.description.erpDiscountCreditPendingUnidentified',
 	// Your ERP recorded this invoice's payment, but the bill still shows {amount} {currency} open there. FeohLedger may have booked a credit for this discount, so check for “{marker}” before booking one.
 	'exception.erp_discount_credit_pending_unidentified_unnamed': 'exceptions.description.erpDiscountCreditPendingUnidentifiedUnnamed',
+	// {erp} has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.
+	'exception.erp_payment_writeback_deferred': 'exceptions.description.erpPaymentWritebackDeferred',
+	// Your ERP has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.
+	'exception.erp_payment_writeback_deferred_unnamed': 'exceptions.description.erpPaymentWritebackDeferredUnnamed',
 	// {erp} still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the ERP failed. Void that payment in the ERP so the books agree.
 	'exception.erp_payment_void_writeback_failed': 'exceptions.description.erpPaymentVoidWritebackFailed',
 	// Your ERP still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the ERP failed. Void that payment in the ERP so the books agree.
@@ -531,6 +535,8 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'exception.erp_discount_credit_pending_unnamed': { amount: 'money', currency: 'currency', credit: 'text' },
 	'exception.erp_discount_credit_pending_unidentified': { erp: 'text', amount: 'money', currency: 'currency', marker: 'text' },
 	'exception.erp_discount_credit_pending_unidentified_unnamed': { amount: 'money', currency: 'currency', marker: 'text' },
+	'exception.erp_payment_writeback_deferred': { erp: 'text' },
+	'exception.erp_payment_writeback_deferred_unnamed': {},
 	'exception.erp_payment_void_writeback_failed': { erp: 'text' },
 	'exception.erp_payment_void_writeback_failed_unnamed': {},
 	'exception.erp_discount_credit_stalled': { erp: 'text' },

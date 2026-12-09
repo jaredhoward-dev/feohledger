@@ -2536,6 +2536,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Die ERP-Zugangsdaten konnten gerade nicht geöffnet werden. Versuchen Sie es in einigen Minuten erneut; wenn es weiterhin fehlschlägt, wenden Sie sich an einen Administrator.';
 
   @override
+  String get erpRefusalCredentialSuspended =>
+      'Die ERP-Zugangsdaten sind pausiert, weil die Person, die sie zuletzt gesetzt hat, nicht mehr für sie bürgen kann; es wurde nichts gesendet. Der Inhaber oder ein eigener Admin bestätigt sie unter Ausgesetzte Einstellungen, dann erneut versuchen.';
+
+  @override
   String erpRefusalPeriodClosed(String provider) {
     return '$provider hat diese Rechnung abgelehnt, weil ihr Datum in einem abgeschlossenen Zeitraum liegt (die Bücher sind geschlossen). Ändern Sie das Rechnungsdatum oder öffnen Sie den Zeitraum in $provider wieder, und versuchen Sie es dann erneut.';
   }
@@ -4087,6 +4091,15 @@ class AppLocalizationsDe extends AppLocalizations {
   ) {
     return 'Ihr ERP hat die Zahlung dieser Rechnung erfasst, aber dort sind noch $amount offen. FeohLedger hat für dieses Skonto möglicherweise eine Gutschrift gebucht – suchen Sie nach „$marker“, bevor Sie eine buchen.';
   }
+
+  @override
+  String exceptionDescriptionErpPaymentWritebackDeferred(String erp) {
+    return '$erp weiß noch nichts von den hier geleisteten Zahlungen: Die Zugangsdaten sind ausgesetzt, bis sie unter „Ausgesetzte Einstellungen“ bestätigt werden. Die Rechnungen bleiben dort offen, bezahlen Sie sie dort also nicht; FeohLedger erfasst die Zahlungen, sobald die Zugangsdaten bestätigt sind.';
+  }
+
+  @override
+  String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed =>
+      'Ihr ERP weiß noch nichts von den hier geleisteten Zahlungen: Die Zugangsdaten sind ausgesetzt, bis sie unter „Ausgesetzte Einstellungen“ bestätigt werden. Die Rechnungen bleiben dort offen, bezahlen Sie sie dort also nicht; FeohLedger erfasst die Zahlungen, sobald die Zugangsdaten bestätigt sind.';
 
   @override
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp) {

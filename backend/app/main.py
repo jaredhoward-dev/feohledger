@@ -46,7 +46,9 @@ from app.api import (
     health,
     inspections,
     intake,
+    invitations,
     invoices,
+    memberships,
     notifications,
     organization,
     organization_close,
@@ -55,6 +57,7 @@ from app.api import (
     organization_match_rules,
     organization_partner_link,
     organization_sso,
+    organization_suspended_config,
     partner,
     payments,
     peppol_inbound,
@@ -83,6 +86,7 @@ from app.api import (
     workflow_definitions,
     workflow_experiments,
     workspace_lookup,
+    workspace_owner,
 )
 from app.api.openapi_refusals import install_refusal_responses
 from app.api.openapi_security import install_security_schemes
@@ -91,6 +95,7 @@ from app.api.v1_openapi import router as public_v1_openapi_router
 from app.config import settings
 from app.services.erp_adapters import log_redaction as erp_log_redaction
 from app.services.memberships import SHARED_ACCOUNT, SharedAccountError
+from app.services.workspace_owner import WorkspaceOwnerProtected, protected_detail
 from app.utils import access_log
 
 # The stdlib root logger has no handler until something configures one —
@@ -224,6 +229,7 @@ async def lifespan(app: FastAPI):
 
     from app.services.approval_escalation import run_escalation_loop
     from app.services.audit_log_shipper import run_shipper_loop
+    from app.services.audit_outbox import run_drain_loop as run_audit_outbox_loop
     from app.services.billing.ai_overage import run_ai_overage_reconcile_loop
     from app.services.billing.dunning_sweep import run_dunning_loop
     from app.services.billing.unrecorded_subscriptions import run_subscription_reconcile_loop
@@ -238,6 +244,7 @@ async def lifespan(app: FastAPI):
     from app.services.erp_status_sync import run_status_sync_loop
     from app.services.extraction_reaper import run_reaper_loop
     from app.services.merge_readback_sweep import run_merge_readback_loop
+    from app.services.owner_claims import run_claim_loop as run_owner_claims_loop
     from app.services.payment_reconciler import run_reconciler_loop
     from app.services.qms_sync import run_qms_sync_loop
     from app.services.recurring_invoices import run_recurring_invoices_loop
@@ -421,6 +428,21 @@ async def lifespan(app: FastAPI):
     if settings.merge_readback_sweep_enabled:
         merge_readback_task = start_sweep(run_merge_readback_loop(), name="merge-readback")
 
+    # Audit outbox drain (decisions §703): writes the audit rows a committed
+    # change still owes a workspace's trail (a partner offboarding whose
+    # client's tenant DB was down). ON by default: it writes only our own
+    # databases, and off, an owed row would never be written.
+    audit_outbox_task: asyncio.Task | None = None
+    if settings.audit_outbox_drain_enabled:
+        audit_outbox_task = start_sweep(run_audit_outbox_loop(), name="audit-outbox")
+
+    # Ownership claims (decisions §703): the owner's daily reminder, and the
+    # move to the claimant once the wait is over. ON by default: it emails
+    # only our own users, and off, a claim would never complete.
+    owner_claims_task: asyncio.Task | None = None
+    if settings.owner_claim_sweep_enabled:
+        owner_claims_task = start_sweep(run_owner_claims_loop(), name="owner-claims")
+
     try:
         yield
     finally:
@@ -449,6 +471,8 @@ async def lifespan(app: FastAPI):
             budget_retry_task,
             status_poll_task,
             merge_readback_task,
+            audit_outbox_task,
+            owner_claims_task,
         ):
             if task is not None:
                 task.cancel()
@@ -535,6 +559,19 @@ async def _shared_account_refusal(_request: Request, _exc: SharedAccountError):
                 "can change it.",
             )
         },
+    )
+
+
+@app.exception_handler(WorkspaceOwnerProtected)
+async def _workspace_owner_refusal(_request: Request, exc: WorkspaceOwnerProtected):
+    """A removal reached the account that owns a workspace from a path with no
+    refusal of its own (an erasure): refused the same way as everywhere else,
+    coded ``409 workspace_owner_protected`` (decisions §703, Owner model)."""
+    from fastapi.responses import JSONResponse
+
+    return JSONResponse(
+        status_code=409,
+        content={"detail": protected_detail(self_target=exc.self_target)},
     )
 
 
@@ -722,6 +759,12 @@ app.include_router(public_v1_router, prefix="/api")
 app.include_router(public_v1_openapi_router, prefix="/api")
 app.include_router(audit.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
+# Accepting an invitation to another workspace (#614 Phase 3, decisions §703).
+app.include_router(invitations.router, prefix="/api")
+# A person leaving one of their workspaces (#614 Phase 3, decisions §703).
+app.include_router(memberships.router, prefix="/api")
+# The workspace owner's transfer and admin recovery (decisions §703, Owner model).
+app.include_router(workspace_owner.router, prefix="/api")
 app.include_router(cards.router, prefix="/api")
 app.include_router(cash_flow.router, prefix="/api")
 app.include_router(contracts.router, prefix="/api")
@@ -787,6 +830,8 @@ app.include_router(organization_match_rules.router, prefix="/api")
 # Hangs off /api/organization/close — an administrator closing an unused
 # workspace (services/workspace_closure, decisions §306).
 app.include_router(organization_close.router, prefix="/api")
+app.include_router(organization_suspended_config.router, prefix="/api")
+app.include_router(organization_suspended_config.host_router, prefix="/api")
 # Hangs off /api/organization/partner-link-code — any admin consenting to be
 # adopted by a partner; no partner capability needed (decisions §574).
 app.include_router(organization_partner_link.router, prefix="/api")

@@ -2550,6 +2550,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'Les identifiants ERP n\'ont pas pu être ouverts pour le moment. Réessayez dans quelques minutes ; si l\'échec persiste, prévenez un administrateur.';
 
   @override
+  String get erpRefusalCredentialSuspended =>
+      'Les identifiants de l\'ERP sont en pause, car la personne qui les a définis en dernier ne peut plus en répondre : rien n\'a été envoyé. Le propriétaire ou un administrateur propre les confirme dans Paramètres suspendus, puis réessayez.';
+
+  @override
   String erpRefusalPeriodClosed(String provider) {
     return '$provider a refusé cette facture car sa date se situe dans une période clôturée (les livres sont fermés). Modifiez la date de la facture ou rouvrez la période dans $provider, puis réessayez.';
   }
@@ -4101,6 +4105,15 @@ class AppLocalizationsFr extends AppLocalizations {
   ) {
     return 'Votre ERP a enregistré le paiement de cette facture, mais elle y affiche encore $amount restant dû. FeohLedger a peut-être comptabilisé un avoir pour cet escompte : recherchez « $marker » avant d\'en comptabiliser un.';
   }
+
+  @override
+  String exceptionDescriptionErpPaymentWritebackDeferred(String erp) {
+    return '$erp n\'a pas été informé des paiements effectués ici : ses identifiants sont suspendus jusqu\'à leur confirmation dans Paramètres suspendus. Ces factures y restent ouvertes, ne les payez donc pas là-bas ; FeohLedger enregistre les paiements dès que les identifiants sont confirmés.';
+  }
+
+  @override
+  String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed =>
+      'Votre ERP n\'a pas été informé des paiements effectués ici : ses identifiants sont suspendus jusqu\'à leur confirmation dans Paramètres suspendus. Ces factures y restent ouvertes, ne les payez donc pas là-bas ; FeohLedger enregistre les paiements dès que les identifiants sont confirmés.';
 
   @override
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp) {

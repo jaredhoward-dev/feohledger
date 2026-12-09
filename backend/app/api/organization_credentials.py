@@ -43,6 +43,7 @@ from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.auth import STEP_UP_OPERATION_PROVIDER_CREDENTIALS_UPDATE, MFAStepUpRequest
+from app.services import config_suspension
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.provider_credentials import (
@@ -51,6 +52,7 @@ from app.services.provider_credentials import (
     StoredCredentialUnopenableError,
     credential_status,
     reset_block,
+    sealed_paths,
     update_secrets,
     validate_update,
 )
@@ -76,6 +78,18 @@ class ProviderCredentialStatus(BaseModel):
     qms: list[str] = []
     peppol: list[str] = []
     punchout: list[str] = []
+    #: Blocks suspended because a partner's team member who last set them left
+    #: (decisions §703): they load as none until the workspace's owner or one
+    #: of its independent admins confirms them. A save by any other admin
+    #: keeps its block listed here.
+    paused_blocks: list[str] = []
+
+
+async def _status_out(db: AsyncSession, org_id) -> ProviderCredentialStatus:
+    paused = await config_suspension.suspended_keys(db, org_id, config_suspension.KIND_CREDENTIAL)
+    return ProviderCredentialStatus(
+        **await credential_status(db, org_id), paused_blocks=sorted(paused)
+    )
 
 
 class UpdateProviderCredentialsRequest(BaseModel):
@@ -154,7 +168,7 @@ async def get_provider_credentials(
     Admin only; names only. The OIDC client secret is sealed in the same store
     but reported by `GET /api/organization/sso` (`client_secret_configured`).
     """
-    return ProviderCredentialStatus(**await credential_status(db, org.id))
+    return await _status_out(db, org.id)
 
 
 @router.put(
@@ -249,7 +263,23 @@ async def update_provider_credentials(
             ) from None
 
     try:
-        await update_secrets(db, locked.id, block, to_set, to_clear, before_write=_audit_first)
+        written = await update_secrets(
+            db, locked.id, block, to_set, to_clear, before_write=_audit_first
+        )
+        # Who set these keys, for the suspension (§703): only a key whose
+        # value changed is a write; the block's other secrets stay as they
+        # were, so an independent save over a dependent block is partial.
+        await config_suspension.record_write(
+            db,
+            org_id=locked.id,
+            kind=config_suspension.KIND_CREDENTIAL,
+            item_key=block,
+            writer=user,
+            label=block,
+            changed=any(p in to_set for p in written),
+            # Every stored secret of the block was entered in this save.
+            replaces_all=await sealed_paths(db, locked.id, block) <= set(to_set),
+        )
     except StoredCredentialUnopenableError:
         # The stored row will not open, so no save of this block can succeed
         # until it is cleared — coded, so the page can offer the DELETE below.
@@ -267,7 +297,7 @@ async def update_provider_credentials(
         await db.rollback()
         raise
     await db.commit()
-    return ProviderCredentialStatus(**await credential_status(db, locked.id))
+    return await _status_out(db, locked.id)
 
 
 @router.delete("/{block}", response_model=ProviderCredentialStatus)
@@ -322,4 +352,4 @@ async def reset_provider_credentials(
         await db.rollback()
         raise
     await db.commit()
-    return ProviderCredentialStatus(**await credential_status(db, locked.id))
+    return await _status_out(db, locked.id)

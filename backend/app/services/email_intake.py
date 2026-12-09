@@ -226,6 +226,14 @@ async def resolve_tenants_from_recipient(
     # orgs this is still a single round-trip; revisit if it matters.
     q = await ctrl_db.execute(select(Organization))
     orgs = q.scalars().all()
+    # An intake a partner's leaver last configured takes no mail until the
+    # workspace re-confirms it (decisions §703): treated as disabled.
+    from app.services import config_suspension
+
+    suspended_orgs = await config_suspension.suspended_org_ids(
+        ctrl_db, config_suspension.KIND_EMAIL_INTAKE
+    )
+    orgs = [o for o in orgs if o.id not in suspended_orgs]
     resolved: list[Organization] = []
     for token in tokens:
         for org in orgs:

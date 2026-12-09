@@ -438,3 +438,18 @@ def test_deployed_env_refuses_the_sdks_ambient_anthropic_env(monkeypatch, name):
 def test_local_dev_tolerates_the_sdks_ambient_anthropic_env(monkeypatch):
     monkeypatch.setenv("ANTHROPIC_API_KEY", "a developer's own")
     assert Settings(environment="development")
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["", "support", "Support <support@example.com>", "a@example.com, b@example.com", "a b@x.com"],
+)
+def test_support_email_must_be_one_plain_address(value):
+    """Security L3 (decisions §703): every "contact support" prints it."""
+    with pytest.raises(ValidationError, match="FEOH_SUPPORT_EMAIL"):
+        Settings(support_email=value)
+
+
+def test_support_email_default_and_a_plain_address_boot():
+    assert Settings().support_email == "support@feohledger.com"
+    assert Settings(support_email="help@client.example").support_email == "help@client.example"

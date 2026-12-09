@@ -324,6 +324,17 @@ env:
   # apex, so no workspace page pays for it. Measured locally: gated 464 KB of
   # 480 (shell 205, heaviest route 84 /organization, then /payments 81,
   # /invoices 54), largest chunk 98 (the ja main catalogue).
+  # 2026-12-08 — no ceiling change. PR #839's last owner-model strings (the
+  # partner naming a stranded client's owner, claim withdrawal, the
+  # unconfirmed-admin roster note) measured 480 KB locally (491,322 bytes,
+  # 198 under the ceiling): too close for CI's usual +1 KB. Taken from the
+  # heaviest route instead: four rarely opened /organization panels
+  # (Commerce, Partner access, Partner link, Close workspace) are awaited
+  # imports of their section rather than static ones. Measured locally:
+  # gated 476 KB of 480 (shell 208, heaviest route 82 /payments, then
+  # /organization 78; settings 39, refusal 20), largest chunk 100 (the main
+  # catalogue, 102,154 bytes). Next trims: /payments, and the main catalogue
+  # is at the per-chunk ceiling.
   MAX_TOTAL_KB: 480
   MAX_LARGEST_CHUNK_KB: 100
 

@@ -183,43 +183,334 @@ their JWT, until they accept on the web or mobile.** `/api/v1` API keys are
 not gated (no person to accept). Detail: `docs/authentication.md` § Terms and
 Privacy acceptance.
 
-### An address can belong to only one workspace
+### Adding someone who already has an account elsewhere (invitations)
 
-`users.email` is globally unique: one address is one account in one workspace,
-and there is no multi-workspace membership yet (tracked in
-[`followups.md`](followups.md) § Multi-workspace membership). So inviting, or
-renaming a user to, an address that is already taken is a `409` with one of two
-coded refusals, each stated in the reader's language
-(`frontend/src/lib/api/codedRefusals.ts`):
+One address is one **account**, and since #614 Phase 3 an account can belong
+to several workspaces (an accounting firm's bookkeeper in each client's
+workspace). A workspace admin cannot put someone else's account into their
+workspace on their own say, so adding an address that already has an account
+elsewhere sends an **invitation** ([`decisions.md`](decisions.md) §703):
 
-| Code | When | What it tells the admin |
-|---|---|---|
-| `email_in_this_workspace` | A user in **this** workspace already has the address | They already exist here — find and edit them |
-| `email_in_other_workspace` | An account in **another** workspace has it | Use a different address for this person (for example their address at your company) — or, if they no longer use the other workspace, its administrator can close it, which frees the address |
+1. **+ Invite User** with that address answers exactly as it does for a new
+   address: `201`, the same body (the name you typed, the roles you chose, the
+   link's expiry, same lifetime), the same "Invitation Sent" dialog. Nothing of
+   the other workspace or the account is read into the answer, and the row
+   appears in **Admin > Users** like any newly added person.
+2. The invitation is emailed to the account's own address, with a link to a
+   workspace that account **already belongs to** (where it can sign in) and the
+   new workspace's sign-in address. It works once and expires after
+   `FEOH_SET_PASSWORD_LINK_TTL_HOURS`, like a set-password link.
+3. **Nothing is granted until the person accepts.** Signed in on their own
+   workspace (every factor it requires), they open the link
+   (`/invitations/accept`), see which workspace invites them, and press Accept.
+   Only then is their membership written, with the roles you chose, in your
+   workspace only. Their roles anywhere else never carry over.
+4. They then sign in on **your** workspace's own page and land there. The
+   session they accepted on stays in their own workspace.
 
-The second used to be a bare "Email already in use", which gave no way forward.
-It names no workspace and no account — but it still tells anyone holding
-`user.manage` that the address is on the platform somewhere. That signal is
-unavoidable while the address is global (refusing without saying why, or
-pretending to succeed, would either strand the admin or quietly create nothing),
-so it is **bounded instead**: each workspace may get 20 other-workspace
-refusals per hour (`admin.EMAIL_COLLISION_LIMIT`), checked before the lookup, so
-a sweep is throttled with a `429` and learns nothing more; a same-workspace hit
-does not spend the budget. While it is spent, **every** create and email rename
-in the workspace gets the coded `429` `email_check_throttled` (free addresses
-too — otherwise the 429 would be the oracle), with `Retry-After`; it lifts on
-its own within the hour. SCIM (`POST`/`PUT`/`PATCH /scim/v2/Users`) answers the
-same two cases as a SCIM `409 uniqueness` with the same distinction in its
-`detail`, without the budget — an IdP retries a doomed write on every reconcile
-cycle, and a throttle would turn that into a stuck provisioning job. An SSO
-sign-in whose IdP asserts such an address is refused the same way
-([`authentication.md`](authentication.md) § JIT user provisioning). Reasoning:
-[`decisions.md`](decisions.md) §291.
+While pending, the row behaves as the row of a newly added account does:
+**Edit** changes the name you typed and the roles it will grant (same
+authority and step-up rules as a member's role change); deactivating keeps it
+on the roster, inactive, and it cannot be accepted until you reactivate it;
+changing its address runs the same checks a rename does, and a free address
+turns the row into that new account (same id, emailed its set-password link,
+the invitation withdrawn); **Reset password** sends it again with a fresh
+link; **Delete** withdraws it. An address with no account any more when you
+add it again creates a new account and withdraws the old invitation. Every
+change locks the invitation row, so one made while the person is accepting
+waits, and an invitation accepted meanwhile is no longer there to change.
+
+**On the roster** a new account that has never signed in and a pending
+invitation both read **Invited**, with when the link expires, or
+**Invitation expired**; rows that came through a partner say **Via partner
+…**. "Send a new sign-in link" re-sends either kind. **Remove from workspace**
+removes the person from this workspace only.
+
+**The invited person** sees the roles and who invited them, and may accept or
+**decline**. A member can later **leave** a workspace themselves (`POST
+/api/auth/memberships/leave`, confirming their password and, if they have one,
+their second factor: [`authentication.md`](authentication.md), the account
+step-up), except their only one, as its last admin, or as its owner.
+
+### The workspace owner
+
+Every workspace has one **owner** ([`decisions.md`](decisions.md) §703, Owner
+model): whoever signed up for it, the CLI's first admin, the client a partner
+created it for, or (for workspaces that predate it) its earliest active admin;
+a workspace a partner created before the owner model has none until the
+operator sets one. The roster marks the owner's row (`is_owner`), and
+`/api/auth/me` tells the owner so (`is_owner`).
+
+* **An owner a partner named confirms first.** A partner-created workspace's
+  owner counts as one of its own admins only after confirming the workspace
+  is theirs: the notice at the top of every page offers **Confirm ownership**
+  (`owner_confirmation_needed` on `/api/auth/me`; `POST
+  /api/organization/owner/confirm`, the account step-up, audited
+  `workspace.owner_confirmed`). A partner's own staffer who is the interim
+  owner cannot (`409 owner_confirm_partner_held`).
+* **The owner's account is the owner's.** Another member cannot change the
+  owner's email address, reset their password or end their sessions (`409
+  workspace_owner_account_protected`; the roster shows the owner's email
+  read-only to others and offers neither action). The owner changes their own
+  address in their row's edit dialog, with the account step-up. An identity
+  provider's rename of the owner is ignored.
+* **Only the owner closes the workspace** (`403 workspace_owner_only`).
+
+* **Nothing removes the owner.** Another admin cannot deactivate or delete
+  them (alone or in a bulk delete, which is then refused whole), an
+  identity provider cannot deprovision them or drop their admin role (SCIM
+  `400 mutability`), they cannot leave, a partner's offboarding or detach
+  keeps them, and an erasure is refused: `409 workspace_owner_protected`
+  ("Transfer ownership first. If the owner has left, an admin can claim
+  ownership."). Once ownership has moved, by transfer or claim, none of that
+  holds the old owner any more. The owner may drop their own admin role (the
+  last-admin rule still applies); nobody else may take it away, an
+  independent admin included (decisions §703: recovery refuses while an
+  independent admin exists, so a demoted owner would be locked out). An
+  owner who is a partner's staffer (the
+  interim owner, or a staffer made owner by transfer) leaves with the
+  partner's offboarding or detach, and the workspace has no owner until an
+  independent admin claims it.
+* **An owner a partner named.** A partner names the client's owner when it
+  creates the workspace, or later for a workspace with none. The address is
+  recorded in both audit trails, the partner's other admins are emailed on
+  every naming, and the roster shows "Owner named by <partner>, not yet
+  confirmed" on the owner's row (`owner_named_by` on `GET /api/admin/users`)
+  until the owner confirms the workspace is theirs. A client's first check in
+  a workspace a partner set up should be who the owner is.
+* **Transfer.** The owner makes another active member the owner
+  (`POST /api/organization/owner/transfer`, `{"user_id", "step_up"}`), with the
+  account step-up. Roles stay as they are: the new owner is not made an admin,
+  and the old one keeps theirs. Audited `workspace.owner_transferred`.
+* **Claiming ownership when the owner has left.** Any active **independent**
+  admin (below) who is not the owner can claim ownership from the owner's
+  edit dialog (`POST /api/organization/owner/claim`, the account step-up),
+  one claim at a time. The owner is emailed at once and every day while it
+  is open, sees it at the top of every page and on the roster, and cancels it
+  in one action, confirmed with their account step-up
+  (`POST /api/organization/owner/claim/cancel`, `{"step_up"}`); transferring
+  ownership cancels it too. After a cancel, a new claim waits 7 days (24
+  hours after a claim that had the short wait; `409 owner_claim_cooldown`).
+  An owner who is not an admin and has cancelled 3 claims in 60 days can no
+  longer cancel (`409 owner_claim_cancel_limit`): the next claim only lapses
+  or completes. The workspace's other independent admins are
+  emailed once when it starts. The claimant withdraws their own claim with
+  one click on the roster's claim notice
+  (`POST /api/organization/owner/claim/withdraw`, the claimant only,
+  `workspace.owner_claim_withdrawn`; a withdrawal holds back the same claimant's next claim for the owner's cancel cooldown, `409 owner_claim_withdrawn_cooldown`). If nobody cancels, ownership moves to the
+  claimant after 14 days, or after 24 hours when the workspace has no owner
+  or the owner is not one of the workspace's own admins (partner-held, or
+  made admin by a partner's team and never confirmed). While the workspace
+  waits for an owner its partner named, a claim is refused
+  (`409 workspace_owner_handover_pending`) until 7 days have passed with no
+  re-send since the later of that invitation's expiry and the handover's own
+  date (set when the owner is named and on each re-send; revoking or erasing
+  the invitation does not move it); from then any active admin who is not
+  the partner's own staff may claim, with the 14-day wait when they are not
+  independent, the partner's admins are told, a re-send ends the claim, and
+  an owner who gets it that way confirms it like any owner a partner's side
+  produced. It lapses instead if the claimant is no longer an
+  independent admin or the owner changed meanwhile. The old owner and the
+  managing partner's admins are told. Audited `workspace.owner_claim_started`,
+  `workspace.owner_claim_cancelled`, `workspace.owner_claim_withdrawn`,
+  `workspace.owner_claimed`,
+  `workspace.owner_claim_lapsed` (decisions §703).
+* **Recovering admin access.** In a workspace with no **independent** active
+  admin (below: none at all, or only admins a partner's team added; a
+  partner's leaver was its last one, or the owner dropped their own), the
+  owner can restore their admin access (`can_recover_admin` on
+  `/api/auth/me`). It takes the account step-up
+  (`POST /api/organization/owner/recover`, `202`), then a link mailed to the
+  owner's own address (single-use, 30 minutes), opened while signed in on that
+  workspace (`/owner-recovery`, `POST /api/organization/owner/recover/confirm`):
+  the owner gets the system `admin` role. Refused while the workspace has an
+  independent admin (`409 workspace_has_admin`); a used, expired or someone
+  else's link is `410 owner_recovery_invalid`. Audited
+  `workspace.admin_recovery_requested` and `workspace.admin_recovered`; the
+  workspace's other user managers and its partner's admins are emailed that
+  the owner restored their admin access.
+* **The no-admin notice, on every page.** While no independent admin is left,
+  `/api/auth/me` reports `workspace_without_admin` (with
+  `no_admin_dependent_only` when admins remain but a partner's team added all
+  of them) and every user sees a notice at the top of each page
+  (`layout/NoAdminNotice`). It says the workspace has no admin (or none of its
+  own) and names who can act: the **owner** by name (`no_admin_owner`), who
+  can restore their admin access, and the managing **partner**
+  (`no_admin_contact`), if there is one. While the workspace has no active
+  owner it says why (`no_admin_owner_state`): a named client owner has not
+  joined yet (`pending`, the partner can re-send their link), nobody has been
+  named and the partner that created the workspace can name one
+  (`partner_can_name`, Partner Admin's **Name the client's owner**), or
+  neither (`none`), with FeohLedger support's address in each case. It never
+  says an owner "has not joined" when nobody was named. The owner sees their own
+  version, with **Restore admin access**.
+* **The no-admin emails.** When a partner's leaver leaves a client workspace
+  with no independent admin (offboarding or detach), one email goes to each
+  of: the owner, told how to restore their admin access (the notice's
+  **Restore admin access**, then the mailed link); the workspace's remaining
+  members who manage users, told they can give one of the workspace's own
+  people the admin role and that the owner can restore their access; and the
+  partner's admins, told the owner can restore it. With no owner yet, all of
+  them are told the client owner gets that once they accept their invitation,
+  and that support can set the owner if the invitation has expired; with
+  nobody named, that the partner can name the client's owner (or, when it
+  cannot, that support can set one)
+  (`partner_staff.notify_left_without_admin`, best-effort after the change
+  commits).
+* **A partner names the owner of a client workspace it created that has
+  none** (one from before owners existed): Partner Admin's **Name the
+  client's owner** (`POST /api/partner/children/{id}/owner`, the sensitive
+  step-up), the same new-account or owner-invitation paths as provisioning.
+* **The operator** sets an owner when none of these can (no owner and no
+  partner to name one, a lost account): `scripts/set_workspace_owner.py --slug --email --reason`,
+  for an active member only, recorded `workspace.owner_set_by_operator` first.
+  A member whose access came through a partner, or whose admin role a
+  partner's people gave them, is refused unless `--force-dependent
+  "<why>"` (recorded too).
+* **After a partner detaches the workspace**, its owner or an independent
+  admin may withdraw or re-address the owner invitation the partner sent;
+  that ends the handover. While attached, it is only re-sent.
+
+**An invitation also stops working** when every role it named has been
+deleted, or while the workspace is being closed (`410 invitation_invalid`).
+
+**The grant is the inviter's, re-checked at acceptance.** If the person who
+sent it is no longer an active member able to grant those roles, the
+invitation can no longer be accepted (`410 invitation_invalid`); send a new
+one.
+
+**Your workspace's records read alike too.** Adding, changing, re-sending and
+removing a not-yet-joined person write the same audit rows either way
+(`user.invited`, `user.updated`, `user.invitation_resent`, `user.deleted`);
+which kind it was is kept in an operator-only part of the row that the audit
+view and export never show ([`decisions.md`](decisions.md) §703). The email and
+its timing still differ, so each invitation of an existing account still spends one unit of a
+per-workspace budget of 20 per hour (`admin.EMAIL_COLLISION_LIMIT`), as the old
+refusal did ([`decisions.md`](decisions.md) §291): once spent, **every** add and
+email rename in the workspace gets the coded `429 email_check_throttled` (free
+addresses too, so the 429 is not the oracle), lifting on its own within the
+hour. It never says WHICH workspace.
+
+**Still refused.** An address that is already a member of **this** workspace
+is `409 email_in_this_workspace` (edit them instead). **Renaming** someone onto
+an address another account holds is `409 email_in_other_workspace`: an account
+is never taken over by renaming another onto its address; add that address as
+a new user instead. **SCIM** never adds an existing account (`409 uniqueness`,
+saying an admin invites the person), and an **SSO/SAML** sign-in whose IdP
+asserts the address of an account with no membership here is refused, even
+when this workspace has invited it: only the person, signed in as that account,
+accepts ([`authentication.md`](authentication.md) § JIT user provisioning).
+
+**Removing someone who belongs to other workspaces too** (Delete, bulk delete,
+SCIM deprovisioning) ends their membership here only: their account, their
+other workspaces and their sessions there are untouched, and only this
+workspace's sessions end. If this was the workspace the account was created
+in, the account is re-homed to its oldest other workspace. Their address,
+name and password are theirs: changing them, or an admin password reset, is
+refused `409 account_shared_with_other_workspaces` (they use Forgot password).
+
+### Independent admins and suspended settings
+
+A client workspace that a partner's staff help run needs to know which of its
+admins are its own (decisions §703, `services/admin_independence`). An admin is
+**independent** when they are the owner (once confirmed, and not a partner's
+staffer), were confirmed as the client's own person, or did not join through
+the partner and were made admin by someone who was independent at the time
+(through an IdP: whoever configured SSO or minted the SCIM token, as they
+stood then). An admin made admin by a dependent admin is dependent too, however
+far removed from the partner. A partner's own staffer never counts, and cannot
+be confirmed (`409 partner_member_not_confirmable`). Admin grants from before
+this was recorded count as independent only in a workspace no partner ever
+touched; elsewhere they are dependent, and the roster says "Not yet
+confirmed as one of your own admins" with what confirming does
+(`independence_unrecorded`), never that a partner added them, since nothing
+records who did. The Users roster shows the flag (`independent`); an independent
+admin can mark a partner-onboarded admin as the client's own with
+"Confirm as the client's own admin" (`POST
+/api/admin/users/{id}/confirm-independent`, `user.manage`, second-factor
+step-up, audited `user.independence_confirmed`). A dependent admin is refused
+`403 independent_admin_required`. The owner may restore their own admin access
+whenever no independent admin is left, even while partner-granted admins
+remain.
+
+When a partner staffer leaves the partner or the partner detaches the
+workspace, the settings that staffer, or anyone dependent, last wrote there
+are **suspended**: the SSO configuration (with its callback override),
+provider credentials, webhook subscriptions, custom domains and email intake
+(`services/config_suspension`). When the workspace itself ends a membership
+(removal, deactivation, SCIM, leaving), what that person wrote while
+dependent is suspended too (`config.suspended`). A payment run, a card or an
+ERP push whose provider credential is suspended is refused before anything
+is sent (`409 credential_suspended`), and so is every dispatch with no
+signed-in caller: the payment reconciler and the ERP status sync wait, an
+ERP payment write-back is recorded and written once the credential is
+confirmed, an ERP bill void or lookup is refused, a supplier's card reveal
+shows no card details. `/resume`, `/retry-failed` and a compliance release
+of a card payment refuse like `/execute`. A payment, card or per-tenant ERP
+webhook for a suspended credential is answered 503 when its signature
+verifies, so the sender redelivers it once the credential is confirmed;
+nothing is applied meanwhile.
+
+**Do not leave a suspension for weeks.** A sender redelivers a 503 only for
+a while and may disable the endpoint after a long run of failures, and the
+reconciler does not poll while the `payments` credential is suspended, so
+payments stay in flight unconfirmed. Past a few days, the operator follows
+up with the workspace's owner; after the confirmation, check in each
+processor's (and ERP's) dashboard that the webhook endpoint is still
+enabled, and re-enable it if not.
+
+**Held roles.** The same offboarding lists everyone the leaver added
+(`members_they_added` on `partner.members_ended`), and holds the money roles
+(admin, AP manager, CFO, and custom roles granting an approval or payment
+permission) of those not yet confirmed: they count for nothing until the owner
+or an independent admin confirms the person on the roster ("Confirm and
+release roles", the same confirm route). The person is told on every page
+(`held_roles` on `/api/auth/me`). The hold applies wherever roles are read,
+not only to the signed-in session: `User.roles` leaves held money roles out
+(`models/membership.roles_in_force`), so an emailed approval link, approver
+routing, delegation and role-addressed notices all skip the person, while the
+roster, the role editor and the audit trail read the raw grant
+(`User.granted_roles`). A held admin is no admin to any reader that asks who
+the workspace's admins are (`admin_independence.admin_in_force`, which a
+drift test holds every such query to). The owner's roles are never held: a
+transfer to a member whose roles are held is refused (`409
+owner_transfer_target_held`; confirm them first), a partner's handover does
+not move ownership to one, and the operator's script releases the hold of
+the member it makes owner (with `--force-dependent`). A suspended item works as if
+it were not configured (no SSO sign-in, and SSO-only no longer closes the
+password; credentials read as absent; no webhook deliveries; the domain does
+not resolve and is no passkey host or sign-in link; intake mail is not
+ingested). A webhook delivery that was already queued is dead-lettered with
+nothing sent; it stays in the delivery log, and once the subscription is
+re-confirmed an admin can send it with **Redeliver**. Admins see a banner with the count
+(`/api/auth/me` `suspended_config_count`; while the ERP credential is one of
+them, also `deferred_erp_writebacks`, the payments paid here still waiting to
+be written to the ERP, whose bills stay open there until the confirmation)
+and the list (`GET
+/api/organization/suspended-config`); the owner or an independent admin
+re-confirms or discards each item through a dialog naming its target, who last
+changed it and why it was paused (`POST /api/organization/suspended-config/{id}/discard`
+deletes it instead; discarding SSO also removes the SCIM group-to-role map); each settings page marks a paused item and links there, and
+a save, by anyone, leaves it paused and says so. Re-confirming
+(`POST /api/organization/suspended-config/{id}/confirm`,
+step-up, audited `config.reconfirmed`; refused `403
+config_reconfirm_requires_independent` for anyone else).
+
+An item counts as the workspace's own only while every value in it was
+written by the owner or an independent admin. A save that changes nothing
+leaves its writer alone. A save by an independent admin that changes part of
+an item a dependent person wrote (one SSO field, one secret of a credential
+block) does not make the item independent; only a save that replaces every
+value (a new webhook or domain, a fresh ERP connection, every secret of the
+block) or the confirm route does. Such an item keeps working; the same page
+lists it under "Working, not yet confirmed" (`suspended: false`), with
+Confirm and no Discard.
 
 ### Freeing an address held by an abandoned workspace
 
-The common way into the second refusal is innocent: someone signed up for a
-trial with an address, never used it, and is now being added to their
+Adding an address that has an account elsewhere now invites that account
+(above), but sometimes the person would rather have the address free: they
+signed up for a trial with it, never used it, and are now being added to their
 employer's workspace. Two things free the address, both on the **other**
 workspace's side:
 
@@ -255,8 +546,7 @@ workspace's side:
   with no second factor enrolls one first). `POST /api/organization/close`;
   reasoning and the full guard list: [`decisions.md`](decisions.md) §306.
 
-Neither one reveals anything about the other workspace to the inviter; the
-refusal's sentence only says that its administrator can close it.
+Neither one reveals anything about the other workspace to the inviter.
 
 ## Resetting a user's password
 
@@ -338,6 +628,20 @@ Users cannot change their own email or roles.
 | DELETE | `/api/admin/users/:id` | Permanently delete a user (cannot delete yourself; never the last active admin — `409`) (`user.manage`). Audited `user.deleted` with the account's `email`, `role_names` and `was_active`, written before the delete commits: if the record cannot be written the delete is refused (`503`) |
 | POST | `/api/admin/users/bulk-delete` | The same delete per id, best-effort (`user.manage`). Each row's delete and its `user.deleted` record stand or fall together (a savepoint per row); per-row failure reasons: `not_found`, `self`, `forbidden`, `blocked` (still referenced), `last_admin`, `audit_unavailable` |
 
+**Pending invitations share these endpoints** (#614 Phase 3, decisions §703).
+`GET /api/admin/users` lists them as rows in the same shape as members; `id`
+is the invitation's. `PATCH` changes their typed name and roles (`is_active:
+false` deactivates it on the roster; an address change runs the rename checks
+and, for a free address, turns the row into that new account),
+`reset-password` re-sends them, `revoke-sessions` answers `revoked: 0`,
+`DELETE` and bulk delete withdraw them (audited `user.updated`,
+`user.invitation_resent`, `user.deleted`, as for a new account not yet
+joined; the toast says "Withdrew N pending invitations"). `POST
+/api/admin/users` with an address held by an account elsewhere writes one
+(audited `user.invited`, as a new address is). For a member other workspaces share, `DELETE` and bulk delete
+remove only this workspace's membership (`user.deleted` with `scope:
+membership`) and end only this workspace's sessions.
+
 `user.manage` defaults to `admin` only — identical to the four endpoints'
 prior `require_roles(ROLE_ADMIN)` gate — but an org can grant it to a custom
 role via the `/admin/roles` editor to split user administration out of full
@@ -351,6 +655,18 @@ and cannot edit, reset, sign out or delete an account holding one of those
 (`403`). Those three roles carry powers by name that no permission expresses
 (the CFO payment-run sign-off, exception decisions), so only an admin hands
 them out (decisions §661).
+
+### Accepting an invitation (the invitee)
+
+| Method | Path | Description |
+|---|---|---|
+| POST | `/api/auth/invitations/check` | `{token}` → the inviting workspace's name, for the signed-in account the invitation was sent to. Spends nothing |
+| POST | `/api/auth/invitations/accept` | `{token}` → writes the membership with the invited roles and spends the invitation; returns the workspace's name and its sign-in page. Audited `user.invitation_accepted` in the workspace joined only |
+
+Both need the invited account's own session (on any workspace it belongs to,
+with the page's slug matching the session). Every unusable token (unknown,
+expired, withdrawn, used, or sent to another address) is the same `410
+invitation_invalid`. Rate-limited per IP.
 
 ### Self-Service Endpoints
 
@@ -467,8 +783,15 @@ Those writes follow the admin rules above:
 - **They are on the trail.** `user.created` / `user.updated` with
   `via: "scim"`, the same before-and-after shape as an admin edit, and a null
   actor (the IdP's token is not a user).
-- **A deprovision signs the person out** — every session revoked, as an admin
-  deactivation does.
+- **A deprovision signs the person out** — every session in THIS workspace
+  revoked, as an admin deactivation does. It ends the membership here only:
+  never the account, and never the person's membership or sessions in another
+  workspace (#614 Phase 3).
+- **The IdP never adds an existing account.** A `POST /Users` whose `userName`
+  already has an account with no membership here is `409 uniqueness`; an admin
+  invites the person instead (decisions §703). An account other workspaces
+  share keeps its name, address and `externalId` whatever the IdP sends; only
+  `active` applies.
 - **The IdP cannot remove the last active admin.** A deprovision of that user,
   or a group change that would take `admin` from them, is refused with a SCIM
   `400 mutability` the IdP shows its admin, and audited. Make someone else an

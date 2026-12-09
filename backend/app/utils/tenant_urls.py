@@ -37,7 +37,7 @@ Two deliberate non-callers, both guarded by
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from typing import Any
 from urllib.parse import quote, urlencode, urlsplit
 
@@ -63,6 +63,10 @@ def _org_template(org_settings: Mapping[str, Any] | None) -> str:
         return ""
     brand = org_settings.get("brand")
     if not isinstance(brand, Mapping):
+        return ""
+    # Operator-set only (decisions §703, `services/brand_template`): a value
+    # without the operator marker is not a host this platform mails links on.
+    if brand.get("tenant_url_template_operator_set") is not True:
         return ""
     raw = brand.get("tenant_url_template")
     if not isinstance(raw, str):
@@ -189,8 +193,12 @@ def portal_password_reset_url(
     return f"{url}&mode=set" if set_password else url
 
 
-def _first_custom_domain(org_settings: Mapping[str, Any] | None) -> str | None:
-    """The first registered vanity host in ``brand.custom_domains``, or ``None``.
+def _first_custom_domain(
+    org_settings: Mapping[str, Any] | None, suspended: Collection[str]
+) -> str | None:
+    """The first registered, live vanity host in ``brand.custom_domains``, or
+    ``None``. A suspended host (``config_suspension``, decisions §703) is
+    skipped: it routes to no workspace until the workspace re-confirms it.
 
     Re-normalized on the way out, through the resolver's own function, because a
     row edited straight in the database never went through
@@ -209,12 +217,17 @@ def _first_custom_domain(org_settings: Mapping[str, Any] | None) -> str | None:
         return None
     for entry in raw:
         host = normalize_custom_domain(entry) if isinstance(entry, str) else None
-        if host and not is_under_platform_domain(host):
+        if host and host not in suspended and not is_under_platform_domain(host):
             return host
     return None
 
 
-def sign_in_base_url(slug: str | None, org_settings: Mapping[str, Any] | None = None) -> str:
+def sign_in_base_url(
+    slug: str | None,
+    org_settings: Mapping[str, Any] | None = None,
+    *,
+    suspended_domains: Collection[str],
+) -> str:
     """Where a person should SIGN IN to this tenant, with no trailing slash.
 
     Like ``tenant_base_url`` except that, when the tenant has set no
@@ -226,10 +239,12 @@ def sign_in_base_url(slug: str | None, org_settings: Mapping[str, Any] | None = 
     a passkey registered on the vanity host is not offered on the subdomain. An
     explicit per-org template still wins — it is the tenant's own statement of
     where its links point. The scheme is the global template's, so a local
-    ``http://`` stack stays ``http://``.
+    ``http://`` stack stays ``http://``. ``suspended_domains`` is the
+    workspace's suspended custom-domain hosts
+    (``config_suspension.suspended_custom_domains``).
     """
     if not _org_template(org_settings):
-        host = _first_custom_domain(org_settings)
+        host = _first_custom_domain(org_settings, suspended_domains)
         if host:
             scheme = urlsplit((settings.tenant_url_template or "").strip()).scheme or "https"
             return f"{scheme}://{host}"
@@ -242,6 +257,7 @@ def sign_in_url(
     *,
     email: str | None = None,
     prefer_custom_domain: bool = False,
+    suspended_domains: Collection[str] | None = None,
 ) -> str | None:
     """The tenant's sign-in page, with ``email`` prefilled when given.
 
@@ -253,17 +269,30 @@ def sign_in_url(
     wrong-workspace refusal's link, which sends a person to where they actually
     sign in. Off by default: the other callers' links are tied to
     ``tenant_url_template`` by design (``docs/white-label.md``), and moving them
-    is a separate decision.
+    is a separate decision. With it, ``suspended_domains`` is required (the
+    workspace's suspended custom-domain hosts), so a host a partner's leaver
+    registered is never a sign-in link while it is suspended.
     """
-    base = (
-        sign_in_base_url(slug, org_settings)
-        if prefer_custom_domain
-        else tenant_base_url(slug, org_settings)
-    )
+    if prefer_custom_domain:
+        if suspended_domains is None:
+            raise TypeError("prefer_custom_domain needs suspended_domains")
+        base = sign_in_base_url(slug, org_settings, suspended_domains=suspended_domains)
+    else:
+        base = tenant_base_url(slug, org_settings)
     if not base:
         return None
     query = f"?{urlencode({'email': email})}" if email else ""
     return f"{base}/login{query}"
+
+
+def template_hostname(template: str) -> str | None:
+    """The host a URL template names, its ``{slug}`` label (if any) filled
+    with a probe label so the host parses, or ``None`` when it names none.
+
+    For checking where a template points (the platform-domain guards), never
+    for building a link: links come from :func:`tenant_base_url`.
+    """
+    return urlsplit((template or "").strip().replace(_SLUG_PLACEHOLDER, _PROBE_LABEL)).hostname
 
 
 def platform_domain() -> str | None:
@@ -277,7 +306,7 @@ def platform_domain() -> str | None:
     template = (settings.tenant_url_template or "").strip()
     if not template:
         return None
-    host = urlsplit(template.replace(_SLUG_PLACEHOLDER, _PROBE_LABEL)).hostname
+    host = template_hostname(template)
     if not host:
         return None
     labels = host.split(".")

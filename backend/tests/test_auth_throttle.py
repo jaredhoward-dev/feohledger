@@ -26,12 +26,12 @@ copy of the Redis fake and letting the two halves drift.
 from __future__ import annotations
 
 import uuid
-from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import HTTPException
 
+from tests.members import membership_double
 from tests.sealed_fakes import sealed_user_seed, sealed_vendor_seed
 
 # Mock-DB tests: login writes an auth audit row through its own control-plane/tenant sessions
@@ -364,7 +364,7 @@ def _user(*, password_hash="$2b$12$fake", org_id=None):
     u.is_active = True
     u.mfa_enabled = False
     u.must_change_password = False
-    u.home_membership = SimpleNamespace(
+    u.home_membership = membership_double(
         id=uuid.uuid4(), user_id=u.id, organization_id=u.organization_id, is_active=True
     )
     # Unbound, as a freshly loaded `User` is (class-level None): a MagicMock

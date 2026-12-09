@@ -989,6 +989,8 @@ async def _eligible_approver_ids(
             .where(
                 Membership.organization_id == organization_id,
                 Membership.is_active.is_(True),
+                # Held money roles are not in force (decisions §703).
+                Membership.roles_held_at.is_(None),
                 User.is_active.is_(True),
                 Role.name.in_(_APPROVAL_ROLES),
             )

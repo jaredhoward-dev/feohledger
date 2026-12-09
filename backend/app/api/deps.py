@@ -237,6 +237,11 @@ async def get_authenticated_user(
     if membership is None:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
     user.membership = membership
+    # The first signed-in request through a membership that was waiting for
+    # its person (an account added with a set-password link) marks it joined,
+    # so the roster stops showing "invited" (#614 Phase 3, decisions §703).
+    if membership.accepted_at is None:
+        await _mark_joined(membership)
 
     # Compute the user's effective granular permissions once, here, off the
     # eager-loaded roles (system roles via the static default map, custom roles
@@ -246,7 +251,9 @@ async def get_authenticated_user(
     # the ROLE_* constants from this module).
     from app.api.permissions import effective_permissions
 
-    user.effective_permissions = effective_permissions(membership.roles)
+    # Money roles HELD until the client confirms this person (decisions §703)
+    # grant nothing meanwhile: `User.roles` leaves them out at the source.
+    user.effective_permissions = effective_permissions(user.roles)
     # The JTI of the token that authenticated THIS request, stashed the same
     # transient way. The session endpoints need it to mark the caller's own
     # entry as current and to exclude it from "sign out everywhere else" —
@@ -834,3 +841,33 @@ def require_api_entitlement(feature: str):
         return principal
 
     return checker
+
+
+async def _mark_joined(membership) -> None:
+    """Stamp a membership joined at its person's first signed-in request, on
+    its own committed session, so a read-only request (which never commits)
+    stamps it too and the handler's own transaction is not involved
+    (security re-review N7). Best-effort: the next request retries."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import update
+    from sqlalchemy.orm.attributes import set_committed_value
+
+    from app.database import control_session_factory
+    from app.models.membership import Membership
+
+    now = datetime.now(UTC)
+    try:
+        async with control_session_factory() as s:
+            await s.execute(
+                update(Membership)
+                .where(Membership.id == membership.id, Membership.accepted_at.is_(None))
+                .values(accepted_at=now, invite_expires_at=None)
+            )
+            await s.commit()
+    except Exception:  # noqa: BLE001 — the roster's "invited" state only; retried next request
+        logger.exception("Could not mark membership %s joined", membership.id)
+        return
+    # The request's own copy reflects it without marking it dirty.
+    set_committed_value(membership, "accepted_at", now)
+    set_committed_value(membership, "invite_expires_at", None)

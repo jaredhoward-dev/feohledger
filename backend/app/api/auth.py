@@ -22,7 +22,7 @@ from app.api.deps import (
     get_current_user,
     require_permission,
 )
-from app.api.permissions import PERM_INVOICE_APPROVE, effective_permissions
+from app.api.permissions import PERM_INVOICE_APPROVE, effective_permissions, money_role
 from app.api.refusals import (
     MFA_CHALLENGE_INVALID_DETAIL,
     MFA_CODE_INVALID_DETAIL,
@@ -71,7 +71,14 @@ from app.schemas.auth import (
     WebAuthnRegisterStartResponse,
     WebAuthnStepUpStartRequest,
 )
-from app.services import legal_acceptance, mfa, password_reset, webauthn, webauthn_rp
+from app.services import (
+    config_suspension,
+    legal_acceptance,
+    mfa,
+    password_reset,
+    webauthn,
+    webauthn_rp,
+)
 from app.services.audit_dispatch import dispatch_auth_audit, queue_auth_audit
 from app.services.billing.entitlements import get_entitlements, has_entitlement
 from app.services.billing.plan_catalog import ALL_FEATURES
@@ -90,6 +97,7 @@ from app.services.memberships import (
     load_member,
     members_query,
     membership_by_id,
+    membership_count,
 )
 from app.services.rate_limit import (
     EMAIL_OTP_PER_ACCOUNT_PER_HOUR,
@@ -120,7 +128,7 @@ from app.services.session_management import (
     user_agent_digest,
 )
 from app.services.sso import SAML_PROTOCOL, is_sso_only, sso_only_requested, sso_sign_in_available
-from app.services.sso_plan import plan_scoped_settings
+from app.services.sso_plan import plan_scoped_settings, sign_in_entitlements
 from app.tenant import resolve_tenant_slug_by_custom_domain
 from app.utils.detached_tasks import spawn_detached
 from app.utils.emails import email_matches, exact_email_first, normalize_email
@@ -190,7 +198,21 @@ async def _relying_party(db: AsyncSession, org_id, host: str | None) -> webauthn
     if not webauthn_rp.requires_tenant_domain_lookup(host):
         return webauthn_rp.platform_relying_party()
     org = await _load_user_org(db, org_id)
-    return webauthn_rp.resolve_relying_party(host=host, org_settings=org.settings if org else None)
+    return await _relying_party_for_org(db, org, host)
+
+
+async def _relying_party_for_org(
+    db: AsyncSession, org: Organization | None, host: str | None
+) -> webauthn_rp.RelyingParty:
+    """`_relying_party` for an org already loaded. A custom domain a partner's
+    leaver last registered is suspended (decisions §703) and is no relying
+    party until the workspace re-confirms it, as it routes to no workspace."""
+    if not webauthn_rp.requires_tenant_domain_lookup(host):
+        return webauthn_rp.platform_relying_party()
+    suspended = await config_suspension.suspended_custom_domains(db, org.id if org else None)
+    return webauthn_rp.resolve_relying_party(
+        host=host, org_settings=org.settings if org else None, suspended_domains=suspended
+    )
 
 
 async def _relying_party_for_challenge(
@@ -344,7 +366,122 @@ async def _user_response(
         is_partner=bool(org is not None and org.is_partner),
         locale=user.locale,
         legal_acceptance_required=bool(await legal_acceptance.missing_documents(db, user.id)),
+        **(await _no_admin_notice(db, org, user)),
+        **(await _suspended_config_notice(db, org, user)),
+        **(await _owner_claim_notice(db, org, user)),
+        # Money roles held until the workspace confirms this person (§703).
+        held_roles=(
+            sorted(r.name for r in user.membership.roles if money_role(r))
+            if getattr(user, "membership", None) is not None
+            and user.membership.roles_held_at is not None
+            else []
+        ),
     )
+
+
+async def _owner_claim_notice(
+    db: AsyncSession, org: Organization | None, user: User | None
+) -> dict:
+    """For the owner: an open ownership claim on this workspace (§703,
+    Ownership claim), for the banner that lets them cancel it."""
+    from app.services.owner_claims import claim_view
+
+    membership = getattr(user, "membership", None) if user is not None else None
+    if (
+        org is None
+        or membership is None
+        or org.owner_membership_id is None
+        or membership.id != org.owner_membership_id
+    ):
+        return {}
+    view = await claim_view(db, org.id)
+    if view is None:
+        return {}
+    return {
+        "owner_claim_by": view.claimant_name,
+        "owner_claim_completes_at": view.completes_at,
+    }
+
+
+async def _suspended_config_notice(
+    db: AsyncSession, org: Organization | None, user: User | None
+) -> dict:
+    """For an admin: the workspace's suspended settings (§703), for the
+    banner, and while the ERP credential is one of them, how many payments
+    wait to be written to the ERP (read from the tenant only then)."""
+    from app.api.deps import ROLE_ADMIN
+    from app.services import config_suspension
+
+    out = {"suspended_config_count": 0, "deferred_erp_writebacks": 0}
+    if org is None or user is None:
+        return out
+    if not any(r.name == ROLE_ADMIN and r.organization_id is None for r in user.roles):
+        return out
+    out["suspended_config_count"] = await config_suspension.suspended_count(db, org.id)
+    if out["suspended_config_count"] and await config_suspension.credential_suspended(
+        org.id, "erp", db=db
+    ):
+        from app.services.erp_payment_writeback import deferred_write_count_for
+
+        out["deferred_erp_writebacks"] = await deferred_write_count_for(org) or 0
+    return out
+
+
+async def _no_admin_notice(
+    db: AsyncSession, org: Organization | None, user: User | None = None
+) -> dict:
+    """Whether this workspace has no INDEPENDENT active admin (§703, admin
+    independence: the definition owner recovery and `left_without_admin`
+    read), and what the notice every user sees names: its owner, who can
+    restore their admin access, and its managing partner; whether the caller
+    owns it, and so may restore their own admin access (Owner model)."""
+    from app.services.admin_independence import admin_standings
+    from app.services.workspace_owner import active_owner_account, missing_owner_state
+
+    if org is None:
+        return {}
+    membership = getattr(user, "membership", None) if user is not None else None
+    is_owner = bool(
+        membership is not None
+        and org.owner_membership_id is not None
+        and membership.id == org.owner_membership_id
+    )
+    from app.services.admin_independence import partner_path_user_ids
+
+    # An owner a partner named confirms the workspace is theirs before they
+    # count as its own (§703); a partner-path owner never can.
+    confirmation_needed = bool(
+        is_owner
+        and org.owner_confirmed_at is None
+        and user.id not in await partner_path_user_ids(db, org.id)
+    )
+    standings = await admin_standings(db, org.id)
+    # Admins a partner's staff granted do not count: they neither close
+    # recovery nor the notice.
+    if any(s.independent for s in standings):
+        return {
+            "is_owner": is_owner,
+            "can_recover_admin": False,
+            "owner_confirmation_needed": confirmation_needed,
+        }
+    partner = await db.get(Organization, org.parent_org_id) if org.parent_org_id else None
+    owner = await active_owner_account(db, org)
+    # Recovery grants the admin role: nothing to restore for an owner who
+    # holds it (an owner still to confirm, say).
+    owner_is_admin = any(s.membership_id == org.owner_membership_id for s in standings)
+    return {
+        "workspace_without_admin": True,
+        "no_admin_dependent_only": bool(standings),
+        "no_admin_contact": partner.name if partner is not None else None,
+        "no_admin_owner": owner.full_name if owner is not None else None,
+        # With no active owner: whether one is named and still to join, or
+        # the partner can name one, so the notice never says an owner "has
+        # not joined yet" when nobody was named (§703).
+        "no_admin_owner_state": missing_owner_state(org) if owner is None else None,
+        "is_owner": is_owner,
+        "can_recover_admin": is_owner and not owner_is_admin,
+        "owner_confirmation_needed": confirmation_needed,
+    }
 
 
 async def _send_email_otp(user: User, code: str) -> None:
@@ -547,7 +684,13 @@ async def _refuse_other_workspace(
         },
     )
     url = (
-        sign_in_url(org.slug, org.settings, email=email, prefer_custom_domain=True)
+        sign_in_url(
+            org.slug,
+            org.settings,
+            email=email,
+            prefer_custom_domain=True,
+            suspended_domains=await config_suspension.suspended_custom_domains(db, org.id),
+        )
         if org is not None and len(memberships) == 1
         else None
     )
@@ -739,9 +882,7 @@ async def login(
         # so the SPA never presents a passkey button whose ceremony is
         # guaranteed to fail. `email` is appended unconditionally below, so
         # narrowing here can never strand an account with no way in.
-        login_rp = webauthn_rp.resolve_relying_party(
-            host=host, org_settings=org.settings if org else None
-        )
+        login_rp = await _relying_party_for_org(db, org, host)
         if _usable_passkeys(passkeys, login_rp):
             methods.append("passkey")
         # Email backup is always available as long as the account has an email
@@ -797,7 +938,9 @@ async def login(
 # ---------------------------------------------------------------------------
 
 
-def _password_reset_url(org: Organization, token: str) -> str | None:
+def _password_reset_url(
+    org: Organization, token: str, *, platform_host: bool = False
+) -> str | None:
     """The tenant-hosted reset page, or ``None`` when no base URL is configured.
 
     `app/utils/tenant_urls.password_reset_url` is the one builder — signup's
@@ -807,7 +950,7 @@ def _password_reset_url(org: Organization, token: str) -> str | None:
     skips the send on ``None``; the endpoint's generic response is unchanged
     either way, so this is invisible to an enumerating caller.
     """
-    return password_reset_url(org.slug, org.settings, token)
+    return password_reset_url(org.slug, None if platform_host else org.settings, token)
 
 
 def _password_reset_message(*, to: str, full_name: str, reset_url: str) -> EmailMessage:
@@ -832,7 +975,13 @@ def _password_reset_message(*, to: str, full_name: str, reset_url: str) -> Email
 
 
 async def _issue_and_send_reset(
-    *, user_id: uuid.UUID, org_id: uuid.UUID, to: str, full_name: str, ip: str | None
+    *,
+    user_id: uuid.UUID,
+    org_id: uuid.UUID,
+    to: str,
+    full_name: str,
+    ip: str | None,
+    platform_host: bool = False,
 ) -> None:
     """Mint, mail and audit one account's forgot-password link — detached.
 
@@ -853,7 +1002,7 @@ async def _issue_and_send_reset(
     except Exception:  # noqa: BLE001
         logger.exception("Forgot-password token not minted (user=%s)", user_id)
         return
-    reset_url = _password_reset_url(org, token)
+    reset_url = _password_reset_url(org, token, platform_host=platform_host)
     if reset_url is None:
         logger.warning(
             "Password reset requested but no tenant base URL is configured "
@@ -921,15 +1070,20 @@ async def forgot_password(
     memberships = await active_memberships(db, user.id if user is not None else uuid.uuid4())
 
     if user is not None and user.is_active and memberships:
+        # An account several workspaces share gets its link on the PLATFORM
+        # host of a workspace it belongs to, never one built from a
+        # workspace's own branding URL (#614 Phase 3, decisions §703): the
+        # password is the account's, so its link is the platform's. A sole
+        # account keeps its workspace's own host, as before.
+        shared = await membership_count(db, user.id) > 1
         spawn_detached(
             _issue_and_send_reset(
                 user_id=user.id,
-                # The link opens on the account's oldest active workspace: its
-                # own, while each account has one membership.
                 org_id=memberships[0].organization_id,
                 to=user.email,
                 full_name=user.full_name,
                 ip=_client_ip(request),
+                platform_host=shared,
             ),
             name="auth.forgot_password",
         )
@@ -1356,7 +1510,8 @@ async def _sso_only_entitlements(db: AsyncSession, org: Organization | None) -> 
     """
     if org is None or not sso_only_requested(org.settings):
         return {}
-    return await get_entitlements(db, org.id)
+    # Through the SSO suspension too (decisions §703, `sso_plan`).
+    return await sign_in_entitlements(db, org.id)
 
 
 def _org_closes_password_sign_in(org: Organization | None, entitlements: dict) -> bool:
@@ -1496,7 +1651,12 @@ async def _require_mfa_step_up(
     refused rather than exempted — see `mfa.step_up_verified`.
     """
     has_live_factor = bool(user.mfa_enabled and user.mfa_secret) or has_passkey
-    if not has_live_factor:
+    # A FIRST factor on an account other workspaces share is an account-level
+    # change every one of them then relies on, and the session asking may have
+    # been signed in by one workspace's own identity provider: it takes the
+    # account's own proof too (the password), not the session alone (#614
+    # Phase 3, decisions §703).
+    if not has_live_factor and await membership_count(db, user.id) <= 1:
         return
     await _throttle_step_up(user.id)
     if await _step_up_satisfied(db, user, body, operation=operation, rp=rp):
@@ -1628,6 +1788,110 @@ async def require_sensitive_step_up(
         return SENSITIVE_PROOF_PASSKEY
     await _audit_step_up_failure(user, operation=operation)
     raise HTTPException(status_code=400, detail=SENSITIVE_STEP_UP_FAILED_DETAIL)
+
+
+# --- The ACCOUNT step-up (decisions §703, Owner model) ------------------------
+#
+# For acts that change who holds a workspace or whether this account is in it:
+# transferring ownership, the owner's admin recovery, leaving a workspace. The
+# rule is "the account's step-up": the password, plus a second factor when the
+# account has one. Both, not either: a session one workspace's identity
+# provider signed in proves that workspace's say-so, not the account's.
+#
+# * the password is asked for when the account has one and its workspace has
+#   not closed password sign-in (`_password_sign_in_closed`);
+# * a current authenticator code or a passkey assertion (bound to the
+#   operation) is asked for when the account has a live second factor;
+# * an account with neither is refused with the no-factor detail;
+# * a missing proof is `403 account_step_up_required`, whose `needs` lists
+#   what to send (`password`, `second_factor`); a wrong one is the usual
+#   `400` step-up failure, throttled and audited.
+#
+# With MFA switched off (`FEOH_MFA_ENABLED=false`), the second factor is not
+# asked for: the password alone.
+
+ACCOUNT_STEP_UP_REQUIRED = "account_step_up_required"
+ACCOUNT_STEP_UP_NEEDS_PASSWORD = "password"
+ACCOUNT_STEP_UP_NEEDS_SECOND_FACTOR = "second_factor"
+ACCOUNT_PROOF_PASSWORD = "password"
+
+
+def account_step_up_required_detail(needs: list[str]) -> dict:
+    detail = coded_refusal(
+        ACCOUNT_STEP_UP_REQUIRED,
+        "Confirm it's you to continue: "
+        + (
+            "your password and a current authenticator code or passkey."
+            if len(needs) == 2
+            else (
+                "your password."
+                if needs == [ACCOUNT_STEP_UP_NEEDS_PASSWORD]
+                else "a current authenticator code or a registered passkey."
+            )
+        ),
+    )
+    detail["needs"] = needs
+    return detail
+
+
+async def require_account_step_up(
+    user: User,
+    body: MFAStepUpRequest | None,
+    *,
+    db: AsyncSession,
+    operation: str,
+    host: str | None,
+) -> list[str]:
+    """Demand the ACCOUNT's step-up for `operation`; return the proof kinds
+    that verified (`password`, `totp`, `passkey`) for the caller's audit row.
+
+    `operation` must be one of `schemas.auth.STEP_UP_OPERATIONS`. `db` is the
+    CONTROL-plane session. A passkey proof commits it (the signature counter,
+    as everywhere): call this before taking any lock the write needs.
+    """
+    mfa_on = settings.mfa_enabled
+    password_usable = user.hashed_password is not None and not await _password_sign_in_closed(
+        db, user
+    )
+    has_second = mfa_on and (
+        bool(user.mfa_enabled and user.mfa_secret) or bool(await _user_passkeys(db, user.id))
+    )
+    needs = []
+    if password_usable:
+        needs.append(ACCOUNT_STEP_UP_NEEDS_PASSWORD)
+    if has_second:
+        needs.append(ACCOUNT_STEP_UP_NEEDS_SECOND_FACTOR)
+    if not needs:
+        raise HTTPException(status_code=403, detail=SENSITIVE_STEP_UP_NO_FACTOR_DETAIL)
+
+    password = body.password if body else None
+    code = body.code if body else None
+    assertion = body.assertion if body else None
+    missing = (password_usable and not password) or (has_second and not code and not assertion)
+    if missing:
+        raise HTTPException(status_code=403, detail=account_step_up_required_detail(needs))
+
+    await _throttle_step_up(user.id)
+    proofs: list[str] = []
+    if password_usable:
+        if not await mfa.step_up_verified(
+            hashed_password=user.hashed_password, mfa_secret=None, password=password, code=None
+        ):
+            await _refuse_step_up(db, user, operation=operation)
+        proofs.append(ACCOUNT_PROOF_PASSWORD)
+    if has_second:
+        rp = await _relying_party(db, user.workspace_id, host)
+        if code and await _step_up_satisfied(
+            db, user, MFAStepUpRequest(code=code), operation=operation, rp=rp
+        ):
+            proofs.append(SENSITIVE_PROOF_TOTP)
+        elif assertion and await _step_up_satisfied(
+            db, user, MFAStepUpRequest(assertion=assertion), operation=operation, rp=rp
+        ):
+            proofs.append(SENSITIVE_PROOF_PASSKEY)
+        else:
+            await _refuse_step_up(db, user, operation=operation)
+    return proofs
 
 
 @router.post("/mfa/enroll", response_model=MFAEnrollStartResponse)
@@ -2274,7 +2538,7 @@ async def _renewal_refusal(db: AsyncSession, user: User, method: str | None) -> 
         if org is None:
             return "sso_sign_in_unavailable"
         protocol = SAML_PROTOCOL if method.startswith("saml:") else "oidc"
-        scoped = plan_scoped_settings(org.settings, await get_entitlements(db, org.id))
+        scoped = plan_scoped_settings(org.settings, await sign_in_entitlements(db, org.id))
         return None if sso_sign_in_available(scoped, protocol) else "sso_sign_in_unavailable"
     if not method.startswith("password"):
         return None
