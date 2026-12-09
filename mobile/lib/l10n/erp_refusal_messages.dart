@@ -108,6 +108,9 @@ final Map<String, _Sentence> _providerSentences = {
 final Map<String, String Function(AppLocalizations l)> _providerless = {
   'not_connected': (l) => l.erpRefusalNotConnected,
   'erp_credentials_unavailable': (l) => l.erpRefusalCredentialsUnavailable,
+  // The ERP credential is suspended (decisions §703): refused before any
+  // adapter ran.
+  'credential_suspended': (l) => l.erpRefusalCredentialSuspended,
   'invoice_due_before_date': (l) => l.erpRefusalInvoiceDueBeforeDate,
 };
 

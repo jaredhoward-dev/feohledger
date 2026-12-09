@@ -28,6 +28,7 @@ from app.config import settings
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
+from app.services import config_suspension
 from app.services.email_intake import (
     intake_address_for,
     process_inbound_email,
@@ -192,6 +193,12 @@ async def get_intake_address(
         "address": intake_address_for(org),
         "enabled": bool(((org.settings or {}).get("email_intake") or {}).get("enabled")),
         "domain_configured": bool(settings.email_intake_domain),
+        # Suspended when a partner's team member who last configured it left
+        # (decisions §703): it takes no mail until the owner or an
+        # independent admin confirms it.
+        "paused": await config_suspension.is_suspended(
+            ctrl_db, org.id, config_suspension.KIND_EMAIL_INTAKE, config_suspension.EMAIL_INTAKE_KEY
+        ),
     }
 
 
@@ -206,9 +213,19 @@ async def rotate_intake_token(
     # Serialise with every other settings writer (`lock_organization`).
     org = await lock_organization(ctrl_db, org)
     provision_intake_token(org)
+    written = await config_suspension.record_write(
+        ctrl_db,
+        org_id=org.id,
+        kind=config_suspension.KIND_EMAIL_INTAKE,
+        item_key=config_suspension.EMAIL_INTAKE_KEY,
+        writer=user,
+        label="email_intake",
+    )
+    # Another admin's write keeps a suspension (§703): the answer says so.
+    paused = written.suspended_at is not None
     await ctrl_db.commit()
     await ctrl_db.refresh(org)
-    return {"address": intake_address_for(org)}
+    return {"address": intake_address_for(org), "paused": paused}
 
 
 async def _get_org_or_404(ctrl_db: AsyncSession, org_id: uuid.UUID) -> Organization:

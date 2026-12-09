@@ -49,17 +49,16 @@ PINNED: dict[str, int] = {
     # The login failure row for a removed member (no active membership left
     # to write it to) falls back to the account's own workspace.
     "app/api/auth.py": 1,
-    # Pre-sign-in: the existing account's sign-in link, and "did this link
-    # create this workspace's account".
-    "app/api/signup.py": 2,
+    # Phase 3 (decisions §703) moved signup's existing-account answer and the
+    # "who holds this address" lookup onto memberships.
+    #
     # Pre-sign-in "email me my workspace address": answers with the home.
     "app/api/workspace_lookup.py": 1,
-    # `email_holder_org_id`: an address names one account until Phase 3's
-    # invite path; its home tells "this workspace" from "another".
-    "app/services/identity_provisioning.py": 1,
     # The membership writer: an account's home workspace IS this column until
-    # Phase 5 drops it.
-    "app/services/memberships.py": 2,
+    # Phase 5 drops it. The third read is `remove_membership` re-homing an
+    # account that leaves its home workspace while others keep it (Phase 3,
+    # decisions §703).
+    "app/services/memberships.py": 3,
     # Rollback of the one account a provisioning run just created there.
     "app/services/tenant_provisioning.py": 1,
 }

@@ -272,6 +272,14 @@ async def _require_payment_adapter(org: Organization) -> PaymentAdapter:
     without moving money.
     """
     refuse_record_only(org)
+    # A suspended processor credential refuses before anything moves (§703,
+    # money-path review M3): the run stays `draft`.
+    from app.services import config_suspension
+
+    if await config_suspension.credential_suspended(org.id, "payments"):
+        raise HTTPException(
+            status_code=409, detail=config_suspension.credential_suspended_detail("payments")
+        )
     # The processor credentials are sealed; the one accessor merges them back.
     payment_config = await provider_config(org, "payments") or {}
     try:
@@ -287,6 +295,91 @@ async def _require_payment_adapter(org: Organization) -> PaymentAdapter:
                 "nothing was dispatched. Fix Settings → Payments before executing."
             ),
         ) from exc
+
+
+async def _refuse_suspended_cards(org: Organization) -> None:
+    """`409 credential_suspended` (block `cards`) while the card credential
+    is suspended (§703): for a door about to dispatch a card leg, before it
+    changes anything."""
+    from app.services import config_suspension
+
+    if await config_suspension.credential_suspended(org.id, "cards"):
+        raise HTTPException(
+            status_code=409, detail=config_suspension.credential_suspended_detail("cards")
+        )
+
+
+async def _refuse_suspended_card_leg(db: AsyncSession, org: Organization, run_id) -> None:
+    """A run with a card leg (a pending `virtual_card` payment) refuses with
+    `409 credential_suspended` (block `cards`) while the card credential is
+    suspended (§703, money-path review MP2), BEFORE the run is claimed, so it
+    stays `draft` and re-runnable once the credential is confirmed. Without
+    it the card leg would fail payment by payment after the claim, and the
+    run would roll up `partial` or `failed` instead. `/execute` and `/resume`
+    call it; `/retry-failed` and a compliance release, whose card leg is a
+    failed or held payment rather than a pending one, call
+    :func:`_refuse_suspended_cards` themselves."""
+    from app.services import config_suspension
+
+    # The credential first: it is almost never suspended, so a run pays for
+    # the card-leg lookup only when it could refuse.
+    if not await config_suspension.credential_suspended(org.id, "cards"):
+        return
+    has_card_leg = (
+        await db.execute(
+            select(Payment.id)
+            .where(
+                Payment.payment_run_id == run_id,
+                Payment.status == "pending",
+                Payment.method == "virtual_card",
+            )
+            .limit(1)
+        )
+    ).first() is not None
+    if has_card_leg:
+        raise HTTPException(
+            status_code=409, detail=config_suspension.credential_suspended_detail("cards")
+        )
+
+
+async def _refuse_suspended_card_close(
+    db: AsyncSession, org: Organization, payment: Payment
+) -> None:
+    """`409 credential_suspended` (block `cards`) for a void, or its card-close
+    retry, that would have to close a live card while the card credential is
+    suspended (§703), before anything changes.
+
+    Refused rather than voided with the close left to a retry: a void that
+    lands while the issuer cannot be asked records `voided` over a card that
+    stays live and bearer-spendable at the issuer, which is the state
+    `_cancel_card_for_void` exists to prevent. Refused, the payment, its card
+    and the invoice stay as they were, all saying the same thing, and the void
+    goes through (closing the card) once the owner or an admin confirms the
+    credential. Only a card the close would call the issuer for refuses: a
+    payment with no card, or whose card is cancelled or already spent, voids
+    as before, since its card leg asks the issuer nothing."""
+    if payment.method != "virtual_card":
+        return
+    from app.services import config_suspension
+    from app.services.card_issuance import CARD_SPENT_STATUSES
+
+    if not await config_suspension.credential_suspended(org.id, "cards"):
+        return
+    live_card = (
+        await db.execute(
+            select(VirtualCard.id)
+            .where(
+                VirtualCard.payment_id == payment.id,
+                VirtualCard.status != "cancelled",
+                VirtualCard.status.not_in(tuple(CARD_SPENT_STATUSES)),
+            )
+            .limit(1)
+        )
+    ).first()
+    if live_card is not None:
+        raise HTTPException(
+            status_code=409, detail=config_suspension.credential_suspended_detail("cards")
+        )
 
 
 async def _find_live_payment(db: AsyncSession, invoice_id: uuid.UUID) -> Payment | None:
@@ -2265,6 +2358,9 @@ async def void_payment(
     refusal = payment_void_refusal(payment)
     if refusal is not None:
         raise refusal.http()
+    # A live card the issuer cannot be asked to close (§703): refused before
+    # the processor is asked anything, so nothing is voided over a live card.
+    await _refuse_suspended_card_close(db, org, payment)
 
     # Bounded: refused before the processor is asked to reverse anything, so a
     # 409 here leaves the payment exactly as it was (the request rolls back).
@@ -2538,6 +2634,9 @@ async def retry_void_card_cancel(
             status_code=409,
             detail="This payment did not issue a virtual card, so there is nothing to close.",
         )
+    # The issuer cannot be asked while the card credential is suspended (§703):
+    # refused, with no attempt recorded, rather than a call that cannot succeed.
+    await _refuse_suspended_card_close(db, org, payment)
 
     card_outcome = await _cancel_card_for_void(
         db, payment=payment, org=org, user=user, via="payment_void_retry"
@@ -3222,6 +3321,10 @@ async def release_compliance_hold(
     # the same pre-flight: an unsupported provider refuses here with the
     # payment still `pending_compliance`, never a 500 mid-dispatch.
     adapter = await _require_payment_adapter(org)
+    # ...and the card leg's (§703): a held card payment is not released while
+    # the card credential is suspended; it stays `pending_compliance`.
+    if payment.method == "virtual_card":
+        await _refuse_suspended_cards(org)
     now = datetime.now(UTC)
     # Same guard `_dispatch_run_payments` puts round this call, for the same
     # reason: a live FX / sanctions / processor adapter can raise anything, and
@@ -5422,6 +5525,7 @@ async def execute_payment_run(
     # leaves the run in `draft` and re-runnable once settings are fixed —
     # rather than stranding it `executing` behind a 500.
     adapter = await _require_payment_adapter(org)
+    await _refuse_suspended_card_leg(db, org, run_id)
 
     # Claim the run: flip it to an in-flight status and commit so the lock
     # releases and any concurrent caller blocked above wakes to a non-draft
@@ -6238,8 +6342,10 @@ async def resume_payment_run(
     )
 
     # Same pre-flight as /execute: refuse an unsupported processor before the
-    # loop rather than 500-ing partway through it.
+    # loop rather than 500-ing partway through it, and a card leg whose
+    # credential is suspended (§703) with the run left as it is.
     adapter = await _require_payment_adapter(org)
+    await _refuse_suspended_card_leg(db, org, run_id)
 
     # Release the row lock before the (potentially slow) per-payment loop —
     # no status change needed here, the run is already `executing`.
@@ -6487,6 +6593,10 @@ async def retry_failed_payments(
     # describes where the invoice stands — so the gate and the loop can never
     # judge two different reads of the run.
     failed_payments = [p for p in active if p.status in RETRYABLE_PAYMENT_STATUSES]
+    # A card leg to re-attempt while the card credential is suspended (§703):
+    # refused before any attempt row is booked or the run claimed.
+    if any(p.method == "virtual_card" for p in failed_payments):
+        await _refuse_suspended_cards(org)
 
     # Which of those invoices can legitimately take another attempt. Every gate
     # `create_payment_run_for_invoices` applies at run-creation time is re-run
@@ -6858,8 +6968,17 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
         # blip across tenants behind one processor address would close the
         # route for all of them (decisions §662). The 503 tells a configured
         # slug apart only while our own store is down.
+        # A suspended credential (decisions §703) applies no event. Its key is
+        # opened for ONE thing, checking the signature below, so a genuine
+        # delivery can be deferred instead of dropped.
+        from app.services import config_suspension
+
+        credential_suspended = await config_suspension.credential_suspended(
+            org.id, "payments", db=ctrl_db
+        )
         try:
-            payment_config = await provider_config(org, "payments", db=ctrl_db) or {}
+            opened = {"include_suspended": True} if credential_suspended else {}
+            payment_config = await provider_config(org, "payments", db=ctrl_db, **opened) or {}
         except CredentialCryptoError:
             logger.error("Payment webhook: the tenant's payment credentials could not be opened")
             return Response(status_code=503)
@@ -6871,6 +6990,17 @@ async def payment_webhook(tenant_slug: str, provider: str, request: Request):
         # unknown name, and the config's provider matched the URL), kept so the
         # dispatcher's fail-closed refusal is never a 500 here.
         logger.warning("Payment webhook rejected: tenant's configured provider is not supported")
+        return
+    if credential_suspended:
+        # Only a delivery whose signature verifies is told to come back (503:
+        # the processor redelivers, and the status lands once the credential
+        # is confirmed; the reconciler is the backstop past its retry window).
+        # Anything else gets the same silent 204 as on any tenant, so the
+        # answer tells an unauthenticated caller nothing (decisions §703).
+        if adapter.webhook_signature_verifies(headers, body):
+            logger.info("Payment webhook deferred: the tenant's payments credential is suspended")
+            return Response(status_code=503)
+        await _record_payment_unseal_failure(request, org)
         return
     event = adapter.parse_webhook(headers, body)
     if event is None:

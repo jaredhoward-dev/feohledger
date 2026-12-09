@@ -39,16 +39,16 @@ not: a workspace deletion sweeps memberships explicitly
 rule as the other control-plane tables. ``invited_by_id`` is set NULL when the
 inviter's account goes: it is a record, not a dependency.
 
-Mirrored exactly by migration 0169 so a ``create_all`` control plane and a
+Mirrored exactly by migrations 0169, 0171, 0173 and 0175 so a ``create_all`` control plane and a
 migrated one match (``tests/test_schema_build_parity.py``).
 """
 
 import uuid
-from datetime import datetime
+from datetime import UTC, datetime
 
-from sqlalchemy import DateTime, ForeignKey, UniqueConstraint, func, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, UniqueConstraint, func, text
 from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.models.base import Base
 
@@ -78,6 +78,50 @@ class Membership(Base):
         UUID(as_uuid=True), ForeignKey("users.id", ondelete="SET NULL")
     )
     accepted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # When this workspace last ended the membership (`is_active` set false),
+    # kept in step by the validator below for every ORM writer. An invitation
+    # sent AFTER it may bring the person back; one sent before may not
+    # (decisions §703). NULL while active.
+    ended_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # While the person has not yet joined (`accepted_at` NULL): when the link
+    # they were last sent stops working. Lets the roster show "invited" and
+    # "expired" alike for a new account and an invitation (§703).
+    invite_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Who granted this membership its system `admin` role, and through what
+    # (`services/admin_independence`: `member`, `scim`, `sso`, `signup`,
+    # `provision`, `operator`, `recovery`); cleared when `admin` is taken
+    # away. Decides whether the admin is independent of a partner's staff
+    # (decisions §703). NULL on rows that predate it: unknown, read as
+    # independent (no honest source exists, the §141 rule). No FK: a record.
+    admin_granted_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    admin_granted_via: Mapped[str | None] = mapped_column(String(20))
+    # The workspace's owner or an independent admin confirmed this person is
+    # the client's own (`POST /api/admin/users/{id}/confirm-independent`):
+    # an admin a partner's staffer onboarded then counts as independent.
+    client_confirmed_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    client_confirmed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Whether the `admin` grant came from someone independent AT THE GRANT
+    # (decisions §703: independence is transitive). NULL: not known (a grant
+    # older than migration 0175), read by `services/admin_independence`.
+    admin_grant_independent: Mapped[bool | None] = mapped_column(Boolean)
+    # The membership's money roles (`api/permissions.money_role`) are HELD:
+    # a partner's leaver added this person, and until the owner or an
+    # independent admin confirms them those roles grant nothing (§703).
+    roles_held_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    roles_held_by_event: Mapped[str | None] = mapped_column(String(100))
+    roles_released_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    roles_released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    @validates("is_active")
+    def _stamp_end(self, _key, value):
+        # Stamped on the change only: a repeated deactivation (an IdP
+        # re-sending `active: false`) keeps the original end (fraudster
+        # re-review N11).
+        if value:
+            self.ended_at = None
+        elif self.is_active is not False or self.ended_at is None:
+            self.ended_at = datetime.now(UTC)
+        return value
 
     # The account (Phase 2): loaded with the membership by the auth resolver.
     user: Mapped["User"] = relationship(foreign_keys=[user_id])  # noqa: F821
@@ -85,3 +129,22 @@ class Membership(Base):
     roles: Mapped[list["Role"]] = relationship(  # noqa: F821
         secondary="user_roles", back_populates="memberships"
     )
+
+    @property
+    def roles_in_force(self) -> list["Role"]:  # noqa: F821
+        """See :func:`roles_in_force`."""
+        return roles_in_force(self)
+
+
+def roles_in_force(membership) -> list:
+    """The roles of ``membership`` that grant anything: every role, less the
+    money roles (`api/permissions.money_role`) while they are HELD
+    (`roles_held_at`, decisions §703). Every authority read goes through this,
+    by way of `User.roles`; `Membership.roles` itself is the raw grant, for
+    the roster, the role editor and the audit trail."""
+    roles = membership.roles
+    if getattr(membership, "roles_held_at", None) is None:
+        return roles
+    from app.api.permissions import money_role
+
+    return [r for r in roles or () if not money_role(r)]

@@ -55,3 +55,9 @@ class SweepHealthReport(BaseModel):
     #: (FEOH_SWEEP_FAILURE_ALERT_STREAK); always >= 1 (decisions §617).
     failure_alert_streak: int
     sweeps: list[SweepHealthOut]
+    #: The caller's OWN workspace (not the process): payments paid here that
+    #: wait to be written to its ERP while the ERP credential is suspended
+    #: (decisions §703). The status-sync sweep writes them after the
+    #: confirmation; until then those bills stay open in the ERP. None when it
+    #: cannot be read.
+    erp_writebacks_deferred: int | None = None

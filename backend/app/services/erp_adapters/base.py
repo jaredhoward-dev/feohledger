@@ -380,6 +380,9 @@ ERP_REFUSAL_CODES: frozenset[str] = frozenset(
         "vendor_blocks_erp_export",
         # `services/erp_export_gate`: the invoice has no payable currency
         "currency_blocks_erp_export",
+        # The ERP credential is suspended (`config_suspension`, decisions §703):
+        # refused before any adapter is built.
+        "credential_suspended",
         # `services/erp` itself: the invoice is due before it is dated
         "invoice_due_before_date",
         # `services/erp` itself: a push with no attempts left, and one stranded

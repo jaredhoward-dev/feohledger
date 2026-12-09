@@ -477,19 +477,49 @@ async def sealed_paths(db: AsyncSession, org_id: uuid.UUID, block: str) -> froze
 
 
 async def load_secrets(
-    org_id: uuid.UUID, block: str, *, db: AsyncSession | None = None
+    org_id: uuid.UUID,
+    block: str,
+    *,
+    db: AsyncSession | None = None,
+    include_suspended: bool = False,
 ) -> dict[str, object]:
-    """The decrypted secrets of one block (``{}`` when none are stored)."""
+    """The decrypted secrets of one block (``{}`` when none are stored).
+
+    A block whose keys were last set by a partner's staffer who has since
+    left is SUSPENDED until the workspace re-confirms it (decisions §703,
+    ``services/config_suspension``): it reads as absent here, so every
+    adapter fails closed exactly as with no credential.
+
+    ``include_suspended`` opens a suspended block anyway. Its one use is an
+    inbound webhook checking a delivery's signature so a genuine one can be
+    deferred rather than dropped (the payment, card and per-tenant ERP
+    webhooks); nothing is ever sent to a provider, and no event is applied,
+    with what it returns. `tests/test_payment_webhook_security.py` pins the
+    callers."""
     if block not in SECRET_FIELDS:
         raise CredentialPathError(f"{block} has no stored credentials.")
     if db is not None:
-        row = await _row(db, org_id, block)
+        row, suspended = await _row_unless_suspended(db, org_id, block)
+        if suspended and include_suspended:
+            row, suspended = await _row(db, org_id, block), False
     else:
         from app.database import control_session_factory
 
         async with control_session_factory() as session:
-            row = await _row(session, org_id, block)
+            row, suspended = await _row_unless_suspended(session, org_id, block)
+            if suspended and include_suspended:
+                row, suspended = await _row(session, org_id, block), False
+    if suspended:
+        return {}
     return await _open_row(row) if row is not None else {}
+
+
+async def _row_unless_suspended(db: AsyncSession, org_id: uuid.UUID, block: str):
+    from app.services import config_suspension
+
+    if await config_suspension.is_suspended(db, org_id, config_suspension.KIND_CREDENTIAL, block):
+        return None, True
+    return await _row(db, org_id, block), False
 
 
 async def resolve_block(
@@ -498,6 +528,7 @@ async def resolve_block(
     block: str,
     *,
     db: AsyncSession | None = None,
+    include_suspended: bool = False,
 ) -> dict | None:
     """The ``settings[block]`` an adapter needs: configuration + secrets.
 
@@ -509,7 +540,10 @@ async def resolve_block(
     without one the accessor opens its own.
     """
     public = block_settings(settings, block)
-    secrets = await load_secrets(org_id, block, db=db)
+    # The flag is passed only when set: every other read keeps the accessor's
+    # plain call, which is the seam DB-free tests stand in for.
+    extra = {"include_suspended": True} if include_suspended else {}
+    secrets = await load_secrets(org_id, block, db=db, **extra)
     if public is None and not secrets:
         return None
     if not isinstance(public, Mapping):
@@ -517,9 +551,12 @@ async def resolve_block(
     return inject_secrets(block, strip_secrets(block, public), secrets)
 
 
-async def provider_config(org, block: str, *, db: AsyncSession | None = None) -> dict | None:
+async def provider_config(
+    org, block: str, *, db: AsyncSession | None = None, include_suspended: bool = False
+) -> dict | None:
     """:func:`resolve_block` for an ``Organization`` row."""
-    return await resolve_block(org.id, org.settings, block, db=db)
+    extra = {"include_suspended": True} if include_suspended else {}
+    return await resolve_block(org.id, org.settings, block, db=db, **extra)
 
 
 async def adapter_config(

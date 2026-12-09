@@ -32,6 +32,7 @@ import hmac
 import json
 import time
 import uuid
+from datetime import UTC, datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -40,7 +41,9 @@ from joserfc import jwt as joserfc_jwt
 from joserfc.jwk import OctKey, RSAKey
 
 from app.config import settings
+from app.models.user import User
 from app.utils import jwt_hs256
+from tests.members import membership_double
 
 # A test-only key, not a secret: it signs nothing outside this file.
 FIXTURE_KEY = "feohledger-test-fixture-key-not-a-real-secret-0001"
@@ -123,6 +126,11 @@ JOSE_TOKENS = [
 ]
 
 
+#: A membership its person has already signed in through (#614 Phase 3: the
+#: first sign-in stamps `accepted_at`, which the auth resolver reads).
+_JOINED = datetime(2026, 1, 1, tzinfo=UTC)
+
+
 @pytest.fixture
 def fixture_key(monkeypatch):
     """Verify under the key the python-jose literals were minted with."""
@@ -185,22 +193,21 @@ def test_python_jose_access_token_passes_decode_token(fixture_key):
 async def test_python_jose_access_token_resolves_through_get_current_user(fixture_key):
     """End to end on the request path: a pre-deploy session cookie still signs
     its owner in, rather than every user being logged out by the deploy."""
-    from types import SimpleNamespace
     from unittest.mock import MagicMock
 
     from app.api.deps import get_authenticated_user
 
-    fake_user = SimpleNamespace(
-        id=uuid.UUID(USER_ID), is_active=True, organization_id=uuid.UUID(ORG_ID)
-    )
+    # A real (transient) account: the resolver reads its `roles` property.
+    fake_user = User(id=uuid.UUID(USER_ID), is_active=True, organization_id=uuid.UUID(ORG_ID))
     # The literal predates `mid` (#614 Phase 2), so it resolves its membership
     # by `sub` + `org` (decisions §698): the resolver's second read.
-    membership = SimpleNamespace(
+    membership = membership_double(
         id=uuid.uuid4(),
         user_id=fake_user.id,
         organization_id=uuid.UUID(ORG_ID),
         is_active=True,
         roles=[],
+        accepted_at=_JOINED,
     )
     user_result, membership_result = MagicMock(), MagicMock()
     user_result.scalar_one_or_none = MagicMock(return_value=fake_user)

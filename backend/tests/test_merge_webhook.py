@@ -1150,3 +1150,44 @@ async def test_the_sealed_key_is_opened_only_for_a_plausible_delivery_to_a_confi
     read.assert_not_awaited()
     assert fake._store == {}
     assert await _exceptions(realdb, inv_id) == []
+
+
+@pytest.mark.parametrize("signed", [True, False])
+async def test_a_suspended_erp_credential_defers_only_a_genuine_delivery(monkeypatch, signed):
+    """§703, round 5: the suspended key is opened for the signature check
+    alone. A delivery that verifies gets a bodyless 503 so Merge redelivers
+    once the credential is confirmed; anything else the same silent 204 and
+    the same unseal-budget spend as on any tenant. Nothing is claimed or
+    applied either way."""
+    from app.services import config_suspension
+
+    async def _suspended(org_id, block, *, db=None):  # noqa: ARG001
+        return block == "erp"
+
+    monkeypatch.setattr(config_suspension, "credential_suspended", _suspended)
+    unverified = AsyncMock()
+    monkeypatch.setattr("app.api.erp_webhook._record_unverified_unseal", unverified)
+    body = _delivery(status="VOID")
+    signature = _sign(body) if signed else _sign(b"another body")
+    opened = AsyncMock(return_value=MERGE_ERP)
+    with patch("app.api.erp_webhook.provider_config", opened):
+        from app.api.erp_webhook import merge_webhook
+
+        claim, apply = AsyncMock(), AsyncMock()
+        with (
+            patch("app.api.erp_webhook.control_session_factory", _ctrl(_ORG)),
+            patch("app.api.erp_webhook.is_event_already_processed", claim),
+            patch.object(erp_merge_webhook, "apply_merge_event", apply),
+        ):
+            response = await merge_webhook(
+                "acme", _request(body, {"X-Merge-Webhook-Signature": signature})
+            )
+    assert opened.await_args.kwargs.get("include_suspended") is True
+    if signed:
+        assert response.status_code == 503 and response.body == b""
+        unverified.assert_not_awaited()
+    else:
+        assert response is None
+        unverified.assert_awaited_once()
+    claim.assert_not_awaited()
+    apply.assert_not_awaited()

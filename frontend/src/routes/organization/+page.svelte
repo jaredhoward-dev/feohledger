@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { Component } from 'svelte';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import { page } from '$app/state';
 	import { api, ApiError } from '#lib/api.ts';
@@ -40,11 +41,7 @@
 	import { setupStepDone, setupStepHref, type SetupStepId } from '#lib/utils/onboarding.ts';
 	import type { OnboardingResponse } from '#lib/types/analytics.ts';
 	import ErpConnectionPanel from '#lib/components/organization/ErpConnectionPanel.svelte';
-	import CommerceConnectionPanel from '#lib/components/organization/CommerceConnectionPanel.svelte';
 	import ScimTokenPanel from '#lib/components/organization/ScimTokenPanel.svelte';
-	import CloseWorkspacePanel from '#lib/components/organization/CloseWorkspacePanel.svelte';
-	import PartnerLinkPanel from '#lib/components/organization/PartnerLinkPanel.svelte';
-	import PartnerAccessPanel from '#lib/components/organization/PartnerAccessPanel.svelte';
 	import LineTotalCheckPanel from '#lib/components/organization/LineTotalCheckPanel.svelte';
 	import MatchRulesPanel from '#lib/components/organization/MatchRulesPanel.svelte';
 	import AgentAutonomyPanel from '#lib/components/organization/AgentAutonomyPanel.svelte';
@@ -201,6 +198,8 @@
 		);
 		if (!body) return;
 		creds = await updateProviderCredentials(block, body);
+		// Another admin's save keeps a paused block paused (§703).
+		if (creds.paused_blocks?.includes(block)) toast(m('org.paused.savedStillPaused'), 'warning');
 		for (const path of Object.keys(typed)) secretClear[`${block}.${path}`] = false;
 	}
 	// A block whose stored value can no longer be opened: every save of it
@@ -642,6 +641,7 @@
 				branding.supportUrl = (brandCfg.support_url as string) || '';
 				branding.legalUrl = (brandCfg.legal_url as string) || '';
 				branding.tenantUrlTemplate = (brandCfg.tenant_url_template as string) || '';
+				branding.tenantUrlConfirmed = brandCfg.tenant_url_template_operator_set === true;
 				branding.ssoCallbackBaseUrl = (brandCfg.sso_callback_base_url as string) || '';
 			}
 		} catch {
@@ -1121,6 +1121,7 @@
 		supportUrl: '',
 		legalUrl: '',
 		tenantUrlTemplate: '',
+		tenantUrlConfirmed: false,
 		ssoCallbackBaseUrl: ''
 	});
 	let savingBranding = $state(false);
@@ -1200,6 +1201,9 @@
 	// matches an inbound Host against (with the JWT org-claim cross-check still
 	// gating access). See docs/white-label.md § Custom domains.
 	let customDomains = $state<string[]>([]);
+	// Hosts suspended because the partner team member who added them left
+	// (decisions §703): marked on the panel until they are confirmed.
+	let pausedDomains = $state<string[]>([]);
 	let newDomain = $state('');
 	let loadingDomains = $state(true);
 	let domainsError = $state('');
@@ -1252,10 +1256,11 @@
 		loadingDomains = true;
 		domainsError = '';
 		try {
-			const data = await api.get<{ custom_domains: string[] }>(
+			const data = await api.get<{ custom_domains: string[]; paused_domains?: string[] }>(
 				'/api/organization/branding/custom-domains'
 			);
 			customDomains = data.custom_domains ?? [];
+			pausedDomains = data.paused_domains ?? [];
 		} catch (err) {
 			domainsError = panelLoadError(err, m('org.customDomains.toast.loadFailed'));
 		} finally {
@@ -1269,11 +1274,12 @@
 		savingDomains = true;
 		domainSaveError = '';
 		try {
-			const data = await api.put<{ custom_domains: string[] }>(
+			const data = await api.put<{ custom_domains: string[]; paused_domains?: string[] }>(
 				'/api/organization/branding/custom-domains',
 				{ custom_domains: next }
 			);
 			customDomains = data.custom_domains ?? [];
+			pausedDomains = data.paused_domains ?? [];
 			return true;
 		} catch (err) {
 			// `ApiError.message` is already `formatApiDetail`'d, so a 409
@@ -1609,7 +1615,9 @@
 					idp_slo_url: nullable(ssoFields.idpSloUrl)
 				})
 			);
-			toast(m('orgSso.toast.saved'), 'success');
+			// Another admin's save keeps a paused configuration paused (§703).
+			if (sso?.paused) toast(m('org.paused.savedStillPaused'), 'warning');
+			else toast(m('orgSso.toast.saved'), 'success');
 		} catch (err) {
 			// Stated beside Save (role="alert"), and only there: one error, one
 			// signal (`docs/ui-patterns.md` § Toast).
@@ -1636,6 +1644,8 @@
 	// so instead of rendering a load failure the reader can't act on.
 	let intakeAddress = $state<string | null>(null);
 	let intakeEnabled = $state(false);
+	// Suspended until the owner or an independent admin confirms it (§703).
+	let intakePaused = $state(false);
 	// Operator config, not tenant data: false means NO org on this deployment
 	// can have an intake address, whatever its token says.
 	let intakeDomainConfigured = $state(true);
@@ -1676,6 +1686,7 @@
 			const data = await getEmailIntake();
 			intakeAddress = data.address;
 			intakeEnabled = data.enabled;
+			intakePaused = data.paused ?? false;
 			// `?? true` is the documented degradation: an older backend that does
 			// not send the field must leave the panel assuming the deployment is
 			// available, not silently reporting a working one as switched off.
@@ -1744,6 +1755,8 @@
 		try {
 			const data = await rotateEmailIntakeToken();
 			intakeAddress = data.address;
+			intakePaused = data.paused ?? false;
+			if (intakePaused) toast(m('org.paused.savedStillPaused'), 'warning');
 			// The token is now provisioned and enabled whatever the address came
 			// back as. Recording that is what turns a null address from "unknown"
 			// into the proven "this deployment has no intake domain" state.
@@ -1766,6 +1779,28 @@
 			rotatingIntake = false;
 		}
 	}
+
+	// "Paused: needs confirmation" (decisions §703), loaded only when something
+	// on this page is paused: most workspaces never are, and this route is the
+	// heaviest the bundle budget counts.
+	let PausedMarker = $state<Component<{
+		item?: string | null;
+		compact?: boolean;
+		testId?: string;
+	}> | null>(null);
+	const anyPaused = $derived(
+		pausedDomains.length > 0 ||
+			intakePaused ||
+			(creds?.paused_blocks?.length ?? 0) > 0 ||
+			sso?.paused === true
+	);
+	$effect(() => {
+		if (!anyPaused || PausedMarker) return;
+		import('#lib/components/organization/PausedMarker.svelte').then(
+			(mod) => (PausedMarker = mod.default),
+			() => {}
+		);
+	});
 </script>
 
 <svelte:window
@@ -1876,6 +1911,9 @@
 				{/if}
 
 				{#if section === 'custom-domains'}
+					{#each pausedDomains as host (host)}
+						{#if PausedMarker}<PausedMarker item={host} testId="paused-marker-custom-domain" />{/if}
+					{/each}
 					<CustomDomainsPanel
 						bind:newDomain
 						intro={customDomainsIntro}
@@ -1908,6 +1946,7 @@
 				{/if}
 
 				{#if section === 'email-intake'}
+					{#if intakePaused && PausedMarker}<PausedMarker testId="paused-marker-email-intake" />{/if}
 					<EmailIntakePanel
 						{readOnly}
 						{userLoaded}
@@ -1976,6 +2015,9 @@
 					     getting down to one. That key's declared non-admin consumer is the
 					     workflow builder's ERP hint, which still reads it.
 					     decisions §153. -->
+					{#if creds?.paused_blocks?.includes('extraction')}
+						{#if PausedMarker}<PausedMarker testId="paused-marker-credential" />{/if}
+					{/if}
 					<ExtractionPanel
 						bind:fields={extractionFields}
 						bind:secretClear
@@ -1993,6 +2035,9 @@
 				{/if}
 
 				{#if section === 'erp'}
+					{#if creds?.paused_blocks?.includes('erp')}
+						{#if PausedMarker}<PausedMarker testId="paused-marker-credential" />{/if}
+					{/if}
 					<ErpConnectionPanel
 						stored={org?.settings.erp}
 						{readOnly}
@@ -2006,10 +2051,20 @@
 				{/if}
 
 				{#if section === 'commerce'}
-					<CommerceConnectionPanel {readOnly} {userLoaded} />
+					{#if creds?.paused_blocks?.includes('commerce')}
+						{#if PausedMarker}<PausedMarker testId="paused-marker-credential" />{/if}
+					{/if}
+					<!-- Lazy, like the panels below: rarely opened, and kept off the
+					     route's budgeted static weight (web-bundle-budget.yml). -->
+					{#await import('#lib/components/organization/CommerceConnectionPanel.svelte') then { default: Panel }}
+						<Panel {readOnly} {userLoaded} />
+					{/await}
 				{/if}
 
 				{#if section === 'payments'}
+					{#if creds?.paused_blocks?.includes('payments')}
+						{#if PausedMarker}<PausedMarker testId="paused-marker-credential" />{/if}
+					{/if}
 					<PaymentsPanel
 						bind:fields={paymentsFields}
 						bind:nacha={nachaFields}
@@ -2029,6 +2084,9 @@
 				{/if}
 
 				{#if section === 'cards'}
+					{#if creds?.paused_blocks?.includes('cards')}
+						{#if PausedMarker}<PausedMarker testId="paused-marker-credential" />{/if}
+					{/if}
 					<CardsPanel
 						bind:fields={cardsFields}
 						bind:secretClear
@@ -2052,6 +2110,7 @@
 				{/if}
 
 				{#if section === 'sso'}
+					{#if sso?.paused && PausedMarker}<PausedMarker testId="paused-marker-sso" />{/if}
 					<SsoPanel
 						bind:fields={ssoFields}
 						status={sso}
@@ -2102,15 +2161,21 @@
 				{/if}
 
 				{#if section === 'partner-access'}
-					<PartnerAccessPanel {readOnly} />
+					{#await import('#lib/components/organization/PartnerAccessPanel.svelte') then { default: Panel }}
+						<Panel {readOnly} />
+					{/await}
 				{/if}
 
 				{#if section === 'partner-link'}
-					<PartnerLinkPanel {readOnly} />
+					{#await import('#lib/components/organization/PartnerLinkPanel.svelte') then { default: Panel }}
+						<Panel {readOnly} />
+					{/await}
 				{/if}
 
 				{#if section === 'close'}
-					<CloseWorkspacePanel {readOnly} {userLoaded} />
+					{#await import('#lib/components/organization/CloseWorkspacePanel.svelte') then { default: Panel }}
+						<Panel {readOnly} {userLoaded} />
+					{/await}
 				{/if}
 			</fieldset>
 			{/if}

@@ -135,7 +135,8 @@ export interface ErpOAuthStatus {
 	 *  that reports back runs the pass too, decisions §547, §551). */
 	status_sync_available?: boolean;
 	/** Why not, as the POST's 409 code (`status_sync_off` /
-	 *  `status_sync_unsupported` / `status_sync_needs_reconnect`). */
+	 *  `status_sync_unsupported` / `status_sync_needs_reconnect` /
+	 *  `credential_suspended`). */
 	status_sync_refusal?: string | null;
 	/** Permissions the consent was found not to cover, coded (decisions §415):
 	 *  `payments_scope_missing`. Reconnecting grants them; see `oauthScopeGapKeys`. */

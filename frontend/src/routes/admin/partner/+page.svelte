@@ -5,6 +5,7 @@
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
+	import Badge from '#lib/components/ui/Badge.svelte';
 	import RowLink from '#lib/components/ui/RowLink.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import FieldWarning from '#lib/components/ui/FieldWarning.svelte';
@@ -12,9 +13,12 @@
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { planCodeLabel } from '#lib/types/planFeatures.ts';
+	import { ROLE_LABEL_KEYS, roleLabelKey } from '#lib/types/admin.ts';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import { isRowOpenClick } from '#lib/utils/rowNav.ts';
 	import { formatDate } from '#lib/utils/time.ts';
+	import { formatList } from '#lib/utils/list.ts';
+	import { isStepUpCancelled } from '#lib/utils/sensitiveStepUp.ts';
 	import { accentStrongContrast } from '#lib/stores/brandTheme.ts';
 	import { formatRatio, WCAG_AA_NORMAL } from '#lib/a11y/contrast.ts';
 	import {
@@ -23,11 +27,22 @@
 		updateChildBranding,
 		attachChild,
 		provisionChild,
-		detachChild
+		detachChild,
+		getDetachPreview,
+		listPartnerMembers,
+		inviteChildMember,
+		listPartnerInvitations,
+		resendPartnerInvitation,
+		resendChildOwnerInvitation,
+		nameChildOwner,
+		withdrawPartnerInvitation
 	} from '#lib/api/partner.ts';
 	import type {
 		ChildBranding,
 		ChildTenant,
+		DetachPreview,
+		PartnerInvitation,
+		PartnerMember,
 		PartnerOverview,
 		ProvisionedChild
 	} from '#lib/types/partner.ts';
@@ -72,6 +87,7 @@
 		error = null;
 		try {
 			overview = await getPartnerOverview();
+			void loadInvitations();
 		} catch (e) {
 			error = e instanceof Error ? e.message : m('admin.partner.loadFailed');
 		} finally {
@@ -210,6 +226,7 @@
 	let provName = $state('');
 	let provSlug = $state('');
 	let provEmail = $state('');
+	let provOwnerName = $state('');
 	let provisioning = $state(false);
 	// The new child, and whether its admin was emailed their set-password link.
 	// No credential ever reaches the partner (decisions §283).
@@ -222,6 +239,7 @@
 		provName = '';
 		provSlug = '';
 		provEmail = '';
+		provOwnerName = '';
 		provisioned = null;
 		showProvision = true;
 	}
@@ -244,7 +262,13 @@
 		}
 		provisioning = true;
 		try {
-			const child = await provisionChild({ name, slug, admin_email: email });
+			const ownerName = provOwnerName.trim();
+			const child = await provisionChild({
+				name,
+				slug,
+				owner_email: email,
+				...(ownerName ? { owner_name: ownerName } : {})
+			});
 			provisioned = child;
 			toast(m('admin.partner.toast.provisioned', { name: child.name }), 'success');
 			// Refresh the children list so the new tenant appears immediately.
@@ -261,41 +285,225 @@
 		provisioned = null;
 	}
 
-	// ── Detach a child (armed two-click confirm) ───────────────────────────────
-	let confirmDetachId = $state<string | null>(null);
-	// The child whose detach is in flight. Its button goes `busy` so the
-	// still-armed confirm cannot send a second request; other rows' Detach is
-	// disabled until it settles.
-	let detachingId = $state<string | null>(null);
+	// ── Invite one of this workspace's members into a child (#614 Phase 3) ────
+	// The same invitation the child's own admin would send (decisions §703):
+	// nothing is granted until the member accepts it signed in, and then they
+	// hold only the role chosen here, in that child only.
+	const MEMBER_ROLES = ['ap_clerk', 'ap_manager', 'cfo', 'admin'] as const;
+	// A child held by link code is offered the clerk role only (§703).
+	const CLERK_ONLY = ['ap_clerk'] as const;
+	let memberChild = $state<ChildTenant | null>(null);
+	let members = $state<PartnerMember[]>([]);
+	let memberId = $state('');
+	let memberRole = $state<string>('ap_clerk');
+	let inviting = $state(false);
 
-	async function handleDetach(child: ChildTenant) {
-		if (detachingId) return;
-		if (confirmDetachId !== child.id) {
-			confirmDetachId = child.id;
-			return;
-		}
-		detachingId = child.id;
+	async function openMember(child: ChildTenant) {
+		memberChild = child;
+		memberId = '';
+		memberRole = 'ap_clerk';
 		try {
-			await detachChild(child.id);
-			toast(m('admin.partner.toast.detached', { name: child.name }), 'success');
-			confirmDetachId = null;
+			members = await listPartnerMembers();
+		} catch (e) {
+			memberChild = null;
+			toast(e instanceof Error ? e.message : m('admin.partner.toast.memberInviteFailed'), 'error');
+		}
+	}
+
+	async function submitMember() {
+		if (!memberChild || !memberId) return;
+		const person = members.find((x) => x.id === memberId);
+		inviting = true;
+		try {
+			await inviteChildMember(memberChild.id, memberId, [memberRole]);
+			toast(m('admin.partner.toast.memberInvited', { email: person?.email ?? '' }), 'success');
+			memberChild = null;
+		} catch (e) {
+			toast(e instanceof Error ? e.message : m('admin.partner.toast.memberInviteFailed'), 'error');
+		} finally {
+			inviting = false;
+		}
+	}
+
+	// ── Detach a child: a confirmation that says what ends (admin review U4) ──
+	let detachTarget = $state<ChildTenant | null>(null);
+	let detachPreview = $state<DetachPreview | null>(null);
+	let detachPreviewError = $state<string | null>(null);
+	let detaching = $state(false);
+
+	async function openDetach(child: ChildTenant) {
+		detachTarget = child;
+		detachPreview = null;
+		detachPreviewError = null;
+		try {
+			const preview = await getDetachPreview(child.id);
+			if (detachTarget?.id === child.id) detachPreview = preview;
+		} catch (e) {
+			if (detachTarget?.id === child.id) {
+				detachPreviewError = e instanceof Error ? e.message : m('admin.partner.detach.previewFailed');
+			}
+		}
+	}
+
+	async function confirmDetach() {
+		const child = detachTarget;
+		if (!child || detaching) return;
+		detaching = true;
+		try {
+			const result = await detachChild(child.id);
+			toast(
+				m('admin.partner.toast.detachedCount', { name: child.name, n: result.members_ended }),
+				'success'
+			);
+			detachTarget = null;
 			await load();
 		} catch (e) {
 			toast(e instanceof Error ? e.message : m('admin.partner.toast.detachFailed'), 'error');
 		} finally {
-			detachingId = null;
+			detaching = false;
 		}
 	}
-</script>
 
-<!-- Un-arm a pending Detach when clicking outside any row action. -->
-<svelte:window
-	onclick={(e) => {
-		if (confirmDetachId && !(e.target as HTMLElement)?.closest?.('.row-action')) {
-			confirmDetachId = null;
+	// ── Sent invitations (admin review U5) ─────────────────────────────────────
+	let invitations = $state<PartnerInvitation[]>([]);
+	let invitationsLoading = $state(true);
+	let invitationsError = $state<string | null>(null);
+	let invitationBusyId = $state<string | null>(null);
+
+	function roleLabel(role: string): string {
+		const key = roleLabelKey(role);
+		return key ? m(key) : role;
+	}
+
+	async function loadInvitations() {
+		invitationsLoading = true;
+		invitationsError = null;
+		try {
+			invitations = await listPartnerInvitations();
+		} catch (e) {
+			invitationsError = e instanceof Error ? e.message : m('admin.partner.invitations.loadFailed');
+		} finally {
+			invitationsLoading = false;
 		}
-	}}
-/>
+	}
+
+	async function resendInvitation(inv: PartnerInvitation) {
+		if (invitationBusyId) return;
+		invitationBusyId = inv.id;
+		try {
+			const fresh = await resendPartnerInvitation(inv.id);
+			invitations = invitations.map((i) => (i.id === inv.id ? fresh : i));
+			toast(m('admin.partner.invitations.toast.resent', { email: inv.email }), 'success');
+		} catch (e) {
+			toast(e instanceof Error ? e.message : m('admin.partner.invitations.toast.failed'), 'error');
+		} finally {
+			invitationBusyId = null;
+		}
+	}
+
+	// A child whose named owner has not joined: the partner sends them a new
+	// link itself, whatever state the first one is in (decisions §703).
+	let ownerResendId = $state<string | null>(null);
+	async function resendOwner(child: ChildTenant) {
+		if (ownerResendId) return;
+		ownerResendId = child.id;
+		try {
+			const sent = await resendChildOwnerInvitation(child.id);
+			toast(
+				m('admin.partner.resendOwner.sent', {
+					name: child.name,
+					date: formatDate(sent.expires_at, '—', {
+						month: 'short',
+						day: 'numeric',
+						hour: 'numeric',
+						minute: '2-digit'
+					})
+				}),
+				'success'
+			);
+		} catch (e) {
+			toast(e instanceof Error ? e.message : m('admin.partner.resendOwner.failed'), 'error');
+			// It may have joined meanwhile: re-read the list.
+			void load();
+		} finally {
+			ownerResendId = null;
+		}
+	}
+
+	// A child this partner created that has no owner and nobody named (one
+	// from before owners existed): the partner names the client's owner,
+	// through the same invitation and rules as provisioning (decisions §703).
+	let nameOwnerChild = $state<ChildTenant | null>(null);
+	let nameOwnerEmail = $state('');
+	let nameOwnerName = $state('');
+	let namingOwner = $state(false);
+
+	function openNameOwner(child: ChildTenant) {
+		nameOwnerEmail = '';
+		nameOwnerName = '';
+		nameOwnerChild = child;
+	}
+
+	async function submitNameOwner() {
+		const child = nameOwnerChild;
+		const email = nameOwnerEmail.trim();
+		if (!child || namingOwner) return;
+		if (!EMAIL_RE.test(email)) {
+			toast(m('admin.partner.toast.invalidEmail'), 'error');
+			return;
+		}
+		namingOwner = true;
+		try {
+			const name = nameOwnerName.trim();
+			const sent = await nameChildOwner(child.id, {
+				owner_email: email,
+				...(name ? { owner_name: name } : {})
+			});
+			nameOwnerChild = null;
+			toast(
+				m('admin.partner.nameOwner.sent', {
+					email: sent.owner_email,
+					date: formatDate(sent.expires_at, '—', {
+						month: 'short',
+						day: 'numeric',
+						hour: 'numeric',
+						minute: '2-digit'
+					})
+				}),
+				'success'
+			);
+			await load();
+		} catch (e) {
+			if (!isStepUpCancelled(e)) {
+				toast(e instanceof Error ? e.message : m('admin.partner.nameOwner.failed'), 'error');
+			}
+		} finally {
+			namingOwner = false;
+		}
+	}
+
+	async function withdrawInvitation(inv: PartnerInvitation) {
+		if (invitationBusyId) return;
+		invitationBusyId = inv.id;
+		try {
+			await withdrawPartnerInvitation(inv.id);
+			invitations = invitations.filter((i) => i.id !== inv.id);
+			toast(m('admin.partner.invitations.toast.withdrawn', { email: inv.email }), 'success');
+		} catch (e) {
+			toast(e instanceof Error ? e.message : m('admin.partner.invitations.toast.failed'), 'error');
+		} finally {
+			invitationBusyId = null;
+		}
+	}
+
+	const INVITATION_COLUMNS = $derived([
+		{ label: m('admin.partner.invitations.col.workspace') },
+		{ label: m('admin.partner.invitations.col.person') },
+		{ label: m('admin.partner.invitations.col.roles') },
+		{ label: m('admin.partner.invitations.col.expires') },
+		{ label: m('admin.partner.invitations.col.actions') }
+	]);
+</script>
 
 {#if noAccess}
 	<PageHeader title={m('admin.partner.title')}>
@@ -337,9 +545,9 @@
 	{#if error}
 		<LoadError message={error} onretry={load} testId="partner-error" />
 	{:else}
-		<!-- `wide` (the 1000px floor below) only while rows are on the way or
+		<!-- `wide` (the 1180px floor below) only while rows are on the way or
 		     present: the settled empty row is a sentence, and a sentence
-		     centred in a 1000px table runs off a phone screen (WCAG 1.4.10;
+		     centred in a 1180px table runs off a phone screen (WCAG 1.4.10;
 		     tests-e2e/a11y/reflow.spec.ts). Loading keeps the floor so the
 		     header does not move when rows land. -->
 		<div class="partner-table" class:wide={loading || children.length > 0}>
@@ -365,27 +573,62 @@
 							>
 								{child.name}
 							</RowLink>
+							{#if child.owner_pending}
+								<span class="owner-pending" data-testid="child-owner-pending"
+									><Badge tone="warning">{m('admin.partner.ownerPending')}</Badge></span
+								>
+							{:else if child.can_name_owner}
+								<span class="owner-pending" data-testid="child-owner-missing"
+									><Badge tone="warning">{m('admin.partner.ownerMissing')}</Badge></span
+								>
+							{/if}
 						</td>
 						<td class="mono">{child.slug}</td>
 						<!-- The child's live subscription plan (decisions §482). -->
 						<td>{planCodeLabel(child.plan, m)}</td>
 						<td>{child.product_name || '—'}</td>
 						<td class="actions">
+							{#if child.owner_pending}
+								<RowAction
+									busy={ownerResendId === child.id}
+									disabled={ownerResendId !== null && ownerResendId !== child.id}
+									onclick={() => resendOwner(child)}
+									ariaLabel={m('common.rowActionAria', {
+										action: m('admin.partner.row.resendOwner'),
+										name: child.name
+									})}
+								>
+									{m('admin.partner.row.resendOwner')}
+								</RowAction>
+							{:else if child.can_name_owner}
+								<RowAction
+									onclick={() => openNameOwner(child)}
+									ariaLabel={m('common.rowActionAria', {
+										action: m('admin.partner.row.nameOwner'),
+										name: child.name
+									})}
+								>
+									{m('admin.partner.row.nameOwner')}
+								</RowAction>
+							{/if}
 							<RowAction
-								variant="danger"
-								armed={confirmDetachId === child.id}
-								busy={detachingId === child.id}
-								disabled={detachingId !== null && detachingId !== child.id}
-								onclick={() => handleDetach(child)}
+								onclick={() => openMember(child)}
 								ariaLabel={m('common.rowActionAria', {
-									action:
-										confirmDetachId === child.id
-											? m('admin.partner.row.confirmDetach')
-											: m('admin.partner.row.detach'),
+									action: m('admin.partner.row.addMember'),
 									name: child.name
 								})}
 							>
-								{confirmDetachId === child.id ? m('admin.partner.row.confirmDetach') : m('admin.partner.row.detach')}
+								{m('admin.partner.row.addMember')}
+							</RowAction>
+							<RowAction
+								variant="danger"
+								onclick={() => openDetach(child)}
+								ariaLabel={m('common.rowActionAria', {
+									action: m('admin.partner.row.detach'),
+									name: child.name
+								})}
+							>
+								{m('admin.partner.row.detach')}
 							</RowAction>
 						</td>
 					</tr>
@@ -394,8 +637,131 @@
 		</DataTable>
 		</div>
 	{/if}
+
+	<section class="partner-invitations" aria-labelledby="partner-invitations-heading">
+		<h2 id="partner-invitations-heading">{m('admin.partner.invitations.title')}</h2>
+		<p class="page-hint">{m('admin.partner.invitations.hint')}</p>
+		{#if invitationsError}
+			<LoadError message={invitationsError} onretry={loadInvitations} testId="partner-invitations-error" />
+		{:else}
+			<div class="table-scroll" tabindex="0" role="region" aria-labelledby="partner-invitations-heading">
+				<DataTable
+					columns={INVITATION_COLUMNS}
+					loading={invitationsLoading}
+					isEmpty={invitations.length === 0}
+					empty={m('admin.partner.invitations.empty')}
+				>
+					{#snippet body()}
+						{#each invitations as inv (inv.id)}
+							<tr data-testid="partner-invitation-row">
+								<td>{inv.child_name}</td>
+								<td>{inv.full_name}<br /><span class="muted">{inv.email}</span></td>
+								<td>{formatList(inv.role_names.map(roleLabel))}</td>
+								<td>
+									{#if inv.expired}
+										<span data-testid="partner-invitation-expired"
+											><Badge tone="warning">{m('admin.partner.invitations.expired')}</Badge></span
+										>
+									{:else}
+										{m('admin.partner.invitations.expiresOn', {
+											date: formatDate(inv.expires_at, '—', {
+												month: 'short',
+												day: 'numeric',
+												hour: 'numeric',
+												minute: '2-digit'
+											})
+										})}
+									{/if}
+								</td>
+								<td class="actions">
+									<RowAction
+										busy={invitationBusyId === inv.id}
+										disabled={invitationBusyId !== null && invitationBusyId !== inv.id}
+										onclick={() => resendInvitation(inv)}
+										ariaLabel={m('common.rowActionAria', {
+											action: m('admin.partner.invitations.resend'),
+											name: inv.email
+										})}
+									>
+										{m('admin.partner.invitations.resend')}
+									</RowAction>
+									<RowAction
+										variant="danger"
+										disabled={invitationBusyId !== null}
+										onclick={() => withdrawInvitation(inv)}
+										ariaLabel={m('common.rowActionAria', {
+											action: m('admin.partner.invitations.withdraw'),
+											name: inv.email
+										})}
+									>
+										{m('admin.partner.invitations.withdraw')}
+									</RowAction>
+								</td>
+							</tr>
+						{/each}
+					{/snippet}
+				</DataTable>
+			</div>
+		{/if}
+	</section>
 </PageHeader>
 {/if}
+
+<!-- Detach confirmation: what ends, before the click (admin review U4) -->
+<Modal
+	open={detachTarget !== null}
+	ariaLabel={m('admin.partner.detach.aria')}
+	title={detachTarget ? m('admin.partner.detach.title', { name: detachTarget.name }) : ''}
+	width="sm"
+	onclose={() => (detachTarget = null)}
+>
+	<div data-testid="detach-confirm">
+		{#if detachPreviewError}
+			<p class="modal-hint" role="alert">{detachPreviewError}</p>
+		{:else if !detachPreview}
+			<LoadingState />
+		{:else}
+			<!-- Leaving no admin no longer blocks a detach: the workspace's owner
+			     restores their own admin access (decisions §703), unless it would
+			     have no owner either (an interim owner yields to the client). -->
+			{#if detachPreview.leaves_no_admin}
+				<p class="modal-hint" data-testid="detach-no-admin">
+					{!detachPreview.leaves_no_owner
+						? m('admin.partner.detach.noAdmin', { name: detachTarget?.name ?? '' })
+						: detachPreview.owner_pending
+							? m('admin.partner.detach.noAdminNoOwner', { name: detachTarget?.name ?? '' })
+							: m('admin.partner.detach.noAdminNoOwnerNamed', { name: detachTarget?.name ?? '' })}
+				</p>
+			{/if}
+			<ul class="detach-consequences" data-testid="detach-consequences">
+				<li>
+					{m('admin.partner.detach.members', { n: detachPreview.members_ending })}
+					{#if detachPreview.members.length > 0}
+						<span class="visually-hidden">{m('admin.partner.detach.membersList')}</span>
+						<ul class="detach-people" data-testid="detach-people">
+							{#each detachPreview.members as person (person.email)}
+								<li>{person.full_name} ({person.email})</li>
+							{/each}
+						</ul>
+					{/if}
+				</li>
+				<li>{m('admin.partner.detach.invitations', { n: detachPreview.invitations_pending })}</li>
+				<li>{m('admin.partner.detach.standalone')}</li>
+			</ul>
+		{/if}
+		<div class="modal-footer">
+			<button type="button" class="btn-cancel" onclick={() => (detachTarget = null)}>{m('common.cancel')}</button>
+			<button
+				type="button"
+				class="btn-danger"
+				disabled={detaching || !detachPreview}
+				onclick={confirmDetach}
+			>
+				{m('admin.partner.row.confirmDetach')}
+			</button>
+		</div>
+	</div>
+</Modal>
 
 <!-- Edit child branding modal -->
 <Modal
@@ -505,6 +871,90 @@
 	</form>
 </Modal>
 
+<!-- Name the client's owner of a child with none (decisions §703) -->
+<Modal
+	open={nameOwnerChild !== null}
+	ariaLabel={nameOwnerChild ? m('admin.partner.nameOwner.title', { name: nameOwnerChild.name }) : ''}
+	title={nameOwnerChild ? m('admin.partner.nameOwner.title', { name: nameOwnerChild.name }) : ''}
+	width="sm"
+	onclose={() => (nameOwnerChild = null)}
+>
+	<form
+		onsubmit={(e) => {
+			e.preventDefault();
+			submitNameOwner();
+		}}
+	>
+		<p class="modal-hint">{m('admin.partner.nameOwner.hint', { name: nameOwnerChild?.name ?? '' })}</p>
+		<label>
+			<span>{m('admin.partner.field.ownerEmail')} <em class="required">*</em></span>
+			<input
+				type="email"
+				bind:value={nameOwnerEmail}
+				required
+				placeholder={m('admin.partner.field.ownerEmailPlaceholder')}
+				aria-describedby="name-owner-help"
+				data-testid="name-owner-email"
+			/>
+		</label>
+		<small id="name-owner-help" class="field-help">{m('admin.partner.field.ownerEmailHelp')}</small>
+		<label>
+			<span>{m('admin.partner.field.ownerName')}</span>
+			<input type="text" bind:value={nameOwnerName} maxlength="200" data-testid="name-owner-name" />
+		</label>
+		<div class="modal-footer">
+			<button type="button" class="btn-cancel" onclick={() => (nameOwnerChild = null)}>{m('common.cancel')}</button>
+			<button type="submit" class="btn-primary" disabled={namingOwner}>
+				{namingOwner ? m('admin.partner.member.sending') : m('admin.partner.nameOwner.send')}
+			</button>
+		</div>
+	</form>
+</Modal>
+
+<!-- Invite one of this workspace's members into a child (#614 Phase 3) -->
+<Modal
+	open={memberChild !== null}
+	ariaLabel={m('admin.partner.member.aria')}
+	title={memberChild ? m('admin.partner.member.title', { name: memberChild.name }) : ''}
+	width="sm"
+	onclose={() => (memberChild = null)}
+>
+	<form
+		onsubmit={(e) => {
+			e.preventDefault();
+			submitMember();
+		}}
+	>
+		<p class="modal-hint">{m('admin.partner.member.hint')}</p>
+		<label>
+			<span>{m('admin.partner.member.person')} <em class="required">*</em></span>
+			<select bind:value={memberId} required data-testid="member-person-select">
+				<option value="" disabled>{m('admin.partner.member.choose')}</option>
+				{#each members as person (person.id)}
+					<option value={person.id}>{person.full_name} ({person.email})</option>
+				{/each}
+			</select>
+		</label>
+		<label>
+			<span>{m('admin.partner.member.role', { name: memberChild?.name ?? '' })}</span>
+			<select bind:value={memberRole} data-testid="member-role-select">
+				{#each memberChild?.partner_link_via === 'provision' ? MEMBER_ROLES : CLERK_ONLY as role (role)}
+					<option value={role}>{m(ROLE_LABEL_KEYS[role])}</option>
+				{/each}
+			</select>
+		</label>
+		{#if memberChild && memberChild.partner_link_via !== 'provision'}
+			<p class="modal-hint" data-testid="member-clerk-only">{m('admin.partner.member.roleClerkOnly')}</p>
+		{/if}
+		<div class="modal-footer">
+			<button type="button" class="btn-cancel" onclick={() => (memberChild = null)}>{m('common.cancel')}</button>
+			<button type="submit" class="btn-primary" disabled={inviting || !memberId}>
+				{inviting ? m('admin.partner.member.sending') : m('admin.partner.member.send')}
+			</button>
+		</div>
+	</form>
+</Modal>
+
 <!-- Provision a brand-new child tenant already parented to this partner -->
 <Modal
 	open={showProvision}
@@ -535,8 +985,8 @@
 						})}
 			</p>
 			<dl class="cred">
-				<dt>{m('admin.partner.provision.adminEmail')}</dt>
-				<dd class="mono">{provisioned.admin_email}</dd>
+				<dt>{m('admin.partner.provision.ownerEmail')}</dt>
+				<dd class="mono">{provisioned.owner_email ?? provisioned.admin_email}</dd>
 			</dl>
 			<div class="modal-footer">
 				<button type="button" class="btn-primary" onclick={closeProvision}>{m('admin.partner.provision.done')}</button>
@@ -573,12 +1023,26 @@
 				/>
 			</label>
 			<label>
-				<span>{m('admin.partner.field.adminEmail')} <em class="required">*</em></span>
+				<span>{m('admin.partner.field.ownerEmail')} <em class="required">*</em></span>
 				<input
 					type="email"
 					bind:value={provEmail}
-					placeholder={m('admin.partner.field.adminEmailPlaceholder')}
+					required
+					placeholder={m('admin.partner.field.ownerEmailPlaceholder')}
+					aria-describedby="provision-owner-help"
 					data-testid="provision-email-input"
+				/>
+			</label>
+			<!-- Outside the label so it is the field's description, not its name. -->
+			<small id="provision-owner-help" class="field-help">{m('admin.partner.field.ownerEmailHelp')}</small>
+			<label>
+				<span>{m('admin.partner.field.ownerName')}</span>
+				<input
+					type="text"
+					bind:value={provOwnerName}
+					maxlength="200"
+					autocomplete="off"
+					data-testid="provision-owner-name-input"
 				/>
 			</label>
 			<div class="modal-footer">
@@ -616,10 +1080,23 @@
 	.partner-table {
 		min-width: 0;
 	}
-	.partner-table.wide :global(table) { min-width: 1000px; }
+	.partner-table.wide :global(table) { min-width: 1180px; }
 	.partner-table.wide :global(th.col-slug) { width: 200px; }
 	.partner-table.wide :global(th.col-plan) { width: 110px; }
-	.partner-table.wide :global(th.actions-col) { width: 280px; }
+	.owner-pending {
+		display: block;
+		margin-top: 0.25rem;
+	}
+
+	.partner-table.wide :global(th.actions-col) { width: 560px; }
+
+	/* Help under a provisioning field, read with it (aria-describedby). */
+	.field-help {
+		display: block;
+		margin-top: -4px;
+		font-size: 0.78rem;
+		color: var(--text-muted);
+	}
 
 	.mono {
 		font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
@@ -666,4 +1143,15 @@
 		font-size: 0.85rem;
 	}
 
+	.partner-invitations {
+		margin-top: 2rem;
+	}
+	.partner-invitations h2 {
+		font-size: 1.1rem;
+		margin: 0 0 0.25rem;
+	}
+	.detach-consequences {
+		margin: 0 0 1rem;
+		padding-left: 1.25rem;
+	}
 </style>

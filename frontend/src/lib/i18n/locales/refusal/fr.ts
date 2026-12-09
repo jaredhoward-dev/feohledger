@@ -49,17 +49,17 @@ export const messages = {
 	'refusal.partnerCapabilityRequired':
 		"Cet espace de travail n’a pas l’accès partenaire. Un administrateur peut l’activer dans Paramètres de l’organisation → Accès partenaire.",
 	'refusal.partnerLinkingDisabled':
-		'La liaison avec un partenaire n\'est pas encore activée sur cette plateforme ; aucun code de liaison ne peut donc être généré. Contactez le support.',
+		"La liaison avec un partenaire n'est pas encore activée sur cette plateforme ; aucun code de liaison ne peut donc être généré. Contactez le support ({supportEmail}).",
 	'refusal.partnerChildLimitReached':
-		"Cet espace de travail a déjà créé les {limit} espaces clients auxquels il a droit. Contactez le support pour relever la limite.",
+		"Cet espace de travail a déjà créé les {limit} espaces clients auxquels il a droit. Contactez le support ({supportEmail}) pour relever la limite.",
 	'refusal.partnerAccessChildWorkspace':
-		"Cet espace de travail est géré par un partenaire et ne peut donc pas en devenir un. Contactez le support si votre cabinet a besoin de son propre espace partenaire.",
+		"Cet espace de travail est géré par un partenaire et ne peut donc pas en devenir un. Contactez le support ({supportEmail}) si votre cabinet a besoin de son propre espace partenaire.",
 	'refusal.partnerChildIsPartner':
 		"Cet espace de travail a lui-même l'accès partenaire et ne peut donc pas être rattaché comme client.",
 	'refusal.partnerLinkCycle':
 		"Cet espace de travail gère celui-ci et ne peut donc pas être rattaché comme son client.",
 	'refusal.partnerAccessProvisionedWorkspace':
-		"Cet espace de travail a été créé par un partenaire et ne peut donc pas en devenir un. Contactez le support si votre cabinet a besoin de son propre espace partenaire.",
+		"Cet espace de travail a été créé par un partenaire et ne peut donc pas en devenir un. Contactez le support ({supportEmail}) si votre cabinet a besoin de son propre espace partenaire.",
 	'refusal.partnerLinkUnknownPartner':
 		"Aucun espace partenaire n'a cette adresse. Vérifiez-la avec votre partenaire : c'est la première partie de l'adresse où il se connecte.",
 	'refusal.partnerLinkFromPartner':
@@ -208,6 +208,14 @@ export const messages = {
 	'refusal.accountSharedWithOtherWorkspaces': "La connexion de cette personne est partagée avec un autre espace de travail : elle seule peut la modifier.",
 	'refusal.workspaceRequired': "Ce compte appartient à plusieurs espaces de travail. Connectez-vous sur la page de l’espace de travail concerné.",
 	'refusal.signupEmailHasWorkspace': "Cette adresse e-mail a déjà un espace de travail FeohLedger. Connectez-vous sur {url}.",
+	'refusal.signupEmailHasAccountContinue': "Cette adresse e-mail a déjà un compte FeohLedger. Connectez-vous à ce compte pour créer cet espace de travail avec le même compte.",
+	'refusal.invitationInvalid': "Cette invitation ne peut pas être utilisée. Elle a peut-être expiré, été retirée ou déjà été acceptée, ou elle a été envoyée à une autre adresse que celle avec laquelle vous êtes connecté.",
+	'refusal.partnerRoleNeedsChildAdmin': "Cet espace de travail a rejoint votre compte partenaire par code de liaison : c'est donc son propre administrateur qui décide qui y est administrateur, responsable comptabilité fournisseurs ou CFO. Invitez cette personne comme comptable fournisseurs ; l'administrateur de cet espace pourra changer son rôle une fois qu'elle l'aura rejoint.",
+	'refusal.partnerMemberRemovedByWorkspace': "Cet espace de travail a retiré cette personne lui-même : seul son administrateur peut la rajouter.",
+	'refusal.tenantUrlTemplateOperatorOnly': "L'adresse utilisée par vos liens envoyés par e-mail est définie par le support FeohLedger une fois votre domaine confirmé. Contactez le support ({supportEmail}) pour la modifier, ou effacez-la pour utiliser l'adresse de la plateforme.",
+	'refusal.signupEmailAccountRemoved': "Cette adresse e-mail appartient à un compte FeohLedger qu'aucun espace de travail n'utilise plus. Demandez à l'espace qui vous a retiré de vous rajouter, ou inscrivez-vous avec une autre adresse.",
+	'refusal.membershipLeaveOnlyWorkspace': "C'est le seul espace de travail de votre compte : vous ne pouvez pas le quitter. Demandez à son administrateur de vous retirer, ou fermez l'espace.",
+	'refusal.partnerMemberAlreadyInChild': "Cette personne est déjà membre de cet espace de travail. Ses rôles y sont modifiés par l'administrateur de cet espace de travail.",
 	'refusal.signupEmailHasWorkspaceNoLink': "Cette adresse e-mail a déjà un espace de travail FeohLedger. Connectez-vous sur la page de votre espace de travail.",
 	'refusal.slugRequired': "Saisissez une adresse d'espace de travail.",
 	'refusal.slugFormat': "Une adresse d'espace de travail doit comporter 3 à 30 caractères : lettres minuscules, chiffres ou traits d'union, en commençant par une lettre.",
@@ -223,7 +231,7 @@ export const messages = {
 	'refusal.signupEmailSendFailed': "Nous n'avons pas pu envoyer l'e-mail de vérification. Réessayez.",
 	'refusal.signupLinkInvalid': "Ce lien de vérification est invalide ou a expiré. Inscrivez-vous à nouveau.",
 	'refusal.signupUnavailable': "La création d'espaces de travail est temporairement indisponible. Réessayez plus tard.",
-	'refusal.signupProvisioningFailed': "Un problème est survenu lors de la création de votre espace de travail. Contactez le support.",
+	'refusal.signupProvisioningFailed': "Un problème est survenu lors de la création de votre espace de travail. Contactez le support ({supportEmail}).",
 	'refusal.legalAcceptanceRequired': "Veuillez accepter les conditions d'utilisation et la politique de confidentialité en vigueur pour continuer.",
 	'refusal.privacyAcknowledgementRequired': "Veuillez confirmer que vous avez lu la politique de confidentialité en vigueur pour continuer.",
 	// The shared limiter's 429 (`services/rate_limit.py`, `rate_limited`): the wait,
@@ -292,7 +300,7 @@ export const messages = {
 	'refusal.commerceUnknownProvider': "Cette plateforme commerce n’est pas prise en charge.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.
-	'refusal.ssoEmailInOtherWorkspace': "Cette adresse e-mail appartient déjà à un compte d’un autre espace de travail ; elle ne peut donc pas se connecter ici. Connectez-vous sur la page de votre propre espace de travail, ou demandez à l’administrateur de cet espace de travail que votre fournisseur d’identité utilise une autre adresse.",
+	'refusal.ssoEmailInOtherWorkspace': "Cette adresse e-mail appartient à un compte d'un autre espace de travail, l'authentification unique de cet espace ne peut donc pas l'utiliser. Connectez-vous sur la page de votre propre espace de travail. Pour travailler ici aussi, demandez à l'administrateur de cet espace de vous inviter, puis acceptez l'invitation une fois connecté.",
 	// The other SSO / SAML sign-in refusals (decisions §359): the identity refusals the
 	// OIDC callback and the SAML bridge both state, and the SAML bridge's one sentence for
 	// every response it could not verify (never more specific than that).
@@ -304,7 +312,7 @@ export const messages = {
 	'refusal.samlLoginUnverified': "Votre connexion SAML n’a pas pu être vérifiée. Réessayez de vous connecter.",
 	'refusal.samlNotConfigured': "La connexion SAML n’est pas configurée pour cet espace de travail.",
 	'refusal.emailInThisWorkspace': "Un utilisateur avec cette adresse e-mail existe déjà dans cet espace de travail.",
-	'refusal.emailInOtherWorkspace': "Cette adresse e-mail a déjà un compte dans un autre espace de travail. Une adresse ne peut appartenir qu’à un seul espace de travail ; utilisez une autre adresse pour cette personne. Si cette personne n’utilise plus l’autre espace de travail, son administrateur peut le fermer, ce qui libère l’adresse.",
+	'refusal.emailInOtherWorkspace': "Cette adresse e-mail appartient déjà à un autre compte FeohLedger, cette personne ne peut donc pas y être modifiée. Pour ajouter la personne qui l'utilise, ajoutez-la comme nouvel utilisateur : elle sera invitée et rejoindra l'espace en acceptant.",
 	'refusal.emailCheckThrottled': "Trop d’adresses saisies récemment dans cet espace de travail appartenaient déjà à d’autres espaces de travail : l’ajout d’utilisateurs et la modification de leur e-mail sont suspendus pendant une heure au plus. Réessayez plus tard.",
 	'refusal.setPasswordLinkUnavailable':
 		"Impossible d'émettre un lien de définition du mot de passe pour le moment ; rien n'a été modifié. Réessayez plus tard.",
@@ -339,14 +347,14 @@ export const messages = {
 	'refusal.invoiceRecallOneAtATime': "Une approbation se retire une facture à la fois, avec un motif : utilisez « Retirer l’approbation » sur la facture.",
 	'refusal.invoiceBulkRefused': "Cette facture n'a pas pu passer au statut {status}.",
 	'refusal.workspaceCloseConfirmationMismatch': "Saisissez l’adresse de cet espace de travail exactement comme affichée pour confirmer qu’il doit être fermé.",
-	'refusal.workspaceCloseRefused': "Cet espace de travail ne peut pas être fermé ici, car il contient des données qui doivent être conservées ou les comptes d’autres personnes. Contactez le support pour le fermer.",
+	'refusal.workspaceCloseRefused': "Cet espace de travail ne peut pas être fermé ici, car il contient des données qui doivent être conservées ou les comptes d’autres personnes. Contactez le support ({supportEmail}) pour le fermer.",
 	'refusal.workspaceCloseActorNotAdmin': "Seul un administrateur actif de cet espace de travail peut le fermer.",
 	'refusal.signupSlugHeld': "Cette adresse appartenait à un espace de travail fermé récemment et n’est pas disponible pendant un certain temps. Choisissez une autre adresse.",
 	'refusal.workspaceCloseInProgress': "Cet espace de travail est déjà en cours de fermeture.",
 	'refusal.credentialBlockUnopenable': "Les identifiants enregistrés de cette section ne peuvent plus être ouverts, rien n'a donc été enregistré. Un administrateur peut les effacer et saisir de nouveau chacun d'eux.",
 	'refusal.cardWebhookSecretFormat': "Ce n’est pas un secret de signature de webhook Lithic : il doit commencer par « whsec_ ». Copiez le secret de signature du webhook depuis le tableau de bord Lithic. Rien n’a été enregistré.",
 	'refusal.workspaceCloseAuditUnavailable': "L’espace de travail n’a pas pu être fermé pour le moment, car son enregistrement d’audit n’a pas pu être sauvegardé. Rien n’a été supprimé. Réessayez dans quelques minutes.",
-	'refusal.workspaceCloseIncomplete': "La fermeture de l’espace de travail n’a pas abouti. Réessayez ; en cas de nouvel échec, contactez le support.",
+	'refusal.workspaceCloseIncomplete': "La fermeture de l’espace de travail n’a pas abouti. Réessayez ; en cas de nouvel échec, contactez le support ({supportEmail}).",
 	'refusal.csvInvoiceNumberMatchesExisting': "Le numéro de facture {number} correspond, hors mise en forme, à la facture existante {existing} de ce fournisseur ; il n’a donc pas été importé. Corrigez le numéro, ou saisissez la facture manuellement s’il s’agit vraiment d’une autre.",
 	'refusal.csvInvoiceNumberMatchesRow': "Le numéro de facture {number} correspond, hors mise en forme, à {other} à la ligne {row} pour ce fournisseur ; il n’a donc pas été importé.",
 	'refusal.csvInvoiceNumberMatchesOtherEntity': "Le numéro de facture {number} correspond, hors mise en forme, à une facture de ce fournisseur dans une autre entité ; il n’a donc pas été importé.",
@@ -471,4 +479,32 @@ export const messages = {
 	'erpRefusal.currencyBlocksExport': "Cette facture n'a pas de devise valide. Définissez sa devise avant de l'envoyer à l'ERP.",
 	'erpRefusal.cardBlocksExport': "Une carte virtuelle a été émise pour payer cette facture. Annulez la carte avant d'envoyer la facture à l'ERP.",
 	'erpRefusal.cardBlocksExportPossiblyPosted': "Une carte virtuelle a été émise pour payer cette facture, et une tentative précédente a peut-être déjà créé la facture dans l'ERP. Vérifiez l'ERP et assurez-vous que personne ne la paie aussi là-bas.",
+	'refusal.workspaceOwnerProtected': "Le propriétaire de l'espace de travail ne peut être ni retiré, ni désactivé, ni privé de son rôle d'administrateur. Transférez d'abord la propriété. Si le propriétaire est parti, un administrateur peut revendiquer la propriété.",
+	'refusal.workspaceOwnerOnly': "Seul le propriétaire de l'espace de travail peut faire cela.",
+	'refusal.workspaceOwnerAlready': "Cette personne est déjà propriétaire de l'espace de travail.",
+	'refusal.workspaceHasAdmin': "Cet espace de travail a déjà un administrateur : l'accès administrateur ne peut pas être rétabli de cette façon. Demandez à un administrateur l'accès dont vous avez besoin.",
+	'refusal.ownerRecoveryInvalid': "Ce lien de confirmation ne peut pas être utilisé. Il a expiré, a déjà été utilisé ou concerne un autre espace de travail ou un autre compte.",
+	'refusal.accountStepUpRequired': "Confirmez qu'il s'agit bien de vous pour continuer : votre mot de passe et, si votre compte en a un, un code d'authentification actuel ou une clé d'accès.",
+	'refusal.workspaceOwnerHandoverPending': "Cet espace de travail attend que son propriétaire désigné accepte. La propriété lui revient dès qu'il le fait.",
+	'refusal.workspaceOwnerInvitationProtected': "Cette invitation fait de la personne le propriétaire de l'espace de travail : elle ne peut être ni retirée ni déplacée vers une autre adresse. Renvoyez-la plutôt.",
+	'refusal.partnerOwnerEmailIsCaller': "Indiquez le propriétaire du client lui-même, pas vous.",
+	'refusal.ownerClaimOpen': "Une revendication de propriété est déjà ouverte pour cet espace de travail. Une seule peut être ouverte à la fois.",
+	'refusal.ownerClaimNotAllowed': "Seul l'un des administrateurs propres à l'espace de travail peut revendiquer la propriété. Un administrateur ajouté par l'équipe d'un partenaire ne le peut pas.",
+	'refusal.ownerClaimNone': "Aucune revendication de propriété n'est ouverte pour cet espace de travail.",
+	'refusal.ownerClaimCooldown': "Le propriétaire a récemment annulé une revendication de propriété ; une nouvelle ne peut donc pas encore être lancée. Réessayez dans quelques jours.",
+	'refusal.ownerClaimWithdrawnCooldown': "Vous avez récemment retiré une revendication de propriété ; vous ne pouvez donc pas encore en lancer une nouvelle. Réessayez dans quelques jours.",
+	'refusal.ownerClaimCancelLimit': "Vous avez annulé plusieurs revendications de propriété récemment et vous n'êtes pas administrateur de cet espace de travail ; cette revendication ne peut donc pas être annulée. La propriété revient au demandeur à l'échéance, sauf s'il la retire.",
+	'refusal.partnerOwnerEmailIsStaff': "Indiquez le propriétaire du client lui-même. Cette adresse appartient à un membre de l'espace de travail de votre cabinet.",
+	'refusal.independentAdminRequired': "Seul le propriétaire de l'espace de travail ou l'un de ses propres administrateurs peut confirmer ceci. Un administrateur ajouté par l'équipe d'un partenaire ne le peut pas.",
+	'refusal.adminAlreadyIndependent': "Cette personne compte déjà comme administrateur de l'espace de travail.",
+	'refusal.configReconfirmRequiresIndependent': "Seul le propriétaire de l'espace de travail ou l'un de ses propres administrateurs peut confirmer à nouveau ce paramètre.",
+	'refusal.partnerOwnerAlreadyJoined': "Le propriétaire de cet espace de travail l'a déjà rejoint ; il n'y a pas de lien à envoyer.",
+	'refusal.partnerOwnerNotNameable': "Seul un espace de travail client créé par votre cabinet, sans propriétaire ni invitation de propriétaire en attente, peut recevoir un propriétaire ici.",
+	'refusal.workspaceOwnerAccountProtected': "Seul le propriétaire de l'espace de travail peut changer sa propre adresse e-mail, réinitialiser son mot de passe ou fermer ses sessions.",
+	'refusal.workspaceOwnerConfirmed': "Vous avez déjà confirmé que cet espace de travail est le vôtre.",
+	'refusal.ownerConfirmPartnerHeld': "Votre accès à cet espace de travail passe par un partenaire : vous ne pouvez pas le confirmer comme le vôtre. La personne du client le confirme une fois propriétaire.",
+	'refusal.ownerTransferTargetHeld': "Les rôles de ce membre sont suspendus jusqu'à ce que l'espace de travail le confirme. Confirmez-le d'abord sur la page Utilisateurs, puis faites-en le propriétaire.",
+	'refusal.partnerMemberNotConfirmable': "L'accès de cette personne passe par un partenaire : elle ne peut pas compter parmi les personnes propres à l'espace de travail. Invitez-la vous-même si elle doit l'être.",
+	'refusal.credentialSuspended': "Ces identifiants du fournisseur sont en pause, car la personne qui les a définis en dernier ne peut plus en répondre. Le propriétaire ou l'un des administrateurs propres à l'espace les confirme d'abord dans Paramètres suspendus. Rien n'a été envoyé.",
+	'erpRefusal.credentialSuspended': "Les identifiants de l'ERP sont en pause, car la personne qui les a définis en dernier ne peut plus en répondre : rien n'a été envoyé. Le propriétaire ou un administrateur propre les confirme dans Paramètres suspendus, puis réessayez.",
 } satisfies RefusalMessages;

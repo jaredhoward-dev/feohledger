@@ -231,6 +231,8 @@ async def test_boot_allows_safe_default_when_not_debug(monkeypatch):
     monkeypatch.setattr(settings, "secret_key", "a-real-non-default-secret-value")
     monkeypatch.setattr(settings, "webhooks_allow_private_targets", False)
     monkeypatch.setattr(settings, "extraction_reaper_enabled", False)
+    monkeypatch.setattr(settings, "audit_outbox_drain_enabled", False)
+    monkeypatch.setattr(settings, "owner_claim_sweep_enabled", False)
 
     async with lifespan(object()):
         pass

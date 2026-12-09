@@ -2397,6 +2397,10 @@ class AppLocalizationsJa extends AppLocalizations {
       '現在 ERP の認証情報を開けませんでした。数分後に再試行してください。失敗が続く場合は管理者に連絡してください。';
 
   @override
+  String get erpRefusalCredentialSuspended =>
+      '最後に設定した人が保証できなくなったため ERP の認証情報は一時停止中で、何も送信されていません。オーナーまたは自身の管理者が「一時停止中の設定」で確認してから、再試行してください。';
+
+  @override
   String erpRefusalPeriodClosed(String provider) {
     return '請求の日付が締め済みの期間（帳簿の締め）に含まれるため、$provider がこの請求を拒否しました。請求書の日付を変更するか、$provider で期間を再オープンしてから再試行してください。';
   }
@@ -3901,6 +3905,15 @@ class AppLocalizationsJa extends AppLocalizations {
   ) {
     return 'ご利用の ERP はこの請求書の支払いを記録しましたが、請求書にはまだ $amount の未決済残高が表示されています。FeohLedger がこの割引のクレジットを計上している可能性があります。クレジットを計上する前に「$marker」を検索してください。';
   }
+
+  @override
+  String exceptionDescriptionErpPaymentWritebackDeferred(String erp) {
+    return '$erp には、ここで行った支払いがまだ伝わっていません。認証情報が「停止中の設定」で確認されるまで一時停止されているためです。それまで請求書はそちらで未払いのままなので、そちらでは支払わないでください。認証情報が確認されると、FeohLedger が支払いを記録します。';
+  }
+
+  @override
+  String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed =>
+      'ご利用の ERP には、ここで行った支払いがまだ伝わっていません。認証情報が「停止中の設定」で確認されるまで一時停止されているためです。それまで請求書はそちらで未払いのままなので、そちらでは支払わないでください。認証情報が確認されると、FeohLedger が支払いを記録します。';
 
   @override
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp) {

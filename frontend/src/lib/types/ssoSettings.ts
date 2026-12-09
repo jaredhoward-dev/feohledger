@@ -36,6 +36,8 @@ export interface SsoSettingsStatus {
 	oidc_redirect_uri: string;
 	saml_acs_url: string;
 	saml_sp_entity_id: string;
+	/** Suspended until the owner or an independent admin confirms it (§703). */
+	paused?: boolean;
 }
 
 /**

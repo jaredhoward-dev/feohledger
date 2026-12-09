@@ -22,6 +22,7 @@ from datetime import UTC, datetime
 
 from fastapi import HTTPException
 
+from app.config import settings
 from app.services.credential_crypto import CredentialCryptoError
 
 
@@ -383,9 +384,10 @@ SESSION_RENEWAL_REFUSED_MESSAGE = (
 SSO_EMAIL_IN_OTHER_WORKSPACE = "sso_email_in_other_workspace"
 SSO_EMAIL_IN_OTHER_WORKSPACE_DETAIL = coded_refusal(
     SSO_EMAIL_IN_OTHER_WORKSPACE,
-    "This email address already belongs to an account in another workspace, so it "
-    "can't sign in here. Sign in on your own workspace's page, or ask this "
-    "workspace's administrator to have your identity provider use a different address.",
+    "This email address belongs to an account in another workspace, so this workspace's "
+    "single sign-on can't use it. Sign in on your own workspace's page. To work here too, "
+    "ask this workspace's administrator to invite you, then accept the invitation while "
+    "signed in.",
 )
 
 #: The other SSO sign-in refusals a person can act on, stated by the OIDC
@@ -452,17 +454,16 @@ EMAIL_IN_THIS_WORKSPACE_DETAIL = coded_refusal(
     EMAIL_IN_THIS_WORKSPACE, "A user with this email address already exists in this workspace."
 )
 
-#: The same writes with an address an account in ANOTHER workspace holds. A 409
-#: that names no workspace and no account — only that the address is taken and
-#: what to do instead, since one address is one account in one workspace
-#: (``docs/decisions.md`` §291).
+#: A RENAME onto an address another account holds (``docs/decisions.md`` §291).
+#: Adding that address is not refused: it invites the account (§703). A 409 that
+#: names no workspace and no account, only that the address is taken and what
+#: to do instead.
 EMAIL_IN_OTHER_WORKSPACE = "email_in_other_workspace"
 EMAIL_IN_OTHER_WORKSPACE_DETAIL = coded_refusal(
     EMAIL_IN_OTHER_WORKSPACE,
-    "This email address already has an account in another workspace. An address "
-    "can belong to only one workspace, so use a different address for this person. "
-    "If they no longer use that other workspace, its administrator can close it, "
-    "which frees the address.",
+    "This email address already belongs to another FeohLedger account, so this person "
+    "can't be changed to it. To add whoever uses it, add them as a new user: they'll be "
+    "invited and join by accepting.",
 )
 
 #: The admin path's other-workspace budget is spent (``admin.EMAIL_COLLISION_LIMIT``
@@ -518,7 +519,8 @@ def workspace_close_refused_detail(blockers: list[str]) -> dict:
     return coded_refusal(
         WORKSPACE_CLOSE_REFUSED,
         "This workspace can't be closed here because it holds records that must be "
-        "kept or other people's accounts. Contact support to close it.",
+        f"kept or other people's accounts. Contact support at {settings.support_email} to "
+        "close it.",
         blockers=list(blockers),
     )
 
@@ -554,7 +556,8 @@ WORKSPACE_CLOSE_AUDIT_UNAVAILABLE_DETAIL = coded_refusal(
 WORKSPACE_CLOSE_INCOMPLETE = "workspace_close_incomplete"
 WORKSPACE_CLOSE_INCOMPLETE_DETAIL = coded_refusal(
     WORKSPACE_CLOSE_INCOMPLETE,
-    "Closing the workspace did not finish. Try again; if it fails again, contact support.",
+    "Closing the workspace did not finish. Try again; if it fails again, contact support "
+    f"at {settings.support_email}.",
 )
 
 

@@ -434,6 +434,15 @@ array of bare, lowercase hostnames, e.g.:
 Like every other white-label field, this is settings JSONB — **no migration**. A
 malformed / non-array `custom_domains` value never breaks resolution (see below).
 
+### Mailed links on a vanity host are the operator's
+
+A registered custom domain routes requests; it does not move the links the
+platform emails. Those follow `brand.tenant_url_template`, which only the
+operator sets, with `backend/scripts/set_tenant_url_template.py`, once the
+host's DNS and certificate are live (decisions §703). Until then every mailed
+link is on the platform's `<slug>` address. An admin can clear the value from
+the Branding panel but not enter one.
+
 ### Resolution — `app/tenant.py`
 
 `get_tenant_slug` resolves the tenant selector for every request, in order:
@@ -525,6 +534,22 @@ see *Custom domains* intro above. The step-by-step operator procedure for both
 deployment shapes — DNS records, certificate issuance + renewal, the CORS env
 change, end-to-end verification, rollback and troubleshooting — is
 [`docs/founder-runbooks/custom-domain-provisioning.md`](founder-runbooks/custom-domain-provisioning.md).
+
+### Suspended domains (#614 Phase 3)
+
+A host added by a partner's staffer whose access to the workspace has since
+ended is suspended (`services/config_suspension`, decisions §703):
+`resolve_tenant_slug_by_custom_domain` returns no workspace for it until the
+owner or an independent admin re-confirms it under Organization settings.
+Removing a host from the list drops its record.
+
+While it is suspended, the SPA on that host asks `GET /api/custom-domain-status`
+(public; it answers only for the request's own `Host`) and, when the host is
+paused, shows a page naming the workspace's platform address
+(`DomainPausedPage`, the root layout) instead of a sign-in that cannot work. The
+Custom Domains panel marks the host "Paused: needs confirmation"
+(`paused_domains` on the panel's read), and the review page can discard it,
+which removes it from the list.
 
 ### The SPA half — `PUBLIC_PLATFORM_DOMAINS`
 
@@ -918,11 +943,53 @@ partner's, `partner.parent_linked` on the child's — org ids only).
 via `_resolve_child` (a non-child / unknown id is the same opaque **404**).
 Idempotent (a second detach is a clean 404 — the link is already gone). Audited
 on both trails (`partner.child_detached` / `partner.parent_unlinked`).
+The partner's staff who joined the child through it lose that access, except
+the child's **owner** (decisions §703, Owner model), who keeps their membership
+even when they are also the partner's staff (`kept_owner` on the child's
+`partner.members_ended` row); an **interim** owner (below) is not kept, and
+ownership yields. The partner's pending invitations into the child are
+withdrawn; a pending invitation that makes the client its owner is not. A
+detach is **not** refused when it leaves the child with no admin of its own:
+its owner restores their own admin access.
+
+**The detach confirmation** reads `GET
+/api/partner/children/{child_id}/detach-preview` before the click and states:
+how many of the partner's staff lose access there, **named** (full name and
+address, the partner's own people; the child's owner is not listed, unless they
+are its interim owner); how many pending invitations are withdrawn; that the
+workspace keeps its data and its own users and stands alone again; and, when
+no independent admin would be left (`leaves_no_admin`), that the child will
+have no admin of its own and its owner can restore their admin access from the
+notice in the workspace. When it would have no owner either
+(`leaves_no_owner`: none yet, or the interim owner yields), the line says the
+client owner the partner named gets that once they accept their invitation,
+and that FeohLedger support can set the owner until then. The detach itself
+re-counts under its lock. A detach concerns one child, so its
+`partner.members_ended` row is still written first and a failure refuses it
+(503).
+
+**When a child is left without an admin of its own** (a detach, or a staffer's
+offboarding below), every page of the child shows a notice naming its owner,
+who can restore their admin access, and the partner; the owner, the child's
+remaining user managers and the partner's admins are emailed
+([`user-management.md`](user-management.md) § The workspace owner).
+
+Removing or deactivating a staffer in the partner workspace (admin delete,
+bulk delete, deactivation, SCIM, the staffer leaving) ends what they hold in
+every child through the partner and writes `partner.members_ended` into each
+child's trail with the change. That one change reaches many workspaces, so a
+child whose trail cannot be written (its tenant database down) does **not**
+refuse it: that child's row is queued in the control-plane `audit_outbox`,
+committed together with the removal, an ERROR `audit_outbox_enqueued` is
+logged (ids only), and the `audit-outbox` sweep delivers it later with
+`recorded_at` saying when it happened (decisions §703,
+`backend/docs/background-sweeps.md`). The partner's OWN rows (`user.deleted`,
+`user.left_workspace`) are still written first.
 
 `POST /api/partner/children/provision` — provision a brand-**NEW** child tenant
 already parented to the caller (the new-tenant counterpart of `attach_child`,
 which adopts an *existing* consenting org). Admin-only. Body mirrors
-`scripts/create_tenant.py`: `{name, slug, admin_email}` (`admin_name`/`plan`
+`scripts/create_tenant.py`: `{name, slug, owner_email}` (`owner_name`/`plan`
 optional) — there is **no `parent_org_id` input**; the new tenant is ALWAYS
 parented to `org.id` from the `get_tenant` chokepoint, so a partner can only ever
 create a child UNDER ITSELF. Flow: validate the admin-email shape + the slug
@@ -943,13 +1010,39 @@ coded **409** `partner_child_limit_reached` (see *The child-workspace cap*). The
 new admin is provisioned with **no password** and
 emailed a single-use set-password link to the child's own host (decisions §283),
 so the partner never holds a credential for the child. Returns the
-`ChildTenantSummary` plus the new admin's `admin_email`,
+`ChildTenantSummary` plus the owner's address (`admin_email` and `owner_email`),
 `set_password_email_sent` and `set_password_link_expires_at`. The email is
 best-effort here — the tenant and its database already exist and are not unwound
 — so a failed send is reported as `set_password_email_sent: false` and the admin
 uses Forgot password; with no tenant base URL the request is a `503
 set_password_link_unavailable` before any database is created. No migration (the
 `parent_org_id` column already exists).
+
+**The client owns the workspace** (decisions §703, Owner model). The body names
+the client's owner as `owner_email` (`owner_name` optional; the older
+`admin_email` / `admin_name` are accepted as aliases). A **new** address gets a
+new account that is the child's first admin and its owner, emailed its
+set-password link. An address that **already has an account** is never
+attached by the partner: the provisioning staffer (the caller) becomes the
+child's first admin and **interim owner**, their membership held through the
+partner like any staffer's, and the client is invited as admin by an
+invitation that makes them the owner when they accept (the same `201` and
+response shape; the request spends the workspace's address-lookup budget, as
+the admin "add user" does). If the staffer leaves the partner, or the partner
+detaches, before the client accepts, the staffer's access ends like any
+staffer's and ownership **yields** (the child has no owner meanwhile); the
+client's acceptance still makes them the owner, because the provisioning
+named them. An expired invitation is re-sent from the child's Users page, and
+the operator can set an owner (`scripts/set_workspace_owner.py`).
+
+**A child created before owners existed has none** (the 0171 backfill leaves a
+partner-created workspace for review). Its row in Partner Admin reads **No
+owner** with **Name the client's owner**: `POST /api/partner/children/{id}/owner`
+(`owner_email`, optional `owner_name`, the sensitive step-up) takes the same
+two paths as provisioning, without an interim owner, and the row then reads
+"Owner invited, not yet joined". Only for a child this partner provisioned and
+still holds that way, with no owner and no owner invitation waiting (`409
+partner_owner_not_nameable` otherwise).
 
 **Why this authorization model is safe (the privilege boundary).** The hard
 question attach poses: who may declare org X a child of partner P? Letting any
@@ -1003,9 +1096,9 @@ table's empty row (decisions §501). API client: `frontend/src/lib/api/partner.t
 `frontend/src/lib/types/partner.ts`). Built from the shared `ui/` components.
 
 The page also carries the **provisioning** affordances: a **+ Create child tenant** toolbar button opening a `Modal` to
-provision a brand-new tenant under this partner (name / slug / admin email →
-`POST /api/partner/children/provision`; the result view reveals the one-time temp
-password with a copy button, shown only once), an **+ Attach child** toolbar
+provision a brand-new tenant under this partner (name / slug / client owner →
+`POST /api/partner/children/provision`; the result view says the owner was
+emailed a link to join, and when it expires, and never shows a password), an **+ Attach child** toolbar
 button opening a `Modal` to paste a child-issued code (`POST /api/partner/children`),
 and an armed two-click **Detach** `RowAction` per child row
 (`DELETE /api/partner/children/{id}`).

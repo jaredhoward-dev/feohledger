@@ -161,6 +161,9 @@ async def test_get_branding_any_authed_role(realdb):
         # not move when an admin re-points outbound links. Empty means the
         # platform template. See `test_sso_custom_domain.py`.
         "sso_callback_base_url",
+        # Whether the stored link URL is the operator-confirmed one mailed
+        # links use (decisions §703, `services/brand_template`); read-only.
+        "tenant_url_template_confirmed",
     }
 
 

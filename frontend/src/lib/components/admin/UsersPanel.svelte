@@ -9,6 +9,7 @@
 	import BulkDeleteButton from '#lib/components/ui/BulkDeleteButton.svelte';
 	import RowAction from '#lib/components/ui/RowAction.svelte';
 	import RowLink from '#lib/components/ui/RowLink.svelte';
+	import Badge from '#lib/components/ui/Badge.svelte';
 	import { isRowOpenClick } from '#lib/utils/rowNav.ts';
 	import { formatDate } from '#lib/utils/time.ts';
 	import { formatList } from '#lib/utils/list.ts';
@@ -16,7 +17,19 @@
 	import SearchBox from '#lib/components/ui/SearchBox.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
+	import AccountStepUpDialog from '#lib/components/ui/AccountStepUpDialog.svelte';
+	import {
+		cancelOwnerClaim,
+		getOwnerClaim,
+		startOwnerClaim,
+		withdrawOwnerClaim,
+		transferOwnership,
+		type OwnerClaim
+	} from '#lib/api/workspaceOwner.ts';
+	import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 	import { toast } from '#lib/components/ui/Toast.svelte';
+	import { isStepUpCancelled } from '#lib/utils/sensitiveStepUp.ts';
+	import { apiErrorMessage } from '#lib/utils/apiError.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 
@@ -25,6 +38,11 @@
 	// The confirmation after an invite or a password reset: both email the user
 	// a single-use set-password link (decisions §283), so there is no credential
 	// to show or copy — only where the link went and when it stops working.
+	/** A pending row whose last link has stopped working. */
+	function isExpired(user: { invite_expires_at?: string | null }): boolean {
+		return !!user.invite_expires_at && new Date(user.invite_expires_at).getTime() < Date.now();
+	}
+
 	let linkSent = $state<{
 		kind: 'created' | 'reset';
 		email: string;
@@ -129,8 +147,193 @@
 		if (pruned !== selectedIds) selectedIds = pruned;
 	});
 
+	// The workspace owner (decisions §703): nobody removes, deactivates or
+	// demotes the owner, the owner included — the server refuses with
+	// `workspace_owner_protected` — so the owner's row offers none of those
+	// and says why. Only the owner sees "Transfer ownership", in another
+	// active, joined member's edit dialog: a rare, step-up-confirmed act, so
+	// it does not take a row action slot every row would have to make room for.
+	const callerIsOwner = $derived(auth.user?.is_owner === true);
+	// Who may confirm a partner-granted admin as the client's own (decisions
+	// §703): the owner, or an admin who is independent themselves.
+	// The owner counts only once they are the client's own (a partner-named
+	// owner confirms first): the server's `independent` flag on their row.
+	const callerCanConfirm = $derived(
+		adminStore.users.some((u) => u.id === auth.user?.id && u.independent === true)
+	);
+
+	/** An active admin a partner's team made admin and nobody has confirmed. */
+	function dependentAdmin(user: AdminUser): boolean {
+		return (
+			user.is_active &&
+			!user.pending &&
+			user.independent !== true &&
+			user.roles.some((r) => r.name === 'admin')
+		);
+	}
+
+	/** Money roles held because a partner's team member who added them left
+	 *  (decisions §703): released by the same confirmation. */
+	function heldRoles(user: AdminUser): string[] {
+		return user.held_roles ?? [];
+	}
+
+	function needsConfirm(user: AdminUser): boolean {
+		return dependentAdmin(user) || heldRoles(user).length > 0;
+	}
+
+	let confirmingId = $state<string | null>(null);
+	async function handleConfirmIndependent(user: AdminUser) {
+		if (confirmingId) return;
+		confirmingId = user.id;
+		try {
+			await adminStore.confirmIndependent(user.id);
+			toast(m('admin.users.toast.independenceConfirmed', { name: user.full_name }), 'success');
+		} catch (err) {
+			if (!isStepUpCancelled(err)) {
+				toast(
+					apiErrorMessage(err, m('admin.users.toast.independenceFailed')),
+					'error'
+				);
+			}
+		} finally {
+			confirmingId = null;
+		}
+	}
+	let transferTarget = $state<AdminUser | null>(null);
+
+	// Ownership claim (decisions §703): an independent admin who is not the
+	// owner claims ownership of a workspace whose owner has left; the owner
+	// is emailed and can cancel. Offered in the owner's edit dialog; an open
+	// claim shows above the table to admins and the owner.
+	let ownerClaim = $state<OwnerClaim | null>(null);
+	let claimDialogOpen = $state(false);
+	let cancellingClaim = $state(false);
+	const callerIndependent = $derived(
+		adminStore.users.some((u) => u.id === auth.user?.id && u.independent === true)
+	);
+
+	async function loadClaim() {
+		try {
+			ownerClaim = (await getOwnerClaim()).claim;
+		} catch {
+			// Only admins and the owner may read it; a user manager without
+			// either simply sees no claim.
+			ownerClaim = null;
+		}
+	}
+
+	$effect(() => {
+		void loadClaim();
+	});
+
+	function canClaimFrom(user: AdminUser): boolean {
+		return (
+			!!user.is_owner && !callerIsOwner && callerIndependent && ownerClaim === null && !isSelf(user.id)
+		);
+	}
+
+	function openClaim() {
+		editingUser = null;
+		claimDialogOpen = true;
+	}
+
+	async function handleClaim(proof: StepUpProof) {
+		ownerClaim = (await startOwnerClaim(proof)).claim;
+		claimDialogOpen = false;
+		toast(m('admin.users.toast.claimStarted'), 'success');
+	}
+
+	/** The claimant takes their own claim back (decisions §703). */
+	async function handleWithdrawClaim() {
+		if (cancellingClaim) return;
+		cancellingClaim = true;
+		try {
+			await withdrawOwnerClaim();
+			ownerClaim = null;
+			toast(m('admin.users.toast.claimWithdrawn'), 'success');
+		} catch (err) {
+			toast(apiErrorMessage(err, m('admin.users.toast.claimWithdrawFailed')), 'error');
+		} finally {
+			cancellingClaim = false;
+		}
+	}
+
+	/** The owner cancels the claim with their account step-up (decisions
+	 *  §703); a refusal is shown in the dialog. */
+	let cancelClaimOpen = $state(false);
+	async function handleCancelClaim(proof: StepUpProof) {
+		await cancelOwnerClaim(proof);
+		cancelClaimOpen = false;
+		ownerClaim = null;
+		toast(m('admin.users.toast.claimCancelled'), 'success');
+		await auth.fetchUser();
+	}
+
+	const ownerRow = $derived(adminStore.users.find((u) => u.is_owner) ?? null);
+	const CLAIM_WHEN_OPTS: Intl.DateTimeFormatOptions = {
+		month: 'short',
+		day: 'numeric',
+		hour: 'numeric',
+		minute: '2-digit'
+	};
+
+	function canTransferTo(user: AdminUser): boolean {
+		return callerIsOwner && !isSelf(user.id) && user.is_active && !user.pending;
+	}
+
+	/** Leave the edit dialog for the transfer's step-up confirmation. */
+	function startTransfer(user: AdminUser) {
+		editingUser = null;
+		transferTarget = user;
+	}
+
+	async function handleTransfer(proof: StepUpProof) {
+		const target = transferTarget;
+		if (!target) return;
+		await transferOwnership(target.id, proof);
+		transferTarget = null;
+		toast(m('admin.users.toast.transferred', { name: target.full_name }), 'success');
+		// Both rows' Owner badge moved, and this account is no longer the
+		// owner: reread the roster and `/me` rather than patching either.
+		await Promise.all([adminStore.fetchUsers({ search }).catch(() => {}), auth.fetchUser()]);
+	}
+
+	/** The owner's admin role, on the owner's row, viewed by someone else:
+	 *  only the owner takes it away (decisions §703; the provisional 1(b)
+	 *  that let an independent admin take it was reverted). */
+	function adminRoleLocked(role: { name: string }): boolean {
+		return (
+			role.name === 'admin' &&
+			!!editingUser?.is_owner &&
+			!callerIsOwner &&
+			editingUser.roles.some((r) => r.name === 'admin')
+		);
+	}
+
+	/** The owner's own account fields, viewed by anyone but the owner. */
+	const ownerAccountLocked = $derived(
+		!!editingUser?.is_owner && editingUser.id !== auth.user?.id
+	);
+
+	// The owner changing their own address proves it with the account step-up.
+	let ownerEmailChange = $state<{ id: string; changes: Parameters<typeof adminStore.updateUser>[1] } | null>(
+		null
+	);
+	async function submitOwnerEmail(proof: StepUpProof) {
+		const pending = ownerEmailChange;
+		if (!pending) return;
+		await adminStore.updateUser(pending.id, pending.changes, proof);
+		ownerEmailChange = null;
+		editingUser = null;
+		toast(m('admin.users.toast.updated'), 'success');
+		await auth.fetchUser();
+	}
+
+	// Bulk delete refuses the whole batch when it names the owner, so the
+	// owner's row has no checkbox either.
 	let selectableIds = $derived(
-		adminStore.users.filter((u) => u.id !== auth.user?.id).map((u) => u.id)
+		adminStore.users.filter((u) => u.id !== auth.user?.id && !u.is_owner).map((u) => u.id)
 	);
 	let allSelected = $derived(
 		selectableIds.length > 0 && selectableIds.every((id) => selectedIds.has(id))
@@ -155,21 +358,24 @@
 		if (selectedIds.size === 0) return;
 		bulkDeleting = true;
 		try {
+			// A pending row (not joined yet) is an invitation withdrawn, not a
+			// person removed (admin review U2): read before the rows go.
+			const pendingIds = new Set(adminStore.users.filter((u) => u.pending).map((u) => u.id));
 			const result = await adminStore.bulkDeleteUsers([...selectedIds]);
 			selectedIds = new Set();
+			const withdrawn = result.deleted.filter((id) => pendingIds.has(id)).length;
+			const removed = result.deleted.length - withdrawn;
+			const done = [
+				...(removed ? [m('admin.users.toast.deleted', { n: removed })] : []),
+				...(withdrawn ? [m('admin.users.toast.invitationsWithdrawn', { n: withdrawn })] : []),
+			].join('; ');
 			if (result.failed.length === 0) {
-				toast(m('admin.users.toast.deleted', { n: result.deleted.length }), 'success');
+				toast(done, 'success');
 			} else if (result.deleted.length === 0) {
 				const reason = describeBulkFailure(result.failed[0]);
 				toast(m('admin.users.toast.noneDeleted', { reason }), 'error');
 			} else {
-				toast(
-					m('admin.users.toast.partialDeleted', {
-						deleted: result.deleted.length,
-						blocked: result.failed.length,
-					}),
-					'success',
-				);
+				toast(m('admin.users.toast.partialDeleted', { done, blocked: result.failed.length }), 'success');
 			}
 		} catch (err) {
 			toast(err instanceof Error ? err.message : m('admin.users.toast.bulkFailed'), 'error');
@@ -183,7 +389,6 @@
 		if (f.reason === 'not_found') return m('admin.users.fail.notFound');
 		if (f.reason === 'last_admin') return m('admin.users.fail.lastAdmin');
 		if (f.reason === 'audit_unavailable') return m('admin.users.fail.auditUnavailable');
-		if (f.reason === 'shared_account') return m('admin.users.fail.sharedAccount');
 		if (f.reason === 'blocked' && f.references) {
 			const parts: string[] = [];
 			if (f.references.open_invoice_assignments) parts.push(m('admin.users.fail.openInvoices', { n: f.references.open_invoice_assignments }));
@@ -252,6 +457,10 @@
 			if (before.length !== after.length || before.some((r, i) => r !== after[i])) {
 				changes.role_names = editRoles;
 			}
+			if (changes.email && original.is_owner && isSelf(original.id)) {
+				ownerEmailChange = { id: original.id, changes };
+				return;
+			}
 			if (Object.keys(changes).length > 0) {
 				await adminStore.updateUser(original.id, changes);
 			}
@@ -276,7 +485,8 @@
 			editingUser = null;
 			confirmReset = false;
 			linkSent = {
-				kind: 'reset',
+				// A fresh link for someone not yet joined says so, not "password reset".
+				kind: result.pending ? 'created' : 'reset',
 				email: result.email,
 				expiresAt: result.set_password_link_expires_at,
 			};
@@ -303,8 +513,9 @@
 		if (deletingId) return;
 		deletingId = id;
 		try {
+			const wasPending = adminStore.users.some((u) => u.id === id && u.pending);
 			await adminStore.deleteUser(id);
-			toast(m('admin.users.toast.singleDeleted'), 'success');
+			toast(m(wasPending ? 'admin.users.toast.singleWithdrawn' : 'admin.users.toast.singleDeleted'), 'success');
 			confirmDeleteId = null;
 		} catch (err) {
 			toast(err instanceof Error ? err.message : m('admin.users.toast.deleteFailed'), 'error');
@@ -399,6 +610,29 @@
      have until now), so a 500 or an offline backend used to leave the user
      directory asserting "No users found." with no toast, no banner and no
      retry, on the page an admin opens precisely when access is misbehaving. -->
+{#if ownerClaim}
+	<!-- An open ownership claim (decisions §703): admins and the owner see who
+	     claimed and when it completes; the owner can cancel it and the
+	     claimant can withdraw it. -->
+	<div class="owner-claim-pending" role="status" data-testid="owner-claim-pending">
+		<p>
+			{m('admin.users.claim.pending', {
+				claimant: ownerClaim.claimant_name,
+				date: formatDate(ownerClaim.completes_at, '—', CLAIM_WHEN_OPTS)
+			})}
+		</p>
+		{#if callerIsOwner}
+			<RowAction onclick={() => (cancelClaimOpen = true)}>
+				{m('admin.users.claim.cancel')}
+			</RowAction>
+		{:else if ownerClaim.claimant_user_id === auth.user?.id}
+			<RowAction busy={cancellingClaim} onclick={handleWithdrawClaim}>
+				{m('admin.users.claim.withdraw')}
+			</RowAction>
+		{/if}
+	</div>
+{/if}
+
 <div class="users-table">
 <DataTable
 	isEmpty={adminStore.users.length === 0}
@@ -438,7 +672,7 @@
 				}}
 			>
 				<td class="checkbox-col">
-					{#if !isSelf(user.id)}
+					{#if !isSelf(user.id) && !user.is_owner}
 						<input
 							type="checkbox"
 							checked={selectedIds.has(user.id)}
@@ -454,6 +688,17 @@
 					{#if isSelf(user.id)}
 						<span class="you-badge">{m('admin.users.you')}</span>
 					{/if}
+					{#if user.is_owner}
+						<!-- The e2e hook rides a wrapper, as Badge takes no test id. -->
+						<span class="owner-mark" data-testid="owner-badge"
+							><Badge tone="accent" title={m('admin.users.ownerTitle')}>{m('admin.users.owner')}</Badge></span
+						>
+						{#if user.owner_named_by}
+							<span class="owner-named-by" data-testid="owner-named-by">
+								{m('admin.users.ownerNamedBy', { partner: user.owner_named_by })}
+							</span>
+						{/if}
+					{/if}
 				</td>
 				<td class="email-cell" title={user.email}>{user.email}</td>
 				<td>
@@ -466,19 +711,76 @@
 					</div>
 				</td>
 				<td>
-					<span class="status-dot" class:active={user.is_active} class:deactivated={!user.is_active}>
-						{user.is_active ? m('admin.users.statusActive') : m('admin.users.statusInactive')}
-					</span>
+					<!-- Added but not yet joined reads the same for a new account and an
+					     invitation (decisions §703); with the link's expiry, or Expired. -->
+					{#if user.pending && user.is_active}
+						<span
+							class="status-dot pending"
+							data-testid="user-pending"
+							title={isExpired(user) ? m('admin.users.expiredHint') : undefined}
+						>
+							{isExpired(user) ? m('admin.users.statusExpired') : m('admin.users.statusInvited')}
+						</span>
+						{#if user.invite_expires_at && !isExpired(user)}
+							<span class="sub-note">{m('admin.users.inviteExpires', { expires: formatDate(user.invite_expires_at) })}</span>
+						{/if}
+					{:else}
+						<span class="status-dot" class:active={user.is_active} class:deactivated={!user.is_active}>
+							{user.is_active ? m('admin.users.statusActive') : m('admin.users.statusInactive')}
+						</span>
+					{/if}
+					{#if user.via_partner}
+						<span class="sub-note" data-testid="user-via-partner">{m('admin.users.viaPartner', { partner: user.via_partner })}</span>
+					{/if}
+					{#if dependentAdmin(user) && user.independence_unrecorded}
+						<!-- Nothing records who made them admin (a grant from before
+						     that was recorded): never "added by a partner" (§703). -->
+						<span class="sub-note" data-testid="user-unconfirmed-admin"
+							>{m('admin.users.unconfirmedAdmin')}</span
+						>
+						<span class="sub-note" data-testid="user-unconfirmed-admin-hint"
+							>{m('admin.users.unconfirmedAdminHint')}</span
+						>
+					{:else if dependentAdmin(user)}
+						<span class="sub-note" data-testid="user-dependent-admin" title={m('admin.users.dependentAdminTitle')}
+							>{m('admin.users.dependentAdmin')}</span
+						>
+					{/if}
+					{#if heldRoles(user).length > 0}
+						<span class="sub-note" data-testid="user-held-roles" title={m('admin.users.heldRolesTitle')}
+							>{m('admin.users.heldRoles', { roles: formatList(heldRoles(user).map(roleLabel)) })}</span
+						>
+					{/if}
 				</td>
-				<td class="date-cell">{formatDate(user.created_at)}</td>
+				<td
+					class="date-cell"
+					title={user.pending ? m('admin.users.invitedOn', { date: formatDate(user.created_at) }) : undefined}
+					>{formatDate(user.created_at)}</td
+				>
 				<td class="actions">
-					<RowAction onclick={() => toggleActive(user)}>
-						{user.is_active ? m('admin.users.row.deactivate') : m('admin.users.row.activate')}
-					</RowAction>
+					{#if callerCanConfirm && needsConfirm(user)}
+						<RowAction
+							busy={confirmingId === user.id}
+							disabled={confirmingId !== null && confirmingId !== user.id}
+							onclick={(e) => {
+								e.stopPropagation();
+								handleConfirmIndependent(user);
+							}}
+						>
+							{dependentAdmin(user)
+								? m('admin.users.row.confirmIndependent')
+								: m('admin.users.row.confirmHeld')}
+						</RowAction>
+					{/if}
+					{#if !user.is_owner}
+						<RowAction onclick={() => toggleActive(user)}>
+							{user.is_active ? m('admin.users.row.deactivate') : m('admin.users.row.activate')}
+						</RowAction>
+					{/if}
 					<!-- Not on yourself (that is Sign out) nor on an inactive account
 					     (deactivating already ended its sessions). The panel only
 					     mounts for `user.manage`, the route's own permission. -->
-					{#if !isSelf(user.id) && user.is_active}
+					{#if !isSelf(user.id) && user.is_active && !user.is_owner}
 						<RowAction
 							variant="danger"
 							armed={confirmRevokeId === user.id}
@@ -497,7 +799,15 @@
 							{confirmRevokeId === user.id ? m('admin.users.row.confirm') : m('admin.users.row.revokeSessions')}
 						</RowAction>
 					{/if}
-					{#if !isSelf(user.id)}
+					{#if user.is_owner}
+						<span class="sub-note" data-testid="owner-protected">{m('admin.users.ownerProtected')}</span>
+						{#if isSelf(user.id)}
+							<!-- Transfer lives in the other member's edit dialog. -->
+							<span class="sub-note" data-testid="owner-transfer-where"
+								>{m('admin.users.ownerSelfTransferHint')}</span
+							>
+						{/if}
+					{:else if !isSelf(user.id)}
 						<RowAction
 							variant="danger"
 							armed={confirmDeleteId === user.id}
@@ -513,8 +823,15 @@
 								}
 							}}
 						>
-							{confirmDeleteId === user.id ? m('admin.users.row.confirm') : m('admin.users.row.delete')}
+							{confirmDeleteId === user.id ? m('admin.users.row.confirm') : m('admin.users.row.remove')}
 						</RowAction>
+						{#if confirmDeleteId === user.id}
+							<!-- True whatever the row is (a member, an account other
+							     workspaces share, an invitation): §703. -->
+							<span class="sub-note remove-consequence" role="status" data-testid="remove-consequence"
+								>{m('admin.users.removeConsequence')}</span
+							>
+						{/if}
 					{/if}
 				</td>
 			</tr>
@@ -614,18 +931,29 @@
 			</label>
 			<label>
 				<span>{m('admin.users.field.email')}</span>
-				<input type="email" bind:value={editEmail} required />
+				<input
+					type="email"
+					bind:value={editEmail}
+					required
+					readonly={ownerAccountLocked}
+					aria-describedby={ownerAccountLocked ? 'owner-account-locked' : undefined}
+				/>
 			</label>
+			{#if ownerAccountLocked}
+				<p class="modal-hint" id="owner-account-locked" data-testid="owner-account-locked">
+					{m('admin.users.ownerAccountLocked')}
+				</p>
+			{/if}
 			<!-- No password input here, deliberately (#566). A typed password was
 			     one the admin kept knowing, and a password field in this form got
 			     the ADMIN's own saved password autofilled into it, so saving a
 			     rename silently reset the user's credential. The reset clears the
 			     password and emails the user a set-password link. Not offered
 			     on your own account — that is /profile's change-password. -->
-			{#if !isSelf(editingUser.id)}
-				<fieldset class="reset-password">
-					<legend>{m('admin.users.field.password')}</legend>
-					<p class="modal-hint">{m('admin.users.reset.hint')}</p>
+			{#if !isSelf(editingUser.id) && !editingUser.is_owner}
+				<fieldset class="action-fieldset">
+					<legend>{editingUser.pending ? m('admin.users.field.signInLink') : m('admin.users.field.password')}</legend>
+					<p class="modal-hint">{editingUser.pending ? m('admin.users.resend.hint') : m('admin.users.reset.hint')}</p>
 					<RowAction
 						variant="danger"
 						armed={confirmReset}
@@ -636,7 +964,9 @@
 							? m('admin.users.reset.resetting')
 							: confirmReset
 								? m('admin.users.reset.confirm')
-								: m('admin.users.reset.action')}
+								: editingUser.pending
+									? m('admin.users.resend.action')
+									: m('admin.users.reset.action')}
 					</RowAction>
 				</fieldset>
 			{/if}
@@ -644,13 +974,16 @@
 				<legend>{m('admin.users.roles.legend')}</legend>
 				<p class="modal-hint">{m('admin.users.roles.hint')}</p>
 				{#if anyRoleLocked}<p class="modal-hint">{m('admin.users.roles.adminOnlyHint')}</p>{/if}
+				{#if adminStore.roles.some(adminRoleLocked)}
+					<p class="modal-hint" data-testid="owner-admin-locked">{m('admin.users.ownerAdminLocked')}</p>
+				{/if}
 				<div class="role-checks">
 					{#each adminStore.roles as role}
 						<label class="check-label">
 							<input
 								type="checkbox"
 								checked={editRoles.includes(role.name)}
-								disabled={roleLocked(role)}
+								disabled={roleLocked(role) || adminRoleLocked(role)}
 								onchange={() => (editRoles = toggleRole(role.name, editRoles))}
 							/>
 							{roleLabel(role.name)}
@@ -658,6 +991,28 @@
 					{/each}
 				</div>
 			</fieldset>
+			{#if editingUser.is_owner}
+				<!-- What Owner means, visible on touch (not only the badge's title). -->
+				<p class="modal-hint" data-testid="owner-help">{m('admin.users.ownerHelp')}</p>
+			{/if}
+			{#if canClaimFrom(editingUser)}
+				{@const owner = editingUser}
+				<fieldset class="action-fieldset" data-testid="claim-ownership">
+					<legend>{m('admin.users.ownership.legend')}</legend>
+					<p class="modal-hint">{m('admin.users.claim.hint', { name: owner.full_name })}</p>
+					<RowAction onclick={openClaim}>{m('admin.users.claim.action')}</RowAction>
+				</fieldset>
+			{/if}
+			{#if canTransferTo(editingUser)}
+				{@const target = editingUser}
+				<fieldset class="action-fieldset" data-testid="transfer-ownership">
+					<legend>{m('admin.users.ownership.legend')}</legend>
+					<p class="modal-hint">{m('admin.users.ownership.hint', { name: target.full_name })}</p>
+					<RowAction onclick={() => startTransfer(target)}>
+						{m('admin.users.ownership.transfer')}
+					</RowAction>
+				</fieldset>
+			{/if}
 			<div class="modal-footer">
 				<button type="button" class="btn-cancel" onclick={() => (editingUser = null)}>{m('common.cancel')}</button>
 				<button type="submit" class="btn-primary" disabled={saving}>
@@ -667,6 +1022,74 @@
 		</form>
 	{/if}
 </Modal>
+
+<!-- Claim ownership: an independent admin confirms with their account step-up -->
+<AccountStepUpDialog
+	open={claimDialogOpen}
+	operation="workspace_owner_claim"
+	title={m('admin.users.claim.title')}
+	confirmLabel={m('admin.users.claim.action')}
+	busyLabel={m('admin.users.claim.busy')}
+	danger
+	testId="claim-ownership-dialog"
+	submit={handleClaim}
+	oncancel={() => (claimDialogOpen = false)}
+>
+	<p class="modal-hint">
+		{m('admin.users.claim.body', { name: ownerRow?.full_name ?? '' })}
+	</p>
+</AccountStepUpDialog>
+
+<!-- The owner cancels a claim: one action, with their account step-up -->
+<AccountStepUpDialog
+	open={cancelClaimOpen}
+	operation="workspace_owner_claim_cancel"
+	title={m('admin.users.claim.cancelTitle')}
+	confirmLabel={m('admin.users.claim.cancel')}
+	busyLabel={m('admin.users.claim.cancelBusy')}
+	testId="owner-claim-cancel-dialog"
+	submit={handleCancelClaim}
+	oncancel={() => (cancelClaimOpen = false)}
+>
+	<p class="modal-hint">
+		{m('admin.users.claim.cancelBody', { claimant: ownerClaim?.claimant_name ?? '' })}
+	</p>
+</AccountStepUpDialog>
+
+<!-- The owner's own new address: their account step-up -->
+<AccountStepUpDialog
+	open={ownerEmailChange !== null}
+	operation="workspace_owner_account"
+	title={m('admin.users.ownerEmail.title')}
+	confirmLabel={m('admin.users.ownerEmail.confirm')}
+	busyLabel={m('admin.users.ownerEmail.busy')}
+	testId="owner-email-dialog"
+	submit={submitOwnerEmail}
+	oncancel={() => (ownerEmailChange = null)}
+>
+	<p class="modal-hint">
+		{m('admin.users.ownerEmail.body', { email: ownerEmailChange?.changes.email ?? '' })}
+	</p>
+</AccountStepUpDialog>
+
+<!-- Transfer ownership: the owner confirms with their account step-up -->
+<AccountStepUpDialog
+	open={transferTarget !== null}
+	operation="workspace_owner_transfer"
+	title={transferTarget ? m('admin.users.transfer.title', { name: transferTarget.full_name }) : ''}
+	confirmLabel={m('admin.users.transfer.confirm')}
+	busyLabel={m('admin.users.transfer.busy')}
+	danger
+	testId="transfer-ownership-dialog"
+	submit={handleTransfer}
+	oncancel={() => (transferTarget = null)}
+>
+	{#if transferTarget}
+		<p class="modal-hint">
+			{m('admin.users.transfer.body', { name: transferTarget.full_name, email: transferTarget.email })}
+		</p>
+	{/if}
+</AccountStepUpDialog>
 
 <style>
 	/* Panel-specific styling; shared design-system CSS lives in app.css. */
@@ -691,7 +1114,9 @@
 	   against the real rows, sliding every column sideways as the users
 	   landed. The predictable columns get widths sized to their widest
 	   content in the longest locale (Roles to two badges, actions to es
-	   "Desactivar" + "Cerrar todas las sesiones" + "Eliminar" on one line);
+	   "Desactivar" + "Cerrar todas las sesiones" + "Quitar del espacio" on
+	   one line). Transfer ownership lives in the edit dialog, not here: a
+	   fourth row action pushed the table past a 1666px window's region;
 	   Name and Email share the rest, and the table's
 	   `min-width` keeps them readable — past it the table scrolls inside its
 	   region (frontend/docs/ui-patterns.md § Data tables). */
@@ -743,6 +1168,36 @@
 		border-radius: 8px;
 		background: var(--accent-tint);
 		color: var(--accent-on-tint);
+	}
+
+	.owner-claim-pending {
+		display: flex;
+		flex-wrap: wrap;
+		align-items: center;
+		gap: 0.5rem 1rem;
+		margin: 0 0 0.75rem;
+		padding: 0.6rem 0.9rem;
+		border: 1px solid var(--border);
+		border-left: 4px solid var(--warning);
+		border-radius: 6px;
+		background: var(--surface);
+	}
+
+	.owner-claim-pending p {
+		margin: 0;
+	}
+
+	/* The owner marker is the shared `Badge`; its wrapper only spaces it
+	   from the name and carries the `owner-badge` e2e hook. */
+	.owner-mark {
+		margin-left: 8px;
+		vertical-align: middle;
+	}
+
+	.owner-named-by {
+		display: block;
+		font-size: 0.8rem;
+		color: var(--text-muted);
 	}
 
 	.email-cell {
@@ -808,6 +1263,16 @@
 		background: var(--danger);
 	}
 
+	.status-dot.pending::before {
+		background: var(--warning);
+	}
+
+	.sub-note {
+		display: block;
+		font-size: 0.78rem;
+		color: var(--text-muted);
+	}
+
 	/* --- Modal extras --- */
 
 	.modal input:focus {
@@ -859,7 +1324,8 @@
 		cursor: pointer;
 	}
 
-	.reset-password {
+	/* A dialog section holding one action button under its hint. */
+	.action-fieldset {
 		display: flex;
 		flex-direction: column;
 		align-items: flex-start;

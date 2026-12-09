@@ -713,11 +713,14 @@ link = invoice_url(org.slug, org.settings, invoice.id)  # f"{base}/invoices?id=<
 `tenant_base_url` reads two sources, in order:
 
 1. **the per-org override** `Organization.settings.brand.tenant_url_template`,
-   managed by `GET`/`PUT /api/organization/branding` (field
-   `tenant_url_template`, nullable string; GET readable by any authed user,
-   admin-only mutate, audited on the existing PII-free
+   honoured only when `brand.tenant_url_template_operator_set` is true. It is
+   operator-set (decisions §703): `scripts/set_tenant_url_template.py` stores
+   the value and the marker once the customer's host is confirmed. `GET
+   /api/organization/branding` shows it to any authed user; an admin's `PUT`
+   may keep it unchanged or clear it (`null`), and a new value is a 422
+   `tenant_url_template_operator_only`; audited on the PII-free
    `organization.branding_updated` row as the boolean `tenant_url_template_set`
-   — the URL itself is never written to the trail); then
+   — the URL itself is never written to the trail; then
 2. **the global** `FEOH_TENANT_URL_TEMPLATE`.
 
 `{slug}` is **optional in the per-org value** and structural in the global one:

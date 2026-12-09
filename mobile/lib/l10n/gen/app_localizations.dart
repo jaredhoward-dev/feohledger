@@ -3882,6 +3882,12 @@ abstract class AppLocalizations {
   /// **'The ERP credentials couldn\'t be opened just now. Retry in a few minutes; if it keeps failing, tell an administrator.'**
   String get erpRefusalCredentialsUnavailable;
 
+  /// No description provided for @erpRefusalCredentialSuspended.
+  ///
+  /// In en, this message translates to:
+  /// **'The ERP credentials are paused because the person who last set them can no longer vouch for them, so nothing was sent. The workspace\'s owner or one of its own admins confirms them on Suspended settings, then retry.'**
+  String get erpRefusalCredentialSuspended;
+
   /// No description provided for @erpRefusalPeriodClosed.
   ///
   /// In en, this message translates to:
@@ -5931,6 +5937,18 @@ abstract class AppLocalizations {
     String amount,
     String marker,
   );
+
+  /// No description provided for @exceptionDescriptionErpPaymentWritebackDeferred.
+  ///
+  /// In en, this message translates to:
+  /// **'{erp} has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.'**
+  String exceptionDescriptionErpPaymentWritebackDeferred(String erp);
+
+  /// No description provided for @exceptionDescriptionErpPaymentWritebackDeferredUnnamed.
+  ///
+  /// In en, this message translates to:
+  /// **'Your ERP has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.'**
+  String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed;
 
   /// No description provided for @exceptionDescriptionErpPaymentVoidWritebackFailed.
   ///

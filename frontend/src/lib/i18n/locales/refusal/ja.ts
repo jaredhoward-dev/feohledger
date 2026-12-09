@@ -49,17 +49,17 @@ export const messages = {
 	'refusal.partnerCapabilityRequired':
 		"このワークスペースにはパートナーアクセスがありません。管理者が組織設定 → パートナーアクセスで有効にできます。",
 	'refusal.partnerLinkingDisabled':
-		'このプラットフォームではパートナー連携がまだ有効になっていないため、リンクコードを生成できません。サポートにお問い合わせください。',
+		"このプラットフォームではパートナー連携がまだ有効になっていないため、リンクコードを生成できません。サポート（{supportEmail}）にお問い合わせください。",
 	'refusal.partnerChildLimitReached':
-		"このワークスペースは作成できる顧客ワークスペース（{limit} 件）をすべて作成済みです。上限を引き上げるにはサポートにお問い合わせください。",
+		"このワークスペースは作成できる顧客ワークスペース（{limit} 件）をすべて作成済みです。上限を引き上げるにはサポート（{supportEmail}）にお問い合わせください。",
 	'refusal.partnerAccessChildWorkspace':
-		"このワークスペースはパートナーが管理しているため、パートナーになることはできません。事務所専用のパートナーワークスペースが必要な場合はサポートにお問い合わせください。",
+		"このワークスペースはパートナーが管理しているため、パートナーになることはできません。事務所専用のパートナーワークスペースが必要な場合はサポート（{supportEmail}）にお問い合わせください。",
 	'refusal.partnerChildIsPartner':
 		"そのワークスペース自体にパートナーアクセスがあるため、顧客として連携できません。",
 	'refusal.partnerLinkCycle':
 		"そのワークスペースはこのワークスペースを管理しているため、その顧客として連携できません。",
 	'refusal.partnerAccessProvisionedWorkspace':
-		"このワークスペースはパートナーが作成したため、パートナーになることはできません。事務所専用のパートナーワークスペースが必要な場合はサポートにお問い合わせください。",
+		"このワークスペースはパートナーが作成したため、パートナーになることはできません。事務所専用のパートナーワークスペースが必要な場合はサポート（{supportEmail}）にお問い合わせください。",
 	'refusal.partnerLinkUnknownPartner':
 		"そのアドレスのパートナーワークスペースはありません。パートナーに確認してください。サインインするアドレスの最初の部分です。",
 	'refusal.partnerLinkFromPartner':
@@ -208,6 +208,14 @@ export const messages = {
 	'refusal.accountSharedWithOtherWorkspaces': "この方のサインインは別のワークスペースと共有されているため、本人しか変更できません。",
 	'refusal.workspaceRequired': "このアカウントは複数のワークスペースに所属しています。各ワークスペースのページでサインインしてください。",
 	'refusal.signupEmailHasWorkspace': "このメールアドレスには FeohLedger のワークスペースがすでにあります。{url} でサインインしてください。",
+	'refusal.signupEmailHasAccountContinue': "このメールアドレスには FeohLedger のアカウントがすでにあります。そのアカウントでサインインして、同じアカウントでこのワークスペースを作成してください。",
+	'refusal.invitationInvalid': "この招待は使用できません。期限切れ、取り消し済み、承諾済みのいずれかか、サインイン中のアドレスとは別のアドレスに送られた招待です。",
+	'refusal.partnerRoleNeedsChildAdmin': "このワークスペースはリンクコードでパートナーアカウントに参加したため、そこで管理者・買掛金マネージャー・CFO を誰にするかは、そのワークスペースの管理者が決めます。この方は買掛金担当者として招待してください。参加後に、そのワークスペースの管理者がロールを変更できます。",
+	'refusal.partnerMemberRemovedByWorkspace': "このワークスペース自身がこの方を削除したため、再追加できるのはその管理者だけです。",
+	'refusal.tenantUrlTemplateOperatorOnly': "メールのリンクに使うアドレスは、ドメインの確認後に FeohLedger サポートが設定します。変更はサポート（{supportEmail}）にご連絡ください。消去するとプラットフォームのアドレスが使われます。",
+	'refusal.signupEmailAccountRemoved': "このメールアドレスの FeohLedger アカウントは、もうどのワークスペースでも使われていません。削除したワークスペースに再追加を依頼するか、別のアドレスで登録してください。",
+	'refusal.membershipLeaveOnlyWorkspace': "これはアカウントが所属する唯一のワークスペースのため、退出できません。管理者に削除を依頼するか、ワークスペースを閉鎖してください。",
+	'refusal.partnerMemberAlreadyInChild': "この方はすでにそのワークスペースのメンバーです。そこでのロールは、そのワークスペースの管理者が変更します。",
 	'refusal.signupEmailHasWorkspaceNoLink': "このメールアドレスには FeohLedger のワークスペースがすでにあります。ご自身のワークスペースのページでサインインしてください。",
 	'refusal.slugRequired': "ワークスペースアドレスを入力してください。",
 	'refusal.slugFormat': "ワークスペースアドレスは3〜30文字で、英小文字・数字・ハイフンを使い、英字で始めてください。",
@@ -223,7 +231,7 @@ export const messages = {
 	'refusal.signupEmailSendFailed': "確認メールを送信できませんでした。もう一度お試しください。",
 	'refusal.signupLinkInvalid': "この確認リンクは無効か、有効期限が切れています。もう一度サインアップしてください。",
 	'refusal.signupUnavailable': "ワークスペースの作成は一時的に利用できません。しばらくしてからもう一度お試しください。",
-	'refusal.signupProvisioningFailed': "ワークスペースの作成中に問題が発生しました。サポートにお問い合わせください。",
+	'refusal.signupProvisioningFailed': "ワークスペースの作成中に問題が発生しました。サポート（{supportEmail}）にお問い合わせください。",
 	'refusal.legalAcceptanceRequired': "続行するには、現行の利用規約とプライバシーポリシーに同意してください。",
 	'refusal.privacyAcknowledgementRequired': "続行するには、現行のプライバシーポリシーを読んだことを確認してください。",
 	// The shared limiter's 429 (`services/rate_limit.py`, `rate_limited`): the wait,
@@ -292,7 +300,7 @@ export const messages = {
 	'refusal.commerceUnknownProvider': "そのコマースプラットフォームには対応していません。",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.
-	'refusal.ssoEmailInOtherWorkspace': "このメールアドレスは別のワークスペースのアカウントで既に使用されているため、ここではサインインできません。ご自身のワークスペースのページでサインインするか、このワークスペースの管理者に、ID プロバイダーが別のアドレスを使うよう依頼してください。",
+	'refusal.ssoEmailInOtherWorkspace': "このメールアドレスは別のワークスペースのアカウントのものなので、このワークスペースのシングルサインオンでは使えません。ご自身のワークスペースのページでサインインしてください。ここでも作業するには、このワークスペースの管理者に招待を依頼し、サインインした状態で招待を承諾してください。",
 	// The other SSO / SAML sign-in refusals (decisions §359): the identity refusals the
 	// OIDC callback and the SAML bridge both state, and the SAML bridge's one sentence for
 	// every response it could not verify (never more specific than that).
@@ -304,7 +312,7 @@ export const messages = {
 	'refusal.samlLoginUnverified': "SAML サインインを検証できませんでした。もう一度サインインしてください。",
 	'refusal.samlNotConfigured': "このワークスペースでは SAML サインインが設定されていません。",
 	'refusal.emailInThisWorkspace': "このメールアドレスのユーザーは、このワークスペースに既に存在します。",
-	'refusal.emailInOtherWorkspace': "このメールアドレスには別のワークスペースのアカウントが既にあります。1 つのアドレスは 1 つのワークスペースにしか所属できないため、この方には別のアドレスを使用してください。その方がもう別のワークスペースを使用していない場合は、そのワークスペースの管理者が閉鎖するとアドレスが解放されます。",
+	'refusal.emailInOtherWorkspace': "このメールアドレスはすでに別の FeohLedger アカウントのものなので、この方をそのアドレスに変更することはできません。そのアドレスを使う方を追加するには、新しいユーザーとして追加してください。招待が送られ、承諾すると参加します。",
 	'refusal.emailCheckThrottled': "このワークスペースで最近入力されたアドレスのうち、別のワークスペースに既に属していたものが多すぎるため、ユーザーの追加とメールアドレスの変更を最大 1 時間停止しています。しばらくしてからもう一度お試しください。",
 	'refusal.setPasswordLinkUnavailable':
 		"現在パスワード設定リンクを発行できないため、何も変更されていません。しばらくしてから再試行してください。",
@@ -339,14 +347,14 @@ export const messages = {
 	'refusal.invoiceRecallOneAtATime': "承認の取り消しは理由を添えて1件ずつ行います。請求書の「承認を取り消す」を使用してください。",
 	'refusal.invoiceBulkRefused': "この請求書を{status}に変更できませんでした。",
 	'refusal.workspaceCloseConfirmationMismatch': "閉鎖することを確認するため、このワークスペースのアドレスを表示どおり正確に入力してください。",
-	'refusal.workspaceCloseRefused': "このワークスペースには保管が必要な記録または他のユーザーのアカウントがあるため、ここでは閉鎖できません。閉鎖するにはサポートにお問い合わせください。",
+	'refusal.workspaceCloseRefused': "このワークスペースには保管が必要な記録または他のユーザーのアカウントがあるため、ここでは閉鎖できません。閉鎖するにはサポート（{supportEmail}）にお問い合わせください。",
 	'refusal.workspaceCloseActorNotAdmin': "このワークスペースを閉鎖できるのは、有効な管理者だけです。",
 	'refusal.signupSlugHeld': "このワークスペースアドレスは最近閉鎖されたワークスペースのもので、しばらくの間使用できません。別のアドレスを選択してください。",
 	'refusal.workspaceCloseInProgress': "このワークスペースは既に閉鎖処理中です。",
 	'refusal.credentialBlockUnopenable': "このセクションの保存済み認証情報を開けなくなったため、何も保存されませんでした。管理者が消去し、それぞれを再入力できます。",
 	'refusal.cardWebhookSecretFormat': "これは Lithic の Webhook 署名シークレットではありません。「whsec_」で始まる必要があります。Lithic のダッシュボードから Webhook の署名シークレットをコピーしてください。何も保存されていません。",
 	'refusal.workspaceCloseAuditUnavailable': "監査記録を保存できなかったため、現在ワークスペースを閉鎖できませんでした。何も削除されていません。数分後にもう一度お試しください。",
-	'refusal.workspaceCloseIncomplete': "ワークスペースの閉鎖が完了しませんでした。もう一度お試しください。再び失敗する場合はサポートにお問い合わせください。",
+	'refusal.workspaceCloseIncomplete': "ワークスペースの閉鎖が完了しませんでした。もう一度お試しください。再び失敗する場合はサポート（{supportEmail}）にお問い合わせください。",
 	'refusal.csvInvoiceNumberMatchesExisting': "請求書番号 {number} は、書式の違いを除くとこの仕入先の既存の請求書 {existing} と同じため、インポートされませんでした。番号を修正するか、本当に別の請求書であれば手動で入力してください。",
 	'refusal.csvInvoiceNumberMatchesRow': "請求書番号 {number} は、書式の違いを除くとこの仕入先の {row} 行目の {other} と同じため、インポートされませんでした。",
 	'refusal.csvInvoiceNumberMatchesOtherEntity': "請求書番号 {number} は、書式の違いを除くと別のエンティティにあるこの仕入先の請求書と同じため、インポートされませんでした。",
@@ -471,4 +479,32 @@ export const messages = {
 	'erpRefusal.currencyBlocksExport': "この請求書には有効な通貨がありません。ERP に送信する前に通貨を設定してください。",
 	'erpRefusal.cardBlocksExport': "この請求書の支払いにバーチャルカードが発行されています。ERP に送信する前に、カードを取り消してください。",
 	'erpRefusal.cardBlocksExportPossiblyPosted': "この請求書の支払いにバーチャルカードが発行されており、以前の送信で ERP に請求書が既に作成されている可能性があります。ERP を確認し、そちらでも支払われないようにしてください。",
+	'refusal.workspaceOwnerProtected': "ワークスペースのオーナーは、削除、無効化、管理者ロールの解除ができません。先にオーナー権限を譲渡してください。オーナーが退職している場合は、管理者がオーナー権限を申請できます。",
+	'refusal.workspaceOwnerOnly': "この操作はワークスペースのオーナーだけが行えます。",
+	'refusal.workspaceOwnerAlready': "この人は既にワークスペースのオーナーです。",
+	'refusal.workspaceHasAdmin': "このワークスペースには既に管理者がいるため、この方法で管理者アクセスを復元することはできません。必要なアクセスは管理者に依頼してください。",
+	'refusal.ownerRecoveryInvalid': "この確認リンクは使用できません。期限切れか使用済みであるか、別のワークスペースまたはアカウント用のリンクです。",
+	'refusal.accountStepUpRequired': "続行するには本人確認が必要です。パスワードと、アカウントに設定されていれば認証アプリの現在のコードまたはパスキーを使用してください。",
+	'refusal.workspaceOwnerHandoverPending': "このワークスペースは、指定されたオーナーが招待を承諾するのを待っています。承諾するとオーナー権限がその人に移ります。",
+	'refusal.workspaceOwnerInvitationProtected': "この招待は受け取った人をワークスペースのオーナーにするため、取り消したり別のアドレスに変更したりできません。代わりに再送してください。",
+	'refusal.partnerOwnerEmailIsCaller': "ご自身ではなく、クライアント側のオーナーを指定してください。",
+	'refusal.ownerClaimOpen': "このワークスペースには、すでにオーナー権限の申請が出ています。同時に出せる申請は 1 件だけです。",
+	'refusal.ownerClaimNotAllowed': "オーナー権限を申請できるのは、ワークスペース自身の管理者だけです。パートナーのスタッフが追加した管理者は申請できません。",
+	'refusal.ownerClaimNone': "このワークスペースには、出ているオーナー権限の申請はありません。",
+	'refusal.ownerClaimCooldown': "オーナーが最近オーナー権限の申請を取り消したため、まだ新しい申請はできません。数日後にもう一度お試しください。",
+	'refusal.ownerClaimWithdrawnCooldown': "最近オーナー権限の申請を取り下げたため、まだ新しい申請はできません。数日後にもう一度お試しください。",
+	'refusal.ownerClaimCancelLimit': "最近オーナー権限の申請を何度も取り消しており、このワークスペースの管理者でもないため、この申請は取り消せません。申請者が取り下げない限り、期限になるとオーナー権限は申請者に移ります。",
+	'refusal.partnerOwnerEmailIsStaff': "クライアント側のオーナーを指定してください。このアドレスは、あなたの事務所のワークスペースのメンバーのものです。",
+	'refusal.independentAdminRequired': "これを確認できるのは、ワークスペースのオーナーまたはワークスペース自身の管理者だけです。パートナーのチームが追加した管理者はできません。",
+	'refusal.adminAlreadyIndependent': "この人はすでにワークスペース自身の管理者として扱われています。",
+	'refusal.configReconfirmRequiresIndependent': "この設定を再確認できるのは、ワークスペースのオーナーまたはワークスペース自身の管理者だけです。",
+	'refusal.partnerOwnerAlreadyJoined': "このワークスペースのオーナーはすでに参加しているため、送信するリンクはありません。",
+	'refusal.partnerOwnerNotNameable': "ここでオーナーを指定できるのは、貴社が作成し、オーナーも保留中のオーナー招待もないクライアントのワークスペースだけです。",
+	'refusal.workspaceOwnerAccountProtected': "オーナー自身のメールアドレスの変更、パスワードのリセット、セッションの終了は、ワークスペースのオーナー本人だけが行えます。",
+	'refusal.workspaceOwnerConfirmed': "このワークスペースがご自身のものであることは確認済みです。",
+	'refusal.ownerConfirmPartnerHeld': "このワークスペースへのアクセスはパートナー経由のため、ご自身のものとして確認できません。顧客側の担当者がオーナーになった後に確認します。",
+	'refusal.ownerTransferTargetHeld': "このメンバーのロールは、ワークスペースが確認するまで保留中です。先に「ユーザー」ページで確認してから、オーナーにしてください。",
+	'refusal.partnerMemberNotConfirmable': "この人のアクセスはパートナー経由のため、ワークスペース自身のメンバーとして扱えません。必要ならご自身で招待してください。",
+	'refusal.credentialSuspended': "最後に設定した人が保証できなくなったため、このプロバイダーの認証情報は一時停止中です。ワークスペースのオーナーまたは自身の管理者が、先に「一時停止中の設定」で確認してください。何も送信されていません。",
+	'erpRefusal.credentialSuspended': "最後に設定した人が保証できなくなったため ERP の認証情報は一時停止中で、何も送信されていません。オーナーまたは自身の管理者が「一時停止中の設定」で確認してから、再試行してください。",
 } satisfies RefusalMessages;

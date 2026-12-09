@@ -44,6 +44,8 @@ export interface ProviderCredentialStatus {
 	qms?: string[];
 	peppol?: string[];
 	punchout?: string[];
+	/** Blocks suspended until the owner or an independent admin confirms them (§703). */
+	paused_blocks?: string[];
 }
 
 export interface ProviderCredentialUpdate {

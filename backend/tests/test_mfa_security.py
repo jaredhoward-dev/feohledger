@@ -34,6 +34,11 @@ from joserfc.jwk import OctKey
 
 from app.config import settings
 from app.utils import jwt_hs256
+from tests.members import membership_double
+
+#: A membership its person has already signed in through (#614 Phase 3: the
+#: first sign-in stamps `accepted_at`, which the auth resolver reads).
+_JOINED = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 class _FakeRedis:
@@ -454,8 +459,13 @@ async def test_org_required_mfa_does_not_short_circuit_to_access_token(fake_redi
     )
 
     # Its home membership (#614 Phase 2): what the sign-in enters.
-    membership = SimpleNamespace(
-        id=uuid.uuid4(), user_id=user_id, organization_id=org_id, is_active=True, roles=[]
+    membership = membership_double(
+        id=uuid.uuid4(),
+        user_id=user_id,
+        organization_id=org_id,
+        is_active=True,
+        roles=[],
+        accepted_at=_JOINED,
     )
     result_user = MagicMock()
     result_user.scalar_one_or_none = MagicMock(return_value=user)

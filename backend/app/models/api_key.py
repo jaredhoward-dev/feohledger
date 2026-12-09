@@ -60,6 +60,11 @@ class ApiKey(Base, TimestampMixin):
     # Soft-revoke: a non-null timestamp means the key is dead. We never delete
     # the row so the prefix + audit history stay resolvable.
     revoked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Who minted it (#614 Phase 3): a partner staffer's keys in a client
+    # workspace are revoked when their partner access there ends (§703).
+    # NULL for keys minted before this was recorded. Not a foreign key: the
+    # record outlives the account.
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
 
 
 class ApiKeyUsage(Base, TimestampMixin):

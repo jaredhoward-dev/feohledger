@@ -3,8 +3,13 @@ import type { Locator, Page } from '@playwright/test';
 import { NAV } from '#lib/nav.ts';
 import { CARD_STATUSES } from '#lib/types/payment.ts';
 
-import { expect, stubPartnerCapability, test } from '../fixtures/helpers';
+import { escapeRegExp, expect, stubPartnerCapability, test } from '../fixtures/helpers';
 import { exceptionSummary } from '../exceptions/summary';
+import { messages as deSettings } from '#lib/i18n/locales/settings/de.ts';
+import { messages as esSettings } from '#lib/i18n/locales/settings/es.ts';
+import { messages as frSettings } from '#lib/i18n/locales/settings/fr.ts';
+import { messages as jaSettings } from '#lib/i18n/locales/settings/ja.ts';
+import { messages as ptBRSettings } from '#lib/i18n/locales/settings/pt-BR.ts';
 
 /**
  * A list page must not move under the reader when its data lands.
@@ -338,6 +343,16 @@ const LOCALE_SIZED_VIEWS: (ListPage & { fixedTable: string; label: string })[] =
  */
 const OVERFLOW_LOCALES = ['de', 'es', 'fr', 'pt-BR', 'ja'] as const;
 
+/** Each overflow locale's partner-row "Detach" label: the button is found by
+ *  its accessible name, not by its place in the row. */
+const PARTNER_DETACH_LABEL: Record<(typeof OVERFLOW_LOCALES)[number], string> = {
+	de: deSettings['admin.partner.row.detach'],
+	es: esSettings['admin.partner.row.detach'],
+	fr: frSettings['admin.partner.row.detach'],
+	'pt-BR': ptBRSettings['admin.partner.row.detach'],
+	ja: jaSettings['admin.partner.row.detach']
+};
+
 /**
  * Sidebar destinations deliberately outside the budget, each with its reason.
  * A list page belongs in `LIST_PAGES`, not here: a page whose table the e2e
@@ -479,6 +494,26 @@ const PAGE_FIXTURES: Record<string, (page: Page) => Promise<void>> = {
 				route.request().method() === 'GET'
 					? route.fulfill({ json: PARTNER_OVERVIEW })
 					: route.fallback()
+		);
+		await page.route(
+			(url) => url.pathname === '/api/partner/invitations',
+			(route) => route.fulfill({ json: [] })
+		);
+		await page.route(
+			(url) => url.pathname.endsWith('/detach-preview'),
+			(route) =>
+				route.fulfill({
+					json: {
+						members_ending: 2,
+						members: [
+							{ full_name: 'Bea Bookkeeper', email: 'bea@firm.test' },
+							{ full_name: 'Carl Clerk', email: 'carl@firm.test' }
+						],
+						child_name: 'Client',
+						invitations_pending: 1,
+						leaves_no_admin: false
+					}
+				})
 		);
 	}
 };
@@ -1098,10 +1133,19 @@ test.describe('fixed list tables fit their longest locale', () => {
 				}
 				if (href === '/admin/partner') {
 					await expect(table.locator('tbody tr')).toHaveCount(PARTNER_OVERVIEW.children.length);
-					// Arm the first Detach: its confirm label is the widest thing an
-					// actions cell holds (fr "Confirmer le détachement").
-					await table.locator('td.actions button').first().click();
-					await expect(table.locator('td.actions button.armed')).toHaveCount(1);
+					// The first row's Detach, found by its localized name, opens the
+					// confirmation that states what ends (admin review U4); the row
+					// itself never changes width, so the cell is measured at rest.
+					await table
+						.locator('tbody tr')
+						.first()
+						.getByRole('button', {
+							name: new RegExp(escapeRegExp(PARTNER_DETACH_LABEL[locale]))
+						})
+						.click();
+					await expect(page.getByTestId('detach-consequences')).toBeVisible();
+					await page.keyboard.press('Escape');
+					await expect(page.getByTestId('detach-confirm')).toHaveCount(0);
 				}
 				if (label === '/payments cards') {
 					for (const status of CARD_STATUSES) {

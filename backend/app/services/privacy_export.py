@@ -591,7 +591,7 @@ async def _plan_user(
             }
             for platform, entry in sorted((user.device_tokens or {}).items())
         ],
-        "roles": [r.name for r in user.roles],
+        "roles": [r.name for r in user.granted_roles],
         # Passkey METADATA. `credential_id` and `public_key` are withheld: they
         # are the authenticator's handle and verification key, they identify the
         # subject's physical device, and neither is information the subject

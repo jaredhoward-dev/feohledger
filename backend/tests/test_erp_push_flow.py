@@ -58,6 +58,10 @@ from app.services.erp import (
     send_to_erp_internal,
 )
 
+# Every push first asks whether the ERP credential is suspended (decisions
+# §703), a control-plane query a mocked session cannot answer.
+pytestmark = pytest.mark.usefixtures("credentials_not_suspended")
+
 _UNSET = object()
 
 

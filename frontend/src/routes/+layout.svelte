@@ -16,7 +16,9 @@
 	import { notificationStore } from '#lib/stores/notifications.svelte.ts';
 	import { goto } from '$app/navigation';
 	import { page } from '$app/state';
-	import { hasTenantContext } from '#lib/tenant.ts';
+	import { hasTenantContext, isVanityHost } from '#lib/tenant.ts';
+	import type { CustomDomainStatus } from '#lib/api/suspendedConfig.ts';
+	import type { Component } from 'svelte';
 	import { SHELL_NARROW_QUERY } from '#lib/breakpoints.ts';
 	import { browser } from '$app/env';
 	import { initLocale, m } from '#lib/i18n/store.svelte.ts';
@@ -37,6 +39,46 @@
 	// slug rendered the marketing Landing page to a customer on their own
 	// domain. The slug itself is never needed here; `#lib/api` attaches it.
 	let hasTenant = $state<boolean | undefined>(undefined);
+	// On a workspace's own (vanity) domain: whether that domain is paused
+	// (decisions §703). Asked once, on a vanity host only; a failed check
+	// leaves the page as it was.
+	let domainStatus = $state<CustomDomainStatus | null>(null);
+	// Its page, loaded only when the domain is paused: no other visitor
+	// downloads it (the shell's bundle budget).
+	let DomainPausedPage = $state<Component<{ platformUrl: string | null }> | null>(null);
+	$effect(() => {
+		if (!browser || !isVanityHost()) return;
+		import('#lib/api/suspendedConfig.ts')
+			.then(({ getCustomDomainStatus }) => getCustomDomainStatus())
+			.then(async (status) => {
+				if (status.paused) {
+					DomainPausedPage = (await import('#lib/components/auth/DomainPausedPage.svelte'))
+						.default;
+				}
+				domainStatus = status;
+			})
+			.catch(() => {});
+	});
+
+	// The workspace-state notices (decisions §703), loaded only when
+	// `/api/auth/me` says one applies: most sessions never need them.
+	const noticeNeeded = $derived(
+		!!auth.user &&
+			(auth.user.workspace_without_admin === true ||
+				auth.user.can_recover_admin === true ||
+				(auth.user.suspended_config_count ?? 0) > 0 ||
+				!!auth.user.owner_claim_by ||
+				auth.user.owner_confirmation_needed === true ||
+				(auth.user.held_roles?.length ?? 0) > 0)
+	);
+	let WorkspaceNotices = $state<Component | null>(null);
+	$effect(() => {
+		if (!noticeNeeded || WorkspaceNotices) return;
+		import('#lib/components/layout/WorkspaceNotices.svelte').then(
+			(mod) => (WorkspaceNotices = mod.default),
+			() => {}
+		);
+	});
 
 	// Detect + apply the visitor's UI language once on first client mount
 	// (stored choice → navigator.languages → English). This also sets the
@@ -104,6 +146,8 @@
 
 	$effect(() => {
 		if (!hasTenant) return;
+		// A paused custom domain shows its own page: nowhere to send anyone.
+		if (domainStatus?.paused) return;
 
 		const path = page.url.pathname;
 
@@ -242,6 +286,8 @@
 	{@render children()}
 {:else if hasTenant === undefined}
 	<!-- SSR / hydration: tenant not resolved yet, render nothing to avoid flash -->
+{:else if domainStatus?.paused && DomainPausedPage}
+	<DomainPausedPage platformUrl={domainStatus.platform_url} />
 {:else if page.url.pathname.startsWith(PORTAL_PREFIX)}
 	{@render children()}
 {:else if hasTenant && page.url.pathname === FIND_WORKSPACE}
@@ -284,6 +330,7 @@
 			style="margin-left: {sidebar.collapsed || sidebar.narrow ? 60 : 220}px"
 		>
 			<SectionTabs />
+			{#if WorkspaceNotices}<WorkspaceNotices />{/if}
 			{@render children()}
 		</main>
 	</div>

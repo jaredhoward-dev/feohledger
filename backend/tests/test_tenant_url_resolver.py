@@ -165,7 +165,12 @@ def test_falls_back_to_the_global_template(global_template):
 
 
 def test_per_org_override_wins(global_template):
-    settings_json = {"brand": {"tenant_url_template": "https://ap.acmecorp.com"}}
+    settings_json = {
+        "brand": {
+            "tenant_url_template": "https://ap.acmecorp.com",
+            "tenant_url_template_operator_set": True,
+        }
+    }
     assert tenant_base_url("acme", settings_json) == "https://ap.acmecorp.com"
 
 
@@ -175,7 +180,12 @@ def test_per_org_value_without_slug_is_used_verbatim(global_template):
     This is the whole point of the override: `{slug}` is optional here, unlike
     the global template where it is structural.
     """
-    settings_json = {"brand": {"tenant_url_template": "https://pay.acmecorp.com/ap"}}
+    settings_json = {
+        "brand": {
+            "tenant_url_template": "https://pay.acmecorp.com/ap",
+            "tenant_url_template_operator_set": True,
+        }
+    }
     assert tenant_base_url("acme", settings_json) == "https://pay.acmecorp.com/ap"
     # …and nothing of the platform template survives.
     assert "app.example.com" not in tenant_base_url("acme", settings_json)
@@ -184,16 +194,31 @@ def test_per_org_value_without_slug_is_used_verbatim(global_template):
 def test_per_org_value_with_slug_is_substituted(global_template):
     """A reseller pointing every child tenant at one vanity apex still gets
     per-tenant hosts — the placeholder works the same way it does globally."""
-    settings_json = {"brand": {"tenant_url_template": "https://{slug}.acmecorp.com"}}
+    settings_json = {
+        "brand": {
+            "tenant_url_template": "https://{slug}.acmecorp.com",
+            "tenant_url_template_operator_set": True,
+        }
+    }
     assert tenant_base_url("acme", settings_json) == "https://acme.acmecorp.com"
 
 
 def test_trailing_slash_is_normalised_off(global_template):
     """Call sites append `/portal`, `/invoices/<id>`, `/login/reset-password`.
     A trailing slash surviving here is how a link comes out with `//`."""
-    settings_json = {"brand": {"tenant_url_template": "https://ap.acmecorp.com/"}}
+    settings_json = {
+        "brand": {
+            "tenant_url_template": "https://ap.acmecorp.com/",
+            "tenant_url_template_operator_set": True,
+        }
+    }
     assert tenant_base_url("acme", settings_json) == "https://ap.acmecorp.com"
-    monkey = {"brand": {"tenant_url_template": "https://ap.acmecorp.com///"}}
+    monkey = {
+        "brand": {
+            "tenant_url_template": "https://ap.acmecorp.com///",
+            "tenant_url_template_operator_set": True,
+        }
+    }
     assert tenant_base_url("acme", monkey) == "https://ap.acmecorp.com"
 
 
@@ -208,7 +233,15 @@ def test_unconfigured_global_template_yields_empty(monkeypatch):
     assert tenant_base_url("acme", {"brand": {}}) == ""
     # …but a per-org override still answers when the global one is blank.
     assert (
-        tenant_base_url("acme", {"brand": {"tenant_url_template": "https://ap.acmecorp.com"}})
+        tenant_base_url(
+            "acme",
+            {
+                "brand": {
+                    "tenant_url_template": "https://ap.acmecorp.com",
+                    "tenant_url_template_operator_set": True,
+                }
+            },
+        )
         == "https://ap.acmecorp.com"
     )
 
@@ -240,7 +273,9 @@ def test_unusable_per_org_values_fall_back_rather_than_emit(global_template, bad
     whitespace-carrying value is ignored in favour of the global template
     rather than emitted.
     """
-    settings_json = {"brand": {"tenant_url_template": bad}}
+    settings_json = {
+        "brand": {"tenant_url_template": bad, "tenant_url_template_operator_set": True}
+    }
     assert tenant_base_url("acme", settings_json) == "https://acme.app.example.com"
 
 
@@ -332,7 +367,12 @@ async def test_chat_deep_link_honours_the_per_org_override(monkeypatch):
         return (
             {"enabled": True, "provider": "mock"},
             "acme",
-            {"brand": {"tenant_url_template": "https://ap.acmecorp.test/"}},
+            {
+                "brand": {
+                    "tenant_url_template": "https://ap.acmecorp.test/",
+                    "tenant_url_template_operator_set": True,
+                }
+            },
         )
 
     with patch.object(nd, "_resolve_org_chat_config", _fake_cfg):
@@ -435,7 +475,12 @@ def test_scanners_ignore_prose():
     assert not substitution_lines(src)
 
 
-_VANITY = {"brand": {"tenant_url_template": "https://ap.acmecorp.example"}}
+_VANITY = {
+    "brand": {
+        "tenant_url_template": "https://ap.acmecorp.example",
+        "tenant_url_template_operator_set": True,
+    }
+}
 
 
 def test_password_reset_url_shapes(monkeypatch):
@@ -467,7 +512,12 @@ def test_invoice_url_is_the_spa_deep_link_form(monkeypatch):
     monkeypatch.setattr(settings, "tenant_url_template", "https://{slug}.app.example.com")
     inv = uuid.uuid4()
     assert invoice_url("acme", None, inv) == f"https://acme.app.example.com/invoices?id={inv}"
-    vanity = {"brand": {"tenant_url_template": "https://ap.acmecorp.test/"}}
+    vanity = {
+        "brand": {
+            "tenant_url_template": "https://ap.acmecorp.test/",
+            "tenant_url_template_operator_set": True,
+        }
+    }
     assert invoice_url("acme", vanity, inv) == f"https://ap.acmecorp.test/invoices?id={inv}"
     # Whatever the caller passes is one query value, never more of the URL.
     assert (
@@ -539,29 +589,54 @@ def test_sign_in_link_prefers_a_registered_custom_domain(monkeypatch):
 
     # Only when asked: every other link keeps following `tenant_url_template`.
     assert sign_in_url("acme", domains) == "https://acme.app.example.com/login"
-    assert sign_in_url("acme", domains, email="a@x.com", prefer_custom_domain=True) == (
-        "https://ap.acmecorp.example/login?email=a%40x.com"
-    )
+    assert sign_in_url(
+        "acme", domains, email="a@x.com", prefer_custom_domain=True, suspended_domains=()
+    ) == ("https://ap.acmecorp.example/login?email=a%40x.com")
     # An explicit per-org template is the tenant's own choice of link base; it wins.
     both = {"brand": {**domains["brand"], **_VANITY["brand"]}}
     both["brand"]["tenant_url_template"] = "https://links.acmecorp.example"
-    assert sign_in_url("acme", both, prefer_custom_domain=True) == (
+    both["brand"]["tenant_url_template_operator_set"] = True
+    assert sign_in_url("acme", both, prefer_custom_domain=True, suspended_domains=()) == (
         "https://links.acmecorp.example/login"
     )
     # A host under the platform's own domain, or junk, is skipped — straight
     # to the slug template when nothing usable is left.
     junk = {"brand": {"custom_domains": ["x.app.example.com", 7, "bad host", "[::1]"]}}
-    assert sign_in_url("acme", junk, prefer_custom_domain=True) == (
+    assert sign_in_url("acme", junk, prefer_custom_domain=True, suspended_domains=()) == (
         "https://acme.app.example.com/login"
     )
     assert sign_in_url(
-        "acme", {"brand": {"custom_domains": "nope"}}, prefer_custom_domain=True
+        "acme",
+        {"brand": {"custom_domains": "nope"}},
+        prefer_custom_domain=True,
+        suspended_domains=(),
     ) == ("https://acme.app.example.com/login")
     # The scheme follows the platform's, so a local http stack stays http.
     monkeypatch.setattr(settings, "tenant_url_template", "http://{slug}.localhost:7777")
-    assert sign_in_url("acme", domains, prefer_custom_domain=True) == (
+    assert sign_in_url("acme", domains, prefer_custom_domain=True, suspended_domains=()) == (
         "http://ap.acmecorp.example/login"
     )
+
+
+def test_sign_in_link_skips_a_suspended_custom_domain(monkeypatch):
+    """A host a partner's leaver registered is suspended (decisions §703) and
+    routes to no workspace, so the sign-in link never points at it; the next
+    live host, or the slug template, is used instead. The caller must say which
+    hosts are suspended whenever it asks for a custom domain."""
+    monkeypatch.setattr(settings, "tenant_url_template", "https://{slug}.app.example.com")
+    domains = {"brand": {"custom_domains": ["ap.acmecorp.example", "pay.acmecorp.example"]}}
+
+    assert sign_in_url(
+        "acme", domains, prefer_custom_domain=True, suspended_domains={"ap.acmecorp.example"}
+    ) == ("https://pay.acmecorp.example/login")
+    assert sign_in_url(
+        "acme",
+        domains,
+        prefer_custom_domain=True,
+        suspended_domains={"ap.acmecorp.example", "pay.acmecorp.example"},
+    ) == ("https://acme.app.example.com/login")
+    with pytest.raises(TypeError):
+        sign_in_url("acme", domains, prefer_custom_domain=True)
 
 
 def test_scanners_flag_a_violation_planted_in_real_app_source():
@@ -573,3 +648,18 @@ def test_scanners_flag_a_violation_planted_in_real_app_source():
     planted = real + drift
     assert template_read_lines(planted, filename="api/signup.py")
     assert substitution_lines(planted, filename="api/signup.py")
+
+
+def test_a_value_without_the_operator_marker_is_ignored(global_template):
+    """The override is operator-set (decisions §703): a stored value the
+    operator did not mark — one an admin saved before the lock-down, or one
+    written straight into the row — builds no link."""
+    unmarked = {"brand": {"tenant_url_template": "https://ap.acmecorp.com"}}
+    assert tenant_base_url("acme", unmarked) == "https://acme.app.example.com"
+    not_true = {
+        "brand": {
+            "tenant_url_template": "https://ap.acmecorp.com",
+            "tenant_url_template_operator_set": "yes",
+        }
+    }
+    assert tenant_base_url("acme", not_true) == "https://acme.app.example.com"

@@ -107,6 +107,21 @@ idp:seed`, then try a user whose email is outside the domain — the callback
 returns 403 and writes an `auth.sso.login.failure` audit row with
 `reason: domain_blocked`.
 
+## Suspended SSO (a partner's leaver configured it)
+
+When a partner's team member who last saved a client workspace's SSO block
+leaves the partner, or the partner detaches the client, the block is suspended
+(decisions §703; `docs/authentication.md` § SSO-only mode). While it is: the
+Keycloak button is gone from the sign-in page, `/api/auth/sso/authorize`
+answers as for an unconfigured tenant, and an `sso_only` workspace accepts
+passwords again. Anyone without a password (a JIT- or SCIM-provisioned user)
+sets one with **Forgot password** on the workspace sign-in page. The SSO panel
+under Organization settings shows "Paused: needs confirmation"; the owner or an
+independent admin confirms it on `/organization/suspended-config` (the dialog
+names the IdP and who last changed it) to restore SSO, or discards it to
+delete the IdP configuration and client secret. Another admin's save leaves it
+paused and says so.
+
 ## Troubleshooting
 
 - **"SSO is not configured correctly."** on authorize — the discovery host and

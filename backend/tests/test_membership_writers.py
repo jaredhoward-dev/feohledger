@@ -28,6 +28,10 @@ ROOTS = (BACKEND / "app", BACKEND / "scripts")
 #: factory) would otherwise pass vacuously.
 EXPECTED_CREATORS = {
     "app/api/admin.py",
+    # A partner naming a new address as the owner of a child it created that
+    # has none (`name_child_owner`, decisions §703): provisioning's new-address
+    # path, for a workspace that already exists.
+    "app/api/partner.py",
     "app/api/scim.py",
     "app/services/identity_provisioning.py",
     "app/services/tenant_provisioning.py",
@@ -97,3 +101,46 @@ def test_every_function_creating_an_account_writes_its_membership():
         "account needs its home membership in the transaction that creates it "
         "(#614 Phase 1, decisions §682)."
     )
+
+
+#: The only modules that may give an EXISTING account a membership in another
+#: workspace (``memberships.add_membership``, #614 Phase 3, decisions §703):
+#: accepting an invitation, and self-service signup by the signed-in account.
+#: A workspace admin, SCIM client, IdP or partner reaching it directly would
+#: put an account into a workspace without the person's consent.
+ADD_MEMBERSHIP_CALLERS = {
+    "app/services/membership_invitations.py",
+    "app/services/tenant_provisioning.py",
+}
+
+
+def test_only_the_consenting_paths_add_a_second_membership():
+    callers = set()
+    for root in ROOTS:
+        for src in sorted(root.rglob("*.py")):
+            tree = ast.parse(src.read_text(), filename=str(src))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call) and _called_name(node) == "add_membership":
+                    callers.add(str(src.relative_to(BACKEND)))
+    assert callers == ADD_MEMBERSHIP_CALLERS, callers
+
+
+def test_only_signup_gives_an_existing_account_a_new_workspace():
+    """`provision_tenant(existing_user_id=...)` makes an existing account the
+    admin of a new workspace; only the account's own signed-in act may pass
+    it (decisions §703): the signup continuation, and a partner's
+    provisioning, which passes the CALLER's own account (the staffer creating
+    the workspace becomes its interim owner when the client's address already
+    has an account; Owner model). Neither passes anyone else's."""
+    callers = set()
+    for root in ROOTS:
+        for src in sorted(root.rglob("*.py")):
+            tree = ast.parse(src.read_text(), filename=str(src))
+            for node in ast.walk(tree):
+                if (
+                    isinstance(node, ast.Call)
+                    and _called_name(node) == "provision_tenant"
+                    and any(k.arg == "existing_user_id" for k in node.keywords)
+                ):
+                    callers.add(str(src.relative_to(BACKEND)))
+    assert callers == {"app/api/signup.py", "app/api/partner.py"}, callers

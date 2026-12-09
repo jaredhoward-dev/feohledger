@@ -363,3 +363,37 @@ async def test_the_address_never_reaches_a_log_line(realdb, account, monkeypatch
     assert user.email not in caplog.text
     assert unknown not in caplog.text
     assert user.email.split("@")[0] not in caplog.text
+
+
+@pytest.mark.asyncio
+async def test_the_email_is_built_on_the_platform_host_not_an_unverified_one(realdb, sent, account):
+    """A mailed link reads only the platform template or one the operator set
+    (decisions §703): not a registered custom domain, not an unmarked
+    template."""
+    user = await account()
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, realdb.info(TENANT).org_id)
+        saved = dict(org.settings or {})
+        org.settings = {
+            **saved,
+            "brand": {
+                **(saved.get("brand") or {}),
+                "custom_domains": ["ap.unverified.example"],
+                "tenant_url_template": "https://links.unverified.example",
+            },
+        }
+        await s.commit()
+    try:
+        resp = await _post(realdb, user.email)
+        await drain_detached()
+        assert resp.status_code == 200
+        (msg,) = sent
+        slug = realdb.info(TENANT).slug
+        assert f"https://{slug}.feohledger.test/login" in msg.body_text
+        assert "unverified.example" not in msg.body_text
+        assert "unverified.example" not in (msg.body_html or "")
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, realdb.info(TENANT).org_id)
+            org.settings = saved
+            await s.commit()

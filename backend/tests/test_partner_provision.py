@@ -8,9 +8,9 @@ tenant already parented to its own org in one step (the new-tenant counterpart o
     `parent_org_id = caller org`, returns the child summary with NO credential
     (the child admin is emailed a set-password link instead, decisions §283),
     and shows up under the partner's overview.
-  * Audit — `partner.child_provisioned` on the partner's trail (PII-free: org id
-    + slug only, never the admin email / link) + `partner.parent_linked` on
-    the child's.
+  * Audit — `partner.child_provisioned` on the partner's trail (org id, slug
+    and the owner address the partner named, decisions §703; never the link)
+    + `partner.parent_linked` on the child's, naming that address too.
   * **The authorization headline** — there is no `parent_org_id` input; the new
     tenant is ALWAYS parented to the caller. A partner can't provision under a
     different parent.
@@ -179,15 +179,17 @@ async def test_provision_audits_both_trails_pii_free(realdb, monkeypatch):
         assert resp.status_code == 201, resp.text
         token = link_token(sent[0])
 
-        # Partner trail: child_provisioned, with the child org id + slug, never
-        # the admin email or the set-password link.
+        # Partner trail: child_provisioned, with the child org id + slug and
+        # the owner address the partner named (decisions §703), never the
+        # set-password link.
         a_rows = await _audit_rows(realdb, "a", "partner.child_provisioned")
         assert a_rows
         details = a_rows[-1].details
         assert details.get("child_slug") == slug
         assert "child_org_id" in details
+        assert details.get("owner_email") == f"founder@{slug}.test"
+        assert details.get("partner_admins_notified") == 0
         blob = str(details)
-        assert f"founder@{slug}.test" not in blob
         assert token not in blob
         assert details.get("set_password_email_sent") is True
 
@@ -465,7 +467,7 @@ async def test_provision_counts_toward_the_cap_and_detach_does_not_give_it_back(
             # Detaching leaves the workspace (and its database) in existence:
             # the slot it took stays spent.
             detach = await c.delete(f"/api/partner/children/{resp.json()['id']}")
-            assert detach.status_code == 204
+            assert detach.status_code == 200
             assert (await c.get("/api/partner")).json()["children_provisioned"] == 1
         assert await _cap_state(realdb) == (None, 1)
     finally:
@@ -628,7 +630,7 @@ async def test_a_provisioned_child_records_its_creator_and_is_told(realdb, monke
             )
             assert resp.status_code == 201, resp.text
             # Detached, it keeps its provenance.
-            assert (await c.delete(f"/api/partner/children/{resp.json()['id']}")).status_code == 204
+            assert (await c.delete(f"/api/partner/children/{resp.json()['id']}")).status_code == 200
         assert seen == ["partner_child_provision"]
         async with realdb.control_sessionmaker()() as s:
             child = (

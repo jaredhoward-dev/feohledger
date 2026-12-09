@@ -76,7 +76,9 @@ async def test_admin_add_user_writes_a_membership_naming_the_admin(realdb):
             assert membership.organization_id == realdb.info("a").org_id
             assert membership.is_active is True
             assert membership.invited_by_id == realdb.info("a").users["admin"]
-            assert membership.accepted_at is not None
+            # Joined at the person's first sign-in, not when added (§703).
+            assert membership.accepted_at is None
+            assert membership.invite_expires_at is not None
         finally:
             deleted = await c.delete(f"/api/admin/users/{new_id}")
     # Deleting the account through the API takes the membership with it.

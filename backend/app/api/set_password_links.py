@@ -120,6 +120,11 @@ def workspace_admin_email(
     (``api/partner.py``) and the operator CLI (``scripts/create_tenant.py``,
     first send and ``--resend-link``). ``resent`` says the link replaces any
     earlier one, which the re-send has just made unusable."""
+    from app.services.email_text import name_for_email
+
+    # A partner types both names (decisions §703): one line, no markup or link.
+    org_name = name_for_email(org_name, fallback="new")
+    admin_name = name_for_email(admin_name, fallback="there")
     replaces = " It replaces any earlier link we sent you." if resent else ""
     return EmailMessage(
         to=admin_email,

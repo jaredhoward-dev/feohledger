@@ -166,9 +166,11 @@ async def _email_workspace_address(address: str, locale: str | None, ip: str | N
         full_name = user.full_name
         email_locale = normalize_locale(user.locale or locale)
         workspace_name = org.name
-        # Where the account actually signs in: a workspace on its own domain
-        # signs in there (the wrong-workspace refusal's choice, decisions §288).
-        url = sign_in_url(org.slug, org.settings, email=to, prefer_custom_domain=True)
+        # A mailed link is built on the platform host or the operator-set
+        # template, never on a registered custom domain an admin entered
+        # (decisions §703); the on-screen wrong-workspace link still prefers
+        # the custom domain (§288).
+        url = sign_in_url(org.slug, org.settings, email=to)
         org_id = org.id
 
     if url is None:

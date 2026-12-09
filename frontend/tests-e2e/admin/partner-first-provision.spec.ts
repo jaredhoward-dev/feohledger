@@ -47,6 +47,7 @@ test.describe('/admin/partner — the first client workspace', () => {
 						plan: 'free',
 						product_name: '',
 						admin_email: 'owner@firstclient.test',
+						owner_email: 'owner@firstclient.test',
 						set_password_email_sent: true,
 						set_password_link_expires_at: '2026-12-08T12:00:00Z'
 					}
@@ -58,7 +59,14 @@ test.describe('/admin/partner — the first client workspace', () => {
 		await page.getByTestId('provision-child-btn').click();
 		await page.getByTestId('provision-name-input').fill('First Client');
 		await page.getByTestId('provision-slug-input').fill('firstclient');
-		await page.getByTestId('provision-email-input').fill('owner@firstclient.test');
+		// The field names the client's OWNER, and says what that makes them
+		// (decisions §703).
+		const ownerField = page.getByLabel('Client owner email');
+		await expect(ownerField).toHaveAccessibleDescription(
+			"The client's owner gets an admin invitation and becomes the workspace's owner when they accept."
+		);
+		await ownerField.fill('owner@firstclient.test');
+		await page.getByTestId('provision-owner-name-input').fill('Olive Owner');
 		await page.getByRole('button', { name: 'Create tenant' }).click();
 
 		const prompt = page.getByRole('dialog', { name: 'Confirm it’s you' });
@@ -67,13 +75,17 @@ test.describe('/admin/partner — the first client workspace', () => {
 		await prompt.getByTestId('step-up-code').fill('123456');
 		await prompt.getByRole('button', { name: 'Confirm' }).click();
 
-		await expect(page.getByTestId('provisioned-result')).toBeVisible();
+		const result = page.getByTestId('provisioned-result');
+		await expect(result).toBeVisible();
+		await expect(result).toContainText('Client owner');
+		await expect(result).toContainText('owner@firstclient.test');
 		expect(posted).toHaveLength(2);
 		expect(posted[0].step_up).toBeUndefined();
 		expect(posted[1]).toMatchObject({
 			name: 'First Client',
 			slug: 'firstclient',
-			admin_email: 'owner@firstclient.test',
+			owner_email: 'owner@firstclient.test',
+			owner_name: 'Olive Owner',
 			step_up: { code: '123456' }
 		});
 	});

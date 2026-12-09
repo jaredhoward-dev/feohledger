@@ -56,6 +56,81 @@ def add_home_membership(
     return membership
 
 
+def add_membership(
+    db: AsyncSession,
+    *,
+    user_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    invited_by_id: uuid.UUID | None = None,
+) -> Membership:
+    """Add an EXISTING account's membership in another workspace (#614 Phase 3,
+    ``docs/decisions.md`` §703), in force from now.
+
+    Only two callers, each after the account itself proved it is the person
+    (a full session of that account): accepting an invitation
+    (``services/membership_invitations.accept``) and ``provision_tenant``'s
+    ``existing_user_id``, which only a signed-in person creating a new
+    workspace through self-service signup passes
+    (``api/signup.continue_signup``). No workspace admin, SCIM client, IdP or
+    partner reaches it directly: they send an invitation and wait.
+    ``tests/test_membership_writers.py`` pins that.
+    """
+    membership = Membership(
+        id=uuid.uuid4(),
+        user_id=user_id,
+        organization_id=organization_id,
+        is_active=True,
+        invited_by_id=invited_by_id,
+        accepted_at=datetime.now(UTC),
+    )
+    db.add(membership)
+    return membership
+
+
+async def remove_membership(db: AsyncSession, user: User, membership: Membership) -> None:
+    """End ``user``'s place in ONE workspace by deleting that membership (its
+    grants cascade), leaving the account and every other membership as they
+    are (#614 Phase 3, decisions §703). The caller has established that other
+    workspaces share the account; deleting a sole member deletes the account.
+
+    When the workspace being left is the account's HOME (the one it was
+    created in), the account is re-homed to its oldest remaining membership.
+    Otherwise the home would name a workspace the person no longer belongs
+    to, and deleting that workspace (``tenant_deletion``, which deletes the
+    accounts homed there) would delete an account other workspaces still use.
+    """
+    from sqlalchemy import delete
+
+    from app.models.user import UserRole
+
+    left_org = membership.organization_id
+    # An out-of-office delegation is set on the ACCOUNT and lies dormant while
+    # the account is shared (§698, `delegation.eligible_delegate_of`). Leaving
+    # a workspace can make it sole again, which would wake a delegation set
+    # for another workspace in the one that remains, naming a delegate that
+    # workspace never chose. Cleared here, while it is still shared
+    # (money-path review of #614 Phase 3).
+    user.delegate_to_id = None
+    user.delegate_until = None
+    await db.execute(delete(UserRole).where(UserRole.membership_id == membership.id))
+    await db.execute(delete(Membership).where(Membership.id == membership.id))
+    if user.organization_id == left_org:
+        remaining = (
+            await db.execute(
+                select(Membership.organization_id)
+                .where(Membership.user_id == user.id, Membership.id != membership.id)
+                # A workspace the person can still act in first; one that has
+                # ended their membership only when nothing else is left.
+                .order_by(Membership.is_active.desc(), Membership.created_at, Membership.id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if remaining is None:
+            raise ValueError("remove_membership: the account has no other membership")
+        user.organization_id = remaining
+    await db.flush()
+
+
 class SharedAccountError(Exception):
     """An ACCOUNT-level change was attempted by a workspace on an account that
     belongs to more than one workspace (#614 Security items 5 and 8).

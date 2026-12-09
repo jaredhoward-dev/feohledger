@@ -54,6 +54,12 @@ export interface BrandingFields {
 	 */
 	tenantUrlTemplate: string;
 	/**
+	 * Whether FeohLedger support confirmed `tenantUrlTemplate`
+	 * (`brand.tenant_url_template_operator_set`, decisions §703). A stored
+	 * value without it is shown, but emailed links do not use it.
+	 */
+	tenantUrlConfirmed: boolean;
+	/**
 	 * Deliberately a SEPARATE field from the one above: this value is
 	 * registered at the customer's IdP, so changing it is an operator-sequenced
 	 * migration (add the new URI at the IdP first, verify a real login, then

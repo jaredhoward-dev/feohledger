@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test';
 
 import {
+	escapeRegExp,
 	ACME_ADMIN,
 	API_BASE,
 	expect,
@@ -744,7 +745,10 @@ test.describe('signup happy path (UI + Mailpit)', () => {
 		const verifyLink = verifyBody.match(/\/verify\?token=[A-Za-z0-9_-]+/);
 		expect(verifyLink, 'verify link in email').toBeTruthy();
 
-		const ownSignIn = `${tenantBase('acme')}/login?email=${encodeURIComponent(email)}`;
+		// The way on is to continue the signup signed in as that account, on
+		// its own workspace (#614 Phase 3, decisions §703): the link is that
+		// workspace's /signup/continue, and the token stays unspent until then.
+		const continueOn = new RegExp(`^${escapeRegExp(tenantBase('acme'))}/signup/continue\\?token=`);
 		for (const open of ['first open', 'reload']) {
 			if (open === 'first open') await page.goto(verifyLink![0]);
 			else await page.reload();
@@ -752,10 +756,10 @@ test.describe('signup happy path (UI + Mailpit)', () => {
 				page.getByRole('heading', { name: 'You already have a workspace' }),
 				open
 			).toBeVisible({ timeout: 20_000 });
-			await expect(
-				page.getByRole('link', { name: "Go to your workspace's sign-in page" }),
-				open
-			).toHaveAttribute('href', ownSignIn);
+			await expect(page.getByTestId('verify-existing-account-link'), open).toHaveAttribute(
+				'href',
+				continueOn
+			);
 		}
 
 		// Nothing was created under the requested name.

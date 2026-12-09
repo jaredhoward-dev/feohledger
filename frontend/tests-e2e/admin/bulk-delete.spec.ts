@@ -2,6 +2,7 @@ import {
 	API_BASE,
 	authedTenantHeaders,
 	expect,
+	markMembershipJoined,
 	tenantPsql,
 	test
 } from '../fixtures/helpers';
@@ -126,6 +127,65 @@ test.describe('/admin bulk delete', () => {
 		await expect(
 			page.locator('table tbody tr', { hasText: `e2e-bulk-del-${ts}-a` })
 		).toHaveCount(0);
+	});
+
+	test('the toast says who was removed and which invitations were withdrawn', async ({
+		page
+	}) => {
+		// A joined member and someone not yet joined (#614 Phase 3, admin
+		// review U2): the first is removed from this workspace, the second is a
+		// pending invitation withdrawn, and the toast says each.
+		const ts = Date.now();
+		const joined = await createUser(page, `toast-${ts}-joined`);
+		const pending = await createUser(page, `toast-${ts}-pending`);
+		markMembershipJoined(joined);
+		await page.reload();
+		for (const suffix of ['joined', 'pending']) {
+			await page
+				.locator('table tbody tr', { hasText: `e2e-bulk-toast-${ts}-${suffix}` })
+				.locator('td.checkbox-col input[type="checkbox"]')
+				.check();
+		}
+		const bar = page.locator('.bulk-bar');
+		await bar.getByRole('button', { name: /^Delete 2$/ }).click();
+		const posted = page.waitForResponse(
+			(r) =>
+				r.url().endsWith('/api/admin/users/bulk-delete') &&
+				r.request().method() === 'POST' &&
+				r.status() === 200
+		);
+		await bar.getByRole('button', { name: /^Confirm Delete 2$/ }).click();
+		const body = (await (await posted).json()) as { deleted: string[] };
+		expect(body.deleted.sort()).toEqual([joined, pending].sort());
+		await expect(
+			page.getByText('Removed 1 person from this workspace; Withdrew 1 pending invitation')
+		).toBeVisible();
+	});
+
+	test('withdrawing only pending rows says so', async ({ page }) => {
+		const ts = Date.now();
+		const ids = [
+			await createUser(page, `wd-${ts}-a`),
+			await createUser(page, `wd-${ts}-b`)
+		];
+		await page.reload();
+		for (const suffix of ['a', 'b']) {
+			await page
+				.locator('table tbody tr', { hasText: `e2e-bulk-wd-${ts}-${suffix}` })
+				.locator('td.checkbox-col input[type="checkbox"]')
+				.check();
+		}
+		const bar = page.locator('.bulk-bar');
+		await bar.getByRole('button', { name: /^Delete 2$/ }).click();
+		const posted = page.waitForResponse(
+			(r) => r.url().endsWith('/api/admin/users/bulk-delete') && r.status() === 200
+		);
+		await bar.getByRole('button', { name: /^Confirm Delete 2$/ }).click();
+		expect(((await (await posted).json()) as { deleted: string[] }).deleted.sort()).toEqual(
+			ids.sort()
+		);
+		await expect(page.getByText('Withdrew 2 pending invitations')).toBeVisible();
+		await expect(page.getByText(/Removed \d+ (person|people) from this workspace/)).toHaveCount(0);
 	});
 
 	test('partial: blocked users stay; deletable users go through', async ({ page }) => {

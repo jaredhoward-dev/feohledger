@@ -402,13 +402,20 @@ async def _tenant_audit(db_name: str, action: str) -> list[AuditLog]:
 
 
 async def test_closing_an_abandoned_trial_releases_its_address(realdb, trial):
-    """The dead end, end to end: the address is refused elsewhere while the
-    abandoned workspace exists, and accepted once its admin has closed it."""
+    """The dead end, end to end. While the abandoned workspace exists, adding
+    its address elsewhere only invites that account (#614 Phase 3, decisions
+    §703: no account is created and nothing is granted); once its admin has
+    closed it, the address is free and the same add creates a new account,
+    withdrawing the invitation it replaces."""
+    from app.models.membership_invitation import MembershipInvitation
+
     body = {"email": trial["email"], "full_name": "New Hire", "role_names": ["ap_clerk"]}
     async with realdb.client(key="b", role="admin") as c:
-        refused = await c.post("/api/admin/users", json=body)
-    assert refused.status_code == 409
-    assert refused.json()["detail"]["code"] == "email_in_other_workspace"
+        invited = await c.post("/api/admin/users", json=body)
+    assert invited.status_code == 201, invited.text
+    async with realdb.control_sessionmaker()() as s:
+        invitation = await s.get(MembershipInvitation, uuid.UUID(invited.json()["id"]))
+        assert invitation is not None and invitation.accepted_at is None
 
     async with realdb.client(key="t", role="admin") as c:
         preflight = await c.get("/api/organization/close")
@@ -446,6 +453,12 @@ async def test_closing_an_abandoned_trial_releases_its_address(realdb, trial):
     async with realdb.client(key="b", role="admin") as c:
         accepted = await c.post("/api/admin/users", json=body)
     assert accepted.status_code == 201, accepted.text
+    assert accepted.json()["id"] != invited.json()["id"]
+    async with realdb.control_sessionmaker()() as s:
+        # The invitation was bound to the account the closure deleted, so it
+        # went with it (`invited_user_id` cascades): nothing is left to accept.
+        invitation = await s.get(MembershipInvitation, uuid.UUID(invited.json()["id"]))
+        assert invitation is None
     async with realdb.client(key="b", role="admin") as c:
         await c.delete(f"/api/admin/users/{accepted.json()['id']}")
 

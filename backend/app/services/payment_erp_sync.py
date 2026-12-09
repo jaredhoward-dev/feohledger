@@ -65,6 +65,7 @@ from app.db_engine import create_async_engine
 from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.models.payment import Payment
+from app.services import config_suspension
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_adapters.base import reports_status_back
 from app.services.erp_status_sync import live_erp_report_of_kind
@@ -72,7 +73,7 @@ from app.services.exception_service import create_exception
 from app.services.invoice_warning_catalog import exception_finding
 from app.services.payment_settlement import COVERAGE_IN_FLIGHT
 from app.services.payment_settlement_record import payment_coverage
-from app.services.provider_credentials import provider_config
+from app.services.provider_credentials import block_settings, provider_config, strip_secrets
 
 logger = logging.getLogger(__name__)
 
@@ -189,9 +190,26 @@ async def _sync_payments(run_id: uuid.UUID, org_id: uuid.UUID) -> PaymentSyncRes
         # None`: that is "no ERP", which would skip the push and still advance
         # every invoice to `paid`.
         erp_error: Exception | None = None
+        # A suspended ERP credential (decisions §703) is neither "no ERP" nor a
+        # failure: the invoices still advance to `paid`, and each write-back is
+        # DEFERRED — recorded for the status-sync sweep, no attempt counted,
+        # nothing sent — until the credential is confirmed. Its secrets are
+        # never opened; the configuration alone names the adapter.
+        erp_suspended = False
         try:
             async with ctrl_factory() as ctrl_db:
-                erp_config = await provider_config(org, "erp", db=ctrl_db) or None
+                erp_suspended = await config_suspension.credential_suspended(
+                    org.id, "erp", db=ctrl_db
+                )
+                if erp_suspended:
+                    public = block_settings(org.settings, "erp")
+                    erp_config = (
+                        dict(strip_secrets("erp", public)) or None
+                        if isinstance(public, dict)
+                        else None
+                    )
+                else:
+                    erp_config = await provider_config(org, "erp", db=ctrl_db) or None
         except CredentialCryptoError as exc:
             erp_config, erp_error = None, exc
         if erp_config is None and erp_error is None:
@@ -220,7 +238,12 @@ async def _sync_payments(run_id: uuid.UUID, org_id: uuid.UUID) -> PaymentSyncRes
         try:
             async with tenant_factory() as db:
                 return await _sync_run_legs(
-                    db, run_id=run_id, org_id=org_id, erp_config=erp_config, erp_error=erp_error
+                    db,
+                    run_id=run_id,
+                    org_id=org_id,
+                    erp_config=erp_config,
+                    erp_error=erp_error,
+                    erp_suspended=erp_suspended,
                 )
         finally:
             await tenant_engine.dispose()
@@ -235,6 +258,7 @@ async def _sync_run_legs(
     org_id: uuid.UUID,
     erp_config: dict | None,
     erp_error: Exception | None = None,
+    erp_suspended: bool = False,
 ) -> PaymentSyncResult:
     """Run one leg per payment in the run, each independently committed."""
     counts = {_SYNCED: 0, _SKIPPED: 0, _HELD: 0, _FAILED: 0}
@@ -262,6 +286,7 @@ async def _sync_run_legs(
                 org_id=org_id,
                 erp_config=erp_config,
                 erp_error=erp_error,
+                erp_suspended=erp_suspended,
             )
             counts[outcome] += 1
             transitioned += int(moved)
@@ -295,6 +320,7 @@ async def _sync_one_leg(
     org_id: uuid.UUID,
     erp_config: dict | None,
     erp_error: Exception | None = None,
+    erp_suspended: bool = False,
 ) -> tuple[str, bool]:
     """Sync one payment, committing on its own.
 
@@ -495,6 +521,7 @@ async def _sync_one_leg(
                 payment=payment,
                 invoice=invoice,
                 state_data=state,
+                suspended=erp_suspended,
             )
         return _SYNCED, moved
 

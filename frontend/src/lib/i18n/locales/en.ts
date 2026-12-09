@@ -400,6 +400,8 @@ export const en = {
 		"Adding permissions to a role gives them to everyone who holds it. Enter a current code from your authenticator app, or use a registered passkey.",
 	'stepUpPrompt.hint.partnerAccessGrant':
 		"Partner access lets this workspace’s admins create and manage client workspaces. Enter a current code from your authenticator app, or use a registered passkey.",
+	'stepUpPrompt.hint.adminIndependenceConfirm': "Confirming someone as one of this workspace's own admins needs a second factor. Enter a current code from your authenticator app, or use a registered passkey.",
+	'stepUpPrompt.hint.configReconfirm': "Turning a suspended setting back on needs a second factor. Enter a current code from your authenticator app, or use a registered passkey.",
 	'stepUpPrompt.hint.partnerChildProvision':
 		"Your first client workspace needs a second factor, so that a new sign-up alone can't create workspaces. Enter a current code from your authenticator app, or use a registered passkey.",
 	'privacyDsar.includeBanking':
@@ -916,6 +918,8 @@ export const en = {
 	'exceptions.description.erpDiscountCreditPendingUnidentified': "{erp} recorded this invoice's payment, but the bill still shows {amount} open there. FeohLedger may have booked a credit for this discount, so check for “{marker}” before booking one.",
 	'exceptions.description.erpDiscountCreditPendingUnidentifiedUnnamed': "Your ERP recorded this invoice's payment, but the bill still shows {amount} open there. FeohLedger may have booked a credit for this discount, so check for “{marker}” before booking one.",
 	'exceptions.description.erpPaymentVoidWritebackFailed': "{erp} still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the ERP failed. Void that payment in the ERP so the books agree.",
+	'exceptions.description.erpPaymentWritebackDeferred': "{erp} has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.",
+	'exceptions.description.erpPaymentWritebackDeferredUnnamed': "Your ERP has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.",
 	'exceptions.description.erpPaymentVoidWritebackFailedUnnamed': "Your ERP still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the ERP failed. Void that payment in the ERP so the books agree.",
 	'exceptions.description.erpDiscountCreditStalled': "{erp} may hold an early-payment discount credit FeohLedger created for this invoice's payment that it could not apply or reverse automatically. Find the credit marked “FeohLedger discount” with this payment's id there, and apply or delete it so the discount is counted once.",
 	'exceptions.description.erpDiscountCreditStalledUnnamed': "Your ERP may hold an early-payment discount credit FeohLedger created for this invoice's payment that it could not apply or reverse automatically. Find the credit marked “FeohLedger discount” with this payment's id there, and apply or delete it so the discount is counted once.",
@@ -5838,9 +5842,9 @@ export const en = {
 	'vendors.toast.syncEmailHeldInvalid': "Email not changed, because the ERP's value is not an email address: {names}.",
 	'vendors.toast.syncDeactivated': "{n, plural, one {# vendor retired} other {# vendors retired}}, because the ERP made them inactive.",
 	'erpSync.listingFetchFailed': "{provider} could not be read in full, so nothing was synced. Try again in a few minutes.",
-	'erpSync.listingTruncated': "{provider} has more records than one sync can read, so nothing was synced. Contact support.",
+	'erpSync.listingTruncated': "{provider} has more records than one sync can read, so nothing was synced. Contact support ({supportEmail}).",
 	'erpSync.listingFetchFailedPartial': "{provider} could not be read in full, so only records already linked on the {pages, plural, one {# page} other {# pages}} read were updated; nothing was linked, created or unlinked. Try again in a few minutes.",
-	'erpSync.listingTruncatedPartial': "{provider} has more records than one sync can read, so only records already linked on the {pages, plural, one {# page} other {# pages}} read were updated; nothing was linked, created or unlinked. Contact support.",
+	'erpSync.listingTruncatedPartial': "{provider} has more records than one sync can read, so only records already linked on the {pages, plural, one {# page} other {# pages}} read were updated; nothing was linked, created or unlinked. Contact support ({supportEmail}).",
 	'glAccounts.erpLink.needsDecision': "Needs a decision",
 	'glAccounts.erpLink.choose': "Choose ERP account",
 	'glAccounts.erpLink.chooseAria': "Choose ERP account for {code}",
@@ -6064,4 +6068,5 @@ export const en = {
 	'supplierChat.error.resolve': "Could not resolve thread",
 	'supplierChat.error.reopen': "Could not reopen thread",
 	'supplierChat.error.download': "Download failed",
+	'stepUpPrompt.hint.configDiscard': "Discarding a suspended setting needs a second factor. Enter a current code from your authenticator app, or use a registered passkey.",
 } satisfies Record<string, string>;

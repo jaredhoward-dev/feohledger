@@ -104,7 +104,18 @@ async def test_minting_a_scim_token_writes_a_secret_free_audit_row(realdb, scim_
 async def _audit_rows(realdb, action: str) -> list[AuditLog]:
     async with realdb.sessionmaker("a")() as s:
         return list(
-            (await s.execute(select(AuditLog).where(AuditLog.action == action))).scalars().all()
+            (
+                await s.execute(
+                    # Oldest first: `rows[-1]` is the latest. Without an order
+                    # the heap returns whatever it holds first, and a row the
+                    # shipping sweep has updated moves.
+                    select(AuditLog)
+                    .where(AuditLog.action == action)
+                    .order_by(AuditLog.created_at, AuditLog.id)
+                )
+            )
+            .scalars()
+            .all()
         )
 
 

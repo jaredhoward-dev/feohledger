@@ -15,6 +15,12 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+# These call `issue_card_for_invoice` with a mocked session; the suspended
+# card-credential backstop (decisions §703) asks the control plane, which a
+# DB-free test cannot answer. The backstop itself is covered against real
+# Postgres in tests/test_card_leg_suspended_credential.py.
+pytestmark = pytest.mark.usefixtures("credentials_not_suspended")
+
 
 def _invoice():
     return SimpleNamespace(

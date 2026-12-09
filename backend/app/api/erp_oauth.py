@@ -55,7 +55,7 @@ from app.config import settings
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
-from app.services import browser_binding, erp_oauth, provider_credentials
+from app.services import browser_binding, config_suspension, erp_oauth, provider_credentials
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_connection_health import expiring_soon
@@ -133,7 +133,8 @@ class OAuthStatusResponse(BaseModel):
     #: (decisions §547, §551).
     status_sync_available: bool = False
     #: Why not, as the POST's 409 code (``status_sync_off`` /
-    #: ``status_sync_unsupported`` / ``status_sync_needs_reconnect``); None when
+    #: ``status_sync_unsupported`` / ``status_sync_needs_reconnect`` /
+    #: ``credential_suspended``, §703); None when
     #: available, or when the verdict could not be read.
     status_sync_refusal: str | None = None
     #: Permissions this connection's consent was found not to cover, coded
@@ -790,7 +791,8 @@ async def oauth_status_sync_now(
     rate-limited per tenant (429, four an hour), since every pass spends the
     ERP's API allowance; one at a time per tenant (``started: false``). 409
     with a code when no pass can run: status sync off, an ERP that does not
-    report back, a connection that needs reconnecting.
+    report back, a connection that needs reconnecting, a suspended ERP
+    credential (``credential_suspended``, block ``erp``, §703).
 
     Not OAuth-only despite the prefix: an ERP reached with stored credentials
     whose bills report back for this tenant (NetSuite with its opt-in, §541)
@@ -800,6 +802,12 @@ async def oauth_status_sync_now(
     from app.services.rate_limit import check_rate_limit
 
     refused = await erp_status_sync.status_sync_now_refusal(org)
+    if refused == erp_status_sync.STATUS_SYNC_CREDENTIAL_SUSPENDED:
+        # The settings-review refusal every suspended-credential door answers
+        # (§703), before the audit row and the hourly allowance.
+        raise HTTPException(
+            status_code=409, detail=config_suspension.credential_suspended_detail("erp")
+        )
     if refused is not None:
         raise HTTPException(
             status_code=409, detail=coded_refusal(refused, _STATUS_SYNC_REFUSALS[refused])
@@ -1266,6 +1274,17 @@ async def _link(
                 },
             )
 
+    # The connecting person wrote the ERP's credential (§703): a fresh
+    # connection replaces every token in it.
+    await config_suspension.record_write(
+        db,
+        org_id=org.id,
+        kind=config_suspension.KIND_CREDENTIAL,
+        item_key="erp",
+        writer=user,
+        label="erp",
+        replaces_all=True,
+    )
     await provider_credentials.update_secrets(
         db, org.id, "erp", sealed, to_clear, before_write=_audit_first
     )

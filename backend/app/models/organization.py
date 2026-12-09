@@ -1,6 +1,7 @@
 import uuid
+from datetime import datetime
 
-from sqlalchemy import Boolean, ForeignKey, Index, Integer, String, text
+from sqlalchemy import Boolean, DateTime, ForeignKey, Index, Integer, String, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -65,6 +66,12 @@ class Organization(Base, TimestampMixin):
     # again. Indexed (unique, partial) so the SCIM auth path can resolve
     # the tenant in O(log n) instead of scanning every org.
     scim_bearer_hash: Mapped[str | None] = mapped_column(String(64), nullable=True, default=None)
+    # Who minted the live SCIM token (#614 Phase 3): it is revoked when that
+    # person's partner access here ends (§703). Not a foreign key.
+    scim_token_minted_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    # Whether that person was independent when they minted it (§703): an
+    # `admin` the IdP grants through the token is independent only if so.
+    scim_token_minter_independent: Mapped[bool | None] = mapped_column(Boolean)
 
     # Reseller / partner hierarchy (white-label). A nullable self-FK: when set,
     # THIS org is a branded CHILD tenant administered by the parent (partner /
@@ -118,8 +125,48 @@ class Organization(Base, TimestampMixin):
     # partner's deletion too: a workspace another partner created never grants
     # itself partner access (decisions §679), or the per-partner cap would bound
     # one org and not the tree. NULL for a workspace created any other way.
+    # How the CURRENT parent link was made: "provision" (the partner created
+    # this workspace) or "attach" (it adopted it by the workspace's own link
+    # code); NULL while unparented. Only a provisioned link lets the partner
+    # give its staff money-moving roles here (#614 Phase 3, decisions §703):
+    # a link code consents to being managed, not to that, and a re-attach by
+    # code after a detach must not bring the power back.
+    partner_link_via: Mapped[str | None] = mapped_column(String(20))
     provisioned_by_org_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), nullable=True, default=None
+    )
+
+    # The workspace's OWNER: one membership, and nothing but the owner's own
+    # act (a transfer), the operator's script or a partner handover changes
+    # it (decisions §703, Owner model). Every read and write goes through
+    # `services/workspace_owner`. Not a foreign key: the guards there keep the
+    # membership from being removed while it owns the workspace. NULL for a
+    # workspace with no owner (none had an active admin at migration 0171, or
+    # a partner's interim owner left before the named owner joined).
+    owner_membership_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), nullable=True, default=None
+    )
+    # A partner-created workspace whose named owner already had an account and
+    # has not accepted their invitation yet: that address becomes the owner
+    # when it does (`membership_invitations.makes_owner`). NULL otherwise.
+    owner_handover_email: Mapped[str | None] = mapped_column(
+        String(320), nullable=True, default=None
+    )
+    # When that handover was named or last re-sent (§703, migration 0176):
+    # with the newest owner invitation's expiry, what dates a handover as
+    # stale (`services/owner_claims.handover_stale`). Set and cleared only
+    # with the handover, so revoking or erasing an invitation cannot reset it.
+    owner_handover_sent_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
+    )
+    # When the owner was confirmed as the client's own person (§703, migration
+    # 0175). Only a confirmed owner who is not partner-held counts as an
+    # INDEPENDENT root (`services/admin_independence`). Set with ownership
+    # where its source is the client (signup, the CLI, a transfer by a
+    # confirmed owner, a claim, the operator); NULL where a partner named the
+    # owner, until that owner confirms (`POST /api/organization/owner/confirm`).
+    owner_confirmed_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True, default=None
     )
 
     # Relationships (only users live in control-plane DB alongside orgs)

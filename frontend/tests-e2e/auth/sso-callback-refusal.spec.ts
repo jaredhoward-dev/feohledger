@@ -25,7 +25,7 @@ const DETAIL = {
 	params: {}
 };
 const STATED =
-	"This email address already belongs to an account in another workspace, so it can't sign in here.";
+	"This email address belongs to an account in another workspace, so this workspace's single sign-on can't use it.";
 
 test.describe('an SSO address held by another workspace', () => {
 	test('the OIDC callback page states the refusal and signs nobody in', async ({ page }) => {

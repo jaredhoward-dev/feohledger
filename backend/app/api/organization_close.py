@@ -35,13 +35,14 @@ from app.api.refusals import (
     WORKSPACE_CLOSE_CONFIRMATION_MISMATCH_DETAIL,
     WORKSPACE_CLOSE_IN_PROGRESS_DETAIL,
     WORKSPACE_CLOSE_INCOMPLETE_DETAIL,
+    coded_refusal,
     workspace_close_refused_detail,
 )
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.auth import STEP_UP_OPERATION_WORKSPACE_CLOSE, MFAStepUpRequest
-from app.services import workspace_closure
+from app.services import workspace_closure, workspace_owner
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.rate_limit import resolve_client_ip
 from app.tenant import get_tenant, get_tenant_db
@@ -123,6 +124,21 @@ async def close_workspace(
     point leaves everything as it was.
     """
     _require_own_workspace(user, org)
+    # Only the owner closes a workspace (decisions §703, security review
+    # L-A): an admin a partner's team added must not end a client's
+    # workspace. With no owner, nobody here can: the operator closes it.
+    membership = getattr(user, "membership", None)
+    if (
+        org.owner_membership_id is None
+        or membership is None
+        or (membership.id != org.owner_membership_id)
+    ):
+        raise HTTPException(
+            status_code=403,
+            detail=coded_refusal(
+                workspace_owner.WORKSPACE_OWNER_ONLY, workspace_owner.owner_close_only_message()
+            ),
+        )
     if body.confirm_slug.strip() != org.slug:
         raise HTTPException(status_code=400, detail=WORKSPACE_CLOSE_CONFIRMATION_MISMATCH_DETAIL)
 

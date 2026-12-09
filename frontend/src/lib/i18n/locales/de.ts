@@ -358,6 +358,8 @@ export const messages = {
 		"Berechtigungen, die Sie einer Rolle hinzufügen, erhalten alle, die diese Rolle innehaben. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'stepUpPrompt.hint.partnerAccessGrant':
 		"Mit dem Partnerzugang können die Administratoren dieses Arbeitsbereichs Mandanten-Arbeitsbereiche anlegen und verwalten. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
+	'stepUpPrompt.hint.adminIndependenceConfirm': "Um jemanden als eigenen Admin dieses Arbeitsbereichs zu bestätigen, ist ein zweiter Faktor nötig. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
+	'stepUpPrompt.hint.configReconfirm': "Um eine ausgesetzte Einstellung wieder einzuschalten, ist ein zweiter Faktor nötig. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'stepUpPrompt.hint.partnerChildProvision':
 		"Ihr erster Mandanten-Arbeitsbereich erfordert einen zweiten Faktor, damit eine neue Registrierung allein keine Arbeitsbereiche anlegen kann. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 	'privacyDsar.includeBanking':
@@ -832,6 +834,8 @@ export const messages = {
 	'exceptions.description.erpDiscountCreditPendingUnidentified': "{erp} hat die Zahlung dieser Rechnung erfasst, aber dort sind noch {amount} offen. FeohLedger hat für dieses Skonto möglicherweise eine Gutschrift gebucht – suchen Sie nach „{marker}“, bevor Sie eine buchen.",
 	'exceptions.description.erpDiscountCreditPendingUnidentifiedUnnamed': "Ihr ERP hat die Zahlung dieser Rechnung erfasst, aber dort sind noch {amount} offen. FeohLedger hat für dieses Skonto möglicherweise eine Gutschrift gebucht – suchen Sie nach „{marker}“, bevor Sie eine buchen.",
 	'exceptions.description.erpPaymentVoidWritebackFailed': "{erp} zeigt diese Rechnung weiterhin als bezahlt an – durch eine Zahlung, die in FeohLedger storniert wurde, deren Stornierung im ERP aber fehlgeschlagen ist. Stornieren Sie diese Zahlung im ERP, damit die Bücher übereinstimmen.",
+	'exceptions.description.erpPaymentWritebackDeferred': "{erp} weiß noch nichts von den hier geleisteten Zahlungen: Die Zugangsdaten sind ausgesetzt, bis sie unter „Ausgesetzte Einstellungen“ bestätigt werden. Die Rechnungen bleiben dort offen, bezahlen Sie sie dort also nicht; FeohLedger erfasst die Zahlungen, sobald die Zugangsdaten bestätigt sind.",
+	'exceptions.description.erpPaymentWritebackDeferredUnnamed': "Ihr ERP weiß noch nichts von den hier geleisteten Zahlungen: Die Zugangsdaten sind ausgesetzt, bis sie unter „Ausgesetzte Einstellungen“ bestätigt werden. Die Rechnungen bleiben dort offen, bezahlen Sie sie dort also nicht; FeohLedger erfasst die Zahlungen, sobald die Zugangsdaten bestätigt sind.",
 	'exceptions.description.erpPaymentVoidWritebackFailedUnnamed': "Ihr ERP zeigt diese Rechnung weiterhin als bezahlt an – durch eine Zahlung, die in FeohLedger storniert wurde, deren Stornierung im ERP aber fehlgeschlagen ist. Stornieren Sie diese Zahlung im ERP, damit die Bücher übereinstimmen.",
 	'exceptions.description.erpDiscountCreditStalled': "{erp} enthält möglicherweise eine Skontogutschrift, die FeohLedger für die Zahlung dieser Rechnung erstellt hat, aber nicht automatisch verrechnen oder stornieren konnte. Suchen Sie dort die Gutschrift mit der Kennzeichnung „FeohLedger discount“ und der ID dieser Zahlung, und verrechnen oder löschen Sie sie, damit das Skonto nur einmal gezählt wird.",
 	'exceptions.description.erpDiscountCreditStalledUnnamed': "Ihr ERP enthält möglicherweise eine Skontogutschrift, die FeohLedger für die Zahlung dieser Rechnung erstellt hat, aber nicht automatisch verrechnen oder stornieren konnte. Suchen Sie dort die Gutschrift mit der Kennzeichnung „FeohLedger discount“ und der ID dieser Zahlung, und verrechnen oder löschen Sie sie, damit das Skonto nur einmal gezählt wird.",
@@ -5649,9 +5653,9 @@ export const messages = {
 	'vendors.toast.syncEmailHeldInvalid': "E-Mail-Adresse nicht geändert, weil der Wert im ERP keine E-Mail-Adresse ist: {names}.",
 	'vendors.toast.syncDeactivated': "{n, plural, one {# Lieferant stillgelegt} other {# Lieferanten stillgelegt}}, weil das ERP sie deaktiviert hat.",
 	'erpSync.listingFetchFailed': "{provider} konnte nicht vollständig gelesen werden, daher wurde nichts synchronisiert. Versuchen Sie es in einigen Minuten erneut.",
-	'erpSync.listingTruncated': "{provider} enthält mehr Datensätze, als eine Synchronisierung lesen kann, daher wurde nichts synchronisiert. Wenden Sie sich an den Support.",
+	'erpSync.listingTruncated': "{provider} enthält mehr Datensätze, als eine Synchronisierung lesen kann, daher wurde nichts synchronisiert. Wenden Sie sich an den Support ({supportEmail}).",
 	'erpSync.listingFetchFailedPartial': "{provider} konnte nicht vollständig gelesen werden, daher wurden nur bereits verknüpfte Datensätze auf {pages, plural, one {der # gelesenen Seite} other {den # gelesenen Seiten}} aktualisiert; nichts wurde verknüpft, angelegt oder getrennt. Versuchen Sie es in einigen Minuten erneut.",
-	'erpSync.listingTruncatedPartial': "{provider} enthält mehr Datensätze, als eine Synchronisierung lesen kann, daher wurden nur bereits verknüpfte Datensätze auf {pages, plural, one {der # gelesenen Seite} other {den # gelesenen Seiten}} aktualisiert; nichts wurde verknüpft, angelegt oder getrennt. Wenden Sie sich an den Support.",
+	'erpSync.listingTruncatedPartial': "{provider} enthält mehr Datensätze, als eine Synchronisierung lesen kann, daher wurden nur bereits verknüpfte Datensätze auf {pages, plural, one {der # gelesenen Seite} other {den # gelesenen Seiten}} aktualisiert; nichts wurde verknüpft, angelegt oder getrennt. Wenden Sie sich an den Support ({supportEmail}).",
 	'glAccounts.erpLink.needsDecision': "Entscheidung nötig",
 	'glAccounts.erpLink.choose': "ERP-Konto wählen",
 	'glAccounts.erpLink.chooseAria': "ERP-Konto wählen für {code}",
@@ -5875,4 +5879,5 @@ export const messages = {
 	'supplierChat.error.resolve': "Thread konnte nicht gelöst werden",
 	'supplierChat.error.reopen': "Thread konnte nicht wieder geöffnet werden",
 	'supplierChat.error.download': "Download fehlgeschlagen",
+	'stepUpPrompt.hint.configDiscard': "Das Verwerfen einer ausgesetzten Einstellung erfordert einen zweiten Faktor. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
 } satisfies Messages;

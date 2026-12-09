@@ -214,8 +214,21 @@ request and binds it to the user: `user.workspace_id`, `user.roles` and
 roles. A request that names no workspace (an API client) enters the account's
 only one, or is refused `400 workspace_required` when it has several. An
 account with no active membership anywhere is refused like a deactivated one,
-before the password is checked. Today every account has exactly one membership,
-so this changes no outcome; Phase 3 adds the paths that create a second.
+before the password is checked.
+
+**How an account gets a second membership (#614 Phase 3, decisions §703).**
+Only two ways, each the account's own act: accepting an **invitation**
+(`POST /api/auth/invitations/accept`, sent by a workspace admin adding the
+address, or by a partner admin for a child workspace), and **self-service
+signup** with the address while signed in as it (`POST /api/signup/continue`).
+Both need a full session of that account, on a workspace it already belongs
+to; nothing is granted before. Neither moves the session it came on: entering
+the new workspace is a sign-in on that workspace's own page, meeting its own
+requirements (SSO-only, MFA). No IdP, SCIM client or workspace admin can add
+an existing account to a workspace (`memberships.add_membership` has exactly
+those two callers, pinned by `tests/test_membership_writers.py`). Detail:
+[`user-management.md`](user-management.md) § Adding someone who already has an
+account elsewhere.
 
 ### Signing in on another workspace's page is refused
 
@@ -233,7 +246,7 @@ workspace — the `X-Tenant-Slug` header, or a registered custom domain in `Host
 and it is not the account's own, the answer is `403` with the coded refusal
 `wrong_workspace` (`api/auth._refuse_other_workspace`), whose
 `params.sign_in_url` is the account's own sign-in page (`tenant_urls.sign_in_url`
-with `prefer_custom_domain=True`: the org's own `tenant_url_template` when set,
+with `prefer_custom_domain=True`: the org's operator-set `tenant_url_template` when set,
 else its first registered custom domain, else the platform `<slug>` URL — a
 vanity-host tenant signs in on its vanity origin, where its stored token and its
 passkeys live), plus an `auth.login.failure` / `reason=wrong_workspace` audit
@@ -1161,6 +1174,20 @@ is never rewritten — an upgrade resumes it as it was. An account with no
 password (JIT- or SCIM-provisioned) on a downgraded-to-Free tenant signs in by
 setting one through forgot-password, or an admin sets it.
 
+**A suspended SSO configuration reads the same way** (decisions §703). When the
+partner team member who last configured a client workspace's SSO leaves the
+partner, or the partner detaches the client, the block is suspended
+(`services/config_suspension`): `sso_plan.sign_in_entitlements` reads it as if
+the plan lacked SSO, so nobody signs in or is created through the IdP and
+`sso_only` closes nothing. In an SSO-only workspace that means everyone signs in
+with a password while it is paused; **people who never had one (JIT- or
+SCIM-provisioned) set one through Forgot password** on the workspace sign-in
+page, which needs nothing but their own mailbox. The workspace's owner or one of
+its independent admins then confirms the configuration again, which restores
+SSO-only, or discards it (`/organization/suspended-config`); see
+[local-sso-keycloak.md](local-sso-keycloak.md) § Suspended SSO to try it
+locally.
+
 **The third condition is the escape hatch.** A tenant whose IdP block does not
 resolve has no SSO button, because the config endpoints report SSO as off. If
 the password were closed there too, no member could start a session. So an
@@ -1291,6 +1318,32 @@ password and a factor change also accepts the password, so requiring UV there
 raises no bar. A key that cannot do user verification at all (U2F-only) therefore
 cannot satisfy a sensitive action; such an account uses its TOTP code. Rule:
 `services/webauthn._requires_user_verification`; decisions §662.
+
+**Acts on a workspace's ownership or membership take the ACCOUNT step-up:
+password and second factor.** Transferring a workspace's ownership
+(`POST /api/organization/owner/transfer`, operation
+`workspace_owner_transfer`), the owner's admin recovery
+(`POST /api/organization/owner/recover`, `workspace_admin_recovery`) and
+leaving a workspace (`POST /api/auth/memberships/leave`, `membership_leave`)
+and claiming ownership of a workspace whose owner has left
+(`POST /api/organization/owner/claim`, `workspace_owner_claim`), and the
+owner cancelling such a claim (`POST /api/organization/owner/claim/cancel`,
+`workspace_owner_claim_cancel`)
+are the account's own acts, and the session asking may have been signed in by
+one workspace's identity provider. So `api/auth.require_account_step_up` asks
+for **both** proofs the account has, not either: the password when the account
+has one and its workspace has not closed password sign-in, and a current
+authenticator code or a passkey assertion when it has a second factor (with
+`FEOH_MFA_ENABLED=false`, the password alone). An account with neither is
+refused `sensitive_step_up_no_factor`. A missing proof is `403` with the coded
+`account_step_up_required`, whose detail also carries `needs` (`["password"]`,
+`["second_factor"]` or both) so the client knows what to collect; a wrong one
+is the usual `400` (`step_up_failed`, or `step_up_sso_only`), throttled and
+audited `auth.mfa.step_up.failure`. The proof kinds that verified
+(`password`, `totp`, `passkey`) are named on the action's audit row as
+`step_up`. The three operations are in `SENSITIVE_STEP_UP_OPERATIONS`, so a
+passkey there must be user-verified: for an account with no password it is the
+only proof. Decisions §703 (Owner model).
 
 **A wrong code on a signed-in factor change is a `400`, not a `401`.** Confirming
 a new TOTP enrollment (`POST /api/auth/mfa/enroll/verify`, and the portal's
@@ -1472,6 +1525,22 @@ values to register at the IdP (`oidc_redirect_uri`, `saml_acs_url`,
 `saml_sp_entity_id`). Code: `api/organization_sso.py`, `services/sso_settings.py`;
 tests: `backend/tests/test_organization_sso_settings.py`,
 `frontend/tests-e2e/organization/sso.spec.ts`.
+
+### A suspended SSO configuration (#614 Phase 3)
+
+`PUT /organization/sso` records its writer (`workspace_config_writes`). When
+that writer is a partner's staffer whose access to the workspace ends
+(offboarding or detach), the configuration is suspended (decisions §703):
+`sso_plan.sign_in_entitlements` reads `FEATURE_SSO` as absent for it, so every
+sign-in reader (`sign_in_settings`, the password-login check, the step-up,
+`/auth/me`, the public config echo, the admin panel's
+`password_sign_in_closed`) sees SSO off. Authorize, callback, login and ACS
+answer as for an unconfigured tenant, no JIT account is created, and
+`sso_only` closes nothing, so the workspace's own people sign in with their
+passwords. The owner or an independent admin re-confirms it from Organization
+settings; no save lifts the suspension, whoever saves (decisions §703, round
+3). Changing the SSO callback override (`brand.sso_callback_base_url`) makes
+its writer the SSO item's writer too, so it is suspended with SSO.
 
 ### An account can have no password at all — a separate bit from SSO-only
 
@@ -2699,18 +2768,22 @@ First SSO login provisions the user. Three match paths:
 | Match on | When it fires |
 |---|---|
 | `(sso_provider, sso_provider_id)` | Durable — survives email changes |
-| `(organization_id, email)` | First SSO login for an existing password user — links their row and sets `sso_provider_id` |
+| `(membership in this org, email)` | First SSO login for an existing password user — links their row and sets `sso_provider_id`. For an account other workspaces share, signs them in to THIS workspace's membership and leaves the account's SSO link as it is (decisions §703) |
 | Create new | No match → new row with `hashed_password=NULL` (SSO-only), `must_change_password=false` |
 
 New users get `ap_clerk` role by default (least privilege). The first user ever in an org gets `admin`.
 
-**An address that already has an account in another workspace is refused, not
-created.** The first two matches search only this org, and `users.email` is
-globally unique — one address is one account in one workspace — so "create new"
-used to trip the UNIQUE constraint at flush and both callbacks answered a bare
-`500` with no audit row. `jit_provision` now asks
-`identity_provisioning.email_holder_org_id` (platform-wide, case-insensitive)
-first and raises `EmailInOtherWorkspace`; the insert also runs in a savepoint, so
+**An address whose account has no membership in this workspace is refused,
+not created or joined** — even when this workspace has invited it: an IdP is
+its workspace admin's to configure and can assert any address, so it never
+accepts an invitation or adds an existing account (#614 Security item 1,
+decisions §703); the person accepts the invitation signed in as the account.
+The first two matches search only this org's members, and `users.email` is
+globally unique, so "create new" used to trip the UNIQUE constraint at flush
+and both callbacks answered a bare `500` with no audit row. `jit_provision` now
+asks `identity_provisioning.email_holder` (platform-wide, case-insensitive,
+"member here" vs "elsewhere") first and raises `EmailInOtherWorkspace`; the
+insert also runs in a savepoint, so
 an address taken by a concurrent writer between the check and the flush is the
 same refusal. The callbacks turn it into:
 
@@ -2728,15 +2801,16 @@ same refusal. The callbacks turn it into:
 
 Both callback pages state it in the reader's language
 (`refusal.ssoEmailInOtherWorkspace`, through `api/codedRefusals.ts`): the
-address belongs to another workspace, sign in on your own workspace's page or
-ask this workspace's admin to have the IdP send a different address. It carries
+address belongs to another workspace, sign in on your own workspace's page, or
+ask this workspace's admin to invite you and accept the invitation signed in. It carries
 **no link** to the account's own sign-in page, unlike the password path's
 `wrong_workspace`. That link is safe there because only someone who proved the
 password sees it; here the proof is an assertion from this workspace's IdP,
 which this workspace's admin controls and can make say any address — a link
 would name another tenant's workspace for any address they typed. The bare
-"this address is taken" it does reveal is what `POST /api/admin/users` already
-tells the same admin. Nothing is written to the other workspace's audit log,
+"this address is taken" it does reveal is accepted for SSO (§291): each probe is
+a full browser round trip through a configured, plan-gated IdP that leaves a row
+in the prober's own log. Nothing is written to the other workspace's audit log,
 which this IdP's admin must not be able to write into. Reasoning:
 [decisions.md](decisions.md) §291. Tests:
 `backend/tests/test_email_identity_case.py` (JIT, the race, the OIDC callback)
@@ -3237,10 +3311,10 @@ Every SCIM request Authorization-headers a bearer token; the backend SHA-256s it
 | `GET` | `/Schemas/{id}` | Minimal User schema — Entra probes this before syncing. |
 | `GET` | `/Users` | List + filter + paginate. Supports `userName eq`, `emails eq`, `externalId eq`, `active eq`. |
 | `GET` | `/Users/{id}` | Fetch one user. |
-| `POST` | `/Users` | Create. Returns 409 `uniqueness` on duplicate userName. |
+| `POST` | `/Users` | Create. Returns 409 `uniqueness` on duplicate userName — including an address whose account belongs to another workspace: SCIM never adds an existing account (an admin invites the person, decisions §703). |
 | `PUT` | `/Users/{id}` | **Full-resource replace.** Authentik (and RFC 7644 §3.5.1) update users via PUT, not PATCH. Returns 409 `uniqueness` if the new userName collides with another user. |
 | `PATCH` | `/Users/{id}` | Partial update. Supports the ops Okta + Entra send (active toggle, userName/externalId/name replace, root-object replace). A `userName` op returns 409 `uniqueness` on a collision. |
-| `DELETE` | `/Users/{id}` | **Soft delete** — sets `is_active=false`. Preserves audit trail. The same deactivation as a `PATCH active:false` (see below). |
+| `DELETE` | `/Users/{id}` | **Soft delete** — ends the membership in the token's workspace (`memberships.is_active=false`); never the account, and never its membership or sessions in another workspace. Preserves audit trail. The same deactivation as a `PATCH active:false` (see below). |
 | `GET` | `/Groups` | List + paginate; `displayName eq` filter. |
 | `GET` | `/Groups/{id}` | Fetch one group. |
 | `POST` | `/Groups` | Create. 409 `uniqueness` on duplicate displayName. |
@@ -3520,3 +3594,11 @@ broken by renaming the real one.
 - **Segregation of duties (SoD)** — *Done.* The classic AP invariant ("approver ≠ creator") ships as `services/approval_chain.check_segregation`, enforced in `services/review.approve_invoice` and default-ON (`require_segregation: true`). It keys on `Invoice.uploaded_by_id` **plus** `Invoice.segregation_actor_ids` (a recurring template's author and its material editors), so its correctness depends on every employee-facing creation path recording the creator — see § Segregation of duties on a workflow's approval step above, and its "NULL uploader" subsection for what NULL means and which paths legitimately produce it. The same set (plus the flag's recorded raiser) also governs **clearing a payment-blocking exception**, which is the other money-path sign-off an implicated actor could otherwise give themselves — see § Segregation of duties on the exception queue.
 - **Per-org custom roles with teeth** — *Done.* Custom roles now grant access via the granular permission layer (`roles.permissions` + `require_permission`) — see § Granular permissions / segregation of duties above. A custom role granted, say, only `invoice.approve` can approve invoices but is 403'd on payment execution. Permission CRUD itself stays admin-only on purpose.
 - **Audit log of denied requests** — denials are logged via Python `logging.warning` for now, not persisted to the `audit_log` table. If oncall wants to query historical denials, surface them via centralized log shipping (planned under SOC 2 readiness).
+
+### A shared account without a password and a first second factor
+
+Enrolling the first TOTP or passkey on an account several workspaces share
+asks for the account's password (decisions §703). An account with no password
+(created by SSO or SCIM in its home workspace) cannot pass that, so enrolment
+is refused (fail-closed). The way forward: set a password with Forgot
+password on the workspace's sign-in page, then enrol.

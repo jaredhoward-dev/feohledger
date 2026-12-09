@@ -1700,3 +1700,52 @@ async def test_a_closure_deletes_merge_s_linked_account_only_after_its_commit(mo
     await held.commit()
     assert len(merge.requests) == 1
     assert result.erp_grant_revocation == erp_oauth.REVOKED
+
+
+async def test_deleting_a_tenant_removes_its_invitations_and_a_pending_one_does_not_block_it(
+    realdb, throwaway_slug, _deletion_on_test_loop
+):
+    """#614 Phase 3 (decisions §703): a pending invitation into the workspace
+    is its data and goes with it, and it never blocks the deletion."""
+    from datetime import UTC, datetime, timedelta
+
+    slug = throwaway_slug
+    await _provision(slug)
+    engine, mk = await _control_engine_and_maker()
+    invitation_id = uuid.uuid4()
+    try:
+        async with mk() as s:
+            org_id = (
+                await s.execute(text("SELECT id FROM organizations WHERE slug = :s"), {"s": slug})
+            ).scalar_one()
+            await s.execute(
+                text(
+                    "INSERT INTO membership_invitations (id, organization_id, email, full_name, "
+                    "token_hash, via, expires_at) VALUES (:id, :org, 'someone@example.test', "
+                    "'Someone', :hash, 'admin', :exp)"
+                ),
+                {
+                    "id": invitation_id,
+                    "org": org_id,
+                    "hash": uuid.uuid4().hex,
+                    "exp": datetime.now(UTC) + timedelta(hours=1),
+                },
+            )
+            await s.commit()
+
+        async def _sweep(prefix):
+            return 0
+
+        with patch.object(tenant_deletion.storage, "delete_prefix", _sweep):
+            result = await delete_tenant(slug)
+        assert result.database_dropped is True
+        async with mk() as s:
+            left = (
+                await s.execute(
+                    text("SELECT COUNT(*) FROM membership_invitations WHERE id = :id"),
+                    {"id": invitation_id},
+                )
+            ).scalar_one()
+        assert left == 0
+    finally:
+        await engine.dispose()

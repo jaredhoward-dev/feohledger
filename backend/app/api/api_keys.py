@@ -121,6 +121,7 @@ async def create_api_key(
         key_prefix=prefix,
         key_hash=key_hash,
         scopes=["read"],
+        created_by_id=user.id,
     )
     db.add(row)
     await db.commit()

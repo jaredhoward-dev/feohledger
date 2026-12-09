@@ -46,14 +46,14 @@ from app.schemas.scim import (
     SCIMUser,
     SCIMUserCreate,
 )
-from app.services import scim_groups
+from app.services import email_budget, partner_staff, scim_groups, workspace_owner
 from app.services.admin_lockout import (
     LastAdminLockout,
     guard_against_last_admin_lockout,
     role_names_for,
 )
 from app.services.audit_dispatch import dispatch_auth_audit
-from app.services.identity_provisioning import email_holder_org_id
+from app.services.identity_provisioning import HELD_ELSEWHERE, HELD_HERE, email_holder
 from app.services.memberships import (
     add_home_membership,
     bind_membership,
@@ -62,6 +62,7 @@ from app.services.memberships import (
     members_query,
     membership_count,
 )
+from app.services.rate_limit import RateLimitExceeded
 from app.services.session_management import revoke_membership_sessions
 from app.services.sso import hash_scim_token
 from app.services.user_audit import user_updated_details
@@ -220,24 +221,49 @@ async def _refuse_taken_username(
 
     The detail says which case it is, because the IdP admin reading it in their
     provisioning log needs different actions: a user already in this workspace
-    is a matching problem, one in ANOTHER workspace is a dead end until the
-    person is provisioned with a different address. Neither names the other
+    is a matching problem; an account with no membership here is one SCIM may
+    not add, since only the person can accept an invitation into a second
+    workspace (#614 Phase 3, decisions §703). Neither names the other
     workspace or account (`docs/decisions.md` §291). Case-insensitive too: an
     IdP pushing `jane@acme.com` for an admin-created `Jane@Acme.com` is the same
     person, and missing that provisioned a duplicate whose later deprovision
     left the original active.
     """
-    holder = await email_holder_org_id(db, email, exclude_user_id=exclude_user_id)
+    # The workspace's budget on "taken elsewhere" answers, shared with the
+    # admin path and SSO (decisions §291, §703): once spent, every create or
+    # rename waits out the window, a free address included.
+    # Reserved per distinct address before the lookup (`services/email_budget`):
+    # an IdP retrying the same create spends nothing more.
+    try:
+        reservation = await email_budget.reserve(org.id, email)
+    except RateLimitExceeded:
+        raise _scim_http_error(
+            429,
+            "Too many addresses sent recently already had accounts elsewhere, so creating "
+            "and renaming users is paused for up to an hour.",
+            "tooMany",
+        ) from None
+    try:
+        holder = await email_holder(db, email, org.id, exclude_user_id=exclude_user_id)
+    except Exception:
+        await reservation.release()
+        raise
+    if holder != HELD_ELSEWHERE:
+        await reservation.release()
     if holder is None:
         return
-    if holder == org.id:
+    if holder == HELD_HERE:
         raise _scim_http_error(
             409, f"A user with userName {email} already exists in this workspace.", "uniqueness"
         )
+    # An account elsewhere is never joined to this workspace by SCIM: the
+    # person accepts an invitation by signing in (#614 Phase 3, decisions §703).
+    # The reservation stands: it is the spend.
     raise _scim_http_error(
         409,
-        f"userName {email} already has an account in another workspace. An address can "
-        "belong to only one workspace, so provision this person with a different address.",
+        f"userName {email} already has a FeohLedger account. SCIM cannot add an existing "
+        "account to this workspace: an administrator invites the person from the Users "
+        "page, and they join by accepting it.",
         "uniqueness",
     )
 
@@ -357,6 +383,29 @@ async def _refuse_if_last_admin(
     """
     user_id, org_id = user.id, org.id  # read before a rollback expires them
     was_active = _member_active(user)
+    # Nothing an IdP does removes the workspace's owner (decisions §703,
+    # Owner model): the same 400 mutability, audited the same way.
+    try:
+        await workspace_owner.guard_owner(
+            db,
+            org_id,
+            target_user_id=user_id,
+            actor_user_id=None,
+            ends_membership=was_active,
+            drops_admin=False,
+        )
+    except workspace_owner.WorkspaceOwnerProtected:
+        await db.rollback()
+        await dispatch_auth_audit(
+            organization_id=org_id,
+            actor_id=None,
+            action="user.deactivation_refused",
+            entity_id=user_id,
+            details={"via": SCIM_VIA, "operation": operation, "reason": "workspace_owner"},
+        )
+        raise _scim_http_error(
+            400, workspace_owner.OWNER_PROTECTED_SCIM_DETAIL, "mutability"
+        ) from None
     roles = await role_names_for(db, user_id, org_id)
     try:
         await guard_against_last_admin_lockout(
@@ -406,7 +455,21 @@ async def _commit_user_change(
     user_id, org_id = user.id, org.id
     after = _snapshot(user)
     changed = [field for field in after if after[field] != before[field]]
+    # A deprovision here also ends what this person holds in this workspace's
+    # child workspaces through it (if it is a partner), and stops a partner
+    # bringing them back here (#614 Phase 3, decisions §703). Each child's
+    # row is written with the change, or queued in the audit outbox when that
+    # child's trail is down, so a leaver is never kept active for want of a
+    # row and no row is lost either.
+    ended_elsewhere: list = []
+    if before["is_active"] and not after["is_active"]:
+        await partner_staff.mark_ended_by_workspace(db, organization_id=org_id, user_ids=[user_id])
+        ended_elsewhere = await partner_staff.offboard_partner_staff(
+            db, partner_id=org_id, user_ids=[user_id], actor_id=None
+        )
     await db.commit()
+    if ended_elsewhere:
+        await partner_staff.revoke_ended_sessions(ended_elsewhere)
     # `updated_at` is a server-side onupdate the flush expired; reload it here,
     # in the async context, before the response serializer reads it.
     await db.refresh(user)
@@ -497,6 +560,9 @@ def _apply_filter(query, filter_expr: str):
 async def _account_is_shared(db: AsyncSession, org: Organization, user: User) -> bool:
     """Whether other workspaces share this account, so this IdP may change
     only the membership (#614, decisions §698). Logged PII-free when true."""
+    # Locked first, as an acceptance takes the same row before it adds a
+    # membership (fraudster review L5): the answer holds to the commit.
+    await db.execute(select(User.id).where(User.id == user.id).with_for_update())
     shared = await membership_count(db, user.id) > 1
     if shared:
         logger.warning(
@@ -654,7 +720,9 @@ async def replace_user(
     # the whole request would leave a leaver active whenever an IdP bundles
     # `active: false` with a rename. The response carries the real values.
     shared = await _account_is_shared(db, org, user)
-    if shared:
+    if shared or await workspace_owner.is_owner(db, org.id, user.id):
+        # Nor the owner's address: only the owner changes it (§703), and an
+        # IdP rename of it is the start of an account takeover.
         email = user.email
     else:
         await _refuse_taken_username(db, org, email, exclude_user_id=user.id)
@@ -665,6 +733,8 @@ async def replace_user(
         user.full_name = _extract_full_name(body.name, email)
         if body.externalId is not None:
             user.sso_provider_id = body.externalId
+    if body.active and not user.membership.is_active:
+        await partner_staff.restore_partner_path(db, organization_id=org.id, user_ids=[user.id])
     user.membership.is_active = body.active
     # Savepoint: a concurrent writer taking `email` after the check above trips
     # `uq_users_email_lower` (§475); answer the same 409 `uniqueness`, not a 500.
@@ -757,12 +827,17 @@ async def patch_user(
     # applies (#614, decisions §698; see `replace_user`).
     if await _account_is_shared(db, org, user):
         new_email = new_external_id = new_full_name = None
+    elif await workspace_owner.is_owner(db, org.id, user.id):
+        # Only the owner changes the owner's address (§703; see `replace_user`).
+        new_email = None
     if new_email is not None and new_email != user.email:
         await _refuse_taken_username(db, org, new_email, exclude_user_id=user.id)
     if new_active is False:
         await _refuse_if_last_admin(db, org, user, operation="patch")
 
     if new_active is not None:
+        if new_active and not user.membership.is_active:
+            await partner_staff.restore_partner_path(db, organization_id=org.id, user_ids=[user.id])
         user.membership.is_active = new_active
     if new_external_id is not None:
         user.sso_provider_id = new_external_id
@@ -797,7 +872,9 @@ async def delete_user(
     db: AsyncSession = Depends(get_control_db),
 ):
     """Soft delete — SCIM DELETE deactivates rather than hard-deletes, so
-    we preserve the audit trail. It is the same deactivation a PATCH
+    we preserve the audit trail. It ends the person's membership in THIS
+    workspace only: never the account, and never its memberships or sessions
+    in any other workspace (#614 Phase 3, Security item 5). It is the same deactivation a PATCH
     `active: false` makes: last-admin guarded, sessions revoked, and audited
     `user.updated` with `operation: "delete"`."""
     user = await _load_scim_member(db, org, user_id)
@@ -863,6 +940,19 @@ async def _reconcile_group_roles(db: AsyncSession, org: Organization, member_ids
     org_id = org.id  # read before a rollback expires it
     try:
         await scim_groups.reconcile_members(db, org, member_ids)
+    except workspace_owner.WorkspaceOwnerProtected:
+        await db.rollback()
+        await dispatch_auth_audit(
+            organization_id=org_id,
+            actor_id=None,
+            action="auth.scim.role_revoke_refused",
+            entity_type="organization",
+            entity_id=org_id,
+            details={"role": "admin", "source": "scim_group", "reason": "workspace_owner"},
+        )
+        raise _scim_http_error(
+            400, workspace_owner.OWNER_PROTECTED_SCIM_DETAIL, "mutability"
+        ) from None
     except LastAdminLockout:
         await db.rollback()
         await dispatch_auth_audit(

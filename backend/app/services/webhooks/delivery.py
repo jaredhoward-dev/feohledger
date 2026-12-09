@@ -115,6 +115,15 @@ async def process_delivery(db: AsyncSession, delivery: WebhookDelivery) -> Webho
             select(WebhookSubscription).where(WebhookSubscription.id == delivery.subscription_id)
         )
     ).scalar_one_or_none()
+    if sub is not None and sub.active:
+        from app.services import config_suspension
+
+        if await config_suspension.is_suspended(
+            db, sub.organization_id, config_suspension.KIND_WEBHOOK, str(sub.id)
+        ):
+            # Suspended since enqueue (a partner's leaver last configured it,
+            # decisions §703): nothing goes out, as for a deactivated one.
+            sub = None
     if sub is None or not sub.active:
         # Subscription gone or deactivated since enqueue — dead-letter it; we
         # have no secret/target to deliver with.

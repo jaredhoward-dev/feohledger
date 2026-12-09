@@ -2549,6 +2549,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'No se pudieron abrir las credenciales del ERP en este momento. Vuelva a intentarlo en unos minutos; si sigue fallando, avise a un administrador.';
 
   @override
+  String get erpRefusalCredentialSuspended =>
+      'Las credenciales del ERP están en pausa porque quien las configuró por última vez ya no puede responder por ellas, así que no se envió nada. El propietario o un administrador propio las confirma en Ajustes suspendidos y luego vuelva a intentarlo.';
+
+  @override
   String erpRefusalPeriodClosed(String provider) {
     return '$provider rechazó esta factura porque su fecha está en un período cerrado (los libros están cerrados). Cambie la fecha de la factura o vuelva a abrir el período en $provider y vuelva a intentarlo.';
   }
@@ -4093,6 +4097,15 @@ class AppLocalizationsEs extends AppLocalizations {
   ) {
     return 'Su ERP registró el pago de esta factura, pero allí la factura sigue mostrando $amount pendientes. FeohLedger puede haber registrado un abono por este descuento, así que busque «$marker» antes de registrar uno.';
   }
+
+  @override
+  String exceptionDescriptionErpPaymentWritebackDeferred(String erp) {
+    return '$erp no sabe de los pagos hechos aquí: sus credenciales están en pausa hasta que se confirmen en Ajustes suspendidos. Esas facturas siguen abiertas allí, así que no las pague allí; FeohLedger registra los pagos en cuanto se confirmen las credenciales.';
+  }
+
+  @override
+  String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed =>
+      'Su ERP no sabe de los pagos hechos aquí: sus credenciales están en pausa hasta que se confirmen en Ajustes suspendidos. Esas facturas siguen abiertas allí, así que no las pague allí; FeohLedger registra los pagos en cuanto se confirmen las credenciales.';
 
   @override
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp) {

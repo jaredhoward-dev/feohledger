@@ -126,9 +126,11 @@ async def compute_access_review(
     users = await list_members(control_db, organization_id)
     elevated: list[tuple[User, list[str]]] = []
     for u in users:
-        held = sorted(r.name for r in u.roles)
+        held = sorted(r.name for r in u.granted_roles)
         has_elevated_role = any(r in ELEVATED_ROLES for r in held)
-        has_elevated_permission = bool(effective_permissions(u.roles) & ELEVATED_PERMISSIONS)
+        has_elevated_permission = bool(
+            effective_permissions(u.granted_roles) & ELEVATED_PERMISSIONS
+        )
         if has_elevated_role or has_elevated_permission:
             elevated.append((u, held))
 

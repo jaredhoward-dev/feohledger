@@ -23,6 +23,8 @@ for `custom_domains`.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 from sqlalchemy import select
 
@@ -81,29 +83,93 @@ async def test_put_tenant_url_template_is_admin_only(realdb):
         assert resp.status_code == 403, role
 
 
+async def _stored_brand(realdb, key: str) -> dict:
+    cmk = realdb.control_sessionmaker()
+    async with cmk() as s:
+        org = (
+            await s.execute(select(Organization).where(Organization.id == realdb.info(key).org_id))
+        ).scalar_one()
+        return dict((org.settings or {}).get("brand") or {})
+
+
+async def _operator_sets(realdb, key: str, url: str) -> None:
+    """What `scripts/set_tenant_url_template.py` stores."""
+    cmk = realdb.control_sessionmaker()
+    async with cmk() as s:
+        org = (
+            await s.execute(select(Organization).where(Organization.id == realdb.info(key).org_id))
+        ).scalar_one()
+        settings = dict(org.settings or {})
+        settings["brand"] = {
+            **(settings.get("brand") or {}),
+            "tenant_url_template": url,
+            "tenant_url_template_operator_set": True,
+        }
+        org.settings = settings
+        await s.commit()
+
+
 @pytest.mark.asyncio
-async def test_put_persists_audits_and_drives_the_resolver(realdb):
+async def test_an_admin_cannot_set_the_link_url(realdb):
+    """The URL every mailed link is built on is operator-set (decisions §703):
+    a branding save that sets it is a coded 422 and stores nothing."""
     try:
         async with realdb.client(key="a", role="admin") as c:
             resp = await c.put(
                 "/api/organization/branding",
                 json={**EMPTY_BRAND, "tenant_url_template": "https://ap.acmecorp.test/"},
             )
-        assert resp.status_code == 200
-        # Trailing slash survives the round trip (it is a stored config value);
-        # the RESOLVER is what normalises it off, so links can't come out `//`.
-        assert resp.json()["tenant_url_template"] == "https://ap.acmecorp.test/"
+        assert resp.status_code == 422
+        assert resp.json()["detail"]["code"] == "tenant_url_template_operator_only"
+        brand = await _stored_brand(realdb, "a")
+        assert not brand.get("tenant_url_template")
+        assert "tenant_url_template_operator_set" not in brand
+    finally:
+        await _reset_brand(realdb, "a")
 
-        cmk = realdb.control_sessionmaker()
-        async with cmk() as s:
-            org = (
-                await s.execute(
-                    select(Organization).where(Organization.id == realdb.info("a").org_id)
-                )
-            ).scalar_one()
-        assert org.settings["brand"]["tenant_url_template"] == "https://ap.acmecorp.test/"
-        # The whole point: the resolver now answers with the vanity host.
-        assert tenant_base_url(org.slug, org.settings) == "https://ap.acmecorp.test"
+
+@pytest.mark.asyncio
+async def test_the_settings_patch_and_the_marker_are_refused_too(realdb):
+    """No second door: the generic settings PATCH refuses a new value, and
+    no writer accepts the operator marker itself."""
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            via_patch = await c.patch(
+                "/api/organization",
+                json={"settings": {"brand": {"tenant_url_template": "https://ap.acmecorp.test"}}},
+            )
+            marker = await c.patch(
+                "/api/organization",
+                json={"settings": {"brand": {"tenant_url_template_operator_set": True}}},
+            )
+        assert via_patch.status_code == 422
+        assert via_patch.json()["detail"]["code"] == "tenant_url_template_operator_only"
+        assert marker.status_code == 422
+        assert not (await _stored_brand(realdb, "a")).get("tenant_url_template")
+    finally:
+        await _reset_brand(realdb, "a")
+
+
+@pytest.mark.asyncio
+async def test_an_operator_set_value_survives_a_branding_save_and_drives_links(realdb):
+    """A branding save that sends the stored value back unchanged (the form
+    does) keeps it and its marker; the resolver builds links on it."""
+    try:
+        await _operator_sets(realdb, "a", "https://ap.acmecorp.test/")
+        async with realdb.client(key="a", role="admin") as c:
+            resp = await c.put(
+                "/api/organization/branding",
+                json={
+                    **EMPTY_BRAND,
+                    "product_name": "Acme Pay",
+                    "tenant_url_template": "https://ap.acmecorp.test/",
+                },
+            )
+        assert resp.status_code == 200, resp.text
+        brand = await _stored_brand(realdb, "a")
+        assert brand["tenant_url_template_operator_set"] is True
+        slug = realdb.info("a").slug
+        assert tenant_base_url(slug, {"brand": brand}) == "https://ap.acmecorp.test"
 
         # Audited PII-free — a boolean like its sibling fields, never the URL.
         tmk = realdb.sessionmaker("a")
@@ -117,32 +183,55 @@ async def test_put_persists_audits_and_drives_the_resolver(realdb):
                 .scalars()
                 .all()
             )
-        assert rows, "branding update must write an audit row"
         details = rows[-1].details or {}
         assert details.get("tenant_url_template_set") is True
         assert "acmecorp" not in str(details)
+
+        # Changing it is still the operator's.
+        async with realdb.client(key="a", role="admin") as c:
+            changed = await c.put(
+                "/api/organization/branding",
+                json={**EMPTY_BRAND, "tenant_url_template": "https://other.acmecorp.test"},
+            )
+        assert changed.status_code == 422
     finally:
         await _reset_brand(realdb, "a")
 
 
 @pytest.mark.asyncio
 async def test_null_clears_the_override(realdb):
-    """The field is nullable on the wire — clearing it in the UI sends `null`,
-    which must mean "fall back to the platform template", not a 422."""
+    """Clearing stays the admin's: `null` falls back to the platform address
+    and drops the operator marker with the value."""
     try:
+        await _operator_sets(realdb, "a", "https://ap.acmecorp.test")
         async with realdb.client(key="a", role="admin") as c:
-            await c.put(
-                "/api/organization/branding",
-                json={**EMPTY_BRAND, "tenant_url_template": "https://ap.acmecorp.test"},
-            )
             resp = await c.put(
                 "/api/organization/branding",
                 json={**EMPTY_BRAND, "tenant_url_template": None},
             )
         assert resp.status_code == 200
         assert resp.json()["tenant_url_template"] == ""
+        assert "tenant_url_template_operator_set" not in await _stored_brand(realdb, "a")
     finally:
         await _reset_brand(realdb, "a")
+
+
+def test_the_partner_branding_writer_shares_the_rule():
+    """`PUT /partner/children/{id}/branding` runs the same guard (§703)."""
+    from fastapi import HTTPException
+
+    from app.api.organization import _guard_template
+
+    with pytest.raises(HTTPException) as exc:
+        _guard_template({}, {"tenant_url_template": "https://ap.acmecorp.test"})
+    assert exc.value.status_code == 422
+    kept = _guard_template(
+        {"tenant_url_template": "https://x.test", "tenant_url_template_operator_set": True},
+        {"tenant_url_template": "https://x.test"},
+    )
+    assert kept["tenant_url_template_operator_set"] is True
+    source = (Path(__file__).resolve().parent.parent / "app/api/partner.py").read_text()
+    assert "_guard_template(prior_brand, new_brand)" in source
 
 
 @pytest.mark.asyncio
@@ -183,7 +272,7 @@ async def test_branding_put_preserves_custom_domains(realdb):
             assert r.status_code == 200
             r = await c.put(
                 "/api/organization/branding",
-                json={**EMPTY_BRAND, "tenant_url_template": "https://ap.acmecorp.test"},
+                json={**EMPTY_BRAND, "product_name": "Acme Pay"},
             )
             assert r.status_code == 200
             r = await c.get("/api/organization/branding/custom-domains")
@@ -203,6 +292,7 @@ async def test_public_portal_branding_does_not_publish_the_override(realdb):
     cutover is still staged — so the portal blanks it.
     """
     try:
+        await _operator_sets(realdb, "a", "https://staged.acmecorp.test")
         async with realdb.client(key="a", role="admin") as c:
             r = await c.put(
                 "/api/organization/branding",
@@ -277,3 +367,98 @@ async def test_a_legitimate_vanity_host_still_passes(realdb, monkeypatch):
         assert resp.json()["custom_domains"] == ["ap.acmecorp.test", "notapp.example.com"]
     finally:
         await _reset_domains(realdb, "a")
+
+
+@pytest.mark.asyncio
+async def test_the_branding_answer_says_whether_the_link_url_is_confirmed(realdb):
+    """A value an admin saved before the lock-down is shown, flagged as not
+    confirmed, so the panel never claims emails use it (admin re-review 1)."""
+    try:
+        cmk = realdb.control_sessionmaker()
+        async with cmk() as s:
+            org = await s.get(Organization, realdb.info("a").org_id)
+            settings = dict(org.settings or {})
+            settings["brand"] = {
+                **(settings.get("brand") or {}),
+                "tenant_url_template": "https://old.acmecorp.test",
+            }
+            org.settings = settings
+            await s.commit()
+        async with realdb.client(key="a", role="admin") as c:
+            body = (await c.get("/api/organization/branding")).json()
+        assert body["tenant_url_template"] == "https://old.acmecorp.test"
+        assert body["tenant_url_template_confirmed"] is False
+        await _operator_sets(realdb, "a", "https://ap.acmecorp.test")
+        async with realdb.client(key="a", role="admin") as c:
+            body = (await c.get("/api/organization/branding")).json()
+        assert body["tenant_url_template_confirmed"] is True
+    finally:
+        await _reset_brand(realdb, "a")
+
+
+@pytest.mark.asyncio
+async def test_the_operator_setter_records_first_and_refuses_bad_hosts(realdb, monkeypatch):
+    """`scripts/set_tenant_url_template.py`'s work: https only, never a host
+    under the platform's own domain, and a row in the workspace's trail
+    (security re-review N5)."""
+    from app.services.brand_template import OperatorTemplateRefused, set_operator_template
+
+    monkeypatch.setattr(app_settings, "tenant_url_template", "https://{slug}.app.example.com")
+    cmk = realdb.control_sessionmaker()
+    try:
+        for bad in (
+            "http://ap.acmecorp.test",
+            "ap.acmecorp.test",
+            "https://other.app.example.com",
+            "https://app.example.com",
+        ):
+            async with cmk() as s:
+                org = await s.get(Organization, realdb.info("a").org_id)
+                with pytest.raises(OperatorTemplateRefused):
+                    await set_operator_template(s, org, bad)
+        async with cmk() as s:
+            org = await s.get(Organization, realdb.info("a").org_id)
+            await set_operator_template(s, org, "https://ap.acmecorp.test")
+            await s.commit()
+        brand = await _stored_brand(realdb, "a")
+        assert brand["tenant_url_template"] == "https://ap.acmecorp.test"
+        assert brand["tenant_url_template_operator_set"] is True
+        async with realdb.sessionmaker("a")() as ts:
+            row = (
+                await ts.execute(
+                    select(AuditLog)
+                    .where(AuditLog.action == "organization.branding_updated")
+                    .order_by(AuditLog.created_at.desc())
+                    .limit(1)
+                )
+            ).scalar_one()
+        assert row.details == {"source": "operator", "tenant_url_template_set": True}
+    finally:
+        await _reset_brand(realdb, "a")
+
+
+@pytest.mark.parametrize(
+    ("url", "refused"),
+    [
+        ("https://ap.acmecorp.test/", False),
+        ("https://{slug}.acmecorp.test", False),
+        ("http://ap.acmecorp.test/", True),
+        ("https://acme.app.feohledger.test", True),
+        # A slug-shaped template on the platform's own domain is refused too:
+        # the host check reads the template through the resolver's own
+        # `template_hostname`, so `{slug}` parses as a label.
+        ("https://{slug}.app.feohledger.test", True),
+        ("https://app.feohledger.test", True),
+    ],
+)
+def test_operator_url_check(monkeypatch, url, refused):
+    from app.services.brand_template import OperatorTemplateRefused, check_operator_url
+
+    monkeypatch.setattr(
+        app_settings, "tenant_url_template", "https://{slug}.app.feohledger.test", raising=True
+    )
+    if refused:
+        with pytest.raises(OperatorTemplateRefused):
+            check_operator_url(url)
+    else:
+        assert check_operator_url(url) == url

@@ -38,6 +38,7 @@ from app.api.deps import ROLE_ADMIN
 from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
+from app.services import admin_independence, workspace_owner
 from app.services.admin_lockout import guard_admin_removal
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.memberships import membership_in
@@ -226,6 +227,24 @@ async def reconcile_user_roles(
             role = await _resolve_role(db, org_id, role_name)
             if role is not None:
                 db.add(UserRole(membership_id=membership.id, role_id=role.id))
+                if role.name == ROLE_ADMIN and role.organization_id is None:
+                    # Granted by whoever minted the SCIM token (decisions
+                    # §703, admin independence).
+                    await admin_independence.note_admin_grant(
+                        db,
+                        org_id,
+                        membership,
+                        had_admin=False,
+                        has_admin=True,
+                        granted_by_id=(
+                            await db.execute(
+                                select(Organization.scim_token_minted_by_id).where(
+                                    Organization.id == org_id
+                                )
+                            )
+                        ).scalar_one_or_none(),
+                        via=admin_independence.GRANT_VIA_SCIM,
+                    )
                 logger.info("SCIM groups: granted role %s to user %s", role_name, uid)
                 await dispatch_auth_audit(
                     organization_id=org_id,
@@ -241,6 +260,16 @@ async def reconcile_user_roles(
                     UserRole.role_id == current_by_name[role_name],
                 )
             )
+            if role_name == ROLE_ADMIN:
+                await admin_independence.note_admin_grant(
+                    db,
+                    org_id,
+                    membership,
+                    had_admin=True,
+                    has_admin=False,
+                    granted_by_id=None,
+                    via=admin_independence.GRANT_VIA_SCIM,
+                )
             logger.info("SCIM groups: revoked role %s from user %s", role_name, uid)
             await dispatch_auth_audit(
                 organization_id=org_id,
@@ -272,21 +301,17 @@ async def admins_losing_admin(
             candidates.append(uid)
     if not candidates:
         return []
-    # Active admins of THIS workspace: the admin grant on their active
-    # membership here, account not switched off (#614 Phase 2).
+    # Admins of THIS workspace whose grant is in force (#614 Phase 2; not held,
+    # decisions §703): a held admin losing the grant takes no admin away, and
+    # the last-admin guard counts only admins in force.
+    from app.services.admin_independence import admin_in_force
+
     rows = await db.execute(
         select(User.id)
         .join(Membership, Membership.user_id == User.id)
         .join(UserRole, UserRole.membership_id == Membership.id)
         .join(Role, Role.id == UserRole.role_id)
-        .where(
-            User.id.in_(candidates),
-            Membership.organization_id == org_id,
-            Membership.is_active.is_(True),
-            User.is_active.is_(True),
-            Role.name == ROLE_ADMIN,
-            Role.organization_id.is_(None),
-        )
+        .where(User.id.in_(candidates), Membership.organization_id == org_id, *admin_in_force())
     )
     return list(rows.scalars().all())
 
@@ -295,7 +320,9 @@ async def reconcile_members(db: AsyncSession, org: Organization, member_ids: set
     """Reconcile roles for a set of affected users after a group change.
     Reads the (already-persisted) groups + map off org.settings.
 
-    Raises :class:`~app.services.admin_lockout.LastAdminLockout`, before any
+    Raises :class:`~app.services.workspace_owner.WorkspaceOwnerProtected` when
+    the owner would lose ``admin``, and
+    :class:`~app.services.admin_lockout.LastAdminLockout`, before any
     role is changed, when the change would strip ``admin`` from every active
     admin in the org — the same guard the admin API and SCIM deprovisioning
     apply. The caller's transaction must then roll back, group state included.
@@ -304,10 +331,10 @@ async def reconcile_members(db: AsyncSession, org: Organization, member_ids: set
     role_map = get_role_map(org.settings)
     if not managed_role_names(role_map):
         return
-    await guard_admin_removal(
-        db,
-        org.id,
-        removed_user_ids=await admins_losing_admin(db, org.id, member_ids, groups, role_map),
-    )
+    losing = await admins_losing_admin(db, org.id, member_ids, groups, role_map)
+    # The workspace's owner keeps the admin role an IdP group gave them
+    # (decisions §703, Owner model): raises WorkspaceOwnerProtected.
+    await workspace_owner.guard_owner_not_in(db, org.id, losing)
+    await guard_admin_removal(db, org.id, removed_user_ids=losing)
     for user_id in member_ids:
         await reconcile_user_roles(db, org.id, user_id, groups, role_map)

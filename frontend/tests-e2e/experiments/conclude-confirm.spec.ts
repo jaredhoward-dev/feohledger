@@ -92,10 +92,16 @@ test.describe('/experiments conclude', () => {
 		expect(concludes).toBe(0);
 
 		// Arm again, confirm: exactly one POST.
-		const posted = page.waitForRequest((r) => new URL(r.url()).pathname.endsWith('/conclude'));
+		// Wait on the RESPONSE, not the request: the route handler (which bumps
+		// `concludes`) runs in Node after the browser has already issued the
+		// request, so a request event can resolve before the count moves. The
+		// response only exists once the handler has run and fulfilled.
+		const concluded = page.waitForResponse(
+			(r) => new URL(r.url()).pathname === `/api/experiments/${EXP}/conclude`
+		);
 		await concludeBtn.click();
 		await confirmBtn.click();
-		await posted;
+		await concluded;
 		expect(concludes).toBe(1);
 	});
 });

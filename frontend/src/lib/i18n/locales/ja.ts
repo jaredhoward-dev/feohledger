@@ -355,6 +355,8 @@ export const messages = {
 		"ロールに追加した権限は、そのロールを持つ全員に付与されます。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
 	'stepUpPrompt.hint.partnerAccessGrant':
 		"パートナーアクセスを有効にすると、このワークスペースの管理者が顧客ワークスペースを作成・管理できるようになります。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
+	'stepUpPrompt.hint.adminIndependenceConfirm': "このワークスペース自身の管理者として確認するには、2要素目が必要です。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
+	'stepUpPrompt.hint.configReconfirm': "停止中の設定を再び有効にするには、2要素目が必要です。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
 	'stepUpPrompt.hint.partnerChildProvision':
 		"最初の顧客ワークスペースの作成には2段階目の認証が必要です。新規登録だけでワークスペースを作成できないようにするためです。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
 	'privacyDsar.includeBanking':
@@ -827,6 +829,8 @@ export const messages = {
 	'exceptions.description.erpDiscountCreditPendingUnidentified': "{erp} はこの請求書の支払いを記録しましたが、請求書にはまだ {amount} の未決済残高が表示されています。FeohLedger がこの割引のクレジットを計上している可能性があります。クレジットを計上する前に「{marker}」を検索してください。",
 	'exceptions.description.erpDiscountCreditPendingUnidentifiedUnnamed': "ご利用の ERP はこの請求書の支払いを記録しましたが、請求書にはまだ {amount} の未決済残高が表示されています。FeohLedger がこの割引のクレジットを計上している可能性があります。クレジットを計上する前に「{marker}」を検索してください。",
 	'exceptions.description.erpPaymentVoidWritebackFailed': "{erp} では、FeohLedger で無効化された支払いによってこの請求書がまだ支払済みと表示されています。ERP での無効化に失敗したためです。帳簿を一致させるため、ERP でその支払いを無効化してください。",
+	'exceptions.description.erpPaymentWritebackDeferred': "{erp} には、ここで行った支払いがまだ伝わっていません。認証情報が「停止中の設定」で確認されるまで一時停止されているためです。それまで請求書はそちらで未払いのままなので、そちらでは支払わないでください。認証情報が確認されると、FeohLedger が支払いを記録します。",
+	'exceptions.description.erpPaymentWritebackDeferredUnnamed': "ご利用の ERP には、ここで行った支払いがまだ伝わっていません。認証情報が「停止中の設定」で確認されるまで一時停止されているためです。それまで請求書はそちらで未払いのままなので、そちらでは支払わないでください。認証情報が確認されると、FeohLedger が支払いを記録します。",
 	'exceptions.description.erpPaymentVoidWritebackFailedUnnamed': "ご利用の ERP では、FeohLedger で無効化された支払いによってこの請求書がまだ支払済みと表示されています。ERP での無効化に失敗したためです。帳簿を一致させるため、ERP でその支払いを無効化してください。",
 	'exceptions.description.erpDiscountCreditStalled': "{erp} に、FeohLedger がこの請求書の支払いのために作成したものの、自動で適用または取り消しできなかった早期支払割引のクレジットが残っている可能性があります。そこで「FeohLedger discount」とこの支払いの ID が記載されたクレジットを探し、割引が一度だけ計上されるよう適用または削除してください。",
 	'exceptions.description.erpDiscountCreditStalledUnnamed': "ご利用の ERP に、FeohLedger がこの請求書の支払いのために作成したものの、自動で適用または取り消しできなかった早期支払割引のクレジットが残っている可能性があります。そこで「FeohLedger discount」とこの支払いの ID が記載されたクレジットを探し、割引が一度だけ計上されるよう適用または削除してください。",
@@ -5558,9 +5562,9 @@ export const messages = {
 	'vendors.toast.syncEmailHeldInvalid': "ERP の値がメールアドレスではないため、メールアドレスは変更されていません: {names}。",
 	'vendors.toast.syncDeactivated': "ERP で無効にされたため、{n, plural, other {# 件の仕入先}}の使用を停止しました。",
 	'erpSync.listingFetchFailed': "{provider} を完全に読み取れなかったため、何も同期していません。数分後にもう一度お試しください。",
-	'erpSync.listingTruncated': "{provider} のレコード数が 1 回の同期で読み取れる上限を超えているため、何も同期していません。サポートにお問い合わせください。",
+	'erpSync.listingTruncated': "{provider} のレコード数が 1 回の同期で読み取れる上限を超えているため、何も同期していません。サポート（{supportEmail}）にお問い合わせください。",
 	'erpSync.listingFetchFailedPartial': "{provider} を完全に読み取れなかったため、読み取った {pages, plural, other {# ページ}} 上の既にリンク済みのレコードだけを更新しました。リンク、作成、リンク解除は行っていません。数分後にもう一度お試しください。",
-	'erpSync.listingTruncatedPartial': "{provider} のレコード数が 1 回の同期で読み取れる上限を超えているため、読み取った {pages, plural, other {# ページ}} 上の既にリンク済みのレコードだけを更新しました。リンク、作成、リンク解除は行っていません。サポートにお問い合わせください。",
+	'erpSync.listingTruncatedPartial': "{provider} のレコード数が 1 回の同期で読み取れる上限を超えているため、読み取った {pages, plural, other {# ページ}} 上の既にリンク済みのレコードだけを更新しました。リンク、作成、リンク解除は行っていません。サポート（{supportEmail}）にお問い合わせください。",
 	'glAccounts.erpLink.needsDecision': "判断が必要",
 	'glAccounts.erpLink.choose': "ERP 勘定科目を選択",
 	'glAccounts.erpLink.chooseAria': "{code} の ERP 勘定科目を選択",
@@ -5784,4 +5788,5 @@ export const messages = {
 	'supplierChat.error.resolve': "スレッドを解決できませんでした",
 	'supplierChat.error.reopen': "スレッドを再開できませんでした",
 	'supplierChat.error.download': "ダウンロードに失敗しました",
+	'stepUpPrompt.hint.configDiscard': "停止中の設定を破棄するには 2 つ目の要素が必要です。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
 } satisfies Messages;

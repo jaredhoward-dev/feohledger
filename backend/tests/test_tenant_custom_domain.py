@@ -15,6 +15,7 @@ session and a real-signed JWT so the decode path runs end-to-end — mirroring
 from __future__ import annotations
 
 import uuid
+from datetime import UTC, datetime
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
@@ -22,6 +23,25 @@ import pytest
 from fastapi import HTTPException
 
 from app.utils import jwt_hs256
+from tests.members import membership_double
+
+#: A membership its person has already signed in through (#614 Phase 3: the
+#: first sign-in stamps `accepted_at`, which the auth resolver reads).
+_JOINED = datetime(2026, 1, 1, tzinfo=UTC)
+
+
+@pytest.fixture(autouse=True)
+def _no_suspended_config(monkeypatch):
+    """The resolver also asks whether the item is suspended (decisions §703);
+    this file's mocked control session cannot answer that query, so nothing
+    is suspended here. The suspended branch runs against a real database in
+    `tests/test_config_suspension.py`."""
+    from app.services import config_suspension
+
+    async def _none(*_a, **_k):
+        return False
+
+    monkeypatch.setattr(config_suspension, "custom_domain_suspended", _none)
 
 
 def _mint(payload: dict) -> str:
@@ -37,7 +57,7 @@ def _ctrl_db_returning(org):
     Organization, the session-membership read (#614 Phase 2) one in force."""
     from app.models.membership import Membership
 
-    membership = SimpleNamespace(id=uuid.uuid4(), is_active=True)
+    membership = membership_double(id=uuid.uuid4(), is_active=True, accepted_at=_JOINED)
 
     async def _execute(stmt, *args, **kwargs):
         entity = stmt.column_descriptions[0].get("entity")

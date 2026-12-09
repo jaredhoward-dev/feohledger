@@ -126,7 +126,7 @@ test.describe('partner link provisioning (admin)', () => {
 		const generate = page.getByRole('button', { name: 'Generate link code' });
 		await generate.click();
 		const sentence =
-			'Partner linking is not enabled on this platform yet, so no link code can be generated. Contact support.';
+			'Partner linking is not enabled on this platform yet, so no link code can be generated. Contact support (support@feohledger.com).';
 		await expect(page.getByTestId('partner-link-failure')).toHaveText(sentence);
 		await expect(generate).toHaveAccessibleDescription(sentence);
 		await expect(page.getByTestId('minted-link-code')).toHaveCount(0);

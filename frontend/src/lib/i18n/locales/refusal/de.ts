@@ -49,17 +49,17 @@ export const messages = {
 	'refusal.partnerCapabilityRequired':
 		"Dieser Arbeitsbereich hat keinen Partnerzugang. Ein Administrator kann ihn unter Organisationseinstellungen → Partnerzugang aktivieren.",
 	'refusal.partnerLinkingDisabled':
-		'Die Partner-Verknüpfung ist auf dieser Plattform noch nicht aktiviert, daher kann kein Verknüpfungscode erstellt werden. Wenden Sie sich an den Support.',
+		"Die Partner-Verknüpfung ist auf dieser Plattform noch nicht aktiviert, daher kann kein Verknüpfungscode erstellt werden. Wenden Sie sich an den Support ({supportEmail}).",
 	'refusal.partnerChildLimitReached':
-		"Dieser Arbeitsbereich hat bereits die {limit} Mandanten-Arbeitsbereiche angelegt, die ihm zustehen. Wenden Sie sich an den Support, um das Limit zu erhöhen.",
+		"Dieser Arbeitsbereich hat bereits die {limit} Mandanten-Arbeitsbereiche angelegt, die ihm zustehen. Wenden Sie sich an den Support ({supportEmail}), um das Limit zu erhöhen.",
 	'refusal.partnerAccessChildWorkspace':
-		"Dieser Arbeitsbereich wird von einem Partner verwaltet und kann daher selbst kein Partner werden. Wenden Sie sich an den Support, wenn Ihr Büro einen eigenen Partner-Arbeitsbereich braucht.",
+		"Dieser Arbeitsbereich wird von einem Partner verwaltet und kann daher selbst kein Partner werden. Wenden Sie sich an den Support ({supportEmail}), wenn Ihr Büro einen eigenen Partner-Arbeitsbereich braucht.",
 	'refusal.partnerChildIsPartner':
 		"Dieser Arbeitsbereich hat selbst Partnerzugang und kann daher nicht als Mandant verknüpft werden.",
 	'refusal.partnerLinkCycle':
 		"Dieser Arbeitsbereich verwaltet diesen hier und kann daher nicht als dessen Mandant verknüpft werden.",
 	'refusal.partnerAccessProvisionedWorkspace':
-		"Dieser Arbeitsbereich wurde von einem Partner angelegt und kann daher selbst kein Partner werden. Wenden Sie sich an den Support, wenn Ihr Büro einen eigenen Partner-Arbeitsbereich braucht.",
+		"Dieser Arbeitsbereich wurde von einem Partner angelegt und kann daher selbst kein Partner werden. Wenden Sie sich an den Support ({supportEmail}), wenn Ihr Büro einen eigenen Partner-Arbeitsbereich braucht.",
 	'refusal.partnerLinkUnknownPartner':
 		"Kein Partner-Arbeitsbereich hat diese Adresse. Prüfen Sie sie mit Ihrem Partner: Es ist der erste Teil der Adresse, unter der er sich anmeldet.",
 	'refusal.partnerLinkFromPartner':
@@ -208,6 +208,14 @@ export const messages = {
 	'refusal.accountSharedWithOtherWorkspaces': "Die Anmeldung dieser Person wird mit einem anderen Workspace geteilt, daher kann nur sie selbst sie ändern.",
 	'refusal.workspaceRequired': "Dieses Konto gehört zu mehreren Workspaces. Melden Sie sich auf der Seite des jeweiligen Workspace an.",
 	'refusal.signupEmailHasWorkspace': "Für diese E-Mail-Adresse gibt es bereits einen FeohLedger-Arbeitsbereich. Melden Sie sich unter {url} an.",
+	'refusal.signupEmailHasAccountContinue': "Für diese E-Mail-Adresse gibt es bereits ein FeohLedger-Konto. Melden Sie sich damit an, um diesen Arbeitsbereich mit demselben Konto anzulegen.",
+	'refusal.invitationInvalid': "Diese Einladung kann nicht verwendet werden. Sie ist möglicherweise abgelaufen, wurde zurückgezogen oder bereits angenommen, oder sie wurde an eine andere Adresse gesendet als die, mit der Sie angemeldet sind.",
+	'refusal.partnerRoleNeedsChildAdmin': "Dieser Arbeitsbereich ist Ihrem Partnerkonto per Verknüpfungscode beigetreten, daher entscheidet sein eigener Administrator, wer dort Administrator, AP-Manager oder CFO ist. Laden Sie diese Person als AP-Sachbearbeiter ein; der Administrator des Arbeitsbereichs kann ihre Rolle nach dem Beitritt ändern.",
+	'refusal.partnerMemberRemovedByWorkspace': "Dieser Arbeitsbereich hat diese Person selbst entfernt, daher kann nur sein Administrator sie wieder hinzufügen.",
+	'refusal.tenantUrlTemplateOperatorOnly': "Die Adresse, die Ihre E-Mail-Links verwenden, legt der FeohLedger-Support fest, sobald Ihre Domain bestätigt ist. Wenden Sie sich an den Support ({supportEmail}), um sie zu ändern, oder entfernen Sie sie, um die Plattformadresse zu verwenden.",
+	'refusal.signupEmailAccountRemoved': "Diese E-Mail-Adresse gehört zu einem FeohLedger-Konto, das kein Arbeitsbereich mehr nutzt. Bitten Sie den Arbeitsbereich, der Sie entfernt hat, Sie wieder hinzuzufügen, oder registrieren Sie sich mit einer anderen Adresse.",
+	'refusal.membershipLeaveOnlyWorkspace': "Dies ist der einzige Arbeitsbereich Ihres Kontos und kann daher nicht verlassen werden. Bitten Sie seinen Administrator, Sie zu entfernen, oder schließen Sie den Arbeitsbereich.",
+	'refusal.partnerMemberAlreadyInChild': "Diese Person ist bereits Mitglied dieses Arbeitsbereichs. Ihre Rollen dort ändert der Administrator dieses Arbeitsbereichs.",
 	'refusal.signupEmailHasWorkspaceNoLink': "Für diese E-Mail-Adresse gibt es bereits einen FeohLedger-Arbeitsbereich. Melden Sie sich auf der Seite Ihres Arbeitsbereichs an.",
 	'refusal.slugRequired': "Geben Sie eine Arbeitsbereichsadresse ein.",
 	'refusal.slugFormat': "Eine Arbeitsbereichsadresse muss 3–30 Zeichen lang sein: Kleinbuchstaben, Ziffern oder Bindestriche, beginnend mit einem Buchstaben.",
@@ -223,7 +231,7 @@ export const messages = {
 	'refusal.signupEmailSendFailed': "Die Bestätigungs-E-Mail konnte nicht gesendet werden. Versuchen Sie es erneut.",
 	'refusal.signupLinkInvalid': "Dieser Bestätigungslink ist ungültig oder abgelaufen. Registrieren Sie sich erneut.",
 	'refusal.signupUnavailable': "Das Erstellen von Arbeitsbereichen ist vorübergehend nicht möglich. Versuchen Sie es später erneut.",
-	'refusal.signupProvisioningFailed': "Beim Erstellen Ihres Arbeitsbereichs ist ein Fehler aufgetreten. Wenden Sie sich an den Support.",
+	'refusal.signupProvisioningFailed': "Beim Erstellen Ihres Arbeitsbereichs ist ein Fehler aufgetreten. Wenden Sie sich an den Support ({supportEmail}).",
 	'refusal.legalAcceptanceRequired': "Bitte akzeptieren Sie die aktuellen Nutzungsbedingungen und die Datenschutzerklärung, um fortzufahren.",
 	'refusal.privacyAcknowledgementRequired': "Bitte bestätigen Sie, dass Sie die aktuelle Datenschutzerklärung gelesen haben, um fortzufahren.",
 	// The shared limiter's 429 (`services/rate_limit.py`, `rate_limited`): the wait,
@@ -292,7 +300,7 @@ export const messages = {
 	'refusal.commerceUnknownProvider': "Diese Commerce-Plattform wird nicht unterstützt.",
 	// One address, one account, one workspace (decisions §291): an SSO sign-in
 	// and a user-manager's create / rename refused for an address held elsewhere.
-	'refusal.ssoEmailInOtherWorkspace': "Diese E-Mail-Adresse gehört bereits zu einem Konto in einem anderen Workspace und kann sich hier nicht anmelden. Melden Sie sich auf der Seite Ihres eigenen Workspace an, oder bitten Sie die Administration dieses Workspace, Ihren Identitätsanbieter eine andere Adresse verwenden zu lassen.",
+	'refusal.ssoEmailInOtherWorkspace': "Diese E-Mail-Adresse gehört zu einem Konto in einem anderen Arbeitsbereich, daher kann die Single-Sign-On-Anmeldung dieses Arbeitsbereichs sie nicht verwenden. Melden Sie sich auf der Seite Ihres eigenen Arbeitsbereichs an. Um auch hier zu arbeiten, bitten Sie den Administrator dieses Arbeitsbereichs um eine Einladung und nehmen Sie sie angemeldet an.",
 	// The other SSO / SAML sign-in refusals (decisions §359): the identity refusals the
 	// OIDC callback and the SAML bridge both state, and the SAML bridge's one sentence for
 	// every response it could not verify (never more specific than that).
@@ -304,7 +312,7 @@ export const messages = {
 	'refusal.samlLoginUnverified': "Ihre SAML-Anmeldung konnte nicht überprüft werden. Versuchen Sie es erneut.",
 	'refusal.samlNotConfigured': "Die SAML-Anmeldung ist für diesen Workspace nicht eingerichtet.",
 	'refusal.emailInThisWorkspace': "In diesem Workspace gibt es bereits einen Benutzer mit dieser E-Mail-Adresse.",
-	'refusal.emailInOtherWorkspace': "Diese E-Mail-Adresse hat bereits ein Konto in einem anderen Workspace. Eine Adresse kann nur zu einem Workspace gehören; verwenden Sie für diese Person eine andere Adresse. Wenn die Person den anderen Workspace nicht mehr nutzt, kann dessen Administrator ihn schließen, wodurch die Adresse frei wird.",
+	'refusal.emailInOtherWorkspace': "Diese E-Mail-Adresse gehört bereits zu einem anderen FeohLedger-Konto, daher kann diese Person nicht darauf geändert werden. Um die Person hinzuzufügen, die sie verwendet, fügen Sie sie als neuen Benutzer hinzu: Sie wird eingeladen und tritt bei, indem sie die Einladung annimmt.",
 	'refusal.emailCheckThrottled': "Zu viele kürzlich in diesem Workspace eingegebene Adressen gehörten bereits zu anderen Workspaces. Das Hinzufügen von Benutzern und das Ändern ihrer E-Mail-Adresse ist daher für bis zu eine Stunde pausiert. Versuchen Sie es später erneut.",
 	'refusal.setPasswordLinkUnavailable':
 		"Ein Link zum Festlegen des Passworts kann gerade nicht ausgestellt werden, daher wurde nichts geändert. Versuchen Sie es später erneut.",
@@ -339,14 +347,14 @@ export const messages = {
 	'refusal.invoiceRecallOneAtATime': "Eine Genehmigung wird je Rechnung einzeln und mit Begründung zurückgezogen: Verwenden Sie „Genehmigung zurückziehen“ an der Rechnung.",
 	'refusal.invoiceBulkRefused': "Diese Rechnung konnte nicht auf {status} gesetzt werden.",
 	'refusal.workspaceCloseConfirmationMismatch': "Geben Sie die Adresse dieses Workspace genau wie angezeigt ein, um zu bestätigen, dass er geschlossen werden soll.",
-	'refusal.workspaceCloseRefused': "Dieser Workspace kann hier nicht geschlossen werden, weil er Daten enthält, die aufbewahrt werden müssen, oder Konten anderer Personen. Wenden Sie sich an den Support, um ihn zu schließen.",
+	'refusal.workspaceCloseRefused': "Dieser Workspace kann hier nicht geschlossen werden, weil er Daten enthält, die aufbewahrt werden müssen, oder Konten anderer Personen. Wenden Sie sich an den Support ({supportEmail}), um ihn zu schließen.",
 	'refusal.workspaceCloseActorNotAdmin': "Nur ein aktiver Administrator dieses Workspace kann ihn schließen.",
 	'refusal.signupSlugHeld': "Diese Workspace-Adresse gehörte zu einem Workspace, der kürzlich geschlossen wurde, und ist eine Zeit lang nicht verfügbar. Wählen Sie eine andere Adresse.",
 	'refusal.workspaceCloseInProgress': "Dieser Workspace wird bereits geschlossen.",
 	'refusal.credentialBlockUnopenable': "Die gespeicherten Zugangsdaten dieses Bereichs lassen sich nicht mehr öffnen, daher wurde nichts gespeichert. Ein Administrator kann sie löschen und jede erneut eingeben.",
 	'refusal.cardWebhookSecretFormat': "Dies ist kein Lithic-Webhook-Signaturschlüssel: Er muss mit „whsec_“ beginnen. Kopieren Sie den Signaturschlüssel des Webhooks aus dem Lithic-Dashboard. Es wurde nichts gespeichert.",
 	'refusal.workspaceCloseAuditUnavailable': "Der Workspace konnte gerade nicht geschlossen werden, weil sein Prüfprotokolleintrag nicht gespeichert werden konnte. Es wurde nichts gelöscht. Versuchen Sie es in ein paar Minuten erneut.",
-	'refusal.workspaceCloseIncomplete': "Das Schließen des Workspace wurde nicht abgeschlossen. Versuchen Sie es erneut; wenn es wieder fehlschlägt, wenden Sie sich an den Support.",
+	'refusal.workspaceCloseIncomplete': "Das Schließen des Workspace wurde nicht abgeschlossen. Versuchen Sie es erneut; wenn es wieder fehlschlägt, wenden Sie sich an den Support ({supportEmail}).",
 	'refusal.csvInvoiceNumberMatchesExisting': "Die Rechnungsnummer {number} entspricht ohne Formatierung der vorhandenen Rechnung {existing} dieses Lieferanten und wurde daher nicht importiert. Korrigieren Sie die Nummer oder erfassen Sie die Rechnung manuell, wenn es wirklich eine andere ist.",
 	'refusal.csvInvoiceNumberMatchesRow': "Die Rechnungsnummer {number} entspricht ohne Formatierung {other} in Zeile {row} für diesen Lieferanten und wurde daher nicht importiert.",
 	'refusal.csvInvoiceNumberMatchesOtherEntity': "Die Rechnungsnummer {number} entspricht ohne Formatierung einer Rechnung dieses Lieferanten in einer anderen Gesellschaft und wurde daher nicht importiert.",
@@ -471,4 +479,32 @@ export const messages = {
 	'erpRefusal.currencyBlocksExport': "Diese Rechnung hat keine gültige Währung. Legen Sie ihre Währung fest, bevor Sie sie an das ERP senden.",
 	'erpRefusal.cardBlocksExport': "Für die Zahlung dieser Rechnung wurde eine virtuelle Karte ausgestellt. Stornieren Sie die Karte, bevor Sie die Rechnung an das ERP senden.",
 	'erpRefusal.cardBlocksExportPossiblyPosted': "Für die Zahlung dieser Rechnung wurde eine virtuelle Karte ausgestellt, und ein früherer Versuch hat die Rechnung möglicherweise bereits im ERP angelegt. Prüfen Sie das ERP und stellen Sie sicher, dass niemand die Rechnung dort zusätzlich bezahlt.",
+	'refusal.workspaceOwnerProtected': "Der Inhaber des Arbeitsbereichs kann nicht entfernt oder deaktiviert werden, und ihm kann die Admin-Rolle nicht entzogen werden. Übertragen Sie zuerst die Inhaberschaft. Wenn der Inhaber gegangen ist, kann ein Admin die Inhaberschaft beanspruchen.",
+	'refusal.workspaceOwnerOnly': "Das kann nur der Inhaber des Arbeitsbereichs tun.",
+	'refusal.workspaceOwnerAlready': "Diese Person ist bereits Inhaber des Arbeitsbereichs.",
+	'refusal.workspaceHasAdmin': "Dieser Arbeitsbereich hat bereits einen Admin, daher kann der Admin-Zugriff nicht auf diesem Weg wiederhergestellt werden. Bitten Sie einen Admin um den Zugriff, den Sie brauchen.",
+	'refusal.ownerRecoveryInvalid': "Dieser Bestätigungslink kann nicht verwendet werden. Er ist abgelaufen, wurde bereits verwendet oder gilt für einen anderen Arbeitsbereich oder ein anderes Konto.",
+	'refusal.accountStepUpRequired': "Bestätigen Sie, dass Sie es sind: mit Ihrem Passwort und, falls Ihr Konto einen hat, einem aktuellen Authenticator-Code oder einem Passkey.",
+	'refusal.workspaceOwnerHandoverPending': "Dieser Arbeitsbereich wartet darauf, dass sein benannter Inhaber die Einladung annimmt. Dann geht die Inhaberschaft auf ihn über.",
+	'refusal.workspaceOwnerInvitationProtected': "Diese Einladung macht die Person zum Inhaber des Arbeitsbereichs, daher kann sie nicht zurückgezogen oder an eine andere Adresse verschoben werden. Senden Sie sie stattdessen erneut.",
+	'refusal.partnerOwnerEmailIsCaller': "Nennen Sie den eigenen Inhaber des Kunden, nicht sich selbst.",
+	'refusal.ownerClaimOpen': "Für diesen Arbeitsbereich ist bereits ein Anspruch auf die Inhaberschaft offen. Es kann jeweils nur einer offen sein.",
+	'refusal.ownerClaimNotAllowed': "Nur ein eigener Admin des Arbeitsbereichs kann die Inhaberschaft beanspruchen. Ein von Mitarbeitern eines Partners hinzugefügter Admin kann das nicht.",
+	'refusal.ownerClaimNone': "Für diesen Arbeitsbereich ist kein Anspruch auf die Inhaberschaft offen.",
+	'refusal.ownerClaimCooldown': "Der Inhaber hat vor Kurzem einen Anspruch auf die Inhaberschaft abgebrochen, daher kann noch kein neuer gestartet werden. Versuchen Sie es in einigen Tagen erneut.",
+	'refusal.ownerClaimWithdrawnCooldown': "Sie haben vor Kurzem einen Anspruch auf die Inhaberschaft zurückgezogen, daher können Sie noch keinen neuen starten. Versuchen Sie es in einigen Tagen erneut.",
+	'refusal.ownerClaimCancelLimit': "Sie haben in letzter Zeit mehrere Ansprüche auf die Inhaberschaft abgebrochen und sind kein Admin dieses Arbeitsbereichs, daher kann dieser Anspruch nicht abgebrochen werden. Die Inhaberschaft geht nach Ablauf an die beanspruchende Person über, sofern sie den Anspruch nicht zurückzieht.",
+	'refusal.partnerOwnerEmailIsStaff': "Nennen Sie den eigenen Inhaber des Kunden. Diese Adresse gehört einem Mitglied des Arbeitsbereichs Ihrer Firma.",
+	'refusal.independentAdminRequired': "Nur der Inhaber des Arbeitsbereichs oder einer seiner eigenen Admins kann dies bestätigen. Ein vom Team eines Partners hinzugefügter Admin kann es nicht.",
+	'refusal.adminAlreadyIndependent': "Diese Person zählt bereits als eigener Admin des Arbeitsbereichs.",
+	'refusal.configReconfirmRequiresIndependent': "Nur der Inhaber des Arbeitsbereichs oder einer seiner eigenen Admins kann diese Einstellung erneut bestätigen.",
+	'refusal.partnerOwnerAlreadyJoined': "Der Inhaber dieses Arbeitsbereichs ist bereits beigetreten; es gibt keinen Link zu senden.",
+	'refusal.partnerOwnerNotNameable': "Nur ein Kunden-Arbeitsbereich, den Ihre Firma erstellt hat und der weder einen Inhaber noch eine offene Inhaber-Einladung hat, kann hier einen Inhaber erhalten.",
+	'refusal.workspaceOwnerAccountProtected': "Nur der Inhaber des Arbeitsbereichs kann seine eigene E-Mail-Adresse ändern, sein Passwort zurücksetzen oder seine Sitzungen beenden.",
+	'refusal.workspaceOwnerConfirmed': "Sie haben bereits bestätigt, dass dieser Arbeitsbereich Ihnen gehört.",
+	'refusal.ownerConfirmPartnerHeld': "Ihr Zugang zu diesem Arbeitsbereich besteht über einen Partner, daher können Sie ihn nicht als Ihren bestätigen. Die eigene Person des Kunden bestätigt ihn, sobald sie Inhaber ist.",
+	'refusal.ownerTransferTargetHeld': "Die Rollen dieses Mitglieds sind zurückgehalten, bis der Arbeitsbereich es bestätigt. Bestätigen Sie es zuerst auf der Seite Benutzer und machen Sie es dann zum Inhaber.",
+	'refusal.partnerMemberNotConfirmable': "Der Zugang dieser Person besteht über einen Partner, daher zählt sie nicht zu den eigenen Personen des Arbeitsbereichs. Laden Sie sie selbst ein, wenn sie dazugehören soll.",
+	'refusal.credentialSuspended': "Diese Anbieter-Zugangsdaten sind pausiert, weil die Person, die sie zuletzt gesetzt hat, nicht mehr für sie bürgen kann. Der Inhaber oder ein eigener Admin des Arbeitsbereichs bestätigt sie zuerst unter Ausgesetzte Einstellungen. Es wurde nichts gesendet.",
+	'erpRefusal.credentialSuspended': "Die ERP-Zugangsdaten sind pausiert, weil die Person, die sie zuletzt gesetzt hat, nicht mehr für sie bürgen kann; es wurde nichts gesendet. Der Inhaber oder ein eigener Admin bestätigt sie unter Ausgesetzte Einstellungen, dann erneut versuchen.",
 } satisfies RefusalMessages;

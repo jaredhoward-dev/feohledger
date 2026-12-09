@@ -61,7 +61,7 @@ test.describe('/organization close workspace', () => {
 		await expect(blocked.locator('[data-blocker="other_users"]')).toContainText(
 			'Other people have active accounts in this workspace.'
 		);
-		await expect(blocked).toContainText('Contact support to close it.');
+		await expect(blocked).toContainText('Contact support (support@feohledger.com) to close it.');
 		await expect(card.getByTestId('close-workspace-submit')).toHaveCount(0);
 	});
 

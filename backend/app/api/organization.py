@@ -27,15 +27,23 @@ from app.models.user import User
 from app.schemas.auth import STEP_UP_OPERATION_SCIM_TOKEN_MINT, MFAStepUpRequest
 from app.schemas.organization import (
     BrandConfig,
+    BrandingResponse,
     CompanyProfile,
     CustomDomainsConfig,
     InvoiceDefaults,
     OrganizationResponse,
     UpdateOrganizationRequest,
 )
+from app.services import config_suspension
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.billing.entitlements import live_plan_codes
 from app.services.billing.plan_catalog import FEATURE_SCIM
+from app.services.brand_template import (
+    MARKER,
+    TENANT_URL_TEMPLATE_OPERATOR_ONLY,
+    TemplateOperatorOnly,
+    guard_brand_write,
+)
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.currency_conversion import resolve_reporting_currency
 from app.services.data_residency import (
@@ -65,7 +73,7 @@ from app.services.provider_credentials import (
     update_secrets,
     with_block_settings,
 )
-from app.services.sso import generate_scim_token
+from app.services.sso import generate_scim_token, set_scim_hash
 from app.services.sso_settings import SCIM_BEARER_HASH_KEY
 from app.tenant import get_tenant, lock_organization, normalize_custom_domain
 from app.utils.currency_code import iso_currency_or_none
@@ -683,11 +691,16 @@ async def update_organization(
         # Merge incoming keys into existing settings (don't replace the whole dict)
         existing = dict(org.settings or {})
         prior_brand = existing.get("brand")
+        prior_intake = existing.get("email_intake")
         existing.update(incoming_settings)
         # ...and carry the stored domain list across a `brand` replacement, the
         # same way `PUT /branding` does. Refusing the key above is not enough on
         # its own: a brand PATCH that simply omits `custom_domains` would still
         # drop every registered hostname, silently un-routing the tenant.
+        if "brand" in body.settings:
+            incoming = existing.get("brand")
+            if isinstance(incoming, dict):
+                existing["brand"] = _guard_template(prior_brand, incoming)
         if "brand" in body.settings and isinstance(prior_brand, dict):
             preserved = prior_brand.get("custom_domains")
             if preserved is not None:
@@ -783,6 +796,18 @@ async def update_organization(
             except HTTPException:
                 await db.rollback()
                 raise
+    if body.settings is not None and "email_intake" in body.settings:
+        # Who configured email intake, for the partner-leaver suspension
+        # (§703); a save that changes nothing leaves its writer alone.
+        await config_suspension.record_write(
+            db,
+            org_id=org.id,
+            kind=config_suspension.KIND_EMAIL_INTAKE,
+            item_key=config_suspension.EMAIL_INTAKE_KEY,
+            writer=user,
+            label="email_intake",
+            changed=(org.settings or {}).get("email_intake") != prior_intake,
+        )
     await db.commit()
     # Admin-only endpoint, so the response is the admin projection.
     plan = (await live_plan_codes(db, [org.id]))[org.id]
@@ -892,7 +917,7 @@ def _resolve_brand(org: Organization) -> BrandConfig:
         return BrandConfig()
 
 
-@router.get("/branding", response_model=BrandConfig)
+@router.get("/branding", response_model=BrandingResponse)
 async def get_branding(
     org: Organization = Depends(get_tenant),
     user: User = Depends(get_current_user),
@@ -904,10 +929,10 @@ async def get_branding(
     theme itself, not just admins. Only the mutate path is admin-only. Empty
     fields mean "use the platform default" on the client.
     """
-    return _resolve_brand(org)
+    return _branding_response(org.settings, _resolve_brand(org))
 
 
-@router.put("/branding", response_model=BrandConfig)
+@router.put("/branding", response_model=BrandingResponse)
 async def update_branding(
     body: BrandConfig,
     org: Organization = Depends(get_tenant),
@@ -951,9 +976,25 @@ async def update_branding(
         preserved_callback = prior_brand.get("sso_callback_base_url")
         if preserved_callback:
             new_brand["sso_callback_base_url"] = preserved_callback
+    new_brand = _guard_template(prior_brand, new_brand)
     existing["brand"] = new_brand
     org.settings = existing
     flag_modified(org, "settings")
+    # The SSO callback base decides where a sign-in's handoff lands, so it is
+    # part of the SSO configuration for the suspension (decisions §703,
+    # security review L-C): whoever changes it becomes the SSO item's writer,
+    # suspended with it when they could no longer vouch for it.
+    prior_callback = (
+        (prior_brand or {}).get("sso_callback_base_url") if isinstance(prior_brand, dict) else None
+    )
+    if (new_brand.get("sso_callback_base_url") or None) != (prior_callback or None):
+        await config_suspension.record_write(
+            db,
+            org_id=org.id,
+            kind=config_suspension.KIND_SSO,
+            item_key=config_suspension.SSO_KEY,
+            writer=user,
+        )
 
     await db.commit()
 
@@ -986,9 +1027,24 @@ async def update_branding(
     # Echo what was STORED, not what was sent: a caller that omitted
     # `sso_callback_base_url` had its existing value carried forward above, and
     # returning the request body verbatim would tell it the field is now empty.
-    return body.model_copy(
-        update={"sso_callback_base_url": new_brand.get("sso_callback_base_url") or ""}
+    return _branding_response(
+        {"brand": new_brand},
+        body.model_copy(
+            update={"sso_callback_base_url": new_brand.get("sso_callback_base_url") or ""}
+        ),
     )
+
+
+def _branding_response(org_settings, brand: BrandConfig) -> BrandingResponse:
+    """The brand plus whether its link URL is the operator-confirmed one."""
+    raw = (org_settings or {}).get("brand") if isinstance(org_settings, dict) else None
+    confirmed = bool(
+        isinstance(raw, dict)
+        and raw.get(MARKER) is True
+        and isinstance(raw.get("tenant_url_template"), str)
+        and raw["tenant_url_template"].strip()
+    )
+    return BrandingResponse(**brand.model_dump(), tenant_url_template_confirmed=confirmed)
 
 
 def _resolve_custom_domains(org: Organization) -> list[str]:
@@ -1009,6 +1065,7 @@ def _resolve_custom_domains(org: Organization) -> list[str]:
 async def get_custom_domains(
     org: Organization = Depends(get_tenant),
     user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_control_db),
 ):
     """Return this tenant's registered white-label vanity hostnames.
 
@@ -1017,7 +1074,10 @@ async def get_custom_domains(
     tenant resolver matches an inbound `Host` against (see
     `docs/white-label.md` § Custom domains).
     """
-    return CustomDomainsConfig(custom_domains=_resolve_custom_domains(org))
+    return CustomDomainsConfig(
+        custom_domains=_resolve_custom_domains(org),
+        paused_domains=sorted(await config_suspension.suspended_custom_domains(db, org.id)),
+    )
 
 
 @router.put("/branding/custom-domains", response_model=CustomDomainsConfig)
@@ -1143,6 +1203,24 @@ async def update_custom_domains(
     org.settings = existing
     # Mutating a nested dict in-place doesn't mark JSONB dirty on its own.
     flag_modified(org, "settings")
+    # Who added each host, for the partner-leaver suspension (§703); a host
+    # taken off the list is no longer tracked.
+    for host in normalized:
+        if host not in before:
+            await config_suspension.record_write(
+                db,
+                org_id=org.id,
+                kind=config_suspension.KIND_CUSTOM_DOMAIN,
+                item_key=host,
+                writer=user,
+                label=host,
+                replaces_all=True,
+            )
+    for host in before:
+        if host not in normalized:
+            await config_suspension.record_removed(
+                db, org_id=org.id, kind=config_suspension.KIND_CUSTOM_DOMAIN, item_key=host
+            )
 
     await db.commit()
 
@@ -1156,7 +1234,10 @@ async def update_custom_domains(
         details={"count": {"old": len(before), "new": len(normalized)}},
     )
 
-    return CustomDomainsConfig(custom_domains=normalized)
+    return CustomDomainsConfig(
+        custom_domains=normalized,
+        paused_domains=sorted(await config_suspension.suspended_custom_domains(db, org.id)),
+    )
 
 
 @router.get("/erp/providers")
@@ -1361,7 +1442,15 @@ async def mint_scim_token(
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=503, detail=AUDIT_UNWRITABLE_DETAIL) from None
-    _set_scim_hash(org, digest)
+    set_scim_hash(org, digest)
+    org.scim_token_minted_by_id = user.id
+    # Whether the minter is independent now: an `admin` the IdP grants
+    # through this token is independent only if so (§703).
+    from app.services.admin_independence import is_owner_or_independent_admin
+
+    org.scim_token_minter_independent = await is_owner_or_independent_admin(
+        db, org.id, getattr(getattr(user, "membership", None), "id", None)
+    )
     await db.commit()
 
     response.headers["Cache-Control"] = "no-store"
@@ -1401,9 +1490,29 @@ async def revoke_scim_token(
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=503, detail=AUDIT_UNWRITABLE_DETAIL) from None
-    _set_scim_hash(org, None)
+    set_scim_hash(org, None)
+    org.scim_token_minted_by_id = None
+    org.scim_token_minter_independent = None
     await db.commit()
     return Response(status_code=204)
+
+
+def _guard_template(prior_brand, new_brand: dict) -> dict:
+    """The link URL override is operator-set (decisions §703): keep a stored
+    value, allow clearing it, refuse a new one with a coded 422."""
+    try:
+        return guard_brand_write(prior_brand if isinstance(prior_brand, dict) else None, new_brand)
+    except TemplateOperatorOnly:
+        raise HTTPException(
+            status_code=422,
+            detail=coded_refusal(
+                TENANT_URL_TEMPLATE_OPERATOR_ONLY,
+                "The address your workspace's emailed links use is set by FeohLedger support "
+                f"once your domain is confirmed. Contact support at {settings.support_email} to "
+                "change it, or clear it to "
+                "use the standard address.",
+            ),
+        ) from None
 
 
 def _scim_hash(org: Organization) -> str | None:
@@ -1412,24 +1521,6 @@ def _scim_hash(org: Organization) -> str | None:
     sso = (org.settings or {}).get("sso")
     legacy = sso.get(SCIM_BEARER_HASH_KEY) if isinstance(sso, dict) else None
     return org.scim_bearer_hash or legacy or None
-
-
-def _set_scim_hash(org: Organization, digest: str | None) -> None:
-    """Write (or, with None, remove) the digest in both places it lives."""
-    settings_dict = dict(org.settings or {})
-    sso = dict(settings_dict.get("sso") or {})
-    if digest is None:
-        sso.pop(SCIM_BEARER_HASH_KEY, None)
-    else:
-        sso[SCIM_BEARER_HASH_KEY] = digest
-    settings_dict["sso"] = sso
-    org.settings = settings_dict
-    # Mutating a nested dict in-place doesn't mark JSONB dirty on its own.
-    flag_modified(org, "settings")
-    # The indexed column is what SCIM auth resolves on since migration 0021;
-    # settings.sso.scim_bearer_hash is the backward-compat mirror (and what
-    # `GET /organization/sso`'s `scim_token_configured` reads).
-    org.scim_bearer_hash = digest
 
 
 @router.post("/test-payments")

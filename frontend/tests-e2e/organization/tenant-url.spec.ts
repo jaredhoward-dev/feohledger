@@ -1,6 +1,8 @@
 import {
 	API_BASE,
 	authedTenantHeaders,
+	controlPsql,
+	currentTenantSlug,
 	expect,
 	signInAndWait,
 	test
@@ -15,6 +17,9 @@ import {
  * default" (`FEOH_TENANT_URL_TEMPLATE`, surfaced to the panel through the public
  * `GET /api/public-config`), which is why the panel renders the resolved default
  * rather than leaving an admin to guess what clearing the field does.
+ *
+ * The value is set by support once the customer's domain is confirmed
+ * (decisions §703): the field is read-only, an admin may only clear it.
  *
  * It saves with the rest of the Branding section (one "Save Branding" button —
  * the field is not its own panel), so these tests drive that button and read the
@@ -97,51 +102,47 @@ test.describe('/organization tenant URL override', () => {
 		}
 	});
 
-	test('an admin can save an override and it round-trips', async ({ page }) => {
+	test('the field is set by support: read-only, and a new value is refused', async ({ page }) => {
 		const before = await getBranding(page);
-		const override = 'https://ap.acme-e2e.test';
 		try {
-			const card = brandingCard(page);
-			await card.getByLabel('Email Link Base URL').fill(override);
-
-			// The field saves with the rest of the Branding section.
-			const saved = page.waitForResponse(
-				(r) =>
-					r.url().endsWith('/api/organization/branding') &&
-					r.request().method() === 'PUT' &&
-					r.status() === 200
+			const field = brandingCard(page).getByLabel('Email Link Base URL');
+			await expect(field).toHaveAttribute('readonly', '');
+			// The API is the authority: a new value is a coded 422 (decisions §703).
+			const resp = await page.request.put(`${API_BASE}/api/organization/branding`, {
+				headers: await authedTenantHeaders(page),
+				data: { ...before, tenant_url_template: 'https://ap.acme-e2e.test' }
+			});
+			expect(resp.status()).toBe(422);
+			expect(((await resp.json()) as { detail: { code: string } }).detail.code).toBe(
+				'tenant_url_template_operator_only'
 			);
-			await card.getByRole('button', { name: 'Save Branding' }).click();
-			await saved;
-
-			// The hint flips from "platform default" to the override's own URL…
-			const hint = card.getByTestId('tenant-url-effective');
-			await expect(hint).toContainText(override);
-			await expect(hint).not.toContainText('platform default');
-
-			// …and it is actually persisted.
-			expect((await getBranding(page)).tenant_url_template).toBe(override);
-
-			// A reload re-hydrates the field from settings.brand rather than
-			// silently falling back to the platform default.
-			await page.reload();
-			await expect(brandingCard(page).getByLabel('Email Link Base URL')).toHaveValue(override);
+			expect((await getBranding(page)).tenant_url_template).toBe(before.tenant_url_template);
 		} finally {
 			await putBranding(page, before);
 		}
 	});
 
-	test('clearing the override falls back to the platform default', async ({ page }) => {
+	test('an admin can clear a value support set', async ({ page }) => {
 		const before = await getBranding(page);
+		const orgId = controlPsql(
+			`SELECT id FROM organizations WHERE slug = '${currentTenantSlug()}'`
+		).trim();
 		try {
-			await putBranding(page, {
-				...before,
-				tenant_url_template: 'https://ap.acme-e2e-clear.test'
-			});
+			// What the operator's script stores: the value and its marker.
+			controlPsql(
+				`UPDATE organizations SET settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{brand}', coalesce(settings->'brand', '{}'::jsonb) || '{"tenant_url_template": "https://ap.acme-e2e-clear.test", "tenant_url_template_operator_set": true}'::jsonb) WHERE id = '${orgId}'`
+			);
 			await page.reload();
 
 			const card = brandingCard(page);
-			await card.getByLabel('Email Link Base URL').fill('');
+			await expect(card.getByTestId('tenant-url-effective')).toContainText(
+				'ap.acme-e2e-clear.test'
+			);
+			await card.getByRole('button', { name: 'Use the platform address' }).click();
+			// A confirmation first: setting an address again is support's.
+			const confirm = page.getByTestId('tenant-url-clear-confirm');
+			await expect(confirm).toContainText('FeohLedger support');
+			await confirm.getByRole('button', { name: 'Use the platform address' }).click();
 
 			const saved = page.waitForResponse(
 				(r) =>
@@ -155,27 +156,40 @@ test.describe('/organization tenant URL override', () => {
 			await expect(card.getByTestId('tenant-url-effective')).toContainText('platform default');
 			expect((await getBranding(page)).tenant_url_template).toBe('');
 		} finally {
-			await putBranding(page, before);
+			await putBranding(page, { ...before, tenant_url_template: '' });
 		}
 	});
+});
 
-	test('a non-URL override is refused client-side and never reaches the API', async ({ page }) => {
+test.describe('/organization tenant URL override — saved by an admin, not confirmed', () => {
+	test('is shown as not used yet, never as where emails link', async ({ page }) => {
+		await page.goto('/organization?section=branding');
 		const before = await getBranding(page);
+		const orgId = controlPsql(
+			`SELECT id FROM organizations WHERE slug = '${currentTenantSlug()}'`
+		).trim();
 		try {
+			// A value an admin saved before the lock-down: no operator marker.
+			controlPsql(
+				`UPDATE organizations SET settings = jsonb_set(coalesce(settings, '{}'::jsonb), '{brand}', (coalesce(settings->'brand', '{}'::jsonb) - 'tenant_url_template_operator_set') || '{"tenant_url_template": "https://ap.acme-e2e-unconfirmed.test"}'::jsonb) WHERE id = '${orgId}'`
+			);
+			await page.reload();
 			const card = brandingCard(page);
-			await card.getByLabel('Email Link Base URL').fill('acme.example.com');
-
-			let put = false;
-			page.on('request', (r) => {
-				if (r.url().endsWith('/api/organization/branding') && r.method() === 'PUT') put = true;
+			const hint = card.getByTestId('tenant-url-effective');
+			await expect(card.getByTestId('tenant-url-unconfirmed')).toContainText('Saved, not used yet');
+			await expect(hint).toContainText('until FeohLedger support (support@feohledger.com) confirms this address');
+			await expect(hint).not.toContainText('ap.acme-e2e-unconfirmed.test');
+			await expect(hint).not.toContainText('Emails will link to');
+			// The API says the same.
+			const resp = await page.request.get(`${API_BASE}/api/organization/branding`, {
+				headers: await authedTenantHeaders(page)
 			});
-			await card.getByRole('button', { name: 'Save Branding' }).click();
-
-			await expect(page.getByText('must be an http(s) URL')).toBeVisible();
-			expect(put).toBe(false);
-			expect((await getBranding(page)).tenant_url_template).toBe(before.tenant_url_template);
+			expect(
+				((await resp.json()) as { tenant_url_template_confirmed: boolean })
+					.tenant_url_template_confirmed
+			).toBe(false);
 		} finally {
-			await putBranding(page, before);
+			await putBranding(page, { ...before, tenant_url_template: '' });
 		}
 	});
 });
@@ -189,9 +203,7 @@ test.describe('/organization tenant URL override — non-admin', () => {
 		const before = await getBranding(page);
 
 		// The endpoint itself refuses the role…
-		expect(
-			await putBranding(page, { ...before, tenant_url_template: 'https://clerk.example.test' })
-		).toBe(403);
+		expect(await putBranding(page, { ...before, product_name: 'Clerk brand' })).toBe(403);
 
 		// …and the page no longer lets a clerk reach that refusal at all. It used
 		// to render a fully editable form whose Save 403'd, which reads as a

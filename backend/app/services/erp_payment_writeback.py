@@ -68,7 +68,11 @@ from app.services.erp_adapters.base import (
     reports_status_back,
 )
 from app.services.erp_link_realm import MOCK_BILL_REALM, connection_realm, legacy_links_trusted
-from app.services.erp_status_sync import erp_finding, open_erp_reconciliation_exception
+from app.services.erp_status_sync import (
+    ERP_RECONCILIATION_EXCEPTION_TYPE,
+    erp_finding,
+    open_erp_reconciliation_exception,
+)
 from app.services.payment_methods import CARD_PAYMENT_METHODS
 from app.utils.dates import utc_today
 
@@ -97,6 +101,10 @@ def discount_credit_on(erp_config: dict | None) -> bool:
 ERP_REPORT_WRITEBACK_FAILED = "payment_writeback_failed"
 ERP_REPORT_WRITEBACK_BALANCE_OPEN = "payment_writeback_balance_open"
 ERP_REPORT_VOID_WRITEBACK_FAILED = "payment_void_writeback_failed"
+#: The workspace-wide row while payment writes wait on a suspended ERP
+#: credential (decisions §703): one per workspace, no invoice, resolved by the
+#: sweep once nothing is deferred any more (:func:`_settle_deferred_flag`).
+ERP_REPORT_WRITEBACK_DEFERRED = "payment_writeback_deferred"
 
 
 def _writeback_report(
@@ -125,6 +133,12 @@ def _writeback_report(
 WROTE = "wrote"
 SKIPPED = "skipped"
 FAILED = "failed"
+#: The ERP credential is suspended (decisions §703): nothing was sent, and a
+#: pending-write record stands with no attempt counted, so the status-sync
+#: sweep (:func:`resume_pending_writes`) writes the payment back once the
+#: credential is confirmed. Never "skipped": a skip records nothing, and the
+#: ERP bill would stay open with nothing left to finish it.
+DEFERRED = "deferred"
 
 
 def bill_for_writeback(state_data: dict | None, erp_config: dict | None) -> str | None:
@@ -278,11 +292,16 @@ async def write_back_payment(
     payment: Payment,
     invoice: Invoice,
     state_data: dict | None,
+    suspended: bool = False,
 ) -> str:
     """Write one settled payment back to the ERP. Commits. Never raises.
 
     The caller has committed the invoice's ``paid`` transition first, so no
     row lock is held across the ERP call.
+
+    ``suspended``: the ERP credential is suspended (decisions §703). Nothing
+    is sent; ``adapter`` (built from the configuration alone) is read for its
+    capabilities only, and the write is DEFERRED (:func:`_defer_write`).
     """
     if not reports_status_back(adapter):
         return SKIPPED
@@ -299,6 +318,10 @@ async def write_back_payment(
     if current != "completed":
         await db.commit()
         return SKIPPED
+    if suspended:
+        return await _defer_write(
+            db, invoice.id, payment.id, bill_id, erp_type=adapter.erp_type, invoice=invoice
+        )
     correlation = invoice.correlation_id or payment.correlation_id or invoice.id
     payment_key = payment.id
     credit_payload: DiscountCreditPayload | None = None
@@ -567,25 +590,48 @@ def _spawn(coro, name: str) -> None:
     task.add_done_callback(_tasks.discard)
 
 
-async def _org_adapter(org_id: uuid.UUID):
-    """``(org, resolved erp config, adapter)`` for an org whose ERP reports
-    back, else None."""
+async def _org_erp(org_id: uuid.UUID):
+    """``(org, erp config, adapter, suspended)`` for an org whose ERP reports
+    back, else None.
+
+    While the ERP credential is suspended (decisions §703) the config is the
+    stored configuration with every secret stripped and no secret opened, and
+    ``suspended`` is True: the adapter is built only so its capabilities can
+    be read, and nothing may be sent with it."""
     from app.database import control_session_factory
     from app.models.organization import Organization
+    from app.services import config_suspension
     from app.services.erp_adapters import get_erp_adapter
-    from app.services.provider_credentials import provider_config
+    from app.services.provider_credentials import block_settings, provider_config, strip_secrets
 
     async with control_session_factory() as ctrl:
         org = await ctrl.get(Organization, org_id)
         if org is None:
             return None
-        erp_config = await provider_config(org, "erp", db=ctrl) or None
+        suspended = await config_suspension.credential_suspended(org.id, "erp", db=ctrl)
+        if suspended:
+            public = block_settings(org.settings, "erp")
+            erp_config = dict(strip_secrets("erp", public)) if isinstance(public, dict) else None
+        else:
+            erp_config = await provider_config(org, "erp", db=ctrl) or None
     if not erp_config:
         return None
     adapter = get_erp_adapter(erp_config)
     if not reports_status_back(adapter):
         return None
-    return org, erp_config, adapter
+    return org, erp_config, adapter, suspended
+
+
+async def _org_adapter(org_id: uuid.UUID):
+    """``(org, resolved erp config, adapter)`` for an org whose ERP reports
+    back, else None. None too while the ERP credential is suspended
+    (decisions §703): nothing is written to an ERP with keys nobody vouches
+    for. Every caller's work stays recorded (a pending write, void or credit)
+    and the sweep takes it up again once the keys are confirmed."""
+    found = await _org_erp(org_id)
+    if found is None or found[3]:
+        return None
+    return found[:3]
 
 
 async def _state_data(db: AsyncSession, invoice_id: uuid.UUID) -> dict | None:
@@ -615,10 +661,12 @@ async def write_back_settled_payment(org_id: uuid.UUID, payment_id: uuid.UUID) -
     from app.database import get_tenant_engine
 
     try:
-        found = await _org_adapter(org_id)
+        # A suspended ERP credential defers the write (decisions §703): the
+        # pending-write record is what the sweep resumes once it is confirmed.
+        found = await _org_erp(org_id)
         if found is None:
             return SKIPPED
-        org, erp_config, adapter = found
+        org, erp_config, adapter, suspended = found
         factory = async_sessionmaker(get_tenant_engine(org.db_name), expire_on_commit=False)
         async with factory() as db:
             payment = await db.get(Payment, payment_id)
@@ -633,6 +681,7 @@ async def write_back_settled_payment(org_id: uuid.UUID, payment_id: uuid.UUID) -
                 payment=payment,
                 invoice=invoice,
                 state_data=state,
+                suspended=suspended,
             )
     except Exception as exc:  # noqa: BLE001 — best-effort, after the caller committed
         logger.warning(
@@ -1141,6 +1190,174 @@ async def _reserve_write(
     return token
 
 
+async def _defer_write(
+    db: AsyncSession,
+    invoice_id: uuid.UUID,
+    payment_id: uuid.UUID,
+    bill_id: str,
+    *,
+    erp_type: str,
+    invoice: Invoice,
+) -> str:
+    """The ERP credential is suspended (decisions §703): under the instance
+    lock, re-check the payment and leave a :data:`PENDING_WRITES_KEY` record
+    for it — no token, no claim, no attempt counted — so
+    :func:`resume_pending_writes` writes it back once the credential is
+    confirmed. A record already there (an earlier deferral, an unconfirmed
+    attempt, the cap) is left exactly as it is. The first deferral also opens
+    the workspace's one "paid here, the ERP has not been told" row
+    (:func:`_open_deferred_flag`), so the open bills in the ERP are not
+    silent. Commits; returns :data:`DEFERRED`, or :data:`SKIPPED` when the
+    payment is no longer ``completed``."""
+    instance = await _lock_instance(db, invoice_id)
+    status, _run = await _payment_row(db, payment_id)
+    if instance is None or status != "completed":
+        await db.commit()
+        return SKIPPED
+    if _write_record(instance.state_data, payment_id) is None:
+        _write_entry(
+            instance,
+            PENDING_WRITES_KEY,
+            payment_id,
+            {"bill_id": bill_id, "attempts": 0, "deferred": True},
+        )
+        await _open_deferred_flag(db, organization_id=invoice.organization_id, erp_type=erp_type)
+    await db.commit()
+    return DEFERRED
+
+
+def _live_deferred_flags():
+    from sqlalchemy import select
+
+    from app.models.exception import Exception as APException
+
+    return select(APException).where(
+        APException.invoice_id.is_(None),
+        APException.exception_type == ERP_RECONCILIATION_EXCEPTION_TYPE,
+        APException.status.in_(("open", "escalated")),
+        APException.erp_report["kind"].astext == ERP_REPORT_WRITEBACK_DEFERRED,
+    )
+
+
+async def _open_deferred_flag(
+    db: AsyncSession, *, organization_id: uuid.UUID, erp_type: str
+) -> bool:
+    """One workspace-wide ``erp_reconciliation`` row while payment writes wait
+    on the suspended ERP credential: paid here, the ERP not told yet, so those
+    bills stay open there and could be paid again in it. Deduped on the live
+    row (one per workspace, whichever payment deferred first; the count is on
+    the suspended-settings review and ``GET /health/sweeps``). Never payment
+    blocking: nothing here is wrong to pay. Never commits."""
+    from sqlalchemy import func, select
+
+    from app.services.exception_service import create_exception
+
+    # Serialized on the workspace's deferrals: the instance lock is per
+    # invoice, so two invoices deferring at once each hold their own; a
+    # transaction-scoped advisory lock keyed on the org makes the check and
+    # the insert one step.
+    key = f"erp-writeback-deferred:{organization_id}"
+    await db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+    if (await db.execute(_live_deferred_flags().limit(1))).first() is not None:
+        return False
+    finding = erp_finding("erp_payment_writeback_deferred", erp_type)
+    await create_exception(
+        db,
+        exception_type=ERP_RECONCILIATION_EXCEPTION_TYPE,
+        severity="warning",
+        description=finding["message"],
+        description_code=finding.get("code"),
+        description_params=finding.get("params"),
+        status="open",
+        organization_id=organization_id,
+        invoice_id=None,
+        # Raised by the credential's suspension, not by a person's act.
+        raised_by_user_id=None,
+        erp_report={"kind": ERP_REPORT_WRITEBACK_DEFERRED, "erp_type": erp_type},
+    )
+    return True
+
+
+#: Who the workspace-wide deferral row is resolved by, on its trail.
+DEFERRED_FLAG_RESOLVER = "ERP write-back"
+DEFERRED_FLAG_RESOLUTION = "Every deferred payment was written to the ERP"
+
+
+async def deferred_write_count(db: AsyncSession) -> int:
+    """How many payment writes in this tenant wait on a suspended ERP
+    credential (a :data:`PENDING_WRITES_KEY` record still marked
+    ``deferred``: no attempt made yet). The first attempt after the
+    confirmation replaces the record, so a payment stops counting the moment
+    it is sent."""
+    from sqlalchemy import select
+
+    from app.models.workflow import WorkflowInstance
+
+    rows = (
+        await db.execute(
+            select(WorkflowInstance.state_data[PENDING_WRITES_KEY]).where(
+                WorkflowInstance.state_data.has_key(PENDING_WRITES_KEY)
+            )
+        )
+    ).scalars()
+    return sum(
+        1
+        for records in rows
+        if isinstance(records, dict)
+        for record in records.values()
+        if isinstance(record, dict) and record.get("deferred")
+    )
+
+
+async def deferred_write_count_for(org) -> int | None:
+    """:func:`deferred_write_count` on ``org``'s own tenant database, for a
+    control-plane reader (the suspended-settings review, ``/me``'s banner,
+    ``GET /health/sweeps``). None when it cannot be read: a courtesy count,
+    never a reason to fail the page."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.database import get_tenant_engine
+
+    try:
+        async with async_sessionmaker(get_tenant_engine(org.db_name))() as db:
+            return await deferred_write_count(db)
+    except Exception as exc:  # noqa: BLE001 — a courtesy count
+        logger.info("[payment-writeback] deferred count unavailable: %s", exc.__class__.__name__)
+        return None
+
+
+async def _settle_deferred_flag(db: AsyncSession) -> int:
+    """Resolve the workspace's deferral row once nothing is deferred any more
+    (every deferred write was sent, or its payment voided). Not a person's
+    decision (``exception_lifecycle.record_decision``): nobody judged it, so
+    no decider and no segregation question; its append-only
+    ``exception.resolved`` row says the write-back closed it. Commits."""
+    from app.services.exception_lifecycle import (
+        ACTION_RESOLVED,
+        _base_details,
+        _write,
+        apply_resolution,
+    )
+
+    if await deferred_write_count(db):
+        await db.commit()
+        return 0
+    rows = (await db.execute(_live_deferred_flags().with_for_update())).scalars().all()
+    for row in rows:
+        old_status = row.status
+        new_status = apply_resolution(
+            row, "resolve", DEFERRED_FLAG_RESOLUTION, DEFERRED_FLAG_RESOLVER
+        )
+        row.decided_by_user_id = None
+        details = _base_details(row)
+        details.update({"old_status": old_status, "new_status": new_status, "via": "writeback"})
+        await _write(
+            db, exception=row, invoice=None, action=ACTION_RESOLVED, actor_id=None, details=details
+        )
+    await db.commit()
+    return len(rows)
+
+
 def _write_failed_finding(erp_type: str, payment_id, *, unconfirmed: bool) -> dict:
     """The sentence of a payment write that did not land. A definite refusal
     before any write: the bill still shows unpaid, retry once fixed. Anything
@@ -1253,6 +1470,14 @@ async def resume_pending_writes(org) -> int:
                     payment_id,
                     exc.__class__.__name__,
                 )
+        try:
+            await _settle_deferred_flag(db)
+        except Exception as exc:  # noqa: BLE001 — the next pass settles it
+            await db.rollback()
+            logger.warning(
+                "[payment-writeback] could not settle the deferral row: %s",
+                exc.__class__.__name__,
+            )
     return left
 
 

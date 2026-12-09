@@ -3,7 +3,7 @@ from datetime import datetime
 
 from sqlalchemy import DateTime, ForeignKey, Index, String, Text, func, text
 from sqlalchemy.dialects.postgresql import JSONB, UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.models.base import Base, EntityMixin, TimestampMixin
 
@@ -156,6 +156,20 @@ class AuditLog(Base):
     entity_type: Mapped[str] = mapped_column(String(50), nullable=False)
     entity_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     details: Mapped[dict | None] = mapped_column(JSONB)
+
+    @validates("details", "action")
+    def _guard_restricted(self, key, value):
+        """No writer stores user input under the operator-only `restricted`
+        key (`services/user_audit.guard_restricted`, §703). Checked whichever
+        of the two is set last."""
+        from app.services.user_audit import guard_restricted
+
+        if key == "details":
+            return guard_restricted(self.action, value) if self.action else value
+        if self.details is not None:
+            self.details = guard_restricted(value, self.details)
+        return value
+
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now(), nullable=False
     )

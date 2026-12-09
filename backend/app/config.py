@@ -166,6 +166,22 @@ class Settings(BaseSettings):
     extraction_timeout_seconds: int = 600
     extraction_reaper_interval_seconds: int = 60
     extraction_reaper_enabled: bool = True
+    # Audit outbox drain (`services/audit_outbox`, decisions §703): delivers the
+    # audit rows a change committed while a workspace's trail could not be
+    # written (a partner offboarding whose client's tenant DB was down). ON by
+    # default, like the reaper: it only writes our own databases and calls
+    # nothing outside, and off, an owed audit row would never be written. A
+    # failed delivery backs off per row (`backoff_seconds`), up to an hour.
+    audit_outbox_drain_enabled: bool = True
+    audit_outbox_drain_interval_seconds: int = Field(default=60, ge=10)
+    audit_outbox_drain_batch_size: int = Field(default=100, ge=1)
+    # Ownership claims (`services/owner_claims`, decisions §703): reminds a
+    # workspace's owner daily of an open claim and moves ownership to the
+    # claimant once the wait is over. ON by default, like the outbox drain: it
+    # emails only our own users and calls nothing outside, and off, a claim
+    # would never complete, leaving a workspace whose owner left needing support.
+    owner_claim_sweep_enabled: bool = True
+    owner_claim_sweep_interval_seconds: int = Field(default=900, ge=60)
     # Approval escalation sweeper: scans every tenant's active workflow
     # instances and appends `escalation_to_user_ids` onto any chain level
     # that has been waiting longer than its `escalation_hours`. Disabled
@@ -817,6 +833,10 @@ class Settings(BaseSettings):
     # register with each IdP are built off this. Dev: the backend dev server.
     api_public_url: str = "http://localhost:8000"
     tenant_url_template: str = "http://{slug}.localhost:7777"
+    # The platform's support contact, named in every refusal and email that
+    # tells someone to contact support. Not a secret. The web app's copy is
+    # `CONTACT.support` in `frontend/src/lib/legal/operator.ts`; keep them equal.
+    support_email: str = "support@feohledger.com"
 
     # Master switch for the email + in-app notification system. When false,
     # the `transition_invoice` hook and `assign_reviewer` skip notification
@@ -1500,6 +1520,22 @@ class Settings(BaseSettings):
             raise ValueError(
                 "FEOH_ANDROID_RELEASE_MANIFEST_URL must be an https .json file on "
                 "raw.githubusercontent.com under jaredhoward-dev/feohledger, or empty."
+            )
+        return self
+
+    @model_validator(mode="after")
+    def _support_email_is_one_address(self) -> "Settings":
+        # Every refusal and email that says "contact support" prints this
+        # value, so a typo or a stray "Name <address>" would send people
+        # nowhere. Fail at boot instead (decisions §703).
+        # Imported here to keep config's import graph small; the one email
+        # shape rule (`app.utils.emails`), plus no display-name or list marks.
+        from app.utils.emails import looks_like_email
+
+        value = self.support_email
+        if not looks_like_email(value) or any(mark in value for mark in "<>,;:\"'"):
+            raise ValueError(
+                "FEOH_SUPPORT_EMAIL must be one plain email address, like support@example.com."
             )
         return self
 

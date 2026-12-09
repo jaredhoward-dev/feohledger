@@ -73,6 +73,7 @@ from app.models.invoice_status import PAYABLE_STATUSES
 from app.models.organization import Organization
 from app.models.payment import Payment
 from app.models.workflow import WorkflowInstance
+from app.services import config_suspension
 from app.services.erp_adapters.base import (
     ErpAdapter,
     ErpBillReport,
@@ -1953,7 +1954,8 @@ async def process_qbo_event(event: QboEvent) -> None:
     Every refusal is a decision, not a failure, and does nothing: a company no
     tenant is connected to (or whose tenant has moved to another ERP), and a
     tenant the sweep itself would skip (status sync off, a connection that
-    needs reconnecting): :func:`status_sync_now_refusal`, the one rule the
+    needs reconnecting, a suspended ERP credential, §703, so no doomed call
+    is made for a BillPayment): :func:`status_sync_now_refusal`, the one rule the
     sweep, the on-request pass and both ERP webhooks share (§392). With status
     sync off a confirmed push closes the invoice at ``done``, and nothing may
     then act on its bill."""
@@ -2102,6 +2104,12 @@ async def sync_org(org: Organization, *, now: datetime, result: StatusSyncResult
         resume_pending_writes,
     )
 
+    # A suspended ERP credential (decisions §703): no call is made with keys
+    # nobody vouches for, and the mark does not move, so the first pass after
+    # the confirmation reads everything since. What waits on the pass (a
+    # deferred payment write, a void, a credit) stays recorded until then.
+    if await config_suspension.credential_suspended(org.id, "erp"):
+        return
     oauth_meta = ((org.settings or {}).get("erp") or {}).get("oauth") or {}
     erp_config = await _resolved_erp(org)
     adapter = _adapter_or_none(erp_config or {})
@@ -2231,6 +2239,9 @@ async def run_status_sync_once(*, now: datetime | None = None) -> StatusSyncResu
     keys = status_sync_adapter_keys()
     erp = Organization.settings["erp"]
     async with control_session_factory() as ctrl:
+        suspended = await config_suspension.suspended_org_ids(
+            ctrl, config_suspension.KIND_CREDENTIAL, item_key="erp"
+        )
         orgs = (
             (
                 await ctrl.execute(
@@ -2262,6 +2273,11 @@ async def run_status_sync_once(*, now: datetime | None = None) -> StatusSyncResu
             # pass reads back every payable bill). Passing it to `sync_org`
             # failed it every tick, and the sweep read as not making progress.
             continue
+        if org.id in suspended:
+            # A suspended ERP credential (§703), the rule `status_sync_now_refusal`
+            # shares: not scanned, so the sweep does not read as reading it.
+            # `sync_org` checks again (the suspension can land mid-sweep).
+            continue
         result.orgs_scanned += 1
         try:
             await sync_org(org, now=moment, result=result)
@@ -2284,6 +2300,10 @@ async def run_status_sync_once(*, now: datetime | None = None) -> StatusSyncResu
 STATUS_SYNC_OFF = "status_sync_off"
 STATUS_SYNC_UNSUPPORTED = "status_sync_unsupported"
 STATUS_SYNC_NEEDS_RECONNECT = "status_sync_needs_reconnect"
+#: The ERP credential is suspended until the owner or an admin of the
+#: workspace's own confirms it (decisions §703). The settings-review code, not
+#: a status-sync one: the POST answers it with ``block: "erp"``.
+STATUS_SYNC_CREDENTIAL_SUSPENDED = config_suspension.CREDENTIAL_SUSPENDED
 
 
 async def status_sync_now_refusal(org: Organization) -> str | None:
@@ -2292,7 +2312,10 @@ async def status_sync_now_refusal(org: Organization) -> str | None:
     The same conditions the sweep skips a tenant on (:func:`run_status_sync_once`):
     status sync off, an ERP whose bills do not report back for this tenant (or
     a tenant that has switched away from the one it connected), a connection
-    that needs reconnecting. An OAuth ERP is judged by its connection block;
+    that needs reconnecting, an ERP credential that is suspended (§703: no call
+    is made with keys nobody vouches for, so a pass would read nothing, and the
+    on-request one would audit an empty "completed" and spend an hourly pass).
+    An OAuth ERP is judged by its connection block;
     an ERP reached with stored credentials (NetSuite) has none, and is
     selected, as the sweep selects it, by the adapter its configuration
     resolves to, its per-tenant opt-in (§541) read through
@@ -2311,6 +2334,9 @@ async def status_sync_now_refusal(org: Organization) -> str | None:
     refusal = oauth_connection_refusal(key, erp_settings)
     if refusal:
         return refusal
+    if await config_suspension.credential_suspended(org.id, "erp"):
+        # Before the adapter is built: resolving it reads the sealed keys.
+        return STATUS_SYNC_CREDENTIAL_SUSPENDED
     adapter = _adapter_or_none(await _resolved_erp(org) or {})
     if not reports_status_back(adapter):
         return STATUS_SYNC_UNSUPPORTED
