@@ -1508,6 +1508,7 @@ export const messages = {
 	'admin.privacy.count.passkeys': "{n, plural, one {# chave de acesso} other {# chaves de acesso}}",
 	'admin.privacy.count.legalAcceptances': "{n, plural, one {# aceite de termos ou privacidade} other {# aceites de termos ou privacidade}}",
 	'admin.privacy.count.assistantUsage': "{n, plural, one {# mês de uso do assistente de IA} other {# meses de uso do assistente de IA}}",
+	'admin.privacy.count.ownershipDisputes': "{n, plural, one {# disputa de propriedade enviada ao suporte} other {# disputas de propriedade enviadas ao suporte}}",
 	'admin.privacy.count.auditEvents': "{n, plural, one {# ação auditada} other {# ações auditadas}}",
 	'admin.privacy.count.notifications': "{n, plural, one {# notificação} other {# notificações}}",
 	'admin.privacy.count.expenseReports': "{n, plural, one {# relatório de despesas} other {# relatórios de despesas}}",

@@ -593,6 +593,18 @@ async def test_support_decides_an_ownership_dispute_in_the_app(realdb, monkeypat
     assert moved.details["to_user_id"] == str(a.users["admin"])
     told = {x.to for x in sent}
     assert {realdb.email("a", "admin"), realdb.email("a", "cfo")} <= told
+    # The requester's own dispute is in their data-subject export (Art. 15):
+    # the statement, the outcome and support's reason, and the documents' names.
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.post(
+            "/api/privacy/dsar",
+            json={"subject_type": "user", "identifier": realdb.email("a", "admin")},
+        )
+        assert r.status_code == 200, r.text
+        (exported,) = r.json()["data"]["ownership_disputes"]
+        assert exported["statement"] == STATEMENT and exported["status"] == "granted"
+        assert [d["filename"] for d in exported["documents"]] == [doc["filename"]]
+        assert r.json()["record_counts"]["ownership_disputes"] == 1
 
 
 @pytest.mark.usefixtures("session_redis", "backed")
