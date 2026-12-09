@@ -151,6 +151,17 @@ CONTROL_DELETIONS: tuple[tuple[str, str], ...] = (
     ),
     # Ownership claims on this workspace (#614 Phase 3). No FK.
     ("owner_claims", "DELETE FROM owner_claims WHERE organization_id = :org"),
+    # Their co-signatures, and the workspace's ownership disputes (§709). No
+    # FK; a dispute's documents are under the org's storage prefix.
+    (
+        "owner_claim_cosignatures",
+        "DELETE FROM owner_claim_cosignatures WHERE organization_id = :org",
+    ),
+    (
+        "ownership_dispute_documents",
+        "DELETE FROM ownership_dispute_documents WHERE organization_id = :org",
+    ),
+    ("ownership_disputes", "DELETE FROM ownership_disputes WHERE organization_id = :org"),
     # The org's sealed provider credentials. Deleting the row is enough: the
     # ciphertext is useless without its wrapped data key, which goes with it.
     ("provider_credentials", "DELETE FROM provider_credentials WHERE organization_id = :org"),

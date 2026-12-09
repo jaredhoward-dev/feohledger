@@ -579,6 +579,24 @@ async def upload_positive_pay_file(
     return file_key, file_url
 
 
+async def put_ownership_dispute_document(
+    org_id: uuid.UUID,
+    dispute_id: uuid.UUID,
+    document_id: uuid.UUID,
+    safe_name: str,
+    content: bytes,
+    content_type: str,
+) -> str:
+    """Store a document attached to an ownership dispute (decisions §709) and
+    return its key, ``<org_id>/ownership-disputes/<dispute_id>/<document_id>-<name>``:
+    under the workspace's own prefix, so its deletion removes it. The caller
+    has checked the type and size and passes a name already through
+    :func:`_safe_filename`; it is sanitised again here regardless."""
+    file_key = f"{org_id}/ownership-disputes/{dispute_id}/{document_id}-{_safe_filename(safe_name)}"
+    await _put_object(file_key, content, content_type)
+    return file_key
+
+
 async def get_file(file_key: str, *, expected_prefix: str | None = None) -> tuple[bytes, str]:
     """Download a file from S3 and return (content, content_type).
 

@@ -26,14 +26,41 @@ compromised staff account; the workspace's own admins should not wait two
 weeks to take their workspace back, and the owner still gets the same notice
 and cancel.
 
-**Cancelling is the owner's authenticated act, and it is capped.** A cancel
-takes the owner's account step-up (still one action: the dialog, then done).
-Each cancel starts a cooldown (:data:`CANCEL_COOLDOWN`, or
-:data:`EXPEDITED_CANCEL_COOLDOWN` after an expedited claim) before a new
-claim may start; the claimant's own withdrawal starts the same cooldown
-before that claimant may claim again. An owner who is NOT an admin and has cancelled
-:data:`CANCEL_CAP` claims within :data:`CANCEL_CAP_WINDOW` can no longer
-cancel: the next claim only lapses or completes.
+**Cancelling is the owner's authenticated act.** A cancel takes the owner's
+account step-up (still one action: the dialog, then done). Each cancel starts
+a cooldown (:data:`CANCEL_COOLDOWN`, or :data:`EXPEDITED_CANCEL_COOLDOWN`
+after an expedited claim) before a new claim may start; the claimant's own
+withdrawal starts the same cooldown before that claimant may claim again.
+There is no cap on cancels (§709): a lone admin never displaces an owner who
+answers.
+
+**A claim can be BACKED, and a backed claim cannot be cancelled** (§709). A
+timer cannot tell which of two people speaks for the business, so the
+evidence comes from outside them:
+
+* *Domain backing* (:func:`back_with_domain`): only when the owner signs in
+  with an address on a company domain (``utils/public_mail_domains``). The
+  claimant publishes the claim's own TXT value at
+  ``_feohledger-claim.<domain>``; it is read through the DNS resolver
+  adapter (``services/dns_resolver_adapters``) when the backing is added and
+  again when the claim settles, and a claim whose record has gone lapses.
+  The backing holds the owner's money roles at once (the §703 role hold,
+  ``roles_held_by_event`` :data:`CLAIM_HOLD_EVENT`), released if the claim
+  ends without moving ownership.
+* *Admin backing* (:func:`cosign`): a majority of the workspace's
+  independent admins other than the owner, and at least two people, the
+  claimant counting as one, each co-signing with their account step-up.
+
+Once backed, the claim completes :data:`BACKED_WAIT` after the backing (never
+sooner than it would have), the owner cannot cancel it or transfer ownership
+around it, and nobody else may remove the claimant or a co-signer or take
+their admin role (``workspace_owner.guard_owner``). The owner keeps their
+access, is emailed every day, and sees who backed it and how.
+
+**An owner the workspace's own identity provider deactivated has left**
+(§709): the SCIM deprovision is refused (nothing removes an owner) but
+recorded on the membership (``idp_deactivated_at``) when the SCIM token's
+minter was independent, and that owner's cancel no longer stops a claim.
 
 **A handover the partner never completes is not a dead end.** A claim is
 refused while the workspace waits for its named owner, until
@@ -47,6 +74,7 @@ independent; a re-send or the named owner's acceptance lapses the claim.
 from __future__ import annotations
 
 import logging
+import secrets
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -59,10 +87,13 @@ from app.config import settings
 from app.models.membership import Membership
 from app.models.organization import Organization
 from app.models.owner_claim import (
+    BACKING_ADMINS,
+    BACKING_DOMAIN,
     OUTCOME_CANCELLED,
     OUTCOME_CLAIMED,
     OUTCOME_LAPSED,
     OwnerClaim,
+    OwnerClaimCosignature,
 )
 from app.models.user import User
 from app.services.sweep_health import SWEEP_OWNER_CLAIMS, run_sweep_loop
@@ -75,9 +106,15 @@ REMIND_EVERY = timedelta(days=1)
 #: How long after the owner cancels a claim a new one may start.
 CANCEL_COOLDOWN = timedelta(days=7)
 EXPEDITED_CANCEL_COOLDOWN = timedelta(hours=24)
-#: An owner who is not an admin cancels at most this many claims in the window.
-CANCEL_CAP = 3
-CANCEL_CAP_WINDOW = timedelta(days=60)
+#: A backed claim completes this long after it was backed (§709).
+BACKED_WAIT = timedelta(days=14)
+#: An admin backing needs at least this many signers, the claimant included.
+MIN_ADMIN_BACKERS = 2
+#: The DNS name and value of a domain backing's TXT record.
+DOMAIN_RECORD_LABEL = "_feohledger-claim"
+DOMAIN_RECORD_VALUE_PREFIX = "feohledger-claim="
+#: ``memberships.roles_held_by_event`` for the hold a domain backing places.
+CLAIM_HOLD_EVENT = "workspace.owner_claim_backed"
 #: An owner invitation expired this long, with no re-send, no longer blocks a claim.
 STALE_HANDOVER_AFTER = timedelta(days=7)
 
@@ -87,7 +124,14 @@ OWNER_CLAIM_NOT_ALLOWED = "owner_claim_not_allowed"
 OWNER_CLAIM_NONE = "owner_claim_none"
 OWNER_CLAIM_COOLDOWN = "owner_claim_cooldown"
 OWNER_CLAIM_WITHDRAWN_COOLDOWN = "owner_claim_withdrawn_cooldown"
-OWNER_CLAIM_CANCEL_LIMIT = "owner_claim_cancel_limit"
+OWNER_CLAIM_BACKED = "owner_claim_backed"
+OWNER_CLAIM_OWNER_DEPARTED = "owner_claim_owner_departed"
+OWNER_CLAIM_DOMAIN_UNAVAILABLE = "owner_claim_domain_unavailable"
+OWNER_CLAIM_DOMAIN_NOT_FOUND = "owner_claim_domain_not_found"
+OWNER_CLAIM_DNS_UNAVAILABLE = "owner_claim_dns_unavailable"
+OWNER_CLAIM_COSIGN_NOT_ALLOWED = "owner_claim_cosign_not_allowed"
+OWNER_CLAIM_ALREADY_COSIGNED = "owner_claim_already_cosigned"
+OWNER_CLAIM_ROLES_HELD = "owner_claim_roles_held"
 
 OWNER_CLAIM_OPEN_MESSAGE = (
     "An ownership claim is already open for this workspace. Only one can be open at a time."
@@ -97,10 +141,35 @@ OWNER_CLAIM_NOT_ALLOWED_MESSAGE = (
     "partner's staff cannot."
 )
 OWNER_CLAIM_NONE_MESSAGE = "There is no open ownership claim on this workspace."
-OWNER_CLAIM_CANCEL_LIMIT_MESSAGE = (
-    "You have cancelled several ownership claims recently and are not an admin of this "
-    "workspace, so this claim cannot be cancelled. Ownership moves to the claimant when "
-    "it completes unless they withdraw it."
+OWNER_CLAIM_BACKED_MESSAGE = (
+    "This ownership claim is backed, so it cannot be cancelled and ownership cannot be "
+    "transferred while it runs. Ownership moves to the claimant when it completes unless "
+    "they withdraw it."
+)
+OWNER_CLAIM_OWNER_DEPARTED_MESSAGE = (
+    "Your workspace's identity provider has deactivated your account, so you can no "
+    "longer cancel an ownership claim. Ownership moves to the claimant when it completes "
+    "unless they withdraw it."
+)
+OWNER_CLAIM_DOMAIN_UNAVAILABLE_MESSAGE = (
+    "This claim cannot be backed by domain proof: the owner does not sign in with an "
+    "address on a company domain."
+)
+OWNER_CLAIM_DOMAIN_NOT_FOUND_MESSAGE = (
+    "The DNS record was not found. Publish the TXT record shown, wait for it to appear, "
+    "then check again."
+)
+OWNER_CLAIM_DNS_UNAVAILABLE_MESSAGE = (
+    "DNS could not be checked just now. Try again in a few minutes."
+)
+OWNER_CLAIM_COSIGN_NOT_ALLOWED_MESSAGE = (
+    "Only one of the workspace's own admins, other than the owner and the claimant, can "
+    "co-sign an ownership claim, and only before it is backed."
+)
+OWNER_CLAIM_ALREADY_COSIGNED_MESSAGE = "You have already co-signed this ownership claim."
+OWNER_CLAIM_ROLES_HELD_MESSAGE = (
+    "These roles are on hold while an ownership claim backed by domain proof runs. They "
+    "are released if the claim ends without moving ownership."
 )
 #: Only the claimant withdraws a claim (plain detail: the page offers the
 #: action to the claimant alone).
@@ -113,6 +182,9 @@ REASON_TRANSFERRED = "transferred"
 REASON_OWNER_CHANGED = "owner_changed"
 REASON_CLAIMANT_NOT_INDEPENDENT = "claimant_not_independent"
 REASON_WAIT_ELAPSED = "wait_elapsed"
+REASON_DOMAIN_PROOF_GONE = "domain_proof_gone"
+REASON_DISPUTE_DECIDED = "dispute_decided"
+REASON_BACKING_LOST = "backing_lost"
 
 
 class OwnerClaimRefused(Exception):
@@ -132,9 +204,11 @@ def _now() -> datetime:
 async def open_claim(db: AsyncSession, org_id: uuid.UUID) -> OwnerClaim | None:
     return (
         await db.execute(
-            select(OwnerClaim).where(
-                OwnerClaim.organization_id == org_id, OwnerClaim.resolved_at.is_(None)
-            )
+            select(OwnerClaim)
+            .where(OwnerClaim.organization_id == org_id, OwnerClaim.resolved_at.is_(None))
+            # Re-read under a lock the caller may have just taken: a session
+            # that loaded the claim earlier would otherwise see its old state.
+            .execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
 
@@ -328,15 +402,6 @@ async def claim_cooldown_refusal(
     return None
 
 
-async def cancel_capped(db: AsyncSession, org: Organization, *, owner_is_admin: bool) -> bool:
-    """Whether the owner may no longer cancel: not an admin, and
-    :data:`CANCEL_CAP` cancels inside :data:`CANCEL_CAP_WINDOW`."""
-    if owner_is_admin:
-        return False
-    recent = await _owner_cancels(db, org, since=_now() - CANCEL_CAP_WINDOW)
-    return len(recent) >= CANCEL_CAP
-
-
 @dataclass
 class StartedClaim:
     claim_id: uuid.UUID
@@ -389,6 +454,7 @@ async def start_claim(
         expedited=expedited,
         started_at=now,
         completes_at=now + (EXPEDITED_WAIT if expedited else CLAIM_WAIT),
+        domain_token=secrets.token_urlsafe(24),
     )
     db.add(claim)
     try:
@@ -428,14 +494,23 @@ async def _resolve(
     actor_id: uuid.UUID | None,
     action: str,
     details: dict | None = None,
+    keep_hold: bool = False,
 ) -> None:
-    """Close ``claim`` and write its audit row (before the caller commits)."""
+    """Close ``claim`` and write its audit row (before the caller commits).
+    A claim that ends without moving ownership releases the hold its domain
+    backing placed on the owner's money roles (:func:`_release_claim_hold`);
+    one that completes leaves it, for the new owner to confirm or not."""
     from app.services.audit_dispatch import record_auth_audit_or_raise
 
     claim.resolved_at = _now()
     claim.outcome = outcome
     claim.resolution_reason = reason
     claim.resolved_by_id = actor_id
+    released = False
+    if outcome != OUTCOME_CLAIMED and not keep_hold:
+        released = await _release_claim_hold(db, claim)
+    if released:
+        details = {**(details or {}), "owner_roles_released": True}
     await db.flush()
     await record_auth_audit_or_raise(
         organization_id=claim.organization_id,
@@ -459,10 +534,14 @@ async def cancel_open_claim(
     actor_id: uuid.UUID,
     reason: str,
     details: dict | None = None,
+    keep_hold_for: uuid.UUID | None = None,
 ) -> bool:
     """Cancel the open claim on ``org_id``, if any, audited
     ``workspace.owner_claim_cancelled``. The caller holds the org row lock
-    and commits (the owner's cancel, a transfer)."""
+    and commits (the owner's cancel, a transfer, a dispute decided).
+    ``keep_hold_for``: ownership is moving to this user; when they are the
+    claimant, the claim's hold on the old owner's roles stays, as on a
+    completion (a dispute granted to the claimant, §709)."""
     claim = await open_claim(db, org_id)
     if claim is None:
         return False
@@ -474,6 +553,7 @@ async def cancel_open_claim(
         actor_id=actor_id,
         action="workspace.owner_claim_cancelled",
         details=details,
+        keep_hold=keep_hold_for is not None and keep_hold_for == claim.claimant_user_id,
     )
     return True
 
@@ -484,22 +564,24 @@ async def cancel_claim(
     *,
     user_id: uuid.UUID,
     membership_id: uuid.UUID,
-    owner_is_admin: bool,
     proofs=(),
 ) -> None:
     """The owner cancels the open claim. The caller has verified the owner's
-    account step-up (``proofs``); an owner who is not an admin and is over
-    the cap is refused (:func:`cancel_capped`). Commits."""
+    account step-up (``proofs``). Refused for a backed claim
+    (:data:`OWNER_CLAIM_BACKED`) and for an owner the workspace's identity
+    provider deactivated (:data:`OWNER_CLAIM_OWNER_DEPARTED`). Commits."""
     from app.services import workspace_owner as owner_svc
     from app.tenant import lock_organization
 
     org = await lock_organization(db, org)
     if org.owner_membership_id != membership_id:
         raise OwnerClaimRefused(403, owner_svc.WORKSPACE_OWNER_ONLY, owner_svc.OWNER_ONLY_MESSAGE)
-    if await open_claim(db, org.id) is None:
+    claim = await open_claim(db, org.id)
+    if claim is None:
         raise OwnerClaimRefused(404, OWNER_CLAIM_NONE, OWNER_CLAIM_NONE_MESSAGE)
-    if await cancel_capped(db, org, owner_is_admin=owner_is_admin):
-        raise OwnerClaimRefused(409, OWNER_CLAIM_CANCEL_LIMIT, OWNER_CLAIM_CANCEL_LIMIT_MESSAGE)
+    refusal = await cancel_refusal(db, org, claim)
+    if refusal is not None:
+        raise refusal
     await cancel_open_claim(
         db,
         org.id,
@@ -508,6 +590,73 @@ async def cancel_claim(
         details={"step_up": list(proofs)},
     )
     await db.commit()
+
+
+async def owner_departed(db: AsyncSession, org: Organization) -> bool:
+    """Whether ``org``'s owner was deactivated by the workspace's own identity
+    provider (``memberships.idp_deactivated_at``, §709)."""
+    if org.owner_membership_id is None:
+        return False
+    at = (
+        await db.execute(
+            select(Membership.idp_deactivated_at).where(Membership.id == org.owner_membership_id)
+        )
+    ).scalar_one_or_none()
+    return at is not None
+
+
+async def note_owner_idp_departed(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+    """The workspace's own identity provider deactivated ``user_id``, who
+    owns it (the SCIM deprovision itself is refused): record it on the
+    owner's membership, audited ``workspace.owner_idp_departed``, so their
+    cancel no longer stops a claim (§709). In its own transaction; commits.
+    Whether it was newly recorded (False also when it could not be)."""
+    from app.services.audit_dispatch import record_auth_audit_or_raise
+
+    org = await db.get(Organization, org_id)
+    if org is None or org.owner_membership_id is None:
+        return False
+    membership = (
+        await db.execute(
+            select(Membership)
+            .where(Membership.id == org.owner_membership_id, Membership.user_id == user_id)
+            .with_for_update()
+        )
+    ).scalar_one_or_none()
+    if membership is None or membership.idp_deactivated_at is not None:
+        await db.rollback()
+        return False
+    membership.idp_deactivated_at = _now()
+    try:
+        await db.flush()
+        await record_auth_audit_or_raise(
+            organization_id=org_id,
+            actor_id=None,
+            action="workspace.owner_idp_departed",
+            entity_type="organization",
+            entity_id=org_id,
+            details={"user_id": str(user_id), "via": "scim"},
+        )
+    except Exception:  # noqa: BLE001 — the refusal stands; the next deprovision retries
+        await db.rollback()
+        logger.warning("Owner IdP departure not recorded: org_id=%s", org_id)
+        return False
+    await db.commit()
+    return True
+
+
+async def cancel_refusal(
+    db: AsyncSession, org: Organization, claim: OwnerClaim
+) -> OwnerClaimRefused | None:
+    """Why the owner may not cancel ``claim``, or None: a backed claim, or an
+    owner the workspace's identity provider deactivated (§709)."""
+    if claim.backing is not None:
+        return OwnerClaimRefused(409, OWNER_CLAIM_BACKED, OWNER_CLAIM_BACKED_MESSAGE)
+    if await owner_departed(db, org):
+        return OwnerClaimRefused(
+            409, OWNER_CLAIM_OWNER_DEPARTED, OWNER_CLAIM_OWNER_DEPARTED_MESSAGE
+        )
+    return None
 
 
 async def withdraw_claim(db: AsyncSession, org: Organization, *, user_id: uuid.UUID) -> None:
@@ -536,6 +685,373 @@ async def withdraw_claim(db: AsyncSession, org: Organization, *, user_id: uuid.U
     await db.commit()
 
 
+# --- backing (§709) -------------------------------------------------------------
+
+
+async def _owner_account(db: AsyncSession, org: Organization) -> User | None:
+    if org.owner_membership_id is None:
+        return None
+    return (
+        await db.execute(
+            select(User)
+            .join(Membership, Membership.user_id == User.id)
+            .where(Membership.id == org.owner_membership_id)
+        )
+    ).scalar_one_or_none()
+
+
+async def owner_company_domain(db: AsyncSession, org: Organization) -> str | None:
+    """The domain a domain backing proves: the owner's sign-in address's,
+    when it is a company domain (not a public mail provider), else None."""
+    from app.utils.public_mail_domains import email_domain, is_public_mail_domain
+
+    owner = await _owner_account(db, org)
+    domain = email_domain(owner.email if owner is not None else None)
+    if domain is None or is_public_mail_domain(domain):
+        return None
+    return domain
+
+
+def domain_record_name(domain: str) -> str:
+    return f"{DOMAIN_RECORD_LABEL}.{domain}"
+
+
+def domain_record_value(claim: OwnerClaim) -> str:
+    return f"{DOMAIN_RECORD_VALUE_PREFIX}{claim.domain_token}"
+
+
+async def domain_proof_present(domain: str, token: str) -> bool:
+    """Whether the claim's TXT value is published at ``domain``. Raises
+    :class:`~app.services.dns_resolver_adapters.DnsLookupError` when DNS
+    cannot answer (the adapter never blocks the event loop)."""
+    from app.services.dns_resolver_adapters import get_dns_resolver
+
+    expected = f"{DOMAIN_RECORD_VALUE_PREFIX}{token}"
+    records = await get_dns_resolver().txt(domain_record_name(domain))
+    return any(r.strip() == expected for r in records)
+
+
+async def _hold_owner_roles(db: AsyncSession, org: Organization) -> list[str]:
+    """Hold the owner's money roles (§703's role hold) for a domain backing.
+    Returns the roles held; nothing when the owner holds none or is already
+    held (that hold is someone else's and stays theirs)."""
+    from sqlalchemy.orm import selectinload
+
+    from app.api.permissions import money_role
+
+    if org.owner_membership_id is None:
+        return []
+    membership = (
+        await db.execute(
+            select(Membership)
+            .where(Membership.id == org.owner_membership_id)
+            .options(selectinload(Membership.roles))
+            .with_for_update(of=Membership)
+        )
+    ).scalar_one_or_none()
+    if membership is None or membership.roles_held_at is not None:
+        return []
+    held = sorted(r.name for r in membership.roles if money_role(r))
+    if not held:
+        return []
+    membership.roles_held_at = _now()
+    membership.roles_held_by_event = CLAIM_HOLD_EVENT
+    membership.roles_released_by_id = None
+    membership.roles_released_at = None
+    return held
+
+
+async def _release_claim_hold(db: AsyncSession, claim: OwnerClaim) -> bool:
+    """Release the hold ``claim``'s domain backing placed, if it is still
+    that hold. Whether anything was released."""
+    if not claim.owner_roles_held or claim.owner_membership_id is None:
+        return False
+    membership = await db.get(Membership, claim.owner_membership_id)
+    if membership is None or membership.roles_held_by_event != CLAIM_HOLD_EVENT:
+        return False
+    from app.services.partner_staff import release_held_roles
+
+    return release_held_roles(membership, released_by_id=None)
+
+
+async def claim_holds_roles_of(db: AsyncSession, membership: Membership) -> bool:
+    """Whether ``membership``'s held roles are held by a backed claim that is
+    still open: nobody releases them until it ends (§709)."""
+    if membership.roles_held_by_event != CLAIM_HOLD_EVENT:
+        return False
+    claim = await open_claim(db, membership.organization_id)
+    return (
+        claim is not None and claim.owner_roles_held and claim.owner_membership_id == membership.id
+    )
+
+
+def _backed(claim: OwnerClaim, backing: str, now: datetime) -> None:
+    claim.backing = backing
+    claim.backed_at = now
+    claim.completes_at = max(claim.completes_at, now + BACKED_WAIT)
+
+
+async def back_with_domain(
+    db: AsyncSession,
+    org: Organization,
+    *,
+    user_id: uuid.UUID,
+    proofs,
+) -> OwnerClaim:
+    """The claimant backs their open claim with proof of the owner's company
+    domain. The caller has verified the claimant's account step-up. Reads
+    the TXT record BEFORE taking the org row lock (no lock is held across a
+    network call), then re-checks everything under it, holds the owner's
+    money roles, writes the audit row and commits."""
+    from app.services.audit_dispatch import record_auth_audit_or_raise
+    from app.services.dns_resolver_adapters import DnsLookupError
+    from app.tenant import lock_organization
+
+    claim = await open_claim(db, org.id)
+    require_backable_by(claim, user_id)
+    domain = await owner_company_domain(db, org)
+    if domain is None or not claim.domain_token:
+        raise OwnerClaimRefused(
+            409, OWNER_CLAIM_DOMAIN_UNAVAILABLE, OWNER_CLAIM_DOMAIN_UNAVAILABLE_MESSAGE
+        )
+    token, claim_id = claim.domain_token, claim.id
+    try:
+        present = await domain_proof_present(domain, token)
+    except DnsLookupError:
+        raise OwnerClaimRefused(
+            503, OWNER_CLAIM_DNS_UNAVAILABLE, OWNER_CLAIM_DNS_UNAVAILABLE_MESSAGE
+        ) from None
+    if not present:
+        raise OwnerClaimRefused(
+            409,
+            OWNER_CLAIM_DOMAIN_NOT_FOUND,
+            OWNER_CLAIM_DOMAIN_NOT_FOUND_MESSAGE,
+            name=domain_record_name(domain),
+        )
+    org = await lock_organization(db, org)
+    claim = await open_claim(db, org.id)
+    require_backable_by(claim, user_id)
+    if claim.id != claim_id or await owner_company_domain(db, org) != domain:
+        # The claim or the owner changed while DNS answered.
+        raise OwnerClaimRefused(404, OWNER_CLAIM_NONE, OWNER_CLAIM_NONE_MESSAGE)
+    await _require_claim_current(db, org, claim)
+    now = _now()
+    _backed(claim, BACKING_DOMAIN, now)
+    claim.backing_domain = domain
+    held = await _hold_owner_roles(db, org)
+    claim.owner_roles_held = bool(held)
+    await db.flush()
+    await record_auth_audit_or_raise(
+        organization_id=org.id,
+        actor_id=user_id,
+        action="workspace.owner_claim_backed",
+        entity_type="organization",
+        entity_id=org.id,
+        details={
+            "claim_id": str(claim.id),
+            "backing": BACKING_DOMAIN,
+            "domain": domain,
+            "completes_at": claim.completes_at.isoformat(),
+            "owner_roles_held": held,
+            "step_up": list(proofs),
+        },
+    )
+    await db.commit()
+    return claim
+
+
+def require_backable_by(claim: OwnerClaim | None, user_id: uuid.UUID) -> None:
+    if claim is None:
+        raise OwnerClaimRefused(404, OWNER_CLAIM_NONE, OWNER_CLAIM_NONE_MESSAGE)
+    if claim.claimant_user_id != user_id:
+        raise OwnerClaimRefused(403, None, NOT_CLAIMANT_MESSAGE)
+    if claim.backing is not None:
+        raise OwnerClaimRefused(409, OWNER_CLAIM_BACKED, OWNER_CLAIM_BACKED_MESSAGE)
+
+
+async def _require_claim_current(db: AsyncSession, org: Organization, claim: OwnerClaim) -> None:
+    """Under the org row lock, before a claim is backed: it is still over
+    the owner it was started against, and its claimant is still eligible.
+    Otherwise the sweep lapses it, and backing it now would hold a new
+    owner's roles or make a dead claim uncancellable (§709)."""
+    if org.owner_membership_id != claim.owner_membership_id:
+        raise OwnerClaimRefused(404, OWNER_CLAIM_NONE, OWNER_CLAIM_NONE_MESSAGE)
+    if not await _claimant_eligible(db, org, claim.claimant_membership_id):
+        raise OwnerClaimRefused(403, OWNER_CLAIM_NOT_ALLOWED, OWNER_CLAIM_NOT_ALLOWED_MESSAGE)
+
+
+@dataclass
+class CosignTally:
+    """Where an admin backing stands: ``signed`` of the ``eligible``
+    independent admins other than the owner have signed (the claimant
+    counting as one); ``needed`` is how many make it backed."""
+
+    signed: int
+    eligible: int
+    needed: int
+
+
+async def _independent_others(db: AsyncSession, org: Organization) -> set[uuid.UUID]:
+    from app.services.admin_independence import independent_membership_ids
+
+    ids = await independent_membership_ids(db, org.id)
+    ids.discard(org.owner_membership_id)
+    return ids
+
+
+async def _cosigner_membership_ids(db: AsyncSession, claim_id: uuid.UUID) -> set[uuid.UUID]:
+    return set(
+        (
+            await db.execute(
+                select(OwnerClaimCosignature.membership_id).where(
+                    OwnerClaimCosignature.claim_id == claim_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
+async def cosign_tally(db: AsyncSession, org: Organization, claim: OwnerClaim) -> CosignTally:
+    """Count an admin backing against the independent admins in force now:
+    a majority of them, and at least :data:`MIN_ADMIN_BACKERS` people."""
+    eligible = await _independent_others(db, org)
+    signers = ({claim.claimant_membership_id} | await _cosigner_membership_ids(db, claim.id)) & (
+        eligible
+    )
+    needed = max(MIN_ADMIN_BACKERS, len(eligible) // 2 + 1)
+    return CosignTally(signed=len(signers), eligible=len(eligible), needed=needed)
+
+
+async def may_cosign(
+    db: AsyncSession, org: Organization, claim: OwnerClaim, membership_id: uuid.UUID
+) -> bool:
+    """An independent admin other than the owner and the claimant who has
+    not signed yet, on a claim not yet backed."""
+    return (
+        claim.backing is None
+        and membership_id not in (org.owner_membership_id, claim.claimant_membership_id)
+        and membership_id in await _independent_others(db, org)
+        and membership_id not in await _cosigner_membership_ids(db, claim.id)
+    )
+
+
+async def cosign(
+    db: AsyncSession,
+    org: Organization,
+    *,
+    user_id: uuid.UUID,
+    membership_id: uuid.UUID,
+    proofs,
+) -> OwnerClaim:
+    """An independent admin co-signs the open claim (the caller verified
+    their account step-up). Under the org row lock; when the signatures
+    reach a majority of the independent admins other than the owner, and at
+    least two people, the claim is backed. Audited, commits."""
+    from app.services.audit_dispatch import record_auth_audit_or_raise
+    from app.tenant import lock_organization
+
+    org = await lock_organization(db, org)
+    claim = await open_claim(db, org.id)
+    if claim is None:
+        raise OwnerClaimRefused(404, OWNER_CLAIM_NONE, OWNER_CLAIM_NONE_MESSAGE)
+    if membership_id in await _cosigner_membership_ids(db, claim.id):
+        raise OwnerClaimRefused(
+            409, OWNER_CLAIM_ALREADY_COSIGNED, OWNER_CLAIM_ALREADY_COSIGNED_MESSAGE
+        )
+    await _require_claim_current(db, org, claim)
+    if not await may_cosign(db, org, claim, membership_id):
+        raise OwnerClaimRefused(
+            403, OWNER_CLAIM_COSIGN_NOT_ALLOWED, OWNER_CLAIM_COSIGN_NOT_ALLOWED_MESSAGE
+        )
+    db.add(
+        OwnerClaimCosignature(
+            claim_id=claim.id,
+            organization_id=org.id,
+            user_id=user_id,
+            membership_id=membership_id,
+        )
+    )
+    await db.flush()
+    tally = await cosign_tally(db, org, claim)
+    backed = tally.signed >= tally.needed
+    await record_auth_audit_or_raise(
+        organization_id=org.id,
+        actor_id=user_id,
+        action="workspace.owner_claim_cosigned",
+        entity_type="organization",
+        entity_id=org.id,
+        details={
+            "claim_id": str(claim.id),
+            "claimant_user_id": str(claim.claimant_user_id),
+            "signed": tally.signed,
+            "needed": tally.needed,
+            "eligible": tally.eligible,
+            "step_up": list(proofs),
+        },
+    )
+    if backed:
+        _backed(claim, BACKING_ADMINS, _now())
+        await db.flush()
+        signers = sorted(
+            str(u)
+            for u in (
+                await db.execute(
+                    select(OwnerClaimCosignature.user_id).where(
+                        OwnerClaimCosignature.claim_id == claim.id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        await record_auth_audit_or_raise(
+            organization_id=org.id,
+            actor_id=user_id,
+            action="workspace.owner_claim_backed",
+            entity_type="organization",
+            entity_id=org.id,
+            details={
+                "claim_id": str(claim.id),
+                "backing": BACKING_ADMINS,
+                "cosigner_user_ids": signers,
+                "signed": tally.signed,
+                "eligible": tally.eligible,
+                "completes_at": claim.completes_at.isoformat(),
+            },
+        )
+    await db.commit()
+    return claim
+
+
+async def backed_claim_party_ids(db: AsyncSession, org_id: uuid.UUID) -> set[uuid.UUID]:
+    """The claimant and co-signers of ``org_id``'s open BACKED claim (empty
+    when none): nobody else removes them or takes their admin role while it
+    runs (§709, ``workspace_owner.guard_owner``)."""
+    claim = await open_claim(db, org_id)
+    if claim is None or claim.backing is None:
+        return set()
+    cosigners = (
+        (
+            await db.execute(
+                select(OwnerClaimCosignature.user_id).where(
+                    OwnerClaimCosignature.claim_id == claim.id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {claim.claimant_user_id, *cosigners}
+
+
+@dataclass
+class Backer:
+    user_id: uuid.UUID
+    name: str
+
+
 @dataclass
 class ClaimView:
     claim_id: uuid.UUID
@@ -545,11 +1061,26 @@ class ClaimView:
     started_at: datetime
     completes_at: datetime
     expedited: bool
+    #: ``domain`` | ``admins`` | None (§709).
+    backing: str | None = None
+    backed_at: datetime | None = None
+    backing_domain: str | None = None
+    #: The co-signers, in signing order (the claimant is not listed).
+    cosigners: list[Backer] | None = None
+    #: The owner's company domain a domain backing could prove, or None.
+    owner_domain: str | None = None
+    domain_record_name: str | None = None
+    domain_record_value: str | None = None
+    tally: CosignTally | None = None
+    #: The owner was deactivated by the workspace's identity provider.
+    owner_departed: bool = False
+    owner_roles_held: bool = False
 
 
 async def claim_view(db: AsyncSession, org_id: uuid.UUID) -> ClaimView | None:
-    """The open claim on ``org_id`` with the claimant's name, for the roster
-    and the owner's banner."""
+    """The open claim on ``org_id`` with the claimant's name and how it is
+    backed, for the roster and the owner's banner. The caller decides what
+    of it each reader sees (the TXT value is the claimant's)."""
     row = (
         await db.execute(
             select(OwnerClaim, User)
@@ -560,6 +1091,19 @@ async def claim_view(db: AsyncSession, org_id: uuid.UUID) -> ClaimView | None:
     if row is None:
         return None
     claim, user = row
+    org = await db.get(Organization, org_id)
+    cosigners = [
+        Backer(user_id=uid, name=name)
+        for uid, name in (
+            await db.execute(
+                select(User.id, User.full_name)
+                .join(OwnerClaimCosignature, OwnerClaimCosignature.user_id == User.id)
+                .where(OwnerClaimCosignature.claim_id == claim.id)
+                .order_by(OwnerClaimCosignature.signed_at)
+            )
+        ).all()
+    ]
+    owner_domain = await owner_company_domain(db, org) if org is not None else None
     return ClaimView(
         claim_id=claim.id,
         claimant_user_id=user.id,
@@ -568,6 +1112,18 @@ async def claim_view(db: AsyncSession, org_id: uuid.UUID) -> ClaimView | None:
         started_at=claim.started_at,
         completes_at=claim.completes_at,
         expedited=claim.expedited,
+        backing=claim.backing,
+        backed_at=claim.backed_at,
+        backing_domain=claim.backing_domain,
+        cosigners=cosigners,
+        owner_domain=owner_domain,
+        domain_record_name=domain_record_name(owner_domain) if owner_domain else None,
+        domain_record_value=domain_record_value(claim)
+        if owner_domain and claim.domain_token
+        else None,
+        tally=await cosign_tally(db, org, claim) if org is not None else None,
+        owner_departed=await owner_departed(db, org) if org is not None else False,
+        owner_roles_held=claim.owner_roles_held,
     )
 
 
@@ -587,7 +1143,16 @@ def claim_notice_email(
     claimant_email: str,
     completes_at: datetime,
     link: str,
+    backing: str | None = None,
+    backing_domain: str | None = None,
+    backers: tuple[str, ...] = (),
+    owner_roles_held: bool = False,
+    owner_departed: bool = False,
 ):
+    """The owner's notice, at once and every day while the claim is open.
+    A backed claim (§709) says who backed it and how, and that it cannot be
+    cancelled; so does an owner the workspace's identity provider
+    deactivated."""
     from app.services.email_adapters.base import EmailMessage
     from app.services.email_text import address_for_email, name_for_email
 
@@ -596,27 +1161,62 @@ def claim_notice_email(
     claimant_name = name_for_email(claimant_name, fallback="An admin")
     claimant_email = address_for_email(claimant_email)
 
-    open_line = (
-        f"To keep ownership, sign in to {org_name} and choose Cancel claim on the notice "
-        f"at the top of the page:\n\n  {link}\n\n"
-        if link
-        else f"To keep ownership, sign in to {org_name} and choose Cancel claim on the "
-        "notice at the top of the page.\n\n"
-    )
+    if backing is not None or owner_departed:
+        if backing == BACKING_DOMAIN:
+            why = (
+                f"{claimant_name} has backed the claim by publishing a DNS record on "
+                f"{name_for_email(backing_domain or '', fallback='your email domain')}, "
+                "your email domain, so it cannot be cancelled."
+            )
+            if owner_roles_held:
+                why += (
+                    " Your approval and payment roles are on hold while it runs; you can "
+                    "still sign in."
+                )
+        elif backing == BACKING_ADMINS:
+            names = ", ".join(name_for_email(n, fallback="an admin") for n in backers)
+            why = (
+                f"The claim is backed by a majority of the workspace's own admins "
+                f"({claimant_name}{', ' + names if names else ''}), so it cannot be cancelled."
+            )
+        else:
+            why = (
+                "Your workspace's identity provider has deactivated your account, so the "
+                "claim can no longer be cancelled."
+            )
+        open_line = (
+            why + "\n\nIf you believe this is wrong, contact the admins who backed it, or "
+            "check the workspace's audit log" + (f":\n\n  {link}\n\n" if link else ".\n\n")
+        )
+    else:
+        open_line = (
+            f"To keep ownership, sign in to {org_name} and choose Cancel claim on the notice "
+            f"at the top of the page:\n\n  {link}\n\n"
+            if link
+            else f"To keep ownership, sign in to {org_name} and choose Cancel claim on the "
+            "notice at the top of the page.\n\n"
+        )
+    cancellable = backing is None and not owner_departed
     return EmailMessage(
         to=to,
         subject=f"An admin has claimed ownership of {org_name}",
         body_text=(
             f"Hi {full_name},\n\n"
             f"{claimant_name} ({claimant_email}), an admin of {org_name}, has claimed "
-            "ownership of the workspace, which you own. If nobody cancels the claim, "
-            f"ownership moves to them on {_when(completes_at)}.\n\n"
+            "ownership of the workspace, which you own. "
+            + (
+                "If nobody cancels the claim, ownership moves to them on "
+                f"{_when(completes_at)}.\n\n"
+                if cancellable
+                else f"Ownership moves to them on {_when(completes_at)} unless they "
+                "withdraw it.\n\n"
+            )
             + open_line
             + "If you have left and expect this, you need do nothing. You will get this "
             "reminder every day while the claim is open.\n"
         ),
         links=(link,) if link else (),
-        preheader="Cancel the claim to keep ownership.",
+        preheader="Cancel the claim to keep ownership." if cancellable else "A backed claim runs.",
     )
 
 
@@ -651,7 +1251,9 @@ def claim_started_admin_email(
             f"{_when(completes_at)}. Roles do not change.\n\n"
             "You are told because you are one of the workspace's own admins. If you did "
             f"not expect this, contact {owner_name}, who can cancel it, or check the "
-            "workspace's audit log.\n"
+            "workspace's audit log. If you agree that the claim speaks for the business, "
+            "you can co-sign it on the Users page: once a majority of the workspace's own "
+            "admins have, it can no longer be cancelled.\n"
         ),
     )
 
@@ -723,11 +1325,15 @@ async def _send(message, log_ref: str) -> bool:
         return False
 
 
-async def notify_owner(claim_id: uuid.UUID, *, now: datetime | None = None) -> bool:
+async def notify_owner(
+    claim_id: uuid.UUID, *, now: datetime | None = None, force: bool = False
+) -> bool:
     """Email the owner about the open claim ``claim_id`` if no reminder went
-    in the last day. Marks the reminder under the org row lock first (so two
-    workers send one), and puts the mark back if the send fails, so the next
-    tick tries again. Whether a mail went."""
+    in the last day (``force``: whatever was sent, as when the claim is
+    backed and the owner must hear it can no longer be cancelled). Marks the
+    reminder under the org row lock first (so two workers send one), and puts
+    the mark back if the send fails, so the next tick tries again. Whether a
+    mail went."""
     from app.database import control_session_factory
     from app.services.workspace_owner import active_owner_account
     from app.tenant import lock_organization
@@ -746,7 +1352,11 @@ async def notify_owner(claim_id: uuid.UUID, *, now: datetime | None = None) -> b
         if claim.resolved_at is not None:
             await db.rollback()
             return False
-        if claim.last_notified_at is not None and claim.last_notified_at > now - REMIND_EVERY:
+        if (
+            not force
+            and claim.last_notified_at is not None
+            and claim.last_notified_at > now - REMIND_EVERY
+        ):
             await db.rollback()
             return False
         owner = await active_owner_account(db, org)
@@ -756,6 +1366,18 @@ async def notify_owner(claim_id: uuid.UUID, *, now: datetime | None = None) -> b
             return False
         previous = claim.last_notified_at
         claim.last_notified_at = now
+        backers = tuple(
+            (
+                await db.execute(
+                    select(User.full_name)
+                    .join(OwnerClaimCosignature, OwnerClaimCosignature.user_id == User.id)
+                    .where(OwnerClaimCosignature.claim_id == claim.id)
+                    .order_by(OwnerClaimCosignature.signed_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
         message = claim_notice_email(
             to=owner.email,
             full_name=owner.full_name,
@@ -764,6 +1386,11 @@ async def notify_owner(claim_id: uuid.UUID, *, now: datetime | None = None) -> b
             claimant_email=claimant.email,
             completes_at=claim.completes_at,
             link=tenant_base_url(org.slug, None),
+            backing=claim.backing,
+            backing_domain=claim.backing_domain,
+            backers=backers if claim.backing == BACKING_ADMINS else (),
+            owner_roles_held=claim.owner_roles_held,
+            owner_departed=await owner_departed(db, org),
         )
         await db.commit()
         if await _send(message, f"owner_claim={claim_id}"):
@@ -907,6 +1534,7 @@ async def _settle(claim_id: uuid.UUID, now: datetime) -> tuple[str | None, tuple
     still waiting) and, for a completion, what to notify."""
     from app.database import control_session_factory
     from app.services import workspace_owner as owner_svc
+    from app.services.dns_resolver_adapters import DnsLookupError
     from app.tenant import lock_organization
 
     async with control_session_factory() as db:
@@ -916,6 +1544,19 @@ async def _settle(claim_id: uuid.UUID, now: datetime) -> tuple[str | None, tuple
         org = await db.get(Organization, claim.organization_id)
         if org is None:
             return None, None
+        # A domain-backed claim that is due reads its TXT record again, before
+        # the lock (no lock is held across a network call): a record taken
+        # down means the proof no longer stands, and the claim lapses. DNS
+        # that cannot answer decides nothing this tick (§709).
+        proof_present: bool | None = None
+        if claim.backing == BACKING_DOMAIN and now >= claim.completes_at:
+            try:
+                proof_present = await domain_proof_present(
+                    claim.backing_domain or "", claim.domain_token or ""
+                )
+            except DnsLookupError:
+                await db.rollback()
+                raise
         # The lock every ownership write takes: a cancel or a transfer either
         # landed before this read or waits for this commit.
         org = await lock_organization(db, org)
@@ -928,6 +1569,21 @@ async def _settle(claim_id: uuid.UUID, now: datetime) -> tuple[str | None, tuple
             reason = REASON_OWNER_CHANGED
         elif not await _claimant_eligible(db, org, claim.claimant_membership_id):
             reason = REASON_CLAIMANT_NOT_INDEPENDENT
+        elif (
+            claim.backing == BACKING_ADMINS
+            and now >= claim.completes_at
+            and (tally := await cosign_tally(db, org, claim)).signed < tally.needed
+        ):
+            # A co-signer who left, was demoted or lost independence since no
+            # longer counts: the backing must still stand when it completes.
+            reason = REASON_BACKING_LOST
+        elif claim.backing == BACKING_DOMAIN and now >= claim.completes_at:
+            if proof_present is None:
+                # Became due between the read and the lock: next tick.
+                await db.rollback()
+                return None, None
+            if not proof_present:
+                reason = REASON_DOMAIN_PROOF_GONE
         if reason is not None:
             await _resolve(
                 db,
@@ -961,6 +1617,10 @@ async def _settle(claim_id: uuid.UUID, now: datetime) -> tuple[str | None, tuple
         owner_svc.set_owner(org, claim.claimant_membership_id, confirmed=independent)
         # The claim replaces a handover nobody completed.
         owner_svc.end_handover(org)
+        # A dispute put to support about the old owner is moot (§709).
+        from app.services.ownership_disputes import close_open_dispute
+
+        await close_open_dispute(db, org.id, reason="owner_claimed")
         await db.commit()
         return OUTCOME_CLAIMED, (org.id, old_owner, claimant_user_id)
 
@@ -984,9 +1644,17 @@ async def sweep_once(*, now: datetime | None = None) -> ClaimSweepResult:
             .scalars()
             .all()
         )
+    from app.services.dns_resolver_adapters import DnsLookupError
+
     for claim_id in ids:
         try:
             outcome, notify = await _settle(claim_id, now)
+        except DnsLookupError:
+            # A domain-backed claim whose proof DNS could not read: it neither
+            # completes nor lapses this tick, and the owner is still reminded.
+            result.failures += 1
+            logger.warning("[owner-claims] DNS unavailable: claim_id=%s", claim_id)
+            outcome, notify = None, None
         except Exception as exc:  # noqa: BLE001 — retried on the next tick
             result.failures += 1
             logger.warning(

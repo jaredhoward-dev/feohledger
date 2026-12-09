@@ -5,7 +5,7 @@ import { enPortal } from '#lib/i18n/locales/portal/en.ts';
 import { enSettings } from '#lib/i18n/locales/settings/en.ts';
 import { NAV } from '#lib/nav.ts';
 
-import { expect, NO_TENANT_BASE, stubPartnerWorkspace, test } from '../fixtures/helpers';
+import { expect, NO_TENANT_BASE, stubPartnerWorkspace, stubPlatformSupport, test } from '../fixtures/helpers';
 
 /**
  * Above the fold — every page's heading, primary action and first input or
@@ -306,6 +306,15 @@ const ROWS: Record<string, Row> = {
 		heading: { key: 'sweepHealth.title' },
 		action: button('sweepHealth.refresh'),
 		filter: { none: 'a fixed status board of every sweep; nothing to filter' }
+	},
+	'/admin/ownership-disputes': {
+		heading: { key: 'admin.disputes.title' },
+		action: { none: 'each dispute is granted or denied on its own card' },
+		filter: group('admin.disputes.show'),
+		// Only platform support reaches it, and no e2e tenant is the support
+		// workspace (decisions §709), so the standing and an empty list are
+		// stubbed.
+		setup: stubPlatformSupport
 	}
 };
 

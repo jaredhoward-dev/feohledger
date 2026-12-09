@@ -539,9 +539,16 @@ async def erase_user(
     await assert_sole_membership(control_db, user.id)
     # Nor the account that owns a workspace: ownership is transferred first
     # (decisions §703, Owner model). Raises WorkspaceOwnerProtected (409).
-    from app.services.workspace_owner import refuse_if_owns_any
+    from app.services.workspace_owner import ClaimPartyProtected, refuse_if_owns_any
 
     await refuse_if_owns_any(control_db, user.id)
+    # Nor the claimant or a co-signer of an open backed ownership claim
+    # (decisions §709): erasing them would undo the evidence against the
+    # owner, who may be the admin asking. Raises ClaimPartyProtected (409).
+    from app.services.owner_claims import backed_claim_party_ids
+
+    if user.id in await backed_claim_party_ids(control_db, organization_id):
+        raise ClaimPartyProtected()
 
     # The storage + auth legs run before the tombstone check, so they reach a
     # subject erased before those legs existed (see `_erase_documents`).

@@ -85,6 +85,9 @@ def test_control_tables_are_the_expected_control_plane_set():
             "audit_outbox",
             "workspace_config_writes",
             "owner_claims",
+            "owner_claim_cosignatures",
+            "ownership_disputes",
+            "ownership_dispute_documents",
         }
     )
 

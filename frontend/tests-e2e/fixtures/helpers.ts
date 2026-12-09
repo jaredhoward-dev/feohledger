@@ -1395,6 +1395,29 @@ export async function stubPartnerWorkspace(page: Page, name = 'Partner Fixture W
 }
 
 /**
+ * The signed-in admin as platform support (decisions §709), with no ownership
+ * disputes, for a spec that opens `/admin/ownership-disputes` to check the
+ * page itself rather than deciding disputes. No e2e tenant is the support
+ * workspace, so `/api/auth/me` is answered with `is_platform_support` and the
+ * list with nothing. Register it before the first navigation.
+ */
+export async function stubPlatformSupport(page: Page): Promise<void> {
+	await page.route(
+		(url) => url.pathname === '/api/auth/me',
+		async (route) => {
+			if (route.request().method() !== 'GET') return route.fallback();
+			const real = await route.fetch();
+			const body = await real.json();
+			await route.fulfill({ response: real, json: { ...body, is_platform_support: true } });
+		}
+	);
+	await page.route(
+		(url) => url.pathname === '/api/platform-support/ownership-disputes',
+		(route) => route.fulfill({ json: { items: [] } })
+	);
+}
+
+/**
  * Every section sub-tab's href for the current route — the visible row PLUS
  * whatever `SectionTabs` moved into its **More** menu.
  *

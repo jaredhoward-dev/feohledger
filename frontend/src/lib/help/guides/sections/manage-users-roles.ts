@@ -110,6 +110,35 @@ const sections: GuideSection[] = [
 		]
 	},
 	{
+		heading: 'When the owner has left: claim ownership',
+		blocks: [
+			{
+				type: 'p',
+				text: 'Every workspace has one owner, whom nobody else can remove. If the owner has left and no longer answers, one of the workspace’s own admins can claim ownership: open the owner’s row on the {ui:nav.users} tab and click {ui:admin.users.claim.action}. The owner is emailed at once and every day, and can cancel the claim. If nobody cancels it, ownership moves to you after 14 days.'
+			},
+			{
+				type: 'p',
+				text: 'A claim the owner could simply cancel cannot settle a real disagreement, so a claim can be backed by evidence from outside the two of you. A backed claim cannot be cancelled, and ownership moves 14 days after it is backed.'
+			},
+			{
+				type: 'list',
+				items: [
+					'By the owner’s email domain: when the owner signs in on a company domain, publish the TXT record shown under {ui:admin.users.claim.backTitle} in that domain’s DNS and click {ui:admin.users.claim.domainCheck}. The record is read again before ownership moves, so leave it in place. While the claim runs, the owner’s approval and payment roles are on hold.',
+					'By the workspace’s own admins: each of them clicks {ui:admin.users.claim.cosign} on the claim. A majority of the workspace’s own admins other than the owner, and at least two people (you count), back it.'
+				]
+			},
+			{
+				type: 'p',
+				text: 'While a backed claim runs, the owner cannot transfer ownership to someone else, and nobody else can remove or demote you or the admins who co-signed. The owner keeps access and sees who backed the claim and how. If your identity provider deactivates the owner, their cancel no longer stops a claim either.'
+			},
+			{
+				type: 'note',
+				tone: 'tip',
+				text: 'If neither backing is possible, for example the owner uses a personal email address and you are the only admin, use {ui:admin.users.dispute.title} under your claim. Explain why you speak for the business and attach documents such as incorporation papers; FeohLedger support decides within 5 business days and tells you and the owner why.'
+			}
+		]
+	},
+	{
 		heading: 'Sign someone out without removing access',
 		blocks: [
 			{

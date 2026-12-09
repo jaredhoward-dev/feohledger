@@ -714,6 +714,7 @@ Families under `backend/app/services/`:
 | Email intake (inbound) | `email_intake_adapters/` |
 | Chat notifications | `chat_notification_adapters/` |
 | Mobile push | `push_adapters/` (platform-wide, `FEOH_PUSH_PROVIDER`: `mock` default, `fcm`) |
+| DNS TXT lookups (an ownership claim's domain proof) | `dns_resolver_adapters/` (platform-wide, `FEOH_DNS_RESOLVER_PROVIDER`: `mock` default, `dnspython`; asyncio resolver, never the blocking one; decisions §709) |
 | Embeddings | `embedding_adapters/` |
 | QMS / quality inspections | `qms_adapters/` |
 | Commerce / inventory platforms | `commerce_adapters/` (discovered by `pkgutil` — a new provider is one module; see `docs/commerce-integration.md` § How to add a provider) |

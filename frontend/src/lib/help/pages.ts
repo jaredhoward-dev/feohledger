@@ -182,6 +182,10 @@ export const PAGE_HELP: Record<string, PageHelp> = {
 	'/admin/health': {
 		summary: 'Check that background jobs are running: when each last ran, what happened and whether any has stalled.'
 	},
+	'/admin/ownership-disputes': {
+		summary: 'For FeohLedger support: read the ownership disputes workspaces have sent, with their documents, and grant or deny each one.',
+		guide: 'manage-users-roles'
+	},
 	'/profile': {
 		summary: 'Your own account: name, password, language, two-factor sign-in, passkeys, signed-in devices, out of office and notifications.',
 		guide: 'secure-your-account'

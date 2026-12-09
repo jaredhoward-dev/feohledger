@@ -368,7 +368,9 @@ const NOT_LIST_PAGES: Record<string, string> = {
 	'/admin/privacy': 'Request forms and a short history, not a list page',
 	'/organization': 'A settings form',
 	'/billing': 'A plan summary, not a list',
-	'/admin/health': 'A status board of fixed rows'
+	'/admin/health': 'A status board of fixed rows',
+	'/admin/ownership-disputes':
+		'Dispute cards decided one by one, for platform support only; no e2e tenant reaches it'
 };
 
 const NAV_HREFS = [

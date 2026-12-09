@@ -51,7 +51,13 @@ export function confirmAdminRecovery(token: string): Promise<{ recovered: boolea
 	return api.post<{ recovered: boolean }>('/api/organization/owner/recover/confirm', { token });
 }
 
-/** An admin's open claim on the workspace's ownership (decisions §703). */
+/** One admin who co-signed a claim (decisions §709). */
+export interface OwnerClaimBacker {
+	user_id: string;
+	name: string;
+}
+
+/** An admin's open claim on the workspace's ownership (decisions §703, §709). */
 export interface OwnerClaim {
 	claimant_user_id: string;
 	claimant_name: string;
@@ -59,6 +65,32 @@ export interface OwnerClaim {
 	completes_at: string;
 	/** The owner was not one of the workspace's own admins: the short wait. */
 	expedited: boolean;
+	/** How the claim is backed: by proof of the owner's email domain, or by
+	 *  a majority of the workspace's own admins. A backed claim cannot be
+	 *  cancelled. */
+	backing?: 'domain' | 'admins' | null;
+	backed_at?: string | null;
+	backing_domain?: string | null;
+	cosigners?: OwnerClaimBacker[];
+	/** An admin backing's count: `signed` of `eligible` admins other than
+	 *  the owner (the claimant counts), `needed` to back it. */
+	cosign_signed?: number;
+	cosign_eligible?: number;
+	cosign_needed?: number;
+	/** The owner's company domain a domain backing would prove; null when
+	 *  the owner signs in with a public mail address. */
+	owner_domain?: string | null;
+	/** The TXT record the claimant publishes (the claimant alone gets it). */
+	domain_record_name?: string | null;
+	domain_record_value?: string | null;
+	/** The caller may co-sign now. */
+	can_cosign?: boolean;
+	/** The owner can still cancel it. */
+	cancellable?: boolean;
+	/** The workspace's identity provider deactivated the owner. */
+	owner_departed?: boolean;
+	/** The domain backing holds the owner's approval and payment roles. */
+	owner_roles_held?: boolean;
 }
 
 /** The open claim, for admins and the owner. */
@@ -76,8 +108,9 @@ export function startOwnerClaim(stepUp: StepUpProof): Promise<{ claim: OwnerClai
 }
 
 /** The owner cancels the open claim: one action, with the owner's account
- *  step-up. `409 owner_claim_cancel_limit` for an owner who is not an admin
- *  and has cancelled too many (decisions §703). */
+ *  step-up. `409 owner_claim_backed` once it is backed, and
+ *  `409 owner_claim_owner_departed` after the workspace's identity provider
+ *  deactivated the owner (decisions §709). */
 export function cancelOwnerClaim(stepUp: StepUpProof): Promise<void> {
 	return api.post<void>('/api/organization/owner/claim/cancel', { step_up: stepUp });
 }
@@ -85,4 +118,81 @@ export function cancelOwnerClaim(stepUp: StepUpProof): Promise<void> {
 /** The claimant withdraws their own open claim (one click). */
 export function withdrawOwnerClaim(): Promise<void> {
 	return api.post<void>('/api/organization/owner/claim/withdraw', {});
+}
+
+/** The claimant backs their claim with the TXT record they published on the
+ *  owner's email domain (account step-up). `409 owner_claim_domain_not_found`
+ *  until DNS shows it; `503 owner_claim_dns_unavailable` when DNS cannot
+ *  answer (decisions §709). */
+export function backOwnerClaimWithDomain(
+	stepUp: StepUpProof
+): Promise<{ claim: OwnerClaim | null }> {
+	return api.post<{ claim: OwnerClaim | null }>('/api/organization/owner/claim/back-domain', {
+		step_up: stepUp
+	});
+}
+
+/** One of the workspace's own admins co-signs the claim (account step-up). */
+export function cosignOwnerClaim(stepUp: StepUpProof): Promise<{ claim: OwnerClaim | null }> {
+	return api.post<{ claim: OwnerClaim | null }>('/api/organization/owner/claim/cosign', {
+		step_up: stepUp
+	});
+}
+
+/** A document attached to an ownership dispute. */
+export interface OwnershipDisputeDocument {
+	id: string;
+	filename: string;
+	content_type: string;
+	size_bytes: number;
+	uploaded_at: string;
+}
+
+export type OwnershipDisputeStatus = 'open' | 'granted' | 'denied' | 'withdrawn' | 'closed';
+
+/** An ownership dispute put to platform support (decisions §709). The
+ *  statement and documents are the requester's; others get null / []. */
+export interface OwnershipDispute {
+	id: string;
+	requester_user_id: string;
+	requester_name: string;
+	status: OwnershipDisputeStatus;
+	statement: string | null;
+	filed_at: string;
+	respond_by: string;
+	decided_at: string | null;
+	decision_note: string | null;
+	documents: OwnershipDisputeDocument[];
+}
+
+export interface OwnershipDisputeState {
+	/** Support decides disputes on this installation. */
+	available: boolean;
+	/** The caller may file one now. */
+	can_file: boolean;
+	dispute: OwnershipDispute | null;
+	response_business_days: number;
+}
+
+const DISPUTE_URL = '/api/organization/owner/dispute';
+
+export function getOwnershipDispute(): Promise<OwnershipDisputeState> {
+	return api.get<OwnershipDisputeState>(DISPUTE_URL);
+}
+
+/** Ask platform support to decide who owns the workspace (account step-up). */
+export function fileOwnershipDispute(
+	statement: string,
+	stepUp: StepUpProof
+): Promise<OwnershipDisputeState> {
+	return api.post<OwnershipDisputeState>(DISPUTE_URL, { statement, step_up: stepUp });
+}
+
+/** Attach a PDF, PNG or JPEG (10 MB at most, five at most). */
+export function addOwnershipDisputeDocument(file: File): Promise<OwnershipDisputeState> {
+	return api.upload<OwnershipDisputeState>(`${DISPUTE_URL}/documents`, file);
+}
+
+export function withdrawOwnershipDispute(): Promise<OwnershipDisputeState> {
+	return api.post<OwnershipDisputeState>(`${DISPUTE_URL}/withdraw`, {});
 }

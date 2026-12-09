@@ -38450,3 +38450,151 @@ CloudFront change for a file GitHub already serves, and the download is a
 deliberate click); caching in Redis (the answer is public and tiny, an
 in-process copy per worker costs GitHub a few requests per ten minutes, and it
 adds no shared state to keep in step).
+
+## 709. An ownership claim can be backed by the owner's email domain or by the workspace's own admins; a backed claim cannot be cancelled, and support decides the rest in the app (#852; amends §703)
+
+§703 settled a disagreement between a workspace's owner and an admin by
+timers alone: an owner who answered could cancel every claim, and the cancel
+cap (3 in 60 days, for an owner who had dropped `admin`) was the only thing
+that could ever override them. A timer cannot tell which of two people speaks
+for the business, and a cap only moves the question to whoever is more
+persistent. The evidence has to come from outside the two people.
+
+- **An unbacked claim keeps the owner's cancel, with no cap.** A lone admin
+  never displaces an owner who answers. The step-up and the cooldown (7 days,
+  24 hours after an expedited claim) stay, and so does the claimant's own
+  withdrawal cooldown. `CANCEL_CAP`, `cancel_capped` and
+  `409 owner_claim_cancel_limit` are gone.
+- **Domain backing.** Only when the owner signs in with an address on a
+  company domain: proving control of `gmail.com` is impossible, and would mean
+  nothing. The public providers are one list,
+  `backend/app/utils/public_mail_domains.py`, which the invoice fraud rule's
+  `personal_email_domains` default now reads too (it was its own 13 domains).
+  Each claim carries its own random `domain_token`; the claimant publishes
+  `feohledger-claim=<token>` at `_feohledger-claim.<domain>` and checks it
+  with their account step-up (`POST /api/organization/owner/claim/back-domain`).
+  The record is read when the backing is added and again when the claim
+  settles: a record taken down lapses the claim (`domain_proof_gone`). A claim
+  value rather than a fixed one, so a record published for one claim never
+  backs another.
+  - *DNS goes through an adapter family*, `services/dns_resolver_adapters`
+    (guard rail 7): `mock` by default (no network; answers from
+    `FEOH_DNS_MOCK_RECORDS_FILE` for a local rehearsal), `dnspython` deployed.
+    dnspython (ISC, the de facto Python DNS library; 2.9.2, published
+    2026-11-03) was added for its asyncio resolver, which sends the query on
+    the event loop's own sockets, so the lookup never blocks it; the drift
+    test pins the adapter to that API. DNS-over-HTTPS to a public resolver was
+    rejected: it would name a new outside service for every lookup, and the
+    host's own resolver is already trusted for everything else. NXDOMAIN and
+    no answer read as "not there"; anything else is unknown, and decides
+    nothing: the backing is refused `503`, a due claim waits for the next
+    tick. No row lock is held across a lookup: the backing reads DNS first,
+    then takes the org row lock and re-checks that the claim and the owner's
+    domain are unchanged; settlement reads DNS before its lock.
+  - *The owner's money roles are held at once*, by the §703 role hold
+    (`roles_held_by_event = workspace.owner_claim_backed`). This amends §703's
+    "an owner's roles are never held": DNS control of the business's own
+    domain is the strongest evidence the app can read that the owner no
+    longer speaks for it, and an owner about to lose the workspace should not
+    approve or pay meanwhile. They keep their access and see why. A claim
+    that ends without moving ownership (withdrawn, lapsed, a dispute
+    granted) releases exactly that hold; one that completes leaves it, for
+    the new owner or an independent admin to confirm. Nobody confirms it away
+    while the claim runs (`409 owner_claim_roles_held`), and the owner's
+    admin recovery is refused meanwhile, since it would grant a role the hold
+    takes away again.
+- **Admin backing.** A majority of the workspace's independent admins other
+  than the owner, and at least two people, each with their account step-up
+  (`POST .../claim/cosign`); the claimant counts as one, so two admins can
+  back a claim and a lone admin never can. Counted against the independent
+  admins in force at each co-signature, and again when the claim is due: a
+  co-signer who has since left, been demoted or lost independence no longer
+  counts, and a backing that no longer stands lapses (`backing_lost`), since
+  one person and a stale signature are not two people. Neither backing is
+  added to a claim whose owner has changed since it started or whose
+  claimant is no longer eligible (the sweep lapses those): it would hold a
+  new owner's roles, or make a dead claim uncancellable.
+- **While a backed claim runs** it completes 14 days after the backing
+  (never sooner than it would have), the owner cannot cancel it
+  (`409 owner_claim_backed`) or transfer ownership around it (same code), and
+  nobody but the person themselves can remove its claimant or a co-signer or
+  take their admin role (`workspace_owner.ClaimPartyProtected`,
+  `409 owner_claim_party_protected`; SCIM `400 mutability`). The guard sits in
+  `guard_owner` / `guard_owner_not_in`, the chokepoint every removal path
+  already calls, rather than at each path. Like the owner's own account
+  (§703), a party's sign-in address and password are theirs alone meanwhile
+  (`is_claim_party` at the admin email change and password reset), and a
+  data-subject erasure of a party is refused: an owner who is an admin could
+  otherwise take over the claimant's account and withdraw the claim, or erase
+  a co-signer. The owner keeps access, is emailed
+  at once when the claim is backed and every day after, and the notice and
+  the email say who backed it and how. The claimant may still withdraw.
+- **The IdP's word counts.** A SCIM deprovision of the owner is still refused
+  (nothing removes an owner), but when the workspace's SCIM token was minted
+  by one of its own people (`scim_token_minter_independent`, §703), it is
+  recorded (`memberships.idp_deactivated_at`, `workspace.owner_idp_departed`)
+  and that owner's cancel no longer stops a claim
+  (`409 owner_claim_owner_departed`). The IdP sending `active: true` clears it.
+  A token a partner's people minted is not the workspace's own IdP and counts
+  for nothing here.
+- **Ownership dispute request.** When no backing is possible (a personal
+  address and one admin, or DNS the claimant cannot reach), whoever could
+  claim asks platform support instead, in the app: a statement and the
+  account step-up (`POST /api/organization/owner/dispute`), then up to five
+  PDF / PNG / JPEG documents of 10 MB each, stored under the workspace's own
+  storage prefix so its deletion removes them. One open dispute per
+  workspace (`uq_ownership_disputes_open`). The owner is emailed; support
+  answers within 5 business days. Support is the admins in force of the
+  workspace `FEOH_PLATFORM_SUPPORT_ORG_SLUG` names, signed in there, and
+  decides on `/admin/ownership-disputes` with its own account step-up: a
+  grant makes the requester the confirmed owner, releases their held roles,
+  ends a handover and closes an open claim; a denial leaves ownership as it
+  is. A grant to the claimant of a backed claim keeps that claim's hold on
+  the old owner's roles, as a completion would. Support never decides its
+  own case: accounts span workspaces (#614), so a support admin who filed the
+  dispute or owns the workspace is refused (`403
+  ownership_dispute_conflict`), and a grant is refused when the requester is
+  no longer one of the workspace's own admins (`409 ownership_dispute_stale`).
+  Both sides are emailed the decision and its reason, and the workspace's
+  audit trail records every step, support opening a document included
+  (`workspace.ownership_dispute_document_viewed`). A transfer or a completed claim
+  closes an open dispute. It is never an operator script, the operator's
+  hard requirement: support work done by hand on a server leaves no trail
+  the customer can read and does not scale past the operator.
+  - *Why a workspace slug, not a staff flag on accounts.* A flag would need a
+    script to set, and would make a support identity out of a customer
+    account. The operator's own workspace already has admins, step-up, audit
+    and sign-in hygiene; empty fails closed (nobody can file).
+  - *Disputes are personal data.* The requester's statement and documents'
+    names are in their data-subject export (`ownership_disputes` in the
+    user bundle). They are kept with the workspace, like its audit trail, as
+    the record of who owns it (Art. 17(3)(e)), and deleted with it.
+
+Migration 0177 (control plane only): `owner_claims.domain_token`, `backing`,
+`backed_at`, `backing_domain`, `owner_roles_held`; `owner_claim_cosignatures`;
+`memberships.idp_deactivated_at`; `ownership_disputes` and
+`ownership_dispute_documents`. No backfill: nothing was ever backed or
+disputed.
+
+Tests: `backend/tests/test_owner_claims_backed.py` (both backings, the
+settlement re-read, the holds, the protections, the IdP signal, disputes end
+to end with support's screen and the export), `test_dns_resolver_adapters.py`,
+`test_owner_claims.py` (no cap);
+`frontend/tests-e2e/admin/owner-claim-backed.spec.ts`.
+
+Accepted residual: a backed claim leaves the owner no in-app way to contest
+it. Two independent admins acting together, or whoever controls the
+business's DNS, can take a workspace in 14 days, and the owner, who is not
+eligible to file a dispute, can only answer through the backers or support
+by email (the daily notice says who backed it and how, and points to the
+audit log). That is the design's own premise: those are the parties the app
+can treat as speaking for the business. An owner-side contest routed to
+support is the next step if it is ever needed. The DNS proof trusts the
+host's resolver; there is no DNSSEC validation.
+
+Rejected: keeping the cap with a larger number (a persistent admin still
+wins against an owner who answers); letting a majority of admins displace the
+owner with no wait (the owner must have time to see who backed it and
+answer); requiring both backings (a small business often has neither a
+company domain nor two admins, which is what the dispute is for); an
+operator script for disputes (above).

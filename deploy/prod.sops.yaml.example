@@ -209,3 +209,11 @@ FEOH_BILLING_AI_OVERAGE_SWEEP_ENABLED: "true"
 # with it off the API refuses to boot (FEOH_ENVIRONMENT=production) and
 # decrypt-env.sh refuses the file. Email only, never moves money.
 FEOH_SUBPROCESSOR_NOTICES_ENABLED: "true"
+
+# --- Ownership claims and disputes (decisions §709) ---
+# The real DNS resolver behind a claim's domain proof; with the default mock,
+# no claim can ever be backed by domain proof in production.
+FEOH_DNS_RESOLVER_PROVIDER: "dnspython"
+# The operator's own workspace: its admins decide ownership disputes on
+# /admin/ownership-disputes. Empty means admins cannot ask support to decide.
+FEOH_PLATFORM_SUPPORT_ORG_SLUG: ""

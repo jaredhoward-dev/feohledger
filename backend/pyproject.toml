@@ -58,6 +58,11 @@ dependencies = [
     # because that module imports it directly.
     "cryptography>=50.0.2,<51",
     "httpx>=0.29.0,<1",
+    # DNS TXT lookups for an ownership claim's domain proof
+    # (`services/dns_resolver_adapters/dnspython_adapter.py`, decisions §709):
+    # its asyncio resolver keeps the lookup off the event loop. 2.9.2 was
+    # published 2026-11-03, chosen 2026-12-08.
+    "dnspython>=2.9.2,<3",
     "PyMuPDF>=2.2,<3",
     "pgvector>=0.5.1,<1",
     # Every JWT/JWS: the backend's own HS256 session + MFA tokens

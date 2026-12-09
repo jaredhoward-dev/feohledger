@@ -162,6 +162,18 @@ class UserResponse(BaseModel):
     #: claim): who claimed, and when ownership moves to them unless cancelled.
     owner_claim_by: str | None = None
     owner_claim_completes_at: datetime | None = None
+    # How the open claim is backed (decisions §709): "domain" | "admins" |
+    # None; who backed it (co-signers' names; the claimant is
+    # `owner_claim_by`) and the domain proved. A backed claim, or an owner
+    # their workspace's IdP deactivated, cannot cancel
+    # (`owner_claim_cancellable`).
+    owner_claim_backing: str | None = None
+    owner_claim_backers: list[str] = []
+    owner_claim_backing_domain: str | None = None
+    owner_claim_cancellable: bool = True
+    # The caller decides ownership disputes on /admin/ownership-disputes
+    # (an admin of the platform-support workspace, decisions §709).
+    is_platform_support: bool = False
 
     model_config = {"from_attributes": True}
 
@@ -315,6 +327,13 @@ STEP_UP_OPERATION_WORKSPACE_ADMIN_RECOVERY = "workspace_admin_recovery"
 STEP_UP_OPERATION_MEMBERSHIP_LEAVE = "membership_leave"
 STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM = "workspace_owner_claim"
 STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_CANCEL = "workspace_owner_claim_cancel"
+# Backing an ownership claim (the claimant's domain proof, an admin's
+# co-signature), asking platform support to decide a dispute, and support
+# deciding one (decisions §709).
+STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_BACK = "workspace_owner_claim_back"
+STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_COSIGN = "workspace_owner_claim_cosign"
+STEP_UP_OPERATION_OWNERSHIP_DISPUTE_FILE = "ownership_dispute_file"
+STEP_UP_OPERATION_OWNERSHIP_DISPUTE_DECIDE = "ownership_dispute_decide"
 # The owner changing their own sign-in address (only the owner may), and the
 # owner of a partner-created workspace confirming it is theirs (§703).
 STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT = "workspace_owner_account"
@@ -344,6 +363,10 @@ STEP_UP_OPERATIONS = (
     STEP_UP_OPERATION_MEMBERSHIP_LEAVE,
     STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM,
     STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_CANCEL,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_BACK,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_COSIGN,
+    STEP_UP_OPERATION_OWNERSHIP_DISPUTE_FILE,
+    STEP_UP_OPERATION_OWNERSHIP_DISPUTE_DECIDE,
     STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
     STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
     STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
@@ -374,6 +397,10 @@ SENSITIVE_STEP_UP_OPERATIONS = frozenset(
         STEP_UP_OPERATION_MEMBERSHIP_LEAVE,
         STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM,
         STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_CANCEL,
+        STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_BACK,
+        STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_COSIGN,
+        STEP_UP_OPERATION_OWNERSHIP_DISPUTE_FILE,
+        STEP_UP_OPERATION_OWNERSHIP_DISPUTE_DECIDE,
         STEP_UP_OPERATION_WORKSPACE_OWNER_ACCOUNT,
         STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
         STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
@@ -402,7 +429,9 @@ class WebAuthnStepUpStartRequest(BaseModel):
             "|api_key_create|role_permissions_update|partner_access_grant"
             "|partner_child_provision|workspace_owner_transfer"
             "|workspace_admin_recovery|membership_leave|workspace_owner_claim"
-            "|workspace_owner_claim_cancel|workspace_owner_account|workspace_owner_confirm"
+            "|workspace_owner_claim_cancel|workspace_owner_claim_back"
+            "|workspace_owner_claim_cosign|ownership_dispute_file|ownership_dispute_decide"
+            "|workspace_owner_account|workspace_owner_confirm"
             "|admin_independence_confirm|config_reconfirm|config_discard)$"
         ),
     )

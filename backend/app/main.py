@@ -61,6 +61,7 @@ from app.api import (
     partner,
     payments,
     peppol_inbound,
+    platform_support,
     portal,
     portal_auth,
     positive_pay,
@@ -95,7 +96,7 @@ from app.api.v1_openapi import router as public_v1_openapi_router
 from app.config import settings
 from app.services.erp_adapters import log_redaction as erp_log_redaction
 from app.services.memberships import SHARED_ACCOUNT, SharedAccountError
-from app.services.workspace_owner import WorkspaceOwnerProtected, protected_detail
+from app.services.workspace_owner import WorkspaceOwnerProtected
 from app.utils import access_log
 
 # The stdlib root logger has no handler until something configures one —
@@ -571,7 +572,7 @@ async def _workspace_owner_refusal(_request: Request, exc: WorkspaceOwnerProtect
 
     return JSONResponse(
         status_code=409,
-        content={"detail": protected_detail(self_target=exc.self_target)},
+        content={"detail": exc.detail()},
     )
 
 
@@ -765,6 +766,8 @@ app.include_router(invitations.router, prefix="/api")
 app.include_router(memberships.router, prefix="/api")
 # The workspace owner's transfer and admin recovery (decisions §703, Owner model).
 app.include_router(workspace_owner.router, prefix="/api")
+# Platform support's ownership-dispute screen (decisions §709).
+app.include_router(platform_support.router, prefix="/api")
 app.include_router(cards.router, prefix="/api")
 app.include_router(cash_flow.router, prefix="/api")
 app.include_router(contracts.router, prefix="/api")

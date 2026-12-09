@@ -966,10 +966,7 @@ async def _guard_owner(
             drops_admin=drops_admin,
         )
     except workspace_owner.WorkspaceOwnerProtected as exc:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=workspace_owner.protected_detail(self_target=exc.self_target),
-        ) from None
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.detail()) from None
 
 
 #: `PATCH /admin/users/{id}` no longer sets a password (issue #566,
@@ -1392,6 +1389,16 @@ async def update_user(
     email_changes = body.email is not None and normalize_email(body.email) != normalize_email(
         target.email
     )
+    if (
+        email_changes
+        and target.id != current_user.id
+        and await workspace_owner.is_claim_party(db, org_id, target.id)
+    ):
+        # A backed claim's claimant and co-signers too (decisions §709).
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=workspace_owner.ClaimPartyProtected().detail(),
+        )
     if email_changes and await workspace_owner.is_owner(db, org_id, target.id):
         if target.id != current_user.id:
             raise HTTPException(
@@ -1473,6 +1480,11 @@ async def update_user(
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=workspace_owner.account_protected_detail(),
+            )
+        if await workspace_owner.is_claim_party(db, org_id, target.id):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=workspace_owner.ClaimPartyProtected().detail(),
             )
 
     # A field is applied — and named in the audit row — only when its value
@@ -1949,6 +1961,12 @@ async def reset_user_password(
             status_code=status.HTTP_409_CONFLICT,
             detail=workspace_owner.account_protected_detail(),
         )
+    # Nor a backed ownership claim's claimant or co-signer's (decisions §709).
+    if await workspace_owner.is_claim_party(db, org_id, target.id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=workspace_owner.ClaimPartyProtected().detail(),
+        )
     # After the authority check, so a caller who may not touch this person
     # learns nothing about their other workspaces from a 409.
     await assert_sole_membership(db, target.id)
@@ -2189,6 +2207,19 @@ async def _refuse_unconfirmable(db: AsyncSession, org_id: uuid.UUID, target: Use
     m = target.membership
     if m.client_confirmed_at is not None and m.roles_held_at is None:
         raise HTTPException(status_code=409, detail=_already_independent())
+    # The roles a domain-backed ownership claim holds stay held until it ends
+    # (decisions §709): the owner, or anyone, confirming them would undo it.
+    from app.services.owner_claims import (
+        OWNER_CLAIM_ROLES_HELD,
+        OWNER_CLAIM_ROLES_HELD_MESSAGE,
+        claim_holds_roles_of,
+    )
+
+    if await claim_holds_roles_of(db, m):
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(OWNER_CLAIM_ROLES_HELD, OWNER_CLAIM_ROLES_HELD_MESSAGE),
+        )
 
 
 def _independent_required() -> dict:
@@ -2494,10 +2525,8 @@ async def bulk_delete_users(
         await _lock_account(db, member_id)
     try:
         await workspace_owner.guard_owner_not_in(db, org_id, named)
-    except workspace_owner.WorkspaceOwnerProtected:
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT, detail=workspace_owner.protected_detail()
-        ) from None
+    except workspace_owner.WorkspaceOwnerProtected as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=exc.detail()) from None
     for invitation_id in sorted(named - set(member_ids)):
         invitation = await _pending_invitation(db, org_id, invitation_id)
         if invitation is not None:

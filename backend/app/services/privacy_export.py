@@ -85,6 +85,7 @@ from app.models.invoice import Invoice
 from app.models.legal_acceptance import LegalAcceptance
 from app.models.membership import Membership
 from app.models.notification import Notification
+from app.models.ownership_dispute import OwnershipDispute, OwnershipDisputeDocument
 from app.models.payment import Payment
 from app.models.sanctions_adjudication import SanctionsAdjudication
 from app.models.sanctions_check import SanctionsCheck
@@ -145,6 +146,7 @@ DSAR_COUNTED_SECTIONS: tuple[str, ...] = (
     "passkeys",
     "legal_acceptances",
     "assistant_usage",
+    "ownership_disputes",
     "audit_events",
     "notifications",
     "expense_reports",
@@ -554,6 +556,39 @@ async def _plan_user(
         .all()
     )
 
+    # Ownership disputes the subject put to platform support in this
+    # workspace (control plane, decisions §709): their own statement, how it
+    # ended and support's reason, and the names of the documents they sent
+    # (the files themselves stay in storage, under the workspace's prefix).
+    disputes = (
+        (
+            await control_db.execute(
+                select(OwnershipDispute)
+                .where(
+                    OwnershipDispute.requester_user_id == subject_id,
+                    OwnershipDispute.organization_id == organization_id,
+                )
+                .order_by(OwnershipDispute.filed_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    dispute_docs: dict[uuid.UUID, list[OwnershipDisputeDocument]] = {}
+    if disputes:
+        for d in (
+            (
+                await control_db.execute(
+                    select(OwnershipDisputeDocument)
+                    .where(OwnershipDisputeDocument.dispute_id.in_([x.id for x in disputes]))
+                    .order_by(OwnershipDisputeDocument.uploaded_at)
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            dispute_docs.setdefault(d.dispute_id, []).append(d)
+
     documents = await collect_subject_documents(
         subject_type=SUBJECT_USER,
         subject_id=subject_id,
@@ -621,6 +656,27 @@ async def _plan_user(
                 "source": a.source,
             }
             for a in acceptances
+        ],
+        "ownership_disputes": [
+            {
+                "id": str(d.id),
+                "statement": d.statement,
+                "status": d.status,
+                "filed_at": _jsonable(d.filed_at),
+                "respond_by": _jsonable(d.respond_by),
+                "decided_at": _jsonable(d.decided_at),
+                "decision_note": d.decision_note,
+                "documents": [
+                    {
+                        "filename": doc.filename,
+                        "content_type": doc.content_type,
+                        "size_bytes": doc.size_bytes,
+                        "uploaded_at": _jsonable(doc.uploaded_at),
+                    }
+                    for doc in dispute_docs.get(d.id, [])
+                ],
+            }
+            for d in disputes
         ],
         # AI assistant tokens debited for the subject's turns, per month.
         "assistant_usage": [
