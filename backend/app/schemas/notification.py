@@ -96,22 +96,27 @@ class NotificationPrefsUpdate(BaseModel):
     partner_linked: ChannelPrefs | None = None
 
 
+#: The platforms a push device registers under (the `device_tokens` keys).
+DevicePlatform = Literal["ios", "android"]
+
+
 class DeviceTokenRegister(BaseModel):
     """`POST /api/notifications/device-token` body — registers (or
-    re-registers) the caller's current push token for one platform.
+    re-registers) the caller's current push token for one platform, for the
+    membership the session is signed in to.
 
-    The notification dispatcher's push leg sends to it (docs/notifications.md
-    § Mobile push). At most one token per platform per
-    user: a fresh registration replaces whatever was stored, since FCM tokens
-    rotate and a stale one should be overwritten, not accumulated.
+    The notification dispatcher's push leg sends that workspace's notices to
+    it (docs/notifications.md § Mobile push). At most one token per platform
+    per membership: a fresh registration replaces whatever was stored, since
+    FCM tokens rotate and a stale one should be overwritten, not accumulated.
     """
 
     token: str = Field(min_length=1, max_length=4096)
-    platform: Literal["ios", "android"]
+    platform: DevicePlatform
 
 
 class DeviceTokenResponse(BaseModel):
-    platform: Literal["ios", "android"]
+    platform: DevicePlatform
     updated_at: datetime
 
 
@@ -135,6 +140,7 @@ __all__ = [
     "ChannelPrefs",
     "NotificationPrefs",
     "NotificationPrefsUpdate",
+    "DevicePlatform",
     "DeviceTokenRegister",
     "DeviceTokenResponse",
     "MarkReadResponse",

@@ -2,8 +2,11 @@
 
 In-app notifications live in the tenant DB (`get_tenant_db`), always scoped to
 `recipient_user_id == current_user.id` so one user can never read another's.
-Preferences are user-global and live on the control-plane `User` row
-(`get_control_db`).
+Preferences and push device registrations belong to the caller's MEMBERSHIP
+in the workspace this session is signed in to (control plane,
+`memberships.notification_prefs` / `device_tokens`; #614 Phase 5, decisions
+§NEW-B-1, §NEW-B-2): every read and write here goes through the session's
+membership, so what a person sets in one workspace never changes another.
 
 Every endpoint is behind an auth dependency. Notifications are per-user, not
 role-gated, so the gate accepts ALL roles via `require_roles(*ALL_ROLES)` —
@@ -14,16 +17,18 @@ in `tests/test_rbac.py`.
 import uuid
 from datetime import UTC, datetime
 
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from sqlalchemy import func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ALL_ROLES, require_roles
 from app.api.pagination import PaginationParams, pagination_params
+from app.api.refusals import coded_refusal
 from app.database import get_control_db
 from app.models.notification import Notification
 from app.models.user import User
 from app.schemas.notification import (
+    DevicePlatform,
     DeviceTokenRegister,
     DeviceTokenResponse,
     MarkReadResponse,
@@ -34,6 +39,7 @@ from app.schemas.notification import (
     ReadAllResponse,
     UnreadCountResponse,
 )
+from app.services.memberships import MEMBERSHIP_ENDED, lock_own_membership
 from app.tenant import get_tenant_db
 
 router = APIRouter(prefix="/notifications", tags=["notifications"])
@@ -117,12 +123,25 @@ async def unread_count(
 # `/preferences` path isn't matched as notification_id="preferences".
 
 
+async def _own_membership_for_write(ctrl_db: AsyncSession, user: User):
+    """The session's membership, locked and re-read; 409 if the workspace
+    ended it since this request was authenticated."""
+    membership = await lock_own_membership(ctrl_db, user)
+    if membership is None:
+        raise HTTPException(
+            status_code=409,
+            detail=coded_refusal(MEMBERSHIP_ENDED, "You are no longer a member of this workspace."),
+        )
+    return membership
+
+
 @router.get("/preferences", response_model=NotificationPrefs)
 async def get_preferences(
     user: User = Depends(require_roles(*ALL_ROLES)),
 ):
-    """Return the current user's notification preferences (defaults if unset)."""
-    return NotificationPrefs(**(user.notification_prefs or {}))
+    """Return the caller's notification preferences IN THIS WORKSPACE
+    (defaults if unset)."""
+    return NotificationPrefs(**(user.membership.notification_prefs or {}))
 
 
 @router.patch("/preferences", response_model=NotificationPrefs)
@@ -131,15 +150,18 @@ async def update_preferences(
     ctrl_db: AsyncSession = Depends(get_control_db),
     user: User = Depends(require_roles(*ALL_ROLES)),
 ):
-    """Partially update notification preferences. Only supplied event types
-    are changed; unspecified ones keep their current value (or default)."""
-    current = NotificationPrefs(**(user.notification_prefs or {}))
+    """Partially update the caller's notification preferences in this
+    workspace. Only supplied event types are changed; unspecified ones keep
+    their current value (or default). The person's other workspaces keep
+    their own."""
+    # Read under the row lock, so two concurrent partial updates merge
+    # instead of the later one writing back the earlier one's stale map.
+    target = await _own_membership_for_write(ctrl_db, user)
+    current = NotificationPrefs(**(target.notification_prefs or {}))
     merged = current.model_dump()
     for event_type, channels in body.model_dump(exclude_none=True).items():
         merged[event_type] = channels
 
-    # Re-fetch the row on the control session so the write is bound to it.
-    target = (await ctrl_db.execute(select(User).where(User.id == user.id))).scalar_one()
     target.notification_prefs = merged
     await ctrl_db.commit()
 
@@ -152,27 +174,56 @@ async def register_device_token(
     ctrl_db: AsyncSession = Depends(get_control_db),
     user: User = Depends(require_roles(*ALL_ROLES)),
 ):
-    """Register (or re-register) the caller's current push device token.
+    """Register (or re-register) this device's push token for the membership
+    the caller is signed in to.
 
-    The notification dispatcher's push leg sends to what is stored here
-    (``services/push_adapters``; docs/notifications.md § Mobile push).
+    The notification dispatcher's push leg sends a workspace's notices only
+    to the devices registered for the recipient's membership in THAT
+    workspace (``services/push_adapters``; docs/notifications.md § Mobile
+    push). A phone signed in to workspace A therefore gets A's pushes and
+    not B's; the app unregisters (``DELETE``) on sign-out and on leaving for
+    another workspace, and registers again where it signs in.
 
-    Upsert semantics: a user has at most one stored token per platform. FCM
-    tokens rotate (app reinstall, OS-level refresh), so a fresh registration
-    REPLACES whatever was stored for that platform rather than accumulating —
-    an old, unregistered token would otherwise sit there as a dead target
-    forever.
+    Upsert semantics: a membership has at most one stored token per platform.
+    FCM tokens rotate (app reinstall, OS-level refresh), so a fresh
+    registration REPLACES whatever was stored for that platform rather than
+    accumulating — an old, unregistered token would otherwise sit there as a
+    dead target forever.
     """
     now = datetime.now(UTC)
-    # Re-fetch on the control session so the write is bound to it (same
-    # pattern as `update_preferences` above).
-    target = (await ctrl_db.execute(select(User).where(User.id == user.id))).scalar_one()
+    target = await _own_membership_for_write(ctrl_db, user)
     tokens = dict(target.device_tokens or {})
     tokens[body.platform] = {"token": body.token, "updated_at": now.isoformat()}
     target.device_tokens = tokens
     await ctrl_db.commit()
 
     return DeviceTokenResponse(platform=body.platform, updated_at=now)
+
+
+@router.delete("/device-token", status_code=204)
+async def unregister_device_token(
+    platform: DevicePlatform = Query(...),
+    ctrl_db: AsyncSession = Depends(get_control_db),
+    user: User = Depends(require_roles(*ALL_ROLES)),
+):
+    """Unregister the caller's push device for ``platform`` in the membership
+    this session is signed in to: that workspace stops pushing to the phone.
+
+    The app calls it before signing out and before switching workspace. Only
+    the caller's own registration in the current membership can be named
+    (the platform is the whole key; there is no token or id to guess), and
+    removing one that is not there is a 204 too, so a retry is harmless.
+    The platform travels in the query string and the token never does: a
+    device token must not reach an access log.
+    """
+    # An ended membership holds no registration: nothing to remove.
+    target = await lock_own_membership(ctrl_db, user)
+    if target is not None and platform in (target.device_tokens or {}):
+        tokens = dict(target.device_tokens)
+        tokens.pop(platform)
+        target.device_tokens = tokens
+        await ctrl_db.commit()
+    return Response(status_code=204)
 
 
 @router.post("/read-all", response_model=ReadAllResponse)

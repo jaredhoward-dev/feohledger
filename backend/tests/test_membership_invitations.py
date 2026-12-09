@@ -929,31 +929,77 @@ async def test_a_partner_gives_money_roles_only_in_workspaces_it_created(
 async def test_removal_does_not_wake_a_delegation_set_for_another_workspace(
     realdb, session_redis, cleanup
 ):
+    """An out-of-office belongs to one membership (#614 Phase 5): removing the
+    person from `b` takes b's delegation with the membership, clears every
+    delegation in `b` that named them, and leaves what they set in `a` exactly
+    as it was. Nothing chosen in one workspace ever routes the other's work."""
+    from app.services.delegation import eligible_delegate_of
+
     a, b = realdb.info("a"), realdb.info("b")
     user_id = b.users["ap_clerk"]
+    until = datetime.now(UTC) + timedelta(days=5)
+    membership_a = await _join(realdb, user_id, a.org_id)
+
+    def _of(uid, org_id):
+        return Membership.user_id == uid, Membership.organization_id == org_id
+
     async with realdb.control_sessionmaker()() as s:
+        # Their own out-of-office in each workspace, each to that workspace's
+        # approver, and a b colleague who named THEM as delegate.
         await s.execute(
-            update(User)
-            .where(User.id == user_id)
-            .values(
-                delegate_to_id=b.users["ap_manager"],
-                delegate_until=datetime.now(UTC) + timedelta(days=5),
-            )
+            update(Membership)
+            .where(*_of(user_id, b.org_id))
+            .values(delegate_to_id=b.users["ap_manager"], delegate_until=until)
+        )
+        await s.execute(
+            update(Membership)
+            .where(Membership.id == membership_a)
+            .values(delegate_to_id=a.users["ap_manager"], delegate_until=until)
+        )
+        await s.execute(
+            update(Membership)
+            .where(*_of(b.users["cfo"], b.org_id))
+            .values(delegate_to_id=user_id, delegate_until=until)
         )
         await s.commit()
-    await _join(realdb, user_id, a.org_id)
-    # Removed from b, its home: sole again, in a.
-    async with realdb.client(key="b", role="admin") as c:
-        assert (await c.delete(f"/api/admin/users/{user_id}")).status_code == 204
-    async with realdb.control_sessionmaker()() as s:
-        account = await s.get(User, user_id)
-        assert account.delegate_to_id is None and account.delegate_until is None
-        assert account.organization_id == a.org_id
-    # Back to its home in b for the harness.
-    async with realdb.control_sessionmaker()() as s:
-        await s.execute(delete(Membership).where(Membership.user_id == user_id))
-        await s.commit()
-    await _join(realdb, user_id, b.org_id)
+    try:
+        # Removed from b, its home: sole again, in a.
+        async with realdb.client(key="b", role="admin") as c:
+            assert (await c.delete(f"/api/admin/users/{user_id}")).status_code == 204
+        async with realdb.control_sessionmaker()() as s:
+            account = await s.get(User, user_id)
+            assert account.organization_id == a.org_id
+            # b: the membership is gone, and so is the cfo's pointer at them.
+            assert (
+                await s.execute(select(Membership.id).where(*_of(user_id, b.org_id)))
+            ).first() is None
+            named = (
+                await s.execute(
+                    select(Membership.delegate_to_id, Membership.delegate_until).where(
+                        *_of(b.users["cfo"], b.org_id)
+                    )
+                )
+            ).one()
+            assert named == (None, None)
+            assert await eligible_delegate_of(user_id, s, b.org_id) is None
+            # a: untouched, and it names a's approver, never b's.
+            kept = await s.get(Membership, membership_a)
+            assert kept.delegate_to_id == a.users["ap_manager"]
+            assert kept.delegate_until == until
+            followed = await eligible_delegate_of(user_id, s, a.org_id)
+            assert followed is not None and followed.id == a.users["ap_manager"]
+    finally:
+        # Back to its home in b for the harness.
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(Membership).where(Membership.user_id == user_id))
+            await s.execute(
+                update(Membership)
+                .where(*_of(b.users["cfo"], b.org_id))
+                .values(delegate_to_id=None, delegate_until=None)
+            )
+            await s.execute(update(User).where(User.id == user_id).values(organization_id=b.org_id))
+            await s.commit()
+        await _join(realdb, user_id, b.org_id)
 
 
 async def test_bulk_delete_withdraws_invitations_and_ends_only_shared_memberships(

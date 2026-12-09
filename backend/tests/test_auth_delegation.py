@@ -26,6 +26,9 @@ never act on it. `GET /api/auth/delegation/candidates` offers exactly the
 colleagues the write accepts (decisions §511). Every refusal is coded, so
 `/profile` states it in the reader's language.
 
+A delegation is stored on the caller's MEMBERSHIP in the workspace they are
+signed in to (#614 Phase 5); the routes live in ``api/delegation.py``.
+
 Driven directly against the handlers with a real control session.
 """
 
@@ -39,7 +42,7 @@ import pytest_asyncio
 from fastapi import HTTPException
 from sqlalchemy import delete, select
 
-from app.api.auth import (
+from app.api.delegation import (
     SetDelegateRequest,
     clear_delegation,
     list_delegate_candidates,
@@ -65,7 +68,7 @@ async def delegation_users(realdb, monkeypatch):
     async def _capture(**kwargs):
         audits.append(kwargs)
 
-    monkeypatch.setattr("app.api.auth.dispatch_auth_audit", _capture)
+    monkeypatch.setattr("app.api.delegation.dispatch_auth_audit", _capture)
 
     mk = realdb.control_sessionmaker()
     org_id = realdb.info("a").org_id
@@ -126,6 +129,13 @@ async def _as_member(s, caller: User) -> User:
     return bind_membership(await s.get(User, caller.id), caller.membership)
 
 
+async def _stored(s, caller: User):
+    """The caller's membership row: where a delegation is stored (#614 Phase 5)."""
+    from app.models.membership import Membership
+
+    return await s.get(Membership, caller.membership.id)
+
+
 def _future() -> str:
     return (datetime.now(UTC) + timedelta(days=3)).isoformat()
 
@@ -169,7 +179,7 @@ async def test_delegate_who_cannot_approve_is_refused(delegation_users):
     assert exc.value.status_code == 422
     assert exc.value.detail["code"] == "delegation_delegate_cannot_approve"
     async with mk() as s:
-        assert (await s.get(User, caller.id)).delegate_to_id is None
+        assert (await _stored(s, caller)).delegate_to_id is None
     assert audits == []
 
 
@@ -277,7 +287,7 @@ async def test_naive_until_is_stored_as_utc_and_audited(delegation_users):
     assert resp.is_active is True
 
     async with mk() as s:
-        row = await s.get(User, caller.id)
+        row = await _stored(s, caller)
         assert row.delegate_to_id == delegate.id
         assert row.delegate_until is not None
         # Round-tripped through timestamptz: the instant must match the naive
@@ -302,7 +312,7 @@ async def test_clearing_delegation_is_audited(delegation_users):
         await clear_delegation(s, stored)
 
     async with mk() as s:
-        row = await s.get(User, caller.id)
+        row = await _stored(s, caller)
         assert row.delegate_to_id is None
         assert row.delegate_until is None
 

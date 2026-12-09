@@ -28,6 +28,7 @@ from app.api import (
     contracts,
     credit_memos,
     dashboard,
+    delegation,
     discounts,
     email_actions,
     email_intake,
@@ -771,6 +772,7 @@ app.include_router(public_v1_router, prefix="/api")
 app.include_router(public_v1_openapi_router, prefix="/api")
 app.include_router(audit.router, prefix="/api")
 app.include_router(auth.router, prefix="/api")
+app.include_router(delegation.router, prefix="/api")
 # Accepting an invitation to another workspace (#614 Phase 3, decisions §703).
 app.include_router(invitations.router, prefix="/api")
 # A person leaving one of their workspaces (#614 Phase 3, decisions §703).

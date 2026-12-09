@@ -580,23 +580,37 @@ async def erase_user(
     # the tombstone check for the same reason the legs above do: a subject
     # erased before these columns were covered still holds them.
     device_fields = 0
-    if user.device_tokens:
-        user.device_tokens = {}
+    # Per membership since migration 0178 (#614 Phase 5); the account-level
+    # columns they were copied from are blanked too until they are dropped.
+    # `assert_sole_membership` above already refused an account other
+    # workspaces share, so this is the one membership, in this workspace.
+    own_memberships = (
+        (await control_db.execute(select(Membership).where(Membership.user_id == user.id)))
+        .scalars()
+        .all()
+    )
+    if user.legacy_device_tokens or any(m.device_tokens for m in own_memberships):
+        user.legacy_device_tokens = {}
+        for m in own_memberships:
+            m.device_tokens = {}
         device_fields += 1
     if user.locale is not None:
         user.locale = None
         device_fields += 1
     # Notification preferences are a setting of a person who no longer has an
     # account; nothing reads them for an inactive user.
-    if user.notification_prefs:
-        user.notification_prefs = {}
+    if user.legacy_notification_prefs or any(m.notification_prefs for m in own_memberships):
+        user.legacy_notification_prefs = {}
+        for m in own_memberships:
+            m.notification_prefs = {}
         device_fields += 1
-    # `delegate_to_id` / `delegate_until` are deliberately KEPT: approvals
-    # assigned to this user route to the delegate while the window is open
-    # (`services/delegation.eligible_delegate_of` does not ask whether the
-    # delegator is active), so clearing them would strand in-flight approvals
-    # on a deactivated account. They name a colleague and a date, and lapse on
-    # their own (backend/docs/privacy.md).
+    # The membership's `delegate_to_id` / `delegate_until` are deliberately
+    # KEPT: approvals assigned to this user route to the delegate while the
+    # window is open (`services/delegation.eligible_delegate_of` asks whether
+    # the MEMBERSHIP stands, not whether the account is switched on), so
+    # clearing them would strand in-flight approvals on a deactivated
+    # account. They name a colleague and a date, and lapse on their own
+    # (backend/docs/privacy.md).
 
     # Tenant-side content about the subject that is not a financial record:
     # their in-app notifications are deleted outright (a copy of events the

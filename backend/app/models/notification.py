@@ -5,8 +5,8 @@ the notification center query is tenant-isolated through `get_tenant_db()`.
 `recipient_user_id` references a control-plane `users.id` but carries no FK —
 the User lives in a different database, so the link is by value only.
 
-Notification *preferences* are user-global and live on the control-plane
-`User.notification_prefs` JSONB column, not here.
+Notification *preferences* are per membership and live on the control-plane
+`Membership.notification_prefs` JSONB column, not here.
 """
 
 import uuid

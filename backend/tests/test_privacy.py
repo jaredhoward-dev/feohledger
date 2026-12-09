@@ -106,6 +106,18 @@ async def _seed_vendor_with_records(tenant_mk, org_id, *, with_portal=True):
     return vendor_id, vendor_user_id, invoice_id
 
 
+async def _membership_settings(session, user_id, column: str):
+    """One per-membership setting of a sole-membership account (the push
+    devices, preferences and out-of-office moved off ``users``, migration 0178)."""
+    from app.models.membership import Membership
+
+    return (
+        await session.execute(
+            select(getattr(Membership, column)).where(Membership.user_id == user_id)
+        )
+    ).scalar_one()
+
+
 def _assert_record_counts_cover(body: dict) -> None:
     """``record_counts`` names every countable section of the bundle, exactly.
 
@@ -186,14 +198,17 @@ async def test_dsar_user_bundle_includes_device_registrations_and_locale(realdb)
                 is_active=True,
                 organization_id=org_id,
                 must_change_password=False,
-                device_tokens={
-                    "android": {"token": "fcm-secret-handle", "updated_at": "2026-02-03T04:05:06"}
-                },
                 locale="fr",
             )
         )
         await s.flush()
-        await add_member(s, await s.get(User, target_id))
+        await add_member(
+            s,
+            await s.get(User, target_id),
+            device_tokens={
+                "android": {"token": "fcm-secret-handle", "updated_at": "2026-02-03T04:05:06"}
+            },
+        )
         await s.commit()
     try:
         async with realdb.client(key="a", role="admin") as c:
@@ -487,16 +502,19 @@ async def test_erasure_user_redacts_pii(realdb):
                 is_active=True,
                 organization_id=org_id,
                 must_change_password=False,
-                # A registered phone: a push token is a persistent identifier
-                # of the subject's own device (Art. 4(1) "online identifier").
-                device_tokens={
-                    "ios": {"token": "fcm-token-of-erase-me", "updated_at": "2026-01-01T00:00:00"}
-                },
                 locale="de",
             )
         )
         await s.flush()
-        await add_member(s, await s.get(User, target_id))
+        # A registered phone: a push token is a persistent identifier
+        # of the subject's own device (Art. 4(1) "online identifier").
+        await add_member(
+            s,
+            await s.get(User, target_id),
+            device_tokens={
+                "ios": {"token": "fcm-token-of-erase-me", "updated_at": "2026-01-01T00:00:00"}
+            },
+        )
         await s.commit()
 
     try:
@@ -523,7 +541,7 @@ async def test_erasure_user_redacts_pii(realdb):
             # The device identifier goes too — nothing in the money trail
             # needs it, and a future push sender must never reach the erased
             # person's phone. Locale is a preference of a person who is gone.
-            assert u.device_tokens == {}
+            assert await _membership_settings(s, target_id, "device_tokens") == {}
             assert u.locale is None
             # Identity preserved for the audit/financial link.
             assert u.organization_id == org_id
@@ -553,11 +571,14 @@ async def test_erasure_rerun_reaches_a_device_registration_left_by_an_older_eras
                 is_active=False,
                 organization_id=org_id,
                 must_change_password=False,
-                device_tokens={"ios": {"token": "left-behind", "updated_at": "2026-01-01"}},
             )
         )
         await s.flush()
-        await add_member(s, await s.get(User, target_id))
+        await add_member(
+            s,
+            await s.get(User, target_id),
+            device_tokens={"ios": {"token": "left-behind", "updated_at": "2026-01-01"}},
+        )
         await s.commit()
     try:
         async with realdb.client(key="a", role="admin") as c:
@@ -573,7 +594,7 @@ async def test_erasure_rerun_reaches_a_device_registration_left_by_an_older_eras
         assert first.json()["status"] == "completed"
         assert again.json()["status"] == "noop"
         async with ctrl_mk() as s:
-            assert (await s.get(User, target_id)).device_tokens == {}
+            assert await _membership_settings(s, target_id, "device_tokens") == {}
     finally:
         async with ctrl_mk() as s:
             await s.execute(User.__table__.delete().where(User.id == target_id))
@@ -1960,13 +1981,16 @@ async def test_erasure_user_clears_notifications_chat_name_and_prefs_keeps_deleg
                 is_active=True,
                 organization_id=org_id,
                 must_change_password=False,
-                notification_prefs={"invoice_assigned": {"email": False}},
-                delegate_to_id=delegate_id,
-                delegate_until=until,
             )
         )
         await s.flush()
-        await add_member(s, await s.get(User, target_id))
+        await add_member(
+            s,
+            await s.get(User, target_id),
+            notification_prefs={"invoice_assigned": {"email": False}},
+            delegate_to_id=delegate_id,
+            delegate_until=until,
+        )
         await s.commit()
     _, _, invoice_id = await _seed_vendor_with_records(tenant_mk, org_id, with_portal=False)
     msg_id, notif_id, other_notif_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
@@ -2023,10 +2047,9 @@ async def test_erasure_user_clears_notifications_chat_name_and_prefs_keeps_deleg
             assert msg.body == "Paying this Friday."
             assert msg.author_user_id == target_id
         async with ctrl_mk() as s:
-            user = await s.get(User, target_id)
-            assert user.notification_prefs == {}
-            assert user.delegate_to_id == delegate_id
-            assert user.delegate_until == until
+            assert await _membership_settings(s, target_id, "notification_prefs") == {}
+            assert await _membership_settings(s, target_id, "delegate_to_id") == delegate_id
+            assert await _membership_settings(s, target_id, "delegate_until") == until
     finally:
         async with tenant_mk() as s:
             await s.execute(

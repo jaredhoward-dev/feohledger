@@ -1,6 +1,9 @@
 """Notification dispatch — fan an invoice lifecycle event out to recipients.
 
-Three effects per recipient, each gated by that recipient's per-user preference:
+Three effects per recipient, each gated by that recipient's preference IN THE
+WORKSPACE THE EVENT HAPPENED IN (``memberships.notification_prefs``, #614
+Phase 5, decisions §NEW-B-1): someone who muted approvals in workspace A still
+gets them in B.
 
 1. **in-app** — insert a `Notification` row into the *tenant* DB (the same
    session that owns the status transition, so it commits atomically with it).
@@ -8,8 +11,10 @@ Three effects per recipient, each gated by that recipient's per-user preference:
    adapter (`console` by default — safe, no network, no secrets). This leg, and
    the chat post below it, run **after the caller commits** (see below).
 3. **mobile push** — when the in-app row is on and the user has registered a
-   phone (``User.device_tokens``), one short push per device through the
-   configured push adapter (``mock`` by default). Post-commit, like email.
+   phone FOR THEIR MEMBERSHIP IN THAT WORKSPACE (``memberships.device_tokens``,
+   decisions §NEW-B-2), one short push per device through the configured push
+   adapter (``mock`` by default). Post-commit, like email. A phone signed in
+   to another workspace is not registered here and gets nothing.
 
 **The outbound legs run POST-COMMIT.** Everything that talks to a third party —
 every email, and the single Slack/Teams post — is queued onto the caller's
@@ -81,6 +86,27 @@ def resolve_prefs(notification_prefs: dict | None, event_type: str) -> dict:
         "email": bool(event_prefs.get("email", _DEFAULT_CHANNELS["email"])),
         "in_app": bool(event_prefs.get("in_app", _DEFAULT_CHANNELS["in_app"])),
     }
+
+
+def membership_settings(user) -> tuple[uuid.UUID | None, dict, dict]:
+    """``(membership id, notification_prefs, device_tokens)`` of the
+    membership ``user`` is bound to: the settings of the workspace the event
+    happened in.
+
+    A recipient with NO membership bound (only the unscoped
+    ``_load_recipients`` call, which no production caller makes) has no
+    workspace, so no workspace's settings apply: default channels, and no
+    push at all. Falling back to "some membership of the account" would send
+    one workspace's notice to a phone signed in to another.
+    """
+    membership = getattr(user, "membership", None)
+    if membership is None:
+        return None, {}, {}
+    return (
+        getattr(membership, "id", None),
+        getattr(membership, "notification_prefs", None) or {},
+        getattr(membership, "device_tokens", None) or {},
+    )
 
 
 async def _load_recipients(
@@ -354,7 +380,8 @@ async def notify_event(
     # caller's commit); the outbound sends are collected and handed to
     # `post_commit` instead of awaited here.
     email_targets: list[tuple[uuid.UUID, str, str | None]] = []
-    #: (user id, platform, device token, locale) — one per registered device.
+    #: (membership id, platform, device token, locale) — one per device
+    #: registered for the recipient's membership in THIS workspace.
     push_targets: list[tuple[uuid.UUID, str, str, str | None]] = []
     #: Recipients something was actioned for — see this function's docstring.
     notified = 0
@@ -368,7 +395,10 @@ async def notify_event(
         if not getattr(user, "is_active", True):
             continue
 
-        channels = resolve_prefs(getattr(user, "notification_prefs", None), event_type)
+        # This workspace's membership: its preferences and its devices, never
+        # the account's in another workspace (decisions §NEW-B-1, §NEW-B-2).
+        membership_id, prefs, devices = membership_settings(user)
+        channels = resolve_prefs(prefs, event_type)
 
         if channels["in_app"]:
             db.add(
@@ -390,11 +420,11 @@ async def notify_event(
         # Push surfaces the in-app notice on the user's phone, so it follows the
         # in-app preference rather than adding a fourth switch per event.
         if channels["in_app"]:
-            for platform, registration in (getattr(user, "device_tokens", None) or {}).items():
-                token = registration.get("token")
-                if token:
+            for platform, registration in devices.items():
+                token = registration.get("token") if isinstance(registration, dict) else None
+                if token and membership_id is not None:
                     push_targets.append(
-                        (recipient_id, platform, token, getattr(user, "locale", None))
+                        (membership_id, platform, token, getattr(user, "locale", None))
                     )
 
         if channels["in_app"] or (channels["email"] and getattr(user, "email", None)):
@@ -527,7 +557,7 @@ async def notify_event(
         # (the bell's line), plus opaque ids for the tap to open the screen.
         # Last, so a slow push service delays neither the emails nor the chat
         # post queued in this same job.
-        for recipient_id, platform, token, recipient_locale in push_targets:
+        for push_membership_id, platform, token, recipient_locale in push_targets:
             push_title = final_rendered.title
             if invoice_ctx is not None and recipient_locale:
                 try:
@@ -535,7 +565,7 @@ async def notify_event(
                 except Exception:  # noqa: BLE001 — never let a locale render break the send
                     push_title = final_rendered.title
             await _send_push_best_effort(
-                user_id=recipient_id,
+                membership_id=push_membership_id,
                 platform=platform,
                 token=token,
                 title=push_title,
@@ -601,7 +631,7 @@ def push_data(entity_type: str, entity_id: uuid.UUID | None, event_type: str) ->
 
 async def _send_push_best_effort(
     *,
-    user_id: uuid.UUID,
+    membership_id: uuid.UUID,
     platform: str,
     token: str,
     title: str,
@@ -612,7 +642,8 @@ async def _send_push_best_effort(
     """Send one push, swallowing + logging (PII-free) any failure.
 
     A provider that reports the device unregistered gets its stored id
-    removed, so a phone that uninstalled the app is not retried forever.
+    removed from the membership it was sent for, so a phone that uninstalled
+    the app is not retried forever.
     """
     from app.services.push_adapters import PushMessage, get_push_adapter
 
@@ -637,31 +668,37 @@ async def _send_push_best_effort(
         )
         return
     if result.stale:
-        await drop_stale_device_token(user_id, platform, token)
+        await drop_stale_device_token(membership_id, platform, token)
 
 
-async def drop_stale_device_token(user_id: uuid.UUID, platform: str, token: str) -> None:
-    """Remove ``platform``'s stored device id if it is still ``token``.
+async def drop_stale_device_token(membership_id: uuid.UUID, platform: str, token: str) -> None:
+    """Remove ``platform``'s stored device id from ONE membership if it is
+    still ``token``.
 
     Compare-and-swap on the value: a phone that re-registered a new id since
-    this send keeps it. Best-effort; a failure only means one more dead send.
+    this send keeps it. Only the membership the push was sent for is touched;
+    the same phone registered for the person's other workspace is found
+    stale by that workspace's own next push. Best-effort; a failure only
+    means one more dead send.
     """
     from app.database import control_session_factory
-    from app.models.user import User
+    from app.models.membership import Membership
 
     try:
         async with control_session_factory() as ctrl_db:
-            user = (
-                await ctrl_db.execute(select(User).where(User.id == user_id).with_for_update())
+            membership = (
+                await ctrl_db.execute(
+                    select(Membership).where(Membership.id == membership_id).with_for_update()
+                )
             ).scalar_one_or_none()
-            if user is None:
+            if membership is None:
                 return
-            tokens = dict(user.device_tokens or {})
+            tokens = dict(membership.device_tokens or {})
             current = tokens.get(platform)
             if not isinstance(current, dict) or current.get("token") != token:
                 return
             tokens.pop(platform)
-            user.device_tokens = tokens
+            membership.device_tokens = tokens
             await ctrl_db.commit()
     except Exception as exc:  # noqa: BLE001
         logger.warning(

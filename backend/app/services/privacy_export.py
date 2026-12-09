@@ -607,7 +607,7 @@ async def _plan_user(
             "is_active": user.is_active and user.membership.is_active,
             "mfa_enabled": user.mfa_enabled,
             "mfa_enrolled_at": _jsonable(user.mfa_enrolled_at),
-            "notification_prefs": user.notification_prefs,
+            "notification_prefs": user.membership.notification_prefs,
             "locale": user.locale,
             "created_at": _jsonable(user.created_at),
             "organization_id": str(user.workspace_id),
@@ -624,7 +624,7 @@ async def _plan_user(
                 else None,
                 "_note": "push token withheld (device handle)",
             }
-            for platform, entry in sorted((user.device_tokens or {}).items())
+            for platform, entry in sorted((user.membership.device_tokens or {}).items())
         ],
         "roles": [r.name for r in user.granted_roles],
         # Passkey METADATA. `credential_id` and `public_key` are withheld: they

@@ -104,14 +104,23 @@ async def remove_membership(db: AsyncSession, user: User, membership: Membership
     from app.models.user import UserRole
 
     left_org = membership.organization_id
-    # An out-of-office delegation is set on the ACCOUNT and lies dormant while
-    # the account is shared (§698, `delegation.eligible_delegate_of`). Leaving
-    # a workspace can make it sole again, which would wake a delegation set
-    # for another workspace in the one that remains, naming a delegate that
-    # workspace never chose. Cleared here, while it is still shared
-    # (money-path review of #614 Phase 3).
-    user.delegate_to_id = None
-    user.delegate_until = None
+    # The membership row goes, and with it its own notification preferences,
+    # push devices and out-of-office (they are columns on it, #614 Phase 5).
+    # What does not go by itself is a delegation ANOTHER member of this
+    # workspace set naming this person: cleared here, so that re-joining
+    # later cannot wake it (decisions §NEW-B-4; the §703 property, now per
+    # workspace). The account's other memberships are untouched.
+    from app.services.delegation import (
+        clear_delegations_naming_stmt,
+        lock_workspace_delegations,
+        queue_delegate_ended_audits,
+    )
+
+    await lock_workspace_delegations(db, left_org)
+    delegators = (
+        (await db.execute(clear_delegations_naming_stmt(left_org, user.id))).scalars().all()
+    )
+    queue_delegate_ended_audits(db, left_org, user.id, delegators)
     await db.execute(delete(UserRole).where(UserRole.membership_id == membership.id))
     await db.execute(delete(Membership).where(Membership.id == membership.id))
     if user.organization_id == left_org:
@@ -216,6 +225,42 @@ async def membership_in(
     if active_only:
         stmt = stmt.where(Membership.is_active.is_(True))
     return (await db.execute(stmt)).scalar_one_or_none()
+
+
+#: The coded 409 a settings write answers when the session's membership was
+#: ended between authentication and the write.
+MEMBERSHIP_ENDED = "membership_ended"
+
+
+async def lock_own_membership(db: AsyncSession, user: User) -> Membership | None:
+    """The membership ``user``'s session acts through, row-locked on ``db``
+    and RE-READ, for a write to that membership's own settings (notification
+    preferences, push devices, out-of-office; #614 Phase 5).
+
+    By the session's own membership id and account id: nothing a caller sends
+    names a membership, so neither another member's settings nor the caller's
+    own in another workspace can be reached through it.
+    ``populate_existing`` matters: the auth resolver has usually loaded this
+    same row into ``db`` already, and a locking select alone would hand back
+    that earlier snapshot, so a read-modify-write of a JSONB map would write
+    back whatever a concurrent request changed in between.
+
+    ``None`` when the membership was ended or deleted since the request was
+    authenticated: an ended membership holds no devices and no delegation
+    (``models/membership.py``), so nothing may be written onto one.
+    """
+    return (
+        await db.execute(
+            select(Membership)
+            .where(
+                Membership.id == user.membership.id,
+                Membership.user_id == user.id,
+                Membership.is_active.is_(True),
+            )
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
 
 
 async def membership_by_id(
