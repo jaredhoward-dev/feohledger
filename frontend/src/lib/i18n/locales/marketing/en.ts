@@ -203,5 +203,22 @@ export const enMarketing = {
 	'marketing.download.iphoneHeading': "iPhone",
 	'marketing.download.iphone': "{product} for iPhone is coming to the App Store.",
 	'marketing.download.privacy': "Clicking the download button downloads the app from GitHub, which hosts the file, so GitHub sees your IP address. Until you click it, this page does not contact GitHub.",
-	'marketing.download.home': "Go to {product}"
+	'marketing.download.home': "Go to {product}",
+
+	// ── Public website pages (docs/decisions.md §711) ───────────────────
+	// The footer links to the landing pages, the home and pricing pages' own
+	// <title> and meta description, and the landing pages' chrome. The landing
+	// copy itself is English-only, in lib/marketing/landingPages.ts.
+	"marketing.footer.bookkeepingFirms": "For bookkeeping firms",
+	"marketing.footer.multiClient": "Multi-client AP",
+	"marketing.footer.emailApproval": "Approve bills by email",
+	"marketing.seo.homeTitle": "FeohLedger — Accounts payable automation software",
+	"marketing.seo.homeDescription": "AI reads your invoices, approvals follow your rules, and approved bills post to QuickBooks Online, Xero and the other accounting systems you use. Flat monthly plans with unlimited users.",
+	"marketing.seo.pricingTitle": "Pricing — FeohLedger accounts payable software",
+	"marketing.seo.pricingDescription": "Flat monthly plans per workspace with unlimited users, starting with a Free plan. See what each plan includes and what happens past its allowance of AI-read invoices.",
+	"marketing.pricingPage.heading": "Accounts payable software pricing",
+	"marketing.pricingPage.lede": "Every plan is a flat monthly price per workspace, with unlimited users. Start free, and upgrade when you need more.",
+	"marketing.landingPage.englishOnly": "This page is in English.",
+	"marketing.landingPage.questions": "Questions",
+	"marketing.landingPage.related": "Read next"
 };

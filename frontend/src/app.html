@@ -97,11 +97,20 @@
 			favicon. The image URL must be absolute, so PUBLIC_SITE_URL prefixes it
 			(docs/environment.md). No title element here: routes set the title.
 		-->
-		<meta name="description" content="From invoice to payment in minutes, not days. AI reads your invoices, approvals follow your rules, and approved bills post to your ERP — with a typical 1–2% rebate on payments to vendors that accept card." />
 		<meta property="og:type" content="website" />
 		<meta property="og:site_name" content="FeohLedger" />
+		<!--
+			The generic card: what the SPA shell says about every app route. A
+			prerendered public page brings its own title, description and canonical
+			(lib/components/marketing/SeoHead.svelte), and hooks.server.ts removes
+			this block from that page at build time so a crawler never reads two
+			(lib/seo/headTags.ts, docs/decisions.md §711). Keep both markers.
+		-->
+		<!-- seo:generic -->
+		<meta name="description" content="From invoice to payment in minutes, not days. AI reads your invoices, approvals follow your rules, and approved bills post to your ERP — with a typical 1–2% rebate on payments to vendors that accept card." />
 		<meta property="og:title" content="FeohLedger — Accounts payable, automated" />
 		<meta property="og:description" content="From invoice to payment in minutes, not days. AI reads your invoices, approvals follow your rules, and approved bills post to your ERP — with a typical 1–2% rebate on payments to vendors that accept card." />
+		<!-- /seo:generic -->
 		<meta property="og:image" content="%sveltekit.env.PUBLIC_SITE_URL%/og-image.png" />
 		<meta property="og:image:width" content="1200" />
 		<meta property="og:image:height" content="630" />
