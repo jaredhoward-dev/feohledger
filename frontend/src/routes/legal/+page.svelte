@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { CONTACT, LAST_UPDATED, OPERATOR } from '#lib/legal/operator.ts';
 	import { LEGAL_PAGES } from '#lib/legal/pages.ts';
+	import SeoHead from '#lib/components/marketing/SeoHead.svelte';
 
 	/**
 	 * Index of the published legal document set.
@@ -12,9 +13,11 @@
 	 */
 </script>
 
-<svelte:head>
-	<title>Legal · {OPERATOR.serviceName}</title>
-</svelte:head>
+<SeoHead
+	title="Legal · {OPERATOR.serviceName}"
+	description="The documents that govern {OPERATOR.serviceName}: the Terms of Service, the Privacy Policy, the Data Processing Addendum, its sub-processors, the Cookie Notice and the Accessibility Statement."
+	path="/legal"
+/>
 
 <div class="legal-index">
 	<header>

@@ -297,3 +297,21 @@ export function currentHostname(): string | null {
 	if (typeof window === 'undefined') return null;
 	return window.location.hostname;
 }
+
+/**
+ * The path to route for `pathname` on `hostname`: the platform apex's `/` is the
+ * prerendered marketing home ({@link marketingHomeRoute}), and every other
+ * path — and every path on a workspace or vanity host — routes as itself
+ * (docs/decisions.md §711). `hooks.ts`'s `reroute` is the only caller.
+ */
+export function reroutedPath(
+	hostname: string | null | undefined,
+	pathname: string,
+	platformDomains: string[],
+	marketingHomeRoute: string
+): string {
+	if (pathname !== '/') return pathname;
+	return classifyHost(hostname, platformDomains).kind === 'platform-apex'
+		? marketingHomeRoute
+		: pathname;
+}

@@ -181,5 +181,19 @@ export const messages = {
 	'marketing.download.iphoneHeading': "iPhone",
 	'marketing.download.iphone': "O {product} para iPhone está chegando à App Store.",
 	'marketing.download.privacy': "Ao clicar no botão de download, o app é baixado do GitHub, que hospeda o arquivo, e o GitHub vê seu endereço IP. Até você clicar, esta página não entra em contato com o GitHub.",
-	'marketing.download.home': "Ir para o {product}"
+	'marketing.download.home': "Ir para o {product}",
+
+	// ── Public website pages (docs/decisions.md §711) ───────────────────
+	"marketing.footer.bookkeepingFirms": "Para escritórios de contabilidade",
+	"marketing.footer.multiClient": "Contas a pagar multicliente",
+	"marketing.footer.emailApproval": "Aprovar contas por e-mail",
+	"marketing.seo.homeTitle": "FeohLedger — Software de automação de contas a pagar",
+	"marketing.seo.homeDescription": "A IA lê suas faturas, as aprovações seguem suas regras e as contas aprovadas são lançadas no QuickBooks Online, no Xero e nos outros sistemas contábeis que você usa. Planos mensais fixos com usuários ilimitados.",
+	"marketing.seo.pricingTitle": "Preços — FeohLedger, software de contas a pagar",
+	"marketing.seo.pricingDescription": "Planos mensais fixos por espaço de trabalho com usuários ilimitados, a começar por um plano gratuito. Veja o que cada plano inclui e o que acontece depois da franquia de faturas lidas pela IA.",
+	"marketing.pricingPage.heading": "Preços do software de contas a pagar",
+	"marketing.pricingPage.lede": "Todo plano é um preço mensal fixo por espaço de trabalho, com usuários ilimitados. Comece grátis e mude de plano quando precisar de mais.",
+	"marketing.landingPage.englishOnly": "Esta página está em inglês.",
+	"marketing.landingPage.questions": "Perguntas",
+	"marketing.landingPage.related": "Leia também"
 } satisfies MarketingMessages;

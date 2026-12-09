@@ -189,15 +189,19 @@ resource "aws_cloudfront_origin_access_control" "frontend" {
   signing_protocol                  = "sigv4"
 }
 
-# Route → /index.html, file → itself. Why not 403/404 custom error responses:
-# those would also turn a genuinely missing asset into a 200 HTML page. The
-# rules are in the file, tested by frontend/src/lib/deploy/spaRouter.test.ts.
+# File → itself. On the apex: public page → its prerendered .html, an app route
+# the apex serves → /index.html, anything else → a real 404 (decisions §711).
+# On every other host: route → /index.html. Why not 403/404 custom error
+# responses: those would also turn a genuinely missing asset into a 200 HTML
+# page. The rules are in the file, tested by
+# frontend/src/lib/deploy/spaRouter.test.ts; the apex is substituted here,
+# because a CloudFront Function has no variables of its own.
 resource "aws_cloudfront_function" "spa_router" {
   name    = "${var.project}-${var.environment}-spa-router"
   runtime = "cloudfront-js-2.0"
-  comment = "SPA fallback: rewrite routes to /index.html, pass built files through."
+  comment = "Public pages and real 404s on the apex; the SPA for app routes."
   publish = true
-  code    = file("${path.module}/cloudfront/spa-router.js")
+  code    = replace(file("${path.module}/cloudfront/spa-router.js"), "__APEX_HOST__", lower(var.domain_name))
 }
 
 # The publish sets Cache-Control per object (immutable for hashed assets,
@@ -364,11 +368,16 @@ resource "aws_cloudwatch_metric_alarm" "frontend_5xx" {
 
 # The missing-asset alarm watches the 404 rate, not the 4xx rate.
 #
-# What it exists to catch is a publish that left a referenced file out. The
-# router (cloudfront/spa-router.js) rewrites every route to /index.html, so a
-# route never 404s; a missing file under /_app/ or /marketing/, or a listed root
-# file, reaches S3 and gets S3's 404 (the bucket policy grants CloudFront
-# s3:ListBucket for exactly that). A disallowed method is a different status:
+# What it exists to catch is a publish that left a referenced file out. A
+# missing file under /_app/ or /marketing/, or a listed root file, reaches S3
+# and gets S3's 404 (the bucket policy grants CloudFront s3:ListBucket for
+# exactly that). Since decisions §711 the router also answers an unknown path
+# on the APEX with a 404 of its own (a workspace host's routes still never
+# 404), and those count here too: a crawler working through a stale index, or
+# a scanner probing the apex for paths it does not have, raises this rate
+# without any publish having gone wrong. That is a known source of noise,
+# tracked in docs/followups.md with its durable fix (alarm on 404s under
+# /_app/ only, from the access logs). A disallowed method is a different status:
 # the distribution allows only GET and HEAD, so CloudFront answers any POST with
 # 403 before the origin is involved.
 #
@@ -404,7 +413,7 @@ resource "aws_cloudfront_monitoring_subscription" "frontend" {
 
 resource "aws_cloudwatch_metric_alarm" "frontend_404" {
   alarm_name          = "${var.project}-${var.environment}-frontend-404"
-  alarm_description   = "More than 10% of SPA requests were 404s for 15 minutes — a publish may have left assets out (deploy/README.md § Frontend rollback). Routes never 404 and disallowed-method requests are 403s, so neither trips this."
+  alarm_description   = "More than 10% of SPA requests were 404s for 15 minutes — a publish may have left assets out (deploy/README.md § Frontend rollback). Workspace routes never 404 and disallowed-method requests are 403s; unknown paths on the apex are 404s by design (decisions §711), so a crawler or scanner there can also trip this."
   namespace           = "AWS/CloudFront"
   metric_name         = "404ErrorRate"
   dimensions          = { DistributionId = aws_cloudfront_distribution.frontend.id, Region = "Global" }

@@ -151,6 +151,17 @@ variable "migadu_verification_token" {
   }
 }
 
+variable "google_site_verification_token" {
+  description = "Google Search Console's ownership token for the platform domain, as a Domain property: the value after `google-site-verification=` in the TXT record Search Console shows when the domain is added (decisions §711). Not secret (it is published in DNS), so it lives in the operator's tfvars beside migadu_verification_token. Null publishes nothing. Bing Webmaster Tools needs no record of its own: it imports the verified site from Search Console."
+  type        = string
+  default     = null
+
+  validation {
+    condition     = var.google_site_verification_token == null || can(regex("^[A-Za-z0-9_-]+$", var.google_site_verification_token))
+    error_message = "google_site_verification_token is the bare token, not the whole google-site-verification=... string."
+  }
+}
+
 variable "dmarc_policy" {
   description = "What receivers do with mail that fails DMARC for the platform domain. Starts at `none` (monitor only) because both senders are new; raise it to `quarantine`, then `reject`, once the aggregate reports show SES and Migadu mail aligning."
   type        = string
