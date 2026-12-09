@@ -302,3 +302,38 @@ def test_the_card_list_states_the_same_rule_as_the_endpoint():
         assert row.cancel_refusal == expected, (status, payment_status)
         assert row.cancel_refusal == card_cancel_refusal(status, payment_status)
         assert row.payment_id == (str(payment_id) if payment_id else None)
+
+
+@pytest.mark.asyncio
+async def test_the_audit_row_names_the_door_and_the_payment():
+    """A hand cancel of a card left behind a voided payment reads like the
+    void's card leg on the trail: `via` and the `payment_id` it was minted for."""
+    from app.api.cards import cancel_card
+
+    card = _card_row()
+    card.payment_id = uuid.uuid4()
+    db = _fake_db_with_payment(card, "voided")
+    adapter = MagicMock()
+    adapter.cancel_card = AsyncMock(return_value=True)
+    org = _org()
+    audit = AsyncMock()
+    with (
+        patch("app.services.card_adapters.get_card_adapter", return_value=adapter),
+        patch("app.api.cards.settings_with_secrets", new=AsyncMock(return_value=org.settings)),
+        patch("app.services.audit_dispatch.dispatch_audit", new=audit),
+        patch(
+            "app.services.card_transaction_memory.settlement_refused",
+            new=AsyncMock(return_value=False),
+        ),
+    ):
+        await cancel_card(card_id=card.id, db=db, org=org, user=_user(), entity_id=None)
+
+    details = audit.await_args.kwargs["details"]
+    assert audit.await_args.kwargs["action"] == "card.cancelled"
+    assert details == {
+        "last_four": "4242",
+        "from": "created",
+        "to": "cancelled",
+        "via": "card_cancel",
+        "payment_id": str(card.payment_id),
+    }

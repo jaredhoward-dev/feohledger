@@ -1451,7 +1451,15 @@ async def cancel_card(
         action="card.cancelled",
         entity_type="virtual_card",
         entity_id=card.id,
-        details={"last_four": card.last_four, "from": prior_status, "to": "cancelled"},
+        # `via` + `payment_id` as the void's card leg writes them, so a hand
+        # cancel of a card left behind a voided payment reads like that leg.
+        details={
+            "last_four": card.last_four,
+            "from": prior_status,
+            "to": "cancelled",
+            "via": "card_cancel",
+            **({"payment_id": str(card.payment_id)} if card.payment_id else {}),
+        },
     )
 
     await db.commit()

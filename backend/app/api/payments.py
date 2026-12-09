@@ -4976,6 +4976,30 @@ async def _execute_single_payment(
             return
 
         if not minted:
+            # Re-read the card we are converging on under its row lock — the
+            # lock the hand cancel (`POST /api/cards/{id}/cancel`) and the card
+            # webhook take. The pre-check above read it unlocked, so without this
+            # a cancel or a charge committed since was invisible here: the link
+            # below waited out the cancel's lock and this payment was booked
+            # `completed` on a card the provider had already closed, with the
+            # vendor never paid (decisions §710). Invoice, then card: the void's
+            # order. `populate_existing` replaces the stale identity-map copy.
+            card = (
+                await db.execute(
+                    select(VirtualCard)
+                    .where(VirtualCard.id == card.id)
+                    .with_for_update()
+                    .execution_options(populate_existing=True)
+                )
+            ).scalar_one()
+            if card.status == "cancelled":
+                # The slot emptied under us — the same outcome as losing the
+                # mint race to a card that was then cancelled, below.
+                payment.status = "failed"
+                payment.failure_reason = "card_issuance_conflict"
+                payment.completed_at = now
+                return
+
             # Converging marks this payment `completed` — money moved. Only do
             # that against a card that can actually be what moved it (unspent,
             # and big enough). See `card_settlement_block`.

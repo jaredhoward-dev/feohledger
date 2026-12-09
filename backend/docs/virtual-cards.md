@@ -1055,6 +1055,12 @@ its invoice claiming money is in flight on a dead rail. Void the payment — it
 closes the card too. The check reads the minting payment
 (`virtual_cards.payment_id`) after the card row lock, and runs after the
 refused-settlement check, whose sentence is the one to act on when both apply.
+Closing such an unspent run card through the void opens the settled-void
+hold (the run booked the payment `completed` at mint; `payments.md`): that
+cost is accepted in §710. And because the button now reaches generated cards
+routinely, a `virtual_card` run converging on one re-reads it `FOR UPDATE`
+and fails `card_issuance_conflict` if a cancel landed first, rather than
+booking a payment on a closed card.
 Every refusal here is coded (`card_cancel_spent` with `params.status`,
 `card_cancel_already_cancelled`, `card_cancel_settlement_refused`,
 `card_cancel_payment_live`, and the 502 `card_cancel_unconfirmed`), so the web
