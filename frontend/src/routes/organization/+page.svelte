@@ -41,20 +41,15 @@
 	import { setupStepDone, setupStepHref, type SetupStepId } from '#lib/utils/onboarding.ts';
 	import type { OnboardingResponse } from '#lib/types/analytics.ts';
 	import ErpConnectionPanel from '#lib/components/organization/ErpConnectionPanel.svelte';
-	import ScimTokenPanel from '#lib/components/organization/ScimTokenPanel.svelte';
 	import LineTotalCheckPanel from '#lib/components/organization/LineTotalCheckPanel.svelte';
 	import MatchRulesPanel from '#lib/components/organization/MatchRulesPanel.svelte';
 	import AgentAutonomyPanel from '#lib/components/organization/AgentAutonomyPanel.svelte';
 	import CompanyProfilePanel from '#lib/components/organization/CompanyProfilePanel.svelte';
 	import EmailIntakePanel from '#lib/components/organization/EmailIntakePanel.svelte';
 	import ChatNotificationsPanel from '#lib/components/organization/ChatNotificationsPanel.svelte';
-	import CustomDomainsPanel from '#lib/components/organization/CustomDomainsPanel.svelte';
-	import ResidencyPanel from '#lib/components/organization/ResidencyPanel.svelte';
-	import SsoPanel from '#lib/components/organization/SsoPanel.svelte';
 	import PaymentsPanel from '#lib/components/organization/PaymentsPanel.svelte';
 	import FraudRulesPanel from '#lib/components/organization/FraudRulesPanel.svelte';
 	import ExtractionPanel from '#lib/components/organization/ExtractionPanel.svelte';
-	import BrandingPanel from '#lib/components/organization/BrandingPanel.svelte';
 	import CardsPanel from '#lib/components/organization/CardsPanel.svelte';
 	import SecurityPanel from '#lib/components/organization/SecurityPanel.svelte';
 	import PlanPanel from '#lib/components/organization/PlanPanel.svelte';
@@ -1901,30 +1896,36 @@
 				{/if}
 
 				{#if section === 'branding'}
-					<BrandingPanel
-						bind:fields={branding}
-						slug={org?.slug ?? ''}
-						{platformTenantUrlTemplate}
-						saving={savingBranding}
-						onsave={saveBranding}
-					/>
+					<!-- Lazy, like the panels further down: rarely opened, and kept off
+					     the route's budgeted static weight (web-bundle-budget.yml). -->
+					{#await import('#lib/components/organization/BrandingPanel.svelte') then { default: Panel }}
+						<Panel
+							bind:fields={branding}
+							slug={org?.slug ?? ''}
+							{platformTenantUrlTemplate}
+							saving={savingBranding}
+							onsave={saveBranding}
+						/>
+					{/await}
 				{/if}
 
 				{#if section === 'custom-domains'}
 					{#each pausedDomains as host (host)}
 						{#if PausedMarker}<PausedMarker item={host} testId="paused-marker-custom-domain" />{/if}
 					{/each}
-					<CustomDomainsPanel
-						bind:newDomain
-						intro={customDomainsIntro}
-						domains={customDomains}
-						loading={loadingDomains}
-						saving={savingDomains}
-						saveError={domainSaveError}
-						confirmRemove={confirmRemoveDomain}
-						onremove={removeCustomDomain}
-						onadd={addCustomDomain}
-					/>
+					{#await import('#lib/components/organization/CustomDomainsPanel.svelte') then { default: Panel }}
+						<Panel
+							bind:newDomain
+							intro={customDomainsIntro}
+							domains={customDomains}
+							loading={loadingDomains}
+							saving={savingDomains}
+							saveError={domainSaveError}
+							confirmRemove={confirmRemoveDomain}
+							onremove={removeCustomDomain}
+							onadd={addCustomDomain}
+						/>
+					{/await}
 				{/if}
 
 				{#if section === 'chat'}
@@ -1966,18 +1967,20 @@
 				{/if}
 
 				{#if section === 'residency'}
-					<ResidencyPanel
-						bind:region={residencyRegion}
-						intro={residencyIntro}
-						loading={loadingResidency}
-						savedRegion={residencySavedRegion}
-						defaultRegion={residencyDefault}
-						regions={residencyRegions}
-						placement={residencyPlacement}
-						alignment={residencyAlignment}
-						saving={savingResidency}
-						onsave={saveResidency}
-					/>
+					{#await import('#lib/components/organization/ResidencyPanel.svelte') then { default: Panel }}
+						<Panel
+							bind:region={residencyRegion}
+							intro={residencyIntro}
+							loading={loadingResidency}
+							savedRegion={residencySavedRegion}
+							defaultRegion={residencyDefault}
+							regions={residencyRegions}
+							placement={residencyPlacement}
+							alignment={residencyAlignment}
+							saving={savingResidency}
+							onsave={saveResidency}
+						/>
+					{/await}
 				{/if}
 
 				{#if section === 'extraction'}
@@ -2111,22 +2114,26 @@
 
 				{#if section === 'sso'}
 					{#if sso?.paused && PausedMarker}<PausedMarker testId="paused-marker-sso" />{/if}
-					<SsoPanel
-						bind:fields={ssoFields}
-						status={sso}
-						{readOnly}
-						{userLoaded}
-						loading={loadingSso}
-						loadError={ssoLoadError}
-						onretry={loadSso}
-						saveError={ssoSaveError}
-						saving={savingSso}
-						onsave={saveSso}
-					/>
+					{#await import('#lib/components/organization/SsoPanel.svelte') then { default: Panel }}
+						<Panel
+							bind:fields={ssoFields}
+							status={sso}
+							{readOnly}
+							{userLoaded}
+							loading={loadingSso}
+							loadError={ssoLoadError}
+							onretry={loadSso}
+							saveError={ssoSaveError}
+							saving={savingSso}
+							onsave={saveSso}
+						/>
+					{/await}
 				{/if}
 
 				{#if section === 'scim'}
-					<ScimTokenPanel {readOnly} {userLoaded} />
+					{#await import('#lib/components/organization/ScimTokenPanel.svelte') then { default: Panel }}
+						<Panel {readOnly} {userLoaded} />
+					{/await}
 				{/if}
 
 				{#if section === 'fraud'}
