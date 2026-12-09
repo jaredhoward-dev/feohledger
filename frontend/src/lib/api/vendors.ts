@@ -416,10 +416,39 @@ export interface PortalInviteResult {
 		full_name: string;
 		is_active: boolean;
 		must_change_password: boolean;
+		/** Whether the supplier has chosen a password (absent on an older backend). */
+		password_set?: boolean;
 		last_login_at: string | null;
 		created_at: string;
 	};
 	portal_url: string | null;
+}
+
+/** One supplier-portal login of a vendor (`PortalUserResponse`). */
+export type VendorPortalUser = PortalInviteResult['user'];
+
+/** `GET /api/vendors/{id}/portal-users` — the vendor's portal logins, newest
+ *  first (admin / ap_manager / cfo). */
+export function listVendorPortalUsers(vendorId: string): Promise<VendorPortalUser[]> {
+	return api.get<VendorPortalUser[]>(`/api/vendors/${vendorId}/portal-users`);
+}
+
+/**
+ * `POST /api/vendors/{id}/portal-users/{userId}/reset-password` — admin /
+ * ap_manager. Clears the password (the old one stops working at once), ends
+ * the supplier's portal sessions and emails a single-use set-password link to
+ * the address on file; the link is never in the response (decisions §283). A
+ * mail failure rolls the reset back (503, coded). Audited
+ * `vendor_portal_user.password_reset`.
+ */
+export function resetVendorPortalUserPassword(
+	vendorId: string,
+	vendorUserId: string
+): Promise<PortalInviteResult> {
+	return api.post<PortalInviteResult>(
+		`/api/vendors/${vendorId}/portal-users/${vendorUserId}/reset-password`,
+		{}
+	);
 }
 
 /** `POST /api/vendors/{id}/portal-users` — admin / ap_manager. 409 if a portal

@@ -261,7 +261,7 @@
 			<div class="w9-row">
 				<input
 					type="file"
-					accept=".pdf,.png,.jpg,.jpeg,.tiff"
+					accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff"
 					bind:this={fileInput}
 					onchange={onFileChosen}
 					hidden

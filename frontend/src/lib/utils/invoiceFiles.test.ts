@@ -30,6 +30,12 @@ describe('isInvoiceFile', () => {
 		}
 	});
 
+	it('takes both TIFF spellings — a scanner usually writes `.tif`', () => {
+		for (const name of ['scan.tif', 'SCAN.TIF', 'scan.tiff']) {
+			expect(isInvoiceFile({ name })).toBe(true);
+		}
+	});
+
 	it('refuses a type the pickers would not offer, and a name with no extension', () => {
 		for (const name of ['photo.gif', 'sheet.xlsx', 'README', 'archive.pdf.zip']) {
 			expect(isInvoiceFile({ name })).toBe(false);

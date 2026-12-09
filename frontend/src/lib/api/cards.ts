@@ -79,6 +79,19 @@ export function markCardRebatePaid(rebateId: string): Promise<CardRebate> {
 }
 
 /**
+ * Close one virtual card at the provider, then on our books
+ * (`POST /api/cards/{id}/cancel`, `payment.void`). Provider-first: a 502
+ * `card_cancel_unconfirmed` means nothing was recorded and the card may still
+ * be live. Refused (409, coded) for a spent or cancelled card and for a card a
+ * LIVE payment still names — that one is closed by voiding the payment
+ * (decisions §96, §712). The Cards tab offers it only where the list's
+ * `cancel_refusal` is `null`, the same rule. Writes a `card.cancelled` audit row.
+ */
+export function cancelCard(cardId: string): Promise<{ success: boolean; message: string }> {
+	return api.post<{ success: boolean; message: string }>(`/api/cards/${cardId}/cancel`, {});
+}
+
+/**
  * Mint a virtual card directly for each invoice (`POST /api/cards/generate`,
  * `payment.execute`). **This moves money** — a minted card is spendable — and
  * the server runs every gate a payment run does. `items` are the cards this

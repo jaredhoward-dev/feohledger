@@ -380,7 +380,7 @@ All card endpoints require `admin/manager/cfo` (except the webhook).
 | `GET`  | `/api/cards/dashboard`        | Card spend + rebate KPIs |
 | `POST` | `/api/cards/generate`         | Generate one or more cards (returns the new list) |
 | `GET`  | `/api/cards/{id}/details`     | Card details (includes PAN — Lithic/Nium fetched on demand) |
-| `POST` | `/api/cards/{id}/cancel`      | Cancel/void a card |
+| `POST` | `/api/cards/{id}/cancel`      | Cancel an unspent card no live payment names (`payment.void`; coded 409 `card_cancel_*` otherwise) |
 | `GET`  | `/api/cards/rebates`          | List rebate rows, paginated (`page`/`page_size`, optional `period`). Each row states the `currency` of the card that earned it; `total` is the row count and `total_amount` the whole-set money sum in the org's reporting currency |
 | `POST` | `/api/cards/webhook/{provider}` | (provider-signed) — Lithic/Nium event webhook |
 

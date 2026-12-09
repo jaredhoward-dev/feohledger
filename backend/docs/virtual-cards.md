@@ -183,12 +183,27 @@ lifecycle table. See § Rebate status lifecycle → The UI.
 
 > **What actually ships on the `/payments` Cards tab today**: the dashboard
 > KPIs, the card list, **View Details** (the PAN reveal — `GET /api/cards/
-> {id}/details`, `tests-e2e/payments/card-details-reveal.spec.ts`) and the
-> **Rebates** table with its two transitions. *Send to Vendor*, *Resend* and
-> *Cancel* above are design sketch — the frontend calls neither
-> `POST /api/cards/generate` nor `POST /api/cards/{id}/cancel`.
+> {id}/details`, `tests-e2e/payments/card-details-reveal.spec.ts`), **Generate
+> card** (`POST /api/cards/generate`, decisions §346), **Cancel card** (`POST
+> /api/cards/{id}/cancel`, decisions §712, below) and the **Rebates** table
+> with its two transitions. *Send to Vendor* and *Resend* above are design
+> sketch.
 >
-> **Cancel is deliberately not wired**, and that is not the same gap as the
+> **Cancel card** is offered on a row exactly when its `cancel_refusal` is
+> `null` and the reader holds `payment.void`. `cancel_refusal` is
+> `card_issuance.card_cancel_refusal(status, payment_status)` — the rule the
+> endpoint enforces — so the button appears on an unspent, uncancelled card
+> that no LIVE payment names: a card minted by Generate card (no `Payment` row
+> at all), or one left live behind a payment that was voided, failed or
+> cancelled. A card a live payment names is refused `card_cancel_payment_live`
+> and closed by voiding that payment, as below. A confirmation states that the
+> close is irreversible and that the invoice stays ready for payment; a refusal
+> the list cannot pre-judge (`card_cancel_settlement_refused`,
+> `card_cancel_unconfirmed`) is stated in the dialog in the reader's language.
+> `tests-e2e/payments/card-cancel.spec.ts`.
+>
+> *History — why it was unwired until §712.* **Cancel was deliberately not
+> wired** while every card came from a payment run, and that is not the same gap as the
 > rebate lifecycle was. Every card the app itself can mint comes from the
 > payment run's `virtual_card` leg and therefore has a `Payment` row, and
 > `POST /api/payments/{id}/void` — already on the History tab — is the
@@ -211,6 +226,12 @@ lifecycle table. See § Rebate status lifecycle → The UI.
 > `payment.void` gate, idempotent, audited, moves no money, and 409s on anything
 > still live, so it cannot become the divergent second control §96 refused. See
 > `payments.md` § The outcome is on the response, and so is the remedy.
+>
+> **§96's premise stopped holding with §346**: Generate card mints a card with
+> no `Payment` row, which no void reaches, so such a card could not be closed
+> at all. §712 wires Cancel for exactly the cards no live payment names, and
+> makes the endpoint refuse the rest, so the two controls still never leave
+> the ledger and the card disagreeing.
 
 ### Card Generation in Payment Run
 
@@ -999,10 +1020,12 @@ this applies it to the door that was left open.
 | `ap_manager` | allowed | **403** |
 | `ap_clerk` | 403 | 403 |
 
-Nothing in the UI regresses: the route is deliberately unwired (`docs/decisions.md`
-§96 — see the note under § Card Generation in Payment Run), so the supported
-remedy for a live card behind a voided payment remains
-`POST /api/payments/{id}/void/retry-card-cancel`. Pinned by
+Nothing in the UI regressed: the route was unwired then (`docs/decisions.md`
+§96). Since §712 the Cards tab offers it to `payment.void` holders, on a card no
+live payment names — see the note under § Card Generation in Payment Run. The
+void's own remedy for a live card behind a voided payment remains
+`POST /api/payments/{id}/void/retry-card-cancel`; this route acts the same on
+that card. Pinned by
 `tests/test_sod_endpoint_wiring.py::test_card_cancel_narrows_ap_manager_by_design`
 and `::test_every_card_closing_route_gates_on_payment_void`.
 
@@ -1024,6 +1047,24 @@ otherwise stay `False` (fail-safe). This cleanly resolves the retry case where a
 first cancel closed the card at the provider but the DB write failed and AP
 retries — the second attempt confirms and marks the row cancelled instead of
 erroring.
+
+**A card a LIVE payment names is refused** (`409 card_cancel_payment_live`,
+`params.payment_id`; decisions §712): a run's card leg books its payment
+`completed` at mint, and closing the card alone would leave that payment and
+its invoice claiming money is in flight on a dead rail. Void the payment — it
+closes the card too. The check reads the minting payment
+(`virtual_cards.payment_id`) after the card row lock, and runs after the
+refused-settlement check, whose sentence is the one to act on when both apply.
+Closing such an unspent run card through the void opens the settled-void
+hold (the run booked the payment `completed` at mint; `payments.md`): that
+cost is accepted in §712. And because the button now reaches generated cards
+routinely, a `virtual_card` run converging on one re-reads it `FOR UPDATE`
+and fails `card_issuance_conflict` if a cancel landed first, rather than
+booking a payment on a closed card.
+Every refusal here is coded (`card_cancel_spent` with `params.status`,
+`card_cancel_already_cancelled`, `card_cancel_settlement_refused`,
+`card_cancel_payment_live`, and the 502 `card_cancel_unconfirmed`), so the web
+client states it in the reader's language.
 
 A **charged / completed** card cannot be cancelled (`409`) — the funds have
 moved and no provider can un-spend them. That is the single most important

@@ -31,12 +31,19 @@ export const LOGIN_REASON_PARAM = 'reason';
 
 const REASON_OTHER_WORKSPACE = 'other_workspace';
 const REASON_WORKSPACE_CLOSED = 'workspace_closed';
+const REASON_LEFT_WORKSPACE = 'left_workspace';
 const REASON_IDLE = 'idle';
 
 /** Where an administrator lands after closing their workspace
  *  (`components/organization/CloseWorkspacePanel.svelte`): this host's sign-in
  *  page, which says the workspace is gone and that its addresses are free. */
 export const WORKSPACE_CLOSED_LOGIN_PATH = `/login?${LOGIN_REASON_PARAM}=${REASON_WORKSPACE_CLOSED}`;
+
+/** Where a person lands after leaving this workspace (`POST
+ *  /api/auth/memberships/leave`, `components/profile/LeaveWorkspacePanel.svelte`):
+ *  this host's sign-in page, which says they left and that their account and
+ *  other workspaces are unchanged. This workspace's sessions are already ended. */
+export const LEFT_WORKSPACE_LOGIN_PATH = `/login?${LOGIN_REASON_PARAM}=${REASON_LEFT_WORKSPACE}`;
 
 /** Whether a refused response ends the session, and why; `null` when it
  *  does not (any other 403, a 404, a 409…). */
@@ -109,6 +116,8 @@ export function loginNoticeKey(params: Pick<URLSearchParams, 'get'>): MessageKey
 			return 'auth.login.signedOutOtherWorkspace';
 		case REASON_WORKSPACE_CLOSED:
 			return 'auth.login.workspaceClosed';
+		case REASON_LEFT_WORKSPACE:
+			return 'auth.login.leftWorkspace';
 		case REASON_IDLE:
 			return 'auth.login.signedOutIdle';
 		default:

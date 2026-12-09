@@ -15,7 +15,7 @@ import mimetypes
 import re
 from pathlib import Path
 
-from app.services.storage import ALLOWED_CONTENT_TYPES
+from app.services.storage import ALLOWED_CONTENT_TYPES, CONTRACT_CONTENT_TYPES
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 ACCEPT_TS = REPO_ROOT / "frontend" / "src" / "lib" / "utils" / "invoiceFiles.ts"
@@ -37,6 +37,7 @@ _BROWSER_TYPES = {
     ".png": {"image/png"},
     ".jpg": {"image/jpeg"},
     ".jpeg": {"image/jpeg"},
+    ".tif": {"image/tiff"},
     ".tiff": {"image/tiff"},
     ".xml": {"application/xml", "text/xml"},
 }
@@ -71,3 +72,43 @@ def test_every_invoice_picker_uses_the_shared_list() -> None:
         text = (REPO_ROOT / rel).read_text()
         assert "accept={INVOICE_FILE_ACCEPT}" in text, rel
         assert 'accept=".pdf' not in text, f"{rel} restates the accepted types"
+
+
+# The other document pickers whose server list is MIME-based: each states its
+# own `accept`, and each extension it offers must map to a type its upload
+# takes. The expense picker offered `.heic` / `.webp`, which the receipt upload
+# (invoice-grade types) refused after the file was chosen; and every picker
+# listed `.tiff` but not `.tif`, the spelling most scanners write, though the
+# browser sends `image/tiff` for both.
+_OTHER_PICKERS = {
+    "frontend/src/lib/components/modals/ExpenseModal.svelte": ALLOWED_CONTENT_TYPES,
+    "frontend/src/lib/components/modals/VendorTaxModal.svelte": ALLOWED_CONTENT_TYPES,
+    "frontend/src/lib/components/modals/ContractModal.svelte": CONTRACT_CONTENT_TYPES,
+}
+_WORD_TYPES = {
+    ".doc": {"application/msword"},
+    ".docx": {"application/vnd.openxmlformats-officedocument.wordprocessingml.document"},
+}
+
+
+def _literal_accepts(rel: str) -> list[list[str]]:
+    text = (REPO_ROOT / rel).read_text()
+    found = re.findall(r'accept="(\.[^"]*)"', text)
+    assert found, f"{rel}: no extension accept list found"
+    return [lst.split(",") for lst in found]
+
+
+def test_every_other_document_picker_offers_only_what_its_upload_takes() -> None:
+    known = {**_BROWSER_TYPES, **_WORD_TYPES}
+    for rel, server in _OTHER_PICKERS.items():
+        for exts in _literal_accepts(rel):
+            for ext in exts:
+                assert ext in known, f"{rel}: {ext} is not a type any upload takes"
+                assert known[ext] <= server, f"{rel}: {ext}"
+
+
+def test_every_picker_offering_tiff_offers_both_spellings() -> None:
+    lists = [_accept()] + [exts for rel in _OTHER_PICKERS for exts in _literal_accepts(rel)]
+    for exts in lists:
+        if ".tiff" in exts or ".tif" in exts:
+            assert {".tif", ".tiff"} <= set(exts), exts

@@ -498,10 +498,17 @@ async def delete_tenant(
     between its checks and the delete; deleting that row from any OTHER session
     would wait on its own lock. The ERP grant's provider call is then queued
     for after that commit (``post_commit``), so the returned result reads
-    :data:`GRANT_REVOKE_AFTER_COMMIT` until the provider answers.
+    :data:`GRANT_REVOKE_AFTER_COMMIT` until the provider answers. The plan,
+    with its refusals, is read on that transaction too: it must judge the rows
+    the caller locked and may already have changed (a closure re-homes the
+    accounts other workspaces still use before it gets here, decisions §713),
+    not the last committed state.
     """
-    async with control_session_factory() as session:
-        plan = await _load_plan(session, slug)
+    if control_session is not None:
+        plan = await _load_plan(control_session, slug)
+    else:
+        async with control_session_factory() as session:
+            plan = await _load_plan(session, slug)
 
     if dry_run:
         return TenantDeletionResult(

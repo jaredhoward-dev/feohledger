@@ -347,7 +347,7 @@
 			{#if claimEditable}
 				<input
 					type="file"
-					accept=".pdf,.png,.jpg,.jpeg,.tiff,.heic,.webp"
+					accept=".pdf,.png,.jpg,.jpeg,.tif,.tiff"
 					bind:this={fileInput}
 					onchange={onFilePick}
 					hidden

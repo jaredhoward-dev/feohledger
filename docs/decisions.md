@@ -38787,3 +38787,152 @@ fix is in `docs/followups.md`); a non-English visitor's first frame of a
 public page is English; and the router must be applied after the first
 release that ships `home.html`, or the apex's `/` is a 404 (the PR names the
 order). Search Console / Bing Webmaster verification is an owner step.
+
+---
+
+## 712. A card no live payment names can be cancelled from the Cards tab; one a live payment names cannot be cancelled on its own (amends §96)
+
+§96 left `POST /api/cards/{id}/cancel` unwired because every card the app
+minted came from a payment run's card leg, whose `Payment` the void reverses
+while it closes the card. §346 then wired Generate card, which mints a card
+with no `Payment` row. No void reaches such a card, so once issued it could not
+be closed from the app at all: a bearer-spendable card for an invoice someone
+had decided not to pay that way (a help-centre audit found it).
+
+- **The rule is one function**, `card_issuance.card_cancel_refusal(status,
+  payment_status)`: refused when the card is spent (`card_cancel_spent`),
+  already cancelled (`card_cancel_already_cancelled`), or minted for a payment
+  that is still LIVE, meaning any status outside `LIVE_PAYMENT_TERMINAL_STATUSES`
+  (`card_cancel_payment_live`). The endpoint raises from it. The card list
+  carries it on each row as `cancel_refusal`, plus `payment_id`, so the button
+  is offered exactly where the endpoint would act.
+- **The endpoint now refuses a card a live payment names.** That was §96's
+  objection to the button. Closing it alone would leave the payment and its
+  invoice saying money is in flight on a dead rail, so the endpoint now refuses
+  what the UI does not offer, instead of only being unwired. A card left live
+  behind a voided, failed or cancelled payment may be cancelled here. That is
+  the same act as the void's `retry-card-cancel`, and the books already
+  agree.
+- **Order of refusals:** status, then the refused settlement (§562), then the
+  live payment. Where a refused settlement and a live payment both apply, the
+  void would not close the card either, so "reconcile first" is the sentence
+  to act on.
+- **Every refusal is coded**, including the provider's 502
+  (`card_cancel_unconfirmed`), and the web client states each one in all six
+  locales.
+- **UI:** a Cancel card row action for holders of `payment.void` (the
+  endpoint's gate, §132), with a confirm dialog that says the close is
+  irreversible and that the invoice stays ready for payment. Errors stay in the
+  dialog, because an unconfirmed close means the card may still be live. The
+  list is re-read after every attempt.
+
+Money path. The provider-first ordering, the `FOR UPDATE` card lock and the
+idempotent adapter close are unchanged. The `card.cancelled` audit row now also
+carries `via: card_cancel` and the minting `payment_id`, as the void's card leg
+does. The minting payment's status is read after the card lock, and the void
+takes the same lock, so a void cannot run between the check and the provider
+call.
+
+**A review of this change found a race the button made reachable**, and it is
+fixed here. A `virtual_card` run converging on an existing card
+(`_execute_single_payment`, the card a Generate card minted) read it unlocked.
+A hand cancel committed after that read was invisible to the run: its link
+update waited out the cancel's lock, and the payment was then booked
+`completed`, with the invoice `payment_scheduled`, on a card the provider had
+closed. The vendor was never paid. The converge now re-reads the card
+`FOR UPDATE` (invoice, then card, the void's order) and fails the payment
+`card_issuance_conflict` when the card is `cancelled`. That is the same
+outcome as losing the mint race to a cancelled card.
+`test_payment_run_live_card_claim.py::test_a_card_cancelled_while_a_run_converges_on_it_is_not_booked_paid`
+pins it.
+
+**Accepted cost.** A run's card leg books its payment `completed` at mint,
+before any charge, so an unspent run card is always behind a live payment.
+Its only exit is the payment void, and a void of a `completed` payment opens
+the settled-void hold (§646), which a second person clears. That is §96's
+choice unchanged, so §712 keeps it. Letting the hold skip an unspent card's
+void would be a separate decision. Pinned in `test_card_cancel_provider_guard.py`
+(live vs finished payment, coded refusals, the list and the endpoint agreeing),
+`test_card_settlement_refused.py` (a run card is refused while its leg is
+live and cancels once it is voided), `codedRefusals.test.ts`, and
+`tests-e2e/payments/card-cancel.spec.ts`.
+
+Rejected: offering Cancel on a run card and letting it void the payment too.
+That is the void with a second entry point, and its reason, rail and
+settled-void rules live on the History tab. Rejected too: a client-side status
+list. A restated rule drifts, and it would have offered the button on run cards.
+
+---
+
+## 713. Closing a workspace keeps an account that another workspace also uses, and the closing text says what closing deletes (amends §306)
+
+§306's text predates #614. The Close workspace panel said that closing deletes
+"every user account in it" and frees its users' addresses "so they can be added
+to another workspace". Since §703 an address that has an account elsewhere is
+invited rather than refused, and one account can belong to several workspaces.
+A help-centre audit found the sentence stale. Reading what the closure does
+also found a defect behind it.
+
+- **The defect.** `tenant_deletion.delete_tenant` deletes the accounts homed in
+  the workspace, so it refuses (`SharedAccountError`, §698) when one of them
+  also belongs to another workspace. The self-service closure handed it exactly
+  that case: an owner who signed up here and later joined or created another
+  workspace with the same address, or a member this workspace removed who had
+  done the same. The preflight said "closable". The closure then failed
+  part-way with `ClosureIncomplete`, after it had written its `started` row and
+  sealed the trail, and every retry failed the same way.
+- **The fix.** Before the deletion, in the transaction that already holds those
+  accounts' row locks, `workspace_closure._rehome_shared_accounts` ends each
+  such account's place here through `memberships.remove_membership`. That is
+  the same act as leaving: the account is re-homed to its oldest other
+  membership and an account-level delegation is cleared. The deletion then
+  removes the workspace and the memberships in it, but not those accounts.
+  `delete_tenant`'s refusal stays for the operator's own script, where someone
+  should look first. A self-service closure has nobody else's account left to
+  decide about, because another active member blocks it (`other_users`).
+  `delete_tenant` now reads its plan, and with it that refusal, on the
+  caller's transaction when it is given one, instead of a fresh session that
+  saw only the last committed state.
+- **The text, in all six locales:** closing deletes the workspace's records,
+  documents, settings and everyone's membership in it. An account that belongs
+  only to this workspace is deleted with it, which frees its address. An
+  account that also belongs elsewhere is kept with its sign-in and its other
+  workspaces, and only its access to this one ends. `docs/self-service-signup.md`
+  and `docs/user-management.md` say the same.
+
+Pinned in `test_workspace_closure.py::test_an_owner_who_also_belongs_elsewhere_keeps_their_account`.
+
+---
+
+## 714. A member leaves a workspace from their profile; the page offers it to everyone but the owner and states every refusal (#614 Phase 3 UI)
+
+`POST /api/auth/memberships/leave` (§703) had no screen: a person who
+accepted an invitation by mistake, or whose client relationship ended, could
+not leave the workspace without asking an admin. A help-centre audit found
+the gap.
+
+- **Where:** Profile → Account, as a card under the account details. Leaving
+  is about the account, so it does not get its own rail entry.
+- **What it says first:** only this workspace's access ends. The account, its
+  sign-in and its other workspaces stay as they are, the work done here stays
+  in this workspace's records, and coming back takes a new invitation.
+- **Mirrors what the page can know:** the owner (`/me`'s `is_owner`) gets
+  "transfer ownership first" and no button. The page cannot know in advance
+  that this is the account's only workspace or that the person is its last
+  admin. Those come back as coded refusals, and `ui/AccountStepUpDialog`
+  states each one in the reader's language and stays open. The last-admin 409
+  and the audit-trail 503 were plain English and are now coded
+  (`membership_leave_last_admin`, `membership_leave_unrecorded`). A count of
+  memberships on `/me` was rejected: it would add a query to every page load
+  for one panel, and the refusal is already exact.
+- **Proof:** the account step-up (`membership_leave`), as the endpoint
+  requires.
+- **After:** the server has already ended this workspace's sessions, so the
+  page clears its token and goes to `/login?reason=left_workspace`. That page
+  says what happened and links the workspace-address lookup, because the
+  person's other workspaces are on other hosts.
+
+Tests: `test_membership_invitations_reviews.py` (the two new codes, and
+nothing ends), `codedRefusals.test.ts` (every `MEMBERSHIP_LEAVE_*` constant is
+stated in six locales), `sessionRejection.test.ts`,
+`tests-e2e/auth/leave-workspace.spec.ts`.

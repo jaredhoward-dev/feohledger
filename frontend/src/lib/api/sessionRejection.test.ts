@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
 	loginNoticeKey,
+	LEFT_WORKSPACE_LOGIN_PATH,
 	loginPathFor,
 	ownWorkspaceSignInUrl,
 	revokeRejectedSession,
@@ -97,6 +98,12 @@ describe('the /login round trip', () => {
 	it('says the workspace is gone after an administrator closed it', () => {
 		expect(loginNoticeKey(new URL(`http://x${WORKSPACE_CLOSED_LOGIN_PATH}`).searchParams)).toBe(
 			'auth.login.workspaceClosed'
+		);
+	});
+
+	it('says the person left after leaving this workspace', () => {
+		expect(loginNoticeKey(new URL(`http://x${LEFT_WORKSPACE_LOGIN_PATH}`).searchParams)).toBe(
+			'auth.login.leftWorkspace'
 		);
 	});
 

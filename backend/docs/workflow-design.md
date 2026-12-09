@@ -93,7 +93,7 @@ Every engine 409 is a coded refusal (`api/refusals.coded_refusal`), so a client 
 
 **Endpoint:** `POST /api/invoices/upload` (multipart/form-data)
 
-1. Accept file upload (PDF, PNG, JPEG, TIFF — max 25 MB).
+1. Accept file upload (PDF, PNG, JPEG, TIFF as `.tif` or `.tiff` — max 25 MB).
 2. Store file in S3/MinIO under `{organization_id}/{invoice_id}/{filename}`.
 3. Create the Invoice record with `status=new` and placeholder fields (`invoice_number="PENDING"`, `amount=0`). Populate `file_key` and `file_url`.
 4. Create a WorkflowInstance and the first WorkflowStep (`type=extraction`).

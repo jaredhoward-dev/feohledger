@@ -1796,6 +1796,70 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 	});
 
+	it('states every card-cancel refusal the backend defines, in every shipped locale', () => {
+		const codes = [
+			...new Set(
+				[
+					// The `CARD_CANCEL_* = "…"` constants: the void's outcome tags
+					// (`card_cancel_rejected`, …) are audit values, not refusals.
+					...backendSource('services/card_issuance.py').matchAll(
+						/^CARD_CANCEL_[A-Z_]+ = "(card_cancel_[a-z_]+)"/gm
+					),
+					...backendSource('api/cards.py').matchAll(/^CARD_CANCEL_[A-Z_]+ = "(card_cancel_[a-z_]+)"/gm)
+				].map((x) => x[1])
+			)
+		].sort();
+		expect(codes).toEqual([
+			'card_cancel_already_cancelled',
+			'card_cancel_payment_live',
+			'card_cancel_settlement_refused',
+			'card_cancel_spent',
+			'card_cancel_unconfirmed'
+		]);
+		for (const code of codes) {
+			const params = code === 'card_cancel_spent' ? { status: 'charged' } : {};
+			for (const [locale, messages] of LOCALES) {
+				const out = localizeApiDetail(
+					detail(code, params),
+					translator(messages as Record<string, string>, locale)
+				);
+				expect(out, `${locale} ${code}`).toBeTruthy();
+				expect(out, `${locale} ${code}`).not.toContain('{');
+				expect(out).not.toBe('server English');
+			}
+		}
+		// The spent card's status is named by its label, never the raw value.
+		expect(codedRefusalText('card_cancel_spent', { status: 'completed' }, enT)).toContain(
+			en['payments.cardStatus.completed']
+		);
+	});
+
+	it('states every leave-workspace refusal the backend defines, in every shipped locale', () => {
+		const codes = [
+			...backendSource('api/memberships.py').matchAll(
+				/^MEMBERSHIP_LEAVE_[A-Z_]+ = "(membership_leave_[a-z_]+)"/gm
+			)
+		]
+			.map((x) => x[1])
+			.sort();
+		expect(codes).toEqual([
+			'membership_leave_last_admin',
+			'membership_leave_only_workspace',
+			'membership_leave_unrecorded'
+		]);
+		// The owner's refusal comes from `services/workspace_owner.py`.
+		for (const code of [...codes, 'workspace_owner_protected']) {
+			for (const [locale, messages] of LOCALES) {
+				const out = localizeApiDetail(
+					detail(code),
+					translator(messages as Record<string, string>, locale)
+				);
+				expect(out, `${locale} ${code}`).toBeTruthy();
+				expect(out).not.toBe('server English');
+			}
+		}
+	});
+
 	it('names the invoice status, the exception type and the vendor status by their labels', () => {
 		expect(codedRefusalText('card_skip_not_payable', { status: 'ready_for_review' }, enT)).toContain(
 			`(this one is ${EN_ALL['invoices.status.readyForReview']})`
