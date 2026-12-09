@@ -1,5 +1,13 @@
-"""A person leaving one workspace of their own accord — #614 Phase 3,
-``docs/decisions.md`` §703.
+"""A person's own workspaces: the list, and leaving one — #614 Phases 3 and
+4, ``docs/decisions.md`` §703, §NEW-A-1.
+
+``GET /api/auth/memberships`` lists the workspaces the signed-in ACCOUNT may
+act in, for the workspace switcher and the profile page. It is an account
+fact, so only a session the account itself established is told it: a session
+a workspace's identity provider established is answered with the current
+workspace alone, in the same shape (see `list_my_workspaces`).
+
+Leaving (#614 Phase 3, §703):
 
 Once an account can belong to several workspaces, its owner must be able to
 leave one (an invitation accepted by mistake, a client relationship that
@@ -32,7 +40,7 @@ from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.auth import require_account_step_up
+from app.api.auth import require_account_step_up, session_is_own_proof, workspace_sign_in_url
 from app.api.deps import get_current_user
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
@@ -47,7 +55,7 @@ from app.services.admin_lockout import (
     role_names_for,
 )
 from app.services.audit_dispatch import record_auth_audit_or_raise
-from app.services.memberships import membership_count, remove_membership
+from app.services.memberships import active_memberships, membership_count, remove_membership
 from app.services.rate_limit import check_rate_limit
 from app.services.session_management import revoke_membership_sessions
 from app.tenant import get_tenant
@@ -61,6 +69,107 @@ MEMBERSHIP_LEAVE_LAST_ADMIN = "membership_leave_last_admin"
 #: The leave could not be written to the workspace's audit trail, so nothing
 #: changed; retry.
 MEMBERSHIP_LEAVE_UNRECORDED = "membership_leave_unrecorded"
+
+
+#: `GET /auth/memberships` calls per membership per minute. The switcher reads it
+#: when opened; this only stops a loop.
+MEMBERSHIP_LIST_RATE_LIMIT_PER_MINUTE = 30
+#: The most workspaces the list returns (the current one, then oldest first).
+MEMBERSHIP_LIST_MAX = 50
+
+
+class WorkspaceMembershipResponse(BaseModel):
+    """One workspace the signed-in account may act in."""
+
+    #: The workspace's display name and its slug (what a client sends as
+    #: `X-Tenant-Slug` when it signs in there).
+    name: str
+    slug: str
+    #: The workspace's sign-in page on the platform host, the account's
+    #: address prefilled (`api/auth.workspace_sign_in_url`); null when the
+    #: deployment configures no tenant URL. Entering another workspace is
+    #: always a sign-in on that page: there is no token exchange.
+    sign_in_url: str | None
+    #: True for the workspace this session acts in. Exactly one entry.
+    current: bool
+    #: Whether the account is that workspace's owner.
+    is_owner: bool
+    #: The role names held in the CURRENT workspace; always empty for every
+    #: other entry. What someone may do elsewhere is that workspace's to say,
+    #: once they have signed in there.
+    role_names: list[str]
+
+
+@router.get("", response_model=list[WorkspaceMembershipResponse])
+async def list_my_workspaces(
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+) -> list[WorkspaceMembershipResponse]:
+    """The workspaces the signed-in account may act in: the current one first,
+    then the others, oldest membership first.
+
+    Listed: a membership in force in a workspace that still exists. Not
+    listed: one a workspace has ended, a pending invitation (the invitation
+    flow has its own screens), a closed workspace (its row is gone).
+
+    **Who is told.** The list of a person's workspaces belongs to the person.
+    A session signed in with the account's own password (and second factor
+    where one is due, `session_is_own_proof`) gets all of them. Any other
+    session (one this workspace's identity provider established, since that
+    workspace's admin controls the IdP and can have it assert any address) is
+    answered with the current workspace ALONE, in exactly the same shape, so
+    "there are no others" and "the others are not shown to this session"
+    cannot be told apart (#614 Security items 1 and 4).
+    """
+    await check_rate_limit(
+        "membership_list",
+        limit=MEMBERSHIP_LIST_RATE_LIMIT_PER_MINUTE,
+        window_seconds=60,
+        # Per membership, not per account: a session in one workspace cannot
+        # spend the budget of the same person's session in another.
+        subject=f"{user.id}:{org.id}",
+    )
+    current = user.membership
+    entries = [
+        WorkspaceMembershipResponse(
+            name=org.name,
+            slug=org.slug,
+            sign_in_url=workspace_sign_in_url(org, email=user.email),
+            current=True,
+            is_owner=org.owner_membership_id == current.id,
+            role_names=sorted(role.name for role in current.roles),
+        )
+    ]
+    if not await session_is_own_proof(db, user):
+        return entries
+    others = [m for m in await active_memberships(db, user.id) if m.id != current.id]
+    others = others[: MEMBERSHIP_LIST_MAX - 1]
+    if not others:
+        return entries
+    orgs = {
+        o.id: o
+        for o in (
+            await db.execute(
+                select(Organization).where(Organization.id.in_([m.organization_id for m in others]))
+            )
+        ).scalars()
+    }
+    for membership in others:
+        other = orgs.get(membership.organization_id)
+        if other is None:
+            continue
+        entries.append(
+            WorkspaceMembershipResponse(
+                name=other.name,
+                slug=other.slug,
+                sign_in_url=workspace_sign_in_url(other, email=user.email),
+                current=False,
+                is_owner=other.owner_membership_id == membership.id,
+                role_names=[],
+            )
+        )
+    return entries
 
 
 class LeaveRequest(BaseModel):

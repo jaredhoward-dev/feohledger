@@ -2896,7 +2896,16 @@ async def session_is_own_proof(db: AsyncSession, user: User) -> bool:
     enrolled one, or this workspace began requiring it): the test
     `_renewal_refusal` applies to the same session.
     """
-    method = await session_method(user.id, getattr(user, "session_jti", None))
+    try:
+        method = await session_method(user.id, getattr(user, "session_jti", None))
+    except Exception as exc:  # noqa: BLE001
+        # The session store cannot say how this session signed in. Requests
+        # keep authenticating through a store outage (the blocklist check is
+        # skipped, `docs/authentication.md` § Failure mode), so this must not
+        # turn an account-level read into a 500, and it must not guess:
+        # nothing recorded means not the account's own proof.
+        logger.warning("Session method unreadable (user=%s): %s", user.id, type(exc).__name__)
+        return False
     if not is_own_proof_method(method):
         return False
     if method == "password" and settings.mfa_enabled:

@@ -230,6 +230,43 @@ those two callers, pinned by `tests/test_membership_writers.py`). Detail:
 [`user-management.md`](user-management.md) § Adding someone who already has an
 account elsewhere.
 
+### Your workspaces (`GET /api/auth/memberships`)
+
+The workspace switcher and the profile page read the signed-in account's
+workspaces from `GET /api/auth/memberships` (`api/memberships.py`,
+[decisions.md](decisions.md) §NEW-A-1). Each entry is `{name, slug,
+sign_in_url, current, is_owner, role_names}`: the current workspace first, then
+the others, oldest membership first, at most 50. `role_names` is filled for the
+**current** workspace only and is `[]` for every other one: what someone may do
+elsewhere is that workspace's to say once they have signed in there. Listed: a
+membership in force, in a workspace that still exists. Not listed: a membership
+a workspace has ended, a pending invitation (the invitation flow has its own
+screens), a closed workspace. `sign_in_url` is on the platform host
+(`api/auth.workspace_sign_in_url`), never on a custom domain a workspace's
+admin registered: one accepted invitation is enough to be a member of a
+workspace, and its admin chooses its name and its custom domain, so a list
+inside the product's own screen links only where the platform routes.
+
+There is **no switch endpoint**. Entering another workspace is a sign-in on
+that workspace's own page, meeting its own requirements; the list only says
+where those pages are. `/api/auth/me` deliberately does not carry a count
+(§714).
+
+**Who is told.** The list is the person's, not any one workspace's. Only a
+session the account itself established gets all of it: the session's own
+record (written at sign-in, `session_management.session_method`) must say
+`password` or `password+mfa:<factor>`, and a bare `password` session stops
+counting once a sign-in would demand a second factor
+(`api/auth.session_is_own_proof`). Every other session is answered with the
+**current workspace alone, in exactly the same shape**: one established by the
+workspace's identity provider (`sso:` / `saml:`), one that is not tracked, one
+with no method recorded. Workspace A's admin controls A's IdP and can have it
+assert any address; the session that yields speaks for the membership in A and
+learns nothing else about the person (#614 Security items 1 and 4). Because
+the shape is the same, "there are no other workspaces" and "they are not shown
+to this session" cannot be told apart. Per-account rate limit: 30 a minute.
+Tests: `backend/tests/test_my_workspaces.py`.
+
 ### Signing in on another workspace's page is refused
 
 An email names one account in one organization, so login used to mint that
@@ -268,6 +305,50 @@ never repeats the URL: it carries the address as a percent-encoded `?email=`,
 which is unreadable in prose; the server's English fallback follows the same
 rule. Reasoning: [decisions.md](decisions.md) §288. Test:
 `backend/tests/test_email_identity_case.py::test_signing_in_on_another_workspaces_page_is_refused`.
+
+**An account in several workspaces: the picker (#614 Phase 4, decisions
+§NEW-A-2).** The refusal always carries `params.workspaces`, a list of
+`{name, sign_in_url}`, and what it holds depends on the account, never on the
+page:
+
+| The account has | `params.sign_in_url` | `params.workspaces` |
+|---|---|---|
+| one workspace | its sign-in page (above) | `[]` |
+| several, and **no** second factor | `null` | each workspace the password opens, oldest membership first, at most 50 |
+| several, and TOTP or a passkey | `null` | `[]` |
+
+"The password opens" leaves out a workspace that requires a second factor of
+its members or has closed password sign-in for single sign-on: the password
+alone does not get in there, so the password alone does not name it. An
+account with a second factor is shown nothing on the password alone, exactly as
+before the picker: the person chose not to let a password speak for the
+account, and the list of an accounting firm's clients is what a stolen password
+should not buy. They sign in on a workspace's own page, or ask for their
+workspaces by email (`POST /api/workspace-lookup`, which mails every one).
+Links in the list are on the platform host (`api/auth.workspace_sign_in_url`,
+see § Your workspaces). Nothing here is reachable without the correct
+password: a wrong password, an unknown address and a deactivated account are
+the same `401` they were, by the same sequence of awaited steps. Tests:
+`backend/tests/test_workspace_picker.py`.
+
+**Whose audit trail a failed sign-in is written to (#614 Phase 5, decisions
+§NEW-A-4).** `api/auth._account_event_workspace` decides, for a failed
+password sign-in (`bad_password`, `inactive`, `no_password`) and for a
+forgot-password request:
+
+- on a page of a workspace the account is an **active member** of: that
+  workspace's trail (and the reset link is that workspace's). No other
+  workspace the person belongs to hears of it;
+- on any other page: the account's **oldest active workspace**, as before, and
+  never the page's workspace, which holds no such member and must not learn
+  the address exists elsewhere (§291). The `wrong_workspace` row above follows
+  the same rule;
+- an account every workspace has removed: its home workspace. An unknown
+  address: nowhere.
+
+The page's workspace is read from the request alone
+(`api/auth._page_workspace`), for every address and before the credential
+checks, so a known and an unknown address still cost the same round trips.
 
 **Recovery for a token that is already there.** A token for another workspace
 can still reach a page some other way (one issued before this refusal, a renamed
@@ -561,7 +642,9 @@ Every successful login, MFA verify, and SSO callback **also** registers the newl
 
 ### Concurrent session limit
 
-Configured by `FEOH_MAX_CONCURRENT_SESSIONS` (default `5`; set to `0` to disable). On each login, `track_session` adds the JTI and — if the user is over the cap — evicts the oldest entries and adds them to the blocklist. The evicted sessions stop authenticating on their next request.
+Configured by `FEOH_MAX_CONCURRENT_SESSIONS` (default `5`; set to `0` to disable). On each login, `register_session` adds the JTI and — if the user is over the cap — evicts the oldest entries and adds them to the blocklist. The evicted sessions stop authenticating on their next request.
+
+**The cap counts per membership** (#614 Phase 5, [decisions.md](decisions.md) §NEW-A-5): only sessions recorded for the same workspace as the new one compete for its slots (`session_management._evict_over_cap`), so signing in to one workspace never evicts a session in another. One account may therefore hold up to the cap in each workspace it belongs to. A session recorded with no workspace (the supplier portal's, under vendor-user ids) competes only with its own kind, which is the old behaviour there.
 
 ### Forced logout on role change
 
@@ -595,9 +678,11 @@ The threat model throughout this document is a **leaked or stolen access token**
 
 | Endpoint | What it does |
 |---|---|
-| `GET /api/auth/sessions` | The caller's own live sessions, newest first — JTI, sign-in time, expiry, IP, device label, method, and `current: true` on the session making the request. |
-| `DELETE /api/auth/sessions/{jti}` | Ends one of them. `404` when the JTI isn't in the caller's set — the same answer for "belongs to someone else" and "already gone", so it can't be used to probe whether a JTI is live elsewhere. |
-| `POST /api/auth/sessions/revoke-others` | Signs out everywhere except the current session. Idempotent — `revoked: 0` when nothing else is signed in. |
+| `GET /api/auth/sessions` | The caller's own live sessions **in this workspace**, newest first — JTI, sign-in time, expiry, IP, device label, method, and `current: true` on the session making the request. |
+| `DELETE /api/auth/sessions/{jti}` | Ends one of them. `404` when the JTI isn't in the caller's set **for this workspace** — the same answer for "belongs to someone else", "already gone" and "acts in another of the account's workspaces", so it can't be used to probe whether a JTI is live elsewhere. |
+| `POST /api/auth/sessions/revoke-others` | Signs out everywhere **in this workspace** except the current session. Idempotent — `revoked: 0` when nothing else is signed in. With the body `{"scope": "account"}`: every other session of the account in **every** workspace, for a session the account itself established; otherwise `403` `account_proof_required`. |
+
+**All three act through the session's membership** (#614 Phase 5, [decisions.md](decisions.md) §NEW-A-5). A session sees and ends only the sessions that act in its own workspace, so one established by workspace A's identity provider never sees or ends the same person's sessions in B. A record with no workspace stored (signed in before it was recorded) is shown and revocable from every workspace, the rule `revoke_membership_sessions` already applies: a live session nobody can see or revoke is the failure this surface exists to prevent. The account-wide sign-out (`scope: "account"`) asks for the account's own proof (`api/auth.session_is_own_proof`, § Your workspaces); the refusal depends only on how the asking session signed in, never on what other workspaces exist. Someone who signs in only through an identity provider ends their sessions workspace by workspace; an operator or admin force-logout, a password reset and erasure still end everything (`revoke_user_sessions`). An account-wide revocation writes one `auth.session.revoked` row **per workspace**, each carrying the count of that workspace's own sessions, so no trail says how many sessions the person held elsewhere. Tests: `backend/tests/test_membership_sessions.py`.
 
 Every operation is keyed on `user.id`, so membership in the caller's own set **is** the authorization check: a JTI from another account is unreachable, not merely refused. Revoking blocklists the JTI (the token stops authenticating on its next request), it does not merely forget it.
 
@@ -619,10 +704,12 @@ supplier portal it was worse: there is no `/sessions` surface at all, so a
 vendor had no way to end a stolen portal session.
 
 `POST /api/auth/change-password` and the `password` branch of
-`PATCH /api/auth/me` now call `revoke_other_sessions(user.id, <caller's jti>)`
+`PATCH /api/auth/me` now call `revoke_other_account_sessions(user.id, <caller's jti>)`
 after the commit — sparing the caller's own session, so they are not logged out
 of the tab they just used — and write the existing PII-free
-`auth.session.revoked` audit row. That row is the logout's, not the change's:
+`auth.session.revoked` audit row. The password is the account's, so this ends
+its other sessions in **every** workspace, and each workspace's trail gets its
+own row with its own count (§NEW-A-5). That row is the logout's, not the change's:
 the change itself writes `auth.password.changed` first (`{via, forced}`), so the
 trail can say when an owner set the credential they sign in with (#566). `POST /api/portal/auth/change-password`
 blocklists the vendor's current JTI and its tracked siblings.
@@ -808,7 +895,7 @@ Action names:
 | Successful password login | `auth.login.success` |
 | Failed password login (bad password / no password) | `auth.login.failure` |
 | Logout | `auth.logout` |
-| Self-service session revoke (one, or everywhere else) | `auth.session.revoked` — PII-free, records only `{scope: "single"\|"others", revoked: <count>}` |
+| Self-service session revoke (one, everywhere else in this workspace, or account-wide) | `auth.session.revoked` — PII-free, records only `{scope: "single"\|"others"\|"account", revoked: <count>}`. An account-wide revocation (`scope: "account"`, or a credential change, which adds `reason`) writes one row per workspace, each with that workspace's own count (§NEW-A-5) |
 | Admin force-logout of another user | `user.sessions_revoked` — PII-free, records only the revoked count |
 | Admin reset of another user's password (`POST /api/admin/users/{id}/reset-password`) | `user.password_reset` — PII-free, records `{changed_fields: ["password"], delivery: "set_password_link", sessions_revoked: <count>}` (`null` when the forced logout failed — the reset still answers 200, with `sessions_revoked: false` on the response); never the link or token. The link's redemption writes the ordinary `auth.password_reset.completed` |
 | Admin edit of a user (`PATCH /api/admin/users/{id}`) | `user.updated` — `changed_fields` names only fields whose value actually changed (the Edit form resends every field; a resent unchanged value is neither applied nor named — #566). Each changed field is recorded **before and after**: `previous_role_names` / `role_names`, `previous_is_active` / `is_active`, `previous_email` / `email` (the address, like the `auth.*` rows record it). `full_name` is named but its value never recorded. Built by `services/user_audit.user_updated_details`, shared with SCIM |
@@ -2978,6 +3065,8 @@ A passkey registered against the platform RP ID genuinely cannot be presented on
 - `POST /api/auth/mfa/passkey/authenticate` and `POST /api/auth/mfa/step-up/passkey` narrow `allowCredentials` to the credentials this host can challenge, and when that leaves none they say *which* host the account's passkeys belong to. The caller has already proved control of the account (an access token, or the post-password MFA challenge token) and the hosts named are the tenant's own, so this leaks nothing. Both answers carry a machine-readable code (`passkey_wrong_host`, with the hosts as params so the client joins the list in its own locale; see § The refusals carry a code). An account with **no** passkey at all keeps the old opaque `No passkey registered` (code `passkey_not_registered`), so the message can't be used to probe factor enrollment.
 - The login `methods` list omits `passkey` on a host where none is usable — but the **MFA gate itself still counts every passkey**, so a vanity-host passkey remains a second factor on the platform host. `email` is always offered, so narrowing the menu can never strand an account.
 - **Deleting** a passkey is deliberately *not* host-scoped: a user must be able to remove a credential from wherever they happen to be signed in.
+
+**One account, several workspaces, several hosts (#614 Phase 5, [decisions.md](decisions.md) §NEW-A-7).** A shared account's passkeys are the account's, but each is still bound to the host it was registered on, and the workspaces it belongs to can sit on different hosts (the platform domain, and each custom-domain workspace's own). Nothing above changes for it, and nothing is added: one passkey per host, never a relying-party id that spans hosts. Signing in to a workspace on a host where the account has no passkey offers the factors that work there (TOTP, and always the email code), names the host the passkeys belong to (`passkey_wrong_host`), and the security page shows each passkey's `rp_id` and `usable_here`, so the person registers one on that host if they want one. The relying party of a sign-in is the workspace being signed into (the challenge's membership), so a passkey bound to one workspace's vanity host is offered only there.
 
 The residual rough edge, by design: an SSO-only account whose only factor is a passkey registered on another host cannot run the *assertion* step-up on this one (there is nothing here to sign with). It falls back to the password / TOTP proofs — the password only in a tenant that has not closed password sign-in (see [SSO-only mode](#sso-only-mode)) — or to running the step-up on the host that passkey belongs to. Regression tests: `backend/tests/test_webauthn_custom_domain.py`.
 
