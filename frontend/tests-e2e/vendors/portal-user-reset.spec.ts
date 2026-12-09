@@ -1,5 +1,5 @@
 import type { Page } from '@playwright/test';
-import { API_BASE, authedTenantHeaders, expect, test } from '../fixtures/helpers';
+import { API_BASE, authedTenantHeaders, deleteVendorsWhere, expect, test } from '../fixtures/helpers';
 
 /**
  * /vendors — a vendor's supplier-portal users, and the AP-side password reset.
@@ -12,8 +12,8 @@ import { API_BASE, authedTenantHeaders, expect, test } from '../fixtures/helpers
  * nothing credential-bearing.
  *
  * Against the real backend (the console email adapter takes the mail). The
- * vendor is created fresh and deleted in `finally` — a never-transacted vendor
- * is hard-deletable and cascades its portal user. The refusal path is stubbed:
+ * vendor is created fresh and removed in `finally` through `deleteVendorsWhere`
+ * (the teardown guard's owner of the vendors graph). The refusal path is stubbed:
  * a mail outage cannot be produced on demand.
  */
 
@@ -32,7 +32,7 @@ async function createVendorWithPortalUser(page: Page, stamp: number) {
 		data: { email, full_name: 'E2E Reset Contact' }
 	});
 	expect(invited.status()).toBe(201);
-	return { vendorId, vendorName, email, headers };
+	return { vendorId, vendorName, email };
 }
 
 async function openPortalUsers(page: Page, vendorName: string) {
@@ -48,7 +48,7 @@ async function openPortalUsers(page: Page, vendorName: string) {
 test.describe('/vendors portal users — reset password (acme admin)', () => {
 	test('lists the vendor’s portal user and resets their password', async ({ page }) => {
 		await page.goto('/vendors');
-		const { vendorId, vendorName, email, headers } = await createVendorWithPortalUser(
+		const { vendorId, vendorName, email } = await createVendorWithPortalUser(
 			page,
 			Date.now()
 		);
@@ -86,13 +86,14 @@ test.describe('/vendors portal users — reset password (acme admin)', () => {
 			await expect(confirm).toHaveCount(0);
 			await expect(row.getByTestId('portal-user-status')).toHaveText('Has not set a password yet');
 		} finally {
-			await page.request.delete(`${API_BASE}/api/vendors/${vendorId}`, { headers });
+			// The vendor and its portal user (`vendor_users` cascades).
+			deleteVendorsWhere(`id='${vendorId}'`);
 		}
 	});
 
 	test('a refused reset is stated in place and keeps the confirmation open', async ({ page }) => {
 		await page.goto('/vendors');
-		const { vendorId, vendorName, headers } = await createVendorWithPortalUser(page, Date.now());
+		const { vendorId, vendorName } = await createVendorWithPortalUser(page, Date.now());
 		try {
 			await page.route(
 				(url) => /\/api\/vendors\/[^/]+\/portal-users\/[^/]+\/reset-password$/.test(url.pathname),
@@ -120,7 +121,8 @@ test.describe('/vendors portal users — reset password (acme admin)', () => {
 			await expect(error).not.toBeEmpty();
 			await expect(dialog.getByTestId('portal-reset-submit')).toBeEnabled();
 		} finally {
-			await page.request.delete(`${API_BASE}/api/vendors/${vendorId}`, { headers });
+			// The vendor and its portal user (`vendor_users` cascades).
+			deleteVendorsWhere(`id='${vendorId}'`);
 		}
 	});
 });

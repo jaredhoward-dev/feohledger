@@ -1127,8 +1127,8 @@ DELETE_LOCK_TIMEOUT = "30s"
 
 
 async def _rehome_shared_accounts(session: AsyncSession, org_id: uuid.UUID) -> int:
-    """Move every account HOMED in this workspace that also belongs to another
-    one out of it before the deletion, and return how many moved.
+    """End, the way leaving does, the membership here of every account that
+    also belongs to another workspace, and return how many there were.
 
     `delete_tenant` deletes the accounts homed in the workspace, so it refuses
     one another workspace still uses (`SharedAccountError`, decisions §698) and
@@ -1136,54 +1136,39 @@ async def _rehome_shared_accounts(session: AsyncSession, org_id: uuid.UUID) -> i
     no OTHER active member may remain (`BLOCKER_OTHER_USERS`), so what is left
     is the closer's own account, or someone this workspace already removed,
     who joined or created another workspace with the same address (#614 Phase
-    3, §703). Each ends their place here the way leaving does
-    (`memberships.remove_membership`: the account is re-homed to its oldest
-    other membership, and an account-level delegation is cleared), and the
-    deletion goes on to delete the workspace with their membership in it and
-    not their account. Before this, such a closure failed part-way
-    (`ClosureIncomplete`) after its audit trail was sealed, and every retry
-    failed the same way. The rows are already locked (`close_workspace`).
+    3, §703). `memberships.remove_membership` ends each one's place here; when
+    this was the account's home it re-homes the account to its oldest other
+    membership (and clears an account-level delegation), so the deletion goes
+    on to delete the workspace with the membership and not the account. Before
+    this, such a closure failed part-way (`ClosureIncomplete`) after its audit
+    trail was sealed, and every retry failed the same way.
+
+    Selected by membership, not by the account's home column (#614: new code
+    reads the membership, `tests/test_user_organization_id_readers.py`): the
+    accounts with a membership here and another elsewhere. One homed elsewhere
+    loses only the membership the deletion removes anyway. The rows are
+    already locked (`close_workspace`).
     """
+    from sqlalchemy.orm import aliased
+
     from app.models.membership import Membership
     from app.models.user import User
     from app.services.memberships import remove_membership
 
-    shared = (
-        (
-            await session.execute(
-                select(User).where(
-                    User.organization_id == org_id,
-                    exists().where(
-                        Membership.user_id == User.id, Membership.organization_id != org_id
-                    ),
-                )
+    elsewhere = aliased(Membership)
+    rows = (
+        await session.execute(
+            select(User, Membership)
+            .join(Membership, Membership.user_id == User.id)
+            .where(
+                Membership.organization_id == org_id,
+                exists().where(elsewhere.user_id == User.id, elsewhere.organization_id != org_id),
             )
         )
-        .scalars()
-        .all()
-    )
-    for user in shared:
-        here = (
-            await session.execute(
-                select(Membership).where(
-                    Membership.user_id == user.id, Membership.organization_id == org_id
-                )
-            )
-        ).scalar_one_or_none()
-        if here is not None:
-            await remove_membership(session, user, here)
-        else:
-            # Homed here with no membership here: only the home is wrong.
-            user.organization_id = (
-                await session.execute(
-                    select(Membership.organization_id)
-                    .where(Membership.user_id == user.id)
-                    .order_by(Membership.is_active.desc(), Membership.created_at, Membership.id)
-                    .limit(1)
-                )
-            ).scalar_one()
-            await session.flush()
-    return len(shared)
+    ).all()
+    for user, here in rows:
+        await remove_membership(session, user, here)
+    return len(rows)
 
 
 async def _delete(slug: str, session: AsyncSession) -> tenant_deletion.TenantDeletionResult:
