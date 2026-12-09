@@ -1389,6 +1389,16 @@ async def update_user(
     email_changes = body.email is not None and normalize_email(body.email) != normalize_email(
         target.email
     )
+    if (
+        email_changes
+        and target.id != current_user.id
+        and await workspace_owner.is_claim_party(db, org_id, target.id)
+    ):
+        # A backed claim's claimant and co-signers too (decisions §709).
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=workspace_owner.ClaimPartyProtected().detail(),
+        )
     if email_changes and await workspace_owner.is_owner(db, org_id, target.id):
         if target.id != current_user.id:
             raise HTTPException(
@@ -1470,6 +1480,11 @@ async def update_user(
             raise HTTPException(
                 status_code=status.HTTP_409_CONFLICT,
                 detail=workspace_owner.account_protected_detail(),
+            )
+        if await workspace_owner.is_claim_party(db, org_id, target.id):
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail=workspace_owner.ClaimPartyProtected().detail(),
             )
 
     # A field is applied — and named in the audit row — only when its value
@@ -1945,6 +1960,12 @@ async def reset_user_password(
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=workspace_owner.account_protected_detail(),
+        )
+    # Nor a backed ownership claim's claimant or co-signer's (decisions §709).
+    if await workspace_owner.is_claim_party(db, org_id, target.id):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=workspace_owner.ClaimPartyProtected().detail(),
         )
     # After the authority check, so a caller who may not touch this person
     # learns nothing about their other workspaces from a 409.

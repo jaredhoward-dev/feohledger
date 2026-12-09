@@ -371,6 +371,24 @@ async def test_independent_admins_cosign_a_claim_and_protect_its_backers(realdb,
                 json={"user_ids": [str(a.users["ap_clerk"]), str(a.users["ap_manager"])]},
             )
             assert r.status_code == 409 and _code(r) == "owner_claim_party_protected"
+            # Nor take over their account: its address and password are theirs.
+            r = await c.patch(
+                f"/api/admin/users/{a.users['admin']}",
+                json={"email": f"moved-{uuid.uuid4().hex[:6]}@example.test"},
+            )
+            assert r.status_code == 409 and _code(r) == "owner_claim_party_protected"
+            r = await c.post(f"/api/admin/users/{a.users['ap_manager']}/reset-password", json={})
+            assert r.status_code == 409 and _code(r) == "owner_claim_party_protected"
+            # Nor erase them (a data-subject erasure the owner runs).
+            r = await c.post(
+                "/api/privacy/erasure",
+                json={
+                    "subject_type": "user",
+                    "identifier": realdb.email("a", "ap_manager"),
+                    "confirm": True,
+                },
+            )
+            assert r.status_code == 409 and _code(r) == "owner_claim_party_protected"
         assert (await _membership(realdb, a.users["ap_manager"], a.org_id)).is_active
         # A dispute has nothing left to decide.
         monkeypatch.setattr(settings, "platform_support_org_slug", realdb.info("b").slug)
@@ -559,6 +577,8 @@ async def test_support_decides_an_ownership_dispute_in_the_app(realdb, monkeypat
         assert row["owner_email"] == realdb.email("a", "cfo")
         r = await c.get(f"{SUPPORT_URL}/{dispute['id']}/documents/{doc['id']}")
         assert r.status_code == 200 and r.content == b"%PDF-1.4 papers"
+        viewed = await _last_audit(realdb, "a", "workspace.ownership_dispute_document_viewed")
+        assert viewed.actor_id == b.users["admin"]
         assert r.headers["content-disposition"].startswith("attachment")
         r = await c.get(f"{SUPPORT_URL}/{dispute['id']}/documents/{uuid.uuid4()}")
         assert r.status_code == 404
@@ -677,3 +697,96 @@ async def test_the_stated_response_time_counts_business_days():
     assert respond_by(friday) == datetime(2026, 12, 18, 9, 0, tzinfo=UTC)
     monday = datetime(2026, 12, 7, 9, 0, tzinfo=UTC)
     assert respond_by(monday) == datetime(2026, 12, 14, 9, 0, tzinfo=UTC)
+
+
+# ---------------------------------------------------------------------------
+# Review hardening: stale claims are not backed, a backing must still stand
+# when it completes, and support never decides its own case.
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.usefixtures("session_redis", "backed")
+async def test_a_claim_over_a_former_owner_cannot_be_backed(realdb, monkeypatch):
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    await _set_owner(realdb, a.org_id, a.users["cfo"])
+    domain = realdb.email("a", "cfo").rsplit("@", 1)[1]
+    assert (await _start(realdb)).status_code == 201
+    _publish(domain, (await _claim_json(realdb))["domain_record_value"])
+    # The owner changes (here behind the API's back, as a handover or the
+    # operator would): the claim is dead and must not hold the new owner.
+    new_owner = a.users["ap_clerk"]
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(User)
+            .where(User.id == new_owner)
+            .values(email=f"clerk-{uuid.uuid4().hex[:6]}@{domain}")
+        )
+        await s.commit()
+    await _set_owner(realdb, a.org_id, new_owner)
+    try:
+        r = await _back_domain(realdb)
+        assert r.status_code == 404 and _code(r) == "owner_claim_none"
+        assert (await _membership(realdb, new_owner, a.org_id)).roles_held_at is None
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(User).where(User.id == new_owner).values(email=realdb.email("a", "ap_clerk"))
+            )
+            await s.commit()
+
+
+@pytest.mark.usefixtures("session_redis", "backed")
+async def test_an_admin_backing_that_no_longer_stands_lapses_at_completion(realdb, monkeypatch):
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    owner_mid = await _set_owner(realdb, a.org_id, a.users["cfo"])
+    async with _grant(realdb, a.users["ap_manager"], a.org_id):
+        assert (await _start(realdb)).status_code == 201
+        assert (await _cosign(realdb, "ap_manager")).status_code == 200
+    # The co-signer is no longer an admin: one person and a stale signature
+    # are not a backing.
+    row = await _claim_row(realdb, a.org_id)
+    result = await svc.sweep_once(now=row.completes_at + timedelta(seconds=1))
+    assert result.lapsed == 1 and result.claimed == 0
+    row = await _claim_row(realdb, a.org_id)
+    assert row.resolution_reason == "backing_lost"
+    assert await _owner_mid(realdb, a.org_id) == owner_mid
+
+
+@pytest.mark.usefixtures("session_redis", "backed")
+async def test_support_never_decides_its_own_case_nor_for_a_former_admin(
+    realdb, monkeypatch, stored
+):
+    capture_outbox(monkeypatch)
+    a = realdb.info("a")
+    await _set_owner(realdb, a.org_id, a.users["cfo"])
+    # The support workspace is `a` itself: its admin is support and requester.
+    monkeypatch.setattr(settings, "platform_support_org_slug", a.slug)
+    async with realdb.client(key="a", role="admin") as c:
+        dispute = (await c.post(DISPUTE_URL, json={"statement": STATEMENT, **STEP_UP})).json()[
+            "dispute"
+        ]
+        r = await c.post(
+            f"{SUPPORT_URL}/{dispute['id']}/decide",
+            json={"decision": "grant", "note": "Granting my own request.", **STEP_UP},
+        )
+        assert r.status_code == 403 and _code(r) == "ownership_dispute_conflict"
+        assert (await c.post(f"{DISPUTE_URL}/withdraw")).status_code == 200
+
+    # A requester who is no longer one of the workspace's own admins is not
+    # made owner.
+    b = realdb.info("b")
+    monkeypatch.setattr(settings, "platform_support_org_slug", b.slug)
+    async with _grant(realdb, a.users["ap_manager"], a.org_id):
+        async with realdb.client(key="a", role="ap_manager") as c:
+            r = await c.post(DISPUTE_URL, json={"statement": STATEMENT, **STEP_UP})
+            assert r.status_code == 201, r.text
+            dispute = r.json()["dispute"]
+    async with realdb.client(key="b", role="admin") as c:
+        r = await c.post(
+            f"{SUPPORT_URL}/{dispute['id']}/decide",
+            json={"decision": "grant", "note": "Papers name the requester.", **STEP_UP},
+        )
+        assert r.status_code == 409 and _code(r) == "ownership_dispute_stale"
+    assert await _owner_mid(realdb, a.org_id) == await _mid(realdb, a.users["cfo"], a.org_id)

@@ -35,6 +35,7 @@ from app.models.user import User
 from app.schemas.auth import STEP_UP_OPERATION_OWNERSHIP_DISPUTE_DECIDE, MFAStepUpRequest
 from app.services import ownership_disputes as disputes_svc
 from app.services import storage
+from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.rate_limit import check_rate_limit
 from app.tenant import get_tenant
 
@@ -135,7 +136,7 @@ async def list_ownership_disputes(
 async def download_ownership_dispute_document(
     dispute_id: uuid.UUID,
     document_id: uuid.UUID,
-    _support: User = Depends(require_platform_support),
+    support: User = Depends(require_platform_support),
     db: AsyncSession = Depends(get_control_db),
 ) -> Response:
     """One document attached to a dispute, as an attachment."""
@@ -146,6 +147,19 @@ async def download_ownership_dispute_document(
     content, _ = await storage.get_file(
         doc.file_key, expected_prefix=f"{dispute.organization_id}/ownership-disputes/{dispute.id}/"
     )
+    # Support reads another workspace's documents: that workspace's trail
+    # says who opened which, before the bytes are handed over.
+    try:
+        await record_auth_audit_or_raise(
+            organization_id=dispute.organization_id,
+            actor_id=support.id,
+            action="workspace.ownership_dispute_document_viewed",
+            entity_type="organization",
+            entity_id=dispute.organization_id,
+            details={"dispute_id": str(dispute.id), "document_id": str(doc.id), "support": True},
+        )
+    except Exception:
+        raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
     return Response(
         content=content,
         media_type=doc.content_type,

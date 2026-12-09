@@ -444,10 +444,9 @@ async def confirm_admin_recovery(
     if owner is None or not user_active or not owner.membership.is_active:
         raise _recovery_invalid()
     if owner.membership.roles_held_at is not None:
-        # Unreachable: an owner's roles are never held (no hold is placed on
-        # the owner, a transfer to a held member is refused, a handover skips
-        # one, and the operator releases the hold it overrides; decisions
-        # §703). Refused rather than "recovered": the grant below would change
+        # An owner's roles are held only by a domain-backed ownership claim
+        # (decisions §709; a link asked for before the backing reaches here).
+        # Refused rather than "recovered": the grant below would change
         # nothing while the hold stands.
         raise _recovery_invalid()
     if await admin_independence.has_independent_admin(db, org.id):
@@ -762,10 +761,10 @@ async def back_owner_claim_with_domain(
     )
     claim = await claims_svc.open_claim(db, org.id)
     try:
-        claims_svc._require_backable_by(claim, user.id)
+        claims_svc.require_backable_by(claim, user.id)
     except claims_svc.OwnerClaimRefused as exc:
         raise _refused(exc) from None
-    if await claims_svc.owner_company_domain(db, org) is None:
+    if await claims_svc.owner_company_domain(db, org) is None or not claim.domain_token:
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail=coded_refusal(

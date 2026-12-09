@@ -456,6 +456,7 @@ export const messages = {
 	'audit.action.workspace.ownership_dispute_withdrawn': "Disputa de propiedad retirada",
 	'audit.action.workspace.ownership_dispute_closed': "Disputa de propiedad cerrada",
 	'audit.action.workspace.ownership_dispute_decided': "Disputa de propiedad resuelta por el soporte",
+	'audit.action.workspace.ownership_dispute_document_viewed': "Documento de una disputa de propiedad abierto por el soporte",
 	'audit.action.workspace.owner_set_by_support': "Propietario asignado por el soporte",
 	'audit.action.workspace.owner_handed_over': "Propiedad del espacio de trabajo entregada al propietario del cliente",
 	'audit.action.workspace.owner_set_by_operator': "Propietario del espacio de trabajo asignado por el soporte de FeohLedger",

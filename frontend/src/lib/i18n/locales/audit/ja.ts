@@ -456,6 +456,7 @@ export const messages = {
 	'audit.action.workspace.ownership_dispute_withdrawn': "オーナー権限の紛争を取り下げ",
 	'audit.action.workspace.ownership_dispute_closed': "オーナー権限の紛争が終了",
 	'audit.action.workspace.ownership_dispute_decided': "サポートがオーナー権限の紛争を判断",
+	'audit.action.workspace.ownership_dispute_document_viewed': "サポートがオーナー権限の紛争の書類を開封",
 	'audit.action.workspace.owner_set_by_support': "サポートがオーナーを設定",
 	'audit.action.workspace.owner_handed_over': "ワークスペースのオーナー権限をクライアントのオーナーに引き渡し",
 	'audit.action.workspace.owner_set_by_operator': "FeohLedger サポートがワークスペースのオーナーを設定",

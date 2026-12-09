@@ -461,6 +461,7 @@ export const enAudit = {
 	'audit.action.workspace.ownership_dispute_withdrawn': "Ownership dispute withdrawn",
 	'audit.action.workspace.ownership_dispute_closed': "Ownership dispute closed",
 	'audit.action.workspace.ownership_dispute_decided': "Ownership dispute decided by support",
+	'audit.action.workspace.ownership_dispute_document_viewed': "Ownership dispute document opened by support",
 	'audit.action.workspace.owner_set_by_support': "Owner set by support",
 	'audit.action.workspace.owner_handed_over': "Workspace ownership handed to the client's owner",
 	'audit.action.workspace.owner_set_by_operator': "Workspace owner set by FeohLedger support",

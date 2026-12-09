@@ -1145,6 +1145,7 @@ const BUILDERS: Record<string, Builder> = {
 	ownership_dispute_document_type: fixed('refusal.ownershipDisputeDocumentType'),
 	ownership_dispute_decided: fixed('refusal.ownershipDisputeDecided'),
 	ownership_dispute_stale: fixed('refusal.ownershipDisputeStale'),
+	ownership_dispute_conflict: fixed('refusal.ownershipDisputeConflict'),
 	platform_support_only: fixed('refusal.platformSupportOnly'),
 	// Admin independence and suspended settings (decisions §703,
 	// `services/admin_independence.py`, `services/config_suspension.py`): only

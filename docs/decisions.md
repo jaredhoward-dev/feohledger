@@ -38507,9 +38507,13 @@ persistent. The evidence has to come from outside the two people.
   than the owner, and at least two people, each with their account step-up
   (`POST .../claim/cosign`); the claimant counts as one, so two admins can
   back a claim and a lone admin never can. Counted against the independent
-  admins in force at each co-signature. Settlement does not recount: the
-  owner cannot remove a co-signer (below), and a co-signer leaving of their
-  own accord does not unsay what they signed.
+  admins in force at each co-signature, and again when the claim is due: a
+  co-signer who has since left, been demoted or lost independence no longer
+  counts, and a backing that no longer stands lapses (`backing_lost`), since
+  one person and a stale signature are not two people. Neither backing is
+  added to a claim whose owner has changed since it started or whose
+  claimant is no longer eligible (the sweep lapses those): it would hold a
+  new owner's roles, or make a dead claim uncancellable.
 - **While a backed claim runs** it completes 14 days after the backing
   (never sooner than it would have), the owner cannot cancel it
   (`409 owner_claim_backed`) or transfer ownership around it (same code), and
@@ -38517,7 +38521,12 @@ persistent. The evidence has to come from outside the two people.
   take their admin role (`workspace_owner.ClaimPartyProtected`,
   `409 owner_claim_party_protected`; SCIM `400 mutability`). The guard sits in
   `guard_owner` / `guard_owner_not_in`, the chokepoint every removal path
-  already calls, rather than at each path. The owner keeps access, is emailed
+  already calls, rather than at each path. Like the owner's own account
+  (§703), a party's sign-in address and password are theirs alone meanwhile
+  (`is_claim_party` at the admin email change and password reset), and a
+  data-subject erasure of a party is refused: an owner who is an admin could
+  otherwise take over the claimant's account and withdraw the claim, or erase
+  a co-signer. The owner keeps access, is emailed
   at once when the claim is backed and every day after, and the notice and
   the email say who backed it and how. The claimant may still withdraw.
 - **The IdP's word counts.** A SCIM deprovision of the owner is still refused
@@ -38540,8 +38549,15 @@ persistent. The evidence has to come from outside the two people.
   decides on `/admin/ownership-disputes` with its own account step-up: a
   grant makes the requester the confirmed owner, releases their held roles,
   ends a handover and closes an open claim; a denial leaves ownership as it
-  is. Both sides are emailed the decision and its reason, and the
-  workspace's audit trail records every step. A transfer or a completed claim
+  is. A grant to the claimant of a backed claim keeps that claim's hold on
+  the old owner's roles, as a completion would. Support never decides its
+  own case: accounts span workspaces (#614), so a support admin who filed the
+  dispute or owns the workspace is refused (`403
+  ownership_dispute_conflict`), and a grant is refused when the requester is
+  no longer one of the workspace's own admins (`409 ownership_dispute_stale`).
+  Both sides are emailed the decision and its reason, and the workspace's
+  audit trail records every step, support opening a document included
+  (`workspace.ownership_dispute_document_viewed`). A transfer or a completed claim
   closes an open dispute. It is never an operator script, the operator's
   hard requirement: support work done by hand on a server leaves no trail
   the customer can read and does not scale past the operator.
@@ -38565,6 +38581,16 @@ settlement re-read, the holds, the protections, the IdP signal, disputes end
 to end with support's screen and the export), `test_dns_resolver_adapters.py`,
 `test_owner_claims.py` (no cap);
 `frontend/tests-e2e/admin/owner-claim-backed.spec.ts`.
+
+Accepted residual: a backed claim leaves the owner no in-app way to contest
+it. Two independent admins acting together, or whoever controls the
+business's DNS, can take a workspace in 14 days, and the owner, who is not
+eligible to file a dispute, can only answer through the backers or support
+by email (the daily notice says who backed it and how, and points to the
+audit log). That is the design's own premise: those are the parties the app
+can treat as speaking for the business. An owner-side contest routed to
+support is the next step if it is ever needed. The DNS proof trusts the
+host's resolver; there is no DNSSEC validation.
 
 Rejected: keeping the cap with a larger number (a persistent admin still
 wins against an owner who answers); letting a majority of admins displace the

@@ -68,6 +68,7 @@ OWNERSHIP_DISPUTE_DOCUMENT_LIMIT = "ownership_dispute_document_limit"
 OWNERSHIP_DISPUTE_DOCUMENT_TYPE = "ownership_dispute_document_type"
 OWNERSHIP_DISPUTE_DECIDED = "ownership_dispute_decided"
 OWNERSHIP_DISPUTE_STALE = "ownership_dispute_stale"
+OWNERSHIP_DISPUTE_CONFLICT = "ownership_dispute_conflict"
 PLATFORM_SUPPORT_ONLY = "platform_support_only"
 
 UNAVAILABLE_MESSAGE = "Ownership disputes cannot be sent to support from this installation."
@@ -84,10 +85,14 @@ DOCUMENT_LIMIT_MESSAGE = f"A dispute takes at most {MAX_DOCUMENTS} documents."
 DOCUMENT_TYPE_MESSAGE = "Attach a PDF, PNG or JPEG file of at most 10 MB."
 DECIDED_MESSAGE = "This dispute has already been decided or closed."
 STALE_MESSAGE = (
-    "The requester is no longer an active member of the workspace, or its owner has "
+    "The requester is no longer one of the workspace's own admins, or its owner has "
     "changed, so ownership cannot be granted. Deny the request instead."
 )
 SUPPORT_ONLY_MESSAGE = "Only platform support can do this."
+CONFLICT_MESSAGE = (
+    "You asked for this dispute, or own the workspace it is about, so another member of "
+    "support must decide it."
+)
 
 DECISION_GRANT = "grant"
 DECISION_DENY = "deny"
@@ -253,6 +258,20 @@ async def file_dispute(
     return dispute
 
 
+async def _document_count(db: AsyncSession, dispute_id: uuid.UUID) -> int:
+    return len(
+        (
+            await db.execute(
+                select(OwnershipDisputeDocument.id).where(
+                    OwnershipDisputeDocument.dispute_id == dispute_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+
 def _require_requester(dispute: OwnershipDispute | None, user_id: uuid.UUID) -> OwnershipDispute:
     if dispute is None:
         raise DisputeRefused(404, OWNERSHIP_DISPUTE_NONE, NONE_MESSAGE)
@@ -283,24 +302,26 @@ async def add_document(
         raise DisputeRefused(413, OWNERSHIP_DISPUTE_DOCUMENT_TYPE, DOCUMENT_TYPE_MESSAGE) from None
     safe_name = storage._safe_filename(file.filename)[:200]
     doc_id = uuid.uuid4()
-    org = await lock_organization(db, org)
-    dispute = _require_requester(await open_dispute(db, org.id), user_id)
-    count = len(
-        (
-            await db.execute(
-                select(OwnershipDisputeDocument.id).where(
-                    OwnershipDisputeDocument.dispute_id == dispute.id
-                )
-            )
-        )
-        .scalars()
-        .all()
-    )
-    if count >= MAX_DOCUMENTS:
+    if await _document_count(db, dispute.id) >= MAX_DOCUMENTS:
         raise DisputeRefused(409, OWNERSHIP_DISPUTE_DOCUMENT_LIMIT, DOCUMENT_LIMIT_MESSAGE)
+    # The object first, with no lock held across the upload (every ownership
+    # write in the workspace takes the org row lock); then everything is
+    # re-checked under the lock, and the object removed again on a refusal.
     file_key = await storage.put_ownership_dispute_document(
         org.id, dispute.id, doc_id, safe_name, content, content_type
     )
+    dispute_id = dispute.id
+    try:
+        org = await lock_organization(db, org)
+        dispute = _require_requester(await open_dispute(db, org.id), user_id)
+        if dispute.id != dispute_id:
+            raise DisputeRefused(404, OWNERSHIP_DISPUTE_NONE, NONE_MESSAGE)
+        if await _document_count(db, dispute.id) >= MAX_DOCUMENTS:
+            raise DisputeRefused(409, OWNERSHIP_DISPUTE_DOCUMENT_LIMIT, DOCUMENT_LIMIT_MESSAGE)
+    except BaseException:
+        await db.rollback()
+        await storage.delete_file(file_key)
+        raise
     doc = OwnershipDisputeDocument(
         id=doc_id,
         dispute_id=dispute.id,
@@ -408,6 +429,8 @@ async def decide(
     dispute = await db.get(OwnershipDispute, dispute_id, populate_existing=True)
     if dispute.status != STATUS_OPEN:
         raise DisputeRefused(409, OWNERSHIP_DISPUTE_DECIDED, DECIDED_MESSAGE)
+    if await support_conflicted(db, dispute, support_user_id):
+        raise DisputeRefused(403, OWNERSHIP_DISPUTE_CONFLICT, CONFLICT_MESSAGE)
     now = _now()
     details: dict = {"dispute_id": str(dispute.id), "decision": decision, "support": True}
     if decision == DECISION_GRANT:
@@ -424,7 +447,11 @@ async def decide(
                 .with_for_update(of=Membership)
             )
         ).scalar_one_or_none()
-        if requester is None or org.owner_membership_id != dispute.owner_membership_id:
+        if (
+            requester is None
+            or org.owner_membership_id != dispute.owner_membership_id
+            or not await may_file(db, org, requester.id)
+        ):
             raise DisputeRefused(409, OWNERSHIP_DISPUTE_STALE, STALE_MESSAGE)
         from_user = await owner_svc.owner_user_id(db, org.id)
         await owner_claims.cancel_open_claim(
@@ -432,6 +459,9 @@ async def decide(
             org.id,
             actor_id=support_user_id,
             reason=owner_claims.REASON_DISPUTE_DECIDED,
+            # Support sided with the claimant: their claim's hold on the old
+            # owner's roles stays, as on a completed claim.
+            keep_hold_for=dispute.requester_user_id,
         )
         if requester.roles_held_at is not None:
             # Support verified this person, as the operator's owner script
@@ -470,6 +500,24 @@ async def decide(
         )
     await db.commit()
     return dispute
+
+
+async def support_conflicted(
+    db: AsyncSession, dispute: OwnershipDispute, support_user_id: uuid.UUID
+) -> bool:
+    """Whether ``support_user_id`` is a party to ``dispute``: its requester,
+    or the owner it is about. Accounts span workspaces (#614), so a support
+    admin can be either; they never decide their own case (§709)."""
+    if dispute.requester_user_id == support_user_id:
+        return True
+    if dispute.owner_membership_id is None:
+        return False
+    owner_user = (
+        await db.execute(
+            select(Membership.user_id).where(Membership.id == dispute.owner_membership_id)
+        )
+    ).scalar_one_or_none()
+    return owner_user == support_user_id
 
 
 # --- reading -------------------------------------------------------------------

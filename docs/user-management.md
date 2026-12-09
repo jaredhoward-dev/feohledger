@@ -336,9 +336,9 @@ operator sets one. The roster marks the owner's row (`is_owner`), and
     than the owner, and at least two people, have signed (the claimant
     counts), the claim is backed.
   While a backed claim runs the owner cannot transfer ownership, and nobody
-  but the person themselves can remove the claimant or a co-signer or take
-  their admin role (`409 owner_claim_party_protected`; SCIM `400
-  mutability`). The owner keeps their access, is emailed at once and every
+  but the person themselves can remove the claimant or a co-signer, take
+  their admin role, change their sign-in address, reset their password or
+  erase them (`409 owner_claim_party_protected`; SCIM `400 mutability`). The owner keeps their access, is emailed at once and every
   day, and sees who backed it and how. Audited
   `workspace.owner_claim_backed`, `workspace.owner_claim_cosigned`.
 * **The identity provider's word** (decisions §709). A SCIM deprovision of

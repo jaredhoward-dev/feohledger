@@ -456,6 +456,7 @@ export const messages = {
 	'audit.action.workspace.ownership_dispute_withdrawn': "Streitfall um die Inhaberschaft zurückgezogen",
 	'audit.action.workspace.ownership_dispute_closed': "Streitfall um die Inhaberschaft geschlossen",
 	'audit.action.workspace.ownership_dispute_decided': "Streitfall vom Support entschieden",
+	'audit.action.workspace.ownership_dispute_document_viewed': "Dokument eines Streitfalls vom Support geöffnet",
 	'audit.action.workspace.owner_set_by_support': "Inhaber vom Support festgelegt",
 	'audit.action.workspace.owner_handed_over': "Inhaberschaft an den Inhaber beim Kunden übergeben",
 	'audit.action.workspace.owner_set_by_operator': "Inhaber des Arbeitsbereichs vom FeohLedger-Support festgelegt",

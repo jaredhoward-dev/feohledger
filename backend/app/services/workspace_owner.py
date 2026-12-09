@@ -118,8 +118,8 @@ OWNER_PROTECTED_SCIM_DETAIL = (
 #: A party to an open backed ownership claim (decisions §709).
 OWNER_CLAIM_PARTY_PROTECTED = "owner_claim_party_protected"
 CLAIM_PARTY_PROTECTED_MESSAGE = (
-    "This person backs an open ownership claim, so nobody else can remove them or take "
-    "away their admin role until the claim ends."
+    "This person backs an open ownership claim, so until it ends nobody else can remove "
+    "them, take away their admin role, or change their sign-in address or password."
 )
 CLAIM_PARTY_PROTECTED_SCIM_DETAIL = (
     "This user backs an open ownership claim in FeohLedger, so the identity provider "
@@ -332,6 +332,16 @@ async def guard_owner(
 
         if target_user_id in await backed_claim_party_ids(db, org_id):
             raise ClaimPartyProtected()
+
+
+async def is_claim_party(db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID) -> bool:
+    """Whether ``user_id`` is the claimant or a co-signer of ``org_id``'s open
+    BACKED ownership claim (decisions §709). Their sign-in address and
+    password are theirs alone while it runs, as the owner's are: a takeover
+    of the claimant's account would withdraw the claim."""
+    from app.services.owner_claims import backed_claim_party_ids
+
+    return user_id in await backed_claim_party_ids(db, org_id)
 
 
 async def guard_owner_not_in(
