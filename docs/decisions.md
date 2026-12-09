@@ -38653,13 +38653,24 @@ Caddy: 4,606 and 4,612 failed requests over 15–16 s per deploy.
   one ticks at boot (`sweep_health.run_sweep_loop` ticks first). The sweeps
   are written for replicas (`backend/docs/background-sweeps.md` § Locking), and
   the three on by default (extraction reaper, audit outbox, owner claims) lock
-  per row. Of the rest, three have real gaps on two replicas, all off by
-  default and all now `docs/followups.md` entries: the ERP connection-health
-  notices are sent before they are marked (a duplicate admin email); the
-  auto-send re-drive releases its lock before the push stamps its attempt (a
-  possible duplicate bill on an ERP with no provider-side idempotency); the
-  escalation sweep's chain-conflict exception has no claim (a duplicate
-  exception and webhook). The audit-log shipper ships the same rows from both
+  per row. Of the rest, three had real gaps on two replicas. **The ERP
+  connection-health sweep, which production runs, is fixed here:** it sent
+  each admin notice (reconnect, expiry) and only then marked it, reading the
+  marker from the org row loaded at the start of its tick, so two replicas
+  could both send. Now each notice is claimed first, under the org row lock
+  (`erp_oauth.edit_connection_metadata`, a read-check-write in one locked
+  step): the claim re-checks that the notice is still due and that no other
+  replica holds a fresh claim (`settings.erp.oauth.notice_claim`). Only the
+  holder sends; afterwards one locked step records the marker and drops the
+  claim, or, when nobody was notified or the send raised, just drops it, so
+  the next tick retries as before. A replica that dies holding a claim leaves
+  it to go stale after an hour (`NOTICE_CLAIM_STALE`; the sweep runs daily),
+  so a crash still repeats a notice rather than losing one, which is what the
+  old send-then-mark order was for. The other two, both off by default in
+  production too, are `docs/followups.md` entries: the auto-send re-drive
+  releases its lock before the push stamps its attempt (a possible duplicate
+  bill on an ERP with no provider-side idempotency); the escalation sweep's
+  chain-conflict exception has no claim (a duplicate exception and webhook). The audit-log shipper ships the same rows from both
   (duplicate archive copies, accepted: at-least-once by design, each copy
   carries the row id). The payment-void path of the ERP status sync has no
   claim either; QuickBooks' `SyncToken` refuses the second void, and the other
