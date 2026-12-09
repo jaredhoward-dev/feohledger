@@ -37,6 +37,7 @@ from app.services.po_matching import (
     match_invoice_to_po,
 )
 from app.utils.dates import utc_today
+from app.utils.public_mail_domains import PUBLIC_MAIL_DOMAINS
 
 logger = logging.getLogger(__name__)
 
@@ -80,24 +81,11 @@ DEFAULT_FRAUD_RULES: dict = {
     "new_vendor_large_amount": "10000",
     "stat_anomaly_sigma": 2.0,  # amount > mean + N*stdev
     "stat_anomaly_min_history": 3,  # need at least N prior approved invoices
-    # Generic personal-email domains — case-insensitive match on the
+    # Public mail providers (`utils/public_mail_domains`, shared with the
+    # ownership claim's domain proof) — case-insensitive match on the
     # vendor's email host. Anything outside this list is treated as a
     # business address (not perfect, but good enough as a flag).
-    "personal_email_domains": [
-        "gmail.com",
-        "yahoo.com",
-        "hotmail.com",
-        "outlook.com",
-        "aol.com",
-        "icloud.com",
-        "protonmail.com",
-        "proton.me",
-        "live.com",
-        "msn.com",
-        "yandex.com",
-        "mail.com",
-        "gmx.com",
-    ],
+    "personal_email_domains": sorted(PUBLIC_MAIL_DOMAINS),
     # Billing drift against the payment record and the contract's terms (#803,
     # `services/billing_drift_terms.py`). Advisory warnings, never a hold.
     "late_fee_on_time_enabled": True,  # late/finance charge after an on-time payment

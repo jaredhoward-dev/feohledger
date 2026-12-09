@@ -182,6 +182,19 @@ class Settings(BaseSettings):
     # would never complete, leaving a workspace whose owner left needing support.
     owner_claim_sweep_enabled: bool = True
     owner_claim_sweep_interval_seconds: int = Field(default=900, ge=60)
+    # The DNS TXT lookup behind a domain-backed ownership claim (decisions
+    # §709, `services/dns_resolver_adapters`): "mock" (default — no network,
+    # answers from FEOH_DNS_MOCK_RECORDS_FILE, local-first) | "dnspython"
+    # (the deployed setting). An unregistered name fails closed.
+    dns_resolver_provider: str = "mock"
+    dns_resolver_timeout_seconds: float = Field(default=5.0, gt=0, le=30)
+    dns_mock_records_file: str = ""
+    # Platform support (decisions §709): the admins in force of the workspace
+    # with this slug decide ownership disputes on the in-app support screen
+    # (`/admin/ownership-disputes`). Empty: nobody can, and the dispute
+    # request is not offered (fail closed). The operator's own workspace in
+    # production; `.env.development` names a seeded one.
+    platform_support_org_slug: str = ""
     # Approval escalation sweeper: scans every tenant's active workflow
     # instances and appends `escalation_to_user_ids` onto any chain level
     # that has been waiting longer than its `escalation_hours`. Disabled

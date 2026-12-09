@@ -111,6 +111,14 @@ class Membership(Base):
     roles_held_by_event: Mapped[str | None] = mapped_column(String(100))
     roles_released_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     roles_released_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # The workspace's own identity provider deactivated this person through
+    # SCIM while they owned the workspace (decisions §709). The owner cannot
+    # be removed, so the deactivation is refused, but it is recorded here: an
+    # owner the workspace's IdP says has left no longer stops an ownership
+    # claim by cancelling it. Set only when the SCIM token's minter was
+    # independent (an IdP the workspace's own people configured); cleared
+    # when that IdP reactivates them.
+    idp_deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     @validates("is_active")
     def _stamp_end(self, _key, value):

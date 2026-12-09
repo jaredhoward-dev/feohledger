@@ -369,6 +369,8 @@ async def _user_response(
         **(await _no_admin_notice(db, org, user)),
         **(await _suspended_config_notice(db, org, user)),
         **(await _owner_claim_notice(db, org, user)),
+        # Decides ownership disputes on /admin/ownership-disputes (§709).
+        is_platform_support=await is_platform_support(db, org, user),
         # Money roles held until the workspace confirms this person (§703).
         held_roles=(
             sorted(r.name for r in user.membership.roles if money_role(r))
@@ -377,6 +379,12 @@ async def _user_response(
             else []
         ),
     )
+
+
+async def is_platform_support(db: AsyncSession, org: Organization | None, user: User) -> bool:
+    from app.services.ownership_disputes import is_platform_support as _support
+
+    return await _support(db, org, user)
 
 
 async def _owner_claim_notice(
@@ -400,6 +408,13 @@ async def _owner_claim_notice(
     return {
         "owner_claim_by": view.claimant_name,
         "owner_claim_completes_at": view.completes_at,
+        # How it is backed and by whom (§709): the owner sees both.
+        "owner_claim_backing": view.backing,
+        "owner_claim_backers": [b.name for b in view.cosigners or []]
+        if view.backing is not None
+        else [],
+        "owner_claim_backing_domain": view.backing_domain,
+        "owner_claim_cancellable": view.backing is None and not view.owner_departed,
     }
 
 

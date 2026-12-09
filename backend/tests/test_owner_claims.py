@@ -478,37 +478,21 @@ async def test_a_cancel_starts_a_cooldown_before_the_next_claim(realdb, monkeypa
 
 
 @pytest.mark.usefixtures("session_redis", "claims")
-async def test_an_owner_who_is_not_an_admin_cancels_only_so_often(realdb, monkeypatch):
+async def test_an_owner_who_answers_cancels_every_unbacked_claim(realdb, monkeypatch):
+    """§709: the cancel cap is gone. An owner who answers cancels every
+    claim a lone admin starts, whether or not they keep the admin role; only
+    the cooldown spaces the claims out. A claim that should win is backed
+    (``test_owner_claims_backed.py``)."""
     capture_outbox(monkeypatch)
     a = realdb.info("a")
-    owner, claimant = a.users["cfo"], a.users["admin"]
+    owner = a.users["cfo"]
     await _set_owner(realdb, a.org_id, owner)
-    for _ in range(svc.CANCEL_CAP):
+    for _ in range(4):
         assert (await _start(realdb)).status_code == 201
         assert (await _cancel(realdb)).status_code == 204
         await _age_cancels(realdb, a.org_id, svc.CANCEL_COOLDOWN + timedelta(minutes=1))
-    assert (await _start(realdb)).status_code == 201
-    r = await _cancel(realdb)
-    assert r.status_code == 409 and _code(r) == "owner_claim_cancel_limit"
-    row = await _claim_row(realdb, a.org_id)
-    assert row.resolved_at is None
-    # An owner who is an admin is not capped ...
-    async with _grant(realdb, owner, a.org_id):
-        async with realdb.control_sessionmaker()() as s:
-            org = await s.get(Organization, a.org_id)
-            assert not await svc.cancel_capped(s, org, owner_is_admin=True)
-    # ... and cancels older than the window no longer count.
-    async with realdb.control_sessionmaker()() as s:
-        org = await s.get(Organization, a.org_id)
-        assert await svc.cancel_capped(s, org, owner_is_admin=False)
-    await _age_cancels(realdb, a.org_id, svc.CANCEL_CAP_WINDOW)
-    async with realdb.control_sessionmaker()() as s:
-        org = await s.get(Organization, a.org_id)
-        assert not await svc.cancel_capped(s, org, owner_is_admin=False)
-    # Capped, the claim only lapses or completes.
-    result = await svc.sweep_once(now=row.completes_at + timedelta(seconds=1))
-    assert result.claimed == 1
-    assert await _owner_mid(realdb, a.org_id) == await _mid(realdb, claimant, a.org_id)
+    assert not hasattr(svc, "CANCEL_CAP")
+    assert await _owner_mid(realdb, a.org_id) == await _mid(realdb, owner, a.org_id)
 
 
 @pytest.mark.usefixtures("session_redis", "claims")

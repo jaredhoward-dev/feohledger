@@ -115,13 +115,50 @@ OWNER_PROTECTED_SCIM_DETAIL = (
 )
 
 
+#: A party to an open backed ownership claim (decisions §709).
+OWNER_CLAIM_PARTY_PROTECTED = "owner_claim_party_protected"
+CLAIM_PARTY_PROTECTED_MESSAGE = (
+    "This person backs an open ownership claim, so nobody else can remove them or take "
+    "away their admin role until the claim ends."
+)
+CLAIM_PARTY_PROTECTED_SCIM_DETAIL = (
+    "This user backs an open ownership claim in FeohLedger, so the identity provider "
+    "cannot deactivate them or remove their admin role until the claim ends."
+)
+
+
 class WorkspaceOwnerProtected(Exception):
     """The write would remove the workspace's owner, or take their admin role
     away by someone else's act."""
 
+    #: The RFC 7644 ``400 mutability`` sentence SCIM answers with, and the
+    #: ``reason`` its refusal audit row names.
+    scim_detail = OWNER_PROTECTED_SCIM_DETAIL
+    audit_reason = "workspace_owner"
+
     def __init__(self, *, self_target: bool = False) -> None:
         self.self_target = self_target
         super().__init__(OWNER_PROTECTED_SELF_MESSAGE if self_target else OWNER_PROTECTED_MESSAGE)
+
+    def detail(self) -> dict:
+        """The coded ``409`` detail."""
+        return protected_detail(self_target=self.self_target)
+
+
+class ClaimPartyProtected(WorkspaceOwnerProtected):
+    """The write would remove the claimant or a co-signer of an open BACKED
+    ownership claim, or take their admin role, by someone else's act
+    (decisions §709): the owner may not undo the evidence against them."""
+
+    scim_detail = CLAIM_PARTY_PROTECTED_SCIM_DETAIL
+    audit_reason = "owner_claim_party"
+
+    def __init__(self) -> None:
+        self.self_target = False
+        Exception.__init__(self, CLAIM_PARTY_PROTECTED_MESSAGE)
+
+    def detail(self) -> dict:
+        return coded_refusal(OWNER_CLAIM_PARTY_PROTECTED, CLAIM_PARTY_PROTECTED_MESSAGE)
 
 
 def protected_detail(*, self_target: bool = False) -> dict:
@@ -275,17 +312,26 @@ async def guard_owner(
     included (decisions §703: the provisional money-path 1(b) was reverted).
     Recovery refuses while an independent admin exists, so an owner demoted
     by one would be locked out; a rogue owner is answered by the ownership
-    claim and its cancellation cap instead."""
+    claim instead, and a backed claim cannot be cancelled (§709).
+
+    While a BACKED claim runs, its claimant and co-signers are protected the
+    same way from anyone but themselves (:class:`ClaimPartyProtected`,
+    §709): the owner cannot remove the people whose evidence the claim is."""
     if not ends_membership and not drops_admin:
         return
     await _lock_ownership(db, org_id)
-    if not await is_owner(db, org_id, target_user_id):
-        return
     self_target = actor_user_id == target_user_id
-    if ends_membership:
-        raise WorkspaceOwnerProtected(self_target=self_target)
+    if await is_owner(db, org_id, target_user_id):
+        if ends_membership:
+            raise WorkspaceOwnerProtected(self_target=self_target)
+        if not self_target:
+            raise WorkspaceOwnerProtected()
+        return
     if not self_target:
-        raise WorkspaceOwnerProtected()
+        from app.services.owner_claims import backed_claim_party_ids
+
+        if target_user_id in await backed_claim_party_ids(db, org_id):
+            raise ClaimPartyProtected()
 
 
 async def guard_owner_not_in(
@@ -300,6 +346,10 @@ async def guard_owner_not_in(
     owner = await owner_user_id(db, org_id)
     if owner is not None and owner in ids:
         raise WorkspaceOwnerProtected()
+    from app.services.owner_claims import backed_claim_party_ids
+
+    if ids & await backed_claim_party_ids(db, org_id):
+        raise ClaimPartyProtected()
 
 
 async def refuse_if_owns_any(db: AsyncSession, user_id: uuid.UUID) -> None:

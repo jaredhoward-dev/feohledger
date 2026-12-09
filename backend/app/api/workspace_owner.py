@@ -21,8 +21,15 @@ the account has one) before anything changes. The rules live in
 * ``GET / POST /api/organization/owner/claim``, ``POST .../claim/cancel`` and
   ``POST .../claim/withdraw``: an independent admin claims ownership of a
   workspace whose owner has left; the owner cancels, or the claimant
-  withdraws (``services/owner_claims``). The claim's routes are the
-  exception to "the owner's alone".
+  withdraws (``services/owner_claims``). ``POST .../claim/back-domain`` (the
+  claimant's DNS proof of the owner's company domain) and ``POST
+  .../claim/cosign`` (an independent admin's co-signature) BACK a claim,
+  which the owner then cannot cancel (decisions §709). The claim's routes
+  are the exception to "the owner's alone".
+* ``GET / POST /api/organization/owner/dispute``, ``POST
+  .../dispute/documents`` and ``POST .../dispute/withdraw``: when no backing
+  is possible, an admin who could claim asks platform support to decide,
+  with documents (``services/ownership_disputes``, decisions §709).
 """
 
 from __future__ import annotations
@@ -32,7 +39,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
+from fastapi import APIRouter, Depends, File, Header, HTTPException, Request, UploadFile, status
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -45,15 +52,19 @@ from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.schemas.auth import (
+    STEP_UP_OPERATION_OWNERSHIP_DISPUTE_FILE,
     STEP_UP_OPERATION_WORKSPACE_ADMIN_RECOVERY,
     STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_BACK,
     STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_CANCEL,
+    STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_COSIGN,
     STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM,
     STEP_UP_OPERATION_WORKSPACE_OWNER_TRANSFER,
     MFAStepUpRequest,
 )
 from app.services import admin_independence
 from app.services import owner_claims as claims_svc
+from app.services import ownership_disputes as disputes_svc
 from app.services import workspace_owner as owner_svc
 from app.services.audit_dispatch import record_auth_audit_or_raise
 from app.services.memberships import load_member
@@ -101,6 +112,17 @@ def _target_held() -> HTTPException:
             owner_svc.OWNER_TRANSFER_TARGET_HELD, owner_svc.OWNER_TRANSFER_TARGET_HELD_MESSAGE
         ),
     )
+
+
+async def _refuse_if_backed_claim(db: AsyncSession, org_id: uuid.UUID) -> None:
+    claim = await claims_svc.open_claim(db, org_id)
+    if claim is not None and claim.backing is not None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                claims_svc.OWNER_CLAIM_BACKED, claims_svc.OWNER_CLAIM_BACKED_MESSAGE
+            ),
+        )
 
 
 def _recovery_invalid() -> HTTPException:
@@ -160,6 +182,7 @@ async def transfer_ownership(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MEMBER_NOT_FOUND)
     if target.membership.roles_held_at is not None:
         raise _target_held()
+    await _refuse_if_backed_claim(db, org.id)
     # Before the lock: a passkey proof commits this session.
     proofs = await require_account_step_up(
         user,
@@ -179,6 +202,9 @@ async def transfer_ownership(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=MEMBER_NOT_FOUND)
     if target.membership.roles_held_at is not None:
         raise _target_held()
+    # No transfer around a backed claim (§709): it would hand the workspace
+    # to someone of the owner's choosing while the evidence stands.
+    await _refuse_if_backed_claim(db, org.id)
     # The new owner is a root only if the one handing it over was (§703).
     owner_svc.set_owner(
         org, target.membership.id, confirmed=await admin_independence.owner_is_root(db, org.id)
@@ -189,6 +215,9 @@ async def transfer_ownership(
         await claims_svc.cancel_open_claim(
             db, org_id, actor_id=from_user_id, reason=claims_svc.REASON_TRANSFERRED
         )
+        # So does a dispute put to support (§709): the owner it was about
+        # has handed the workspace on.
+        await disputes_svc.close_open_dispute(db, org_id, reason="transferred")
         await record_auth_audit_or_raise(
             organization_id=org_id,
             actor_id=from_user_id,
@@ -315,6 +344,15 @@ async def request_admin_recovery(
         raise _owner_only()
     if await admin_independence.has_independent_admin(db, org.id):
         raise _has_admin()
+    # A domain-backed claim holds the owner's roles until it ends (§709):
+    # recovery would only grant a role the hold takes away again.
+    if await claims_svc.claim_holds_roles_of(db, user.membership):
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                claims_svc.OWNER_CLAIM_ROLES_HELD, claims_svc.OWNER_CLAIM_ROLES_HELD_MESSAGE
+            ),
+        )
     # The link is built on the PLATFORM host (like an invitation's), never a
     # URL the workspace configured for itself: it carries a credential.
     require_link_base(org.slug, None)
@@ -452,12 +490,41 @@ async def confirm_admin_recovery(
 # --- ownership claims (services/owner_claims) --------------------------------
 
 
+class OwnerClaimBacker(BaseModel):
+    user_id: str
+    name: str
+
+
 class OwnerClaimOut(BaseModel):
     claimant_user_id: str
     claimant_name: str
     started_at: datetime
     completes_at: datetime
     expedited: bool
+    #: How the claim is backed (decisions §709): "domain" | "admins" | None.
+    backing: str | None = None
+    backed_at: datetime | None = None
+    backing_domain: str | None = None
+    #: The co-signers so far (the claimant is not listed).
+    cosigners: list[OwnerClaimBacker] = []
+    #: An admin backing's count: `signed` of `eligible` independent admins
+    #: other than the owner, `needed` to back it (the claimant counts).
+    cosign_signed: int = 0
+    cosign_eligible: int = 0
+    cosign_needed: int = 0
+    #: The owner's company domain a domain backing would prove, or None when
+    #: the owner signs in with a public mail address.
+    owner_domain: str | None = None
+    #: The claimant's TXT record to publish (the claimant alone sees these).
+    domain_record_name: str | None = None
+    domain_record_value: str | None = None
+    #: The caller may co-sign now.
+    can_cosign: bool = False
+    #: The owner's cancel no longer stops the claim (backed, or the owner's
+    #: identity provider deactivated them).
+    cancellable: bool = True
+    owner_departed: bool = False
+    owner_roles_held: bool = False
 
 
 class OwnerClaimState(BaseModel):
@@ -468,9 +535,19 @@ class OwnerClaimRequest(BaseModel):
     step_up: MFAStepUpRequest | None = None
 
 
-def _claim_out(view: claims_svc.ClaimView | None) -> OwnerClaimState:
+async def _claim_state(db: AsyncSession, org: Organization, user: User) -> OwnerClaimState:
+    view = await claims_svc.claim_view(db, org.id)
     if view is None:
         return OwnerClaimState(claim=None)
+    membership = getattr(user, "membership", None)
+    is_claimant = view.claimant_user_id == user.id
+    can_cosign = False
+    if membership is not None and view.backing is None:
+        claim = await claims_svc.open_claim(db, org.id)
+        can_cosign = claim is not None and await claims_svc.may_cosign(
+            db, org, claim, membership.id
+        )
+    tally = view.tally
     return OwnerClaimState(
         claim=OwnerClaimOut(
             claimant_user_id=str(view.claimant_user_id),
@@ -478,12 +555,32 @@ def _claim_out(view: claims_svc.ClaimView | None) -> OwnerClaimState:
             started_at=view.started_at,
             completes_at=view.completes_at,
             expedited=view.expedited,
+            backing=view.backing,
+            backed_at=view.backed_at,
+            backing_domain=view.backing_domain,
+            cosigners=[
+                OwnerClaimBacker(user_id=str(b.user_id), name=b.name) for b in view.cosigners or []
+            ],
+            cosign_signed=tally.signed if tally else 0,
+            cosign_eligible=tally.eligible if tally else 0,
+            cosign_needed=tally.needed if tally else 0,
+            owner_domain=view.owner_domain,
+            domain_record_name=view.domain_record_name if is_claimant else None,
+            domain_record_value=view.domain_record_value if is_claimant else None,
+            can_cosign=can_cosign,
+            cancellable=view.backing is None and not view.owner_departed,
+            owner_departed=view.owner_departed,
+            owner_roles_held=view.owner_roles_held,
         )
     )
 
 
 def _is_admin(user: User) -> bool:
     return any(r.name == ROLE_ADMIN and r.organization_id is None for r in user.roles)
+
+
+def _refused(exc: claims_svc.OwnerClaimRefused) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=exc.detail)
 
 
 @router.get("/claim", response_model=OwnerClaimState)
@@ -495,7 +592,7 @@ async def get_owner_claim(
     """The open ownership claim, for the workspace's admins and its owner."""
     if not (_caller_owns(user, org) or _is_admin(user)):
         raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admins only.")
-    return _claim_out(await claims_svc.claim_view(db, org.id))
+    return await _claim_state(db, org, user)
 
 
 @router.post("/claim", response_model=OwnerClaimState, status_code=status.HTTP_201_CREATED)
@@ -546,7 +643,7 @@ async def start_owner_claim(
         )
     cooldown = await claims_svc.claim_cooldown_refusal(db, org, user.id)
     if cooldown is not None:
-        raise HTTPException(status_code=cooldown.status, detail=cooldown.detail)
+        raise _refused(cooldown)
     # Before the lock: a passkey proof commits this session.
     proofs = await require_account_step_up(
         user,
@@ -562,7 +659,7 @@ async def start_owner_claim(
         )
     except claims_svc.OwnerClaimRefused as exc:
         await db.rollback()
-        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+        raise _refused(exc) from None
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
@@ -570,7 +667,7 @@ async def start_owner_claim(
     # workspace's other independent admins hear once (decisions §703).
     await claims_svc.notify_owner(started.claim_id)
     await claims_svc.notify_other_admins(started.claim_id)
-    return _claim_out(await claims_svc.claim_view(db, org.id))
+    return await _claim_state(db, org, user)
 
 
 @router.post("/claim/cancel", status_code=status.HTTP_204_NO_CONTENT)
@@ -583,8 +680,9 @@ async def cancel_owner_claim(
     host: Annotated[str | None, Header()] = None,
 ) -> None:
     """The owner cancels the open claim: one action, with the owner's account
-    step-up. An owner who is not an admin and has cancelled too many is
-    refused (``409 owner_claim_cancel_limit``, ``services/owner_claims``)."""
+    step-up. A backed claim (``409 owner_claim_backed``) and an owner their
+    workspace's identity provider deactivated (``409
+    owner_claim_owner_departed``) are refused (decisions §709)."""
     await check_rate_limit(
         "workspace_owner_claim_cancel", request, limit=20, window_seconds=60, subject=str(user.id)
     )
@@ -592,19 +690,15 @@ async def cancel_owner_claim(
     if not _caller_owns(user, org) or membership is None:
         raise _owner_only()
     # The cheap refusals before the step-up; re-checked under the lock.
-    owner_is_admin = _is_admin(user)
-    if await claims_svc.open_claim(db, org.id) is None:
+    claim = await claims_svc.open_claim(db, org.id)
+    if claim is None:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND,
             detail=coded_refusal(claims_svc.OWNER_CLAIM_NONE, claims_svc.OWNER_CLAIM_NONE_MESSAGE),
         )
-    if await claims_svc.cancel_capped(db, org, owner_is_admin=owner_is_admin):
-        raise HTTPException(
-            status_code=status.HTTP_409_CONFLICT,
-            detail=coded_refusal(
-                claims_svc.OWNER_CLAIM_CANCEL_LIMIT, claims_svc.OWNER_CLAIM_CANCEL_LIMIT_MESSAGE
-            ),
-        )
+    refusal = await claims_svc.cancel_refusal(db, org, claim)
+    if refusal is not None:
+        raise _refused(refusal)
     # Before the lock: a passkey proof commits this session.
     proofs = await require_account_step_up(
         user,
@@ -616,16 +710,11 @@ async def cancel_owner_claim(
     user_id, membership_id = user.id, membership.id
     try:
         await claims_svc.cancel_claim(
-            db,
-            org,
-            user_id=user_id,
-            membership_id=membership_id,
-            owner_is_admin=owner_is_admin,
-            proofs=proofs,
+            db, org, user_id=user_id, membership_id=membership_id, proofs=proofs
         )
     except claims_svc.OwnerClaimRefused as exc:
         await db.rollback()
-        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+        raise _refused(exc) from None
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
@@ -639,7 +728,8 @@ async def withdraw_owner_claim(
     db: AsyncSession = Depends(get_control_db),
 ) -> None:
     """The claimant withdraws their own open claim, with one click
-    (``workspace.owner_claim_withdrawn``). Anyone else is refused (403)."""
+    (``workspace.owner_claim_withdrawn``), backed or not. Anyone else is
+    refused (403)."""
     await check_rate_limit(
         "workspace_owner_claim_withdraw", request, limit=20, window_seconds=60, subject=str(user.id)
     )
@@ -647,7 +737,310 @@ async def withdraw_owner_claim(
         await claims_svc.withdraw_claim(db, org, user_id=user.id)
     except claims_svc.OwnerClaimRefused as exc:
         await db.rollback()
-        raise HTTPException(status_code=exc.status, detail=exc.detail) from None
+        raise _refused(exc) from None
     except Exception:
         await db.rollback()
         raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
+
+
+@router.post("/claim/back-domain", response_model=OwnerClaimState)
+async def back_owner_claim_with_domain(
+    body: OwnerClaimRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
+) -> OwnerClaimState:
+    """The claimant backs their claim with proof of the owner's company
+    domain (decisions §709): the claim's TXT value must be published at
+    ``_feohledger-claim.<domain>``. ``409 owner_claim_domain_not_found``
+    until it is; ``503 owner_claim_dns_unavailable`` when DNS cannot answer.
+    The owner's money roles are held from then and they are emailed at once."""
+    await check_rate_limit(
+        "workspace_owner_claim_back", request, limit=10, window_seconds=600, subject=str(user.id)
+    )
+    claim = await claims_svc.open_claim(db, org.id)
+    try:
+        claims_svc._require_backable_by(claim, user.id)
+    except claims_svc.OwnerClaimRefused as exc:
+        raise _refused(exc) from None
+    if await claims_svc.owner_company_domain(db, org) is None:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(
+                claims_svc.OWNER_CLAIM_DOMAIN_UNAVAILABLE,
+                claims_svc.OWNER_CLAIM_DOMAIN_UNAVAILABLE_MESSAGE,
+            ),
+        )
+    proofs = await require_account_step_up(
+        user,
+        body.step_up,
+        db=db,
+        operation=STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_BACK,
+        host=host,
+    )
+    user_id = user.id
+    try:
+        backed = await claims_svc.back_with_domain(db, org, user_id=user_id, proofs=proofs)
+    except claims_svc.OwnerClaimRefused as exc:
+        await db.rollback()
+        raise _refused(exc) from None
+    except Exception:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
+    await claims_svc.notify_owner(backed.id, force=True)
+    return await _claim_state(db, org, user)
+
+
+@router.post("/claim/cosign", response_model=OwnerClaimState)
+async def cosign_owner_claim(
+    body: OwnerClaimRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
+) -> OwnerClaimState:
+    """An independent admin other than the owner and the claimant co-signs
+    the open claim with their account step-up (decisions §709). Once a
+    majority of the independent admins other than the owner, and at least
+    two people (the claimant counts), have signed, the claim is backed and
+    the owner is emailed at once."""
+    await check_rate_limit(
+        "workspace_owner_claim_cosign", request, limit=10, window_seconds=600, subject=str(user.id)
+    )
+    membership = getattr(user, "membership", None)
+    claim = await claims_svc.open_claim(db, org.id)
+    if claim is None:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=coded_refusal(claims_svc.OWNER_CLAIM_NONE, claims_svc.OWNER_CLAIM_NONE_MESSAGE),
+        )
+    if membership is None or not await claims_svc.may_cosign(db, org, claim, membership.id):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=coded_refusal(
+                claims_svc.OWNER_CLAIM_COSIGN_NOT_ALLOWED,
+                claims_svc.OWNER_CLAIM_COSIGN_NOT_ALLOWED_MESSAGE,
+            ),
+        )
+    proofs = await require_account_step_up(
+        user,
+        body.step_up,
+        db=db,
+        operation=STEP_UP_OPERATION_WORKSPACE_OWNER_CLAIM_COSIGN,
+        host=host,
+    )
+    user_id, membership_id = user.id, membership.id
+    try:
+        signed = await claims_svc.cosign(
+            db, org, user_id=user_id, membership_id=membership_id, proofs=proofs
+        )
+    except claims_svc.OwnerClaimRefused as exc:
+        await db.rollback()
+        raise _refused(exc) from None
+    except Exception:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
+    if signed.backing is not None:
+        await claims_svc.notify_owner(signed.id, force=True)
+    return await _claim_state(db, org, user)
+
+
+# --- ownership disputes (services/ownership_disputes) ------------------------
+
+
+class DisputeDocumentOut(BaseModel):
+    id: str
+    filename: str
+    content_type: str
+    size_bytes: int
+    uploaded_at: datetime
+
+
+class DisputeOut(BaseModel):
+    id: str
+    requester_user_id: str
+    requester_name: str
+    status: str
+    statement: str | None
+    filed_at: datetime
+    respond_by: datetime
+    decided_at: datetime | None
+    decision_note: str | None
+    documents: list[DisputeDocumentOut]
+
+
+class DisputeState(BaseModel):
+    #: Whether support decides disputes on this installation at all.
+    available: bool
+    #: The caller may file one now.
+    can_file: bool
+    #: The workspace's newest dispute (open, or how the last one ended).
+    dispute: DisputeOut | None
+    #: The stated response time, in business days.
+    response_business_days: int
+
+
+class DisputeFileRequest(BaseModel):
+    statement: str = Field(min_length=20, max_length=disputes_svc.MAX_STATEMENT_CHARS)
+    step_up: MFAStepUpRequest | None = None
+
+
+def _dispute_refused(exc: disputes_svc.DisputeRefused) -> HTTPException:
+    return HTTPException(status_code=exc.status, detail=exc.detail)
+
+
+async def _dispute_state(db: AsyncSession, org: Organization, user: User) -> DisputeState:
+    membership = getattr(user, "membership", None)
+    can_file = (
+        membership is not None and await disputes_svc.file_refusal(db, org, membership.id) is None
+    )
+    latest = await disputes_svc.latest_dispute(db, org.id)
+    out = None
+    if latest is not None:
+        view = await disputes_svc.view(db, latest)
+        # The statement is the requester's: the owner and the other admins
+        # see that a dispute runs and how it ended, not what it says.
+        mine = latest.requester_user_id == user.id
+        out = DisputeOut(
+            id=str(view.id),
+            requester_user_id=str(view.requester_user_id),
+            requester_name=view.requester_name,
+            status=view.status,
+            statement=view.statement if mine else None,
+            filed_at=view.filed_at,
+            respond_by=view.respond_by,
+            decided_at=view.decided_at,
+            decision_note=view.decision_note,
+            documents=[
+                DisputeDocumentOut(
+                    id=str(d.id),
+                    filename=d.filename,
+                    content_type=d.content_type,
+                    size_bytes=d.size_bytes,
+                    uploaded_at=d.uploaded_at,
+                )
+                for d in view.documents
+            ]
+            if mine
+            else [],
+        )
+    return DisputeState(
+        available=disputes_svc.support_configured(),
+        can_file=can_file,
+        dispute=out,
+        response_business_days=disputes_svc.RESPONSE_BUSINESS_DAYS,
+    )
+
+
+@router.get("/dispute", response_model=DisputeState)
+async def get_ownership_dispute(
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+) -> DisputeState:
+    """The workspace's ownership dispute, for its admins and its owner."""
+    if not (_caller_owns(user, org) or _is_admin(user)):
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Admins only.")
+    return await _dispute_state(db, org, user)
+
+
+@router.post("/dispute", response_model=DisputeState, status_code=status.HTTP_201_CREATED)
+async def file_ownership_dispute(
+    body: DisputeFileRequest,
+    request: Request,
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
+) -> DisputeState:
+    """An admin who could claim ownership asks platform support to decide
+    who owns the workspace instead (decisions §709), with the account
+    step-up and a statement; documents follow (``/dispute/documents``)."""
+    await check_rate_limit(
+        "ownership_dispute_file", request, limit=5, window_seconds=3600, subject=str(user.id)
+    )
+    membership = getattr(user, "membership", None)
+    if membership is None:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=coded_refusal(
+                disputes_svc.OWNERSHIP_DISPUTE_NOT_ALLOWED, disputes_svc.NOT_ALLOWED_MESSAGE
+            ),
+        )
+    refusal = await disputes_svc.file_refusal(db, org, membership.id)
+    if refusal is not None:
+        raise _dispute_refused(refusal)
+    proofs = await require_account_step_up(
+        user,
+        body.step_up,
+        db=db,
+        operation=STEP_UP_OPERATION_OWNERSHIP_DISPUTE_FILE,
+        host=host,
+    )
+    user_id, membership_id = user.id, membership.id
+    try:
+        dispute = await disputes_svc.file_dispute(
+            db,
+            org,
+            user_id=user_id,
+            membership_id=membership_id,
+            statement=body.statement,
+            proofs=proofs,
+        )
+    except disputes_svc.DisputeRefused as exc:
+        await db.rollback()
+        raise _dispute_refused(exc) from None
+    except Exception:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
+    await disputes_svc.notify_filed(dispute.id)
+    return await _dispute_state(db, org, user)
+
+
+@router.post("/dispute/documents", response_model=DisputeState, status_code=status.HTTP_201_CREATED)
+async def add_ownership_dispute_document(
+    request: Request,
+    file: UploadFile = File(...),
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+) -> DisputeState:
+    """The requester attaches a document (PDF, PNG or JPEG, at most 10 MB,
+    at most five) to their open dispute."""
+    await check_rate_limit(
+        "ownership_dispute_document", request, limit=20, window_seconds=3600, subject=str(user.id)
+    )
+    try:
+        await disputes_svc.add_document(db, org, user_id=user.id, file=file)
+    except disputes_svc.DisputeRefused as exc:
+        await db.rollback()
+        raise _dispute_refused(exc) from None
+    except Exception:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
+    return await _dispute_state(db, org, user)
+
+
+@router.post("/dispute/withdraw", response_model=DisputeState)
+async def withdraw_ownership_dispute(
+    request: Request,
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+) -> DisputeState:
+    """The requester withdraws their open dispute."""
+    await check_rate_limit(
+        "ownership_dispute_withdraw", request, limit=20, window_seconds=60, subject=str(user.id)
+    )
+    try:
+        await disputes_svc.withdraw(db, org, user_id=user.id)
+    except disputes_svc.DisputeRefused as exc:
+        await db.rollback()
+        raise _dispute_refused(exc) from None
+    except Exception:
+        await db.rollback()
+        raise HTTPException(status_code=503, detail=_AUDIT_UNAVAILABLE) from None
+    return await _dispute_state(db, org, user)

@@ -40,7 +40,8 @@ from app.models.membership import Membership
 from app.models.membership_invitation import MembershipInvitation
 from app.models.notification import Notification
 from app.models.organization import Organization
-from app.models.owner_claim import OwnerClaim
+from app.models.owner_claim import OwnerClaim, OwnerClaimCosignature
+from app.models.ownership_dispute import OwnershipDispute, OwnershipDisputeDocument
 from app.models.payment import Payment, PaymentRun, PaymentSchedule
 from app.models.pending_object_deletion import PendingObjectDeletion
 from app.models.peppol_transmission import PeppolTransmission
@@ -113,6 +114,9 @@ __all__ = [
     "AuditOutbox",
     "Organization",
     "OwnerClaim",
+    "OwnerClaimCosignature",
+    "OwnershipDispute",
+    "OwnershipDisputeDocument",
     "ProviderCredential",
     "User",
     "Role",

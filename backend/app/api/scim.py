@@ -382,9 +382,11 @@ async def _refuse_if_last_admin(
     keeps pushing the deprovision is itself something an admin needs to see.
     """
     user_id, org_id = user.id, org.id  # read before a rollback expires them
+    idp_independent = org.scim_token_minter_independent is True
     was_active = _member_active(user)
     # Nothing an IdP does removes the workspace's owner (decisions §703,
-    # Owner model): the same 400 mutability, audited the same way.
+    # Owner model), nor a party to a backed ownership claim (§709): the same
+    # 400 mutability, audited the same way.
     try:
         await workspace_owner.guard_owner(
             db,
@@ -394,18 +396,28 @@ async def _refuse_if_last_admin(
             ends_membership=was_active,
             drops_admin=False,
         )
-    except workspace_owner.WorkspaceOwnerProtected:
+    except workspace_owner.WorkspaceOwnerProtected as exc:
         await db.rollback()
+        departed = False
+        if not isinstance(exc, workspace_owner.ClaimPartyProtected) and idp_independent:
+            # The workspace's own IdP says its owner has left: their cancel no
+            # longer stops an ownership claim (§709). Recorded, and audited.
+            from app.services.owner_claims import note_owner_idp_departed
+
+            departed = await note_owner_idp_departed(db, org_id, user_id)
         await dispatch_auth_audit(
             organization_id=org_id,
             actor_id=None,
             action="user.deactivation_refused",
             entity_id=user_id,
-            details={"via": SCIM_VIA, "operation": operation, "reason": "workspace_owner"},
+            details={
+                "via": SCIM_VIA,
+                "operation": operation,
+                "reason": exc.audit_reason,
+                **({"owner_idp_departed": True} if departed else {}),
+            },
         )
-        raise _scim_http_error(
-            400, workspace_owner.OWNER_PROTECTED_SCIM_DETAIL, "mutability"
-        ) from None
+        raise _scim_http_error(400, exc.scim_detail, "mutability") from None
     roles = await role_names_for(db, user_id, org_id)
     try:
         await guard_against_last_admin_lockout(
@@ -736,6 +748,9 @@ async def replace_user(
     if body.active and not user.membership.is_active:
         await partner_staff.restore_partner_path(db, organization_id=org.id, user_ids=[user.id])
     user.membership.is_active = body.active
+    if body.active:
+        # The IdP has the owner back: their cancel counts again (§709).
+        user.membership.idp_deactivated_at = None
     # Savepoint: a concurrent writer taking `email` after the check above trips
     # `uq_users_email_lower` (§475); answer the same 409 `uniqueness`, not a 500.
     # The rename is assigned INSIDE it: `begin_nested()` first flushes whatever
@@ -839,6 +854,9 @@ async def patch_user(
         if new_active and not user.membership.is_active:
             await partner_staff.restore_partner_path(db, organization_id=org.id, user_ids=[user.id])
         user.membership.is_active = new_active
+        if new_active:
+            # The IdP has the owner back: their cancel counts again (§709).
+            user.membership.idp_deactivated_at = None
     if new_external_id is not None:
         user.sso_provider_id = new_external_id
     if new_full_name is not None:
@@ -940,7 +958,7 @@ async def _reconcile_group_roles(db: AsyncSession, org: Organization, member_ids
     org_id = org.id  # read before a rollback expires it
     try:
         await scim_groups.reconcile_members(db, org, member_ids)
-    except workspace_owner.WorkspaceOwnerProtected:
+    except workspace_owner.WorkspaceOwnerProtected as exc:
         await db.rollback()
         await dispatch_auth_audit(
             organization_id=org_id,
@@ -948,11 +966,9 @@ async def _reconcile_group_roles(db: AsyncSession, org: Organization, member_ids
             action="auth.scim.role_revoke_refused",
             entity_type="organization",
             entity_id=org_id,
-            details={"role": "admin", "source": "scim_group", "reason": "workspace_owner"},
+            details={"role": "admin", "source": "scim_group", "reason": exc.audit_reason},
         )
-        raise _scim_http_error(
-            400, workspace_owner.OWNER_PROTECTED_SCIM_DETAIL, "mutability"
-        ) from None
+        raise _scim_http_error(400, exc.scim_detail, "mutability") from None
     except LastAdminLockout:
         await db.rollback()
         await dispatch_auth_audit(
