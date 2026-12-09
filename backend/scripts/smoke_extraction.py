@@ -253,7 +253,9 @@ class Outcome:
 async def read_fixture(name: str, config: dict, *, check_values: bool) -> Outcome:
     file_bytes = (FIXTURE_DIR / name).read_bytes()
     file_key = f"smoke/{name}"
-    read_config, mime_type = await extraction.adapter_input(dict(config), file_bytes, file_key)
+    read_config, file_bytes, mime_type = await extraction.adapter_input(
+        dict(config), file_bytes, file_key
+    )
     adapter = get_extraction_adapter(read_config)
     with recording_claude_errors() as errors:
         result = await adapter.extract(

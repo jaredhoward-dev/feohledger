@@ -9,6 +9,7 @@ Follows the mocked-DB pattern from test_extraction_gl_validation.py.
 
 from __future__ import annotations
 
+import io
 import uuid
 from contextlib import ExitStack
 from datetime import date
@@ -261,3 +262,97 @@ async def test_plain_pdf_still_uses_configured_adapter():
     method = _extraction_method(db)
     assert method == "mock"
     assert method != "einvoice"
+
+
+# --------------------------------------------------------------------------- #
+# The mime a vision read is sent with comes from the file's own bytes. Until
+# v0.11.0's post-deploy smoke, every unstructured file went as
+# `application/pdf`, so the real API refused every PNG / JPEG upload
+# (`media_processing_failed`) while only PDFs were ever tried.
+# --------------------------------------------------------------------------- #
+
+
+def _page_pixmap() -> pymupdf.Pixmap:
+    doc = pymupdf.open()
+    page = doc.new_page(width=200, height=100)
+    page.insert_text((20, 50), "INVOICE 42")
+    pix = page.get_pixmap()
+    doc.close()
+    return pix
+
+
+@pytest.mark.parametrize(
+    ("fmt", "mime"),
+    [("png", "image/png"), ("jpeg", "image/jpeg")],
+)
+async def test_an_image_upload_is_sent_as_that_image(fmt, mime):
+    from app.services.extraction import adapter_input
+
+    data = _page_pixmap().tobytes(fmt)
+    config = {"provider": "claude_vision"}
+    # A misleading name changes nothing: the bytes decide.
+    out_config, out_bytes, out_mime = await adapter_input(config, data, "invoices/scan.pdf")
+
+    assert out_config is config
+    assert out_bytes == data
+    assert out_mime == mime
+
+
+@pytest.mark.parametrize(
+    ("data", "mime"),
+    [
+        (b"GIF89a" + b"\x00" * 16, "image/gif"),
+        (b"GIF87a" + b"\x00" * 16, "image/gif"),
+        (b"RIFF\x24\x00\x00\x00WEBPVP8 " + b"\x00" * 16, "image/webp"),
+    ],
+)
+async def test_gif_and_webp_are_sent_as_images(data, mime):
+    from app.services.extraction import adapter_input
+
+    _, out_bytes, out_mime = await adapter_input({}, data, "invoices/x")
+
+    assert (out_bytes, out_mime) == (data, mime)
+
+
+async def test_a_multi_page_tiff_becomes_a_pdf_keeping_every_page():
+    """The vision models take no TIFF, and a TIFF is an accepted upload, so it
+    is converted to a PDF: the one format that keeps a multi-page scan whole."""
+    from PIL import Image
+
+    from app.services.extraction import adapter_input
+
+    pages = [Image.new("RGB", (120, 60), colour) for colour in ("white", "gray")]
+    buf = io.BytesIO()
+    pages[0].save(buf, format="TIFF", save_all=True, append_images=pages[1:])
+    tiff = buf.getvalue()
+
+    _, out_bytes, out_mime = await adapter_input({}, tiff, "invoices/scan.tif")
+
+    assert out_mime == "application/pdf"
+    assert out_bytes.startswith(b"%PDF")
+    pdf = pymupdf.open(stream=out_bytes, filetype="pdf")
+    assert pdf.page_count == 2
+    pdf.close()
+
+
+async def test_a_plain_pdf_is_sent_as_a_pdf_unchanged():
+    from app.services.extraction import adapter_input
+
+    doc = pymupdf.open()
+    doc.new_page()
+    data = doc.tobytes()
+    doc.close()
+
+    _, out_bytes, out_mime = await adapter_input({}, data, "invoices/inv.pdf")
+
+    assert (out_bytes, out_mime) == (data, "application/pdf")
+
+
+async def test_an_unreadable_tiff_falls_back_to_the_original_bytes():
+    from app.services.extraction import adapter_input
+
+    data = b"II*\x00" + b"\x00" * 8
+
+    _, out_bytes, out_mime = await adapter_input({}, data, "invoices/broken.tif")
+
+    assert (out_bytes, out_mime) == (data, "application/pdf")

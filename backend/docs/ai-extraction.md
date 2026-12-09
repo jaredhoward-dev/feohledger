@@ -37,6 +37,13 @@ it is parsed deterministically instead of going through a vision model.
   overrides the org's configured adapter with the `einvoice` adapter and passes
   the real mime (XML vs PDF) into `adapter.extract`. A plain scanned PDF (no
   embedded XML) falls through to the configured vision/OCR adapter unchanged.
+- **Everything else goes by its own bytes.** `adapter_input` sends a
+  non-structured file with the mime its leading bytes name, never the file name
+  or the browser's content type: PNG, JPEG, GIF and WebP as images, a TIFF
+  converted to a PDF first (`pdf_reader.tiff_to_pdf_sync`, every page kept; no
+  vision model takes TIFF), and the rest as `application/pdf`. Until v0.11.0's
+  post-deploy smoke caught it, every file went as `application/pdf`, so the
+  real Claude API refused every image upload (`media_processing_failed`).
 - **Confidence 1.0 → auto-approve.** A deterministic parse emits every present
   field at confidence 1.0, which naturally trips the extraction step's
   `auto_approve_threshold` (default 0.95) — the desired behavior for trusted
@@ -84,7 +91,7 @@ Extract text from PDF (PyMuPDF)
 
 | Provider | Text PDFs | Scanned PDFs | Images (PNG/JPG) |
 |---|---|---|---|
-| **Claude Vision** | Native document mode | Native document mode | Native vision |
+| **Claude Vision** | Native document mode | Native document mode | Native vision (TIFF converted to PDF first) |
 | **Ollama** | Text extraction → any model | PDF → image → vision model | Direct vision |
 | **GPT-4V** | Text extraction → text mode | PDF → image → vision mode | Direct vision |
 | **AWS Textract** | Native | Native | Native |
@@ -799,8 +806,8 @@ it prints the message.
 through the platform-mode path an upload takes:
 `platform_extraction_config` (the platform half of `_resolve_extraction_config`,
 so the smoke never holds the BYOK branch's dict with a tenant's opened key) →
-`adapter_input` (the structured e-invoice probe and mime type, shared with
-`run_extraction`) → `get_extraction_adapter` → `adapter.extract`. It skips the tenant half of `run_extraction` (no invoice
+`adapter_input` (the structured e-invoice probe and the bytes and mime type
+an upload is sent with, shared with `run_extraction`) → `get_extraction_adapter` → `adapter.extract`. It skips the tenant half of `run_extraction` (no invoice
 row, S3 fetch, RAG neighbours, GL chart or `ExtractionUsage` meter), so it
 writes nothing and meters no customer; two reads cost the platform workspace a
 few cents.

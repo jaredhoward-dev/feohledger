@@ -58,6 +58,27 @@ def open_pdf(pdf_bytes: bytes) -> Iterator[Any]:
         doc.close()
 
 
+def tiff_to_pdf_sync(tiff_bytes: bytes) -> bytes | None:
+    """Convert a (possibly multi-page) TIFF scan to PDF bytes, page for page.
+
+    The vision models take PDF, PNG, JPEG, GIF and WebP, not TIFF, and a TIFF
+    is an accepted invoice upload (``storage.ALLOWED_CONTENT_TYPES``), so the
+    extraction step converts it to the one format that keeps every page.
+    Returns ``None`` when the bytes can't be read as a TIFF or PyMuPDF is not
+    installed. Never raises. Sync: call it only from a worker thread.
+    """
+    try:
+        import pymupdf  # PyMuPDF
+
+        doc = pymupdf.open(stream=tiff_bytes, filetype="tiff")
+        try:
+            return doc.convert_to_pdf()
+        finally:
+            doc.close()
+    except Exception:  # noqa: BLE001 — unreadable bytes convert to nothing; the caller decides
+        return None
+
+
 def document_text_sync(pdf_bytes: bytes) -> str:
     """Every page's text layer, joined by newlines and stripped.
 

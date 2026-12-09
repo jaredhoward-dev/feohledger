@@ -25,6 +25,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.config import settings
 from app.models.invoice import Invoice, InvoiceExtractionResult, InvoiceLineItem, InvoiceStatus
 from app.models.usage import ExtractionUsage
+from app.services import pdf_reader
 from app.services.decimal_convention import (
     AmountConvention,
     apply_convention,
@@ -237,24 +238,71 @@ def platform_extraction_config(*, announce: bool = True) -> dict:
     }
 
 
-async def adapter_input(config: dict, file_bytes: bytes, file_key: str) -> tuple[dict, str]:
-    """The adapter config and mime type a read of ``file_bytes`` is sent with.
+#: An image's leading bytes and the mime the vision models take it as. Every
+#: other accepted upload is a PDF, an XML e-invoice or a TIFF
+#: (`storage.ALLOWED_CONTENT_TYPES`); a TIFF is converted to PDF first.
+_IMAGE_MAGIC: tuple[tuple[bytes, str], ...] = (
+    (b"\x89PNG\r\n\x1a\n", "image/png"),
+    (b"\xff\xd8\xff", "image/jpeg"),
+    (b"GIF87a", "image/gif"),
+    (b"GIF89a", "image/gif"),
+)
+_TIFF_MAGIC = (b"II*\x00", b"MM\x00*")
+
+
+def _sniff_vision_input(file_bytes: bytes) -> tuple[bytes, str]:
+    """The bytes and mime a non-structured file is sent to a vision model as.
+
+    Decided by the file's own leading bytes, never by the name or the browser's
+    content type: a PNG sent as ``application/pdf`` is refused by the model
+    (``media_processing_failed``), so every image upload failed while only PDFs
+    were tried. A TIFF becomes a PDF (:func:`pdf_reader.tiff_to_pdf_sync`);
+    anything else goes as a PDF, which is what it is. Sync: runs on a worker
+    thread, because the TIFF conversion is PyMuPDF work.
+    """
+    for magic, mime in _IMAGE_MAGIC:
+        if file_bytes.startswith(magic):
+            return file_bytes, mime
+    if file_bytes[:4] == b"RIFF" and file_bytes[8:12] == b"WEBP":
+        return file_bytes, "image/webp"
+    if file_bytes.startswith(_TIFF_MAGIC):
+        converted = pdf_reader.tiff_to_pdf_sync(file_bytes)
+        if converted is not None:
+            return converted, "application/pdf"
+    return file_bytes, "application/pdf"
+
+
+def _prepare_read(file_bytes: bytes, file_key: str) -> tuple[str | None, bytes, str]:
+    """`_detect_structured_format`, then `_sniff_vision_input` for anything
+    unstructured. Sync, for :func:`adapter_input`'s one worker-thread hop."""
+    structured_format = _detect_structured_format(file_bytes, file_key)
+    if structured_format is not None:
+        return structured_format, file_bytes, ""
+    return None, *_sniff_vision_input(file_bytes)
+
+
+async def adapter_input(config: dict, file_bytes: bytes, file_key: str) -> tuple[dict, bytes, str]:
+    """The adapter config, bytes and mime type a read of ``file_bytes`` is sent with.
 
     A structured e-invoice (UBL / CII / Factur-X) overrides ``config`` with the
-    deterministic ``einvoice`` adapter and carries its real mime; everything
-    else keeps ``config`` and goes as ``application/pdf``. Shared by
-    :func:`run_extraction` and the post-deploy smoke
-    (``scripts/smoke_extraction.py``), so the smoke sends what an upload sends.
-    The probe may open a PDF, so it runs on a worker thread.
+    deterministic ``einvoice`` adapter and carries its real mime. Everything
+    else keeps ``config`` and goes by its own leading bytes: an image as its
+    image mime, a TIFF converted to a PDF, the rest as ``application/pdf``
+    (:func:`_sniff_vision_input`). Shared by :func:`run_extraction` and the
+    post-deploy smoke (``scripts/smoke_extraction.py``), so the smoke sends
+    what an upload sends. The probe may open a PDF, so it runs on a worker
+    thread.
     """
-    structured_format = await asyncio.to_thread(_detect_structured_format, file_bytes, file_key)
+    structured_format, read_bytes, mime_type = await asyncio.to_thread(
+        _prepare_read, file_bytes, file_key
+    )
     if structured_format is None:
-        return config, "application/pdf"
+        return config, read_bytes, mime_type
     logger.info("[extraction] Structured e-invoice detected: %s", structured_format)
     # CII/UBL standalone XML vs Factur-X PDF — pass the real mime so the
     # adapter's detect runs identically on the bytes.
     mime_type = "application/pdf" if structured_format == "facturx_pdf" else "application/xml"
-    return {"program_type": "platform", "provider": "einvoice"}, mime_type
+    return {"program_type": "platform", "provider": "einvoice"}, file_bytes, mime_type
 
 
 #: `InvoiceWarning.type` of the AI-reading pause notice (decisions §253). Listed
@@ -932,7 +980,7 @@ async def run_extraction(
         # (incl. plain scanned PDFs) falls through unchanged. This is the one
         # detect site every ingress (upload + email-intake) reaches. The probe
         # opens a PDF (Factur-X attachment sniff), so it runs on a worker thread.
-        config, extract_mime_type = await adapter_input(config, file_bytes, file_key)
+        config, file_bytes, extract_mime_type = await adapter_input(config, file_bytes, file_key)
 
         # AI-read allowance gate (decisions §253) — BEFORE the model is called,
         # so a paused org never spends a read. Only a billable read (platform
