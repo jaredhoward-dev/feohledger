@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**140 open: 104 (c) · 12 (a) · 24 (b)** — re-derived from the file, never carried
+**142 open: 106 (c) · 12 (a) · 24 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -360,6 +360,33 @@ mirrors routed before it following as migration 0100 (§198). A standing note
 nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
+
+### Surfaced by the help-audit defects (2026-12-09, decisions §710–§712)
+
+- [ ] **(c) A supplier-portal login cannot be removed from the vendors page.**
+      `DELETE /api/vendors/{id}/portal-users/{vendor_user_id}` (admin /
+      ap_manager, audited `vendor_user.deleted`) has no caller; the Portal
+      users dialog added for the password reset lists the logins but offers
+      only Reset password. Removing one deletes the `VendorUser` row, which
+      chat authorship, audit rows and notification preferences key on, so it
+      needs its own confirmation copy and a decision on whether a removal
+      should deactivate (`is_active`) rather than delete. **Durable fix:** a
+      Remove action in `VendorPortalUsersModal.svelte` behind a confirmation,
+      on whichever of delete or deactivate that decision picks. **Trigger:**
+      the next supplier-portal change, or a customer asking to revoke a
+      supplier contact.
+- [ ] **(c) The card webhook and the void / run card leg lock in opposite
+      orders.** The webhook locks the card row and then the invoice
+      (`payment_erp_sync`), while the payment void and, since §710, a
+      `virtual_card` run's converge lock the invoice and then the card. Two
+      such transactions on one invoice can deadlock. Postgres detects it and
+      aborts one; the webhook's delivery is retried by the provider and the
+      run's leg fails, so no state is corrupted, but a run leg can fail
+      spuriously. **Durable fix:** one lock order for every path that takes
+      both rows (card first would mean the void and run take the card lock
+      before the invoice), pinned by a realdb test that runs both
+      concurrently. **Trigger:** a deadlock in the logs, or the next change to
+      the card webhook's settlement path.
 
 ### Surfaced by the #839 final verification (2026-12-08, decisions §703)
 
