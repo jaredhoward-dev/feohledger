@@ -83,6 +83,19 @@ const sections: GuideSection[] = [
 		]
 	},
 	{
+		heading: 'Why you are signed out automatically',
+		blocks: [
+			{
+				type: 'p',
+				text: 'Your session stays alive while you work. If you stop using FeohLedger for a while, a few minutes before you are signed out a message asks {ui:common.session.idleTitle}: click {ui:common.session.stay} to carry on. Every session also has a fixed limit of some hours from when you signed in (shorter when you sign in through single sign-on). That limit cannot be extended, so you are warned shortly before it, to save your work.'
+			},
+			{
+				type: 'p',
+				text: 'When you sign in again, you come back to the page you were on. A session may also end early if your organization changes its sign-in rules, for example by requiring single sign-on.'
+			}
+		]
+	},
+	{
 		heading: 'Sign out devices and choose your language',
 		blocks: [
 			{

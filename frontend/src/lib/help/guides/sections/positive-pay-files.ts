@@ -24,7 +24,7 @@ const sections: GuideSection[] = [
 			{
 				type: 'steps',
 				items: [
-					'Execute the payment run that issues the checks. A draft run hasn\'t issued anything, so only executed runs can be picked.',
+					'Execute the payment run that issues the checks, or record it as paid if you pay outside FeohLedger. A draft run hasn\'t issued anything, so only executed or recorded runs can be picked.',
 					'Open [[page:/positive-pay]] and click {ui:positivePay.action.generate}.',
 					'Choose the file type: {ui:positivePay.modal.fileType.checkIssue} or {ui:positivePay.modal.fileType.achAuthorization}.',
 					'For a check-issue file, pick the {ui:positivePay.modal.paymentRun}. Choose the {ui:positivePay.modal.bankFormat} your bank expects.',

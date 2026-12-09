@@ -72,7 +72,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: '[[page:/tax]] lists each vendor\'s payments for the tax year and flags the ones that need a [[form-1099]]. Filters highlight vendors that are {ui:tax.filter.missingW9} or {ui:tax.filter.tinUnverified}. Card payments are left out, because the card processor reports those on a 1099-K.'
+				text: '[[page:/tax]] lists each vendor\'s payments for the tax year and flags the ones that need a [[form-1099]]. Filters highlight vendors that are {ui:tax.filter.missingW9}, {ui:tax.filter.tinUnverified}, or {ui:tax.filter.needsReview}: paid, but with no W-9 or 1099 classification on file, so FeohLedger can\'t tell whether they need a 1099. Suppliers you invite to the portal can upload their own W-9. Card payments are left out, because the card processor reports those on a 1099-K.'
 			},
 			{
 				type: 'steps',

@@ -39,7 +39,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'Invoices that quote the PO are matched again straight away. An invoice that billed for more than had arrived is released once the rest is received, unless you are the person who entered that invoice: a receipt you record yourself doesn\'t release your own invoice, and someone else has to. Receiving more than is outstanding is allowed, but the match flags it as an over-receipt.'
+				text: 'Invoices that quote the PO are matched again straight away. An invoice that billed for more than had arrived is released once the rest is received, unless the receipt was recorded by someone who entered, shaped or approved that invoice; then someone else has to release it. Recording a receipt yourself also means you can\'t approve the invoices billed against it. Receiving more than is outstanding is allowed, but the match flags it as an over-receipt.'
 			},
 			{
 				type: 'steps',
@@ -73,7 +73,7 @@ const sections: GuideSection[] = [
 			{
 				type: 'note',
 				tone: 'role',
-				text: 'Everyone can view purchase orders, receipts and inspections. Only admins and AP managers can sync from the ERP or a quality system, or record an inspection. For AP clerks and CFOs these pages are read-only, which is enough to chase a mismatch.'
+				text: 'Everyone can view purchase orders, receipts and inspections. Admins, AP managers and AP clerks can record and cancel goods receipts. Only admins and AP managers can sync from the ERP or a quality system, or record an inspection. CFOs see these pages read-only, which is enough to chase a mismatch.'
 			}
 		]
 	}

@@ -58,7 +58,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: '[[page:/admin/retention]] sets, in months, how long finished invoices and audit-log entries are kept under your [[retention-policy]]. Past the window, finished invoices are archived rather than deleted, and audit-log entries are never deleted at all.'
+				text: '[[page:/admin/retention]] sets, in months, how long finished invoices and audit-log entries are kept under your [[retention-policy]]. When the platform\'s enforcement sweep is on (the page shows whether it is), finished invoices past the window are archived rather than deleted. Audit-log entries are never deleted at all.'
 			},
 			{
 				type: 'p',

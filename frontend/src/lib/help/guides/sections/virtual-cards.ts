@@ -20,6 +20,10 @@ const sections: GuideSection[] = [
 				]
 			},
 			{
+				type: 'p',
+				text: 'You can also issue a card for one approved invoice outside a run: on the {ui:payments.tab.cards} tab, click {ui:payments.cards.generate}. It runs the same checks a payment run does and needs the payment-execute permission. Card payments are not offered when your organization records payments made outside FeohLedger instead of sending them.'
+			},
+			{
 				type: 'note',
 				tone: 'caution',
 				text: 'An invoice can have only one live card. If one already exists, the invoice can only be paid by that card, so the vendor isn\'t paid twice. A card that has already been charged can\'t pay a second payment.'
@@ -47,7 +51,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'To cancel a card, void its payment (see [[guide:void-payment|Void a payment]]). That closes the card and reverses the payment together, so your books and the card provider stay in agreement.'
+				text: 'To cancel a card paid through a run, void its payment (see [[guide:void-payment|Void a payment]]). That closes the card and reverses the payment together, so your books and the card provider stay in agreement. A card issued with {ui:payments.cards.generate} has no payment to void, and the app has no control to cancel it on its own yet; blocking or deactivating the vendor cancels their open cards.'
 			}
 		]
 	},

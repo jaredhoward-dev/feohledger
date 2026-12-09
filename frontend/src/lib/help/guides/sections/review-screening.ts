@@ -50,7 +50,7 @@ const sections: GuideSection[] = [
 				items: [
 					'Open [[page:/vendors/screening]]. It lists every vendor whose status is {ui:vendors.screening.status.match} or {ui:vendors.screening.status.review}. The cards at the top count {ui:vendors.screening.queue.kpi.matches}, {ui:vendors.screening.queue.kpi.needsReview} and {ui:vendors.screening.queue.kpi.blocked} across all vendors.',
 					'Select {ui:vendors.screening.queue.row.review} on a vendor to see its {ui:vendors.screening.queue.modal.categories}, risk level and full {ui:vendors.screening.queue.history.title}.',
-					'If a hit is a false positive, for example a different company with a similar name, record your reasoning in your compliance file. Then select {ui:vendors.screening.queue.action.rescreen} if the vendor\'s details have been corrected.',
+					'If a hit is a false positive, for example a different company with a similar name, select {ui:vendors.screening.queue.adjudication.adjudicate} and give your reason. Only that exact result is cleared: a new or different hit holds the vendor again. Adjudicating doesn\'t lift a payment block, and whoever adjudicated can\'t also unblock the vendor. If the vendor\'s details were wrong instead, correct them and select {ui:vendors.screening.queue.action.rescreen}.',
 					'If you shouldn\'t pay the vendor, select {ui:vendors.screening.queue.action.block} and give a reason. To lift a block once compliance has cleared it, select {ui:vendors.screening.queue.action.unblock}.'
 				]
 			},
@@ -62,7 +62,7 @@ const sections: GuideSection[] = [
 			{
 				type: 'note',
 				tone: 'role',
-				text: 'Everyone can see the queue. Admins and AP managers can re-screen. Blocking and unblocking need the "block vendor" permission, which admins and AP managers have by default. AP clerks and CFOs see the queue read-only.'
+				text: 'Everyone can see the queue. Admins and AP managers can re-screen. Blocking and unblocking need the "block vendor" permission, which admins and AP managers have by default. Adjudicating a false positive needs the "adjudicate sanctions" permission, which admins and CFOs have by default. AP clerks see the queue read-only.'
 			}
 		]
 	}

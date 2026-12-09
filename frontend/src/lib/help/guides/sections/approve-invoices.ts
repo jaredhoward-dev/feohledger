@@ -49,7 +49,7 @@ const sections: GuideSection[] = [
 			{
 				type: 'note',
 				tone: 'caution',
-				text: '**Recalling counts you as involved in the invoice.** Like whoever entered it, you can\'t then approve it yourself ([[segregation-of-duties]]). The button is disabled, with the reason, while the invoice is in a payment run or has a virtual card (cancel those first), and once the bill may already be in your ERP, where it can be paid. Correct a bill in the ERP there.'
+				text: '**Recalling counts you as involved in the invoice.** Like whoever entered it, you can\'t then approve it yourself ([[segregation-of-duties]]). The button is disabled, with the reason, while the invoice is in a payment run or has a virtual card (cancel those first), and once the bill may already be in your ERP, where it can be paid. In that case, {ui:invoices.modal.voidErp.open} on the invoice voids the bill in the ERP and takes the invoice back to {ui:invoices.status.approved}; then recall it. Voiding a bill needs the payment-void permission.'
 			}
 		]
 	},
@@ -87,6 +87,27 @@ const sections: GuideSection[] = [
 					'**Maximum amount** — your organization may set an upper limit above which an invoice is refused outright.',
 					'Both thresholds are measured in your organization\'s reporting currency, using the exchange rate fixed on the invoice, so a foreign-currency invoice is judged on its real value.'
 				]
+			}
+		]
+	},
+	{
+		heading: 'Decide from the email',
+		blocks: [
+			{
+				type: 'p',
+				text: 'When an invoice is assigned to you for review, the email can carry **Approve** and **Reject** links, so you can decide without signing in. Each link opens a page that shows the invoice and asks you to confirm. Rejecting asks for a reason, as it does in the app.'
+			},
+			{
+				type: 'list',
+				items: [
+					'Every control in the app still applies: segregation of duties, approval limits and the [[cfo-gate|CFO sign-off]].',
+					'The Approve link approves only the figures the email showed. If the invoice has changed since, or its approval was recalled or it was rejected and sent back, the page says so and approves nothing: sign in and review it as it is now.',
+					'The links are yours alone, work once and expire after about a week.'
+				]
+			},
+			{
+				type: 'p',
+				text: 'If your organization posts approval requests to Slack or Microsoft Teams, those messages link to the invoice in the app; you decide there.'
 			}
 		]
 	},

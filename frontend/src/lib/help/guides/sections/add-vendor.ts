@@ -16,7 +16,7 @@ const sections: GuideSection[] = [
 				items: [
 					'You create one by hand with {ui:vendors.action.newVendor}. It starts as {ui:vendors.status.active}.',
 					'{ui:vendors.action.syncErp} pulls the vendor master from your connected ERP, if your organization has one.',
-					'{ui:vendors.action.importCsv} loads a list from a spreadsheet, which is the quickest way to start a new organization.',
+					'{ui:vendors.action.importCsv} loads a list from a spreadsheet, which is the quickest way to start a new organization. Imported vendors start as {ui:vendors.status.unverified}, so verify them before you pay them.',
 					'When an invoice arrives from a supplier FeohLedger can\'t match to an existing vendor, it creates the vendor for you as {ui:vendors.status.unverified}. The {ui:vendors.col.source} column shows {ui:vendors.source.aiExtracted} for these.'
 				]
 			}
@@ -46,7 +46,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'An unverified vendor was created from what was printed on an invoice, and nobody has confirmed it is a real supplier you do business with. Invoices from it carry a {ui:invoices.warning.unverifiedVendor} warning and an exception in the queue, and it can\'t be paid, in a payment run or by card, until someone verifies it.'
+				text: 'An unverified vendor was created from what was printed on an invoice, or from a spreadsheet import, and nobody has confirmed it is a real supplier you do business with. Invoices from it carry a {ui:invoices.warning.unverifiedVendor} warning and an exception in the queue, and it can\'t be paid, in a payment run or by card, until someone verifies it.'
 			},
 			{
 				type: 'steps',
@@ -70,7 +70,8 @@ const sections: GuideSection[] = [
 				items: [
 					'On the vendor\'s row, select {ui:vendors.row.invite}.',
 					'Enter the supplier contact\'s {ui:vendors.invite.field.fullName} and {ui:vendors.invite.field.email}, then select {ui:vendors.invite.send}.',
-					'The supplier is emailed a link to choose their own password. It is never shown to you, so no one in AP ever knows a supplier\'s password. If the link expires, or they later forget their password, they can select {ui:auth.login.forgotPassword} on the portal sign-in page to be emailed a new link, or you can use Reset password to send one.'
+					'The supplier is emailed a link to choose their own password. It is never shown to you, so no one in AP ever knows a supplier\'s password. If the link expires, or they later forget their password, they can select {ui:auth.login.forgotPassword} on the portal sign-in page to be emailed a new link.',
+					'In the portal the supplier is asked to upload their W-9 (or W-8) and to send their tax ID and bank details. The tax ID and bank details wait on [[page:/vendors/change-requests]] for a second person to approve before they apply.'
 				]
 			},
 			{

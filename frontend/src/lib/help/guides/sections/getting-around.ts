@@ -99,7 +99,20 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'The FeohLedger mobile app is a focused subset for work away from your desk: approving invoices, checking invoices and payments, working exceptions and reading notifications. Setup, configuration and most reporting stay on the web.'
+				text: 'The FeohLedger mobile app is for work away from your desk. Its tabs are Home, Invoices, Approvals (invoices waiting for you, and the exception queue), Pay (the payment queue, runs and history) and More (vendors, contracts and other pages your role can use); a tab your role cannot use is left out. Setup, configuration and most reporting stay on the web.'
+			},
+			{
+				type: 'p',
+				text: 'The Android app is installed from the [[page:/download|download page]] on the FeohLedger website until it is listed on Google Play, and it tells you when a newer version is out. The iPhone app is coming to the App Store.'
+			}
+		]
+	},
+	{
+		heading: 'If you work in more than one workspace',
+		blocks: [
+			{
+				type: 'p',
+				text: 'Everything above happens inside one workspace, the one whose address you signed in at. If you also belong to other workspaces, such as a bookkeeper serving several clients, each has its own address and sign-in, and your roles can differ in each. See [[guide:work-in-several-workspaces|Work in more than one workspace]].'
 			}
 		]
 	}

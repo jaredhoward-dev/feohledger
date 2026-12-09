@@ -65,13 +65,15 @@ const sections: GuideSection[] = [
 				items: [
 					'Create the draft run from the {ui:payments.tab.queue} tab and get any CFO sign-off it needs.',
 					'In the run, pick the {ui:paymentRuns.runDetail.nachaEffectiveDate} (the next business day by default) and the {ui:paymentRuns.runDetail.nachaSecCode}: {ui:paymentRuns.runDetail.nachaSecCcd} for companies, {ui:paymentRuns.runDetail.nachaSecPpd} for individuals.',
-					'Click {ui:paymentRuns.runDetail.nachaDownload} and upload the file to your bank\'s ACH service. The run now shows {ui:paymentRuns.status.exported}: it can\'t be executed or cancelled while the bank has the file.',
+					'Click {ui:paymentRuns.runDetail.nachaDownload}. The run now shows {ui:paymentRuns.status.exported}: it can\'t be executed or cancelled while the bank has the file.',
+					'Click {ui:paymentRuns.runDetail.nachaVerify}. It checks that every bill in the file is still unpaid in your ERP. If any were paid there meanwhile, they are taken out of the run: don\'t upload the file you downloaded, click {ui:paymentRuns.runDetail.nachaRegenerate} and upload the new one.',
+					'Upload the file to your bank\'s ACH service.',
 					'When the bank has taken it, click {ui:paymentRuns.runDetail.recordOpen}, enter the {ui:paymentRuns.runDetail.recordReference} and the date, and confirm. Every payment in the run is recorded and its invoice moves to {ui:invoices.status.paid}.'
 				]
 			},
 			{
 				type: 'p',
-				text: 'If the bank rejected the file, click {ui:paymentRuns.runDetail.nachaReject} and say what happened. The run goes back to {ui:paymentRuns.status.draft}, so you can fix the problem and export it again, or cancel it. {ui:paymentRuns.runDetail.nachaRegenerate} produces a second file for an exported run. Use it only if the bank never took the first one: uploading both pays every supplier twice.'
+				text: 'If the bank rejected the file, click {ui:paymentRuns.runDetail.nachaReject} and say what happened. The run goes back to {ui:paymentRuns.status.draft}, so you can fix the problem and export it again, or cancel it. {ui:paymentRuns.runDetail.nachaRegenerate} produces a second file for an exported run. Use it when {ui:paymentRuns.runDetail.nachaVerify} took payments out, or if the bank never took the first file: uploading both pays every supplier twice.'
 			},
 			{
 				type: 'note',
