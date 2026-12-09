@@ -209,7 +209,7 @@ async def test_card_minted_after_the_run_is_built_stops_a_non_card_dispatch(real
 async def test_a_card_cancelled_while_a_run_converges_on_it_is_not_booked_paid(realdb, monkeypatch):
     """A `virtual_card` run converging on a generated card read it unlocked, so
     a hand cancel committed in between (the Cards tab's Cancel card, decisions
-    §710) was invisible: the link waited out the cancel's row lock, then the
+    §712) was invisible: the link waited out the cancel's row lock, then the
     payment was booked `completed` and the invoice `payment_scheduled` on a card
     the provider had closed, and the vendor was never paid. The converge now
     re-reads the card under its row lock and fails the payment instead."""

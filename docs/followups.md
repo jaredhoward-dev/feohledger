@@ -361,7 +361,7 @@ nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
 
-### Surfaced by the help-audit defects (2026-12-09, decisions §710–§712)
+### Surfaced by the help-audit defects (2026-12-09, decisions §712–§714)
 
 - [ ] **(c) A supplier-portal login cannot be removed from the vendors page.**
       `DELETE /api/vendors/{id}/portal-users/{vendor_user_id}` (admin /
@@ -377,7 +377,7 @@ nobody re-reads outlives the thing it describes.
       supplier contact.
 - [ ] **(c) The card webhook and the void / run card leg lock in opposite
       orders.** The webhook locks the card row and then the invoice
-      (`payment_erp_sync`), while the payment void and, since §710, a
+      (`payment_erp_sync`), while the payment void and, since §712, a
       `virtual_card` run's converge lock the invoice and then the card. Two
       such transactions on one invoice can deadlock. Postgres detects it and
       aborts one; the webhook's delivery is retried by the provider and the

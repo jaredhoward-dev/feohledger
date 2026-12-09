@@ -1569,7 +1569,7 @@ const BUILDERS: Record<string, Builder> = {
 	// The whole `/cards/generate` call, on a tenant whose programme is off.
 	cards_not_enabled: fixed('refusal.cardsNotEnabled'),
 	// `POST /api/cards/{id}/cancel` (`services/card_issuance.card_cancel_refusal`
-	// and `api/cards.py`, decisions §710): why the Cards tab's Cancel did not
+	// and `api/cards.py`, decisions §712): why the Cards tab's Cancel did not
 	// close the card.
 	card_cancel_payment_live: fixed('refusal.cardCancelPaymentLive'),
 	card_cancel_spent: (p, t) => {

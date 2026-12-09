@@ -232,7 +232,7 @@ removes the person from this workspace only.
 their second factor: [`authentication.md`](authentication.md), the account
 step-up), except their only one, as its last admin, or as its owner. In the
 web app that is **Profile → Account → Leave this workspace**
-(`components/profile/LeaveWorkspacePanel.svelte`, decisions §712): the panel says
+(`components/profile/LeaveWorkspacePanel.svelte`, decisions §714): the panel says
 what leaving means first; the owner sees "transfer ownership first" and no
 button; everyone else gets the account step-up dialog, which states each
 refusal (`membership_leave_only_workspace`, `membership_leave_last_admin`,
@@ -579,7 +579,7 @@ workspace's side:
   belongs to another workspace (#614 Phase 3) is kept: the closure ends its
   place here the way leaving does, re-homing it to its oldest other membership,
   and its sign-in and other workspaces are untouched
-  (`workspace_closure._rehome_shared_accounts`, decisions §711). It is refused, with the reasons listed
+  (`workspace_closure._rehome_shared_accounts`, decisions §713). It is refused, with the reasons listed
   on the page, whenever the workspace holds anything that must be kept: other
   active users, a supplier-portal login, approved invoices, payments, payment
   runs, virtual cards, applied credit memos, approved expense reports, card

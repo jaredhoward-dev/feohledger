@@ -3,7 +3,7 @@ import { expect, test } from '../fixtures/helpers';
 
 /**
  * Profile → Account → **Leave this workspace** (`POST /api/auth/memberships/leave`,
- * #614 Phase 3, decisions §703, §712).
+ * #614 Phase 3, decisions §703, §714).
  *
  * The endpoint had no screen. This pins the browser's half:
  *

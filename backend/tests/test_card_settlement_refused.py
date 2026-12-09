@@ -212,7 +212,7 @@ async def test_a_card_with_no_refused_settlement_still_cancels(realdb):
     """The gate reads the fact, not the status: an unspent card nobody's
     settlement was refused on cancels as before — once its leg no longer
     claims it. While the leg is live the hand cancel is refused for that
-    instead (`card_cancel_payment_live`, decisions §710); a voided leg whose
+    instead (`card_cancel_payment_live`, decisions §712); a voided leg whose
     card stayed live is the case a hand cancel is for."""
     card_id, pay_id, _token = await _leg_with_card(realdb, "mock")
     resp = await _cancel(realdb, card_id)

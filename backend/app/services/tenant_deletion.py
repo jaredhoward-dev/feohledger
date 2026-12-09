@@ -501,7 +501,7 @@ async def delete_tenant(
     :data:`GRANT_REVOKE_AFTER_COMMIT` until the provider answers. The plan,
     with its refusals, is read on that transaction too: it must judge the rows
     the caller locked and may already have changed (a closure re-homes the
-    accounts other workspaces still use before it gets here, decisions §711),
+    accounts other workspaces still use before it gets here, decisions §713),
     not the last committed state.
     """
     if control_session is not None:

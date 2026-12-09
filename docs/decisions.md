@@ -38601,7 +38601,7 @@ operator script for disputes (above).
 
 ---
 
-## 710. A card no live payment names can be cancelled from the Cards tab; one a live payment names cannot be cancelled on its own (amends §96)
+## 712. A card no live payment names can be cancelled from the Cards tab; one a live payment names cannot be cancelled on its own (amends §96)
 
 §96 left `POST /api/cards/{id}/cancel` unwired because every card the app
 minted came from a payment run's card leg, whose `Payment` the void reverses
@@ -38661,7 +38661,7 @@ pins it.
 before any charge, so an unspent run card is always behind a live payment.
 Its only exit is the payment void, and a void of a `completed` payment opens
 the settled-void hold (§646), which a second person clears. That is §96's
-choice unchanged, so §710 keeps it. Letting the hold skip an unspent card's
+choice unchanged, so §712 keeps it. Letting the hold skip an unspent card's
 void would be a separate decision. Pinned in `test_card_cancel_provider_guard.py`
 (live vs finished payment, coded refusals, the list and the endpoint agreeing),
 `test_card_settlement_refused.py` (a run card is refused while its leg is
@@ -38675,7 +38675,7 @@ list. A restated rule drifts, and it would have offered the button on run cards.
 
 ---
 
-## 711. Closing a workspace keeps an account that another workspace also uses, and the closing text says what closing deletes (amends §306)
+## 713. Closing a workspace keeps an account that another workspace also uses, and the closing text says what closing deletes (amends §306)
 
 §306's text predates #614. The Close workspace panel said that closing deletes
 "every user account in it" and frees its users' addresses "so they can be added
@@ -38715,7 +38715,7 @@ Pinned in `test_workspace_closure.py::test_an_owner_who_also_belongs_elsewhere_k
 
 ---
 
-## 712. A member leaves a workspace from their profile; the page offers it to everyone but the owner and states every refusal (#614 Phase 3 UI)
+## 714. A member leaves a workspace from their profile; the page offers it to everyone but the owner and states every refusal (#614 Phase 3 UI)
 
 `POST /api/auth/memberships/leave` (§703) had no screen: a person who
 accepted an invitation by mistake, or whose client relationship ended, could

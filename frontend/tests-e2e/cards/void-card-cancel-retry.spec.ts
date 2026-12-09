@@ -20,7 +20,7 @@ import {
  * The remedy sits ON the void rather than beside it (`docs/decisions.md` §96,
  * §132). `POST /api/cards/{id}/cancel` was then reachable on a LIVE payment,
  * where it would kill the card while the payment and its invoice still claim
- * money is in flight; it now refuses that card (§710).
+ * money is in flight; it now refuses that card (§712).
  *
  * The void / retry responses are driven through `page.route()` — real responses
  * the page parses — because manufacturing a card payment whose provider refused

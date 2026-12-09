@@ -1332,7 +1332,7 @@ async def cancel_card(
     one minted directly by `POST /api/cards/generate` (§346), which books no
     `Payment`, or one left live behind a payment already voided. The web Cards
     tab offers it exactly there, off the list's `cancel_refusal` — the same
-    `card_issuance.card_cancel_refusal` rule as below (§710).
+    `card_issuance.card_cancel_refusal` rule as below (§712).
     """
     await ensure_in_entity_scope(db, VirtualCard, card_id, entity_id, detail="Card not found")
     # Locked FOR UPDATE, and every status check below reads the locked row. The

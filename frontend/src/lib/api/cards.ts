@@ -84,7 +84,7 @@ export function markCardRebatePaid(rebateId: string): Promise<CardRebate> {
  * `card_cancel_unconfirmed` means nothing was recorded and the card may still
  * be live. Refused (409, coded) for a spent or cancelled card and for a card a
  * LIVE payment still names — that one is closed by voiding the payment
- * (decisions §96, §710). The Cards tab offers it only where the list's
+ * (decisions §96, §712). The Cards tab offers it only where the list's
  * `cancel_refusal` is `null`, the same rule. Writes a `card.cancelled` audit row.
  */
 export function cancelCard(cardId: string): Promise<{ success: boolean; message: string }> {

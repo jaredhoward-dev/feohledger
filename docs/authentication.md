@@ -1818,7 +1818,7 @@ exactly as before.
     live one, through the widest of three doors onto one effect.
     `docs/decisions.md` §132 stated the rule for the retry route; this applies
     it to the door left open. Nothing in the UI regressed — the route was
-    unwired then (§96); since §710 the Cards tab offers it, to `payment.void`
+    unwired then (§96); since §712 the Cards tab offers it, to `payment.void`
     holders only, and the endpoint refuses a card a live payment names. Pinned in
     `tests/test_sod_endpoint_wiring.py` by
     `test_card_cancel_narrows_ap_manager_by_design` (the four-role table) and

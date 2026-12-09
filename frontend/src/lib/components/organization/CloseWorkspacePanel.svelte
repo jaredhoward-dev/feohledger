@@ -5,7 +5,7 @@
 	 * An administrator deletes an UNUSED workspace — typically an abandoned
 	 * trial — with every membership in it. An account that belongs only here is
 	 * deleted, freeing its address; one that also belongs to another workspace
-	 * is kept and re-homed (#614 Phase 3, §711). The server refuses,
+	 * is kept and re-homed (#614 Phase 3, §713). The server refuses,
 	 * fail-closed, any workspace holding records
 	 * that must be kept or other people's accounts; this panel reads that
 	 * verdict first (`GET /api/organization/close`) and, when there are

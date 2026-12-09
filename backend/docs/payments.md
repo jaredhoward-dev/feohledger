@@ -1228,7 +1228,7 @@ provider-first path (`via: payment_void_retry` on the `card.cancelled` row) and:
   what keeps it from becoming a second way to close a card behind a live
   payment (`docs/decisions.md` §96, §132). This one can only ever *finish* a
   reversal. `POST /api/cards/{id}/cancel` now refuses a card a LIVE payment
-  names (`card_cancel_payment_live`, §710), so neither door half-reverses one;
+  names (`card_cancel_payment_live`, §712), so neither door half-reverses one;
   on a voided payment's card the two act alike.
 - **Gates on `payment.void`** — the permission of the void it completes, not the
   card router's bare `require_roles(ADMIN, AP_MANAGER, CFO)`, so an org that

@@ -130,7 +130,7 @@ def card_cancel_refusal(card_status: str, payment_status: str | None) -> str | N
 
     One rule for the endpoint and for the card list's ``cancel_refusal``, so
     the button is offered exactly where the endpoint would act (decisions
-    §710). A refused settlement (§562) is the endpoint's further check; it
+    §712). A refused settlement (§562) is the endpoint's further check; it
     needs a query per card, so the list does not pre-judge it.
     """
     from app.models.payment import LIVE_PAYMENT_TERMINAL_STATUSES

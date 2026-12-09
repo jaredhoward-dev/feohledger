@@ -7,7 +7,7 @@ import { expect, test } from '../fixtures/helpers';
  * The endpoint had no caller: §96 left it unwired because every card then came
  * from a payment run, whose void closes the card and reverses the books
  * together. Since §346 the tab mints cards directly, with no payment behind
- * them, so a generated card had no way to be closed (decisions §710). This pins
+ * them, so a generated card had no way to be closed (decisions §712). This pins
  * the browser's half of that contract:
  *
  *  - Cancel is offered exactly where the row's `cancel_refusal` is `null` — the

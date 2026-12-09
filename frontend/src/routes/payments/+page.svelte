@@ -2005,7 +2005,7 @@
 	// spent, not cancelled, no LIVE payment naming it) — never a status list
 	// restated here, and only to a holder of `payment.void`, the endpoint's gate.
 	// A card behind a live payment is closed by voiding that payment on the
-	// History tab, which reverses the books too (decisions §96, §710). What the
+	// History tab, which reverses the books too (decisions §96, §712). What the
 	// list cannot pre-judge (a refused settlement, an unconfirmed provider close)
 	// comes back as a coded refusal, stated in the dialog.
 	let cancelTarget = $state<CardItem | null>(null);

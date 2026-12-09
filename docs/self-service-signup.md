@@ -120,7 +120,7 @@ settings and every membership in it — through the operator's own deletion
 code. An account that belongs only to that workspace is deleted with it, so its
 address is free at once. An account that also belongs to another workspace is
 kept: only its place in the closed one ends, and it is re-homed to its oldest
-other membership (decisions §711).
+other membership (decisions §713).
 
 It is a narrow door on purpose: a workspace that holds anything that must be
 kept — approved invoices, payments, other active users, a paid subscription and

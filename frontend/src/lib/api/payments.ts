@@ -96,7 +96,7 @@ export function voidPayment(paymentId: string, reason: string): Promise<Payment>
  * The remedy sits on the void rather than beside it (`docs/decisions.md` §96,
  * §132). This one 409s on anything but an already-`voided` card payment, so it
  * can only ever finish a reversal; `POST /api/cards/{id}/cancel` refuses a card
- * a LIVE payment names (§710), so neither door half-reverses a payment.
+ * a LIVE payment names (§712), so neither door half-reverses a payment.
  *
  * Idempotent — a second retry on an already-closed card returns
  * `card_already_cancelled` (disposition `closed`), not an error. Moves no

@@ -756,7 +756,7 @@
 					</form>
 				</section>
 				<!-- Ending this workspace's membership, the account's own act
-				     (decisions §703, §712): an account-level panel, so it sits
+				     (decisions §703, §714): an account-level panel, so it sits
 				     under Account rather than in a rail entry of its own. -->
 				<LeaveWorkspacePanel />
 			{/if}

@@ -7,7 +7,7 @@ abandoned trial held its signer-up's address and only support could delete it
 workspaces, and closing deletes the workspace with every membership in it: an
 account that belongs only here is deleted (its address is free afterwards), and
 one that also belongs elsewhere is re-homed and kept (`_rehome_shared_accounts`,
-§711).
+§713).
 
 The deletion itself is `services/tenant_deletion.delete_tenant` — the tenant
 database, then documents, then the control-plane rows. What this module adds is
