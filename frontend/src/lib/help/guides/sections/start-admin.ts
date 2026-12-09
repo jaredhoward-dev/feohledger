@@ -13,7 +13,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'Most settings live under {ui:nav.group.settings} in the sidebar. [[page:/organization]] opens on {ui:org.gettingStarted.title}, which links to the panels most organizations fill in first.'
+				text: 'If you signed up for the workspace, you are also its [[workspace-owner|owner]]: nobody else can remove you, and only you can close it or hand ownership on. See [[guide:workspace-ownership|Workspace ownership]]. Most settings live under {ui:nav.group.settings} in the sidebar. [[page:/organization]] opens on {ui:org.gettingStarted.title}, which links to the panels most organizations fill in first.'
 			},
 			{
 				type: 'p',

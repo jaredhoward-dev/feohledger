@@ -6,6 +6,7 @@
 	// they press Accept; then they sign in on the new workspace's own page,
 	// which this page links to. This session stays where it is.
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
+	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import { api } from '#lib/api.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
@@ -129,7 +130,7 @@
 					)
 				})}
 			</p>
-			<p class="note">{m('org.invitation.explain')}</p>
+			<p class="note">{m('org.invitation.explain')} <HelpTip term="membership" /></p>
 			<div class="actions">
 				<button
 					type="button"

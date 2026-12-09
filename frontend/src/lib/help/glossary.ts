@@ -204,7 +204,7 @@ export const GLOSSARY: GlossaryEntry[] = [
 	{
 		id: 'step-up',
 		category: 'approvals',
-		long: "Confirming it's really you, again, just before a sensitive action, even though you are already signed in. It protects against someone using an unattended or stolen session.\n\nFeohLedger asks for it when you change your own sign-in factors, and before an admin exports a person's unmasked banking details in a [[dsar|data request]]. For that export only your authenticator code or passkey will do, not your password, so you need two-factor authentication set up first.",
+		long: "Confirming it's really you, again, just before a sensitive action, even though you are already signed in. It protects against someone using an unattended or stolen session.\n\nFeohLedger asks for it when you change your own sign-in factors, and before sensitive admin actions such as exporting a person's unmasked banking details in a [[dsar|data request]], creating an API key, granting the admin role, changing a role's permissions or single sign-on settings, or closing the workspace. For those admin actions only your authenticator code or passkey will do, not your password, so you need two-factor authentication set up first.",
 		aliases: ['step-up authentication', 're-authentication', 'MFA prompt', 'verify identity'],
 		related: ['dsar', 'permission', 'audit-trail', 'mfa']
 	},
@@ -299,7 +299,7 @@ export const GLOSSARY: GlossaryEntry[] = [
 	{
 		id: 'dynamic-discounting',
 		category: 'payments',
-		long: 'Paying a supplier early in return for a discount, with the terms agreed per offer rather than fixed on the invoice. An offer can slide with timing, such as 3% off if paid in five days or 2% in ten. Offers come from suppliers through the [[supplier-portal]] or from standard terms like 2/10 net 30.\n\nFeohLedger ranks open offers by their annualized return so you can see which ones beat your other uses of cash. Accepting an offer makes the next payment for that invoice pay the discounted amount, if it is paid by the deadline. Each offer moves from offered to accepted to captured, or ends declined or expired, and the savings are tracked in {ui:nav.discounts}.',
+		long: 'Paying a supplier early in return for a discount, with the terms agreed per offer rather than fixed on the invoice. An offer can slide with timing, such as 3% off if paid in five days or 2% in ten. Your AP team makes offers to suppliers, or they come from standard terms like 2/10 net 30. Suppliers accept or decline them in the [[supplier-portal]].\n\nFeohLedger ranks open offers by their annualized return so you can see which ones beat your other uses of cash. Accepting an offer makes the next payment for that invoice pay the discounted amount, if it is paid by the deadline. Each offer moves from offered to accepted to captured, or ends declined or expired, and the savings are tracked in {ui:nav.discounts}.',
 		aliases: ['early payment discount', 'early-pay discount', '2/10 net 30', 'prompt payment discount', 'supply chain finance'],
 		related: ['payment-run', 'supplier-portal', 'void']
 	},
@@ -447,7 +447,7 @@ export const GLOSSARY: GlossaryEntry[] = [
 	{
 		id: 'retention-policy',
 		category: 'controls',
-		long: "How long each kind of record is kept before it is archived. FeohLedger's default is seven years, a common SOX and tax baseline, and an admin can set a different period per record type in {ui:nav.retention}.\n\nArchiving goes through an audited process, never a plain delete. The [[audit-trail]] itself is never deleted. [[positive-pay]] files, which hold full account numbers, default to one month.",
+		long: "How long each kind of record is kept before it is archived or, for Positive Pay files, deleted. FeohLedger's default is seven years, a common SOX and tax baseline, and an admin can set a different period per record type in {ui:nav.retention}.\n\nArchiving goes through an audited process, never a plain delete, and runs only where the platform operator has switched the enforcement sweep on. The [[audit-trail]] itself is never deleted. [[positive-pay]] files, which hold full account numbers, default to one month.",
 		aliases: ['data retention', 'records retention', 'record keeping'],
 		related: ['audit-trail', 'dsar', 'positive-pay']
 	},
@@ -479,9 +479,37 @@ export const GLOSSARY: GlossaryEntry[] = [
 	{
 		id: 'organization',
 		category: 'platform',
-		long: "Your company's own FeohLedger account, reached at its own web address. Its data is held in its own separate database, apart from every other customer.\n\nAn admin manages its settings in {ui:nav.organization}: company details, [[reporting-currency]], ERP and payment connections, sign-in and single sign-on, branding and more. One organization can contain several [[entity|entities]].",
-		aliases: ['tenant', 'account', 'company', 'workspace'],
-		related: ['entity', 'role', 'reporting-currency', 'data-residency']
+		long: "Your company's own FeohLedger account, which the app also calls your *workspace*. It is reached at its own web address, where you sign in, and its data is held in its own separate database, apart from every other customer.\n\nAn admin manages its settings in {ui:nav.organization}: company details, [[reporting-currency]], ERP and payment connections, sign-in and single sign-on, branding and more. One organization can contain several [[entity|entities]]. One person can belong to several workspaces with the same sign-in, through a [[membership]] in each; see [[guide:work-in-several-workspaces|Work in more than one workspace]]. Every workspace has one [[workspace-owner|owner]].",
+		aliases: ['tenant', 'account', 'company', 'workspace', 'workspace address', 'sign-in page'],
+		related: ['entity', 'membership', 'workspace-owner', 'role', 'reporting-currency', 'data-residency']
+	},
+	{
+		id: 'membership',
+		category: 'platform',
+		long: "Your place in one [[organization|workspace]]: that you belong to it, and the [[role|roles]] you hold there. Your email address is one account, and the account can hold a membership in several workspaces, for example a bookkeeper in each client's workspace.\n\nRoles belong to the membership, so being an admin in one workspace gives you nothing in another. When you sign in on a workspace's page, your session works in that workspace only, with that membership's roles. An admin who deactivates or removes you affects their workspace only: your other memberships carry on.\n\nA second membership is only ever created by you: by accepting an invitation while signed in, or by creating a new workspace with the same account. No admin, identity provider or partner can add your existing account to their workspace on their own say.",
+		aliases: ['member', 'multiple workspaces', 'several workspaces', 'second workspace', 'switch workspace', 'invitation', 'join a workspace'],
+		related: ['organization', 'role', 'workspace-owner', 'partner']
+	},
+	{
+		id: 'workspace-owner',
+		category: 'platform',
+		long: "The one person a [[organization|workspace]] belongs to: whoever signed up for it, or the client a [[partner]] created it for. The {ui:nav.users} tab marks them {ui:admin.users.owner}.\n\nNobody else can deactivate or remove the owner, change their email address, reset their password or take away their admin role, and only the owner can close the workspace. The owner can hand ownership to another active member. If the workspace is left with none of its own admins, the owner can always restore their own admin access.\n\nIf the owner leaves and stops answering, an admin can make an [[ownership-claim]].",
+		aliases: ['owner', 'account owner', 'transfer ownership', 'restore admin access', 'no admin'],
+		related: ['ownership-claim', 'organization', 'membership', 'partner']
+	},
+	{
+		id: 'ownership-claim',
+		category: 'platform',
+		long: "How one of a workspace's own admins becomes its [[workspace-owner|owner]] when the owner has left. The owner is emailed at once and every day, and sees a notice on every page with a button to cancel. If nobody cancels, ownership moves to the claimant after 14 days, or after 24 hours when the workspace has no owner, or its owner is not one of its own admins.\n\nBecause an owner could simply cancel, a claim can be *backed* by evidence from outside the two people: a DNS record on the owner's company email domain, or the co-signatures of a majority of the workspace's other admins. A backed claim cannot be cancelled. When neither is possible, the admin can ask FeohLedger support to decide.",
+		aliases: ['claim ownership', 'ownership dispute', 'owner left', 'co-sign', 'TXT record', 'take over workspace'],
+		related: ['workspace-owner', 'organization', 'step-up']
+	},
+	{
+		id: 'partner',
+		category: 'platform',
+		long: "A firm, such as a bookkeeper or accounting practice, whose own workspace creates or manages its clients' workspaces from {ui:nav.partner}. Each client's books stay in the client's own workspace, and the client owns it.\n\nThe firm's people work in a client's workspace through a [[membership]] there, with the role the firm chose. When someone leaves the firm, or the firm stops managing a client, their access to the client's workspace ends at once. Admins the firm's team added must then be confirmed by the client before they count as the client's own, and settings they last changed are paused until the client confirms them.",
+		aliases: ['accounting firm', 'bookkeeper', 'reseller', 'client workspace', 'child workspace', 'managed workspace', 'link code'],
+		related: ['organization', 'membership', 'workspace-owner']
 	},
 	{
 		id: 'entity',

@@ -20,6 +20,43 @@ export const SETUP_GUIDES: GuideMeta[] = [
 
 	// -------------------------------------------------------------------------
 	{
+		id: 'work-in-several-workspaces',
+		title: 'Work in more than one workspace',
+		summary:
+			'Use one sign-in for several workspaces, such as each client you keep the books for: accept an invitation, sign in to each workspace, and leave one.',
+		kind: 'howto',
+		terms: ['organization', 'membership', 'role', 'workspace-owner', 'partner'],
+		related: ['secure-your-account', 'getting-around', 'manage-users-roles', 'accounting-firms']
+	},
+
+	// -------------------------------------------------------------------------
+	{
+		id: 'workspace-ownership',
+		title: 'Workspace ownership',
+		summary:
+			'Who owns a workspace, how to hand it on, how an owner restores their admin access, and how an admin claims ownership when the owner has left.',
+		kind: 'howto',
+		roles: ['admin'],
+		route: '/admin?tab=users',
+		terms: ['workspace-owner', 'ownership-claim', 'organization', 'step-up'],
+		related: ['manage-users-roles', 'accounting-firms', 'work-in-several-workspaces']
+	},
+
+	// -------------------------------------------------------------------------
+	{
+		id: 'accounting-firms',
+		title: 'Accounting firms and their clients',
+		summary:
+			'For bookkeeping and accounting firms: set up partner access, create or link client workspaces, give your team access, and what a client sees and confirms.',
+		kind: 'howto',
+		roles: ['admin'],
+		route: '/admin/partner',
+		terms: ['partner', 'membership', 'workspace-owner', 'organization'],
+		related: ['work-in-several-workspaces', 'workspace-ownership', 'configure-organization']
+	},
+
+	// -------------------------------------------------------------------------
+	{
 		id: 'manage-users-roles',
 		title: 'Manage users and roles',
 		summary:
@@ -42,6 +79,19 @@ export const SETUP_GUIDES: GuideMeta[] = [
 		route: '/organization',
 		terms: ['organization', 'email-intake', 'cfo-gate', 'reporting-currency', 'payment-run', 'data-residency'],
 		related: ['start-admin', 'connect-erp', 'manage-users-roles', 'fraud-controls']
+	},
+
+	// -------------------------------------------------------------------------
+	{
+		id: 'manage-subscription',
+		title: 'Manage your FeohLedger subscription',
+		summary:
+			'See your plan and usage, change plan with the price shown before anything is charged, and control AI reading with its monthly allowance and spending cap.',
+		kind: 'howto',
+		roles: ['admin', 'cfo'],
+		route: '/billing',
+		terms: ['extraction', 'organization'],
+		related: ['configure-organization', 'capture-invoices', 'ai-in-feohledger']
 	},
 
 	// -------------------------------------------------------------------------

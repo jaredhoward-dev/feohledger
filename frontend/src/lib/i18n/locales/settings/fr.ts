@@ -710,7 +710,6 @@ export const messages = {
 	'admin.users.statusInactive': 'Inactif',
 	'admin.users.row.deactivate': 'Désactiver',
 	'admin.users.row.activate': 'Activer',
-	'admin.users.row.delete': 'Supprimer',
 	'admin.users.row.confirm': 'Confirmer',
 	'admin.users.row.revokeSessions': 'Déconnecter partout',
 	'admin.users.loadMore': 'Charger plus ({shown} sur {total})',

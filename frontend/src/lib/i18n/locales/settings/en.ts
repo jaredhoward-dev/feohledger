@@ -728,7 +728,6 @@ export const enSettings = {
 	'admin.users.statusInactive': 'Inactive',
 	'admin.users.row.deactivate': 'Deactivate',
 	'admin.users.row.activate': 'Activate',
-	'admin.users.row.delete': 'Delete',
 	'admin.users.row.confirm': 'Confirm',
 	'admin.users.row.revokeSessions': 'Sign out everywhere',
 	'admin.users.loadMore': 'Load more ({shown} of {total})',
