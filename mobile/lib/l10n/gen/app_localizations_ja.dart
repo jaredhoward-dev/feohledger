@@ -5379,6 +5379,67 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeOverdueDetail => '支払期日を過ぎ、未払いです';
 
   @override
+  String homeToApproveTotal(String amount) {
+    return '合計 $amount';
+  }
+
+  @override
+  String homeToApproveTotalTwo(String first, String second) {
+    return '合計 $first + $second';
+  }
+
+  @override
+  String homeToApproveTotalMore(int count, String first, String second) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '合計 $first + $second + 他 $count 通貨',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeExceptionsAllBlocking(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'いずれも支払いを止めています',
+      one: '支払いを止めています',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeExceptionsSomeBlocking(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'うち $count 件が支払いを止めています',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeOverdueOldestDays(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '最も古いもので $days 日の遅れ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeOverdueOnlyDays(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days 日の遅れ',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get homeNothingNeedsYou => '今、対応が必要なものはありません。';
 
   @override

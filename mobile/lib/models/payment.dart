@@ -165,6 +165,12 @@ class DashboardData {
   /// than a `0` nobody reported.
   final DueRollup? overdue;
 
+  /// Days past due of the OLDEST invoice [overdue] counts
+  /// (`overdue_oldest_days`, from the same statement as the count): at least
+  /// 1. `null` when nothing is overdue, and against a backend (or cache)
+  /// that does not send it, where the screen keeps its generic wording.
+  final int? overdueOldestDays;
+
   /// The same population, due today through seven days out (`due_soon_count`
   /// / `due_soon_total`) — what the Upcoming card means. `null` as above, in
   /// which case Upcoming falls back to the capped list it used to read.
@@ -193,6 +199,7 @@ class DashboardData {
     required this.trends,
     required this.upcoming,
     this.overdue,
+    this.overdueOldestDays,
     this.dueSoon,
     this.reportingCurrency,
     this.unconvertedCount = 0,
@@ -248,6 +255,10 @@ class DashboardData {
         json['overdue_count'],
         json['overdue_total'],
       ),
+      overdueOldestDays: switch (json['overdue_oldest_days']) {
+        final int days when days >= 1 => days,
+        _ => null,
+      },
       dueSoon: DueRollup.fromJsonOrNull(
         json['due_soon_count'],
         json['due_soon_total'],

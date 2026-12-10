@@ -185,7 +185,7 @@ The mobile app talks to the same FastAPI backend as the web frontend:
 | Login | `POST /api/auth/login`, `GET /api/auth/me` |
 | Terms / Privacy accept (blocking, decisions §498) | `GET /api/auth/me` (`legal_acceptance_required`; re-read on app resume), `POST /api/auth/legal-acceptance` (`accepted_terms_version` / `accepted_privacy_version` from `lib/legal_versions.generated.dart`; coded 422 → "update the app", 429 → standard error) |
 | MFA (second factor) | `POST /api/auth/mfa/verify` (totp/email → JWT), `POST /api/auth/mfa/challenge/email` (request email OTP) |
-| Dashboard | `GET /api/dashboard` |
+| Dashboard | `GET /api/dashboard` (`overdue_oldest_days` → the overdue row's second line), plus the Home "Needs you" reads: `GET /api/invoices/counts?awaiting_my_decision=true` (`total` + per-currency `totals`, read beside the Approvals queue's first page; its `total` is the badge's and the row's number), `GET /api/exceptions/summary` (`payment_blocking`) |
 | Cash Flow | `GET /api/analytics/cashflow_forecast` + `GET /api/analytics/cash_position` (both `horizon_days` + `granularity`; CFO/admin) |
 | Invoices | `GET /api/invoices` (advanced search adds `vendor` / `po_number` / `amount_min` / `amount_max` / `due_date_from` / `due_date_to`); bulk ops `POST /api/invoices/bulk/delete` + `POST /api/invoices/bulk/status` + `POST /api/invoices/bulk/export` (CSV/XML → share sheet; admin/ap_manager/cfo) |
 | Admin — User Management | `GET /api/admin/users` (`search`/paginated), `GET /api/admin/roles`, `POST /api/admin/users` (`email` / `full_name` / `role_names`, at least one — `user_roles_required` otherwise → the user is emailed a set-password link; the response carries `set_password_link_expires_at`, never a credential), `PATCH /api/admin/users/{id}` (`role_names` / `is_active`), `DELETE /api/admin/users/{id}` — admin only. Granting `admin` / `ap_manager` / `cfo` on create or update is resent with `step_up: {code}` after `sensitive_step_up_required` (the code prompt, `lib/utils/sensitive_step_up.dart`; decisions §678) |
@@ -220,7 +220,7 @@ tab after it from scratch:
 
 | Tab | Visible to |
 |-----|-----------|
-| Home (dashboard) | All roles. Its "Needs you" rows follow the gate of the page each opens (invoices to approve on `canApproveInvoice`, open exceptions on `canApprove`, overdue for everyone) and switch the shell's tab — and, for Approvals, its segment, which the shell owns — never push a copy of the screen |
+| Home (dashboard) | All roles. Its "Needs you" rows (count, then a second line from the server's figures, generic when a field is absent) follow the gate of the page each opens (invoices to approve on `canApproveInvoice`, open exceptions on `canApprove`, overdue for everyone) and switch the shell's tab — and, for Approvals, its segment, which the shell owns — never push a copy of the screen |
 | Invoices | All roles |
 | Approvals | `canApproveInvoice \|\| canApprove`. Its two segments carry their own gates: **To approve** on `canApproveInvoice` — anyone holding `invoice.approve` (Admin, AP Manager, CFO by default, or a custom role, read from `/auth/me`'s `permissions`); **Exceptions** on `canApprove` (Admin, AP Manager). One permitted segment shows alone, with no control. The control is one widget in the tab's own bar, outside the `IndexedStack` of pages (a control inside a page loses focus when its page is hidden). The gate is for the tab only: Approve / Reject on an invoice come from the server's verdict, never this gate — the detail bar from `GET /api/invoices/{id}/review-actions` (a placeholder while it loads, "couldn't check" when the read fails), the queue swipe from the list's `review_actions` |
 | Pay (Queue · Runs · History) | Admin, AP Manager, CFO (`canViewPayments`) |
@@ -383,7 +383,13 @@ await expectLater(tester, meetsGuideline(textContrastGuideline));
 Flutter's `labeledTapTargetGuideline` accepts a node named only by its
 tooltip and the old two-node wrapper, so ours fails a tappable node with no
 label, a labelled button node with no tap action, and a node whose label
-equals its tooltip. `test/a11y/icon_button_source_test.dart` fails on a bare
+equals its tooltip. It also fails a `Checkbox` / `Switch` / `Radio` whose
+semantics an ancestor drops (`excludeSemantics`, `ExcludeSemantics`) when the
+node read in its place exposes no `checked` / `toggled` state or, while the
+control is enabled, no tap — the payment queue's rows hid their selection
+checkbox that way — and any `DropdownButton` so dropped. The fix is
+`InvoiceListTile`'s: the row's own `Semantics` carries `checked:` and `onTap:`;
+a picker goes outside the merged node. `test/a11y/icon_button_source_test.dart` fails on a bare
 `IconButton(` outside `LabelledIconButton`, an icon-only FAB, and an icon
 `PopupMenuButton` without `labelledGlyph`, including on screens this test never
 pumps. Find an icon button by its name, which is now on the tappable node

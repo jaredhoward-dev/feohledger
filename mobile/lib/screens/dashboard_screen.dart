@@ -26,14 +26,22 @@ import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 /// out when the reader may not act on it or when it holds nothing:
 ///
 /// * **invoices to approve** — the approvals queue's own count
-///   ([InvoiceStore.pendingTotal], the server's total of invoices awaiting the
-///   reader's decision), for a reader holding `invoice.approve`. Opens the
-///   Approvals tab on To approve.
+///   ([InvoiceStore.awaitingDecisionCount]) and, on the second line, what
+///   those invoices are worth per currency
+///   (`GET /api/invoices/counts?awaiting_my_decision=true`, count and money
+///   from that one response), for a reader holding `invoice.approve`. Opens
+///   the Approvals tab on To approve.
 /// * **open exceptions** — the exception tally ([ExceptionStore
-///   .unresolvedTotal], open + escalated, `GET /api/exceptions/summary`), for
+///   .unresolvedTotal], open + escalated, `GET /api/exceptions/summary`) and
+///   how many of them hold a payment (`payment_blocking`, same response), for
 ///   admin and AP manager. Opens the Approvals tab on Exceptions.
-/// * **invoices overdue** — the dashboard's whole-book `overdue_count`, for
-///   everyone. Opens the Invoices tab on its Overdue view.
+/// * **invoices overdue** — the dashboard's whole-book `overdue_count` and
+///   how late the oldest is (`overdue_oldest_days`), for everyone. Opens the
+///   Invoices tab on its Overdue view.
+///
+/// A second-line figure the server does not send (an older backend, a
+/// failed read) leaves that row on its generic wording, never a `0` or a
+/// blank.
 ///
 /// The gates are the Approvals tab's own ([ApprovalsCounts.current]), so a
 /// row is offered exactly when the page it opens is. The counts are the ones
@@ -303,7 +311,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             iconColor: Colors.blue.shade800,
             tint: Colors.blue.shade50,
             title: l.approvalsBadgeToApprove(n),
-            subtitle: l.homeToApproveDetail,
+            subtitle: _toApproveDetail(l, n),
             onTap: openApprovals == null
                 ? null
                 : () => openApprovals(ApprovalsSegment.toApprove),
@@ -324,7 +332,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
             iconColor: Colors.red.shade800,
             tint: Colors.red.shade50,
             title: l.approvalsBadgeExceptions(n),
-            subtitle: l.homeExceptionsDetail,
+            subtitle: _exceptionsDetail(l, n),
             onTap: openApprovals == null
                 ? null
                 : () => openApprovals(ApprovalsSegment.exceptions),
@@ -345,7 +353,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           iconColor: Colors.red.shade800,
           tint: Colors.red.shade50,
           title: l.homeOverdueInvoices(overdue.count),
-          subtitle: l.homeOverdueDetail,
+          subtitle: _overdueDetail(l, overdue.count, data.overdueOldestDays),
           onTap: widget.onShowOverdue,
         ),
       );
@@ -362,6 +370,47 @@ class _DashboardScreenState extends State<DashboardScreen> {
         ),
       ],
     );
+  }
+
+  /// The to-approve row's second line: what the [n] invoices are worth, each
+  /// currency its own figure ("$4,310.00 + €410.25 in total"), never summed
+  /// across them. Past two currencies the first two are named and the rest
+  /// counted ("+ 2 more currencies"), so the line stays two lines at most on
+  /// a phone. The money is read only when it came in the same response as
+  /// [n]; otherwise the generic line.
+  String _toApproveDetail(AppLocalizations l, int n) {
+    final counts = InvoiceStore.instance.pendingCounts;
+    final totals = counts?.totals;
+    if (counts == null || counts.total != n || totals == null) {
+      return l.homeToApproveDetail;
+    }
+    final figures = [
+      for (final t in totals) formatMoneyString(t.amount, currency: t.currency),
+    ];
+    return switch (figures.length) {
+      0 => l.homeToApproveDetail,
+      1 => l.homeToApproveTotal(figures[0]),
+      2 => l.homeToApproveTotalTwo(figures[0], figures[1]),
+      _ => l.homeToApproveTotalMore(figures.length - 2, figures[0], figures[1]),
+    };
+  }
+
+  /// The exceptions row's second line: whether the [n] open exceptions are
+  /// holding payments (`payment_blocking`, from the tally's own response).
+  String _exceptionsDetail(AppLocalizations l, int n) {
+    final blocking = ExceptionStore.instance.unresolvedPaymentBlocking;
+    if (blocking == null || blocking <= 0) return l.homeExceptionsDetail;
+    if (blocking >= n) return l.homeExceptionsAllBlocking(n);
+    return l.homeExceptionsSomeBlocking(blocking);
+  }
+
+  /// The overdue row's second line: how late the oldest of the [count]
+  /// overdue invoices is, or the generic line when the payload does not say.
+  String _overdueDetail(AppLocalizations l, int count, int? oldestDays) {
+    if (oldestDays == null) return l.homeOverdueDetail;
+    return count == 1
+        ? l.homeOverdueOnlyDays(oldestDays)
+        : l.homeOverdueOldestDays(oldestDays);
   }
 
   /// Due this week and overdue, one total row each, every currency its own

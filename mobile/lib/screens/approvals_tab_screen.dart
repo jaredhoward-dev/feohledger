@@ -29,8 +29,9 @@ const int kApprovalsBadgeMaxCount = 99;
 /// unknown part adds nothing and says nothing — never a stale or invented
 /// number.
 class ApprovalsCounts {
-  /// Invoices awaiting the reader's decision ([InvoiceStore.pendingTotal],
-  /// the server's total), for a reader holding `invoice.approve`.
+  /// Invoices awaiting the reader's decision
+  /// ([InvoiceStore.awaitingDecisionCount], the server's total — the one the
+  /// Home row's money comes with), for a reader holding `invoice.approve`.
   final int? toApprove;
 
   /// Unresolved exceptions in the whole queue
@@ -42,7 +43,7 @@ class ApprovalsCounts {
   /// The counts as the stores hold them now, for the signed-in reader.
   factory ApprovalsCounts.current() => ApprovalsCounts(
     toApprove: AuthStore.instance.canApproveInvoice
-        ? InvoiceStore.instance.pendingTotal
+        ? InvoiceStore.instance.awaitingDecisionCount
         : null,
     exceptions: AuthStore.instance.canApprove
         ? ExceptionStore.instance.unresolvedTotal

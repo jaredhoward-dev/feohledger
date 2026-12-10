@@ -5278,6 +5278,78 @@
   "@homeOverdueDetail": {
     "description": "Second line of the Home 'invoices overdue' row."
   },
+  "homeToApproveTotal": "{amount} in total",
+  "@homeToApproveTotal": {
+    "description": "Second line of the Home 'invoices to approve' row when the queue is in ONE currency: what those invoices are worth. {amount} is a formatted money figure such as $4,310.00.",
+    "placeholders": {
+      "amount": {
+        "type": "String"
+      }
+    }
+  },
+  "homeToApproveTotalTwo": "{first} + {second} in total",
+  "@homeToApproveTotalTwo": {
+    "description": "Second line of the Home 'invoices to approve' row when the queue is in TWO currencies: each currency's figure, never added together. {first} and {second} are formatted money figures.",
+    "placeholders": {
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "homeToApproveTotalMore": "{count, plural, =1{{first} + {second} + 1 more currency in total} other{{first} + {second} + {count} more currencies in total}}",
+  "@homeToApproveTotalMore": {
+    "description": "Second line of the Home 'invoices to approve' row when the queue is in three or more currencies: the first two figures, then how many other currencies are not listed. {first}/{second} are formatted money figures; {count} is the number of further currencies (at least 1).",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      },
+      "first": {
+        "type": "String"
+      },
+      "second": {
+        "type": "String"
+      }
+    }
+  },
+  "homeExceptionsAllBlocking": "{count, plural, =1{It is holding a payment} other{Each one is holding a payment}}",
+  "@homeExceptionsAllBlocking": {
+    "description": "Second line of the Home 'open exceptions' row when EVERY open exception is stopping a payment from being made. {count} is the number of open exceptions (the row's title states it).",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "homeExceptionsSomeBlocking": "{count, plural, =1{1 is holding a payment} other{{count} are holding a payment}}",
+  "@homeExceptionsSomeBlocking": {
+    "description": "Second line of the Home 'open exceptions' row when SOME of the open exceptions are stopping a payment: how many of them. {count} is at least 1.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "homeOverdueOldestDays": "{days, plural, =1{The oldest is 1 day late} other{The oldest is {days} days late}}",
+  "@homeOverdueOldestDays": {
+    "description": "Second line of the Home 'invoices overdue' row when several invoices are overdue: how many days late the oldest one is. {days} is at least 1.",
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
+  "homeOverdueOnlyDays": "{days, plural, =1{It is 1 day late} other{It is {days} days late}}",
+  "@homeOverdueOnlyDays": {
+    "description": "Second line of the Home 'invoices overdue' row when exactly ONE invoice is overdue: how many days late it is. {days} is at least 1.",
+    "placeholders": {
+      "days": {
+        "type": "int"
+      }
+    }
+  },
   "homeNothingNeedsYou": "Nothing needs you right now.",
   "@homeNothingNeedsYou": {
     "description": "Home tab: shown instead of the 'Needs you' list when every count is known and zero."

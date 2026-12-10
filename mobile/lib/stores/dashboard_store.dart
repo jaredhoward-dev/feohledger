@@ -86,6 +86,8 @@ class DashboardStore extends ChangeNotifier {
             'overdue_count': d.overdue!.count,
             'overdue_total': d.overdue!.totalsToJson(),
           },
+          if (d.overdueOldestDays != null)
+            'overdue_oldest_days': d.overdueOldestDays,
           if (d.dueSoon != null) ...{
             'due_soon_count': d.dueSoon!.count,
             'due_soon_total': d.dueSoon!.totalsToJson(),

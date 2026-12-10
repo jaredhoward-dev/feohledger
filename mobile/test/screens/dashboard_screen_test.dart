@@ -122,6 +122,56 @@ Map<String, dynamic> _dashboardJson({
   'upcoming_total_amount': upcomingTotalAmount,
 };
 
+/// Answers an admin's session: sign-in, the approvals queue (list and its
+/// `/invoices/counts`), the exception tally and the dashboard. [counts] /
+/// [summary] `null` answer 404, a backend or route that is not there.
+MockClient _adminClient({
+  required Map<String, dynamic> dashboard,
+  Map<String, dynamic>? counts,
+  Map<String, dynamic>? summary,
+  int listTotal = 3,
+}) => MockClient((req) async {
+  final path = req.url.path;
+  if (path == '/api/auth/login') return _json({'access_token': 'tok'});
+  if (path == '/api/auth/me') {
+    return _json({
+      'id': 'u1',
+      'email': 'a@acme.com',
+      'full_name': 'A',
+      'organization_id': 'o1',
+      'roles': ['admin'],
+      'permissions': systemRolePermissions(['admin']),
+    });
+  }
+  if (path == '/api/exceptions/summary' && summary != null) {
+    return _json(summary);
+  }
+  if (path == '/api/invoices/counts' && counts != null) {
+    // The queue's own read: only the caller's turn.
+    expect(req.url.queryParameters['awaiting_my_decision'], 'true');
+    return _json(counts);
+  }
+  if (path == '/api/invoices') {
+    return _json({'items': <Object>[], 'total': listTotal});
+  }
+  if (path == '/api/dashboard') return _json(dashboard);
+  return http.Response('not found', 404);
+});
+
+/// Signs in as admin over [client] and reads the two "Needs you" counts the
+/// home shell reads at start, so the Home tab finds them in the stores.
+Future<void> _signInAdmin(MockClient client) async {
+  FlutterSecureStorage.setMockInitialValues({});
+  ApiClient().debugConfigure(client: client);
+  expect(
+    (await AuthStore.instance.login('a@acme.com', 'pw', 'acme')).isSuccess,
+    isTrue,
+  );
+  addTearDown(AuthStore.instance.reset);
+  await InvoiceStore.instance.fetchPending();
+  await ExceptionStore.instance.refreshUnresolvedTotal();
+}
+
 /// The "All invoices" total row: on screen once the dashboard has loaded.
 final _loaded = find.text('All invoices');
 
@@ -931,9 +981,310 @@ void main() {
       );
       expect(row.amounts, [formatMoney(500)]);
     });
+
+    testWidgets('the overdue row says how late the oldest invoice is', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async =>
+              _json(_dashboardJson(due: {...due, 'overdue_oldest_days': 12})),
+        ),
+      );
+
+      await tester.pumpWidget(_localized(const DashboardScreen()));
+      await _pumpUntil(tester, find.byType(TotalRow));
+
+      expect(
+        find.bySemanticsLabel(
+          '15 invoices overdue, The oldest is 12 days late',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('The oldest is 12 days late'), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('one overdue invoice, one day late: singular words', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => _json(
+            _dashboardJson(
+              due: {
+                'overdue_count': 1,
+                'overdue_total': [
+                  {'currency': 'USD', 'amount': 90, 'count': 1},
+                ],
+                'overdue_oldest_days': 1,
+                'due_soon_count': 0,
+                'due_soon_total': <Object>[],
+              },
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(_localized(const DashboardScreen()));
+      await _pumpUntil(tester, find.byType(TotalRow));
+
+      expect(
+        find.bySemanticsLabel('1 invoice overdue, It is 1 day late'),
+        findsOneWidget,
+      );
+      semantics.dispose();
+    });
+
+    for (final (name, days) in [
+      ('absent', const <String, dynamic>{}),
+      ('null', const <String, dynamic>{'overdue_oldest_days': null}),
+      ('not a count', const <String, dynamic>{'overdue_oldest_days': 'x'}),
+    ]) {
+      testWidgets('an oldest age that is $name keeps the generic line', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        ApiClient().debugConfigure(
+          client: MockClient(
+            (req) async => _json(_dashboardJson(due: {...due, ...days})),
+          ),
+        );
+
+        await tester.pumpWidget(_localized(const DashboardScreen()));
+        await _pumpUntil(tester, find.byType(TotalRow));
+
+        expect(
+          find.bySemanticsLabel(
+            '15 invoices overdue, Past due and not yet paid',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('null'), findsNothing);
+        semantics.dispose();
+      });
+    }
+
+    testWidgets('the offline cache keeps the oldest age', (tester) async {
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async =>
+              _json(_dashboardJson(due: {...due, 'overdue_oldest_days': 40})),
+        ),
+      );
+      await store.fetch();
+      ApiClient().debugConfigure(
+        client: MockClient((req) async => throw Exception('offline')),
+      );
+      await store.fetch();
+
+      expect(store.fromCache, isTrue);
+      expect(store.data!.overdueOldestDays, 40);
+    });
   });
 
+  _secondLines();
+
   _phoneLayoutGuard();
+}
+
+/// The "Needs you" rows' second lines, from the figures the server sends
+/// beside each count — and the generic line when it sends none.
+void _secondLines() {
+  group('Needs you second lines', () {
+    final dashboard = _dashboardJson(
+      due: {
+        'overdue_count': 0,
+        'overdue_total': <Object>[],
+        'due_soon_count': 0,
+        'due_soon_total': <Object>[],
+      },
+    );
+    const toApprove = ValueKey('home-needs-to-approve');
+    const exceptions = ValueKey('home-needs-exceptions');
+
+    Future<String> labelOf(WidgetTester tester, Key key) async {
+      await tester.pumpWidget(_localized(const DashboardScreen()));
+      await _pumpUntil(tester, find.byKey(key));
+      return tester.getSemantics(find.byKey(key)).label;
+    }
+
+    Map<String, dynamic> countsOf(List<Map<String, dynamic>> totals) => {
+      'counts': {
+        'ready_for_review': totals.fold<int>(
+          0,
+          (n, t) => n + (t['count'] as int),
+        ),
+      },
+      'total': totals.fold<int>(0, (n, t) => n + (t['count'] as int)),
+      'totals': totals,
+    };
+
+    testWidgets('one currency: what the queue is worth', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _signInAdmin(
+        _adminClient(
+          dashboard: dashboard,
+          counts: countsOf([
+            {'currency': 'USD', 'amount': 4310, 'count': 3},
+          ]),
+        ),
+      );
+
+      final usd = formatMoneyString('4310.00', currency: 'USD');
+      expect(
+        await labelOf(tester, toApprove),
+        '3 invoices to approve, $usd in total',
+      );
+      expect(find.text('$usd in total'), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('the count comes from the same response as the money, and '
+        'the Approvals badge reads that count too', (tester) async {
+      final semantics = tester.ensureSemantics();
+      // The list request resolved the queue to 5, the counts request to 3:
+      // the row's number and its money must describe one set.
+      await _signInAdmin(
+        _adminClient(
+          dashboard: dashboard,
+          listTotal: 5,
+          counts: countsOf([
+            {'currency': 'USD', 'amount': 4310, 'count': 3},
+          ]),
+        ),
+      );
+
+      expect(InvoiceStore.instance.pendingTotal, 5);
+      expect(InvoiceStore.instance.awaitingDecisionCount, 3);
+      expect(
+        await labelOf(tester, toApprove),
+        startsWith('3 invoices to approve, '),
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('two currencies: each its own figure, never a sum', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _signInAdmin(
+        _adminClient(
+          dashboard: dashboard,
+          counts: countsOf([
+            {'currency': 'EUR', 'amount': 410.25, 'count': 1},
+            {'currency': 'USD', 'amount': 4310, 'count': 2},
+          ]),
+        ),
+      );
+
+      final eur = formatMoneyString('410.25', currency: 'EUR');
+      final usd = formatMoneyString('4310.00', currency: 'USD');
+      expect(
+        await labelOf(tester, toApprove),
+        '3 invoices to approve, $eur + $usd in total',
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('more than two currencies: the first two, then a count', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _signInAdmin(
+        _adminClient(
+          dashboard: dashboard,
+          counts: countsOf([
+            {'currency': 'EUR', 'amount': 410.25, 'count': 1},
+            {'currency': 'GBP', 'amount': 99, 'count': 1},
+            {'currency': 'USD', 'amount': 4310, 'count': 2},
+            {'currency': null, 'amount': 500, 'count': 1},
+          ]),
+        ),
+      );
+
+      final eur = formatMoneyString('410.25', currency: 'EUR');
+      final gbp = formatMoneyString('99.00', currency: 'GBP');
+      expect(
+        await labelOf(tester, toApprove),
+        '5 invoices to approve, $eur + $gbp + 2 more currencies in total',
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('a currency-less group shows its figure with no symbol', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _signInAdmin(
+        _adminClient(
+          dashboard: dashboard,
+          counts: countsOf([
+            {'currency': null, 'amount': 500, 'count': 1},
+          ]),
+        ),
+      );
+
+      expect(
+        await labelOf(tester, toApprove),
+        '1 invoice to approve, ${formatMoneyString('500.00')} in total',
+      );
+      expect(
+        tester.widget<ActionRow>(find.byKey(toApprove)).subtitle,
+        isNot(contains(r'$')),
+      );
+      semantics.dispose();
+    });
+
+    for (final (name, counts) in [
+      ('a backend without `totals`', <String, dynamic>{'total': 3}),
+      ('no counts route', null),
+    ]) {
+      testWidgets('$name keeps the generic line and the list\'s count', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        await _signInAdmin(_adminClient(dashboard: dashboard, counts: counts));
+
+        expect(
+          await labelOf(tester, toApprove),
+          '3 invoices to approve, Waiting for your decision',
+        );
+        semantics.dispose();
+      });
+    }
+
+    Map<String, dynamic> summary(int open, Object? blocking) => {
+      'open': open,
+      'escalated': 0,
+      'resolved': 0,
+      'dismissed': 0,
+      'payment_blocking': ?blocking,
+    };
+
+    for (final (open, blocking, expected) in [
+      (2, 2, '2 open exceptions, Each one is holding a payment'),
+      (1, 1, '1 open exception, It is holding a payment'),
+      (5, 2, '5 open exceptions, 2 are holding a payment'),
+      (5, 1, '5 open exceptions, 1 is holding a payment'),
+      (5, 0, '5 open exceptions, Waiting to be resolved'),
+      (5, null, '5 open exceptions, Waiting to be resolved'),
+    ]) {
+      testWidgets('exceptions: $open open, $blocking holding a payment', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        await _signInAdmin(
+          _adminClient(dashboard: dashboard, summary: summary(open, blocking)),
+        );
+
+        expect(await labelOf(tester, exceptions), expected);
+        semantics.dispose();
+      });
+    }
+  });
 }
 
 /// Every shipped catalogue, `pt_BR` included.
@@ -961,74 +1312,54 @@ void _phoneLayoutGuard() {
           tester,
         ) async {
           usePhone(tester, textScale: scale);
-          FlutterSecureStorage.setMockInitialValues({});
-          ApiClient().debugConfigure(
-            client: MockClient((req) async {
-              final path = req.url.path;
-              if (path == '/api/auth/login') {
-                return _json({'access_token': 'tok'});
-              }
-              if (path == '/api/auth/me') {
-                return _json({
-                  'id': 'u1',
-                  'email': 'a@acme.com',
-                  'full_name': 'A',
-                  'organization_id': 'o1',
-                  'roles': ['admin'],
-                  'permissions': systemRolePermissions(['admin']),
-                });
-              }
-              if (path == '/api/exceptions/summary') {
-                return _json({
-                  'open': 1200,
-                  'escalated': 34,
-                  'resolved': 0,
-                  'dismissed': 0,
-                });
-              }
-              if (path == '/api/invoices') {
-                return _json({'items': <Object>[], 'total': 128});
-              }
-              if (path == '/api/dashboard') {
-                return _json(
-                  _dashboardJson(
-                    totalInvoices: 1284,
-                    totalAmount: 2020864.12,
-                    aging: {
-                      'current': 1234567.89,
-                      'days_30': 98765.43,
-                      'days_60': 45678.9,
-                      'days_90': 12345.67,
-                      'days_90_plus': 2020864.12,
-                    },
-                    due: {
-                      'overdue_count': 1717,
-                      'overdue_total': [
-                        {'currency': 'USD', 'amount': 2020864.12, 'count': 12},
-                        {'currency': 'EUR', 'amount': 12345.5, 'count': 5},
-                      ],
-                      'due_soon_count': 9,
-                      'due_soon_total': [
-                        {'currency': 'USD', 'amount': 98765.43, 'count': 9},
-                      ],
-                    },
-                  ),
-                );
-              }
-              return http.Response('not found', 404);
-            }),
+          // The widest second lines: four currencies of large figures (two
+          // named, the rest counted), some exceptions holding a payment, and
+          // a four-digit age.
+          await _signInAdmin(
+            _adminClient(
+              counts: {
+                'counts': {'ready_for_review': 128},
+                'total': 128,
+                'totals': [
+                  {'currency': 'EUR', 'amount': 1234567.89, 'count': 40},
+                  {'currency': 'GBP', 'amount': 98765.43, 'count': 30},
+                  {'currency': 'USD', 'amount': 2020864.12, 'count': 50},
+                  {'currency': null, 'amount': 45678.9, 'count': 8},
+                ],
+              },
+              summary: {
+                'open': 1200,
+                'escalated': 34,
+                'resolved': 0,
+                'dismissed': 0,
+                'payment_blocking': 1199,
+              },
+              listTotal: 128,
+              dashboard: _dashboardJson(
+                totalInvoices: 1284,
+                totalAmount: 2020864.12,
+                aging: {
+                  'current': 1234567.89,
+                  'days_30': 98765.43,
+                  'days_60': 45678.9,
+                  'days_90': 12345.67,
+                  'days_90_plus': 2020864.12,
+                },
+                due: {
+                  'overdue_count': 1717,
+                  'overdue_total': [
+                    {'currency': 'USD', 'amount': 2020864.12, 'count': 12},
+                    {'currency': 'EUR', 'amount': 12345.5, 'count': 5},
+                  ],
+                  'overdue_oldest_days': 1234,
+                  'due_soon_count': 9,
+                  'due_soon_total': [
+                    {'currency': 'USD', 'amount': 98765.43, 'count': 9},
+                  ],
+                },
+              ),
+            ),
           );
-          expect(
-            (await AuthStore.instance.login(
-              'a@acme.com',
-              'pw',
-              'acme',
-            )).isSuccess,
-            isTrue,
-          );
-          addTearDown(AuthStore.instance.reset);
-          await InvoiceStore.instance.fetchPending();
-          await ExceptionStore.instance.refreshUnresolvedTotal();
 
           await tester.pumpWidget(
             _localized(const DashboardScreen(), locale: locale),
@@ -1042,6 +1373,16 @@ void _phoneLayoutGuard() {
             'home-needs-overdue',
           ]) {
             expect(find.byKey(ValueKey(key)), findsOneWidget, reason: key);
+          }
+          // ...each with its figure, not the generic line.
+          final l = lookupAppLocalizations(locale);
+          for (final (key, generic) in [
+            ('home-needs-to-approve', l.homeToApproveDetail),
+            ('home-needs-exceptions', l.homeExceptionsDetail),
+            ('home-needs-overdue', l.homeOverdueDetail),
+          ]) {
+            final row = tester.widget<ActionRow>(find.byKey(ValueKey(key)));
+            expect(row.subtitle, isNot(generic), reason: key);
           }
 
           await expectNoClippedTextWhileScrolling(tester);

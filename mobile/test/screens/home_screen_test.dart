@@ -29,6 +29,7 @@ import 'package:feohledger_mobile/stores/org_currency_store.dart';
 import 'package:feohledger_mobile/stores/payment_queue_store.dart';
 import 'package:feohledger_mobile/stores/vendor_store.dart';
 import 'package:feohledger_mobile/stores/payment_store.dart';
+import 'package:feohledger_mobile/utils/money.dart';
 import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
 import '../support/role_permissions.dart';
@@ -107,9 +108,17 @@ MockClient _homeClient(
   bool orgReadFails = false,
   int exceptionsOpen = 0,
   int exceptionsEscalated = 0,
+  int? paymentBlocking,
+  int? overdueOldestDays,
+  Map<String, dynamic>? counts,
 }) {
   return MockClient((req) async {
     final path = req.url.path;
+    // The approvals queue's count and money; absent = a backend without the
+    // route, which the Home row must survive.
+    if (req.method == 'GET' && path == '/api/invoices/counts' && counts != null) {
+      return _json(counts);
+    }
     // The exception tally behind the Approvals badge (admin / AP manager).
     if (req.method == 'GET' && path == '/api/exceptions/summary') {
       return _json({
@@ -119,6 +128,7 @@ MockClient _homeClient(
         'dismissed': 4,
         'by_type': <String, int>{},
         'by_severity': <String, int>{},
+        'payment_blocking': ?paymentBlocking,
       });
     }
     // The session-start read of the organization: its display name titles
@@ -144,9 +154,10 @@ MockClient _homeClient(
       return _json({});
     }
     if (req.method == 'GET' && path == '/api/dashboard') {
-      return _json(
-        _dashboardBody(overdue: overdue, overdueCount: overdueCount),
-      );
+      return _json({
+        ..._dashboardBody(overdue: overdue, overdueCount: overdueCount),
+        'overdue_oldest_days': ?overdueOldestDays,
+      });
     }
     if (req.method == 'GET' && path == '/api/invoices') {
       // Honour the `status` filter the way the real endpoint does. The
@@ -254,6 +265,9 @@ void main() {
     bool orgReadFails = false,
     int exceptionsOpen = 0,
     int exceptionsEscalated = 0,
+    int? paymentBlocking,
+    int? overdueOldestDays,
+    Map<String, dynamic>? counts,
   }) async {
     ApiClient().debugConfigure(
       client: _homeClient(
@@ -265,6 +279,9 @@ void main() {
         orgReadFails: orgReadFails,
         exceptionsOpen: exceptionsOpen,
         exceptionsEscalated: exceptionsEscalated,
+        paymentBlocking: paymentBlocking,
+        overdueOldestDays: overdueOldestDays,
+        counts: counts,
       ),
     );
     final result =
@@ -954,6 +971,46 @@ void main() {
       handle.dispose();
     });
   }
+
+  testWidgets('the rows carry their figures, and the badge counts what the '
+      'row counts', (tester) async {
+    final handle = tester.ensureSemantics();
+    // The list resolved the queue to two; the counts response, which also
+    // carries the money, to three. Badge and row both say three.
+    await loginAs(
+      ['admin'],
+      invoices: twoToApprove,
+      exceptionsOpen: 3,
+      paymentBlocking: 1,
+      overdue: true,
+      overdueOldestDays: 12,
+      counts: {
+        'counts': {'ready_for_review': 3},
+        'total': 3,
+        'totals': [
+          {'currency': 'USD', 'amount': 4310, 'count': 3},
+        ],
+      },
+    );
+    await pumpHome(tester);
+    await pumpUntil(tester, find.byKey(toApproveRow));
+
+    final usd = formatMoneyString('4310.00', currency: 'USD');
+    expect(
+      find.bySemanticsLabel('3 invoices to approve, $usd in total'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel('3 open exceptions, 1 is holding a payment'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel('2 invoices overdue, The oldest is 12 days late'),
+      findsOneWidget,
+    );
+    expect(await badgeText(tester, '6'), '6');
+    handle.dispose();
+  });
 
   testWidgets('a row with nothing in it is left out', (tester) async {
     // Nothing to approve and nothing overdue; two open exceptions.

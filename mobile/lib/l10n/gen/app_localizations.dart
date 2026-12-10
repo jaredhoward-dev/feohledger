@@ -7980,6 +7980,48 @@ abstract class AppLocalizations {
   /// **'Past due and not yet paid'**
   String get homeOverdueDetail;
 
+  /// Second line of the Home 'invoices to approve' row when the queue is in ONE currency: what those invoices are worth. {amount} is a formatted money figure such as $4,310.00.
+  ///
+  /// In en, this message translates to:
+  /// **'{amount} in total'**
+  String homeToApproveTotal(String amount);
+
+  /// Second line of the Home 'invoices to approve' row when the queue is in TWO currencies: each currency's figure, never added together. {first} and {second} are formatted money figures.
+  ///
+  /// In en, this message translates to:
+  /// **'{first} + {second} in total'**
+  String homeToApproveTotalTwo(String first, String second);
+
+  /// Second line of the Home 'invoices to approve' row when the queue is in three or more currencies: the first two figures, then how many other currencies are not listed. {first}/{second} are formatted money figures; {count} is the number of further currencies (at least 1).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{{first} + {second} + 1 more currency in total} other{{first} + {second} + {count} more currencies in total}}'**
+  String homeToApproveTotalMore(int count, String first, String second);
+
+  /// Second line of the Home 'open exceptions' row when EVERY open exception is stopping a payment from being made. {count} is the number of open exceptions (the row's title states it).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{It is holding a payment} other{Each one is holding a payment}}'**
+  String homeExceptionsAllBlocking(int count);
+
+  /// Second line of the Home 'open exceptions' row when SOME of the open exceptions are stopping a payment: how many of them. {count} is at least 1.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 is holding a payment} other{{count} are holding a payment}}'**
+  String homeExceptionsSomeBlocking(int count);
+
+  /// Second line of the Home 'invoices overdue' row when several invoices are overdue: how many days late the oldest one is. {days} is at least 1.
+  ///
+  /// In en, this message translates to:
+  /// **'{days, plural, =1{The oldest is 1 day late} other{The oldest is {days} days late}}'**
+  String homeOverdueOldestDays(int days);
+
+  /// Second line of the Home 'invoices overdue' row when exactly ONE invoice is overdue: how many days late it is. {days} is at least 1.
+  ///
+  /// In en, this message translates to:
+  /// **'{days, plural, =1{It is 1 day late} other{It is {days} days late}}'**
+  String homeOverdueOnlyDays(int days);
+
   /// Home tab: shown instead of the 'Needs you' list when every count is known and zero.
   ///
   /// In en, this message translates to:

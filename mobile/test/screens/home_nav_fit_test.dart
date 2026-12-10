@@ -311,6 +311,18 @@ void main() {
             if (req.url.path == '/api/invoices') {
               return _json({'items': <Object>[], 'total': 150});
             }
+            // The To approve count is this response's own total
+            // (InvoiceStore.awaitingDecisionCount), the one the Home row's
+            // money comes with.
+            if (req.url.path == '/api/invoices/counts') {
+              return _json({
+                'counts': {'ready_for_review': 150},
+                'total': 150,
+                'totals': [
+                  {'currency': 'USD', 'amount': 4310.0, 'count': 150},
+                ],
+              });
+            }
             if (req.url.path == '/api/auth/login') {
               return _json({'access_token': 'tok'});
             }

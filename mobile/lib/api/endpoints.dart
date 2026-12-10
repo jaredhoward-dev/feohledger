@@ -11,6 +11,7 @@ import 'package:feohledger_mobile/models/exception.dart';
 import 'package:feohledger_mobile/models/goods_receipt.dart';
 import 'package:feohledger_mobile/models/inspection.dart';
 import 'package:feohledger_mobile/models/invoice.dart';
+import 'package:feohledger_mobile/models/invoice_counts.dart';
 import 'package:feohledger_mobile/models/notification.dart';
 import 'package:feohledger_mobile/models/organization.dart';
 import 'package:feohledger_mobile/models/payment.dart';
@@ -165,6 +166,18 @@ class InvoiceApi {
 
     final result = await _api.getPage('/invoices', params);
     return result.map((e) => Invoice.fromJson(e as Map<String, dynamic>));
+  }
+
+  /// `GET /api/invoices/counts` — the count of the matching invoices and
+  /// their money per currency, from one statement. With [awaitingMyDecision]
+  /// it is the caller's approval queue: how many invoices wait on them and
+  /// what they are worth. Throws [FormatException] on a response without a
+  /// `total`.
+  static Future<InvoiceCounts> counts({bool awaitingMyDecision = false}) async {
+    final data = await _api.get('/invoices/counts', {
+      if (awaitingMyDecision) 'awaiting_my_decision': 'true',
+    });
+    return InvoiceCounts.fromJson(data);
   }
 
   /// `YYYY-MM-DD` — the backend parses these into `date` (FastAPI `date`
@@ -452,17 +465,24 @@ class ExceptionApi {
   /// `require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)`, the exception queue's own
   /// gate, so call it only for `AuthStore.canApprove`: anyone else gets a 403.
   ///
-  /// Returns the number still waiting on someone: `open` + `escalated` (both
-  /// still hold a payment). A missing or non-integer count throws rather than
-  /// reading as zero — a tally the server did not state is not a number.
-  static Future<int> unresolvedTotal() async {
+  /// Returns the number still waiting on someone, `open` + `escalated`, and
+  /// how many of those are of a type that holds a payment
+  /// (`payment_blocking`, counted in the same statement, so never more than
+  /// the first). A missing or non-integer open/escalated count throws rather
+  /// than reading as zero — a tally the server did not state is not a number.
+  /// A missing `payment_blocking` (a backend predating it) is `null`, not `0`.
+  static Future<({int unresolved, int? paymentBlocking})> tally() async {
     final data = await _api.get('/exceptions/summary');
     final open = data['open'];
     final escalated = data['escalated'];
     if (open is! int || escalated is! int) {
       throw const FormatException('exception summary without open/escalated');
     }
-    return open + escalated;
+    final blocking = data['payment_blocking'];
+    return (
+      unresolved: open + escalated,
+      paymentBlocking: blocking is int && blocking >= 0 ? blocking : null,
+    );
   }
 
   /// Record the payment an ERP reported, from the `paid_not_recorded`

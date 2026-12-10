@@ -5615,6 +5615,71 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeOverdueDetail => 'Past due and not yet paid';
 
   @override
+  String homeToApproveTotal(String amount) {
+    return '$amount in total';
+  }
+
+  @override
+  String homeToApproveTotalTwo(String first, String second) {
+    return '$first + $second in total';
+  }
+
+  @override
+  String homeToApproveTotalMore(int count, String first, String second) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$first + $second + $count more currencies in total',
+      one: '$first + $second + 1 more currency in total',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeExceptionsAllBlocking(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Each one is holding a payment',
+      one: 'It is holding a payment',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeExceptionsSomeBlocking(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count are holding a payment',
+      one: '1 is holding a payment',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeOverdueOldestDays(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'The oldest is $days days late',
+      one: 'The oldest is 1 day late',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeOverdueOnlyDays(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'It is $days days late',
+      one: 'It is 1 day late',
+    );
+    return '$_temp0';
+  }
+
+  @override
   String get homeNothingNeedsYou => 'Nothing needs you right now.';
 
   @override
