@@ -30,7 +30,7 @@ import asyncio
 import uuid
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.models.user import User
 from app.models.workflow import AuditLog
@@ -63,11 +63,37 @@ async def _login(client, email: str, password: str):
     return await client.post("/api/auth/login", json={"email": email, "password": password})
 
 
+#: Throwaway accounts the running test minted (`_create_throwaway_user`), for
+#: `_remove_throwaway_users` to delete.
+_THROWAWAY: list[tuple[object, uuid.UUID]] = []
+
+
+@pytest.fixture(autouse=True)
+async def _remove_throwaway_users():
+    """Delete every account a test here minted, with its membership.
+
+    Control-plane rows outlive the per-test reset (it empties the tenant
+    tables only), so each one stayed a member of workspace `a` for the rest of
+    the pytest process. They are not inert there: one test switches its
+    account off while its membership is still in force, and a later file that
+    counted `a`'s members by membership alone then disagreed with the roster,
+    which rightly leaves a switched-off account out
+    (`test_membership_invitations`' partner members listing, failing only
+    when it ran after this file).
+    """
+    yield
+    minted, _THROWAWAY[:] = list(_THROWAWAY), []
+    for realdb, user_id in minted:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(User).where(User.id == user_id))
+            await s.commit()
+
+
 async def _create_throwaway_user(realdb, key: str, *, password: str | None) -> str:
     """Insert a standalone control-plane User with a role-less home membership
     (plain password login reads no role) so a password-mutating test never
     touches one of the four persistent seeded role accounts. Returns the
-    email."""
+    email. Removed again when the test ends (`_remove_throwaway_users`)."""
     email = f"pwreset-{uuid.uuid4().hex[:10]}@{realdb.info(key).slug}.test"
     mk = realdb.control_sessionmaker()
     async with mk() as s:
@@ -85,6 +111,7 @@ async def _create_throwaway_user(realdb, key: str, *, password: str | None) -> s
         # Sign-in enters a workspace through a membership (#614 Phase 2).
         await add_member(s, user)
         await s.commit()
+    _THROWAWAY.append((realdb, user.id))
     return email
 
 
