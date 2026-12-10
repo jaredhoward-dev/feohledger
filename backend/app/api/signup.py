@@ -87,7 +87,7 @@ from app.services.email_adapters.layout import (
 )
 from app.services.memberships import active_memberships, membership_in
 from app.services.rate_limit import check_rate_limit, resolve_client_ip
-from app.services.tenant_provisioning import provision_tenant
+from app.services.tenant_provisioning import AccountUnavailable, provision_tenant
 from app.tenant import get_tenant
 from app.utils.emails import email_matches, exact_email_first, looks_like_email
 from app.utils.hcaptcha import CaptchaError, verify_captcha
@@ -720,6 +720,12 @@ async def continue_signup(
             must_change_password=False,
             existing_user_id=user_id,
         )
+    except AccountUnavailable as exc:
+        # The account was erased or switched off since this request was
+        # authenticated (decisions §NEW-G-4): nothing was created, and the
+        # answer is the one a link with no account behind it always gets.
+        await db.rollback()
+        raise _invalid_link() from exc
     except Exception as exc:  # noqa: BLE001
         # As in /complete: nothing half-made is left, and a slug lost to a
         # race since the check is the slug refusal, not a 500.

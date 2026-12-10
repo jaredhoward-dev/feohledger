@@ -31,6 +31,7 @@ from app.models.organization import Organization
 from app.models.user import Role, User, UserRole
 from app.services import admin_independence
 from app.services.billing.plan_catalog import ensure_plan_catalog, ensure_subscription
+from app.services.member_names import is_erased_account
 from app.services.memberships import add_home_membership, add_membership, load_member
 from app.services.schema_version import head_revision, record_head
 from app.services.workspace_owner import set_owner
@@ -348,6 +349,12 @@ async def organization_slug_exists(slug: str) -> bool:
         return result.scalar_one_or_none() is not None
 
 
+class AccountUnavailable(Exception):
+    """``provision_tenant(existing_user_id=...)`` found no usable account: it
+    was deleted, erased or switched off before the new workspace's membership
+    could be written (decisions §NEW-G-4). Nothing was created."""
+
+
 class ResendRefused(Exception):
     """An operator re-send of a first admin's set-password link that must not
     go ahead. ``code`` is stable for callers; the message names no address."""
@@ -528,6 +535,11 @@ async def provision_tenant(
         await ensure_slug_not_held(slug, session)
     db_name = f"{settings.tenant_db_prefix}{slug}"
     await _require_system_admin_role()
+    if existing_user_id is not None:
+        # Before any database is created: an account that is already gone
+        # costs nothing. `_provision_into` asks again under the row lock.
+        async with control_session_factory() as session:
+            await _usable_account(session, existing_user_id, lock=False)
 
     created_db = await _create_postgres_database(db_name)
     org_id = uuid.uuid4()
@@ -557,6 +569,26 @@ async def provision_tenant(
             except Exception:  # noqa: BLE001
                 logger.exception("Failed to drop orphan database after provisioning error")
         raise
+
+
+async def _usable_account(session, user_id: uuid.UUID, *, lock: bool) -> None:
+    """Raise :class:`AccountUnavailable` unless ``user_id`` is a live account:
+    present, active and not an erasure tombstone.
+
+    With ``lock`` the account row is locked first and held to the caller's
+    commit. It is the lock every write that changes how many workspaces an
+    account is in takes (``privacy_erasure.erase_user``,
+    ``api/admin._lock_account``, ``membership_invitations.accept``), so the
+    account's own deletion and this new membership cannot interleave: the
+    erasure either commits first and is seen here, or waits and then counts
+    the membership written under this lock (decisions §NEW-G-4).
+    """
+    stmt = select(User.email, User.is_active).where(User.id == user_id)
+    if lock:
+        stmt = stmt.with_for_update()
+    row = (await session.execute(stmt)).one_or_none()
+    if row is None or not row.is_active or is_erased_account(row.email):
+        raise AccountUnavailable(str(user_id))
 
 
 async def _provision_into(
@@ -608,6 +640,9 @@ async def _provision_into(
         if admin_role is None:  # removed since provision_tenant checked
             raise ControlPlaneNotInitialised(_NO_ADMIN_ROLE)
 
+        if existing_account:
+            # Before anything is written: see `_usable_account`.
+            await _usable_account(session, user_id, lock=True)
         session.add(org)
         if existing_account:
             # The person creating it already has an account (#614 Phase 3):

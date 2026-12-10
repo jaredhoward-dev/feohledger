@@ -82,7 +82,7 @@ from app.services.partner_link_notices import (
 )
 from app.services.partner_link_token import verify_link_code
 from app.services.rate_limit import RateLimitExceeded, check_rate_limit
-from app.services.tenant_provisioning import provision_tenant
+from app.services.tenant_provisioning import AccountUnavailable, provision_tenant
 from app.services.workspace_owner import split_owner_memberships
 from app.tenant import get_tenant, lock_organization
 from app.utils.emails import email_matches, looks_like_email, normalize_email
@@ -780,6 +780,14 @@ async def provision_child(
                 plan=body.plan,
                 must_change_password=False,
             )
+    except AccountUnavailable as exc:
+        # The provisioning staffer's own account was erased or switched off
+        # since this request was authenticated (decisions §NEW-G-4): nothing
+        # was created.
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Your session has ended. Sign in again.",
+        ) from exc
     except IntegrityError as exc:
         # Two provisions racing the same slug (or email) — the loser gets a 409,
         # not a 500. provision_tenant already dropped its orphan DB.
