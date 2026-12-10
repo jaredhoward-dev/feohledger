@@ -3093,8 +3093,14 @@ async def session_is_own_proof(db: AsyncSession, user: User) -> bool:
     enrolled one, or this workspace began requiring it): the test
     `_renewal_refusal` applies to the same session.
     """
+    return await _own_proof_in_force(db, user, await _recorded_sign_in_method(user))
+
+
+async def _recorded_sign_in_method(user: User) -> str | None:
+    """How the caller's session signed in, as its own record says, or None
+    when nothing says."""
     try:
-        method = await session_method(user.id, getattr(user, "session_jti", None))
+        return await session_method(user.id, getattr(user, "session_jti", None))
     except Exception as exc:  # noqa: BLE001
         # The session store cannot say how this session signed in. Requests
         # keep authenticating through a store outage (the blocklist check is
@@ -3102,7 +3108,11 @@ async def session_is_own_proof(db: AsyncSession, user: User) -> bool:
         # turn an account-level read into a 500, and it must not guess:
         # nothing recorded means not the account's own proof.
         logger.warning("Session method unreadable (user=%s): %s", user.id, type(exc).__name__)
-        return False
+        return None
+
+
+async def _own_proof_in_force(db: AsyncSession, user: User, method: str | None) -> bool:
+    """`session_is_own_proof` for a method already read."""
     if not is_own_proof_method(method):
         return False
     if method == "password" and settings.mfa_enabled:
@@ -3114,6 +3124,40 @@ async def session_is_own_proof(db: AsyncSession, user: User) -> bool:
         ):
             return False
     return True
+
+
+async def _may_change_account_profile(db: AsyncSession, user: User) -> bool:
+    """Whether this session may change the account's name and language.
+
+    Both are fields of the ACCOUNT: every workspace the person belongs to, or
+    once belonged to, shows the name beside its records and its roster
+    (`services/member_names` answers for a membership in any state), and the
+    language is the one every workspace's mail to them is written in. So a
+    change is the person's own act (design rule 5 of #614):
+
+    * a session a workspace's identity provider established, or one whose
+      sign-in method is not recorded, never changes them, whatever the
+      account. The answer depends only on how the session signed in: if it
+      depended on the account's other workspaces, the provider's own session
+      could ask and learn whether there are any. For such a person the name
+      is the workspace's to manage (its admin, or its directory through
+      SCIM, both of which act only on an account that workspace alone uses);
+    * a session the account's password established changes them freely on an
+      account with one membership, as it always could;
+    * on an account with more than one membership (ended ones count: a
+      workspace the person left still reads the name), it must also be the
+      account's own proof in full (`session_is_own_proof`): a password-only
+      session from before a second factor became due is not.
+
+    The last two can differ, and only a session that proved the account's
+    password is ever told which applies.
+    """
+    method = await _recorded_sign_in_method(user)
+    if not is_own_proof_method(method):
+        return False
+    if await membership_count(db, user.id) <= 1:
+        return True
+    return await _own_proof_in_force(db, user, method)
 
 
 def _session_to_response(info: SessionInfo, current_jti: str | None) -> SessionResponse:
@@ -3402,6 +3446,23 @@ async def update_me(
     user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_control_db),
 ):
+    """Change the caller's own name, email language or password.
+
+    The name and the language belong to the account, which several workspaces
+    may share, so they are changed only from a session the person opened
+    themselves (`_may_change_account_profile`); any other session is refused
+    403 `account_proof_required` before anything is written. The password
+    takes the current password, whatever the session.
+    """
+    changes_profile = body.full_name is not None or "locale" in body.model_fields_set
+    if changes_profile and not await _may_change_account_profile(db, user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=coded_refusal(
+                ACCOUNT_PROOF_REQUIRED,
+                "Sign in with your own password or passkey to change your name or language.",
+            ),
+        )
     if body.full_name is not None:
         user.full_name = body.full_name
 
