@@ -87,6 +87,7 @@ from app.models.data_subject_request import (
     SUBJECT_USER,
     SUBJECT_VENDOR_CONTACT,
     SUBJECT_VENDOR_USER,
+    DataSubjectRequest,
 )
 from app.models.expense import Expense, ExpenseReport
 from app.models.invoice import Invoice
@@ -108,6 +109,7 @@ from app.models.vendor_user_legal_acceptance import VendorUserLegalAcceptance
 from app.models.virtual_card import VirtualCard
 from app.models.webauthn_credential import WebAuthnCredential
 from app.models.workflow import AuditLog
+from app.services.member_names import is_erased_account, is_erased_member, not_erased
 from app.services.memberships import load_member
 from app.services.privacy_documents import collect_subject_documents, documents_manifest
 from app.services.sanctions_categories import categories_from_raw_response
@@ -328,35 +330,48 @@ async def resolve_subject_id(
     if subject_type == SUBJECT_USER:
         # A MEMBER of this workspace (#614 Phase 2), current or removed: an
         # account whose only tie to it is another workspace's never resolves.
+        # An ERASED account is not a member for this purpose (decisions
+        # §NEW-export-1). An erased person whose account was this workspace's
+        # alone keeps a tombstoned row and its membership; one whose account
+        # other workspaces use keeps neither here. Both resolve the same way,
+        # as a former member below.
         member = (
             select(User.id)
             .join(Membership, Membership.user_id == User.id)
-            .where(Membership.organization_id == organization_id)
+            .where(Membership.organization_id == organization_id, not_erased())
         )
         try:
             account_id: uuid.UUID | None = uuid.UUID(identifier.strip())
         except ValueError:
             account_id = None
         if account_id is None:
+            # A member's address first, whatever it looks like: a live member
+            # an admin or an IdP gave a tombstone-shaped address is still
+            # found by it, and is never taken for the account it spells.
             row = (
                 await control_db.execute(
                     member.where(func.lower(User.email) == identifier.strip().lower())
                 )
             ).scalar_one_or_none()
-            if row is None:
+            if row is not None:
+                return row
+            account_id = _tombstone_account_id(identifier)
+            if account_id is None:
                 raise SubjectNotFound("No user with that email in this organization")
-            return row
         # By account id: a member, or a FORMER member (decisions §732).
-        # Someone who left, or was removed while other workspaces used their
-        # account, has no membership here and no address this workspace may
-        # look up any more, but the workspace still holds what they did in it.
-        # They are addressed by the id its own audit trail names them by, and
-        # resolve only on THIS tenant's evidence of them, so an id from
-        # anywhere else is the same "not found" as an id that names nobody.
+        # Someone who left, was removed while other workspaces used their
+        # account, or was erased, has no membership here that this workspace
+        # may read and no address it may look up any more, but the workspace
+        # still holds what they did in it. They are addressed by the id its
+        # own audit trail names them by, and resolve only on THIS workspace's
+        # evidence of them, so an id from anywhere else is the same "not
+        # found" as an id that names nobody.
         row = (await control_db.execute(member.where(User.id == account_id))).scalar_one_or_none()
         if row is not None:
             return row
-        if await _tenant_holds_records_of(tenant_db, account_id, organization_id):
+        if await _tenant_holds_records_of(
+            tenant_db, account_id, organization_id
+        ) or await _erased_membership_here(control_db, account_id, organization_id):
             return account_id
         raise SubjectNotFound("No member or former member with that id in this organization")
 
@@ -392,14 +407,52 @@ async def resolve_subject_id(
     raise SubjectNotFound(f"Unknown subject_type: {subject_type}")
 
 
+def _tombstone_account_id(identifier: str) -> uuid.UUID | None:
+    """The account id inside the address an erasure leaves on an account row
+    (``erased+<id>@redacted.invalid``), or ``None`` for any other text.
+
+    That address is the id written another way, so it is looked up as the
+    id: it finds an erased person whose row is gone from this workspace
+    exactly as it finds one whose row is still here.
+    """
+    text = identifier.strip().lower()
+    if not is_erased_account(text):
+        return None
+    try:
+        return uuid.UUID(text.split("+", 1)[1].rsplit("@", 1)[0])
+    except ValueError:
+        return None
+
+
+async def _erased_membership_here(
+    control_db: AsyncSession, account_id: uuid.UUID, organization_id: uuid.UUID
+) -> bool:
+    """Is ``account_id`` an erased account that still has a membership row in
+    this workspace? Its row is itself something the workspace holds, and a
+    repeated erasure must be able to reach whatever an earlier one left on
+    it. The row is never exported (:func:`_plan_user`)."""
+    account = await load_member(
+        control_db, account_id, organization_id, active_only=False, load_roles=False
+    )
+    return account is not None and is_erased_member(account)
+
+
 async def _tenant_holds_records_of(
     tenant_db: AsyncSession, account_id: uuid.UUID, organization_id: uuid.UUID
 ) -> bool:
     """Does THIS tenant hold anything an employee with ``account_id`` did or
     was sent: an audit row they authored, a notification addressed to them, a
-    chat message they wrote for the AP team? Tenant rows only; the control
-    plane is not asked who the id is."""
+    chat message they wrote for the AP team, or a privacy request this
+    workspace itself recorded about that id (its request history, which an
+    erasure always writes, so a person this workspace erased is found here
+    whatever else it holds of them)? Tenant rows only; the control plane is
+    not asked who the id is."""
     for stmt in (
+        select(DataSubjectRequest.id).where(
+            DataSubjectRequest.subject_type == SUBJECT_USER,
+            DataSubjectRequest.subject_id == account_id,
+            DataSubjectRequest.organization_id == organization_id,
+        ),
         select(AuditLog.id).where(
             AuditLog.actor_id == account_id, AuditLog.organization_id == organization_id
         ),
@@ -665,13 +718,25 @@ async def _plan_user(
     # removed, bound to that membership: the roles exported are this
     # workspace's grants, never another workspace's.
     user = await load_member(control_db, subject_id, organization_id, active_only=False)
+    # An erased account is exported as a former member whether or not its row
+    # and membership are still there (decisions §NEW-export-1). What is left
+    # on a tombstoned row is not the person's data, and reading it would make
+    # this bundle differ from the one for an erased person whose account
+    # other workspaces use, who has no membership here at all.
+    erased = user is not None and is_erased_member(user)
+    if erased:
+        user = None
     # No membership: a FORMER member, resolved on this tenant's own evidence
     # (`resolve_subject_id`). The workspace no longer holds who they are (no
     # name, no address, no roles, no settings: those went with the
     # membership), so the bundle is what it still holds, keyed by their id.
     # The account row is not read.
     membership = user.membership if user is not None else None
-    if user is None and not await _tenant_holds_records_of(tenant_db, subject_id, organization_id):
+    if (
+        not erased
+        and user is None
+        and not await _tenant_holds_records_of(tenant_db, subject_id, organization_id)
+    ):
         raise SubjectNotFound("user not found in this organization")
 
     # The acceptances recorded IN THIS WORKSPACE'S context (the row carries

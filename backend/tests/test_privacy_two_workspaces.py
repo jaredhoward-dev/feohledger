@@ -28,6 +28,7 @@ What is pinned:
 from __future__ import annotations
 
 import json
+import re
 import uuid
 from contextlib import asynccontextmanager
 from datetime import UTC, datetime, timedelta
@@ -922,3 +923,157 @@ async def test_a_workspace_exports_and_erases_what_it_still_holds_of_someone_who
         assert (user.email, user.full_name) == (f["email"], "Bea Bookkeeper")
     async with realdb.sessionmaker("b")() as s:
         assert await s.get(Notification, f["rows_b"]["notification"]) is not None
+
+
+# ---------------------------------------------------------------------------
+# After the erasure: a later export by account id
+# ---------------------------------------------------------------------------
+
+_UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_TIMESTAMP = re.compile(r"\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(\.\d+)?(Z|[+-]\d{2}:\d{2})?")
+
+
+def _without_ids_and_times(value):
+    """``value`` with every id and timestamp replaced by a fixed word, so two
+    people's exports can be compared field by field."""
+    if isinstance(value, dict):
+        return {k: _without_ids_and_times(v) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_without_ids_and_times(v) for v in value]
+    if isinstance(value, str):
+        return _TIMESTAMP.sub("<time>", _UUID.sub("<id>", value))
+    return value
+
+
+async def _erased_pair_exports(realdb, shared: dict, sole: dict) -> None:
+    """Erase both people in a, then compare what a's admin is answered for
+    each afterwards: the export by account id, the same export asked for by
+    the address an erasure leaves on an account, the full bundle, and a
+    repeated erasure."""
+    for f in (shared, sole):
+        erased = await _erase_in(realdb, "a", f["email"])
+        assert erased.status_code == 200, erased.text
+    async with realdb.control_sessionmaker()() as s:
+        # The two shapes this is about.
+        twin = await s.get(User, sole["user_id"])
+        assert twin.email == f"erased+{twin.id}@redacted.invalid" and twin.is_active is False
+        assert await s.get(Membership, sole["membership_a"]) is not None
+        assert await s.get(Membership, shared["membership_a"]) is None
+        assert (await s.get(User, shared["user_id"])).is_active is True
+
+    exports = {}
+    async with realdb.client(key="a", role="admin") as c:
+        for name, f in (("shared", shared), ("sole", sole)):
+            uid = str(f["user_id"])
+            resp = await c.post(
+                "/api/privacy/dsar", json={"subject_type": "user", "identifier": uid}
+            )
+            assert resp.status_code == 200, resp.text
+            body = resp.json()
+            assert body["data"]["profile"] == {
+                "id": uid,
+                "is_active": False,
+                "former_member": True,
+                "organization_id": str(f["a"].org_id),
+            }
+            assert body["data"]["membership"] == {"is_active": False, "invitations": []}
+            assert body["data"]["roles"] == [] and body["data"]["push_devices"] == []
+            full = await c.get(body["full_bundle_url"])
+            assert full.status_code == 200, full.text
+            # Nothing of the tombstoned row either: its address is not data.
+            assert "redacted.invalid" not in resp.text + full.text
+            # The address they had finds nobody. The address an erasure
+            # leaves on an account is the id written another way, and
+            # answers as the id does, whether or not such a row exists.
+            gone = await c.post(
+                "/api/privacy/dsar", json={"subject_type": "user", "identifier": f["email"]}
+            )
+            assert gone.status_code == 404, gone.text
+            by_tombstone = await c.post(
+                "/api/privacy/dsar",
+                json={"subject_type": "user", "identifier": f"erased+{uid}@redacted.invalid"},
+            )
+            assert by_tombstone.status_code == 200, by_tombstone.text
+            # The same id, typed loosely.
+            for spelling in (f"  {uid.upper()} ", f" ERASED+{uid.upper()}@REDACTED.INVALID"):
+                loose = await c.post(
+                    "/api/privacy/dsar", json={"subject_type": "user", "identifier": spelling}
+                )
+                assert loose.status_code == 200, loose.text
+                assert loose.json()["data"]["profile"]["id"] == uid
+            # No id of the other workspace, or of a membership in it.
+            for other_id in (f["b"].org_id, f["membership_b"]):
+                assert other_id is None or str(other_id) not in resp.text + full.text
+            exports[name] = (body, json.loads(full.text), by_tombstone.json())
+
+    for one, other in zip(exports["shared"], exports["sole"], strict=True):
+        assert one.keys() == other.keys()
+        for field in one:
+            assert _without_ids_and_times(one[field]) == _without_ids_and_times(other[field]), field
+
+    # Asking for the erasure again by id is the same no-op for both.
+    reruns = [await _erase_in(realdb, "a", str(f["user_id"])) for f in (shared, sole)]
+    assert [r.status_code for r in reruns] == [200, 200], [r.text for r in reruns]
+    assert _comparable(reruns[0].json()) == _comparable(reruns[1].json())
+    assert reruns[0].json()["status"] == "noop"
+
+
+async def test_an_export_by_account_id_is_the_same_for_an_erased_sole_and_shared_member(
+    realdb, bookkeeper, sole_twin, session_redis
+):
+    """a's admin erases two people who look the same from a, then asks for
+    each one's export by account id. One account was a's alone and keeps a
+    tombstoned row and its membership; the other is still used by b and has
+    no membership in a any more. Both are former members to a (decisions
+    §NEW-export-1), and the two answers match field for field."""
+    await _erased_pair_exports(realdb, bookkeeper, sole_twin)
+
+
+async def test_two_erased_people_who_did_nothing_in_the_workspace_also_answer_the_same(
+    realdb, session_redis
+):
+    """Neither person authored, received or wrote anything in a. The
+    workspace still holds its own record of having erased each, so both are
+    found by id, with the same (empty) export."""
+    shared = await _seed_account(realdb, shared=True, label="quiet-bea")
+    sole = await _seed_account(realdb, shared=False, label="quiet-twin")
+    try:
+        await _erased_pair_exports(realdb, shared, sole)
+        # An id a never held or erased is still nobody.
+        async with realdb.client(key="a", role="admin") as c:
+            for stranger in (uuid.uuid4(), realdb.info("b").users["admin"]):
+                for identifier in (str(stranger), f"erased+{stranger}@redacted.invalid"):
+                    r = await c.post(
+                        "/api/privacy/dsar", json={"subject_type": "user", "identifier": identifier}
+                    )
+                    assert r.status_code == 404, r.text
+    finally:
+        for f in (shared, sole):
+            await _drop_account(realdb, f["user_id"])
+
+
+async def test_an_address_shaped_like_a_tombstone_names_nobody_it_should_not(realdb, sole_twin):
+    """A tombstone-shaped address that holds no id finds nobody. A LIVE
+    member given such an address (an admin or an IdP can set one) is still
+    found by it, as themselves and as a member: erased means the address
+    AND the account switched off."""
+    f = sole_twin
+    uid = str(f["user_id"])
+    spelled = f"erased+{uuid.uuid4()}@redacted.invalid"
+    async with realdb.control_sessionmaker()() as s:
+        (await s.get(User, f["user_id"])).email = spelled
+        await s.commit()
+    async with realdb.client(key="a", role="admin") as c:
+        for malformed in ("erased+@redacted.invalid", "erased+x+y@redacted.invalid"):
+            r = await c.post(
+                "/api/privacy/dsar", json={"subject_type": "user", "identifier": malformed}
+            )
+            assert r.status_code == 404, r.text
+        for identifier in (spelled, uid):
+            r = await c.post(
+                "/api/privacy/dsar", json={"subject_type": "user", "identifier": identifier}
+            )
+            assert r.status_code == 200, r.text
+            profile = r.json()["data"]["profile"]
+            assert (profile["id"], profile["email"]) == (uid, spelled)
+            assert "former_member" not in profile and r.json()["data"]["roles"] == ["admin"]
