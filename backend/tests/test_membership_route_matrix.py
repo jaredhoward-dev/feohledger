@@ -21,6 +21,15 @@ tokens on the production dependency chain, and must refuse:
    list.
 3. **A token for an ENDED membership in A, on A**: 401 on every route.
 
+Case 1 is about the routes that RESOLVE a tenant (``get_tenant`` is in their
+dependency chain). The other employee routes (``GET /api/auth/me``, the
+session and MFA routes, the admin roster, a handful of catalogues) never read
+the tenant selector at all: they act through the one membership the token
+names, so the same request with the other workspace's slug gets the answer the
+token's own workspace would get, and nothing of the workspace it named. Case
+1b pins that, so "A's token with B's slug answered 200" is a known shape with
+a proven content, not a surprise.
+
 Excluded, because they do not authenticate an employee session at all (they
 are the routes on which ``get_authenticated_user`` is not reachable): public-
 by-design routes, the supplier portal (``get_current_vendor_user``), SCIM's
@@ -52,7 +61,7 @@ from app.api.deps import (
 from app.api.permissions import ROLE_DEFAULT_PERMISSIONS
 from app.models.membership import Membership
 from app.models.user import Role, UserRole
-from app.tenant import get_tenant
+from app.tenant import get_tenant, get_tenant_db, get_tenant_slug
 from tests._two_workspace import marker_value
 from tests.permission_gates import iter_dependants, permission_gate_sets, role_gate_sets
 from tests.test_tenant_auth_sweep import (
@@ -90,6 +99,12 @@ def _employee_routes() -> list[tuple[str, str, APIRoute]]:
 
 def _employee_tenant_routes() -> list[tuple[str, str, APIRoute]]:
     return [r for r in _employee_routes() if get_tenant in _calls(r[2])]
+
+
+def _slug_blind_routes() -> list[tuple[str, str, APIRoute]]:
+    """Employee routes with no ``get_tenant`` in their chain: the session's
+    own membership is the only workspace they can act in."""
+    return [r for r in _employee_routes() if get_tenant not in _calls(r[2])]
 
 
 def _role_or_permission_gates(route: APIRoute) -> list[tuple[frozenset, frozenset]]:
@@ -252,6 +267,131 @@ async def test_a_membership_token_never_opens_the_other_workspace(
     assert not wrong_status, (
         f"{len(wrong_status)}/{len(routes)} routes answered something other than the "
         "tenant refusal:\n  " + "\n  ".join(wrong_status)
+    )
+
+
+# ---------------------------------------------------------------------------
+# 1b. Routes that resolve no tenant: the other workspace's slug changes nothing
+# ---------------------------------------------------------------------------
+
+
+def test_a_route_either_resolves_the_tenant_or_reads_no_tenant_selector():
+    """There is no third kind. A route that took the slug (or a tenant
+    database) without `get_tenant` would act on a workspace the header chose
+    with no check against the token; every employee route outside case 1 must
+    therefore read neither."""
+    blind = _slug_blind_routes()
+    assert len(blind) > 20, len(blind)
+    assert ("GET", "/api/auth/me") in {(m, p) for m, p, _ in blind}
+    offenders = []
+    for method, path, route in blind:
+        calls = _calls(route)
+        headers = {
+            (h.alias or h.name).lower().replace("_", "-")
+            for dep in iter_dependants(route.dependant)
+            for h in dep.header_params
+        }
+        if get_tenant_slug in calls or get_tenant_db in calls or "x-tenant-slug" in headers:
+            offenders.append(f"{method} {path}")
+    assert not offenders, (
+        "employee routes that read a tenant selector without `get_tenant`'s check of it "
+        "against the token:\n  " + "\n  ".join(offenders)
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("selector", ["other_slug", "no_selector", "unknown_slug"])
+async def test_me_answers_for_the_tokens_own_membership_whatever_workspace_is_named(
+    realdb, two_workspace_clerk, selector
+):
+    """The exact request a second browser tab can make: workspace A's session
+    token sent with workspace B's `X-Tenant-Slug`. `GET /api/auth/me` answers
+    200, and what it answers is A's membership: A's organization, the clerk
+    role held in A, the clerk's permissions. The admin role the same account
+    holds in B appears nowhere, and neither does B."""
+    f = two_workspace_clerk
+    a, b = f["a"], f["b"]
+    for token, own, other, role in (
+        (f["token_a"], a, b, ROLE_AP_CLERK),
+        (f["token_b"], b, a, "admin"),
+    ):
+        outcomes = _Outcomes()
+        named = other.slug if selector == "other_slug" else "no-such-workspace"
+        async with _production_chain_client(
+            realdb, token=token, slug=named, outcomes=outcomes
+        ) as c:
+            if selector == "no_selector":
+                del c.headers["X-Tenant-Slug"]
+            resp = await c.get("/api/auth/me")
+        assert resp.status_code == 200, resp.text
+        body = resp.json()
+        assert outcomes.tenant_slug is None, "/me resolved a tenant from the request"
+        assert outcomes.user_id == f["user_id"]
+        assert body["id"] == str(f["user_id"])
+        assert body["organization_id"] == str(own.org_id)
+        assert body["roles"] == [role]
+        assert set(body["permissions"]) == set(ROLE_DEFAULT_PERMISSIONS[role])
+        assert str(other.org_id) not in resp.text
+        # The harness address carries its home workspace's slug and is the
+        # account's own to see anywhere; outside it, the other workspace's
+        # slug appears nowhere in the answer.
+        assert other.slug not in resp.text.replace(body["email"], "")
+
+
+@pytest.mark.asyncio
+async def test_no_route_that_resolves_no_tenant_answers_with_the_named_workspace(
+    realdb, marked_workspaces
+):
+    """Every GET outside case 1, read with the shared account's `a` session
+    while naming `b`. Each answers exactly as it does when `a` is named (the
+    header is not read), with `a`'s rows, and with nothing of `b`: not its
+    members, its roles, its organization id or its slug. The control reads
+    the same routes as `b`'s own admin, where `b`'s members and roles ARE
+    shown, so the absence is not an empty render."""
+    from tests._two_workspace import MARKER_B
+
+    account, seeds, controls = marked_workspaces
+    paths = [(path, route) for method, path, route in _slug_blind_routes() if method == "GET"]
+    assert len(paths) > 10, len(paths)
+
+    async def read(token: str, key: str, slug: str) -> dict[str, _Read]:
+        from tests._two_workspace import searchable_text
+
+        info = realdb.info(key)
+        outcomes = _Outcomes()
+        reads: dict[str, _Read] = {}
+        async with _production_chain_client(realdb, token=token, slug=slug, outcomes=outcomes) as c:
+            for path, route in paths:
+                outcomes.reset()
+                url, unresolved = _fill(path, seeds[key], controls[key], info.org_id)
+                resp = await c.get(url, params=_query(path, route, seeds[key]))
+                assert outcomes.tenant_slug is None, f"GET {path} resolved a tenant"
+                reads[path] = _Read(
+                    status=resp.status_code,
+                    text=searchable_text(resp.content, resp.headers.get("content-type", "")),
+                    unresolved=unresolved,
+                )
+        return reads
+
+    # Control: b's own admin is shown b's members and roles by these routes.
+    b_values = _marked_values(seeds["b"], controls["b"])
+    shown_in_b = _sources_seen(await read(account.token_b_admin, "b", account.b.slug), b_values)
+    assert {"control:member", "control:role"} <= shown_in_b, sorted(shown_in_b)
+
+    own = await read(account.token_a, "a", account.a.slug)
+    named_b = await read(account.token_a, "a", account.b.slug)
+
+    assert {p: r.status for p, r in named_b.items()} == {p: r.status for p, r in own.items()}
+    not_ok = {p: r.status for p, r in named_b.items() if not 200 <= r.status < 300}
+    assert set(not_ok) <= set(_NOT_READ), f"not answered 2xx: {not_ok}"
+    leaks = _foreign_hits(named_b, [MARKER_B.lower(), str(account.b.org_id), account.b.slug])
+    assert not leaks, (
+        f"{len(leaks)} routes answered the a session naming b with something of b's:\n  "
+        + "\n  ".join(leaks)
+    )
+    a_values = _marked_values(seeds["a"], controls["a"])
+    assert shown_in_b <= _sources_seen(named_b, a_values), (
+        "shown to b's admin in b but not read from a here, so not proven"
     )
 
 
