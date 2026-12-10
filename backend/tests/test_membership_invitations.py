@@ -1597,35 +1597,66 @@ async def test_a_partner_may_grant_admin_in_a_workspace_it_created(
 
 async def test_partner_members_listing_is_admin_only_and_own_workspace_only(realdb, cleanup):
     """Item 12."""
+    from tests.members import add_member
     from tests.partner_capability_helpers import granted_partner
 
     a, b = realdb.info("a"), realdb.info("b")
-    async with realdb.client(key="a", role="admin") as c:
-        assert (await c.get("/api/partner/members")).status_code == 403  # not a partner
-    async with granted_partner(realdb, "a"):
+    # Two people of a's who are NOT active members: one whose account is
+    # switched off while the membership still stands, one whom a removed.
+    not_members = {"off": uuid.uuid4(), "removed": uuid.uuid4()}
+    async with realdb.control_sessionmaker()() as s:
+        for kind, user_id in not_members.items():
+            user = User(
+                id=user_id,
+                email=f"partner-roster-{kind}-{user_id.hex[:8]}@example.test",
+                full_name=f"Roster {kind}",
+                hashed_password=None,
+                is_active=kind != "off",
+                organization_id=a.org_id,
+                must_change_password=False,
+            )
+            s.add(user)
+            await s.flush()
+            await add_member(s, user, is_active=kind != "removed")
+        await s.commit()
+    try:
         async with realdb.client(key="a", role="admin") as c:
-            r = await c.get("/api/partner/members")
-            assert r.status_code == 200
-            ids = {m["id"] for m in r.json()}
-            # Exactly a's active members: the seeded ones, plus any other test
-            # in the slot left there, and nobody else.
-            async with realdb.control_sessionmaker()() as s:
-                members_of_a = {
-                    str(u)
-                    for u in (
-                        await s.execute(
-                            select(Membership.user_id).where(
-                                Membership.organization_id == a.org_id,
-                                Membership.is_active.is_(True),
+            assert (await c.get("/api/partner/members")).status_code == 403  # not a partner
+        async with granted_partner(realdb, "a"):
+            async with realdb.client(key="a", role="admin") as c:
+                r = await c.get("/api/partner/members")
+                assert r.status_code == 200
+                ids = {m["id"] for m in r.json()}
+                # Exactly a's active members: the seeded ones, plus any other
+                # test in the slot left there, and nobody else. Active is the
+                # membership in force AND the account switched on
+                # (`services/memberships.members_query`); counting by the
+                # membership alone made this depend on what ran before it.
+                async with realdb.control_sessionmaker()() as s:
+                    members_of_a = {
+                        str(u)
+                        for u in (
+                            await s.execute(
+                                select(Membership.user_id)
+                                .join(User, User.id == Membership.user_id)
+                                .where(
+                                    Membership.organization_id == a.org_id,
+                                    Membership.is_active.is_(True),
+                                    User.is_active.is_(True),
+                                )
                             )
-                        )
-                    ).scalars()
-                }
-            assert ids == members_of_a
-            assert {str(u) for u in a.users.values()} <= ids
-            assert not ids & {str(u) for u in b.users.values()}
-        async with realdb.client(key="a", role="ap_clerk") as c:
-            assert (await c.get("/api/partner/members")).status_code == 403
+                        ).scalars()
+                    }
+                assert ids == members_of_a
+                assert {str(u) for u in a.users.values()} <= ids
+                assert not ids & {str(u) for u in b.users.values()}
+                assert not ids & {str(u) for u in not_members.values()}
+            async with realdb.client(key="a", role="ap_clerk") as c:
+                assert (await c.get("/api/partner/members")).status_code == 403
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(User).where(User.id.in_(list(not_members.values()))))
+            await s.commit()
 
 
 async def test_detach_ends_the_memberships_its_staff_joined_through_it(
