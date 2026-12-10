@@ -1605,18 +1605,40 @@ async def verify_mfa(
 # `/mfa/passkey/register`, `/mfa/passkey/{id}` DELETE, `/mfa/disable`) and by
 # the current-password re-checks (`PATCH /me`, `/change-password`) so no
 # future one can forget either half. One bucket for all of them: a single
-# per-account guessing budget, whichever door it is spent through. Keyed on the
-# *account*, not the client IP: the attacker here already holds the victim's
-# token and can rotate IPs freely, so per-IP throttling would miss them entirely.
+# guessing budget, whichever door it is spent through. Keyed on the *account*,
+# not the client IP: the attacker here already holds the victim's token and
+# can rotate IPs freely, so per-IP throttling would miss them entirely.
+#
+# Per account AND workspace (`_session_budget_subject`): a step-up is asked of
+# a session, and a session acts in one workspace, so the budget one
+# workspace's sessions spend is not the one the same person's sessions in
+# another workspace draw on. A per-account bucket let a session in workspace A
+# use up the attempts the person needed in B, and made A's own 429s arrive
+# sooner while the person was confirming something in B. The sign-in failure
+# budgets (`LOGIN_FAILURE_LIMIT`, `MFA_FAILURE_LIMIT`) stay per account on
+# purpose: they are spent before any session exists, against the account's one
+# password and one second factor, so splitting them by workspace would hand a
+# guesser a fresh budget per workspace (`docs/authentication.md` § Brute-force
+# protection).
+#
+# It counts every attempt, not only the failed ones: recording before the
+# check is one atomic step, so a burst of parallel guesses cannot all pass a
+# count taken before any of them was recorded.
 STEP_UP_RATE_LIMIT_PER_MINUTE = 5
 
 
-async def _throttle_step_up(user_id) -> None:
+def _session_budget_subject(user: User) -> str:
+    """The rate-limit subject for a budget a signed-in session spends: the
+    account in the workspace the session acts in."""
+    return f"{user.id}:{user.workspace_id}"
+
+
+async def _throttle_step_up(user: User) -> None:
     await check_rate_limit(
         "auth_mfa_step_up",
         limit=STEP_UP_RATE_LIMIT_PER_MINUTE,
         window_seconds=60,
-        subject=str(user_id),
+        subject=_session_budget_subject(user),
     )
 
 
@@ -1857,7 +1879,7 @@ async def _require_mfa_step_up(
     # Phase 3, decisions §703).
     if not has_live_factor and await membership_count(db, user.id) <= 1:
         return
-    await _throttle_step_up(user.id)
+    await _throttle_step_up(user)
     if await _step_up_satisfied(db, user, body, operation=operation, rp=rp):
         return
     await _refuse_step_up(db, user, operation=operation)
@@ -1905,7 +1927,8 @@ async def _refuse_step_up(
 #   cue to collect one and resend; nothing was attempted, so nothing is
 #   throttled or audited as a failure.
 # * `sensitive_step_up_failed` (400) — a proof was offered and did not verify.
-#   Throttled per account and audited like every other failed step-up.
+#   Throttled (per account and workspace) and audited like every other
+#   failed step-up.
 # * `sensitive_step_up_no_factor` (403) — the account has no second factor to
 #   prove. Refused, never exempted: exempting would make a password-only admin
 #   the one caller who skips the gate. The fix is enrolling one on /profile,
@@ -1975,7 +1998,7 @@ async def require_sensitive_step_up(
     if not code and not assertion:
         raise HTTPException(status_code=403, detail=SENSITIVE_STEP_UP_REQUIRED_DETAIL)
 
-    await _throttle_step_up(user.id)
+    await _throttle_step_up(user)
     rp = await _relying_party(db, user.workspace_id, host)
     if code and await _step_up_satisfied(
         db, user, MFAStepUpRequest(code=code), operation=operation, rp=rp
@@ -2070,7 +2093,7 @@ async def require_account_step_up(
     if missing:
         raise HTTPException(status_code=403, detail=account_step_up_required_detail(needs))
 
-    await _throttle_step_up(user.id)
+    await _throttle_step_up(user)
     proofs: list[str] = []
     if password_usable:
         if not await mfa.step_up_verified(
@@ -2198,7 +2221,7 @@ async def disable_mfa(
     audit-worthy as one going on, audited on success too.
     """
     rp = await _relying_party(db, user.workspace_id, host)
-    await _throttle_step_up(user.id)
+    await _throttle_step_up(user)
     if not await _step_up_satisfied(db, user, body, operation="totp_disable", rp=rp):
         await _refuse_step_up(db, user, operation="totp_disable")
 
@@ -2504,11 +2527,12 @@ async def passkey_step_up_start(
     # cheap-abuse brake rather than the security control (that is
     # `_throttle_step_up` on the verifying call). Keyed on the account for the
     # same reason: the attacker in this threat model already holds the token.
+    # In this workspace, like the verifying call's budget.
     await check_rate_limit(
         "auth_mfa_step_up_passkey",
         limit=10,
         window_seconds=60,
-        subject=str(user.id),
+        subject=_session_budget_subject(user),
     )
     creds = await _user_passkeys(db, user.id)
     if not creds:
@@ -2943,7 +2967,9 @@ async def renew_session(
         "auth_session_renew",
         limit=SESSION_RENEW_RATE_LIMIT_PER_MINUTE,
         window_seconds=60,
-        subject=str(user.id),
+        # In this workspace: renewals of the person's sessions elsewhere draw
+        # on their own budget.
+        subject=_session_budget_subject(user),
     )
     refusal = await _renewal_refusal(db, user, session.method)
     if refusal is not None:
@@ -3176,14 +3202,16 @@ async def accept_legal_documents(
     keeps its first `accepted_at`.
     """
     # Every call is a control-plane write plus, on a first acceptance, a shipped
-    # audit row, so cap it like the other auth writers. Keyed on the account:
-    # the caller is authenticated, and a per-IP bucket would lump an office's
-    # users together.
+    # audit row, so cap it like the other auth writers. Keyed on the account
+    # in this workspace: the caller is authenticated, a per-IP bucket would
+    # lump an office's users together, and a per-account one would let a
+    # session in one workspace spend what the person's session in another
+    # needs.
     await check_rate_limit(
         "auth_legal_acceptance",
         limit=LEGAL_ACCEPTANCE_RATE_LIMIT_PER_MINUTE,
         window_seconds=60,
-        subject=str(user.id),
+        subject=_session_budget_subject(user),
     )
     if not legal_acceptance.accepts_current(
         body.accepted_terms_version, body.accepted_privacy_version
@@ -3365,8 +3393,8 @@ async def update_me(
                 status_code=400, detail="Current password is required to set a new password"
             )
         # A password re-check is a password oracle to a stolen token: same
-        # per-account budget and failure audit as the second-factor step-up.
-        await _throttle_step_up(user.id)
+        # budget and failure audit as the second-factor step-up.
+        await _throttle_step_up(user)
         if not user.hashed_password or not await verify_password(
             body.current_password, user.hashed_password
         ):
@@ -3395,10 +3423,10 @@ async def change_password(
     happens regardless — successfully setting a password means the temp
     credential is no longer in play.
 
-    The current-password check shares the step-up's per-account throttle and
+    The current-password check shares the step-up's throttle and
     failure audit, so a stolen token cannot use it as a silent oracle.
     """
-    await _throttle_step_up(user.id)
+    await _throttle_step_up(user)
     if not user.hashed_password or not await verify_password(
         body.current_password, user.hashed_password
     ):

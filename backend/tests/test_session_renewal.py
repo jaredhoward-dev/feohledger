@@ -946,7 +946,8 @@ async def test_renewal_is_throttled_per_account(fake_redis, policy, monkeypatch)
             "endpoint": "auth_session_renew",
             "limit": auth_api.SESSION_RENEW_RATE_LIMIT_PER_MINUTE,
             "window_seconds": 60,
-            "subject": str(account.id),
+            # The account in the session's workspace.
+            "subject": f"{account.id}:{account.workspace_id}",
         }
     ]
     assert auth_api.SESSION_RENEW_RATE_LIMIT_PER_MINUTE == 12
