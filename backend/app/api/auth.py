@@ -45,6 +45,7 @@ from app.schemas.auth import (
     ForgotPasswordResponse,
     LegalAcceptanceRequest,
     LoginRequest,
+    LogoutRequest,
     MFAChallengeResponse,
     MFADisableRequest,
     MFAEmailChallengeRequest,
@@ -2611,7 +2612,15 @@ async def passkey_authenticate_finish(
 @router.post("/logout", status_code=status.HTTP_204_NO_CONTENT)
 async def logout(request: Request, authorization: str = Header()):
     """Revoke the current token by adding it to the Redis blocklist and
-    untracking it from the user's active-session set."""
+    untracking it from the user's active-session set.
+
+    A phone also names its own push registration (`LogoutRequest.device`), and
+    the workspace being left stops pushing to it in this same request. The
+    app's own unregister call (`DELETE /api/notifications/device-token`) is
+    best effort and sent first; when it is lost, this is what keeps the
+    workspace from sending notification text to a signed-out phone until the
+    next registration replaces it (decisions §NEW-H-2).
+    """
     token = authorization.removeprefix("Bearer ")
     payload = decode_token(token)
     jti = payload.get("jti")
@@ -2642,6 +2651,79 @@ async def logout(request: Request, authorization: str = Header()):
                 )
             except (ValueError, TypeError):
                 pass
+
+    # Last, the body included: it is not read until the session is ended, so
+    # a body that stalls, or anything else about the registration, can neither
+    # delay nor undo the sign-out.
+    device = await _signed_out_device(request)
+    if device is not None:
+        await _unregister_signed_out_device(payload, device)
+
+
+#: The most bytes of a sign-out body that are read. A push device id is at
+#: most 4096 characters (`DeviceTokenRegister`); anything larger is not one.
+_LOGOUT_BODY_MAX_BYTES = 16 * 1024
+
+
+async def _signed_out_device(request: Request):
+    """The push registration a sign-out names, or None.
+
+    Parsed by hand instead of as a route parameter: a declared body would
+    answer 422 to anything malformed BEFORE the session was ended, and a
+    client that sends something this route does not understand must still be
+    signed out. So a missing, oversized, unparseable or invalid body is
+    simply a sign-out that names no device. So is one sent without a
+    `Content-Length` (a streamed body): the size is checked before a byte is
+    read, and a client that wants its device unregistered states the length.
+    """
+    try:
+        declared = int(request.headers.get("content-length") or 0)
+    except ValueError:
+        return None
+    if declared <= 0 or declared > _LOGOUT_BODY_MAX_BYTES:
+        return None
+    try:
+        raw = await request.body()
+        if len(raw) > _LOGOUT_BODY_MAX_BYTES:
+            return None
+        return LogoutRequest.model_validate_json(raw).device
+    except Exception:  # noqa: BLE001 -- nothing in a body may refuse a sign-out
+        return None
+
+
+async def _unregister_signed_out_device(payload: dict, device) -> None:
+    """Remove ``device`` from the membership this session acted through, if it
+    is still the registration stored there.
+
+    Which membership is the token's own claim (`mid`), never anything the
+    request says, so a sign-out reaches only the workspace it signs out of.
+    Compare-and-swap on the device id (`drop_stale_device_token`): a
+    membership stores one device per platform and does not record which
+    session registered it, so the id is the only thing that tells this phone
+    from another phone of the same person that registered since. The other
+    phone's registration is a different id and is left alone.
+
+    Only a session's own access token counts. A second-factor challenge
+    carries `mid` too and is issued on the password alone, before the sign-in
+    is complete, so it unregisters nothing. A token without the claim (minted
+    before memberships existed) names no membership, and nothing is removed
+    either. Best effort throughout: the session
+    is already ended, and a failure here costs one registration that the next
+    one replaces.
+    """
+    from app.services.notification_dispatch import drop_stale_device_token
+
+    if payload.get("typ") != "user":
+        return
+    try:
+        membership_id = uuid.UUID(str(payload["mid"]))
+    except (KeyError, ValueError):
+        return
+    try:
+        await drop_stale_device_token(membership_id, device.platform, device.token)
+    except Exception as exc:  # noqa: BLE001 -- never fail a sign-out
+        # Class name only: the device id must not reach the log.
+        logger.warning("logout: unregistering the push device failed err=%s", type(exc).__name__)
 
 
 def _logout_blocklist_ttl(payload: dict) -> int:

@@ -429,6 +429,8 @@ the lost race; `tests/test_migration_0138_email_lower_unique.py` the migration.
 
 `POST /api/auth/logout` — revokes the current token by adding its `jti` (unique token ID) to a Redis blocklist. The blocklist entry expires automatically when the token would have expired, so Redis doesn't accumulate stale entries.
 
+The body is optional. A phone sends `{"device": {"token", "platform"}}`, its own push registration, and the workspace it signs out of stops pushing to it in the same request: removed from the membership the token names, only if that device id is still the one stored, so another phone of the same person keeps its own. Nothing in the body can refuse the sign-out; one the route cannot read names no device (`api/auth._signed_out_device`, [decisions.md](decisions.md) §NEW-H-2, `backend/docs/notifications.md` § Push device tokens). Tests: `backend/tests/test_logout_push_device.py`.
+
 ### Current user endpoint
 
 `GET /api/auth/me` — returns the authenticated user's profile including their roles (e.g. `["admin", "ap_manager"]`). Used by the frontend layout to validate the session on page load and determine role-based UI visibility.

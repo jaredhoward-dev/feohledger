@@ -1,0 +1,203 @@
+# ruff: noqa: F811 -- shared fixtures imported from test_membership_preferences
+"""Signing out removes the device's push registration from the workspace it
+signs out of, in the sign-out request itself (#614, ``docs/decisions.md``
+§NEW-H-2).
+
+The phone sends ``DELETE /api/notifications/device-token`` before
+``POST /api/auth/logout``, best effort. When that call is lost the workspace
+kept the registration, and went on sending notification text to a phone
+nobody was signed in on. So the sign-out names its own device, and:
+
+* the workspace left stops pushing to it; the person's other workspace, where
+  the same phone may be registered too, is untouched;
+* another phone of the same person, registered since on the same platform,
+  keeps its registration (a membership stores one device per platform, and
+  the device id is what tells them apart);
+* nothing a sign-out carries can stop it signing out.
+
+Each case is read off what the dispatcher then sends, not off the column.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from app.api.deps import create_access_token_with_jti
+from app.models.membership import Membership
+from app.redis import is_token_blocked
+from app.services import mfa
+from app.services import notification_dispatch as nd
+from tests.test_membership_preferences import bookkeeper, dispatch  # noqa: F401
+from tests.test_membership_sessions import session_redis  # noqa: F401
+
+pytestmark = pytest.mark.asyncio
+
+PHONE = {"token": "fid-this-phone", "platform": "ios"}
+
+
+@pytest.fixture
+def signed_in_to_b(realdb, bookkeeper, session_redis, dispatch):
+    """``(client, jti)``: the bookkeeper's session in workspace `b`, the
+    workspace the phone is about to sign out of. `dispatch` points the
+    out-of-request control sessions at the test database."""
+    user_id, _a, membership_b = bookkeeper
+    token, jti = create_access_token_with_jti(
+        user_id, realdb.info("b").org_id, membership_id=membership_b
+    )
+    client = realdb.client(key="b", role=None)
+    client.headers["Authorization"] = f"Bearer {token}"
+    return client, jti
+
+
+async def _register(client, body=PHONE) -> None:
+    r = await client.post("/api/notifications/device-token", json=body)
+    assert r.status_code == 200, r.text
+
+
+async def test_signing_out_stops_that_workspaces_pushes_to_the_phone(
+    realdb, bookkeeper, signed_in_to_b, dispatch
+):
+    """The unregister call never arrived; the sign-out did."""
+    user_id, _a, _b = bookkeeper
+    client, jti = signed_in_to_b
+    async with client as c:
+        await _register(c)
+        # The same phone is registered in the person's other workspace too.
+        async with realdb.client(key="a", role="ap_clerk") as in_a:
+            await _register(in_a)
+        assert (await dispatch("b", user_id))[2] == ["fid-this-phone"]
+
+        r = await c.post("/api/auth/logout", json={"device": PHONE})
+        assert r.status_code == 204, r.text
+
+    assert await is_token_blocked(jti)
+    # `b` writes the bell row and pushes nothing; `a` still reaches the phone.
+    rows, _emails, pushes = await dispatch("b", user_id)
+    assert (rows, pushes) == (1, [])
+    assert (await dispatch("a", user_id))[2] == ["fid-this-phone"]
+
+
+async def test_another_phone_registered_since_keeps_its_registration(
+    realdb, bookkeeper, signed_in_to_b, dispatch
+):
+    """Two phones on one platform in one workspace: the membership holds the
+    one that registered last. The first phone signing out names its own id,
+    which is no longer the one stored, so the second phone is still pushed."""
+    user_id, _a, _b = bookkeeper
+    client, jti = signed_in_to_b
+    async with client as c:
+        await _register(c)
+        await _register(c, {"token": "fid-other-phone", "platform": "ios"})
+
+        r = await c.post("/api/auth/logout", json={"device": PHONE})
+        assert r.status_code == 204, r.text
+
+    assert await is_token_blocked(jti)
+    assert (await dispatch("b", user_id))[2] == ["fid-other-phone"]
+
+
+async def test_a_platform_alone_unregisters_nothing(realdb, bookkeeper, signed_in_to_b, dispatch):
+    """Without the device id the server cannot tell this phone from another,
+    so it removes nothing rather than guess."""
+    user_id, _a, _b = bookkeeper
+    client, jti = signed_in_to_b
+    async with client as c:
+        await _register(c)
+        r = await c.post("/api/auth/logout", json={"device": {"platform": "ios"}})
+        assert r.status_code == 204, r.text
+
+    assert await is_token_blocked(jti)
+    assert (await dispatch("b", user_id))[2] == ["fid-this-phone"]
+
+
+@pytest.mark.parametrize(
+    "request_kwargs",
+    [
+        {},
+        {"json": {}},
+        {"json": {"device": None}},
+        {"json": {"device": {"token": "fid-this-phone", "platform": "web"}}},
+        {"json": {"device": "fid-this-phone"}},
+        {"json": ["fid-this-phone"]},
+        {"content": b"{not json", "headers": {"Content-Type": "application/json"}},
+        {"content": b" " * (64 * 1024), "headers": {"Content-Type": "application/json"}},
+    ],
+    ids=["no-body", "empty", "null", "bad-platform", "not-an-object", "a-list", "not-json", "huge"],
+)
+async def test_nothing_in_the_body_stops_the_sign_out(
+    realdb, bookkeeper, signed_in_to_b, dispatch, request_kwargs
+):
+    """The web app sends `{}` and older clients send nothing. A body this
+    route cannot read is a sign-out that names no device: the session ends
+    all the same, and no registration is touched."""
+    user_id, _a, _b = bookkeeper
+    client, jti = signed_in_to_b
+    async with client as c:
+        await _register(c)
+        r = await c.post("/api/auth/logout", **request_kwargs)
+        assert r.status_code == 204, r.text
+
+    assert await is_token_blocked(jti)
+    assert (await dispatch("b", user_id))[2] == ["fid-this-phone"]
+
+
+async def test_a_failure_to_unregister_does_not_stop_the_sign_out(
+    realdb, bookkeeper, signed_in_to_b, dispatch, monkeypatch, caplog
+):
+    user_id, _a, _b = bookkeeper
+    client, jti = signed_in_to_b
+
+    async def _down(*_a, **_kw):
+        raise RuntimeError("fid-this-phone")
+
+    async with client as c:
+        await _register(c)
+        monkeypatch.setattr(nd, "drop_stale_device_token", _down)
+        r = await c.post("/api/auth/logout", json={"device": PHONE})
+        assert r.status_code == 204, r.text
+
+    assert await is_token_blocked(jti)
+    # The failure was logged by its class, and the device id never reaches
+    # the log, even inside an error's text.
+    assert "unregistering the push device failed err=RuntimeError" in caplog.text
+    assert "fid-this-phone" not in caplog.text
+
+
+async def test_a_second_factor_challenge_unregisters_nothing(
+    realdb, bookkeeper, signed_in_to_b, dispatch
+):
+    """A challenge token names the membership too, and is issued on the
+    password alone. It is not a session, so it removes no device."""
+    user_id, _a, membership_b = bookkeeper
+    client, _jti = signed_in_to_b
+    async with client as c:
+        await _register(c)
+        c.headers["Authorization"] = f"Bearer {mfa.create_challenge_token(user_id, membership_b)}"
+        r = await c.post("/api/auth/logout", json={"device": PHONE})
+        assert r.status_code == 204, r.text
+
+    assert (await dispatch("b", user_id))[2] == ["fid-this-phone"]
+
+
+async def test_a_sign_out_reaches_only_its_own_membership(
+    realdb, bookkeeper, signed_in_to_b, dispatch
+):
+    """Signing out of `a` with the phone's id leaves `b`'s registration of
+    that same phone alone: the membership is the token's, not the body's."""
+    user_id, membership_a, membership_b = bookkeeper
+    client, _jti = signed_in_to_b
+    async with client as c:
+        await _register(c)
+    token, _ = create_access_token_with_jti(
+        user_id, realdb.info("a").org_id, membership_id=membership_a
+    )
+    async with realdb.client(key="a", role=None) as in_a:
+        in_a.headers["Authorization"] = f"Bearer {token}"
+        await _register(in_a)
+        r = await in_a.post("/api/auth/logout", json={"device": PHONE})
+        assert r.status_code == 204, r.text
+
+    async with realdb.control_sessionmaker()() as s:
+        assert (await s.get(Membership, membership_a)).device_tokens == {}
+    assert (await dispatch("a", user_id))[2] == []
+    assert (await dispatch("b", user_id))[2] == ["fid-this-phone"]

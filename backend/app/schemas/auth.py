@@ -3,10 +3,25 @@ from typing import Literal
 
 from pydantic import BaseModel, Field
 
+from app.schemas.notification import DeviceTokenRegister
+
 
 class LoginRequest(BaseModel):
     email: str = Field(..., max_length=320)
     password: str = Field(..., min_length=1)
+
+
+class LogoutRequest(BaseModel):
+    """`POST /api/auth/logout` body. Optional, and so is everything in it: a
+    sign-out is never refused for what it carries.
+
+    ``device`` is the push registration of the device signing out, the same
+    `{token, platform}` it registered with. The server removes it from the
+    session's membership only if it is still the one stored there, so a
+    second phone that registered since keeps its own (decisions §NEW-H-2).
+    """
+
+    device: DeviceTokenRegister | None = None
 
 
 class ForgotPasswordRequest(BaseModel):

@@ -672,6 +672,28 @@ whole key and travels in the query string; the token never does (a device
 token must not reach an access log). Removing a registration that is not
 there is a 204 too.
 
+**Signing out unregisters too** (decisions §NEW-H-2). That `DELETE` is best
+effort, and when it was lost the workspace kept pushing notification text to
+a phone nobody was signed in on. So `POST /api/auth/logout` takes an optional
+body `{"device": {"token": "...", "platform": "ios"|"android"}}`, the
+registration of the device signing out, and removes it from the membership
+the session's own token names (`mid`), after the session is ended. It is a
+compare-and-swap on the device id (`drop_stale_device_token`): a membership
+holds one device per platform and does not record which session registered
+it, so the id is what tells this phone from another phone of the same person
+that registered since, and the other phone keeps its registration. A platform
+with no id removes nothing. The body can never refuse a sign-out: missing,
+malformed or oversized, it is a sign-out that names no device. The id travels
+in the body, as it does on `POST`, never in the URL.
+
+What still leaves a registration behind: a session that **expires**, and one
+that is **revoked** from elsewhere (the session list, an admin force-logout,
+a password change). Nothing links a registration to the session that made
+it, so ending a session by any path other than its own sign-out cannot find
+its device. The phone's own sign-out on a refused token covers the revoked
+case when it sends `device` (the route accepts a revoked token for this);
+the durable fix is tracked in `docs/followups.md`.
+
 **One phone, two workspaces**: nothing stops the same physical device being
 registered for both of a person's memberships (two profiles, or an app that
 did not unregister). Each workspace's event then reaches the phone once: the
@@ -913,6 +935,10 @@ event: see `docs/sub-processors.md` § Maintenance for how to add one.
   phone registered in both getting each event once, unregistering in one
   workspace, a stale device dropped from the membership it was sent for, and
   ending a membership dropping its devices (real DB).
+  `tests/test_logout_push_device.py` — sign-out naming its device: that
+  workspace stops pushing to it and the other does not, another phone
+  registered since keeps its registration, no body can stop the sign-out, a
+  second-factor challenge token removes nothing (real DB).
   `tests/test_migration_0178_membership_preferences.py` — the backfill, the
   no-op re-run and the downgrade's refusal.
 - `tests/test_chat_notification_adapters.py` — chat fan-out: mock default +
