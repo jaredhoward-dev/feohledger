@@ -24,6 +24,7 @@ from sqlalchemy import select
 
 from app.models.invoice import Invoice
 from app.models.membership import Membership
+from app.models.user import User
 from app.models.workflow import AuditLog
 from app.services.member_names import MemberName, is_erased_account, member_names
 from tests.test_membership_sessions import session_redis  # noqa: F401
@@ -172,20 +173,74 @@ async def test_a_removed_shared_member_reads_like_a_deleted_account(
             assert entry["actor_name"] is None and entry["actor_email"] is None, entry
 
 
-async def test_an_erased_sole_member_resolves_to_the_tombstone(realdb, sole_twin, session_redis):
+async def test_an_erased_sole_member_is_not_named_either(realdb, sole_twin, session_redis):
     """The other branch: the account itself is tombstoned and keeps its
-    membership, so the trail renders the tombstone label, never the name."""
+    membership. The resolver leaves it out, so the trail renders no name and
+    no tombstone label, exactly as it does for a shared person erased out of
+    this workspace."""
     f = sole_twin
     invoice_id = await _approve_row(realdb, "a", f)
     assert (await _erase_in(realdb, "a", f["email"])).status_code == 200
     async with realdb.control_sessionmaker()() as s:
+        # The membership the resolver would otherwise answer from is there.
+        held = (
+            await s.execute(
+                select(Membership.id).where(
+                    Membership.user_id == f["user_id"],
+                    Membership.organization_id == realdb.info("a").org_id,
+                )
+            )
+        ).all()
         found = await member_names(s, realdb.info("a").org_id, [f["user_id"]])
-    assert found[f["user_id"]].full_name == "[redacted]"
-    assert is_erased_account(found[f["user_id"]].email)
+    assert len(held) == 1
+    assert found == {}
     after = await _surfaces(realdb, "a", invoice_id)
     for name, text in after.items():
         assert NAME not in text, name
         assert f["email"] not in text, name
+        assert "[redacted]" not in text, name
+        assert "redacted.invalid" not in text, name
+
+
+async def test_erased_sole_and_erased_shared_actors_render_the_same(
+    realdb, bookkeeper, sole_twin, session_redis
+):
+    """An admin reading the trail cannot tell which erased person also works
+    elsewhere: both actors' rows carry the id and the same empty name and
+    address, in every rendering that names an actor."""
+    invoices = {}
+    for label, f in (("shared", bookkeeper), ("sole", sole_twin)):
+        invoices[label] = await _approve_row(realdb, "a", f)
+        assert (await _erase_in(realdb, "a", f["email"])).status_code == 200
+
+    actor_fields = {}
+    for label, f in (("shared", bookkeeper), ("sole", sole_twin)):
+        after = await _surfaces(realdb, "a", invoices[label])
+        rows = [
+            entry
+            for entry in json.loads(after["export_json"])
+            if entry["actor_id"] == str(f["user_id"])
+        ]
+        assert rows, label
+        actor_fields[label] = {(entry["actor_name"], entry["actor_email"]) for entry in rows}
+        for name, text in after.items():
+            assert "[redacted]" not in text, (label, name)
+    assert actor_fields["shared"] == actor_fields["sole"] == {(None, None)}
+
+
+async def test_a_live_member_with_a_tombstone_shaped_address_is_still_named(realdb, bookkeeper):
+    """Erased means both marks (the address and the account switched off,
+    §NEW-G-5). An address an admin or an IdP set does not unname someone who
+    can still act."""
+    f = bookkeeper
+    async with realdb.control_sessionmaker()() as s:
+        user = await s.get(User, f["user_id"])
+        user.email = f"erased+{f['user_id']}@redacted.invalid"
+        await s.flush()
+        assert is_erased_account(user.email)
+        found = await member_names(s, realdb.info("a").org_id, [f["user_id"]])
+        await s.rollback()
+    assert found[f["user_id"]].full_name == NAME
 
 
 async def test_the_audit_row_set_is_unchanged_by_either_erasure(

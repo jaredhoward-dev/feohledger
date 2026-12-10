@@ -17,8 +17,11 @@ deactivated still did what its rows record, and still has a membership row.
 An id with no membership there (removed, erased out of this workspace, or
 never a member) is simply absent from the answer, exactly as an account that
 no longer exists always was, so callers render their existing no-name label
-and cannot tell the cases apart. An erased sole member keeps its membership
-on a tombstoned account, and resolves to the tombstone.
+and cannot tell the cases apart. An erased account is absent too: an erased
+sole member keeps its membership on a tombstoned account, and answering
+with the tombstone's label would set its rows apart from those of a person
+erased out of this workspace alone, whose membership is gone. That
+difference would tell an admin whether the erased person works elsewhere.
 
 ``tests/test_member_name_lookup_guard.py`` lists every function under
 ``app/`` that reads ``users`` by account id, with why each is this resolver,
@@ -59,7 +62,7 @@ def is_erased_account(email: str | None) -> bool:
 def not_erased():
     """SQL predicate: the ``users`` row is not an erased account. For the
     member list and the people pickers, which leave erased accounts out
-    (§NEW-G-5).
+    (§NEW-G-5), and for :func:`member_names`, which names none (§NEW-G-1).
 
     Erased means BOTH marks an erasure leaves: the tombstone address and the
     account switched off. The address alone is not trusted: a workspace admin
@@ -86,8 +89,8 @@ async def member_names(
     user_ids: Iterable[uuid.UUID | None],
 ) -> dict[uuid.UUID, MemberName]:
     """``{account id: name and address}`` for those of ``user_ids`` that hold
-    a membership in ``organization_id`` (active or ended). Every other id is
-    left out."""
+    a membership in ``organization_id`` (active or ended) on an account no
+    erasure has tombstoned. Every other id is left out."""
     wanted = {uid for uid in user_ids if uid is not None}
     if not wanted:
         return {}
@@ -95,7 +98,11 @@ async def member_names(
         await control_db.execute(
             select(User.id, User.full_name, User.email)
             .join(Membership, Membership.user_id == User.id)
-            .where(Membership.organization_id == organization_id, User.id.in_(wanted))
+            .where(
+                Membership.organization_id == organization_id,
+                User.id.in_(wanted),
+                not_erased(),
+            )
         )
     ).all()
     return {uid: MemberName(full_name=name, email=email) for uid, name, email in rows}

@@ -453,15 +453,16 @@ erased sole member looks like:
 - **A later export by account id.** A sole member still resolves as a member,
   with the tombstone address; a shared member is a
   [former member](#a-former-member).
-- **Names and addresses beside old audit rows.** Every tenant-facing name
-  beside a row is resolved by `services/member_names.member_names`, which
-  answers only for an account holding a membership in the asking workspace
-  (decisions §NEW-G-1). A shared member's membership is gone, so their rows
-  keep the account id and show no name or address, exactly as a deleted
-  account's rows always have. A sole member's rows resolve to the tombstone
-  (`[redacted]` and the tombstone address). Neither shows the person; the
-  two labels differ. The cached audit summary of an invoice is keyed on the
-  names it prints, so it is rebuilt without the name on its next read.
+- **Names and addresses beside old audit rows: the same.** Every
+  tenant-facing name beside a row is resolved by
+  `services/member_names.member_names`, which answers only for an account
+  that holds a membership in the asking workspace and that no erasure has
+  tombstoned (decisions §NEW-G-1). A shared member's membership is gone; a
+  sole member's tombstoned account keeps its membership and is left out by
+  the resolver. Both people's rows keep the account id and show no name and
+  no address, exactly as a deleted account's rows always have. The cached
+  audit summary of an invoice is keyed on the names it prints, so it is
+  rebuilt without the name on its next read.
 - **Delegations naming the person.** A shared member's erasure clears them
   and writes each delegator's `delegation ended` row, as every removal of a
   member does; a sole member's leaves them inert.
