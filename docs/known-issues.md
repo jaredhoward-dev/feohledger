@@ -5,9 +5,9 @@ names the root cause, the evidence, blast radius, and a recommended fix
 approach — this is a staging area for real problems, not a place to let them
 go stale. See root `CLAUDE.md` guard rail 6 (no dangling deferred findings).
 
-**Four entries are open**: deleting or erasing a sole member and re-adding
-the address sheds their segregation-of-duties history (found 2026-12-10,
-directly below), the Spanish payment-runs Status cell that overflows with two
+**Four entries are open**: what the open-records hold does not reach when an
+address is re-added after its account is gone (found 2026-12-10 and narrowed
+the same day by decisions §754, directly below), the Spanish payment-runs Status cell that overflows with two
 badges (found 2026-12-08), an out-of-office delegation that cannot stand in on an `all`-mode level (found
 2026-11-24),
 and the `payments/` local-e2e flake near the bottom. (This line said "three"
@@ -72,55 +72,74 @@ goes to [decisions.md](decisions.md).
 
 ---
 
-## Deleting or erasing a sole member, then re-adding the address, sheds their segregation-of-duties history
+## Re-adding an address after its account is gone gives a new account id: what the open-records hold does not reach
 
 **Found:** 2026-12-10, by the money-path review of #614's per-workspace
-controls (PR #864, decisions §736). **Not caused by that work:** it predates
-multi-workspace membership, which neither introduced nor widened it.
+controls (PR #864, decisions §736). **Narrowed the same day** (decisions
+§754): a delete, an erasure and a leave are now refused while a record still
+open rests on the person's account id. This entry is what remains.
 
-**Root cause.** Every segregation-of-duties set is a set of **account ids** on
-the workspace's own rows: `Invoice.uploaded_by_id` ∪ `segregation_actor_ids`,
-the recorder of a goods receipt or a manual inspection, the approvers, and a
-flag's raiser. `DELETE /api/admin/users/{id}` for a person whose account only
-this workspace uses deletes the account row. Erasing such a person tombstones
-the account, and since §738 the tombstone is unreachable by id. In both cases
-adding the same address again creates a **new account id**, which appears in
-none of those sets. The person can then approve an invoice they uploaded,
-approve against a receipt they recorded, or clear a hold they raised. The
-delete's own 409 (`_user_reference_counts`) refuses while the person has open
-invoice assignments, pending approval steps or a place in an active workflow's
-approvers; uploader, recorder and raiser references are deliberately not
-counted there, because they are history that must survive the person.
+**Correction.** This entry first said the gap was "neither introduced nor
+widened" by multi-workspace membership and needed someone with `user.manage`.
+Both were wrong on the branch as it stood: §733 let the person delete their
+own account alone, and §738 / §734 hid the link afterwards (no former member
+on the roster, no name beside the old id), so one routine re-invite was
+enough. §754 closed that path before the branch merged.
 
-A person whose account another workspace also uses is not affected: removing
-and re-adding them gives a new membership on the same account id, and
-`test_membership_controls_per_workspace.py` pins that the refusal survives.
+**Root cause.** Every segregation-of-duties set is a set of **account ids**
+on the workspace's own rows. Deleting a member whose account only this
+workspace uses deletes the account row; erasing them tombstones it, and the
+tombstone is unreachable (§738). Adding the same address again creates a
+**new account id**, which appears in none of those sets.
+`services/segregation_holds` refuses the delete, the erasure and the leave
+while an OPEN record names the person, which covers the invoice they
+uploaded, the delivery they counted in, the run they created and the rest
+(`backend/docs/privacy.md` lists the kinds). Three things are outside it:
 
-**Evidence.** Read, not reproduced by a test: `api/admin._delete_member`
-(account deleted when no other workspace holds a membership),
-`services/privacy_erasure.erase_user` (sole branch), and every comparison in
-`services/approval_chain.py` and `services/exception_lifecycle.py` being by
-account id.
+1. **A settled record that is opened again.** An invoice already `paid` when
+   the person was deleted or erased holds nothing. If its payment is later
+   voided it returns to `approved`, and if its approval is then recalled it
+   returns to review, where the old id refuses nobody added since. Two more
+   people have to act: the void needs `payment.void`, and whoever recalls
+   the approval joins the invoice's segregation set and cannot approve it.
+   Pinned as it stands by
+   `test_an_invoice_paid_at_erasure_and_voided_afterwards_is_the_known_gap`.
+2. **Standing references.** Ids that stay on a row with no pending decision
+   of their own, so waiting for them would defer an erasure without end:
+   `recurring_invoice_templates.created_by_user_id` and
+   `recurring_invoice_templates.material_editor_ids` (stamped onto every
+   invoice the template generates later),
+   `intake_requests.requester_user_id` and
+   `intake_requests.material_editor_ids` (carried onto the requisition an
+   intake is converted to), and `vendors.onboarded_by_user_id` on a vendor
+   whose sanctions screen is clear today (held only while a screen awaits
+   adjudication; the next periodic screen reopens it). The invoice or
+   requisition that results is held once it exists, but by then the person
+   may already be gone. `tests/test_segregation_holds_guard.py` keeps this
+   list honest: a column classified as standing must be named here.
+3. **A write already in flight.** The check reads the workspace's records at
+   one moment. A request the person started before the delete or erasure (a
+   slow upload, say) and that commits after it leaves a record under the old
+   id that nothing held. It takes deliberate timing by the person.
 
-**Blast radius.** A segregation bypass that needs a second person: someone
-with `user.manage` must delete (or an admin must erase) the member and add
-them back, and the trail keeps the `user.deleted` or `privacy.erasure` row and
-the new account's creation. It is collusion, or a careless off-boarding and
-re-hire, not something one person can do alone. Only invoices, receipts,
-inspections and flags the person touched before the delete are exposed.
+**Blast radius.** Each case needs the person to be re-added under the same
+address afterwards, which an admin does in good faith, and then to hold
+`invoice.approve` (or the matching permission) again. Case 1 also needs a
+void and a recall by others. The trail keeps `user.deleted` or
+`privacy.erasure` under the old id and the new account's creation; nothing
+in the app links the two.
 
 **Recommended fix.** Keep the id. Make the delete of a sole member a
 tombstone (the account row stays, switched off, identity cleared, as erasure
 already does) and have re-adding the same address to the same workspace
-re-activate that row, so the account id and its history survive; an erasure
-then needs the address kept as a salted hash on the tombstone for the same
-match, which is a privacy call to record in `docs/decisions.md`. The smaller
-alternative: refuse the delete or erasure while an unpaid invoice, a live
-receipt or an open payment-blocking flag names the person in any segregation
-set, with a coded refusal that says which. Either way, a realdb test that
-deletes, re-adds and attempts the approval. Trigger: before the first
-customer with more than one approver relies on segregation of duties, or the
-next change to `_delete_member`.
+re-activate that row, so the account id and its history survive. For an
+erased account that needs the address kept as a salted hash on the tombstone
+for the match, which is a privacy decision to record in `docs/decisions.md`
+first. It closes all three cases, and it would let the open-records hold
+(§754) shrink to the stranded-approval part. **Trigger:** before the first
+customer with more than one approver relies on segregation of duties with
+recurring invoices or void-and-reissue in regular use, or the next change to
+`api/admin._delete_member`.
 
 ## The Spanish payment-runs Status cell overflows with two badges
 

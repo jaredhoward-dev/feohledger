@@ -39707,9 +39707,13 @@ Verification of #614's line. No approval or segregation code changed.
 
 Consequences: deleting or erasing a person whose account only this
 workspace uses, then re-adding the address, creates a new account id with
-no history. It predates this work, needs a user-manager's cooperation and
-leaves `user.deleted` / `privacy.erasure` rows; it is recorded in
-`docs/known-issues.md`. The receiver, inspector, approver and
+no history. (Corrected 2026-12-10. This paragraph first said the gap
+predated this work and needed a user-manager's cooperation. The delete
+half did; but §733 let the person delete their own account alone, and
+§738 and §734 hid the link afterwards, so on this branch one routine
+re-invite was enough. §754 refuses the delete, the erasure and the leave
+while a record still open rests on the account id; what that does not
+reach is in `docs/known-issues.md`.) The receiver, inspector, approver and
 exception-raiser sets have no two-workspace test of their own; the
 money-path review read them as the same pattern.
 
@@ -40098,6 +40102,117 @@ workspace. None shared the defect. The supplier portal's token already
 carries its tenant.
 
 Tests: `test_forgot_reset_password.py`, `test_tenant_provisioning.py`.
+
+## 754. A delete or an erasure waits while open records still rest on the person's account id (#614; amends §727, §732, §733, §736)
+
+**Context.** Every segregation-of-duties rule compares the acting account's
+id with an id an earlier act left on a row (§141, §169, §267, §404 and the
+rest). Deleting a member whose account only this workspace uses deletes the
+account row; erasing them tombstones it for good, and since §733 the person
+can do that alone. Adding the same address again creates a new account id,
+which is in no set: the uploader of an invoice could delete their account,
+be invited back in good faith, and approve it. §738 and §734 then hid the
+link (no former member on the roster, no name beside the old id). Erasure
+also skipped the delete's refusal for in-flight work, so an invoice whose
+only named approver was erased was left unapprovable without warning.
+
+**Decision.** One question, asked by every path that retires or removes the
+id (`services/segregation_holds.open_records`): does a record that is still
+OPEN name this person in a set a second person must act against, or wait on
+them? While one does:
+
+- `erase_user` raises before either branch runs. `POST /api/privacy/erasure`
+  answers `409 erasure_open_records` with counts per kind; the person's own
+  `POST /api/auth/account/erasure` lists the kinds in `params.blockers`
+  before any password is asked for. The erasure is deferred, not refused for
+  good, and the deferral is recorded (a `deferred` request row, a
+  `privacy.erasure.deferred` audit row, counts only).
+- `DELETE /api/admin/users/{id}` and the bulk delete answer
+  `409 user_delete_open_records`.
+- `POST /api/auth/memberships/leave` answers
+  `409 membership_leave_open_records`: leaving deletes the membership row,
+  after which nothing ties that workspace to the account.
+- The person's own account deletion reads the open records of every
+  workspace the account has a membership row in, ended or switched off
+  included, because the id is the account's: a workspace that deactivated
+  the person to wait for their invoice (what the refusal tells it to do)
+  still relies on it. Those blockers name the workspace, to the person
+  only. A workspace's own erasure never reads another workspace's records;
+  it reaches the account only when no other workspace holds a membership
+  row at all.
+- The way out is stated in every answer: the workspace deactivates the
+  member now (access ends, the id stays) and removes them once the records
+  are settled.
+
+Each set is read through the function that owns it (`implicated_actors`,
+`approver_ids`, the receipt and inspection recorders,
+`exception_lifecycle.segregation_refusal`, `run_segregation_violated`, the
+expense, requisition, vendor-change and sanctions refusals), so a member
+added to a set is covered the day it is added. "Open" comes from each
+record's own state machine: an invoice in every status except `paid` and
+`done`, a requisition wherever approval is still reachable, a payment run
+in every status except `completed` and `cancelled`. A rejected invoice is
+open, because it can be resubmitted and nothing marks a rejection final. Two
+holds start before any second record exists: a delivery or inspection
+recorded on an order that can still be billed (receiving comes before the
+invoice), and a working supplier-portal login the person provisioned (every
+bank change it stages carries their id as the one who may not approve it). Opt-outs
+(`require_segregation: false` and its siblings) are not read: a rule
+switched back on tomorrow needs the id to be there.
+
+The same answer is given for an account other workspaces share, where the id
+would survive: the stranded approvals would not, and a different answer
+would tell a workspace which kind of account it is (§732). For the same
+reason the account branch now clears the delegations that name the erased
+person, with the `auth.delegation.cleared` rows the membership branch always
+wrote, and ends the person's own out-of-office. §727 kept that out-of-office
+so in-flight approvals could route through it; nothing in flight is left,
+since an approval waiting on the person holds the erasure.
+
+"Already erased" is the tombstone address AND a switched-off account
+(`member_names.is_erased_member`), never the address shape alone: a live
+shared member whose address merely looked like a tombstone would otherwise
+have been taken down the account branch.
+
+**Alternatives rejected.**
+
+- *Turn the delete into a deactivation.* A 204 that leaves the person on the
+  roster is a lie to the admin who asked; the refusal names deactivation and
+  they choose it.
+- *Keep the id* (tombstone on delete, re-activate the row when the address
+  is added again, a salted hash of the address kept on an erased account).
+  It closes more, including the corners below, and is the durable fix; it
+  also keeps a derivative of an erased person's address indefinitely, which
+  is a privacy decision of its own. Recorded in `docs/known-issues.md`.
+- *Refuse only the self-service route.* The admin's erasure and the delete
+  reach the same end with one unwitting click.
+- *Restate the columns in SQL.* Faster, and silently stale the day a set
+  gains a member; the guard test would have had nothing to hold on to.
+- *Hold on every reference, settled or not.* Nobody who ever entered an
+  invoice could be erased.
+
+**Consequences.**
+
+- An erasure request can wait on other people (an approval, a payment). The
+  workspace owes the person an answer inside the statutory period, so the
+  admin has to settle, reassign or cancel what the counts name;
+  `backend/docs/privacy.md` states the basis and the limit.
+- Deleting someone with activity now usually means deactivating them first.
+- The check reads every open invoice of the workspace in batches. It runs
+  only before a delete or an erasure.
+- Not closed, each in `docs/known-issues.md`: an invoice paid at erasure and
+  voided afterwards; standing references with no pending decision of their
+  own (a recurring template's author and editors, an intake's editors, the
+  onboarder of a vendor whose screen is clear today); a write by the person
+  already in flight when the erasure ran.
+- The deferral has no automatic lapse and no override; whether it should
+  have one is an open decision in `docs/followups.md`.
+- `tests/test_segregation_holds_guard.py` fails on a new person-naming
+  tenant column or segregation refusal code until it is classified.
+
+Tests: `test_erasure_open_records.py`, `test_segregation_holds_guard.py`,
+`test_delegation_two_workspaces_approval.py` (the one widening §727 made,
+through `POST /api/invoices/{id}/approve`).
 
 ## 755. A push device is registered to one membership at a time (#614 Phase 5; narrows what §751 left open)
 
