@@ -2082,4 +2082,6 @@ export const messages = {
 	'admin.disputes.decided': "理由：{reason}",
 	'admin.disputes.toast.granted': "オーナー権限を付与しました。双方にメールで通知しました。",
 	'admin.disputes.toast.denied': "依頼を却下しました。双方にメールで通知しました。",
+	'admin.privacy.status.deferred': "未完了の記録を待機中",
+	'admin.users.fail.openRecords': "未完了の記録に名前が残っています。代わりに無効化してください",
 } satisfies SettingsMessages;

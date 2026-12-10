@@ -84,9 +84,18 @@ from app.services.audit_dispatch import (
     record_auth_audit_or_raise,
 )
 from app.services.memberships import active_memberships
-from app.services.privacy_erasure import AccountStillInWorkspaces, erase_user
+from app.services.privacy_erasure import (
+    AccountStillInWorkspaces,
+    erase_user,
+    open_records_holding,
+    open_records_holding_elsewhere,
+    record_deferred_erasure,
+    record_deferred_erasure_in,
+)
 from app.services.privacy_export import build_account_export, stream_account_export
 from app.services.rate_limit import check_rate_limit
+from app.services.segregation_holds import KINDS as OPEN_RECORD_KINDS
+from app.services.segregation_holds import HeldByOpenRecords
 from app.services.session_management import list_sessions
 from app.services.workspace_owner import WorkspaceOwnerProtected
 from app.tenant import get_tenant, get_tenant_db
@@ -109,6 +118,19 @@ ACCOUNT_EXPORT_UNRECORDED = "account_export_unrecorded"
 BLOCKER_WORKSPACE_MEMBER = "workspace_member"
 BLOCKER_WORKSPACE_OWNER = "workspace_owner"
 BLOCKER_LAST_ADMIN = "last_admin"
+#: Open records of the workspace this session is in that still rest on the
+#: account id (decisions §754): one blocker per kind, its ``kind`` one of
+#: ``segregation_holds.KINDS`` (``open_invoices``, ``open_approvals`` ...),
+#: with a ``count`` and that workspace's ``name`` / ``slug``.
+BLOCKER_OPEN_RECORD_KINDS = OPEN_RECORD_KINDS
+
+
+def _open_record_blockers(holds: dict[str, int], *, name: str, slug: str) -> list[dict]:
+    """Plain values, not the ``Organization`` row: one caller builds these
+    after a rollback has expired it."""
+    return [
+        {"kind": kind, "count": count, "name": name, "slug": slug} for kind, count in holds.items()
+    ]
 
 
 async def _require_own_proof(db: AsyncSession, user: User, sentence: str) -> None:
@@ -232,9 +254,17 @@ async def _erasure_blockers(db: AsyncSession, user: User, org: Organization) -> 
     * owning the workspace this session is in (transfer or close it);
     * being its last active admin (make someone else an admin, or close it).
 
-    A membership another workspace has already ENDED does not block: the
-    person cannot leave it, and that workspace's records of them are its own
-    to erase.
+    * open records in this workspace that still rest on their account id:
+      unpaid invoices they entered or approved, approvals waiting on them, a
+      payment run they created (``services/segregation_holds``, decisions
+      §754). Counts per kind, never which records or who else is on them.
+      The way out is the workspace's: an admin deactivates them now, and the
+      account can be deleted once those records are settled.
+
+    A membership another workspace has already ENDED does not block by
+    itself: the person cannot leave it, and that workspace's records of them
+    are its own to erase. Its open records that rest on the account id do
+    (the last bullet, for every workspace with a membership row).
     """
     blockers: list[dict] = []
     current = user.membership
@@ -273,7 +303,61 @@ async def _erasure_blockers(db: AsyncSession, user: User, org: Organization) -> 
                     "sign_in_url": workspace_sign_in_url(other, email=user.email),
                 }
             )
+    blockers.extend(
+        _open_record_blockers(
+            await open_records_holding(db, org.id, user.id), name=org.name, slug=org.slug
+        )
+    )
+    # The same in any other workspace the account has a membership row in,
+    # ended or switched off included: the id is the account's, and that
+    # workspace may be waiting on it. Told to the person only.
+    for _org_id, name, slug, _db_name, holds in await open_records_holding_elsewhere(
+        db, org.id, user.id
+    ):
+        blockers.extend(_open_record_blockers(holds, name=name, slug=slug))
     return blockers
+
+
+async def _record_deferrals(
+    tenant_db: AsyncSession,
+    control_db: AsyncSession,
+    *,
+    here: tuple[uuid.UUID, str],
+    user_id: uuid.UUID,
+    blockers: list[dict],
+) -> None:
+    """The person asked for their account to be erased and open records are
+    all that holds it. Each workspace whose records hold it gets the request
+    in its own history and trail (``privacy_erasure.record_deferred_erasure``),
+    as it does when its own admin asks: this one (``here``, its id and slug)
+    on the request's tenant session, any other on a session of its own."""
+    here_id, here_slug = here
+    by_slug: dict[str, dict[str, int]] = {}
+    for blocker in blockers:
+        by_slug.setdefault(blocker["slug"], {})[blocker["kind"]] = blocker["count"]
+    record = {
+        "subject_id": user_id,
+        "requested_by": user_id,
+        "note": "Requested by the person themselves; waiting on open records.",
+        "requested_by_subject": True,
+    }
+    if here_slug in by_slug:
+        await record_deferred_erasure(
+            tenant_db, organization_id=here_id, holds=by_slug.pop(here_slug), **record
+        )
+        await tenant_db.commit()
+    if by_slug:
+        others = (
+            await control_db.execute(
+                select(Organization.id, Organization.slug, Organization.db_name).where(
+                    Organization.slug.in_(list(by_slug))
+                )
+            )
+        ).all()
+        for org_id, slug, db_name in others:
+            await record_deferred_erasure_in(
+                db_name, organization_id=org_id, holds=by_slug[slug], **record
+            )
 
 
 def _blocked(blockers: list[dict]) -> HTTPException:
@@ -282,8 +366,10 @@ def _blocked(blockers: list[dict]) -> HTTPException:
         detail=coded_refusal(
             ACCOUNT_ERASURE_BLOCKED,
             "Your account can't be deleted yet. Leave every other workspace you belong "
-            "to first; a workspace you own has to be transferred or closed, and a "
-            "workspace needs another admin before its last one can go.",
+            "to first; a workspace you own has to be transferred or closed, a "
+            "workspace needs another admin before its last one can go, and open "
+            "records that name you (unpaid invoices, approvals, payment runs) have to "
+            "be settled: until then an admin can deactivate you, which ends your access.",
             blockers=blockers,
         ),
     )
@@ -308,7 +394,10 @@ async def erase_my_account(
     Each workspace is the controller of its own records of the person, so
     the account is erased only once they are an active member of no other
     workspace: 409 ``account_erasure_blocked`` lists what holds it
-    (``params.blockers``), to the person only. Once nothing does, the erasure
+    (``params.blockers``), to the person only. Open records of this
+    workspace that still rest on the account id hold it too (one blocker per
+    kind with a ``count``, decisions §754); that deferral is recorded in the
+    workspace's request history and trail. Once nothing does, the erasure
     is the one a workspace's erasure of a sole member runs
     (``privacy_erasure.erase_user``), in the workspace this session is in:
     identity tombstoned, password, second factor and passkeys gone, every
@@ -339,6 +428,18 @@ async def erase_my_account(
     )
     blockers = await _erasure_blockers(control_db, user, org)
     if blockers:
+        if all(b["kind"] in BLOCKER_OPEN_RECORD_KINDS for b in blockers):
+            # Open records are ALL that holds the account, so this is a
+            # request each workspace holding them has to answer: recorded for
+            # its admins. (While something else blocks, such as another
+            # workspace still joined, the request could not run anyway and no
+            # workspace is told anything.) Recorded before the step-up: the
+            # session is already the account's own, the person is told to
+            # wait before any password is asked for, a repeat with nothing
+            # changed writes nothing more, and the route is rate-limited.
+            await _record_deferrals(
+                db, control_db, here=(org.id, org.slug), user_id=user.id, blockers=blockers
+            )
         raise _blocked(blockers)
     # Before any lock: a passkey proof commits this session (its counter).
     proofs = await require_account_step_up(
@@ -350,7 +451,9 @@ async def erase_my_account(
     )
 
     now = datetime.now(UTC)
-    user_id, org_id = user.id, org.id
+    # Read now: a refusal below rolls the control session back, which expires
+    # these rows.
+    user_id, org_id, org_name, org_slug = user.id, org.id, org.name, org.slug
     try:
         result = await erase_user(
             subject_id=user_id,
@@ -361,6 +464,18 @@ async def erase_my_account(
             actor_id=user_id,
             account_request=True,
         )
+    except HeldByOpenRecords as exc:
+        # A record naming the person was opened between the check above and
+        # the account lock. Nothing was erased.
+        await control_db.rollback()
+        await db.rollback()
+        blockers = _open_record_blockers(exc.holds, name=org_name, slug=org_slug)
+        for _org_id, name, slug, _db_name, holds in exc.elsewhere:
+            blockers.extend(_open_record_blockers(holds, name=name, slug=slug))
+        await _record_deferrals(
+            db, control_db, here=(org_id, org_slug), user_id=user_id, blockers=blockers
+        )
+        raise _blocked(blockers) from None
     except (AccountStillInWorkspaces, WorkspaceOwnerProtected, LastAdminLockout):
         # Something changed between the check above and the account lock (an
         # invitation accepted, ownership handed over, the other admin gone).

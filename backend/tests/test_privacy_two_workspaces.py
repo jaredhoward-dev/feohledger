@@ -38,7 +38,7 @@ import pytest
 from sqlalchemy import delete, select
 
 from app.models.data_subject_request import DataSubjectRequest
-from app.models.invoice import Invoice
+from app.models.invoice import Invoice, InvoiceStatus
 from app.models.legal_acceptance import LegalAcceptance
 from app.models.membership import Membership
 from app.models.membership_invitation import MembershipInvitation
@@ -187,6 +187,10 @@ async def _seed_tenant_rows(realdb, key: str, user_id: uuid.UUID, mark: str) -> 
     async with tenant_mk() as s:
         invoice = await s.get(Invoice, invoice_id)
         invoice.uploaded_by_id = user_id
+        # Paid: a settled invoice keeps the uploader's id and holds no
+        # erasure. One still open would defer it (decisions §754,
+        # `test_erasure_open_records.py`).
+        invoice.status = InvoiceStatus.paid
         thread = SupplierChatThread(invoice_id=invoice_id, organization_id=org_id)
         s.add(thread)
         await s.flush()

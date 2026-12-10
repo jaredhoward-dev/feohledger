@@ -132,6 +132,47 @@ test.describe('/profile — Your data', () => {
 		expect(posted).toEqual([{ confirm: true }]);
 	});
 
+	test('open records that still name the person are counted, with the way out', async ({
+		page
+	}) => {
+		const posted: unknown[] = [];
+		await page.route(
+			(url) => url.pathname === '/api/auth/account/erasure',
+			(route) => {
+				posted.push(route.request().postDataJSON());
+				return json(
+					route,
+					409,
+					refusal('account_erasure_blocked', {
+						blockers: [
+							{ kind: 'open_invoices', count: 2, name: 'Acme Corp', slug: 'acme' },
+							{ kind: 'open_approvals', count: 1, name: 'Acme Corp', slug: 'acme' },
+							// A kind this build does not know is left out, not half-stated.
+							{ kind: 'open_something_else', count: 7, name: 'Acme Corp', slug: 'acme' }
+						]
+					})
+				);
+			}
+		);
+		const card = await openCard(page);
+		await card.getByTestId('account-erase-open').click();
+		const blocked = card.getByTestId('account-erase-blocked');
+		await expect(blocked).toContainText("Your account can't be deleted yet:");
+		await expect(blocked).toContainText(
+			'Acme Corp: 2 unpaid invoices you entered, changed or approved.'
+		);
+		await expect(blocked).toContainText('Acme Corp: 1 invoice or approval step is waiting on you.');
+		await expect(blocked.getByRole('listitem')).toHaveCount(2);
+		await expect(card.getByTestId('account-erase-way-out')).toContainText(
+			'an admin of the workspace can deactivate you, which ends your access at once'
+		);
+		await expect(blocked).not.toContainText('server English');
+		await expect(blocked.getByRole('link')).toHaveCount(0);
+		// Stated before any password is asked for.
+		await expect(page.getByRole('dialog')).toHaveCount(0);
+		expect(posted).toEqual([{ confirm: true }]);
+	});
+
 	test('a blocker in a workspace still joined links to that workspace’s sign-in page', async ({
 		page
 	}) => {

@@ -23,6 +23,7 @@ import { messages as jaRefusal } from '../i18n/locales/refusal/ja';
 import { interpolate } from '../i18n/interpolate';
 import { setActiveFormatLocale } from '../i18n/formatLocale';
 import type { MessageKey } from '../i18n/messages';
+import { OPEN_RECORD_KINDS } from '#lib/utils/accountPrivacy.ts';
 import {
 	CODED_REFUSAL_CODES,
 	INVOICE_REQUIRED_FIELDS_MISSING,
@@ -1944,6 +1945,68 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 			expect(out, locale).toBeTruthy();
 			expect(out, locale).not.toBe('server English');
 			expect(out, locale).not.toContain('Globex');
+		}
+	});
+
+	it('lists what holds an erasure or a delete, and always says the way out', () => {
+		expect(backendSource('api/refusals.py')).toContain(
+			'ERASURE_OPEN_RECORDS = "erasure_open_records"'
+		);
+		expect(backendSource('api/refusals.py')).toContain(
+			'USER_DELETE_OPEN_RECORDS = "user_delete_open_records"'
+		);
+		// The kinds are the server's, in its order: a kind added there fails here.
+		const kinds = [
+			...backendSource('services/segregation_holds.py')
+				.split('KINDS: tuple[str, ...] = (')[1]
+				.split(')')[0]
+				.matchAll(/KIND_([A-Z_]+)/g)
+		].map((match) => match[1].toLowerCase());
+		expect(kinds).toEqual([...OPEN_RECORD_KINDS]);
+
+		const en = translator(LOCALES[0][1] as Record<string, string>, LOCALES[0][0]);
+		expect(
+			localizeApiDetail(
+				{
+					code: 'erasure_open_records',
+					message: 'server English',
+					params: { holds: { open_invoices: 2, open_payment_runs: 1, not_a_kind: 5 } }
+				},
+				en
+			)
+		).toBe(
+			"This person can't be erased yet. Open records still name them: 2 unpaid invoices they " +
+				'entered, changed or approved; 1 unfinished payment run they created. Deactivate ' +
+				'them now, which ends their access, and erase them once those records are settled.'
+		);
+		expect(backendSource('api/refusals.py')).toContain(
+			'MEMBERSHIP_LEAVE_OPEN_RECORDS = "membership_leave_open_records"'
+		);
+		for (const [locale, messages] of LOCALES) {
+			const left = localizeApiDetail(
+				{ code: 'membership_leave_open_records', message: 'server English', params: {} },
+				translator(messages as Record<string, string>, locale)
+			);
+			expect(left, locale).toBeTruthy();
+			expect(left, locale).not.toBe('server English');
+		}
+		for (const code of ['erasure_open_records', 'user_delete_open_records']) {
+			for (const [locale, messages] of LOCALES) {
+				const t = translator(messages as Record<string, string>, locale);
+				const every = Object.fromEntries(OPEN_RECORD_KINDS.map((kind, i) => [kind, i + 1]));
+				const listed = localizeApiDetail(
+					{ code, message: 'server English', params: { holds: every } },
+					t
+				);
+				expect(listed, `${locale} ${code}`).toBeTruthy();
+				expect(listed, `${locale} ${code}`).not.toContain('{');
+				expect(listed, `${locale} ${code}`).not.toContain('refusal.');
+				// A count the page cannot read still gets the way out, not server English.
+				const bare = localizeApiDetail({ code, message: 'server English', params: {} }, t);
+				expect(bare, `${locale} ${code}`).toBeTruthy();
+				expect(bare, `${locale} ${code}`).not.toBe('server English');
+				expect(bare, `${locale} ${code}`).not.toBe(listed);
+			}
 		}
 	});
 

@@ -318,6 +318,7 @@ export const messages = {
 	'audit.action.privacy.dsar_export.unmasked': "データ主体の非マスクエクスポート",
 	'audit.action.privacy.dsar_export.unmasked_refused': "非マスクエクスポートを拒否",
 	'audit.action.privacy.erasure': "個人データを消去",
+	'audit.action.privacy.erasure.deferred': "個人データの消去を保留（未完了の記録あり）",
 	'audit.action.privacy.subprocessor_notice_sent': "再委託先の通知を送信",
 	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "サブプロセッサー通知を手動で送付",
 	'audit.action.punchout.cart_returned': "パンチアウトのカートを受領",

@@ -352,7 +352,7 @@
 		}
 	}
 
-	function describeBulkFailure(f: { reason: string; references: { open_invoice_assignments: number; pending_approval_steps: number; active_workflow_approver_in: number } | null }): string {
+	function describeBulkFailure(f: { reason: string; references: { open_invoice_assignments: number; pending_approval_steps: number; active_workflow_approver_in: number; open_records?: Record<string, number> } | null }): string {
 		if (f.reason === 'self') return m('admin.users.fail.self');
 		if (f.reason === 'not_found') return m('admin.users.fail.notFound');
 		if (f.reason === 'last_admin') return m('admin.users.fail.lastAdmin');
@@ -362,6 +362,8 @@
 			if (f.references.open_invoice_assignments) parts.push(m('admin.users.fail.openInvoices', { n: f.references.open_invoice_assignments }));
 			if (f.references.pending_approval_steps) parts.push(m('admin.users.fail.pendingApprovals', { n: f.references.pending_approval_steps }));
 			if (f.references.active_workflow_approver_in) parts.push(m('admin.users.fail.activeWorkflows', { n: f.references.active_workflow_approver_in }));
+			// Open records still name the person: the way out is to deactivate.
+			if (Object.keys(f.references.open_records ?? {}).length) return m('admin.users.fail.openRecords');
 			return m('admin.users.fail.referenced', { parts: formatList(parts) });
 		}
 		return m('admin.users.fail.blocked');

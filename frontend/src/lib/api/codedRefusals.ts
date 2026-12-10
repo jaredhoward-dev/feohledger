@@ -70,6 +70,7 @@ import {
 import { apiErrorCode } from '#lib/utils/apiError.ts';
 import { resolvedOnly } from '#lib/api/resolvedOnly.ts';
 import { formatList } from '#lib/utils/list.ts';
+import { openRecordCounts, type OpenRecordKind } from '#lib/utils/accountPrivacy.ts';
 import { isPlanFeature, planFeatureLabelKey, planTierLabelKey } from '#lib/types/planFeatures.ts';
 import { refusalBlockers } from '#lib/types/workspaceClosureRefusal.ts';
 import { vendorStatusLabelKey } from '#lib/types/vendor.ts';
@@ -391,6 +392,32 @@ const fixed =
 	(key: MessageKey): Builder =>
 	(_params, t) =>
 		t(key);
+
+const OPEN_RECORD_KEYS: Record<OpenRecordKind, MessageKey> = {
+	open_invoices: 'refusal.openRecords.openInvoices',
+	open_receiving: 'refusal.openRecords.openReceiving',
+	open_exceptions: 'refusal.openRecords.openExceptions',
+	open_approvals: 'refusal.openRecords.openApprovals',
+	workflow_approver: 'refusal.openRecords.workflowApprover',
+	open_payment_runs: 'refusal.openRecords.openPaymentRuns',
+	open_expenses: 'refusal.openRecords.openExpenses',
+	open_requisitions: 'refusal.openRecords.openRequisitions',
+	open_vendor_reviews: 'refusal.openRecords.openVendorReviews'
+};
+
+/** The kinds of open record that still name a person, each with its count. */
+export function openRecordParts(holds: unknown, t: Translate): string[] {
+	return openRecordCounts(holds).map(({ kind, count }) => t(OPEN_RECORD_KEYS[kind], { n: count }));
+}
+
+/** A refusal that lists `params.holds`; `bare` when it holds no kind this client knows. */
+const openRecords =
+	(listed: MessageKey, bare: MessageKey): Builder =>
+	(params, t) => {
+		const parts = openRecordParts(params.holds, t);
+		// Joined with semicolons: several kinds carry commas of their own.
+		return parts.length ? t(listed, { parts: parts.join('; ') }) : t(bare);
+	};
 
 /** A workspace-address refusal that names the address (`params.slug`). */
 const slugNamed =
@@ -1096,6 +1123,18 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/privacy.py::ERASURE_LAST_ADMIN` — an admin's erasure of the
 	// workspace's last active admin.
 	erasure_last_admin: fixed('refusal.erasureLastAdmin'),
+	// `api/refusals.py::ERASURE_OPEN_RECORDS` / `USER_DELETE_OPEN_RECORDS` — an
+	// erasure or a delete of someone open records still name (decisions §754).
+	// `params.holds` is `{kind: count}`; the sentence lists what it can state
+	// and always says the way out (deactivate now, remove once settled).
+	// `api/refusals.py::MEMBERSHIP_LEAVE_OPEN_RECORDS` — leaving a workspace
+	// whose open records still name the person.
+	membership_leave_open_records: fixed('refusal.membershipLeaveOpenRecords'),
+	erasure_open_records: openRecords('refusal.erasureOpenRecords', 'refusal.erasureOpenRecordsNoList'),
+	user_delete_open_records: openRecords(
+		'refusal.userDeleteOpenRecords',
+		'refusal.userDeleteOpenRecordsNoList'
+	),
 	// `api/signup.py::_refuse_if_email_has_account` — a verified signup for an
 	// address that already has an account; the link is that account's own
 	// sign-in page (decisions §292).

@@ -2092,4 +2092,6 @@ export const messages = {
 	'admin.disputes.decided': "Motivo informado: {reason}",
 	'admin.disputes.toast.granted': "Propriedade concedida. As duas partes foram avisadas por e-mail.",
 	'admin.disputes.toast.denied': "Pedido recusado. As duas partes foram avisadas por e-mail.",
+	'admin.privacy.status.deferred': "Aguardando registros em aberto",
+	'admin.users.fail.openRecords': "registros em aberto ainda a nomeiam; desative-a em vez disso",
 } satisfies SettingsMessages;

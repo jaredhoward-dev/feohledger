@@ -2092,4 +2092,6 @@ export const messages = {
 	'admin.disputes.decided': "Begründung: {reason}",
 	'admin.disputes.toast.granted': "Inhaberschaft übertragen. Beide Seiten wurden per E-Mail informiert.",
 	'admin.disputes.toast.denied': "Anfrage abgelehnt. Beide Seiten wurden per E-Mail informiert.",
+	'admin.privacy.status.deferred': "Wartet auf offene Vorgänge",
+	'admin.users.fail.openRecords': "offene Vorgänge nennen die Person noch; stattdessen deaktivieren",
 } satisfies SettingsMessages;

@@ -13,7 +13,8 @@
 	 * Deleting is asked in two steps, as the endpoint is built. The first call
 	 * carries no proof: it answers with what still holds the account (409
 	 * `account_erasure_blocked` — a workspace still joined, owned, or left
-	 * without an admin), which this card lists with a way to each, or with the
+	 * without an admin, or open records that still name the person), which
+	 * this card lists with a way to each, or with the
 	 * step-up it needs, and only then is a password asked for. The server
 	 * never deletes on that first call: it demands the step-up after the
 	 * blockers. On success every session is over, so the token is cleared and
@@ -41,8 +42,22 @@
 	const BLOCKER_KEYS = {
 		workspace_member: 'workspaces.account.blocker.member',
 		workspace_owner: 'workspaces.account.blocker.owner',
-		last_admin: 'workspaces.account.blocker.lastAdmin'
+		last_admin: 'workspaces.account.blocker.lastAdmin',
+		// Open records that still rest on the account id (decisions §754):
+		// a count per kind, never which records or who else is on them.
+		open_invoices: 'workspaces.account.blocker.openInvoices',
+		open_receiving: 'workspaces.account.blocker.openReceiving',
+		open_exceptions: 'workspaces.account.blocker.openExceptions',
+		open_approvals: 'workspaces.account.blocker.openApprovals',
+		workflow_approver: 'workspaces.account.blocker.workflowApprover',
+		open_payment_runs: 'workspaces.account.blocker.openPaymentRuns',
+		open_expenses: 'workspaces.account.blocker.openExpenses',
+		open_requisitions: 'workspaces.account.blocker.openRequisitions',
+		open_vendor_reviews: 'workspaces.account.blocker.openVendorReviews'
 	} as const;
+
+	/** Whether any blocker is an open record: those have their own way out. */
+	const heldByRecords = $derived((blockers ?? []).some((b) => b.count !== null));
 
 	async function download(proof: StepUpProof) {
 		const blob = await api.downloadBlobPost('/api/auth/account/export', { step_up: proof });
@@ -129,13 +144,18 @@
 				<ul>
 					{#each blockers as b (b.kind + b.slug)}
 						<li>
-							{m(BLOCKER_KEYS[b.kind], { name: b.name })}
+							{m(BLOCKER_KEYS[b.kind], { name: b.name, n: b.count ?? 0 })}
 							{#if b.sign_in_url}
 								<a href={b.sign_in_url}>{m('workspaces.account.blocker.signIn', { name: b.name })}</a>
 							{/if}
 						</li>
 					{/each}
 				</ul>
+				{#if heldByRecords}
+					<p class="way-out" data-testid="account-erase-way-out">
+						{m('workspaces.account.erase.openRecordsWayOut')}
+					</p>
+				{/if}
 			{/if}
 		</div>
 	{/if}
@@ -202,6 +222,9 @@
 	.blocked ul {
 		margin: 6px 0 0;
 		padding-left: 18px;
+	}
+	.blocked .way-out {
+		margin-top: 8px;
 	}
 	.blocked li {
 		margin: 4px 0;

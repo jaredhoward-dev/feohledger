@@ -318,6 +318,7 @@ export const messages = {
 	'audit.action.privacy.dsar_export.unmasked': "Export non masqué des données de la personne concernée",
 	'audit.action.privacy.dsar_export.unmasked_refused': "Export non masqué refusé",
 	'audit.action.privacy.erasure': "Données personnelles effacées",
+	'audit.action.privacy.erasure.deferred': "Effacement des données personnelles différé (dossiers ouverts)",
 	'audit.action.privacy.subprocessor_notice_sent': "Avis sur les sous-traitants envoyé",
 	'audit.action.privacy.subprocessor_notice_delivered_by_hand': "Avis sur les sous-traitants remis manuellement",
 	'audit.action.punchout.cart_returned': "Panier punch-out retourné",

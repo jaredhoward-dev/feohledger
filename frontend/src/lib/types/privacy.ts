@@ -163,7 +163,8 @@ export interface ErasureResponse {
 }
 
 export type DataSubjectRequestType = 'dsar_export' | 'erasure';
-export type DataSubjectRequestStatus = 'completed' | 'failed' | 'noop';
+/** `deferred`: an erasure waiting on open records (decisions §754). */
+export type DataSubjectRequestStatus = 'completed' | 'failed' | 'noop' | 'deferred';
 
 export interface DataSubjectRequestSummary {
 	id: string;

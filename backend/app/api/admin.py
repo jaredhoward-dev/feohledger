@@ -34,6 +34,7 @@ from app.api.refusals import (
     EMAIL_IN_OTHER_WORKSPACE_DETAIL,
     EMAIL_IN_THIS_WORKSPACE_DETAIL,
     coded_refusal,
+    user_delete_open_records_detail,
 )
 from app.api.set_password_links import (
     expiry_sentence,
@@ -2085,15 +2086,60 @@ class UserDeleteConflict(BaseModel):
     open_invoice_assignments: int  # invoices.assigned_to_id, status not in (done, rejected, paid)
     pending_approval_steps: int  # workflow_steps.assigned_to (incomplete)
     active_workflow_approver_in: int  # workflow_definitions.steps_config approver_ids contains user
+    # Open records that still rest on the person's account id, as
+    # `{kind: count}` (`services/segregation_holds`, decisions §754). Deleting
+    # the member would retire the id a segregation-of-duties set holds.
+    open_records: dict[str, int] = {}
+
+    def blocks(self) -> bool:
+        return bool(
+            self.open_invoice_assignments
+            or self.pending_approval_steps
+            or self.active_workflow_approver_in
+            or self.open_records
+        )
+
+    def detail(self) -> dict:
+        """The 409 detail. With open records it is the coded
+        ``user_delete_open_records`` refusal, which says to deactivate
+        instead; ``references`` rides both shapes."""
+        if self.open_records:
+            return {
+                **user_delete_open_records_detail(self.open_records),
+                "references": self.model_dump(),
+            }
+        return {
+            "message": (
+                "Cannot delete user — they are still referenced by "
+                "in-flight work. Reassign these first, then retry."
+            ),
+            "references": self.model_dump(),
+        }
 
 
-async def _user_reference_counts(db_name: str, user_id: uuid.UUID) -> UserDeleteConflict:
+async def _user_reference_counts(
+    db_name: str, user_id: uuid.UUID, *, open_records: dict[str, int] | None = None
+) -> UserDeleteConflict:
     """Count tenant-DB rows that reference this user and would be orphaned by delete.
 
-    All three fields must be zero for a delete to proceed. Audit-log /
-    payment-initiator / invoice-uploader references are intentionally
-    excluded — those are historical and must survive the user.
+    All three counts must be zero for a delete to proceed, and
+    ``open_records`` empty. The audit log is never a reference: it is history
+    and survives the user. An uploader, recorder, raiser or run-creator
+    reference is history too once its record is settled, but while the record
+    is still OPEN it is half of a segregation-of-duties rule, and deleting a
+    sole member retires the account id that rule compares (adding the address
+    again makes a new one). ``services/segregation_holds`` counts those; the
+    admin deactivates the member instead, which keeps the id (decisions §754).
+    Asked the same way for a member other workspaces share, so the answer does
+    not say which kind of account it is.
+
+    ``open_records`` is this person's slice of a scan the caller already ran
+    for a whole batch (the bulk delete); left out, it is read here.
     """
+    from app.services.segregation_holds import open_records_for
+
+    if open_records is None:
+        open_records = await open_records_for(db_name, user_id)
     engine = get_tenant_engine(db_name)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as session:
@@ -2141,6 +2187,7 @@ async def _user_reference_counts(db_name: str, user_id: uuid.UUID) -> UserDelete
             open_invoice_assignments=open_invoices,
             pending_approval_steps=pending_steps,
             active_workflow_approver_in=active_defs,
+            open_records=open_records,
         )
 
 
@@ -2356,21 +2403,8 @@ async def delete_user(
     org_q = await db.execute(select(Organization).where(Organization.id == org_id))
     org = org_q.scalar_one()
     conflict = await _user_reference_counts(org.db_name, user_id)
-    if (
-        conflict.open_invoice_assignments
-        or conflict.pending_approval_steps
-        or conflict.active_workflow_approver_in
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "message": (
-                    "Cannot delete user — they are still referenced by "
-                    "in-flight work. Reassign these first, then retry."
-                ),
-                "references": conflict.model_dump(),
-            },
-        )
+    if conflict.blocks():
+        raise HTTPException(status_code=409, detail=conflict.detail())
 
     await _guard_owner(
         db,
@@ -2557,6 +2591,12 @@ async def bulk_delete_users(
         if invitation is not None:
             await _refuse_owner_invitation(db, invitation, current_user)
 
+    # One scan of the workspace's open records for the whole batch, not one
+    # per row (`services/segregation_holds`, decisions §754).
+    from app.services.segregation_holds import open_records as scan_open_records
+
+    held = await scan_open_records(org.db_name, member_ids)
+
     deleted: list[str] = []
     failed: list[BulkDeleteFailure] = []
     shared_ids: set[str] = set()
@@ -2608,12 +2648,10 @@ async def bulk_delete_users(
         await _lock_account(db, target.id)
         shared = await membership_count(db, target.id) > 1
 
-        conflict = await _user_reference_counts(org.db_name, user_uuid)
-        if (
-            conflict.open_invoice_assignments
-            or conflict.pending_approval_steps
-            or conflict.active_workflow_approver_in
-        ):
+        conflict = await _user_reference_counts(
+            org.db_name, user_uuid, open_records=held.get(user_uuid)
+        )
+        if conflict.blocks():
             failed.append(BulkDeleteFailure(user_id=raw_id, reason="blocked", references=conflict))
             continue
 

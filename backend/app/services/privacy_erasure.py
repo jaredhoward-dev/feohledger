@@ -22,8 +22,9 @@ What is redacted vs. preserved, per subject type:
     row the user authored (the actor_id link stays — non-repudiation). Empty
     ``notification_prefs``; in the tenant, DELETE the subject's in-app
     notifications and clear ``author_name`` on the chat messages they wrote.
-    ``delegate_to_id`` / ``delegate_until`` are kept: in-flight approvals route
-    through them (see ``erase_user``).
+    The membership's ``delegate_to_id`` / ``delegate_until`` are cleared, and
+    so is every delegation in the workspace that names the person (audited
+    ``auth.delegation.cleared``), whichever of the two is erased.
   * ``vendor_user`` (tenant) — redact ``email`` / ``full_name``, null
     ``hashed_password`` + MFA secret + ``locale`` + ``last_login_at``, empty
     ``notification_prefs``, deactivate, revoke live portal sessions; redact the
@@ -546,6 +547,169 @@ async def _forget_credential_state(subject_id: uuid.UUID) -> None:
         )
 
 
+async def open_records_holding(
+    control_db: AsyncSession, organization_id: uuid.UUID, subject_id: uuid.UUID
+) -> dict[str, int]:
+    """What in this workspace still rests on ``subject_id``'s account id, as
+    ``{kind: count}`` (``services/segregation_holds``); empty when nothing
+    does. The workspace's own database is read on a session of its own, so
+    this needs no tenant session from the caller and never fails open for
+    want of one."""
+    from app.models.organization import Organization
+    from app.services.segregation_holds import open_records_for
+
+    db_name = (
+        await control_db.execute(
+            select(Organization.db_name).where(Organization.id == organization_id)
+        )
+    ).scalar_one()
+    return await open_records_for(db_name, subject_id)
+
+
+async def open_records_holding_elsewhere(
+    control_db: AsyncSession, organization_id: uuid.UUID, subject_id: uuid.UUID
+) -> list[tuple[uuid.UUID, str, str, str, dict[str, int]]]:
+    """Open records that rest on the account id in every OTHER workspace the
+    account has a membership in, in any state, as ``(organization_id, name,
+    slug, db_name, holds)`` for those that hold something.
+
+    Read only when the ACCOUNT is about to go at the person's own request.
+    The id is the account's, not one workspace's: a workspace that deactivated
+    the person to wait for their open invoice (what the refusal tells it to
+    do) still relies on the id, and an ended membership does not stop the
+    person asking from another workspace. A workspace's own request never
+    reads this: it reaches the account only when no other workspace holds a
+    membership row at all, and what another workspace holds is not its to be
+    told."""
+    from app.models.organization import Organization
+    from app.services.segregation_holds import open_records_for
+
+    others = (
+        await control_db.execute(
+            select(Organization.id, Organization.name, Organization.slug, Organization.db_name)
+            .join(Membership, Membership.organization_id == Organization.id)
+            .where(Membership.user_id == subject_id, Organization.id != organization_id)
+            .order_by(Organization.slug)
+        )
+    ).all()
+    held = []
+    for org_id, name, slug, db_name in others:
+        holds = await open_records_for(db_name, subject_id)
+        if holds:
+            held.append((org_id, name, slug, db_name, holds))
+    return held
+
+
+async def record_deferred_erasure_in(db_name: str, **record) -> None:
+    """:func:`record_deferred_erasure` in the workspace whose database is
+    ``db_name``, on a session of its own, committed. For a workspace other
+    than the one the request is made in."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.database import get_tenant_engine
+
+    factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
+    async with factory() as session:
+        await record_deferred_erasure(session, **record)
+        await session.commit()
+
+
+async def refuse_while_open_records_hold(
+    control_db: AsyncSession, organization_id: uuid.UUID, subject_id: uuid.UUID
+) -> None:
+    """Raise ``segregation_holds.HeldByOpenRecords`` while any does."""
+    from app.services.segregation_holds import HeldByOpenRecords
+
+    holds = await open_records_holding(control_db, organization_id, subject_id)
+    if holds:
+        raise HeldByOpenRecords(holds)
+
+
+#: The ``reason`` a deferred erasure's audit row carries: the refusal code of
+#: ``api/refusals.ERASURE_OPEN_RECORDS``, restated here so the service does
+#: not import the API layer (the web's refusal test pins the two together).
+DEFERRED_BY_OPEN_RECORDS = "erasure_open_records"
+
+
+async def record_deferred_erasure(
+    tenant_db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    subject_id: uuid.UUID,
+    requested_by: uuid.UUID,
+    holds: dict[str, int],
+    note: str | None,
+    requested_by_subject: bool = False,
+) -> None:
+    """Record an erasure that was asked for and is waiting on open records: a
+    ``deferred`` row in the request history and a ``privacy.erasure.deferred``
+    audit row, both PII-free (the subject's id and counts per kind). Asked
+    again by the same person with the same things holding it, nothing more is
+    written. The caller commits. Shared by the workspace's erasure and the person's own
+    request, so the two leave the same record."""
+    from app.models.data_subject_request import (
+        REQUEST_ERASURE,
+        STATUS_DEFERRED,
+        DataSubjectRequest,
+    )
+    from app.services.audit_dispatch import dispatch_audit
+
+    counts = {"held_by": dict(holds)}
+    latest = (
+        await tenant_db.execute(
+            select(DataSubjectRequest)
+            .where(
+                DataSubjectRequest.organization_id == organization_id,
+                DataSubjectRequest.request_type == REQUEST_ERASURE,
+                DataSubjectRequest.subject_id == subject_id,
+            )
+            .order_by(DataSubjectRequest.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if (
+        latest is not None
+        and latest.status == STATUS_DEFERRED
+        and latest.record_counts == counts
+        and latest.requested_by == requested_by
+    ):
+        # Asked again with nothing changed: the standing row already says it.
+        return
+    request_row = DataSubjectRequest(
+        id=uuid.uuid4(),
+        organization_id=organization_id,
+        request_type=REQUEST_ERASURE,
+        subject_type=SUBJECT_USER,
+        subject_id=subject_id,
+        status=STATUS_DEFERRED,
+        requested_by=requested_by,
+        completed_at=None,
+        record_counts=counts,
+        fields_redacted=0,
+        note=note,
+    )
+    tenant_db.add(request_row)
+    details: dict = {
+        "subject_type": SUBJECT_USER,
+        "subject_id": str(subject_id),
+        "status": STATUS_DEFERRED,
+        "reason": DEFERRED_BY_OPEN_RECORDS,
+        "held_by": dict(holds),
+    }
+    if requested_by_subject:
+        details["requested_by_subject"] = True
+    await dispatch_audit(
+        tenant_db,
+        correlation_id=uuid.uuid4(),
+        organization_id=organization_id,
+        actor_id=requested_by,
+        action="privacy.erasure.deferred",
+        entity_type="data_subject_request",
+        entity_id=request_row.id,
+        details=details,
+    )
+
+
 class AccountStillInWorkspaces(Exception):
     """The person asked for their account to be erased while still an active
     member of another workspace (decisions §733)."""
@@ -831,11 +995,15 @@ async def erase_user(
       request reaches an account another workspace relies on.
 
     Either way this workspace's records of the person follow the same rules,
-    and the same three refusals apply first, each about THIS workspace only so
+    and the same refusals apply first, each about THIS workspace only so
     that none of them says anything of another: its owner is not erased out of
     it (``WorkspaceOwnerProtected``), nor a party to its open backed ownership
     claim by anyone else (``ClaimPartyProtected``), nor its last active admin
-    (``LastAdminLockout``).
+    (``LastAdminLockout``), nor anyone open records still rest on
+    (``segregation_holds.HeldByOpenRecords``, decisions §754): the erasure is
+    deferred until those records are settled, and the workspace deactivates
+    the member meanwhile. Someone already erased, or no longer a member, is
+    never held: nothing about their id changes.
     """
     now = now or datetime.now(UTC)
     result = ErasureResult()
@@ -915,7 +1083,23 @@ async def erase_user(
     # left to protect, whatever memberships other workspaces had ended: a
     # workspace asking again takes the account branch below, whose legs reach
     # that workspace's records and whose answer is the idempotent no-op.
-    tombstoned = user.email.startswith("erased+") and user.email.endswith("@redacted.invalid")
+    #
+    # Erased means the tombstone address AND switched off
+    # (`member_names.is_erased_member`), never the address alone: a live
+    # member whose address merely has that shape still has an account of
+    # their own, which other workspaces may use.
+    from app.services.member_names import is_erased_member
+
+    tombstoned = is_erased_member(user)
+    if not tombstoned:
+        # Not while open records still rest on this account id (decisions
+        # §754). Asked identically whether the account or only the membership
+        # would go, so the answer says nothing of which: the account branch
+        # would retire the id the segregation-of-duties sets hold (adding the
+        # address again makes a new one, free to approve its own invoice), and
+        # either branch would strand what is assigned to the person. Before
+        # any leg has changed or deleted anything.
+        await refuse_while_open_records_hold(control_db, organization_id, subject_id)
     if shared and not account_request and not tombstoned:
         return await _erase_membership(
             user=user,
@@ -948,10 +1132,39 @@ async def erase_user(
         ).scalar_one()
         if elsewhere:
             raise AccountStillInWorkspaces()
+        # Nor while another workspace's open records rest on the id, whatever
+        # the state of the membership there (decisions §754).
+        held_elsewhere = await open_records_holding_elsewhere(
+            control_db, organization_id, subject_id
+        )
+        if held_elsewhere:
+            from app.services.segregation_holds import HeldByOpenRecords
+
+            raise HeldByOpenRecords({}, elsewhere=held_elsewhere)
     # The backstop that keeps a workspace from ever being left without its
     # owner's account: this workspace's owner was refused above, and an owner
     # is an active member, so nothing should reach this line owning one.
     await refuse_if_owns_any(control_db, user.id)
+
+    # An out-of-office another member of this workspace set naming this person
+    # is cleared and audited (`auth.delegation.cleared`, after the commit),
+    # exactly as `memberships.remove_membership` does when the membership is
+    # what goes: a delegation to an erased account covers nothing, and the
+    # workspace's trail must read the same whichever branch ran. A re-run
+    # finds none and writes nothing.
+    from app.services.delegation import (
+        clear_delegations_naming_stmt,
+        lock_workspace_delegations,
+        queue_delegate_ended_audits,
+    )
+
+    await lock_workspace_delegations(control_db, organization_id)
+    delegators = (
+        (await control_db.execute(clear_delegations_naming_stmt(organization_id, subject_id)))
+        .scalars()
+        .all()
+    )
+    queue_delegate_ended_audits(control_db, organization_id, subject_id, delegators)
 
     # The storage + auth legs run before the tombstone check, so they reach a
     # subject erased before those legs existed (see `_erase_documents`).
@@ -1020,13 +1233,13 @@ async def erase_user(
         user.legacy_delegate_to_id = None
         user.legacy_delegate_until = None
         account_fields += 1
-    # The membership's `delegate_to_id` / `delegate_until` are deliberately
-    # KEPT: approvals assigned to this user route to the delegate while the
-    # window is open (`services/delegation.eligible_delegate_of` asks whether
-    # the MEMBERSHIP stands, not whether the account is switched on), so
-    # clearing them would strand in-flight approvals on a deactivated
-    # account. They name a colleague and a date, and lapse on their own
-    # (backend/docs/privacy.md).
+    # The person's own out-of-office in this workspace ends with them, as it
+    # does when the membership is what goes. Nothing in flight needs it: an
+    # approval still assigned to this person, or a seat that names them, held
+    # the erasure above until it was settled (decisions §754). Not counted,
+    # so a re-run answers as the other branch's does.
+    membership.delegate_to_id = None
+    membership.delegate_until = None
 
     # Tenant-side content about the subject that is not a financial record
     # (`_erase_user_tenant_content`).

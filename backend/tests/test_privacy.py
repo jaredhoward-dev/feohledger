@@ -1955,7 +1955,7 @@ async def test_dsar_user_audit_events_carry_the_subjects_own_ip(realdb):
     assert "not exported" not in resp.text
 
 
-async def test_erasure_user_clears_notifications_chat_name_and_prefs_keeps_delegation(
+async def test_erasure_user_clears_notifications_chat_name_prefs_and_out_of_office(
     realdb, monkeypatch
 ):
     """Employee erasure deletes their in-app notifications, clears the display
@@ -2058,8 +2058,11 @@ async def test_erasure_user_clears_notifications_chat_name_and_prefs_keeps_deleg
             assert msg.author_user_id == target_id
         async with ctrl_mk() as s:
             assert await _membership_settings(s, target_id, "notification_prefs") == {}
-            assert await _membership_settings(s, target_id, "delegate_to_id") == delegate_id
-            assert await _membership_settings(s, target_id, "delegate_until") == until
+            # Their own out-of-office ends with them (decisions §754): nothing
+            # in flight is left for it to route, since an approval still
+            # waiting on them would have held the erasure.
+            assert await _membership_settings(s, target_id, "delegate_to_id") is None
+            assert await _membership_settings(s, target_id, "delegate_until") is None
     finally:
         async with tenant_mk() as s:
             await s.execute(

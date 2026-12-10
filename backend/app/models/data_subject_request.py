@@ -12,7 +12,8 @@ tax-id / bank details would defeat the purpose, so this table records only:
   * ``subject_id``        — the resolved subject's UUID (a User / VendorUser /
                             Vendor id — an opaque key, not PII)
   * ``request_type``      — ``dsar_export`` | ``erasure``
-  * ``status``            — ``completed`` (synchronous) / ``failed``
+  * ``status``            — ``completed`` (synchronous) / ``failed`` / ``noop``
+                            / ``deferred`` (an erasure held by open records)
   * ``requested_by``      — the admin User id who ran it
   * counts / timestamps   — non-identifying processing metadata
 
@@ -50,7 +51,11 @@ REQUEST_TYPES = (REQUEST_DSAR_EXPORT, REQUEST_ERASURE)
 STATUS_COMPLETED = "completed"
 STATUS_FAILED = "failed"
 STATUS_NOOP = "noop"  # erasure of an already-erased subject — safe no-op
-REQUEST_STATUSES = (STATUS_COMPLETED, STATUS_FAILED, STATUS_NOOP)
+# An erasure asked for and not yet carried out, because open records still
+# rest on the person's account id (decisions §754). `record_counts` holds what
+# held it, as `{"held_by": {kind: count}}`; nothing was redacted.
+STATUS_DEFERRED = "deferred"
+REQUEST_STATUSES = (STATUS_COMPLETED, STATUS_FAILED, STATUS_NOOP, STATUS_DEFERRED)
 
 
 class DataSubjectRequest(Base, EntityMixin, TimestampMixin):

@@ -33,6 +33,7 @@ through:
 
 from __future__ import annotations
 
+import uuid
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request
@@ -42,7 +43,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.auth import require_account_step_up, session_is_own_proof, workspace_sign_in_url
 from app.api.deps import get_current_user
-from app.api.refusals import coded_refusal
+from app.api.refusals import coded_refusal, membership_leave_open_records_detail
 from app.database import get_control_db
 from app.models.organization import Organization
 from app.models.user import User
@@ -178,6 +179,19 @@ class LeaveRequest(BaseModel):
     step_up: MFAStepUpRequest | None = None
 
 
+async def _refuse_while_open_records_hold(
+    db: AsyncSession, org_id: uuid.UUID, user_id: uuid.UUID
+) -> None:
+    """409 ``membership_leave_open_records`` (``params.holds``, counts per
+    kind) while this workspace's open records rest on the account id
+    (``services/segregation_holds``)."""
+    from app.services.privacy_erasure import open_records_holding
+
+    holds = await open_records_holding(db, org_id, user_id)
+    if holds:
+        raise HTTPException(status_code=409, detail=membership_leave_open_records_detail(holds))
+
+
 @router.post("/leave", status_code=204)
 async def leave_workspace(
     request: Request,
@@ -195,6 +209,12 @@ async def leave_workspace(
         raise HTTPException(
             status_code=409, detail=workspace_owner.protected_detail(self_target=True)
         )
+    # Nor while open records here still rest on their account id (decisions
+    # §754): leaving deletes the membership row, after which nothing ties
+    # this workspace to the account when it is later deleted or erased
+    # somewhere else, and approvals waiting on the person would be stranded.
+    # Told before a password is asked for, and asked again under the lock.
+    await _refuse_while_open_records_hold(db, org.id, user.id)
     # Before any lock: a passkey proof commits this session (its counter).
     proofs = await require_account_step_up(
         user,
@@ -206,6 +226,7 @@ async def leave_workspace(
     user_id, org_id, email = user.id, org.id, user.email
     membership = user.membership
     await db.execute(select(User.id).where(User.id == user_id).with_for_update())
+    await _refuse_while_open_records_hold(db, org_id, user_id)
     try:
         await workspace_owner.guard_owner(
             db,

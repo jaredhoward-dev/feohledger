@@ -255,6 +255,9 @@
 			await loadRequests();
 		} catch (e) {
 			toast(privacyError(e, m('admin.privacy.error.erase')), 'error');
+			// An erasure waiting on open records is recorded as a request
+			// (decisions §754): show it in the history.
+			if (e instanceof ApiError && e.code === 'erasure_open_records') await loadRequests();
 		} finally {
 			erasureSubmitting = false;
 			erasureArmed = false;
@@ -389,6 +392,8 @@
 								<Badge tone="success">{m('admin.privacy.status.completed')}</Badge>
 							{:else if r.status === 'noop'}
 								<Badge tone="muted">{m('admin.privacy.status.noop')}</Badge>
+							{:else if r.status === 'deferred'}
+								<Badge tone="warning">{m('admin.privacy.status.deferred')}</Badge>
 							{:else}
 								<Badge tone="danger">{m('admin.privacy.status.failed')}</Badge>
 							{/if}

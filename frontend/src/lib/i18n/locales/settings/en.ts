@@ -2109,4 +2109,6 @@ export const enSettings = {
 	'admin.disputes.decided': "Reason given: {reason}",
 	'admin.disputes.toast.granted': "Ownership granted. Both sides have been emailed.",
 	'admin.disputes.toast.denied': "Request denied. Both sides have been emailed.",
+	'admin.privacy.status.deferred': "Waiting on open records",
+	'admin.users.fail.openRecords': "open records still name them; deactivate instead",
 };

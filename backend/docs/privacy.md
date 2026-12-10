@@ -394,6 +394,117 @@ ownership claim (`owner_claim_party_protected`, §709; not when they ask for
 themselves), or its last active admin (`erasure_last_admin`, the guard every
 other removal of an admin has, §293). Each is asked of this workspace alone.
 
+#### Deferred while open records still name the person
+
+An erasure of a `user` is **deferred** (`409 erasure_open_records`) while a
+record that is still open in this workspace rests on the person's account id
+(`services/segregation_holds`, decisions §754). `params.holds` is
+`{kind: count}`; no record and no other person is named:
+
+| `kind` | Counts | How it is cleared |
+|---|---|---|
+| `open_invoices` | invoices not yet paid that the person entered, changed or approved, or on which they cleared a payment hold | the invoice is paid or closed (`done`); a rejected or draft invoice nobody wants is deleted, or resubmitted and decided by someone else |
+| `open_receiving` | unpaid invoices whose goods receipt or quality inspection they recorded, and receipts or inspections they recorded on a purchase order that can still be billed (the invoice has not arrived yet) | the invoice is paid; the order is closed or cancelled; or the receipt is cancelled |
+| `open_exceptions` | open or escalated payment-blocking exceptions their own action raised | someone else resolves or dismisses the exception |
+| `open_approvals` | invoices or approval steps assigned to them, and invoices awaiting approval whose approval step names them | the invoice is reassigned, decided, or sent back and re-routed |
+| `workflow_approver` | active workflow definitions that name them as an approver | an admin takes them out of the workflow's approvers |
+| `open_payment_runs` | payment runs they created that are not finished (every status except `completed` and `cancelled`) | the run completes or is cancelled; a `partial` or `failed` run is retried by someone else until it completes |
+| `open_expenses` | their submitted expense reports (and reports with a line they keyed) and pending pre-approval requests | the report or request is approved or rejected |
+| `open_requisitions` | purchase requisitions they requested or edited that can still be approved (draft, submitted, pending approval, rejected) | the requisition is approved, converted or cancelled |
+| `open_vendor_reviews` | pending vendor bank or tax changes they staged; working supplier-portal logins they provisioned; sanctions screens awaiting adjudication on a vendor they onboarded or whose bank details they put in place; blocked vendors whose match they adjudicated | the change is approved or rejected; the portal login is deactivated or has its password reset by someone else; the screen is adjudicated; the block is lifted by someone else or the adjudication revoked |
+
+**Why.** Segregation of duties is enforced by comparing the acting account's
+id with the id an earlier act left on a row: the uploader of an invoice may
+not approve it, the creator of a payment run may not release it. Erasing a
+person whose account only this workspace uses retires that id for good, and
+adding the same address again creates a new account that appears in none of
+those sets, so the person could approve a payment they prepared. The same
+pass counts work that would be left with nobody able to do it (an approval
+only they can give). An invoice is open in every status except `paid` and
+`done`; a rejected invoice is open, because it can be resubmitted.
+
+**On what basis, and for how long.** The request is not refused, it waits.
+What the workspace needs is the account id, as the key its open transactions
+are checked against, not the person's contact details; but the id cannot be
+kept while the account is erased, because erasing the account is what lets
+the same person return under a new one. So until the records are settled
+nothing of the account is erased, and the workspace ends the person's access
+by deactivating them. The workspace is the controller and keeps the account
+for that time because it needs the id to run the approval controls over its
+payments: its legitimate interest in preventing fraud (Art. 6(1)(f), Recital
+47), which is why the data is still necessary for the purpose it was
+collected for (Art. 17(1)(a) is not yet met), and, where the workspace is
+itself subject to a financial-control or record-keeping obligation, Art.
+17(3)(b). Art. 17(3)(e) applies only to a record that is already the subject
+of a dispute. Under the CCPA the corresponding exception is the one for
+detecting and protecting against fraudulent activity (§1798.105(d)(2)).
+
+The deferral ends when the records are settled (the last column above). The
+workspace still owes the person an answer inside the statutory period: one
+month, which the controller may extend by two further months where the
+request is complex (Art. 12(3)), and it must tell the person within the first
+month that the erasure is waiting, why, and that they may complain to a
+supervisory authority or seek a judicial remedy (Art. 12(4)). The product
+states the reason in operational terms (what is open, how many, and that
+deactivation ends access); the notice in legal terms is the workspace's to
+give. The count per kind is what tells the admin what to finish, and it
+should be finished within that period. There is no automatic lapse and no
+override: a record nobody settles holds the erasure until someone does, which
+`docs/followups.md` tracks as an open decision. **This is the controller's
+decision to defend, and the reasoning here is the platform's design note, not
+legal advice.**
+
+**Meanwhile, the workspace deactivates the member** (Admin > Users). That
+ends the person's access and sessions at once and keeps the account id.
+Deactivating is an access control, not a restriction of processing under
+Art. 18: the records continue to be processed as before and the person's data
+is not erased.
+
+**What is recorded.** The deferral itself: a `data_subject_requests` row with
+`status = deferred`, `fields_redacted = 0` and
+`record_counts = {"held_by": {kind: count}}`, and a
+`privacy.erasure.deferred` audit row with the same counts and
+`reason: erasure_open_records`. Asked again by the same person with the same
+things holding it, nothing more is written. The person's own request leaves
+the same two rows (`requested_by_subject: true`), in each workspace whose
+records hold the account, and only when open records are all that holds it:
+while another workspace is still joined the request could not run anyway and
+no workspace is told. The card tells the person the request was recorded for
+the workspace's admins. Neither row holds a name, an address or the identity
+of any record; the admin's own optional `note` is stored as typed, as on a
+completed erasure.
+
+**Who is never held.** Someone already erased (asking again is the idempotent
+no-op; erased means the tombstone address *and* a switched-off account, never
+the address shape alone), a former member (a workspace's erasure of someone
+who is no longer a member touches only what it still holds, and never the
+account), and a supplier-portal user or a vendor contact (no employee rule
+compares their id).
+
+**The id is the account's, so two more doors are held.** Leaving a workspace
+(`POST /api/auth/memberships/leave`) is refused `409
+membership_leave_open_records` while that workspace's open records rest on
+the account id: leaving deletes the membership row, after which nothing would
+tie the workspace to the account. And the person's own account deletion reads
+the open records of **every** workspace the account has a membership row in,
+ended or switched off included, and lists each with that workspace's name, to
+the person only: a workspace that deactivated them to wait for an open
+invoice still relies on the id. A workspace's own erasure never reads another
+workspace's records; it reaches the account only when no other workspace
+holds a membership row at all.
+
+**The answer is the same for a shared and a sole account**: the check runs
+before the branch that decides whether the account or the membership goes.
+For a shared account the id would survive, but the stranded approvals would
+not, and an answer that differed would say which kind of account it is.
+
+**What it does not close** is in `docs/known-issues.md`: an invoice that was
+already paid when the person was erased and is voided afterwards, the
+standing references that have no pending decision of their own (the author
+and editors of a recurring template, the editors of an intake request, the
+onboarder of a vendor whose screen is clear today), and a write by the person
+that was already in flight when the erasure ran.
+
 **`documents_failed > 0` means the erasure is incomplete.** A storage object that
 could not be deleted leaves its DB pointer intact, so re-running the request
 retries it; the counter is on the response and in the audit row rather than
@@ -411,7 +522,7 @@ transactional rows.** We redact PII *text* fields and keep the money trail.
 
 | Subject type | Redacted | Preserved |
 |---|---|---|
-| `user` (the account: a sole member, or the person's own request; for a shared member see the next section) | email → tombstone, full_name, sso_provider/id, hashed_password, mfa_secret, `mfa_enrolled_at`, locale; `device_tokens` and `notification_prefs` emptied (cleared even on a re-run against an already-tombstoned subject); deactivated; **every `WebAuthnCredential` row deleted**; **every `assistant_user_usage` row deleted** (the per-user assistant token meter; the org-level `assistant_usage` meter keeps the same tokens without the person, so the org's budget and billing are unchanged; counted as `record_counts.assistant_usage_rows_deleted`); **every live session revoked**; in the tenant, **every in-app `notifications` row addressed to them deleted** (a copy of events the audit trail holds, for a reader who no longer exists) and `author_name` cleared on the chat messages they wrote; in the control plane, **this workspace's `membership_invitations` of them deleted** (pending or accepted: their address and the name the inviter typed, #614 Phase 3, decisions §703) | row id, organization_id, role assignments, **every `audit_log` row authored** (the `actor_id` link stays — non-repudiation); the bodies and `author_user_id` of the chat messages they wrote (the AP team's correspondence with a supplier, which the supplier is party to); **`delegate_to_id` / `delegate_until`** — new assignments to the erased user route to the delegate while the window is open (`approval_chain.resolve_assignee` does not ask whether the delegator is active), so clearing them would route invoices to a deactivated account; they name a colleague and a date, and lapse on their own |
+| `user` (the account: a sole member, or the person's own request; for a shared member see the next section) | email → tombstone, full_name, sso_provider/id, hashed_password, mfa_secret, `mfa_enrolled_at`, locale; the membership's `delegate_to_id` / `delegate_until` cleared, and every out-of-office in the workspace that names the person (each audited `auth.delegation.cleared`); `device_tokens` and `notification_prefs` emptied (cleared even on a re-run against an already-tombstoned subject); deactivated; **every `WebAuthnCredential` row deleted**; **every `assistant_user_usage` row deleted** (the per-user assistant token meter; the org-level `assistant_usage` meter keeps the same tokens without the person, so the org's budget and billing are unchanged; counted as `record_counts.assistant_usage_rows_deleted`); **every live session revoked**; in the tenant, **every in-app `notifications` row addressed to them deleted** (a copy of events the audit trail holds, for a reader who no longer exists) and `author_name` cleared on the chat messages they wrote; in the control plane, **this workspace's `membership_invitations` of them deleted** (pending or accepted: their address and the name the inviter typed, #614 Phase 3, decisions §703) | row id, organization_id, role assignments, **every `audit_log` row authored** (the `actor_id` link stays — non-repudiation); the bodies and `author_user_id` of the chat messages they wrote (the AP team's correspondence with a supplier, which the supplier is party to) |
 | `vendor_user` | email → tombstone, full_name, hashed_password, mfa_secret, `mfa_enrolled_at`, `locale`, `last_login_at`; `notification_prefs` emptied; deactivated; **every live portal session revoked** (portal sessions share the employee session keyspace, so the same `revoke_user_sessions` call reaches them); the **body, `author_name` and `mentions` of every chat message they wrote**; their supplier-authored chat attachments; on every change request they staged, `proposed_value` → `{}`, `review_note` and `supplier_message` → tombstone (a still-`pending` one is closed as `rejected` with no reviewer: there is nothing left to approve. The rows are locked `FOR UPDATE` and re-read first, the lock an approval takes, so a bank change approved concurrently stays `approved`; each closure writes the `vendor.<change_type>_change_rejected` audit row an AP rejection writes, with `reason: privacy_erasure` and the erasure request's id) | row id, vendor link, **`provisioned_by_user_id`** (names the employee who held the credential, not the supplier; the bank-change dual-control check reads it), the parent vendor's own documents (the company is a separate subject), the `vendor_user_legal_acceptances` rows (ids, document, version, time, control only — the evidence the Privacy Policy was shown, decisions §499), each change request's `change_type`, `status`, requester / reviewer ids and dates (the dual-control record of a payee bank change), **every `audit_log` row authored** (`actor_id` stays) |
 | `vendor_contact` | vendor email, phone, address, tax_id, bank_details, beneficial_owner_data; the vendor's portal users (as above, sessions included); supplier-authored **chat message bodies, names and mentions** (free-text PII); every change request staged for the vendor (as above); the **provider payload** of every sanctions screen (see § Screening data); the documents listed below | **`vendor.name`** (the legal payee, denormalised onto every Invoice's `vendor_name` money field), **every related Invoice / Payment amount + status + date**, the chat threads + AP-side messages, the screening verdicts, adjudications and risk state (§ Screening data), the `audit_log` |
 
@@ -442,18 +553,10 @@ is another workspace's pending invitation that an account's erasure deletes. Re-
 address afterwards answers identically too (the invitation flow's rule,
 decisions §703).
 
-What still differs, and cannot be made the same without changing what an
-erased sole member looks like:
+What a workspace sees afterwards is the same too:
 
-- **The roster: the same.** An erased account is listed nowhere: not in the
-  member list or its total, not in a people picker, the access review or
-  SCIM's user list (`services/memberships.members_query`, decisions
-  §738). A sole member's tombstoned account still exists with its
-  membership; it is the roster query that leaves it out.
-- **A later export by account id.** A sole member still resolves as a member,
-  with the tombstone address; a shared member is a
-  [former member](#a-former-member). Closing this is tracked in
-  `docs/followups.md`.
+- **A later export by account id: the same.** Both resolve as a
+  [former member](#a-former-member) (decisions §756).
 - **Names and addresses beside old audit rows: the same.** Every
   tenant-facing name beside a row is resolved by
   `services/member_names.member_names`, which answers only for an account
@@ -464,12 +567,13 @@ erased sole member looks like:
   no address, exactly as a deleted account's rows always have. The cached
   audit summary of an invoice is keyed on the names it prints, so it is
   rebuilt without the name on its next read.
-- **Delegations naming the person.** A shared member's erasure clears them
-  and writes each delegator's `delegation ended` row, as every removal of a
-  member does; a sole member's leaves them inert.
-- **An out-of-office the person had set.** Kept for a sole member (in-flight
-  approvals route through it, the row above); gone with a shared member's
-  membership.
+- **Delegations naming the person: the same.** Either erasure clears every
+  out-of-office in this workspace that names the person and writes each
+  delegator's `auth.delegation.cleared` row, as every removal of a member
+  does.
+- **An out-of-office the person had set: the same.** Ended in both. Nothing
+  in flight needs it: an approval still waiting on the person defers the
+  erasure (above).
 
 #### The person's own account: export and deletion
 
@@ -539,11 +643,13 @@ before any password is asked for, with `params.blockers`:
 | `workspace_member` (`name`, `slug`, `is_owner`, `sign_in_url`) | still an active member of another workspace | signs in there and leaves it (`POST /api/auth/memberships/leave`); an owner transfers ownership or closes the workspace first |
 | `workspace_owner` (`name`, `slug`) | owns the workspace this session is in | transfers ownership, or closes the workspace |
 | `last_admin` (`name`, `slug`) | is its last active admin | makes someone else an admin, or closes the workspace |
+| `open_invoices`, `open_receiving`, `open_exceptions`, `open_approvals`, `workflow_approver`, `open_payment_runs`, `open_expenses`, `open_requisitions`, `open_vendor_reviews` (`count`, `name`, `slug`) | open records of the named workspace (the one this session is in, or any other the account has a membership row in, ended or switched off included) still rest on the account id ([deferred while open records still name the person](#deferred-while-open-records-still-name-the-person)) | nothing alone: an admin of that workspace deactivates them now, which ends their access, and the account can be deleted once those records are settled |
 
-A membership another workspace has already **ended** does not block: the
+A membership another workspace has already **ended** does not block by
+itself (its open records that rest on the account id do, the last row): the
 person cannot leave it, and that workspace's records of them are its own to
-erase (as a [former member](#a-former-member), or by the tombstone address its
-roster now shows). An empty `blockers` list means something changed while the
+erase (as a [former member](#a-former-member); the tombstone address is
+looked up as the account id it carries, decisions §756). An empty `blockers` list means something changed while the
 request ran; asking again states it.
 
 Once nothing blocks, the erasure is the one a workspace's erasure of a sole
@@ -805,6 +911,22 @@ control plane and fans out to every tenant via
 
 ## Tests
 
+`backend/tests/test_erasure_open_records.py`: the deferral end to end with
+real figures (an uploader of a USD 48,500.00 invoice asks to delete their
+account, the admin asks to erase and to delete them, each is refused with the
+same counts, the person still cannot approve the invoice, deactivation works
+at once, and the erasure goes through once the invoice is paid); one case per
+kind of open record; settled records holding nothing; a shared and a sole
+member answered alike; the delegation rows an erasure writes being the same
+for both; a live shared member whose address merely looks like a tombstone
+keeping their account; goods received before their invoice, an unfinished
+payment run in each status and a working portal login holding; another
+workspace's open records holding the person's own deletion, and a workspace
+that cannot be left; and the paid-then-voided corner pinned as it stands.
+`backend/tests/test_segregation_holds_guard.py` (no database) fails when a
+person-naming tenant column or a segregation refusal code exists that the
+hold has not been told about.
+
 `backend/tests/test_privacy.py` (real-Postgres `realdb` fixture): DSAR bundle
 assembly per subject type; banking masked by default and the four branches of
 the `include_banking` gate; the unmasked bundle's separate audit row; the export
@@ -814,8 +936,8 @@ Invoice/Payment money fields **and** the append-only `audit_log` untouched;
 erasure deletes passkey rows and calls the existing session revocation; a
 portal user's erasure reaches their chat, change requests, settings and
 sessions; a vendor's erasure strips the screening payload and keeps the
-verdict; an employee's erasure deletes their notifications and keeps an open
-delegation; the export carries change requests (masked), screening and an
+verdict; an employee's erasure deletes their notifications and ends their
+own out-of-office; the export carries change requests (masked), screening and an
 employee's own audit IP; erasure idempotency; non-admin 403; and tenant isolation for both export and erasure.
 
 `backend/tests/test_privacy_two_workspaces.py` (one account, `admin` in one

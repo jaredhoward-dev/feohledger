@@ -57,7 +57,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, require_roles
 from app.api.permissions import PERM_VENDOR_BANK_CHANGE_APPROVE
-from app.api.refusals import coded_refusal
+from app.api.refusals import coded_refusal, erasure_open_records_detail
 from app.database import get_control_db
 from app.models.data_subject_request import (
     REQUEST_DSAR_EXPORT,
@@ -82,7 +82,7 @@ from app.schemas.privacy import (
 from app.services import partner_staff
 from app.services.admin_lockout import LAST_ADMIN_MESSAGE, LastAdminLockout
 from app.services.audit_dispatch import dispatch_audit
-from app.services.privacy_erasure import erase_subject
+from app.services.privacy_erasure import erase_subject, record_deferred_erasure
 from app.services.privacy_export import (
     BankingDisclosureNotPermitted,
     SubjectNotFound,
@@ -92,6 +92,7 @@ from app.services.privacy_export import (
     stream_full_dsar_bundle,
     truncated_sections,
 )
+from app.services.segregation_holds import HeldByOpenRecords
 from app.tenant import get_tenant, get_tenant_db
 from app.utils.spooled_export import drain_spool, spool_body
 
@@ -490,7 +491,14 @@ async def erasure(
     the account left as it is. The response and the audit row are the same in
     both cases: neither says which happened. Refused (409) for this
     workspace's owner, for a party to its open backed ownership claim, and
-    for its last active admin. Deleting the account itself is the person's
+    for its last active admin. Deferred (409 ``erasure_open_records``, with
+    counts per kind in ``params.holds``) while open records still rest on the
+    person's account id: unpaid invoices they entered or approved, approvals
+    waiting on them, a payment run they created, a review waiting for a second
+    person (``services/segregation_holds``, decisions §754). The deferral is
+    recorded (a ``deferred`` request row and a ``privacy.erasure.deferred``
+    audit row); the workspace deactivates the member meanwhile and asks again
+    once the records are settled. Deleting the account itself is the person's
     own request (``api/account_privacy``).
     """
     _validate_subject_type(body.subject_type)
@@ -529,6 +537,27 @@ async def erasure(
             status_code=status.HTTP_409_CONFLICT,
             detail=coded_refusal(ERASURE_LAST_ADMIN, LAST_ADMIN_MESSAGE),
         ) from exc
+    except HeldByOpenRecords as exc:
+        # Deferred, not refused for good (decisions §754). Nothing was
+        # changed or deleted; the request and why it waits are recorded, so
+        # the workspace can show the person it was received and what it is
+        # waiting for.
+        # Read before the rollback expires them.
+        org_id, admin_id = org.id, user.id
+        await control_db.rollback()
+        await record_deferred_erasure(
+            db,
+            organization_id=org_id,
+            subject_id=subject_id,
+            requested_by=admin_id,
+            holds=exc.holds,
+            note=body.note,
+        )
+        await db.commit()
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=erasure_open_records_detail(exc.holds),
+        ) from None
 
     req_status = STATUS_NOOP if result.already_erased else STATUS_COMPLETED
 
