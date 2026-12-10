@@ -251,3 +251,70 @@ async def test_a_session_store_that_cannot_answer_reads_as_not_the_accounts_own_
     f = two_workspace_clerk
     token = create_access_token(f["user_id"], f["b"].org_id, f["membership_b"])
     assert [w["slug"] for w in await _listed(realdb, "b", token)] == [realdb.info("b").slug]
+
+
+async def test_a_workspace_with_no_sign_in_page_configured_is_listed_without_a_link(
+    realdb, two_workspace_clerk, session_redis, monkeypatch
+):
+    """No tenant URL template for a workspace (the deployment sets none, and
+    the operator set none for it): the workspace is still listed, with a null
+    `sign_in_url`. b alone has an operator-set template, so only b links."""
+    f = two_workspace_clerk
+    monkeypatch.setattr(settings, "tenant_url_template", "")
+    token = await _sign_in(realdb, "a", f)
+
+    neither = await _listed(realdb, "a", token)
+    assert [(w["slug"], w["sign_in_url"]) for w in neither] == [
+        (realdb.info("a").slug, None),
+        (realdb.info("b").slug, None),
+    ]
+    assert all(set(w) == FIELDS for w in neither)
+
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, f["b"].org_id)
+        saved = dict(org.settings or {})
+        org.settings = {
+            **saved,
+            "brand": {
+                "tenant_url_template": "https://b.operator.example",
+                "tenant_url_template_operator_set": True,
+            },
+        }
+        await s.commit()
+    try:
+        assert [(w["slug"], w["sign_in_url"]) for w in await _listed(realdb, "a", token)] == [
+            (realdb.info("a").slug, None),
+            (realdb.info("b").slug, f"https://b.operator.example/login?email={quote(f['email'])}"),
+        ]
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, f["b"].org_id)
+            org.settings = saved
+            await s.commit()
+
+
+async def test_the_list_is_rate_limited_per_membership_not_per_account(
+    realdb, two_workspace_clerk, session_redis, monkeypatch
+):
+    """30 a minute, counted per membership: the account's session in a spends
+    a's budget to the end and is refused, while the same account's session in
+    b is still served (and has its own 30)."""
+    from app.api.memberships import MEMBERSHIP_LIST_RATE_LIMIT_PER_MINUTE
+
+    assert MEMBERSHIP_LIST_RATE_LIMIT_PER_MINUTE == 30
+    f = two_workspace_clerk
+    # Signed in first: sign-in has a budget of its own once the limiter is on.
+    token_a = await _sign_in(realdb, "a", f)
+    token_b = await _sign_in(realdb, "b", f)
+    monkeypatch.setattr(settings, "rate_limit_enabled", True)
+
+    async with _client_with(realdb, "a", token_a) as c:
+        on_a = [(await c.get("/api/auth/memberships")).status_code for _ in range(31)]
+        refused = await c.get("/api/auth/memberships")
+    assert on_a == [200] * 30 + [429]
+    assert refused.status_code == 429
+    assert refused.json()["detail"]["code"] == "rate_limited"
+
+    async with _client_with(realdb, "b", token_b) as c:
+        on_b = [(await c.get("/api/auth/memberships")).status_code for _ in range(31)]
+    assert on_b == [200] * 30 + [429]

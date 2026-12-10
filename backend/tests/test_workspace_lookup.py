@@ -19,6 +19,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import uuid
+from contextlib import asynccontextmanager
 from urllib.parse import quote
 
 import pytest
@@ -491,6 +492,90 @@ async def test_an_account_removed_from_its_home_is_mailed_the_workspace_it_still
     (msg,) = sent
     assert realdb.info("b").slug in msg.body_text
     assert realdb.info("a").slug not in msg.body_text
+
+
+@pytest.mark.asyncio
+async def test_the_mail_lists_at_most_the_cap_oldest_first(realdb, sent, account, monkeypatch):
+    """The mail is bounded at 50 workspaces. With the bound lowered to one, an
+    account in two is mailed its oldest only, in the one-workspace wording,
+    and the workspace left out records nothing."""
+    assert lookup_mod.MAX_WORKSPACES_LISTED == 50
+    user = await account()
+    await _join(realdb, user, "b")
+    monkeypatch.setattr(lookup_mod, "MAX_WORKSPACES_LISTED", 1)
+
+    resp = await _post(realdb, user.email)
+    await drain_detached()
+
+    assert resp.status_code == 200
+    (msg,) = sent
+    assert realdb.info("a").slug in msg.body_text
+    assert realdb.info("b").slug not in msg.body_text
+    assert realdb.info("b").slug not in (msg.body_html or "")
+    assert "more than one workspace" not in msg.body_text
+    assert len(await _lookup_rows(realdb, "a", user.id)) == 1
+    assert await _lookup_rows(realdb, "b", user.id) == []
+
+
+@asynccontextmanager
+async def _operator_template(realdb, key: str, template: str):
+    """Give workspace ``key`` a tenant URL template the operator set."""
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, realdb.info(key).org_id)
+        saved = dict(org.settings or {})
+        org.settings = {
+            **saved,
+            "brand": {
+                "tenant_url_template": template,
+                "tenant_url_template_operator_set": True,
+            },
+        }
+        await s.commit()
+    try:
+        yield
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, realdb.info(key).org_id)
+            org.settings = saved
+            await s.commit()
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_with_no_sign_in_page_configured_is_left_out_of_the_mail(
+    realdb, sent, account, monkeypatch, caplog
+):
+    """No tenant URL template for a workspace means no link to mail. That
+    workspace is left out, with no audit row and a warning that names the
+    workspace by id, never the address; with none linked, nothing is sent.
+    The HTTP answer is the same throughout."""
+    monkeypatch.setattr(settings, "tenant_url_template", "", raising=True)
+    caplog.set_level(logging.WARNING, logger=lookup_mod.__name__)
+    user = await account()
+    await _join(realdb, user, "b")
+    a, b = realdb.info("a"), realdb.info("b")
+
+    nothing = await _post(realdb, user.email)
+    await drain_detached()
+    assert nothing.status_code == 200
+    assert sent == []
+    assert await _lookup_rows(realdb, "a", user.id) == []
+    assert await _lookup_rows(realdb, "b", user.id) == []
+    assert str(a.org_id) in caplog.text and str(b.org_id) in caplog.text
+
+    caplog.clear()
+    async with _operator_template(realdb, "b", "https://b.operator.example"):
+        only_b = await _post(realdb, user.email)
+        await drain_detached()
+    assert only_b.status_code == 200 and only_b.json() == nothing.json()
+    (msg,) = sent
+    assert f"https://b.operator.example/login?email={quote(user.email)}" in msg.body_text
+    assert a.slug not in msg.body_text and a.slug not in (msg.body_html or "")
+    # One link, so the one-workspace wording.
+    assert "more than one workspace" not in msg.body_text
+    assert len(await _lookup_rows(realdb, "b", user.id)) == 1
+    assert await _lookup_rows(realdb, "a", user.id) == []
+    assert str(a.org_id) in caplog.text and str(b.org_id) not in caplog.text
+    assert user.email not in caplog.text
 
 
 @pytest.mark.asyncio

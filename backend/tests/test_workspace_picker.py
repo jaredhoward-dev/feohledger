@@ -243,6 +243,131 @@ async def test_one_workspace_keeps_its_single_link(realdb, links, third):
     assert detail["params"] == {"sign_in_url": _link(realdb, "b", email), "workspaces": []}
 
 
+async def test_a_workspace_with_no_sign_in_page_configured_is_not_offered(
+    realdb, two_workspace_clerk, third, monkeypatch
+):
+    """The picker is a list of links. With no tenant URL template there is no
+    page to send anyone to, so a workspace without one is left out rather than
+    listed with an empty link; the refusal keeps its code and its shape."""
+    f = two_workspace_clerk
+    monkeypatch.setattr(settings, "tenant_url_template", "", raising=True)
+
+    none_linked = await _login(realdb, third, f["email"])
+    assert none_linked.status_code == 403
+    detail = none_linked.json()["detail"]
+    assert detail["code"] == "wrong_workspace"
+    assert detail["params"] == {"sign_in_url": None, "workspaces": []}
+
+    # One workspace, no template: no link either, and the same shape.
+    sole = await _login(realdb, third, realdb.email("b", "ap_manager"))
+    assert sole.status_code == 403
+    assert sole.json()["detail"]["code"] == "wrong_workspace"
+    assert sole.json()["detail"]["params"] == {"sign_in_url": None, "workspaces": []}
+
+    # b alone has a template (operator-set): b alone is offered.
+    brand = {
+        "tenant_url_template": "https://b.operator.example",
+        "tenant_url_template_operator_set": True,
+    }
+    async with _org_settings(realdb, "b", brand=brand):
+        r = await _login(realdb, third, f["email"])
+    assert r.json()["detail"]["params"] == {
+        "sign_in_url": None,
+        "workspaces": [
+            {
+                "name": (await _org(realdb, "b")).name,
+                "sign_in_url": f"https://b.operator.example/login?email={quote(f['email'])}",
+            }
+        ],
+    }
+
+
+# ---------------------------------------------------------------------------
+# A page that names its workspace by Host alone (a vanity domain)
+# ---------------------------------------------------------------------------
+
+
+async def _login_on_host(realdb, host: str, email: str, password: str = PASSWORD):
+    """Sign in on a vanity-domain page: the workspace is named by ``Host``
+    and no ``X-Tenant-Slug`` is sent."""
+    async with realdb.client(key="a", role=None) as c:
+        del c.headers["X-Tenant-Slug"]
+        c.headers["Host"] = host
+        return await c.post("/api/auth/login", json={"email": email, "password": password})
+
+
+async def _name_by_host(realdb, slug: str, host: str) -> None:
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Organization)
+            .where(Organization.slug == slug)
+            .values(settings={"brand": {"custom_domains": [host]}})
+        )
+        await s.commit()
+
+
+async def test_a_page_named_by_host_alone_gets_the_same_picker(
+    realdb, two_workspace_clerk, links, third
+):
+    """The same refusal, list and audit row whether the page names its
+    workspace by `X-Tenant-Slug` or, on a vanity domain, by its Host."""
+    f = two_workspace_clerk
+    host = f"ap.{third}.example"
+    await _name_by_host(realdb, third, host)
+    before = len(await _failure_rows(realdb, "a", f["email"]))
+
+    by_slug = await _login(realdb, third, f["email"])
+    by_host = await _login_on_host(realdb, f"{host.upper()}:443", f["email"])
+
+    assert by_host.status_code == by_slug.status_code == 403
+    assert by_host.json() == by_slug.json()
+    assert [w["sign_in_url"] for w in by_host.json()["detail"]["params"]["workspaces"]] == [
+        _link(realdb, "a", f["email"]),
+        _link(realdb, "b", f["email"]),
+    ]
+    # Both are the account's rows, naming the same attempted workspace.
+    rows = await _failure_rows(realdb, "a", f["email"], before)
+    assert [(row["reason"], row["attempted_workspace"]) for row in rows] == [
+        ("wrong_workspace", third),
+        ("wrong_workspace", third),
+    ]
+
+    # A wrong password on that host gets the answer it gets anywhere.
+    wrong = await _login_on_host(realdb, host, f["email"], "not-the-password")
+    assert wrong.status_code == 401
+    assert wrong.json() == {"detail": "Invalid credentials"}
+
+    # One workspace: its single link, as by slug.
+    sole = realdb.email("b", "ap_manager")
+    assert (await _login_on_host(realdb, host, sole)).json() == (
+        await _login(realdb, third, sole)
+    ).json()
+
+
+async def test_a_host_no_workspace_registered_names_no_page(realdb, two_workspace_clerk, links):
+    """A Host that is nobody's vanity domain names no workspace, so the
+    request is the API client's: two workspaces and none named."""
+    f = two_workspace_clerk
+    r = await _login_on_host(realdb, "ap.nobody.example", f["email"])
+    assert r.status_code == 400
+    assert r.json()["detail"]["code"] == "workspace_required"
+
+
+async def test_a_members_own_vanity_host_signs_in_to_that_workspace(
+    realdb, two_workspace_clerk, session_redis
+):
+    from app.utils import jwt_hs256
+
+    f = two_workspace_clerk
+    host = f"ap.{uuid.uuid4().hex[:8]}.example"
+    async with _org_settings(realdb, "b", brand={"custom_domains": [host]}):
+        r = await _login_on_host(realdb, host, f["email"])
+    assert r.status_code == 200, r.text
+    claims = jwt_hs256.decode(r.json()["access_token"])
+    assert claims["org"] == str(f["b"].org_id)
+    assert claims["mid"] == str(f["membership_b"])
+
+
 # ---------------------------------------------------------------------------
 # Whose audit trail a failure is written to (decisions §NEW-A-4)
 # ---------------------------------------------------------------------------
