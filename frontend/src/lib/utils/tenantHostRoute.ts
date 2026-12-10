@@ -77,9 +77,12 @@ export function tenantHostRoute(s: TenantHostState): TenantHostAction {
 
 	// The workspace switcher's link into a workspace this browser is already
 	// signed in to (`/login?resume=1`, decisions §741): no form, straight
-	// in. The session is this origin's own stored one, and it has just loaded
-	// its account against this host's workspace (`userLoaded`), so nothing
-	// crosses from the workspace the visitor came from. The destination is
+	// in. Nothing crosses from the workspace the visitor came from: a session
+	// is stored per origin, so the one used here is this host's own. That
+	// the account has loaded (`userLoaded`) does not show the session is for
+	// this workspace, because the profile call does not read the workspace;
+	// every workspace-scoped call does, and refuses a session issued for
+	// another one, so a mismatched session opens nothing. The destination is
 	// the validated same-origin `next`, else the dashboard. A bare `/login`
 	// keeps showing the form: a signed-in visitor may be there to sign in as
 	// someone else.
