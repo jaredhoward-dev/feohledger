@@ -40530,3 +40530,176 @@ a workspace that ended the person, in its old rows, as the person's own
 rename would be.
 
 Tests: `backend/tests/test_shared_account_guard.py`.
+
+## 763. A former member's rows keep the address the workspace recorded when they went; an erased person stays unnamed (#614; amends §734)
+
+§734 names a person beside a workspace's rows only while the account holds a
+membership there. A removed member whose account another workspace still uses
+therefore showed in the auditor export and the per-invoice trail as an id
+alone, as a deleted sole member always had. Those two readers exist to answer
+"who approved this", and a firm that rotates staff off a client would have
+read every past approval as an id.
+
+- **The workspace's own removal row answers.** `user.deleted` and
+  `user.left_workspace` already record, in this workspace's own trail, the
+  address the person had here. `member_names.former_member_addresses` reads
+  the latest such row for an actor `member_names` did not answer for, and
+  the export (JSON, CSV, PDF) and `GET /api/audit/invoice/{id}` show that
+  address in the actor's e-mail field.
+- **Never the account.** The row was written when the person went, so
+  nothing they do in another workspace changes what this one shows, and the
+  answer says nothing about whether the account lives on elsewhere.
+- **No name.** The removal row holds none, and none is added.
+- **An erased person stays unnamed.** An id this workspace has a record of
+  erasing gets no address: a completed erasure in its request history, or
+  the `auth.account.erased` row it is sent when the person deletes their own
+  account. Order is not weighed, so someone erased here, added again and
+  removed again stays unnamed, which errs toward showing less.
+- **A current member is never answered from an old row.** Their address is
+  the account's.
+
+Rejected:
+
+- *Reading the account for a former member.* It would show a later change of
+  name or address made for another workspace, and would differ between a
+  sole and a shared account.
+- *Storing the name on the removal row from now on.* A second copy of a name
+  for the erasure to find; the address identifies the approver.
+- *The same fallback on the signature reports, the operational log and the
+  audit summary.* They print a name only and are unchanged.
+
+Consequences: an old approval by someone who has left reads as their address
+in the export and the trail; one by someone erased reads as the id. The
+marker for a person's own deletion is written best effort after its commit;
+if that write fails, a workspace that had removed them earlier keeps showing
+the address its removal row holds (`backend/docs/privacy.md`). Tests:
+`backend/tests/test_member_names.py`.
+
+## 764. `GET /api/auth/me` carries the profile PATCH's own verdict, and the profile form shows who can change the name instead of a Save that would be refused (#614; applies §757 to the form)
+
+§757 refuses a change of the account's name or language from any session a
+workspace's sign-in provider opened. The web form still offered Save to those
+sessions, and the refusal told a person with no password to sign in with
+one.
+
+- **One boolean, the PATCH's predicate.** `/auth/me` adds
+  `account_profile_editable`, computed by
+  `api/auth._may_change_account_profile`, the function `PATCH /auth/me`
+  refuses on. A provider-opened session reads `false` on every account, so
+  the flag says no more about the account's other workspaces than the
+  refusal already did; only a session that proved the password can see the
+  two password cases differ, as before. The schema default is `true`: an
+  older server's response reads as editable and the PATCH still refuses.
+- **Three sentences, each true for its case**
+  (`frontend/src/lib/utils/accountProfile.ts`). No password at all: the name
+  is the workspace's to manage, ask an administrator; where another
+  workspace also has the person, nobody can change it yet. A password this
+  workspace does not accept: ask an administrator here, or sign in with the
+  password where it is accepted. A usable password: sign in again with it.
+  The name moves to the read-only facts; there is no field and no Save.
+- **The refusal sentence no longer assumes a password**, and the admin-side
+  refusal for a shared account says what the person can change themselves
+  and that the address cannot be changed while the account is shared.
+
+Rejected:
+
+- *Deriving the lock on the client from `has_password` and the SSO flags.* A
+  copy of a server rule; it had already drifted once (§201).
+- *Publishing the session's sign-in method.* More than the form needs.
+- *Letting a provider-opened session rename a sole account.* §757 rejected
+  it: the answer would say whether the account has another workspace.
+
+Consequences: a person who signs in only through an identity provider sees
+their name as a fact, with who can change it. Someone in that position whose
+account two workspaces use still has no route (`docs/followups.md`). Tests:
+`backend/tests/test_account_profile_proof.py`,
+`frontend/src/lib/utils/accountProfile.test.ts`,
+`frontend/tests-e2e/auth/profile-account-proof.spec.ts`.
+
+## 765. A deferred erasure is closed by the erasure that answers it, with no schema change, and the admin page says what it waits on (#614; completes §754)
+
+§754 records an erasure that open records hold as a `deferred` request.
+Nothing ever closed that row: after the erasure went through, the history
+showed "Waiting on open records" beside "Completed" for good, and the row
+itself said neither what it was waiting on nor what to do.
+
+- **Closed in the erasure's own transaction.** The request that completes
+  (an admin's, or the person's own account deletion) sets every `deferred`
+  erasure row of that person in the workspace to `superseded`, with
+  `completed_at` the moment of the erasure
+  (`privacy_erasure.settle_deferred_erasures`). `record_counts` keeps what
+  had held it. The erasure's `privacy.erasure` audit row names how many it
+  closed (`deferred_requests_closed`); a closed request gets no audit row of
+  its own, since the erasure is the event.
+- **No migration.** `data_subject_requests.status` is a free string and
+  `completed_at` already existed; `superseded` is a new value of the first.
+- **The person's own deletion closes the deferral it left in each workspace
+  that had ended them**, on that workspace's database, after its own commit
+  and best effort: the account is already erased, and a history row must not
+  fail the response that says so.
+- **The page explains the newest deferral of each person**: the held kinds
+  with their counts from the stored record, how each kind is cleared (the
+  wording of `backend/docs/privacy.md`), and a retry that reopens the same
+  confirm-then-act erasure addressed by account id. A superseded row reads
+  "Carried out later".
+- **A hold no admin action clears is named as one.** A payment run that
+  failed or was partly paid has no cancel route; the page says so on that
+  line. No lapse and no override is built: that stays the owner's decision
+  (`docs/followups.md`).
+- **A former member can be found.** The history shows the whole account id
+  with a copy control, the audit console shows it whole on the row that
+  removed them, and the form's hint says so.
+
+Rejected:
+
+- *Deleting the deferred row.* It is the record that the request was made
+  and when, which the controller's deadline runs from.
+- *Marking it `completed`.* The history would count two erasures.
+- *A new `closed_by` column.* The erasure's audit row carries the link; a
+  column would have needed a migration for a display nicety.
+
+Consequences: an auditor reading the history sees each request answered. A
+deferral in another workspace whose best-effort close failed stays
+`deferred` there, and a retry on it answers as the idempotent no-op and
+closes it there. Tests: `backend/tests/test_erasure_open_records.py`,
+`frontend/src/lib/types/privacy.test.ts`,
+`frontend/tests-e2e/admin/privacy.spec.ts`.
+
+## 766. A refused delete says what applies to that person, and an erased person holds no role (#614; follows §738 and §754)
+
+Two places where the roster and the rules behind it disagreed.
+
+- **Guard order.** `DELETE /api/admin/users/{id}` and each row of the bulk
+  delete now answer the owner refusal and the last-admin refusal before the
+  open-records one. The open-records refusal advises deactivating, and
+  neither the owner nor the last active admin can be deactivated, so they
+  were being sent to a second refusal. The reference counts are still read
+  before those guards take their locks, and answered after.
+- **Every cause at once.** A bulk row's `references` already carried the
+  assignment counts and the open records together; the web now lists both
+  instead of the first it found, in a dialog that stays open and offers
+  "Deactivate instead" for anyone still active. A single refused delete
+  opens the same dialog.
+- **An erasure takes the role grants with it.** Erasing a person only this
+  workspace has keeps the tombstone's membership row (§738) and used to keep
+  its `user_roles` rows. A custom role they held then answered "assigned to
+  1 user" with nobody on the roster and no id an admin could edit. The grants
+  are now removed, uncounted, as `remove_membership` removes them for a
+  shared person, so the two erasures still answer alike.
+- **`DELETE /api/admin/roles/{id}` counts holders as the roster does.** A
+  grant left on a tombstone by an earlier erasure does not hold the role and
+  is removed with it. A grant made to a member between the count and the
+  delete still fails the role's foreign key, as it always did.
+
+Rejected:
+
+- *Counting the removed grants on the erasure's response.* The shared branch
+  does not, and a number on one branch only would tell the admin which kind
+  of account it was.
+- *A data migration to clear old tombstones' grants.* The role delete clears
+  them when it matters, and nothing else reads them.
+
+Consequences: an owner or last admin with open records is told to transfer
+ownership or make someone else an admin first. Tests:
+`backend/tests/test_erasure_open_records.py`,
+`backend/tests/test_roster_after_erasure.py`.
