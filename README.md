@@ -2,6 +2,8 @@
 
 Full-stack accounts payable management application built with SvelteKit, FastAPI, and PostgreSQL.
 
+**Website:** [feohledger.com](https://feohledger.com) · [Pricing](https://feohledger.com/pricing) · [For bookkeeping firms](https://feohledger.com/bookkeeping-firms)
+
 ## Quick Start
 
 ```bash
