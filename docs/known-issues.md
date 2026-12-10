@@ -5,10 +5,14 @@ names the root cause, the evidence, blast radius, and a recommended fix
 approach — this is a staging area for real problems, not a place to let them
 go stale. See root `CLAUDE.md` guard rail 6 (no dangling deferred findings).
 
-**Three entries are open**: an out-of-office delegation that cannot stand in on an `all`-mode level (found
+**Four entries are open**: deleting or erasing a sole member and re-adding
+the address sheds their segregation-of-duties history (found 2026-12-10,
+directly below), the Spanish payment-runs Status cell that overflows with two
+badges (found 2026-12-08), an out-of-office delegation that cannot stand in on an `all`-mode level (found
 2026-11-24),
-the legal-contents smooth-scroll race directly below,
-and the `payments/` local-e2e flake near the bottom. The `all`-mode
+and the `payments/` local-e2e flake near the bottom. (This line said "three"
+and named the legal-contents smooth-scroll race, struck on 2026-11-28, in
+place of the Spanish cell, which was open and uncounted.) The `all`-mode
 approval-chain segregation deadlock was struck on 2026-11-28 (decisions §606)
 and sits struck in place. The e2e cleanup race
 (`deleteInvoicesWhere`), found 2026-10-05, was struck on 2026-11-25 (decisions
@@ -41,7 +45,7 @@ this note has now warned about twice. Two defects were **fixed on 2026-09-17**:
 the `/organization` 320px reflow defect (issue #432), along with six more routes
 that failed the same criterion and had no entry at all because nothing measured
 them; and the local-e2e `alembic` drift, which now has a pre-run guard that
-refuses to start against a stale database. Twenty-seven of the thirty-one `##`
+refuses to start against a stale database. Twenty-nine of the thirty-three `##`
 entries are now `~~struck-through~~` resolved stubs. (This line said "the other
 fifteen" while the file held fifteen struck in total, the two above included,
 later "seventeen of the twenty-four" while nineteen were struck, and then
@@ -67,6 +71,56 @@ goes to [followups.md](followups.md). Reasoning behind a deliberate design call
 goes to [decisions.md](decisions.md).
 
 ---
+
+## Deleting or erasing a sole member, then re-adding the address, sheds their segregation-of-duties history
+
+**Found:** 2026-12-10, by the money-path review of #614's per-workspace
+controls (PR #864, decisions §736). **Not caused by that work:** it predates
+multi-workspace membership, which neither introduced nor widened it.
+
+**Root cause.** Every segregation-of-duties set is a set of **account ids** on
+the workspace's own rows: `Invoice.uploaded_by_id` ∪ `segregation_actor_ids`,
+the recorder of a goods receipt or a manual inspection, the approvers, and a
+flag's raiser. `DELETE /api/admin/users/{id}` for a person whose account only
+this workspace uses deletes the account row. Erasing such a person tombstones
+the account, and since §738 the tombstone is unreachable by id. In both cases
+adding the same address again creates a **new account id**, which appears in
+none of those sets. The person can then approve an invoice they uploaded,
+approve against a receipt they recorded, or clear a hold they raised. The
+delete's own 409 (`_user_reference_counts`) refuses while the person has open
+invoice assignments, pending approval steps or a place in an active workflow's
+approvers; uploader, recorder and raiser references are deliberately not
+counted there, because they are history that must survive the person.
+
+A person whose account another workspace also uses is not affected: removing
+and re-adding them gives a new membership on the same account id, and
+`test_membership_controls_per_workspace.py` pins that the refusal survives.
+
+**Evidence.** Read, not reproduced by a test: `api/admin._delete_member`
+(account deleted when no other workspace holds a membership),
+`services/privacy_erasure.erase_user` (sole branch), and every comparison in
+`services/approval_chain.py` and `services/exception_lifecycle.py` being by
+account id.
+
+**Blast radius.** A segregation bypass that needs a second person: someone
+with `user.manage` must delete (or an admin must erase) the member and add
+them back, and the trail keeps the `user.deleted` or `privacy.erasure` row and
+the new account's creation. It is collusion, or a careless off-boarding and
+re-hire, not something one person can do alone. Only invoices, receipts,
+inspections and flags the person touched before the delete are exposed.
+
+**Recommended fix.** Keep the id. Make the delete of a sole member a
+tombstone (the account row stays, switched off, identity cleared, as erasure
+already does) and have re-adding the same address to the same workspace
+re-activate that row, so the account id and its history survive; an erasure
+then needs the address kept as a salted hash on the tombstone for the same
+match, which is a privacy call to record in `docs/decisions.md`. The smaller
+alternative: refuse the delete or erasure while an unpaid invoice, a live
+receipt or an open payment-blocking flag names the person in any segregation
+set, with a coded refusal that says which. Either way, a realdb test that
+deletes, re-adds and attempts the approval. Trigger: before the first
+customer with more than one approver relies on segregation of duties, or the
+next change to `_delete_member`.
 
 ## The Spanish payment-runs Status cell overflows with two badges
 

@@ -357,6 +357,14 @@ env:
   # route 76 /payments, then /organization 72; marketing 9), largest chunk
   # 98 (the main catalogue). Next trims: /payments (GenerateCardsModal and
   # the record-payment fields are static imports), then the shell.
+  # 2026-12-10 — no ceiling change. PR #864's workspace switcher (#614)
+  # measured 481 KB before trimming, 153 bytes over. The membership store
+  # and the switcher became lazy chunks, and LegalAcceptStep left the shell
+  # for a chunk of its own (decisions §739, §745): shell 212,443 → 209,373
+  # bytes. Measured locally with #865 merged in: gated 478 KB of 480
+  # (489,106 bytes; shell 205, heaviest route 76 /payments, then
+  # /organization 72; the new workspaces slice 2), largest chunk 98 (the
+  # main catalogue, 99,707 bytes). Next trims: unchanged.
   MAX_TOTAL_KB: 480
   MAX_LARGEST_CHUNK_KB: 100
 
