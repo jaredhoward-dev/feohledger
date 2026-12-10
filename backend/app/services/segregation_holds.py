@@ -136,7 +136,7 @@ CONSULTED: tuple[str, ...] = (
     "services.expense_controls:report_segregation_refusal",
     "services.approval_chain:violates_segregation",
     "services.procurement_controls:requisition_approve_refusal",
-    "api.vendors:change_request_approve_refusal",
+    "services.vendor_change_controls:change_request_approve_refusal",
     "services.sanctions_adjudication:segregation_actors",
     "services.sanctions_adjudication:unblock_refusal",
 )
@@ -534,7 +534,6 @@ async def _vendor_reviews(session: AsyncSession, tally: _Tally) -> None:
     whose match they adjudicated."""
     from fastapi import status as http_status
 
-    from app.api.vendors import change_request_approve_refusal
     from app.models.vendor import Vendor
     from app.models.vendor_change_request import VendorChangeRequest
     from app.services.sanctions_adjudication import (
@@ -543,6 +542,7 @@ async def _vendor_reviews(session: AsyncSession, tally: _Tally) -> None:
         segregation_actors,
         unblock_refusal,
     )
+    from app.services.vendor_change_controls import change_request_approve_refusal
 
     requests = (
         (
