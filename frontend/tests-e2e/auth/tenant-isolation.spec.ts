@@ -294,9 +294,15 @@ test.describe('signing in on another workspace’s page', () => {
 			.locator('.login-form [role="status"]')
 			.filter({ has: page.locator('.info') });
 		await expect(status).toHaveAttribute('aria-live', 'polite');
-		await expect(status.locator('.info')).toHaveText(
+		await expect(status.locator('.info > span')).toHaveText(
 			"You were signed out because your session belonged to a different workspace. Sign in here, or on your own workspace's page."
 		);
+		// The notice names no workspace: with no session and no password yet,
+		// the mailbox is the one way to learn where the account belongs (#614).
+		await expect(
+			status.locator('.info').getByRole('link', { name: /Email me my workspace address/ })
+		).toBeVisible();
+		await expect(page.getByTestId('workspace-picker')).toHaveCount(0);
 		await expect(loginError(page)).toHaveCount(0);
 		expect(await page.evaluate(() => localStorage.getItem('auth_token'))).toBeNull();
 

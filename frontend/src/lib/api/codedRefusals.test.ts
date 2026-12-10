@@ -304,6 +304,42 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('wrong_workspace', { sign_in_url: 'not a url' }, enT)).toBe(noLink);
 	});
 
+	it('introduces the list when a wrong-workspace refusal names workspaces to choose from', () => {
+		const choose =
+			"Your account isn't in this workspace. It belongs to the workspaces below. Choose one to sign in there.";
+		const workspaces = [
+			{ name: 'Acme Corp', sign_in_url: 'https://acme.feohledger.com/login' },
+			{ name: 'Globex', sign_in_url: 'https://globex.feohledger.com/login' }
+		];
+		const text = codedRefusalText('wrong_workspace', { sign_in_url: null, workspaces }, enT);
+		expect(text).toBe(choose);
+		// The names and links are the page's list, never the sentence's.
+		expect(text).not.toContain('Acme');
+		expect(text).not.toContain('https://');
+		// An empty list, or one with nothing that can be linked, is today's notice.
+		const noLink =
+			"This account belongs to a different workspace. Sign in on that workspace's own page.";
+		expect(codedRefusalText('wrong_workspace', { sign_in_url: null, workspaces: [] }, enT)).toBe(
+			noLink
+		);
+		expect(
+			codedRefusalText(
+				'wrong_workspace',
+				{ sign_in_url: null, workspaces: [{ name: 'X', sign_in_url: 'javascript:alert(1)' }] },
+				enT
+			)
+		).toBe(noLink);
+		// One membership keeps the single link (decisions §288): `workspaces` is
+		// always present, and empty there.
+		expect(
+			codedRefusalText(
+				'wrong_workspace',
+				{ sign_in_url: 'https://acme.feohledger.com/login', workspaces: [] },
+				enT
+			)
+		).toBe('This account belongs to another workspace, acme.feohledger.com. Sign in there instead.');
+	});
+
 	it('points a signup for an address that has an account at that workspace', () => {
 		const url = 'https://example-co.feohledger.com/login?email=a%40example.com';
 		expect(codedRefusalText(SIGNUP_EMAIL_HAS_WORKSPACE, { sign_in_url: url }, enT)).toBe(
@@ -1857,6 +1893,43 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 				expect(out, `${locale} ${code}`).toBeTruthy();
 				expect(out).not.toBe('server English');
 			}
+		}
+	});
+
+	it('states the membership and account-proof refusals in every shipped locale', () => {
+		// The backend's literals: a rename on either side fails here.
+		expect(backendSource('services/memberships.py')).toContain(
+			'MEMBERSHIP_ENDED = "membership_ended"'
+		);
+		expect(backendSource('api/auth.py')).toContain(
+			'ACCOUNT_PROOF_REQUIRED = "account_proof_required"'
+		);
+		expect(backendSource('api/auth.py')).toContain('WORKSPACE_REQUIRED = "workspace_required"');
+		for (const code of ['membership_ended', 'account_proof_required', 'workspace_required']) {
+			for (const [locale, messages] of LOCALES) {
+				const out = localizeApiDetail(
+					detail(code),
+					translator(messages as Record<string, string>, locale)
+				);
+				expect(out, `${locale} ${code}`).toBeTruthy();
+				expect(out, `${locale} ${code}`).not.toBe('server English');
+			}
+		}
+		for (const [locale, messages] of LOCALES) {
+			const out = localizeApiDetail(
+				{
+					code: 'wrong_workspace',
+					message: 'server English',
+					params: {
+						sign_in_url: null,
+						workspaces: [{ name: 'Globex', sign_in_url: 'https://globex.feohledger.com/login' }]
+					}
+				},
+				translator(messages as Record<string, string>, locale)
+			);
+			expect(out, locale).toBeTruthy();
+			expect(out, locale).not.toBe('server English');
+			expect(out, locale).not.toContain('Globex');
 		}
 	});
 

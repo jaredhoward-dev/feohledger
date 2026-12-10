@@ -421,8 +421,6 @@ export const messages = {
 	'authRefusal.delegationDelegateCannotApprove': "Diese Person darf keine Rechnungen freigeben, daher könnten an sie gesendete Freigaben nie bearbeitet werden. Wählen Sie jemanden, der freigeben darf.",
 
 	'profile.sessions.heading': 'Angemeldete Geräte',
-	'profile.sessions.hint':
-		'Alle Browser und Apps, die derzeit bei Ihrem Konto angemeldet sind. Wenn Sie eines nicht erkennen — oder sich auf einem Gerät angemeldet haben, das Sie nicht mehr besitzen — melden Sie es hier ab. Es verliert sofort seine Gültigkeit.',
 	'profile.sessions.loadFailed':
 		'Ihre Sitzungen konnten nicht geladen werden, daher können wir nicht sagen, was derzeit angemeldet ist.',
 	'profile.sessions.unknownDevice': 'Unbekanntes Gerät',
@@ -431,10 +429,9 @@ export const messages = {
 	'profile.sessions.lastRenewed': "Zuletzt verlängert {date}",
 	'profile.sessions.signOut': 'Abmelden',
 	'profile.sessions.confirmSignOut': 'Abmelden bestätigen',
-	'profile.sessions.signOutOthers': 'Überall sonst abmelden',
+	'profile.sessions.signOutOthers': "Andere Sitzungen in diesem Workspace abmelden",
 	'profile.sessions.confirmSignOutOthers':
 		'Bestätigen — {n, plural, one {# andere Sitzung} other {# andere Sitzungen}} abmelden',
-	'profile.sessions.none': 'Es sind keine weiteren Sitzungen angemeldet.',
 	'profile.sessions.revoked': 'Gerät abgemeldet',
 	'profile.sessions.revokeFailed': 'Gerät konnte nicht abgemeldet werden',
 	'profile.sessions.revokedOthers':

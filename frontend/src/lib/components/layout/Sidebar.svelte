@@ -1,11 +1,12 @@
 <script lang="ts">
 	import { page } from '$app/state';
 	import { afterNavigate } from '$app/navigation';
-	import { tick } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import { sidebar } from '#lib/stores/sidebar.svelte.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import { brand } from '#lib/stores/brand.svelte.ts';
 	import { entityStore } from '#lib/stores/entity.svelte.ts';
+	import type { workspaces as WorkspacesStore } from '#lib/stores/workspaces.svelte.ts';
 	import EntitySwitcher from '#lib/components/layout/EntitySwitcher.svelte';
 	import NotificationBell from '#lib/components/layout/NotificationBell.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
@@ -27,6 +28,27 @@
 	// itself for single-entity tenants — see EntitySwitcher).
 	$effect(() => {
 		entityStore.ensureLoaded();
+	});
+
+	// The account's workspaces, read once per sign-in (never per page:
+	// decisions §714, §NEW-D-1), so the switcher appears only for an account
+	// with somewhere to switch to. The store is a lazy chunk, as the switcher
+	// is: neither is in the bundle every page downloads. Untracked: the store's
+	// own state must not re-run this, or a failed read would retry in a loop.
+	let workspaces = $state.raw<typeof WorkspacesStore | null>(null);
+	$effect(() => {
+		if (!auth.user?.id) return;
+		untrack(() => {
+			import('#lib/stores/workspaces.svelte.ts').then(
+				(mod) => {
+					workspaces = mod.workspaces;
+					void mod.workspaces.ensureLoaded();
+				},
+				// The chunk did not arrive: no switcher on this page load. The
+				// profile's card still lists the workspaces.
+				() => undefined
+			);
+		});
 	});
 	let showProfile = $state(false);
 	let profileBtn = $state<HTMLButtonElement | null>(null);
@@ -95,7 +117,14 @@
 		// flush, after every listener has seen this event.
 		// Popup TRIGGERS only (`aria-haspopup`), so a future `aria-expanded` on
 		// the panel's own toggle cannot match and lock the overlay open.
-		if (overlay && !panel?.querySelector('[aria-haspopup][aria-expanded="true"]')) closeOverlay();
+		// The workspace switcher is a disclosure, so it marks itself instead.
+		if (
+			overlay &&
+			!panel?.querySelector(
+				'[aria-haspopup][aria-expanded="true"], [data-popup-trigger][aria-expanded="true"]'
+			)
+		)
+			closeOverlay();
 	}
 
 	// Role/permission checks bound to the auth store; reads reactive state so
@@ -155,6 +184,15 @@
 		</div>
 		<NotificationBell {collapsed} />
 	</div>
+
+	<!-- Only for an account that belongs to several workspaces, and a lazy
+	     chunk: everyone else downloads and sees nothing (§NEW-D-1). It sits
+	     above the entity switcher because a workspace contains its entities. -->
+	{#if workspaces?.several}
+		{#await import('#lib/components/layout/WorkspaceSwitcher.svelte') then { default: WorkspaceSwitcher }}
+			<WorkspaceSwitcher {collapsed} />
+		{/await}
+	{/if}
 
 	<EntitySwitcher {collapsed} />
 
@@ -621,6 +659,7 @@
 	}
 
 	.nav-group-divider {
+		flex-shrink: 0;
 		height: 1px;
 		background: var(--border);
 		margin: 8px 10px;
@@ -630,6 +669,11 @@
 	.nav-item {
 		position: relative;
 		display: flex;
+		/* Never squeezed: `.nav-main` scrolls when the list is taller than the
+		   rail. A row is `overflow: hidden`, so without this a short screen
+		   shrank every row instead (21.8px tall at 320×640 for an admin's
+		   fourteen rows), under the 24px target minimum (WCAG 2.5.8). */
+		flex-shrink: 0;
 		align-items: center;
 		gap: 10px;
 		padding: 9px 10px;

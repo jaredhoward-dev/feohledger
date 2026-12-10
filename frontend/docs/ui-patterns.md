@@ -1918,6 +1918,24 @@ inherit it for free. Reuse these; don't re-solve them per page.
   trigger's name is "Profile and account" (a disclosure, not a menu). Guard:
   `tests-e2e/smoke/sidebar.spec.ts` (both directions, axe in the collapsed
   rail in both themes).
+- **A list of places to go is a disclosure of links, not a menu** — the
+  sidebar's workspace switcher (`layout/WorkspaceSwitcher.svelte`). Each
+  other workspace is an `<a href>` to that workspace's own sign-in page, so
+  the trigger states `aria-expanded` only (no `aria-haspopup="menu"`, which
+  promises menu items and arrow keys; `ui/MenuButton` is for actions). The
+  panel follows the trigger in the DOM, so Tab walks into it; Escape closes
+  it and returns focus to the trigger; a click outside or focus leaving
+  closes it without moving focus (2.4.11, as the profile disclosure). The
+  current workspace is a plain row with `aria-current`. Its trigger carries
+  `data-popup-trigger`: the narrow-screen overlay's Escape handler lets an
+  open popup inside the sidebar take the first press, and finds one by
+  `[aria-haspopup]` or by that attribute, so any further disclosure added to
+  the sidebar must carry it too. In the 60px rail the
+  panel is wider than the rail and held inside the viewport, 320px included.
+  It must stay distinguishable from the entity switcher beneath it, in
+  words and in shape: "Workspace" over a plain row that opens links, against
+  "Entity" over a bordered picker that opens options. Guard:
+  `tests-e2e/auth/workspace-switcher.spec.ts`.
 - **De-emphasised rows** (`.row-muted`, app.css; WCAG 1.4.3) — a paused
   subscription, a revoked API key, a deactivated user. Put
   `class:row-muted` on the `<tr>`; the shared rule colours its non-actions

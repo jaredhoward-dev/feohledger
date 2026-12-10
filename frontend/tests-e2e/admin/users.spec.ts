@@ -280,7 +280,7 @@ test.describe('/admin user lifecycle', () => {
 		}
 	});
 
-	test('Sign out everywhere asks to confirm, calls revoke-sessions and toasts', async ({
+	test('Sign out of this workspace asks to confirm, calls revoke-sessions and toasts', async ({
 		page
 	}) => {
 		const headers = await authedTenantHeaders(page);
@@ -304,7 +304,7 @@ test.describe('/admin user lifecycle', () => {
 			});
 
 			// First click only arms the action — no request yet.
-			await row.getByRole('button', { name: 'Sign out everywhere', exact: true }).click();
+			await row.getByRole('button', { name: 'Sign out of this workspace', exact: true }).click();
 			const armed = row.locator('button.row-action.variant-danger.armed');
 			await expect(armed).toHaveText('Confirm');
 			expect(revokeCalls).toBe(0);
@@ -321,11 +321,11 @@ test.describe('/admin user lifecycle', () => {
 			expect(await resp.json()).toEqual({ revoked: 0 });
 
 			await expect(
-				page.locator('.toast .toast-text', { hasText: 'Revoke Me was not signed in anywhere' })
+				page.locator('.toast .toast-text', { hasText: 'Revoke Me was not signed in to this workspace' })
 			).toBeVisible();
 			// The account itself is untouched.
 			await expect(row.locator('.status-dot')).toContainText('Active');
-			await expect(row.getByRole('button', { name: 'Sign out everywhere', exact: true })).toBeVisible();
+			await expect(row.getByRole('button', { name: 'Sign out of this workspace', exact: true })).toBeVisible();
 		} finally {
 			await deleteUser(page, created.id);
 		}
@@ -348,7 +348,7 @@ test.describe('/admin user lifecycle', () => {
 			await expect(row).toBeVisible();
 
 			// First click arms (no DELETE issued yet). By name: an active row
-			// carries a second danger action, "Sign out everywhere".
+			// carries a second danger action, "Sign out of this workspace".
 			await row.getByRole('button', { name: 'Remove from workspace', exact: true }).click();
 			await expect(row.locator('button.row-action.variant-danger.armed')).toHaveText('Confirm');
 

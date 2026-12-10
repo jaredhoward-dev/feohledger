@@ -2,6 +2,7 @@
 	import { apiErrorMessage } from '#lib/utils/apiError.ts';
 	import AuthShell from '#lib/components/auth/AuthShell.svelte';
 	import PasswordInput from '#lib/components/auth/PasswordInput.svelte';
+	import WorkspacePicker from '#lib/components/auth/WorkspacePicker.svelte';
 	import AuthBrandMark from '#lib/components/auth/AuthBrandMark.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 	import { auth } from '#lib/stores/auth.svelte.ts';
@@ -11,7 +12,14 @@
 	import { emailFromQuery } from '#lib/utils/prefillEmail.ts';
 	import { api, ApiError } from '#lib/api.ts';
 	import { loginNoticeKey, ownWorkspaceSignInUrl } from '#lib/api/sessionRejection.ts';
-	import { apexPage, getApiBase, getTenantSlug, hasTenantContext } from '#lib/tenant.ts';
+	import { pickerWorkspaces, type PickerWorkspace } from '#lib/utils/workspaces.ts';
+	import {
+		apexPage,
+		getApiBase,
+		getTenantSlug,
+		hasTenantContext,
+		isPlatformWorkspaceHost
+	} from '#lib/tenant.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { storageAvailable, storageSet } from '#lib/utils/safeStorage.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
@@ -20,6 +28,7 @@
 		nextFromParams,
 		postLoginTarget,
 		rememberNextForSso,
+		wantsResume,
 		withNext
 	} from '#lib/utils/postLoginRedirect.ts';
 
@@ -44,6 +53,11 @@
 	// The account's own sign-in page, when the server refused a sign-in made
 	// on another workspace's page (`wrong_workspace`, decisions §288).
 	let ownWorkspaceUrl = $state<string | null>(null);
+	// The workspaces that refusal names instead, when this password opens
+	// several: the picker (#614 Phase 4, decisions §NEW-A-2). Only ever set by
+	// a refusal that followed a correct password — nothing on this page lists
+	// a workspace before that, whatever brought the visitor here.
+	let pickerList = $state<PickerWorkspace[]>([]);
 	let loading = $state(false);
 	let ssoEnabled = $state(false);
 	let ssoProviderLabel = $state<string>('');
@@ -70,6 +84,21 @@
 	// The page the user was sent here from (the auth wall, an ended session),
 	// already validated as a same-origin path; `null` means the dashboard.
 	const next = $derived(nextFromParams(page.url.searchParams));
+
+	// Arrived from another workspace's switcher (`?resume=1`) with a session
+	// already stored for THIS origin: the root layout loads the account and
+	// carries the visitor in (`utils/tenantHostRoute.ts`, decisions §NEW-D-3),
+	// so the form is held back rather than flashed. If the account cannot be
+	// loaded the form comes back; a session the server refuses is cleared by
+	// `api.ts`, which also brings it back.
+	// The same test the layout forwards on (exactly `/login`, the marker, a
+	// session): whenever this holds the form back, a navigation is on its way.
+	const resuming = $derived(
+		page.url.pathname === '/login' &&
+			wantsResume(page.url.searchParams) &&
+			auth.loggedIn &&
+			auth.userStatus !== 'error'
+	);
 
 	// Typed as `MessageKey` pairs rather than built from a template literal:
 	// the catalogue's types are what turn a renamed or missing key into a
@@ -106,8 +135,13 @@
 		// that ran out while nobody was at the keyboard (the session keeper).
 		const noticeKey = loginNoticeKey(page.url.searchParams);
 		if (noticeKey) notice = m(noticeKey);
-		// Someone who just left this workspace needs another one's address.
-		noticeOffersLookup = noticeKey === 'auth.login.leftWorkspace';
+		// Someone who just left this workspace needs another one's address; so
+		// may someone whose session belonged to a different workspace. That
+		// notice names no workspace and lists none: there is no session and no
+		// password yet, so the mailbox is the only channel (#614 Security 4).
+		noticeOffersLookup =
+			noticeKey === 'auth.login.leftWorkspace' ||
+			noticeKey === 'auth.login.signedOutOtherWorkspace';
 		// A tenant is configured for at most one protocol; query both — at once,
 		// not one after the other — and render whichever is enabled. Both are
 		// non-fatal: a failed call leaves password sign-in, as before. On the
@@ -173,6 +207,7 @@
 		error = '';
 		notice = '';
 		ownWorkspaceUrl = null;
+		pickerList = [];
 		loading = true;
 		try {
 			const result = await auth.login(email, password);
@@ -187,10 +222,12 @@
 			goto(postLoginTarget(next));
 		} catch (err) {
 			error = apiErrorMessage(err, m('auth.login.failed'));
+			const wrongWorkspace = err instanceof ApiError && err.code === 'wrong_workspace';
+			// Several workspaces → the picker; one → its link (decisions §288);
+			// none the server will name → the lookup mail, as for any failure.
+			pickerList = wrongWorkspace ? pickerWorkspaces(err.params, isPlatformWorkspaceHost) : [];
 			ownWorkspaceUrl =
-				err instanceof ApiError && err.code === 'wrong_workspace'
-					? ownWorkspaceSignInUrl(err.params)
-					: null;
+				wrongWorkspace && pickerList.length === 0 ? ownWorkspaceSignInUrl(err.params) : null;
 		} finally {
 			loading = false;
 		}
@@ -230,7 +267,11 @@
 				     only; the URL lives in the link (codedRefusals `wrong_workspace`). -->
 				<div class="error">
 					<span>{error}</span>
-					{#if ownWorkspaceUrl}
+					{#if pickerList.length > 0}
+						<!-- The picker: each a full navigation to that workspace's own
+						     sign-in page, with the lookup mail offered under it. -->
+						<WorkspacePicker workspaces={pickerList} {lookupUrl} />
+					{:else if ownWorkspaceUrl}
 						<a class="own-workspace-link" href={ownWorkspaceUrl}>
 							{m('auth.login.goToOwnWorkspace')}
 						</a>
@@ -241,7 +282,7 @@
 			{/if}
 		</div>
 
-		{#if !configLoaded}
+		{#if !configLoaded || resuming}
 			<!-- Held until both SSO config answers are in, so an SSO-only
 			     workspace never shows the password form first. The text fades
 			     in only if the wait is noticeable. -->
@@ -269,15 +310,15 @@
 			<p class="sso-only-note">{m('auth.login.ssoOnly')}</p>
 		{/if}
 
-		{#if configLoaded && !ssoOnly && (ssoEnabled || samlEnabled)}
+		{#if configLoaded && !resuming && !ssoOnly && (ssoEnabled || samlEnabled)}
 			<div class="divider"><span>{m('auth.login.or')}</span></div>
 		{/if}
-		{#if ssoEnabled}
+		{#if ssoEnabled && !resuming}
 			<button type="button" class="sso-btn" onclick={signInWithSSO}>
 				{m('auth.login.signInWith', { provider: ssoProviderLabel })}
 			</button>
 		{/if}
-		{#if samlEnabled}
+		{#if samlEnabled && !resuming}
 			<button type="button" class="sso-btn" onclick={signInWithSAML}>
 				{m('auth.login.signInWith', { provider: samlProviderLabel })}
 			</button>
@@ -288,7 +329,7 @@
 	     constant, so `pnpm build` drops this branch AND the dynamic import with
 	     it — no seeded address reaches the deployed bundle
 	     (`scripts/check_dev_accounts_stripped.mjs` checks the build). -->
-	{#if import.meta.env.DEV && configLoaded && !ssoOnly}
+	{#if import.meta.env.DEV && configLoaded && !resuming && !ssoOnly}
 		{#await import('#lib/dev/DevAccountsPanel.svelte') then { default: DevAccountsPanel }}
 			<DevAccountsPanel
 				slug={getTenantSlug()}

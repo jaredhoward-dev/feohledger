@@ -13,6 +13,8 @@
 	import ThemePicker from '#lib/components/ui/ThemePicker.svelte';
 	import DelegationPanel from '#lib/components/profile/DelegationPanel.svelte';
 	import LeaveWorkspacePanel from '#lib/components/profile/LeaveWorkspacePanel.svelte';
+	import WorkspacesCard from '#lib/components/profile/WorkspacesCard.svelte';
+	import SignOutEverywhereDialog from '#lib/components/profile/SignOutEverywhereDialog.svelte';
 	import { SUPPORTED_LOCALES, LOCALE_LABELS, type Locale } from '#lib/i18n/locale.ts';
 	import { currentLocale, setLocale, m } from '#lib/i18n/store.svelte.ts';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
@@ -500,6 +502,12 @@
 	}
 
 	// --- Active sessions ----------------------------------------------------
+	// This workspace's sessions only: a session belongs to one membership, so
+	// the list, the single sign-out and "sign out other sessions" all stop at
+	// this workspace (decisions §NEW-A-5). "Sign out everywhere" is the one
+	// account-wide action, behind its own dialog
+	// (`profile/SignOutEverywhereDialog`).
+	//
 	// The recovery path for a session you don't recognise. Revocation is armed
 	// two-click (the same pattern as the API-key row action) rather than a
 	// confirm dialog — signing a device out is reversible by signing back in,
@@ -513,6 +521,7 @@
 	let sessionsError = $state(false);
 	let armedSessionId = $state<string | null>(null);
 	let armedRevokeOthers = $state(false);
+	let everywhereOpen = $state(false);
 	let sessionBusy = $state(false);
 
 	$effect(() => {
@@ -573,6 +582,12 @@
 		} finally {
 			sessionBusy = false;
 		}
+	}
+
+	async function signedOutEverywhere(revoked: number) {
+		armedRevokeOthers = false;
+		toast(m('workspaces.sessions.everywhereDone', { n: revoked }), 'success');
+		await loadSessions();
 	}
 
 	/**
@@ -755,6 +770,9 @@
 						</div>
 					</form>
 				</section>
+				<!-- Every workspace the account belongs to, then leaving THIS one
+				     beneath it. Further account-level cards go after these two. -->
+				<WorkspacesCard />
 				<!-- Ending this workspace's membership, the account's own act
 				     (decisions §703, §714): an account-level panel, so it sits
 				     under Account rather than in a rail entry of its own. -->
@@ -1052,7 +1070,7 @@
 			{#if section === 'sessions'}
 				<section class="card">
 					<h2>{m('profile.sessions.heading')}</h2>
-					<p class="hint">{m('profile.sessions.hint')}</p>
+					<p class="hint">{m('workspaces.sessions.hint')}</p>
 
 					{#if !sessionsLoaded}
 						<LoadingState />
@@ -1099,8 +1117,16 @@
 							{/each}
 						</ul>
 
-						{#if otherSessionCount > 0}
-							<div class="actions">
+					{:else}
+						<div class="status disabled">{m('workspaces.sessions.none')}</div>
+					{/if}
+
+					{#if sessionsLoaded && !sessionsError}
+						<!-- "Other sessions" stops at this workspace; "everywhere" is the
+						     account, so it is offered even when this workspace has no
+						     other session: another workspace may. -->
+						<div class="actions session-actions">
+							{#if otherSessionCount > 0}
 								<button
 									type="button"
 									class="danger"
@@ -1117,12 +1143,24 @@
 										? m('profile.sessions.confirmSignOutOthers', { n: otherSessionCount })
 										: m('profile.sessions.signOutOthers')}
 								</button>
-							</div>
-						{/if}
-					{:else}
-						<div class="status disabled">{m('profile.sessions.none')}</div>
+							{/if}
+							<button
+								type="button"
+								class="secondary"
+								disabled={sessionBusy}
+								data-testid="sign-out-everywhere-open"
+								onclick={() => (everywhereOpen = true)}
+							>
+								{m('workspaces.sessions.everywhere')}
+							</button>
+						</div>
 					{/if}
 				</section>
+				<SignOutEverywhereDialog
+					open={everywhereOpen}
+					onclose={() => (everywhereOpen = false)}
+					ondone={signedOutEverywhere}
+				/>
 			{/if}
 
 			{#if section === 'delegation'}
@@ -1428,6 +1466,11 @@
 	.actions {
 		display: flex;
 		gap: 8px;
+	}
+
+	/* Two buttons with long labels in some locales: they wrap at 320px. */
+	.session-actions {
+		flex-wrap: wrap;
 	}
 
 	button {

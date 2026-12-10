@@ -425,8 +425,6 @@ export const messages = {
 	'authRefusal.delegationDelegateCannotApprove': "Esse colega não pode aprovar faturas, então as aprovações enviadas a ele nunca poderiam ser tratadas. Escolha alguém que possa.",
 
 	'profile.sessions.heading': 'Dispositivos conectados',
-	'profile.sessions.hint':
-		'Todos os navegadores e aplicativos conectados à sua conta neste momento. Se você não reconhecer algum — ou entrou em um dispositivo que não tem mais — desconecte-o aqui. Ele para de funcionar imediatamente.',
 	'profile.sessions.loadFailed':
 		'Não foi possível carregar suas sessões, então não podemos dizer o que está conectado agora.',
 	'profile.sessions.unknownDevice': 'Dispositivo não reconhecido',
@@ -435,10 +433,9 @@ export const messages = {
 	'profile.sessions.lastRenewed': "Última renovação em {date}",
 	'profile.sessions.signOut': 'Desconectar',
 	'profile.sessions.confirmSignOut': 'Confirmar a desconexão',
-	'profile.sessions.signOutOthers': 'Desconectar em todos os outros lugares',
+	'profile.sessions.signOutOthers': "Desconectar as outras sessões deste espaço de trabalho",
 	'profile.sessions.confirmSignOutOthers':
 		'Confirmar — desconectar {n, plural, one {# outra sessão} other {# outras sessões}}',
-	'profile.sessions.none': 'Nenhuma outra sessão está conectada.',
 	'profile.sessions.revoked': 'Dispositivo desconectado',
 	'profile.sessions.revokeFailed': 'Não foi possível desconectar esse dispositivo',
 	'profile.sessions.revokedOthers':

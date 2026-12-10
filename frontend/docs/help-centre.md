@@ -162,6 +162,14 @@ the Users edit dialog (owner, claim), Partner Admin and the invitation page.
 When the owner model, invitations or the partner path change, check those
 four guides against `docs/user-management.md` and `docs/white-label.md`.
 
+`work-in-several-workspaces` also describes the sidebar's workspace switcher
+and the profile's "Your workspaces" card, and `secure-your-account` the
+per-workspace session list and "Sign out everywhere". They name those
+controls with `{ui:workspaces.…}`, which is why /help loads the `workspaces`
+catalogue slice. "Workspace" and "entity" stay two glossary terms
+(`organization`, `entity`): a workspace is a company's books behind its own
+sign-in, an entity a subsidiary inside one.
+
 ## HelpTips in the app
 
 `<HelpTip term="three-way-match" />` — an ⓘ toggletip (click / Enter / Space,
@@ -215,7 +223,7 @@ on the guide's `<h1>` still measure it drawn.
 
 The glossary, help-route and diagram **strings** are their own lazy catalogue
 slice too (`src/lib/i18n/locales/help/<locale>.ts`, decisions §261): the /help
-`+layout.ts` awaits `ensureSlices('help', 'settings')` before rendering, and
+`+layout.ts` awaits `ensureSlices('help', 'settings', 'workspaces')` before rendering, and
 each `HelpTip` calls `ensureSlices('help')` as it initialises, showing the
 static English copy until the reader's slice lands. Add a new `help.*` key
 there, in all six locales — only `help.pageLink` and `help.tip.*` stay in the

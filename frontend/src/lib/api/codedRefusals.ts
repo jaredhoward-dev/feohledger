@@ -58,6 +58,7 @@ import { nachaFieldLabelKey } from '#lib/types/paymentExecution.ts';
 import { localizeGlChartRefusal, parseGlChartRefusal } from '#lib/api/glChartRefusal.ts';
 import { authRefusalText } from '#lib/api/authRefusals.ts';
 import { ownWorkspaceSignInUrl } from '#lib/api/sessionRejection.ts';
+import { pickerWorkspaces } from '#lib/utils/workspaces.ts';
 import {
 	CURRENCY_BLOCKS_ERP_EXPORT,
 	ERP_CALL_BUDGET_EXHAUSTED,
@@ -1062,7 +1063,11 @@ const BUILDERS: Record<string, Builder> = {
 	// string (`?email=`) included; the sentence names only its host, which is
 	// readable, and leaves the link itself to a button (the login page renders
 	// one under the text). A URL that is not a plain http(s) one names nothing.
+	// With several workspaces the password opens (`params.workspaces`, #614
+	// Phase 4, decisions §NEW-A-2) the sentence introduces the list the login
+	// page renders under it, each a link to that workspace's own sign-in page.
 	wrong_workspace: (p, t) => {
+		if (pickerWorkspaces(p).length > 0) return t('refusal.wrongWorkspaceChoose');
 		const url = ownWorkspaceSignInUrl(p);
 		return url
 			? t('refusal.wrongWorkspace', { workspace: new URL(url).host })
@@ -1075,6 +1080,13 @@ const BUILDERS: Record<string, Builder> = {
 	// password reset, delete, erasure, SSO re-link) on an account other
 	// workspaces share (#614, decisions §698).
 	account_shared_with_other_workspaces: fixed('refusal.accountSharedWithOtherWorkspaces'),
+	// `services/memberships.py::MEMBERSHIP_ENDED` — a write to the membership's
+	// own settings (notification preferences, push devices, out of office)
+	// from a session whose membership ended meanwhile (#614 Phase 5).
+	membership_ended: fixed('refusal.membershipEnded'),
+	// `api/auth.py::ACCOUNT_PROOF_REQUIRED` — "sign out everywhere" asked of a
+	// session the account's own password did not establish (decisions §NEW-A-5).
+	account_proof_required: fixed('refusal.accountProofRequired'),
 	// `api/signup.py::_refuse_if_email_has_account` — a verified signup for an
 	// address that already has an account; the link is that account's own
 	// sign-in page (decisions §292).

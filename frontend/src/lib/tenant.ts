@@ -86,6 +86,18 @@ export function sharedCookieDomain(): string | null {
 /** A page on the platform apex, for a link from a workspace host (the sign-in
  *  page's "email me my workspace address"); `null` when the build declares no
  *  `PUBLIC_SITE_URL`. See `#lib/hostRouting.ts::apexPageUrl`. */
+/**
+ * Whether `hostname` is a workspace's own platform host (`<slug>.<platform
+ * domain>`) — the only kind of host a workspace list's sign-in link may point
+ * at (`utils/workspaces.ts`, decisions §NEW-A-2). With no platform domain
+ * declared the build cannot tell a platform host from any other, so it
+ * answers `true` and the link stands on its http(s) check alone.
+ */
+export function isPlatformWorkspaceHost(hostname: string): boolean {
+	if (PLATFORM_DOMAINS.length === 0) return true;
+	return classifyHost(hostname, PLATFORM_DOMAINS).kind === 'platform-tenant';
+}
+
 export function apexPage(path: string): string | null {
 	return apexPageUrl(PUBLIC_SITE_URL, path);
 }

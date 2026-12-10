@@ -29,6 +29,7 @@
 	import { api, clearToken } from '#lib/api.ts';
 	import { LEFT_WORKSPACE_LOGIN_PATH } from '#lib/api/sessionRejection.ts';
 	import AccountStepUpDialog from '#lib/components/ui/AccountStepUpDialog.svelte';
+	import ProfileCard from '#lib/components/profile/ProfileCard.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { auth, type StepUpProof } from '#lib/stores/auth.svelte.ts';
 
@@ -44,9 +45,12 @@
 	}
 </script>
 
-<section class="card" aria-labelledby="leave-workspace-heading" data-testid="leave-workspace">
-	<h2 id="leave-workspace-heading">{m('profile.leave.heading')}</h2>
-	<p class="hint">{m('profile.leave.body')}</p>
+<ProfileCard
+	heading={m('profile.leave.heading')}
+	headingId="leave-workspace-heading"
+	hint={m('profile.leave.body')}
+	testId="leave-workspace"
+>
 	{#if isOwner}
 		<p class="hint" data-testid="leave-workspace-owner">{m('profile.leave.owner')}</p>
 	{:else}
@@ -61,7 +65,7 @@
 			</button>
 		</div>
 	{/if}
-</section>
+</ProfileCard>
 
 <AccountStepUpDialog
 	{open}
@@ -77,26 +81,3 @@
 	<p class="modal-hint">{m('profile.leave.dialogBody')}</p>
 </AccountStepUpDialog>
 
-<style>
-	/* The profile page's card, which a component's scoped styles do not reach. */
-	.card {
-		background: var(--surface);
-		border: 1px solid var(--border);
-		border-radius: 8px;
-		padding: 24px;
-	}
-	h2 {
-		margin: 0 0 8px;
-		font-size: 1rem;
-		font-weight: 600;
-	}
-	.hint {
-		color: var(--text-muted);
-		font-size: 0.85rem;
-		margin: 0 0 16px;
-	}
-	.actions {
-		display: flex;
-		justify-content: flex-start;
-	}
-</style>

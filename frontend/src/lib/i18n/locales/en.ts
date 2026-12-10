@@ -464,8 +464,6 @@ export const en = {
 
 	// Profile → Signed-in devices card
 	'profile.sessions.heading': 'Signed-in devices',
-	'profile.sessions.hint':
-		"Every browser or app currently signed in to your account. If you don't recognise one — or you signed in on a device you no longer have — sign it out here. It stops working immediately.",
 	'profile.sessions.loadFailed':
 		"Couldn't load your sessions, so we can't say what's signed in right now.",
 	'profile.sessions.unknownDevice': 'Unrecognised device',
@@ -474,10 +472,9 @@ export const en = {
 	'profile.sessions.lastRenewed': "Last renewed {date}",
 	'profile.sessions.signOut': 'Sign out',
 	'profile.sessions.confirmSignOut': 'Confirm sign out',
-	'profile.sessions.signOutOthers': 'Sign out everywhere else',
+	'profile.sessions.signOutOthers': "Sign out other sessions in this workspace",
 	'profile.sessions.confirmSignOutOthers':
 		'Confirm — sign out {n, plural, one {# other session} other {# other sessions}}',
-	'profile.sessions.none': 'No other sessions are signed in.',
 	'profile.sessions.revoked': 'Signed that device out',
 	'profile.sessions.revokeFailed': 'Failed to sign that device out',
 	'profile.sessions.revokedOthers':

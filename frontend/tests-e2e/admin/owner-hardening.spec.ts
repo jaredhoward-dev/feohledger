@@ -59,7 +59,7 @@ test.describe('owner model hardening', () => {
 		await searchRoster(page, email);
 		const row = page.locator('table tbody tr', { hasText: email });
 		await expect(row.getByTestId('owner-badge')).toBeVisible();
-		await expect(row.getByRole('button', { name: 'Sign out everywhere' })).toHaveCount(0);
+		await expect(row.getByRole('button', { name: 'Sign out of this workspace' })).toHaveCount(0);
 		await row.getByRole('button', { name: /^Edit user / }).click();
 		const edit = page.getByRole('dialog', { name: 'Edit user' });
 		await expect(edit.getByLabel('Email')).toHaveAttribute('readonly', '');

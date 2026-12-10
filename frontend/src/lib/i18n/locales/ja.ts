@@ -418,8 +418,6 @@ export const messages = {
 	'authRefusal.delegationDelegateCannotApprove': "その同僚は請求書を承認できないため、送られた承認を処理できません。承認できる人を選択してください。",
 
 	'profile.sessions.heading': 'サインイン中の端末',
-	'profile.sessions.hint':
-		'現在このアカウントにサインインしているブラウザーとアプリの一覧です。見覚えのないものがある場合、または手元にない端末でサインインした場合は、ここからサインアウトしてください。ただちに無効になります。',
 	'profile.sessions.loadFailed':
 		'セッションを読み込めなかったため、現在なにがサインインしているかをお伝えできません。',
 	'profile.sessions.unknownDevice': '不明な端末',
@@ -428,10 +426,9 @@ export const messages = {
 	'profile.sessions.lastRenewed': "最終延長 {date}",
 	'profile.sessions.signOut': 'サインアウト',
 	'profile.sessions.confirmSignOut': 'サインアウトを確定',
-	'profile.sessions.signOutOthers': '他のすべてからサインアウト',
+	'profile.sessions.signOutOthers': "このワークスペースの他のセッションをサインアウト",
 	'profile.sessions.confirmSignOutOthers':
 		'確定 — {n, plural, other {他の # 件のセッション}}からサインアウト',
-	'profile.sessions.none': '他にサインイン中のセッションはありません。',
 	'profile.sessions.revoked': 'その端末をサインアウトしました',
 	'profile.sessions.revokeFailed': 'その端末をサインアウトできませんでした',
 	'profile.sessions.revokedOthers':

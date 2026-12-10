@@ -328,9 +328,10 @@ function createAuthStore() {
 
 	// --- Active sessions ("where you're signed in") -----------------------
 	//
-	// The remedy for a token you believe is compromised. All three are scoped
-	// server-side to the calling account, so there is nothing to pass but the
-	// session handle.
+	// The remedy for a token you believe is compromised. The list and the
+	// single revoke act on the caller's sessions in THIS workspace (sessions
+	// belong to a membership, decisions §NEW-A-5), scoped server-side, so
+	// there is nothing to pass but the session handle.
 
 	async function listSessions(): Promise<ActiveSession[]> {
 		return api.get<ActiveSession[]>('/api/auth/sessions');
@@ -340,9 +341,15 @@ function createAuthStore() {
 		await api.delete(`/api/auth/sessions/${id}`);
 	}
 
-	/** Sign out everywhere except this device. Returns how many ended. */
-	async function revokeOtherSessions(): Promise<number> {
-		const res = await api.post<{ revoked: number }>('/api/auth/sessions/revoke-others', {});
+	/**
+	 * End every other session and return how many ended. `workspace` (the
+	 * default) ends this workspace's; `account` ends the account's in every
+	 * workspace it belongs to, which the server allows only from a session
+	 * signed in with the account's own password or passkey (403
+	 * `account_proof_required` otherwise; decisions §NEW-A-5).
+	 */
+	async function revokeOtherSessions(scope: 'workspace' | 'account' = 'workspace'): Promise<number> {
+		const res = await api.post<{ revoked: number }>('/api/auth/sessions/revoke-others', { scope });
 		return res.revoked;
 	}
 

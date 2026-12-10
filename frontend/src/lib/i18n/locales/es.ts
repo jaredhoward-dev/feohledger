@@ -423,8 +423,6 @@ export const messages = {
 	'authRefusal.delegationDelegateCannotApprove': "Ese compañero no puede aprobar facturas, así que las aprobaciones que se le envíen nunca podrían resolverse. Elige a alguien que pueda.",
 
 	'profile.sessions.heading': 'Dispositivos con sesión abierta',
-	'profile.sessions.hint':
-		'Todos los navegadores y apps con sesión abierta en su cuenta ahora mismo. Si no reconoce alguno — o inició sesión en un dispositivo que ya no tiene — ciérrelo aquí. Deja de funcionar de inmediato.',
 	'profile.sessions.loadFailed':
 		'No se pudieron cargar sus sesiones, así que no podemos decir qué hay conectado ahora mismo.',
 	'profile.sessions.unknownDevice': 'Dispositivo no reconocido',
@@ -433,10 +431,9 @@ export const messages = {
 	'profile.sessions.lastRenewed': "Última renovación {date}",
 	'profile.sessions.signOut': 'Cerrar sesión',
 	'profile.sessions.confirmSignOut': 'Confirmar el cierre de sesión',
-	'profile.sessions.signOutOthers': 'Cerrar sesión en todo lo demás',
+	'profile.sessions.signOutOthers': "Cerrar las demás sesiones en este espacio de trabajo",
 	'profile.sessions.confirmSignOutOthers':
 		'Confirmar: cerrar {n, plural, one {# sesión más} other {# sesiones más}}',
-	'profile.sessions.none': 'No hay ninguna otra sesión abierta.',
 	'profile.sessions.revoked': 'Se cerró la sesión de ese dispositivo',
 	'profile.sessions.revokeFailed': 'No se pudo cerrar la sesión de ese dispositivo',
 	'profile.sessions.revokedOthers':
