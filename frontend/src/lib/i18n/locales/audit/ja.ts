@@ -9,6 +9,8 @@ export const messages = {
 	'audit.action.api_key.revoked': "APIキー失効",
 	'audit.action.assistant.tool_invoked': "アシスタントのツール使用",
 	'audit.action.audit.exported': "監査証跡をエクスポート",
+	'audit.action.auth.account.erased': "本人によるアカウントの消去",
+	'audit.action.auth.account.exported': "本人によるアカウントデータのダウンロード",
 	'audit.action.auth.delegation.cleared': "代理設定を解除",
 	'audit.action.auth.delegation.set': "代理設定",
 	'audit.action.auth.login.failure': "サインイン失敗",

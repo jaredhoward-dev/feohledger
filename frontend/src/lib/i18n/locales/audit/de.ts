@@ -9,6 +9,8 @@ export const messages = {
 	'audit.action.api_key.revoked': "API-Schlüssel widerrufen",
 	'audit.action.assistant.tool_invoked': "Assistenten-Werkzeug verwendet",
 	'audit.action.audit.exported': "Prüfpfad exportiert",
+	'audit.action.auth.account.erased': "Eigenes Konto gelöscht",
+	'audit.action.auth.account.exported': "Eigene Kontodaten heruntergeladen",
 	'audit.action.auth.delegation.cleared': "Vertretung aufgehoben",
 	'audit.action.auth.delegation.set': "Vertretung festgelegt",
 	'audit.action.auth.login.failure': "Anmeldung fehlgeschlagen",

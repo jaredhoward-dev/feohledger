@@ -12,6 +12,8 @@ export const enAudit = {
 	'audit.action.api_key.revoked': "API key revoked",
 	'audit.action.assistant.tool_invoked': "Assistant tool used",
 	'audit.action.audit.exported': "Audit trail exported",
+	'audit.action.auth.account.erased': "Own account erased",
+	'audit.action.auth.account.exported': "Own account data downloaded",
 	'audit.action.auth.delegation.cleared': "Delegation cleared",
 	'audit.action.auth.delegation.set': "Delegation set",
 	'audit.action.auth.login.failure': "Sign-in failed",

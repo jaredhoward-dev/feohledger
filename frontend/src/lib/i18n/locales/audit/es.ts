@@ -9,6 +9,8 @@ export const messages = {
 	'audit.action.api_key.revoked': "Clave de API revocada",
 	'audit.action.assistant.tool_invoked': "Herramienta del asistente usada",
 	'audit.action.audit.exported': "Registro de auditoría exportado",
+	'audit.action.auth.account.erased': "Cuenta propia eliminada",
+	'audit.action.auth.account.exported': "Datos de la propia cuenta descargados",
 	'audit.action.auth.delegation.cleared': "Delegación eliminada",
 	'audit.action.auth.delegation.set': "Delegación configurada",
 	'audit.action.auth.login.failure': "Inicio de sesión fallido",
