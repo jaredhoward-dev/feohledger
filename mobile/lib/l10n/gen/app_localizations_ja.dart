@@ -5489,4 +5489,89 @@ class AppLocalizationsJa extends AppLocalizations {
   String totalRowLabel(String label, String count, String amount) {
     return '$label、$count、$amount';
   }
+
+  @override
+  String workspaceSwitchLabel(String name) {
+    return '$name、ワークスペースを切り替え';
+  }
+
+  @override
+  String get workspaceSheetTitle => 'ワークスペース';
+
+  @override
+  String get workspaceCurrentLabel => '現在のワークスペース';
+
+  @override
+  String get workspaceOwnerBadge => 'オーナー';
+
+  @override
+  String get workspaceLoadFailed => 'ワークスペースを読み込めませんでした。';
+
+  @override
+  String get workspaceEmpty => '表示できるワークスペースはありません。';
+
+  @override
+  String get workspaceNoSignIn => 'ここからは開けません。このワークスペースにはサインイン用のアドレスがありません。';
+
+  @override
+  String workspaceSwitchRowLabel(String name) {
+    return '$name に切り替え';
+  }
+
+  @override
+  String workspaceSwitchConfirmTitle(String name) {
+    return '$name に切り替えますか？';
+  }
+
+  @override
+  String workspaceSwitchConfirmBody(String current) {
+    return 'この端末で $current からサインアウトし、もう一方のワークスペースにサインインします。';
+  }
+
+  @override
+  String get workspaceSwitchConfirmAction => 'サインアウトして切り替え';
+
+  @override
+  String get workspaceLookupNote =>
+      'ワークスペースが見つからない、または名前がわからない場合は、すべての一覧をメールでお送りします。';
+
+  @override
+  String get workspaceLookupLink => 'ワークスペースの一覧をメールで受け取る';
+
+  @override
+  String get workspaceLookupHint => 'ウェブサイトが開きます';
+
+  @override
+  String get workspaceLookupFailed => 'ウェブサイトを開けませんでした。';
+
+  @override
+  String loginWrongWorkspace(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'このサインインは次のワークスペースのものです：',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get loginWrongWorkspaceHow =>
+      'サインイン用アドレスの最初の部分を上の「ワークスペース」欄に入力して、もう一度サインインしてください。';
+
+  @override
+  String loginUseWorkspace(String name) {
+    return '$name を使う';
+  }
+
+  @override
+  String get sessionMembershipEnded => 'このワークスペースのメンバーではなくなりました。';
+
+  @override
+  String get sessionAccountProofRequired =>
+      'この操作には、ご自身のパスワードでのサインインが必要です。会社のシングルサインオンによるセッションでは行えません。';
+
+  @override
+  String loginWorkspaceFilled(String slug) {
+    return 'ワークスペースを $slug に設定しました';
+  }
 }

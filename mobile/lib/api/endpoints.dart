@@ -19,6 +19,7 @@ import 'package:feohledger_mobile/models/payment_queue.dart';
 import 'package:feohledger_mobile/models/user.dart';
 import 'package:feohledger_mobile/models/vendor.dart';
 import 'package:feohledger_mobile/models/workflow.dart';
+import 'package:feohledger_mobile/models/workspace.dart';
 
 /// `GET /api/public-config` — the deployment's non-secret config, public by
 /// design (`backend/app/main.py::public_config`).
@@ -96,6 +97,15 @@ class AuthApi {
       'accepted_privacy_version': privacyVersion,
     });
     return User.fromJson(data);
+  }
+
+  /// `GET /api/auth/memberships`: the workspaces the signed-in account
+  /// belongs to, the current one first. A session the account did not
+  /// establish with its own password (a workspace's SSO) is told its current
+  /// workspace alone, in the same shape (backend decisions §NEW-A-1).
+  static Future<List<Workspace>> memberships() async {
+    final items = await _api.getList('/auth/memberships');
+    return [for (final item in items) ?Workspace.fromJsonOrNull(item)];
   }
 
   static Future<void> logout() async {
@@ -648,6 +658,14 @@ class NotificationApi {
       'token': token,
       'platform': platform,
     });
+  }
+
+  /// `DELETE /api/notifications/device-token?platform=`: stop the workspace
+  /// this session is signed in to from pushing to this device. The platform
+  /// is the whole key, so the device token itself never travels; removing a
+  /// registration that is not there is a 204 too.
+  static Future<void> unregisterDeviceToken(String platform) async {
+    await _api.delete('/notifications/device-token', {'platform': platform});
   }
 }
 

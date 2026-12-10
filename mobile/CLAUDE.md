@@ -117,6 +117,25 @@ to the session that produced them. `services/session.dart` is the chokepoint;
   tearing down on one would wipe the cache at exactly the moment offline mode
   exists to serve it — so credentials and cache are left intact and the same
   scope is re-installed over the same rows on the next successful load.
+- **Leaving for another workspace is a sign-out** (#614): there is no
+  in-place switch, the phone holds one session, and a token for one workspace
+  is never sent with another's name. `AuthStore.switchWorkspace` leaves the
+  sign-in screen the workspace and the e-mail address (`SignInPrefill`, in
+  memory, taken once, never a password) and calls `AuthStore.logout()`,
+  the one way out: it removes the device's push registration
+  (`PushService.unregisterFromBackend`, while the token still works), ends
+  the server session, then `clearSession()`. Never add a second exit path.
+  The unregistration gets 3 seconds (`PushService.unregisterTimeout`) so an
+  offline sign-out is not held up by it, and a second `logout()` while one is
+  under way joins the first.
+- **Nothing started under a session may write after it ends.** A store that
+  reads the API holds a request sequence and its `reset()` supersedes it
+  (`debugResetSequence()` / `RequestSequence.reset()`, which move the counter
+  on and never rewind it: a rewound counter hands the next session's first
+  request the token a late response still holds). `OfflineStore.cachedFetch`
+  writes only under the scope it started with. Both are pinned in
+  `test/services/workspace_switch_test.dart`, whose source guard fails on a
+  store that reads the API with no sequence.
 - **Adding a store?** Add it to `SessionManager.resetStores()`. A store that
   isn't reset keeps one account's data in memory for the next one;
   `test/services/session_test.dart` fails if a new file under `lib/stores/`
@@ -157,7 +176,10 @@ The mobile app talks to the same FastAPI backend as the web frontend:
   banner pointing them to the web app). Mirrors the web `/login/mfa` flow.
 - Tenant: entered on login screen → sent as `X-Tenant-Slug` header
 - 401 responses auto-clear session and return to login — on **every** verb,
-  but **only when a credential was actually presented** (`_token != null`).
+  but **only when a credential was actually presented** (`_token != null`)
+  **and it is the one the refused request carried**: each verb captures the
+  token it sends, so a 401 answering a request of a session that has since
+  ended (sign-out, a workspace switch) cannot end the session that followed.
   `/auth/login`, `/auth/mfa/verify` and `/auth/mfa/challenge/email` return 401
   for a wrong password or mistyped code while no token exists yet; tearing the
   session down there deleted the `tenant_slug` the half-finished login still
@@ -182,7 +204,8 @@ The mobile app talks to the same FastAPI backend as the web frontend:
 
 | Screen | API calls |
 |--------|-----------|
-| Login | `POST /api/auth/login`, `GET /api/auth/me` |
+| Login | `POST /api/auth/login`, `GET /api/auth/me`. A 403 `wrong_workspace` lists `params.workspaces` (or the single `params.sign_in_url`) by name and sign-in host; an entry is a button only when it carries a `slug`, which the server does not send today. One that names nothing, and a 400 `workspace_required`, keep the wrong-password sentence. "Email me my workspaces" opens the website's `/find-workspace` (no request from the app) |
+| Workspace switcher (sheet behind the workspace title) | `GET /api/auth/memberships` (once per session from `HomeScreen`, again on each open). Switching and Sign Out: `DELETE /api/notifications/device-token?platform=ios\|android` (only while push is live), then `POST /api/auth/logout` |
 | Terms / Privacy accept (blocking, decisions §498) | `GET /api/auth/me` (`legal_acceptance_required`; re-read on app resume), `POST /api/auth/legal-acceptance` (`accepted_terms_version` / `accepted_privacy_version` from `lib/legal_versions.generated.dart`; coded 422 → "update the app", 429 → standard error) |
 | MFA (second factor) | `POST /api/auth/mfa/verify` (totp/email → JWT), `POST /api/auth/mfa/challenge/email` (request email OTP) |
 | Dashboard | `GET /api/dashboard` (`overdue_oldest_days` → the overdue row's second line), plus the Home "Needs you" reads: `GET /api/invoices/counts?awaiting_my_decision=true` (`total` + per-currency `totals`, read beside the Approvals queue's first page; its `total` is the badge's and the row's number), `GET /api/exceptions/summary` (`payment_blocking`) |
@@ -230,7 +253,10 @@ tab after it from scratch:
 workspace name as the title — the organization's display name
 (`OrgCurrencyStore.name`, read once per session by `HomeScreen`), the tenant
 slug until it loads or when it can't, the app's name with neither — no page
-title, the screen's own actions, then the `NotificationBell`. A screen
+title, the screen's own actions, then the `NotificationBell`. The title is a
+button that opens the workspace switcher only when `WorkspaceStore.canSwitch`
+(the account's list has loaded and holds more than one); otherwise plain text
+with no arrow. A screen
 **pushed** as a route keeps a plain `AppBar` with its own title and back
 arrow; a screen used both ways says which with a constructor flag
 (`PaymentQueueScreen.tabRoot`; `ApprovalsScreen` / `ExceptionsScreen`
@@ -365,7 +391,8 @@ Follow these conventions on every new screen/widget:
   `expectNoClippedTextWhileScrolling`, which fail on an overflow, a `Text`
   shorter than its lines, or a `Text` cut by a clipping ancestor. The
   screens with KPI cards (Pay, cash flow, contract detail), the Home tab
-  (in every catalogue) and the invoices list run it; a new screen with cards or a chip row adds a
+  (in every catalogue), the invoices list, the workspace switcher sheet and
+  the refused sign-in (both in every catalogue) run it; a new screen with cards or a chip row adds a
   `group('on a 360dp phone', …)` the same way.
 
 **Regression guard** (mirrors the web axe pass) — `test/a11y/accessibility_test.dart`.
@@ -450,7 +477,10 @@ label + contrast), the Home tab's rows (`ActionRow` — one labelled button per 
 target; `TotalRow` — one "label, count, amounts" announcement, not a button),
 and the navigation shell (the five-tab bar, the workspace
 bar whose initial is not announced, the Approvals segments, and the More list,
-whose section headers are headings).
+whose section headers are headings), the workspace switcher sheet (one node
+per workspace: the current one `selected` with its roles, another a named
+button, one with no sign-in address stated and not offered), and a sign-in
+refused for the workspace (the listed workspaces and the lookup link).
 `textContrastGuideline` is strict
 (it caught the 4.38:1 and 2.55:1 muted-grey defects during this pass), so add a
 contrast check when introducing new coloured text.

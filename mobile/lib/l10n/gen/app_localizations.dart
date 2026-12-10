@@ -8111,6 +8111,132 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{label}, {count}, {amount}'**
   String totalRowLabel(String label, String count, String amount);
+
+  /// Screen-reader name of the workspace title when it opens the switcher.
+  ///
+  /// In en, this message translates to:
+  /// **'{name}, switch workspace'**
+  String workspaceSwitchLabel(String name);
+
+  /// Heading of the workspace switcher sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Your workspaces'**
+  String get workspaceSheetTitle;
+
+  /// Marks the workspace the session is signed in to, in the switcher.
+  ///
+  /// In en, this message translates to:
+  /// **'Current workspace'**
+  String get workspaceCurrentLabel;
+
+  /// Badge on a workspace the account owns.
+  ///
+  /// In en, this message translates to:
+  /// **'Owner'**
+  String get workspaceOwnerBadge;
+
+  /// Shown in the switcher when the list of workspaces could not be read.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t load your workspaces.'**
+  String get workspaceLoadFailed;
+
+  /// Shown in the switcher when the server lists no workspace.
+  ///
+  /// In en, this message translates to:
+  /// **'No workspaces to show.'**
+  String get workspaceEmpty;
+
+  /// Second line of a workspace that cannot be chosen in the switcher because it has no sign-in address.
+  ///
+  /// In en, this message translates to:
+  /// **'Can’t be opened from here: this workspace has no sign-in address.'**
+  String get workspaceNoSignIn;
+
+  /// Screen-reader name of another workspace in the switcher; tapping starts the switch.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to {name}'**
+  String workspaceSwitchRowLabel(String name);
+
+  /// Title of the dialog confirming a workspace switch.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to {name}?'**
+  String workspaceSwitchConfirmTitle(String name);
+
+  /// Body of the switch confirmation. {current} is the workspace being left.
+  ///
+  /// In en, this message translates to:
+  /// **'You’ll be signed out of {current} on this phone, then asked to sign in to the other workspace.'**
+  String workspaceSwitchConfirmBody(String current);
+
+  /// Confirm button of the workspace switch dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign out and switch'**
+  String get workspaceSwitchConfirmAction;
+
+  /// Explains the "Email me my workspaces" link, in the switcher and on the sign-in screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing a workspace, or not sure of its name? We can send the full list to your email address.'**
+  String get workspaceLookupNote;
+
+  /// Link that opens the website page which emails a person the list of their workspaces.
+  ///
+  /// In en, this message translates to:
+  /// **'Email me my workspaces'**
+  String get workspaceLookupLink;
+
+  /// Screen-reader suffix of the "Email me my workspaces" link.
+  ///
+  /// In en, this message translates to:
+  /// **'opens the website'**
+  String get workspaceLookupHint;
+
+  /// Snackbar when the website could not be opened.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t open the website.'**
+  String get workspaceLookupFailed;
+
+  /// Sign-in error when the account belongs to other workspaces than the one typed; a list of {count} workspaces follows.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{This sign-in belongs to this workspace:} other{This sign-in belongs to these workspaces:}}'**
+  String loginWrongWorkspace(int count);
+
+  /// Under the list of workspaces a refused sign-in belongs to, when they cannot be chosen by tapping.
+  ///
+  /// In en, this message translates to:
+  /// **'Type the first part of its sign-in address in the Workspace field above, then sign in again.'**
+  String get loginWrongWorkspaceHow;
+
+  /// Screen-reader name of a workspace the sign-in screen offers after a refused sign-in; tapping fills the Workspace field.
+  ///
+  /// In en, this message translates to:
+  /// **'Use {name}'**
+  String loginUseWorkspace(String name);
+
+  /// Error when the person was removed from the workspace while signed in.
+  ///
+  /// In en, this message translates to:
+  /// **'You’re no longer a member of this workspace.'**
+  String get sessionMembershipEnded;
+
+  /// Error when an action needs a session signed in with the account password and this one came through single sign-on.
+  ///
+  /// In en, this message translates to:
+  /// **'This needs a sign-in with your own password. A session from your company’s single sign-on can’t do it.'**
+  String get sessionAccountProofRequired;
+
+  /// Screen-reader announcement after choosing a workspace a refused sign-in offered: the Workspace field now holds {slug}.
+  ///
+  /// In en, this message translates to:
+  /// **'Workspace set to {slug}'**
+  String loginWorkspaceFilled(String slug);
 }
 
 class _AppLocalizationsDelegate

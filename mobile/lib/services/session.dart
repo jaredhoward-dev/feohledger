@@ -18,6 +18,7 @@ import 'package:feohledger_mobile/stores/payment_queue_store.dart';
 import 'package:feohledger_mobile/stores/payment_store.dart';
 import 'package:feohledger_mobile/stores/vendor_store.dart';
 import 'package:feohledger_mobile/stores/workflow_store.dart';
+import 'package:feohledger_mobile/stores/workspace_store.dart';
 
 /// Owns the lifetime of a signed-in session's **local** state.
 ///
@@ -101,5 +102,6 @@ class SessionManager {
     PaymentStore.instance.reset();
     VendorStore.instance.reset();
     WorkflowStore.instance.reset();
+    WorkspaceStore.instance.reset();
   }
 }

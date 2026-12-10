@@ -5730,4 +5730,92 @@ class AppLocalizationsEn extends AppLocalizations {
   String totalRowLabel(String label, String count, String amount) {
     return '$label, $count, $amount';
   }
+
+  @override
+  String workspaceSwitchLabel(String name) {
+    return '$name, switch workspace';
+  }
+
+  @override
+  String get workspaceSheetTitle => 'Your workspaces';
+
+  @override
+  String get workspaceCurrentLabel => 'Current workspace';
+
+  @override
+  String get workspaceOwnerBadge => 'Owner';
+
+  @override
+  String get workspaceLoadFailed => 'Couldn’t load your workspaces.';
+
+  @override
+  String get workspaceEmpty => 'No workspaces to show.';
+
+  @override
+  String get workspaceNoSignIn =>
+      'Can’t be opened from here: this workspace has no sign-in address.';
+
+  @override
+  String workspaceSwitchRowLabel(String name) {
+    return 'Switch to $name';
+  }
+
+  @override
+  String workspaceSwitchConfirmTitle(String name) {
+    return 'Switch to $name?';
+  }
+
+  @override
+  String workspaceSwitchConfirmBody(String current) {
+    return 'You’ll be signed out of $current on this phone, then asked to sign in to the other workspace.';
+  }
+
+  @override
+  String get workspaceSwitchConfirmAction => 'Sign out and switch';
+
+  @override
+  String get workspaceLookupNote =>
+      'Missing a workspace, or not sure of its name? We can send the full list to your email address.';
+
+  @override
+  String get workspaceLookupLink => 'Email me my workspaces';
+
+  @override
+  String get workspaceLookupHint => 'opens the website';
+
+  @override
+  String get workspaceLookupFailed => 'Couldn’t open the website.';
+
+  @override
+  String loginWrongWorkspace(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'This sign-in belongs to these workspaces:',
+      one: 'This sign-in belongs to this workspace:',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get loginWrongWorkspaceHow =>
+      'Type the first part of its sign-in address in the Workspace field above, then sign in again.';
+
+  @override
+  String loginUseWorkspace(String name) {
+    return 'Use $name';
+  }
+
+  @override
+  String get sessionMembershipEnded =>
+      'You’re no longer a member of this workspace.';
+
+  @override
+  String get sessionAccountProofRequired =>
+      'This needs a sign-in with your own password. A session from your company’s single sign-on can’t do it.';
+
+  @override
+  String loginWorkspaceFilled(String slug) {
+    return 'Workspace set to $slug';
+  }
 }

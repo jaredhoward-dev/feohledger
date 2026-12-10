@@ -5764,4 +5764,94 @@ class AppLocalizationsEs extends AppLocalizations {
   String totalRowLabel(String label, String count, String amount) {
     return '$label, $count, $amount';
   }
+
+  @override
+  String workspaceSwitchLabel(String name) {
+    return '$name, cambiar de espacio de trabajo';
+  }
+
+  @override
+  String get workspaceSheetTitle => 'Sus espacios de trabajo';
+
+  @override
+  String get workspaceCurrentLabel => 'Espacio de trabajo actual';
+
+  @override
+  String get workspaceOwnerBadge => 'Propietario';
+
+  @override
+  String get workspaceLoadFailed =>
+      'No se pudieron cargar sus espacios de trabajo.';
+
+  @override
+  String get workspaceEmpty => 'No hay espacios de trabajo que mostrar.';
+
+  @override
+  String get workspaceNoSignIn =>
+      'No se puede abrir desde aquí: este espacio de trabajo no tiene dirección de inicio de sesión.';
+
+  @override
+  String workspaceSwitchRowLabel(String name) {
+    return 'Cambiar a $name';
+  }
+
+  @override
+  String workspaceSwitchConfirmTitle(String name) {
+    return '¿Cambiar a $name?';
+  }
+
+  @override
+  String workspaceSwitchConfirmBody(String current) {
+    return 'Se cerrará su sesión de $current en este teléfono y después iniciará sesión en el otro espacio de trabajo.';
+  }
+
+  @override
+  String get workspaceSwitchConfirmAction => 'Cerrar sesión y cambiar';
+
+  @override
+  String get workspaceLookupNote =>
+      '¿Falta un espacio de trabajo o no recuerda cómo se llama? Podemos enviar la lista completa a su correo electrónico.';
+
+  @override
+  String get workspaceLookupLink =>
+      'Enviarme mis espacios de trabajo por correo';
+
+  @override
+  String get workspaceLookupHint => 'abre el sitio web';
+
+  @override
+  String get workspaceLookupFailed => 'No se pudo abrir el sitio web.';
+
+  @override
+  String loginWrongWorkspace(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Este inicio de sesión pertenece a estos espacios de trabajo:',
+      one: 'Este inicio de sesión pertenece a este espacio de trabajo:',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get loginWrongWorkspaceHow =>
+      'Escriba la primera parte de la dirección de inicio de sesión en el campo «Espacio de trabajo» de arriba y vuelva a iniciar sesión.';
+
+  @override
+  String loginUseWorkspace(String name) {
+    return 'Usar $name';
+  }
+
+  @override
+  String get sessionMembershipEnded =>
+      'Ya no es miembro de este espacio de trabajo.';
+
+  @override
+  String get sessionAccountProofRequired =>
+      'Para esto debe iniciar sesión con su propia contraseña. Una sesión del inicio de sesión único de su empresa no puede hacerlo.';
+
+  @override
+  String loginWorkspaceFilled(String slug) {
+    return 'Espacio de trabajo: $slug';
+  }
 }

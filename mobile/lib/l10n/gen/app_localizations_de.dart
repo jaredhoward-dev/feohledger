@@ -5771,4 +5771,94 @@ class AppLocalizationsDe extends AppLocalizations {
   String totalRowLabel(String label, String count, String amount) {
     return '$label, $count, $amount';
   }
+
+  @override
+  String workspaceSwitchLabel(String name) {
+    return '$name, Arbeitsbereich wechseln';
+  }
+
+  @override
+  String get workspaceSheetTitle => 'Ihre Arbeitsbereiche';
+
+  @override
+  String get workspaceCurrentLabel => 'Aktueller Arbeitsbereich';
+
+  @override
+  String get workspaceOwnerBadge => 'Inhaber';
+
+  @override
+  String get workspaceLoadFailed =>
+      'Ihre Arbeitsbereiche konnten nicht geladen werden.';
+
+  @override
+  String get workspaceEmpty => 'Keine Arbeitsbereiche vorhanden.';
+
+  @override
+  String get workspaceNoSignIn =>
+      'Hier nicht zu öffnen: Dieser Arbeitsbereich hat keine Anmeldeadresse.';
+
+  @override
+  String workspaceSwitchRowLabel(String name) {
+    return 'Zu $name wechseln';
+  }
+
+  @override
+  String workspaceSwitchConfirmTitle(String name) {
+    return 'Zu $name wechseln?';
+  }
+
+  @override
+  String workspaceSwitchConfirmBody(String current) {
+    return 'Sie werden auf diesem Telefon von $current abgemeldet und melden sich dann beim anderen Arbeitsbereich an.';
+  }
+
+  @override
+  String get workspaceSwitchConfirmAction => 'Abmelden und wechseln';
+
+  @override
+  String get workspaceLookupNote =>
+      'Ein Arbeitsbereich fehlt oder Sie kennen seinen Namen nicht? Wir senden die vollständige Liste an Ihre E-Mail-Adresse.';
+
+  @override
+  String get workspaceLookupLink => 'Meine Arbeitsbereiche per E-Mail senden';
+
+  @override
+  String get workspaceLookupHint => 'öffnet die Website';
+
+  @override
+  String get workspaceLookupFailed =>
+      'Die Website konnte nicht geöffnet werden.';
+
+  @override
+  String loginWrongWorkspace(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Diese Anmeldung gehört zu diesen Arbeitsbereichen:',
+      one: 'Diese Anmeldung gehört zu diesem Arbeitsbereich:',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get loginWrongWorkspaceHow =>
+      'Geben Sie den ersten Teil der Anmeldeadresse oben in das Feld „Arbeitsbereich“ ein und melden Sie sich erneut an.';
+
+  @override
+  String loginUseWorkspace(String name) {
+    return '$name verwenden';
+  }
+
+  @override
+  String get sessionMembershipEnded =>
+      'Sie sind kein Mitglied dieses Arbeitsbereichs mehr.';
+
+  @override
+  String get sessionAccountProofRequired =>
+      'Dafür ist eine Anmeldung mit Ihrem eigenen Passwort nötig. Mit einer Sitzung über das Single Sign-on Ihres Unternehmens geht das nicht.';
+
+  @override
+  String loginWorkspaceFilled(String slug) {
+    return 'Arbeitsbereich auf $slug gesetzt';
+  }
 }

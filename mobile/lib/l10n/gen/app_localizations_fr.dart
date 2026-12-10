@@ -5776,4 +5776,94 @@ class AppLocalizationsFr extends AppLocalizations {
   String totalRowLabel(String label, String count, String amount) {
     return '$label, $count, $amount';
   }
+
+  @override
+  String workspaceSwitchLabel(String name) {
+    return '$name, changer d’espace de travail';
+  }
+
+  @override
+  String get workspaceSheetTitle => 'Vos espaces de travail';
+
+  @override
+  String get workspaceCurrentLabel => 'Espace de travail actuel';
+
+  @override
+  String get workspaceOwnerBadge => 'Propriétaire';
+
+  @override
+  String get workspaceLoadFailed =>
+      'Impossible de charger vos espaces de travail.';
+
+  @override
+  String get workspaceEmpty => 'Aucun espace de travail à afficher.';
+
+  @override
+  String get workspaceNoSignIn =>
+      'Impossible de l’ouvrir d’ici : cet espace de travail n’a pas d’adresse de connexion.';
+
+  @override
+  String workspaceSwitchRowLabel(String name) {
+    return 'Passer à $name';
+  }
+
+  @override
+  String workspaceSwitchConfirmTitle(String name) {
+    return 'Passer à $name ?';
+  }
+
+  @override
+  String workspaceSwitchConfirmBody(String current) {
+    return 'Vous serez déconnecté de $current sur ce téléphone, puis invité à vous connecter à l’autre espace de travail.';
+  }
+
+  @override
+  String get workspaceSwitchConfirmAction => 'Se déconnecter et changer';
+
+  @override
+  String get workspaceLookupNote =>
+      'Il manque un espace de travail, ou vous avez oublié son nom ? Nous pouvons envoyer la liste complète à votre adresse e-mail.';
+
+  @override
+  String get workspaceLookupLink =>
+      'M’envoyer mes espaces de travail par e-mail';
+
+  @override
+  String get workspaceLookupHint => 'ouvre le site web';
+
+  @override
+  String get workspaceLookupFailed => 'Impossible d’ouvrir le site web.';
+
+  @override
+  String loginWrongWorkspace(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Cette connexion appartient à ces espaces de travail :',
+      one: 'Cette connexion appartient à cet espace de travail :',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get loginWrongWorkspaceHow =>
+      'Saisissez la première partie de l’adresse de connexion dans le champ « Espace de travail » ci-dessus, puis reconnectez-vous.';
+
+  @override
+  String loginUseWorkspace(String name) {
+    return 'Utiliser $name';
+  }
+
+  @override
+  String get sessionMembershipEnded =>
+      'Vous n’êtes plus membre de cet espace de travail.';
+
+  @override
+  String get sessionAccountProofRequired =>
+      'Cette action nécessite une connexion avec votre propre mot de passe. Une session ouverte par l’authentification unique de votre entreprise ne le permet pas.';
+
+  @override
+  String loginWorkspaceFilled(String slug) {
+    return 'Espace de travail défini sur $slug';
+  }
 }

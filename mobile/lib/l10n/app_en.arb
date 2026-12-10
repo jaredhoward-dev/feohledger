@@ -5433,5 +5433,124 @@
         "type": "String"
       }
     }
+  },
+  "workspaceSwitchLabel": "{name}, switch workspace",
+  "@workspaceSwitchLabel": {
+    "description": "Screen-reader name of the workspace title when it opens the switcher.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceSheetTitle": "Your workspaces",
+  "@workspaceSheetTitle": {
+    "description": "Heading of the workspace switcher sheet."
+  },
+  "workspaceCurrentLabel": "Current workspace",
+  "@workspaceCurrentLabel": {
+    "description": "Marks the workspace the session is signed in to, in the switcher."
+  },
+  "workspaceOwnerBadge": "Owner",
+  "@workspaceOwnerBadge": {
+    "description": "Badge on a workspace the account owns."
+  },
+  "workspaceLoadFailed": "Couldn’t load your workspaces.",
+  "@workspaceLoadFailed": {
+    "description": "Shown in the switcher when the list of workspaces could not be read."
+  },
+  "workspaceEmpty": "No workspaces to show.",
+  "@workspaceEmpty": {
+    "description": "Shown in the switcher when the server lists no workspace."
+  },
+  "workspaceNoSignIn": "Can’t be opened from here: this workspace has no sign-in address.",
+  "@workspaceNoSignIn": {
+    "description": "Second line of a workspace that cannot be chosen in the switcher because it has no sign-in address."
+  },
+  "workspaceSwitchRowLabel": "Switch to {name}",
+  "@workspaceSwitchRowLabel": {
+    "description": "Screen-reader name of another workspace in the switcher; tapping starts the switch.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceSwitchConfirmTitle": "Switch to {name}?",
+  "@workspaceSwitchConfirmTitle": {
+    "description": "Title of the dialog confirming a workspace switch.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceSwitchConfirmBody": "You’ll be signed out of {current} on this phone, then asked to sign in to the other workspace.",
+  "@workspaceSwitchConfirmBody": {
+    "description": "Body of the switch confirmation. {current} is the workspace being left.",
+    "placeholders": {
+      "current": {
+        "type": "String"
+      }
+    }
+  },
+  "workspaceSwitchConfirmAction": "Sign out and switch",
+  "@workspaceSwitchConfirmAction": {
+    "description": "Confirm button of the workspace switch dialog."
+  },
+  "workspaceLookupNote": "Missing a workspace, or not sure of its name? We can send the full list to your email address.",
+  "@workspaceLookupNote": {
+    "description": "Explains the \"Email me my workspaces\" link, in the switcher and on the sign-in screen."
+  },
+  "workspaceLookupLink": "Email me my workspaces",
+  "@workspaceLookupLink": {
+    "description": "Link that opens the website page which emails a person the list of their workspaces."
+  },
+  "workspaceLookupHint": "opens the website",
+  "@workspaceLookupHint": {
+    "description": "Screen-reader suffix of the \"Email me my workspaces\" link."
+  },
+  "workspaceLookupFailed": "Couldn’t open the website.",
+  "@workspaceLookupFailed": {
+    "description": "Snackbar when the website could not be opened."
+  },
+  "loginWrongWorkspace": "{count, plural, =1{This sign-in belongs to this workspace:} other{This sign-in belongs to these workspaces:}}",
+  "@loginWrongWorkspace": {
+    "description": "Sign-in error when the account belongs to other workspaces than the one typed; a list of {count} workspaces follows.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "loginWrongWorkspaceHow": "Type the first part of its sign-in address in the Workspace field above, then sign in again.",
+  "@loginWrongWorkspaceHow": {
+    "description": "Under the list of workspaces a refused sign-in belongs to, when they cannot be chosen by tapping."
+  },
+  "loginUseWorkspace": "Use {name}",
+  "@loginUseWorkspace": {
+    "description": "Screen-reader name of a workspace the sign-in screen offers after a refused sign-in; tapping fills the Workspace field.",
+    "placeholders": {
+      "name": {
+        "type": "String"
+      }
+    }
+  },
+  "sessionMembershipEnded": "You’re no longer a member of this workspace.",
+  "@sessionMembershipEnded": {
+    "description": "Error when the person was removed from the workspace while signed in."
+  },
+  "sessionAccountProofRequired": "This needs a sign-in with your own password. A session from your company’s single sign-on can’t do it.",
+  "@sessionAccountProofRequired": {
+    "description": "Error when an action needs a session signed in with the account password and this one came through single sign-on."
+  },
+  "loginWorkspaceFilled": "Workspace set to {slug}",
+  "@loginWorkspaceFilled": {
+    "description": "Screen-reader announcement after choosing a workspace a refused sign-in offered: the Workspace field now holds {slug}.",
+    "placeholders": {
+      "slug": {
+        "type": "String"
+      }
+    }
   }
 }

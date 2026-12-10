@@ -92,6 +92,35 @@ class PushService {
     await _registerToken(id);
   }
 
+  /// Stops the workspace this session is signed in to from pushing to this
+  /// device (`DELETE /api/notifications/device-token`). A registration
+  /// belongs to one membership, so the app removes it before the session
+  /// ends, on sign-out and on leaving for another workspace alike, while
+  /// the token that may remove it is still valid.
+  ///
+  /// Sent whenever push is [live], with or without a registration held in
+  /// memory: an earlier launch may have registered this device, and removing
+  /// one that is not there is harmless. Best effort, like registration: a
+  /// failure (offline, an expired session) must never block the sign-out, so
+  /// it is given [unregisterTimeout] and no longer. An answer that arrives
+  /// after that is ignored; a late 401 cannot touch whatever session exists
+  /// by then (`ApiClient._handleUnauthorized`).
+  Future<void> unregisterFromBackend() async {
+    if (!live) return;
+    try {
+      await NotificationApi.unregisterDeviceToken(_platform)
+          .timeout(unregisterTimeout);
+      debugPrint('[push] Device unregistered ($_platform)');
+    } catch (e) {
+      debugPrint('[push] Device unregistration failed: ${e.runtimeType}');
+    }
+  }
+
+  /// How long a sign-out waits for the unregistration before going on.
+  static const unregisterTimeout = Duration(seconds: 3);
+
+  static String get _platform => Platform.isIOS ? 'ios' : 'android';
+
   final _localNotifications = FlutterLocalNotificationsPlugin();
 
   /// Initialize FCM and request permissions — only once push is [live].
@@ -200,7 +229,7 @@ class PushService {
   /// identifier changes, not on every launch. [registerWithBackend] is the
   /// retry, called by the auth gate on every sign-in.
   Future<void> _registerToken(String token) async {
-    final platform = Platform.isIOS ? 'ios' : 'android';
+    final platform = _platform;
     try {
       await NotificationApi.registerDeviceToken(token, platform);
       debugPrint('[push] Device token registered ($platform)');

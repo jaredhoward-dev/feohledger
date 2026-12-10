@@ -51,6 +51,7 @@ import 'package:feohledger_mobile/stores/inspection_store.dart';
 import 'package:feohledger_mobile/stores/invoice_store.dart';
 import 'package:feohledger_mobile/stores/notification_store.dart';
 import 'package:feohledger_mobile/stores/workflow_store.dart';
+import 'package:feohledger_mobile/stores/workspace_store.dart';
 import 'package:feohledger_mobile/widgets/action_row.dart';
 import 'package:feohledger_mobile/widgets/activity_timeline.dart';
 import 'package:feohledger_mobile/widgets/advanced_search_sheet.dart';
@@ -74,6 +75,7 @@ import 'package:feohledger_mobile/widgets/total_row.dart';
 import 'package:feohledger_mobile/widgets/update_available_banner.dart';
 import 'package:feohledger_mobile/widgets/vendor_list_tile.dart';
 import 'package:feohledger_mobile/widgets/vendor_status_badge.dart';
+import 'package:feohledger_mobile/widgets/workspace_switcher_sheet.dart';
 import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
 import '../support/named_tap_targets.dart';
@@ -896,6 +898,79 @@ void main() {
       handle.dispose();
     });
 
+    testWidgets('a sign-in refused for the workspace: the listed workspaces '
+        'and the lookup link are labelled, full-size and legible',
+        (tester) async {
+      AuthStore.instance.reset();
+      addTearDown(AuthStore.instance.reset);
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => http.Response(
+            jsonEncode({
+              'detail': {
+                'code': 'wrong_workspace',
+                'message': 'x',
+                'params': {
+                  'workspaces': [
+                    {
+                      'name': 'Acme Corp',
+                      'sign_in_url': 'https://acme.example.test/login',
+                    },
+                    {
+                      'name': 'Globex',
+                      'slug': 'globex',
+                      'sign_in_url': 'https://globex.example.test/login',
+                    },
+                  ],
+                },
+              },
+            }),
+            403,
+            headers: {'content-type': 'application/json'},
+          ),
+        ),
+      );
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_host(const LoginScreen()));
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Workspace'),
+        'wrong',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Email'),
+        'pat@example.test',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Password'),
+        'pw',
+      );
+      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Sign In'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign In'));
+      await tester.pumpAndSettle();
+
+      // One node per workspace: a statement, or a named button with its tap.
+      expect(
+        find.bySemanticsLabel('Acme Corp, acme.example.test'),
+        findsOneWidget,
+      );
+      expect(
+        tester.getSemantics(
+          find.bySemanticsLabel('Use Globex, globex.example.test'),
+        ),
+        isSemantics(isButton: true, hasTapAction: true),
+      );
+      expect(
+        find.bySemanticsLabel('Email me my workspaces, opens the website'),
+        findsOneWidget,
+      );
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+      handle.dispose();
+    });
+
     testWidgets('the password show/hide toggle exposes an accessible label',
         (tester) async {
       final handle = tester.ensureSemantics();
@@ -909,6 +984,92 @@ void main() {
       await tester.tap(find.bySemanticsLabel('Show password'));
       await tester.pump();
       expect(find.bySemanticsLabel('Hide password'), findsOneWidget);
+      handle.dispose();
+    });
+  });
+
+  group('WorkspaceSwitcherSheet', () {
+    setUp(() {
+      FlutterSecureStorage.setMockInitialValues({});
+      WorkspaceStore.instance.reset();
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => http.Response(
+            jsonEncode([
+              {
+                'name': 'Acme Corp',
+                'slug': 'acme',
+                'sign_in_url': 'https://acme.example.test/login',
+                'current': true,
+                'is_owner': true,
+                'role_names': ['admin'],
+              },
+              {
+                'name': 'Globex',
+                'slug': 'globex',
+                'sign_in_url': 'https://globex.example.test/login',
+                'current': false,
+                'is_owner': false,
+                'role_names': <String>[],
+              },
+              {
+                'name': 'Initech',
+                'slug': 'initech',
+                'sign_in_url': null,
+                'current': false,
+                'is_owner': false,
+                'role_names': <String>[],
+              },
+            ]),
+            200,
+            headers: {'content-type': 'application/json'},
+          ),
+        ),
+      );
+    });
+
+    tearDown(WorkspaceStore.instance.reset);
+
+    testWidgets('each workspace is one node with its name, state and tap; '
+        'the sheet meets tap-target, label and contrast guidelines',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_host(const WorkspaceSwitcherSheet()));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getSemantics(
+          find.bySemanticsLabel('Acme Corp, Current workspace, admin, Owner'),
+        ),
+        isSemantics(isSelected: true, hasSelectedState: true),
+      );
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Switch to Globex')),
+        isSemantics(
+          isButton: true,
+          hasTapAction: true,
+          hasEnabledState: true,
+          isEnabled: true,
+        ),
+      );
+      // Shown, with the reason, and not offered.
+      expect(
+        tester
+            .getSemantics(find.bySemanticsLabel(RegExp('^Initech, Can’t be')))
+            .getSemanticsData()
+            .hasAction(SemanticsAction.tap),
+        isFalse,
+      );
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Your workspaces')),
+        isSemantics(isHeader: true),
+      );
+
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
   });

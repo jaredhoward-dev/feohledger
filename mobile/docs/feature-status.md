@@ -8,7 +8,7 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
 
 
 **Done:**
-- Login with tenant selection
+- Login with tenant selection (and a workspace switcher for an account in several: see the navigation shell below)
 - Home tab (`dashboard_screen.dart`): a **"Needs you" list that jumps to the
   work** — invoices to approve (the approvals queue's `pendingTotal`, for
   `invoice.approve`) → the Approvals tab on To approve; open exceptions (the
@@ -220,8 +220,21 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   name. Never empty, never a spinner; a long name ellipsizes on screen and is
   read in full by a screen reader. The initial follows whichever is shown,
   and the name is cleared with the session (`SessionManager.resetStores`).
-  There is no workspace switcher yet (it needs multi-workspace sign-in), so
-  the title is not a control. Pushed screens keep their own title and a back
+  For an account in more than one workspace the title is a button (a dropdown
+  arrow, "<name>, switch workspace") that opens the **workspace switcher**:
+  a sheet listing `GET /api/auth/memberships`, the current workspace marked
+  with its roles, an Owner badge, each other workspace a row. Choosing one
+  asks for confirmation, then signs this workspace out on the phone exactly
+  as Sign Out does (the device's push registration is removed first, every
+  cached store and the offline cache are cleared) and opens the sign-in
+  screen with that workspace and the person's e-mail address filled in; the
+  password, and that workspace's own second factor, are entered again. There
+  is no in-place switch and the phone holds one session. With one workspace
+  the title is plain text. The list is read once per session and again when
+  the sheet opens. The sheet and the sign-in screen always offer "Email me my
+  workspaces", which opens the website's find-my-workspace page (the app
+  itself sends no lookup). A sign-in refused as `wrong_workspace` lists the
+  workspaces the server names, with their sign-in address. Pushed screens keep their own title and a back
   arrow. The shell tracks the selected tab by identity and listens to
   `AuthStore`: a profile refresh that adds a tab leaves the user where they
   were, one that removes the selected tab returns them to Home, and every

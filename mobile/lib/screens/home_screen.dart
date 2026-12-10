@@ -11,6 +11,7 @@ import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/exception_store.dart';
 import 'package:feohledger_mobile/stores/invoice_store.dart';
 import 'package:feohledger_mobile/stores/org_currency_store.dart';
+import 'package:feohledger_mobile/stores/workspace_store.dart';
 
 /// A bottom-bar tab. The bar always runs in this order; a tab the reader's
 /// role cannot use is left out, never greyed, and nothing takes its place.
@@ -71,6 +72,10 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     WidgetsBinding.instance.addObserver(this);
     SchedulerBinding.instance.addPostFrameCallback((_) {
       OrgCurrencyStore.instance.ensureLoaded();
+      // The session's one read of the account's workspaces: it decides
+      // whether the workspace title is a switcher at all. The switcher
+      // itself reads again each time it opens.
+      WorkspaceStore.instance.ensureLoaded();
       // The exception half of the Approvals badge (a no-op for a role that
       // cannot see the exception queue). The approvals half is the queue's
       // own read, which its page starts.

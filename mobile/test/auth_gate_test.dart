@@ -29,9 +29,11 @@ import 'package:feohledger_mobile/screens/legal_accept_screen.dart';
 import 'package:feohledger_mobile/screens/login_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/services/push_service.dart';
+import 'package:feohledger_mobile/services/sign_in_prefill.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/dashboard_store.dart';
 import 'package:feohledger_mobile/stores/invoice_store.dart';
+import 'package:feohledger_mobile/stores/workspace_store.dart';
 
 http.Response _json(Object body, [int status = 200]) => http.Response(
       jsonEncode(body),
@@ -99,6 +101,8 @@ void main() {
     AuthStore.instance.reset();
     DashboardStore.instance.reset();
     InvoiceStore.instance.reset();
+    WorkspaceStore.instance.reset();
+    SignInPrefill.take();
     await OfflineStore.instance.clear();
     PushService.instance.takePendingInvoiceLink();
     ApiClient().debugConfigure();
@@ -147,6 +151,79 @@ void main() {
 
     expect(find.byType(HomeScreen), findsOneWidget);
     expect(find.byType(LoginScreen), findsNothing);
+  });
+
+  testWidgets('choosing another workspace in the switcher signs this one '
+      'out and opens the sign-in screen for the other', (tester) async {
+    FlutterSecureStorage.setMockInitialValues({
+      'auth_token': 'tok',
+      'tenant_slug': 'acme',
+    });
+    final calls = <String>[];
+    final home = _homeHandler();
+    ApiClient().debugConfigure(
+      client: MockClient((req) async {
+        calls.add('${req.method} ${req.url.path}');
+        if (req.url.path == '/api/auth/memberships') {
+          return _json([
+            {
+              'name': 'Acme Corp',
+              'slug': 'acme',
+              'sign_in_url': 'https://acme.example.test/login',
+              'current': true,
+              'is_owner': false,
+              'role_names': ['ap_clerk'],
+            },
+            {
+              'name': 'Globex',
+              'slug': 'globex',
+              'sign_in_url': 'https://globex.example.test/login',
+              'current': false,
+              'is_owner': false,
+              'role_names': <String>[],
+            },
+          ]);
+        }
+        return home(req);
+      }),
+    );
+
+    await tester.pumpWidget(const APApp());
+    await pumpFrames(tester);
+    expect(find.byType(HomeScreen), findsOneWidget);
+
+    // The session's one read of the list made the title a button.
+    await tester.tap(find.byKey(const ValueKey('workspace-switcher')).first);
+    await pumpFrames(tester);
+    await tester.tap(find.byKey(const ValueKey('workspace-row-globex')));
+    await pumpFrames(tester, frames: 5);
+    calls.clear();
+    await tester.tap(find.widgetWithText(FilledButton, 'Sign out and switch'));
+    await pumpFrames(tester);
+
+    // The sheet and the dialog went with the session.
+    expect(find.byType(LoginScreen), findsOneWidget);
+    expect(find.byType(HomeScreen), findsNothing);
+    expect(find.byType(AlertDialog), findsNothing);
+    expect(
+      find.byKey(const ValueKey('workspace-switcher-sheet')),
+      findsNothing,
+    );
+    expect(calls, contains('POST /api/auth/logout'));
+    expect(ApiClient().hasToken, isFalse);
+
+    String field(String label) => tester
+        .widget<TextField>(
+          find.descendant(
+            of: find.widgetWithText(TextFormField, label),
+            matching: find.byType(TextField),
+          ),
+        )
+        .controller!
+        .text;
+    expect(field('Workspace'), 'globex');
+    expect(field('Email'), 'demo@acme.com');
+    expect(field('Password'), isEmpty);
   });
 
   testWidgets('a 401 forced logout returns to login instead of stranding the '
