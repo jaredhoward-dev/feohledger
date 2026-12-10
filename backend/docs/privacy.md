@@ -567,6 +567,24 @@ What a workspace sees afterwards is the same too:
   no address, exactly as a deleted account's rows always have. The cached
   audit summary of an invoice is keyed on the names it prints, so it is
   rebuilt without the name on its next read.
+- **A member who was removed or left, and was not erased, is different on
+  purpose.** The auditor export (`GET /api/audit/export`, JSON, CSV and PDF)
+  and the per-invoice trail (`GET /api/audit/invoice/{id}`) show, beside
+  that person's old rows, the address this workspace's own removal row
+  recorded (`user.deleted` / `user.left_workspace`), so "who approved this"
+  keeps an answer after someone leaves
+  (`member_names.former_member_addresses`, decisions §NEW-FORMER). It is
+  read from the workspace's own trail and never from the account: nothing
+  the person does elsewhere changes it. No name is shown (the removal row
+  holds none). Once this workspace has a record of erasing the person (a
+  completed erasure in its request history, by account id for a
+  [former member](#a-former-member), or the `auth.account.erased` row it is
+  sent when someone it still holds an ended membership for deletes their
+  own account), the address is no longer joined to their rows, whatever the
+  order of the two; the removal row itself is an audit row and is kept as
+  written. A workspace that removed someone outright holds nothing that
+  tells it they later deleted their account elsewhere, so it keeps showing
+  the address its own row holds until it erases them itself.
 - **Delegations naming the person: the same.** Either erasure clears every
   out-of-office in this workspace that names the person and writes each
   delegator's `auth.delegation.cleared` row, as every removal of a member

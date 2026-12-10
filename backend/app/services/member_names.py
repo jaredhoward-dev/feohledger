@@ -23,6 +23,16 @@ with the tombstone's label would set its rows apart from those of a person
 erased out of this workspace alone, whose membership is gone. That
 difference would tell an admin whether the erased person works elsewhere.
 
+**A former member keeps the address this workspace recorded when they went**
+(§NEW-FORMER). The auditor export and the per-invoice trail answer "who
+approved this", and a workspace's own removal row (``user.deleted``,
+``user.left_workspace``) already states the address the person had here.
+:func:`former_member_addresses` reads that row and nothing else: never the
+account, so the answer cannot change with anything the person does in
+another workspace, and never for someone this workspace has since erased.
+The name is not in that row (``services/user_audit``), so only the address
+comes back.
+
 ``tests/test_member_name_lookup_guard.py`` lists every function under
 ``app/`` that reads ``users`` by account id, with why each is this resolver,
 is membership-scoped itself, or needs neither.
@@ -37,8 +47,16 @@ from dataclasses import dataclass
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.data_subject_request import (
+    REQUEST_ERASURE,
+    STATUS_COMPLETED,
+    STATUS_NOOP,
+    SUBJECT_USER,
+    DataSubjectRequest,
+)
 from app.models.membership import Membership
 from app.models.user import User
+from app.models.workflow import AuditLog
 
 
 @dataclass(frozen=True)
@@ -119,3 +137,83 @@ async def member_name_maps(
         {str(uid): m.full_name for uid, m in found.items()},
         {str(uid): m.email for uid, m in found.items()},
     )
+
+
+#: The rows a workspace's own trail writes when a member goes, each carrying
+#: the address they had here (``api/admin`` delete and bulk delete,
+#: ``api/memberships`` leave).
+REMOVAL_ACTIONS = ("user.deleted", "user.left_workspace")
+#: The row a workspace holding an ended membership is sent when the person
+#: deletes their own account (``api/account_privacy``).
+ACCOUNT_ERASED_ACTION = "auth.account.erased"
+
+
+async def former_member_addresses(
+    tenant_db: AsyncSession,
+    organization_id: uuid.UUID,
+    user_ids: Iterable[uuid.UUID | None],
+) -> dict[uuid.UUID, str]:
+    """``{account id: address}`` for those of ``user_ids`` this workspace's
+    own trail records as removed or as having left, read from the latest
+    such row. An id this workspace has a record of erasing is left out,
+    whenever that was: an erased person is named beside no record (§734).
+    The record is a completed erasure in its request history, or the row it
+    was sent when the person deleted their own account. Order is not
+    weighed: someone erased here, added again and removed again stays
+    unnamed, which errs toward showing less.
+
+    Reads the workspace's database only. Meant for ids
+    :func:`member_names` did not answer for; a current member's address is
+    the account's, not an old row's.
+    """
+    wanted = {uid for uid in user_ids if uid is not None}
+    if not wanted:
+        return {}
+    rows = (
+        await tenant_db.execute(
+            select(AuditLog.entity_id, AuditLog.details)
+            .where(
+                AuditLog.organization_id == organization_id,
+                AuditLog.action.in_(REMOVAL_ACTIONS),
+                AuditLog.entity_id.in_(wanted),
+            )
+            .order_by(AuditLog.created_at.asc())
+        )
+    ).all()
+    latest: dict[uuid.UUID, str] = {}
+    for entity_id, details in rows:
+        email = details.get("email") if isinstance(details, dict) else None
+        if isinstance(email, str) and email and not is_erased_account(email):
+            latest[entity_id] = email
+    if not latest:
+        return {}
+    held = list(latest)
+    erased = set(
+        (
+            await tenant_db.execute(
+                select(DataSubjectRequest.subject_id).where(
+                    DataSubjectRequest.organization_id == organization_id,
+                    DataSubjectRequest.request_type == REQUEST_ERASURE,
+                    DataSubjectRequest.subject_type == SUBJECT_USER,
+                    DataSubjectRequest.status.in_((STATUS_COMPLETED, STATUS_NOOP)),
+                    DataSubjectRequest.subject_id.in_(held),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    erased.update(
+        (
+            await tenant_db.execute(
+                select(AuditLog.entity_id).where(
+                    AuditLog.organization_id == organization_id,
+                    AuditLog.action == ACCOUNT_ERASED_ACTION,
+                    AuditLog.entity_id.in_(held),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return {uid: email for uid, email in latest.items() if uid not in erased}

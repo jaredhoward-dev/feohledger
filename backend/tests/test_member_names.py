@@ -26,7 +26,12 @@ from app.models.invoice import Invoice
 from app.models.membership import Membership
 from app.models.user import User
 from app.models.workflow import AuditLog
-from app.services.member_names import MemberName, is_erased_account, member_names
+from app.services.member_names import (
+    MemberName,
+    former_member_addresses,
+    is_erased_account,
+    member_names,
+)
 from tests.test_membership_sessions import session_redis  # noqa: F401
 from tests.test_privacy_two_workspaces import (  # noqa: F401
     _erase_in,
@@ -151,26 +156,217 @@ async def test_the_cached_summary_does_not_outlive_the_name(realdb, bookkeeper, 
     assert set(cached["source_fingerprint"]) == {"count", "last_at", "actors"}
 
 
-async def test_a_removed_shared_member_reads_like_a_deleted_account(
+async def _pdf_text(realdb, key: str, invoice_id: uuid.UUID) -> str:
+    import pymupdf
+
+    async with realdb.client(key=key, role="admin") as c:
+        resp = await c.get(f"/api/audit/export?invoice_id={invoice_id}&format=pdf")
+        assert resp.status_code == 200, resp.text
+    with pymupdf.open(stream=resp.content, filetype="pdf") as doc:
+        # The table wraps a long address across lines.
+        return "".join(page.get_text() for page in doc).replace("\n", "")
+
+
+async def _remove(realdb, key: str, user_id: uuid.UUID) -> None:
+    async with realdb.client(key=key, role="admin") as c:
+        resp = await c.delete(f"/api/admin/users/{user_id}")
+        assert resp.status_code in (200, 204), resp.text
+
+
+async def test_a_removed_member_keeps_the_address_the_workspace_recorded(
     realdb, bookkeeper, session_redis
 ):
-    """Removing (not erasing) a shared person deletes the membership too; the
-    trail then shows what it always showed for a deleted sole account: the
-    row, the id, no name."""
+    """Removing (not erasing) a person deletes the membership, so the account
+    no longer answers for them here. The auditor export (JSON, CSV, PDF) and
+    the per-invoice trail then show the address this workspace's own removal
+    row holds (decisions §NEW-FORMER): "who approved this" keeps an answer.
+    The name is in no row of the workspace's, so it is gone, and the
+    operational log and the summary, which print names only, show neither."""
     f = bookkeeper
     invoice_id = await _approve_row(realdb, "a", f)
-    async with realdb.client(key="a", role="admin") as c:
-        resp = await c.delete(f"/api/admin/users/{f['user_id']}")
-        assert resp.status_code in (200, 204), resp.text
+    await _remove(realdb, "a", f["user_id"])
+    after = await _surfaces(realdb, "a", invoice_id)
+    for name, text in after.items():
+        assert NAME not in text, name
+    for name in ("export_json", "export_csv", "invoice_trail"):
+        assert f["email"] in after[name], name
+    for name in ("audit_log", "summary"):
+        assert f["email"] not in after[name], name
+    pdf = await _pdf_text(realdb, "a", invoice_id)
+    assert f["email"] in pdf
+    assert NAME not in pdf
+    acted = [
+        entry
+        for entry in json.loads(after["export_range"])
+        if entry["actor_id"] == str(f["user_id"])
+    ]
+    assert acted
+    for entry in acted:
+        assert entry["actor_name"] is None and entry["actor_email"] == f["email"], entry
+    for entry in json.loads(after["invoice_trail"]):
+        if entry["actor_id"] == str(f["user_id"]):
+            assert entry["actor_name"] is None and entry["actor_email"] == f["email"], entry
+
+
+async def test_the_recorded_address_is_the_workspaces_own_not_the_accounts(
+    realdb, bookkeeper, session_redis
+):
+    """What a former member's rows show is read from this workspace's removal
+    row alone: a later change to the account, made where the person still
+    works, reaches nothing here."""
+    f = bookkeeper
+    invoice_id = await _approve_row(realdb, "a", f)
+    await _remove(realdb, "a", f["user_id"])
+    async with realdb.control_sessionmaker()() as s:
+        user = await s.get(User, f["user_id"])
+        user.email = f"moved-{uuid.uuid4().hex[:8]}@elsewhere.example"
+        user.full_name = "Renamed Elsewhere"
+        moved = user.email
+        await s.commit()
+    try:
+        after = await _surfaces(realdb, "a", invoice_id)
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            user = await s.get(User, f["user_id"])
+            user.email = f["email"]
+            user.full_name = NAME
+            await s.commit()
+    for name, text in after.items():
+        assert moved not in text, name
+        assert "Renamed Elsewhere" not in text, name
+    assert f["email"] in after["export_json"]
+
+
+async def test_a_former_member_the_workspace_then_erases_is_unnamed_again(
+    realdb, bookkeeper, session_redis
+):
+    """An erased person is named beside no record (§734), the removal row's
+    address included: erasing a former member by account id takes the
+    address back off every rendering."""
+    f = bookkeeper
+    invoice_id = await _approve_row(realdb, "a", f)
+    await _remove(realdb, "a", f["user_id"])
+    assert f["email"] in (await _surfaces(realdb, "a", invoice_id))["export_json"]
+    assert (await _erase_in(realdb, "a", str(f["user_id"]))).status_code == 200
     after = await _surfaces(realdb, "a", invoice_id)
     for name in ("export_json", "export_csv", "invoice_trail", "audit_log", "summary"):
         assert NAME not in after[name], name
         assert f["email"] not in after[name], name
-    # The whole range also holds the removal's own row, which records who was
-    # removed as every removal does; no row names them as its ACTOR.
-    for entry in json.loads(after["export_range"]):
-        if entry["actor_id"] == str(f["user_id"]):
-            assert entry["actor_name"] is None and entry["actor_email"] is None, entry
+    assert f["email"] not in await _pdf_text(realdb, "a", invoice_id)
+    assert await _former(realdb, "a", f) == {}
+
+
+async def _removal_row(realdb, key: str, f: dict, action: str = "user.deleted") -> None:
+    """A removal row for the person as an earlier removal or leave wrote it."""
+    async with realdb.sessionmaker(key)() as s:
+        s.add(
+            AuditLog(
+                correlation_id=uuid.uuid4(),
+                organization_id=realdb.info(key).org_id,
+                actor_id=f["user_id"],
+                action=action,
+                entity_type="auth",
+                entity_id=f["user_id"],
+                details={"email": "old-" + f["email"], "role_names": []},
+            )
+        )
+        await s.commit()
+
+
+async def _former(realdb, key: str, f: dict) -> dict:
+    async with realdb.sessionmaker(key)() as s:
+        return await former_member_addresses(s, realdb.info(key).org_id, [f["user_id"], None])
+
+
+async def test_a_current_member_is_never_answered_from_an_old_removal_row(
+    realdb, bookkeeper, session_redis
+):
+    """Someone removed once and added again is a member: their rows show the
+    account's name and address, not what the old removal row recorded."""
+    f = bookkeeper
+    invoice_id = await _approve_row(realdb, "a", f)
+    assert await _former(realdb, "a", f) == {}
+    await _removal_row(realdb, "a", f)
+    after = await _surfaces(realdb, "a", invoice_id)
+    for name in ("export_json", "export_csv", "invoice_trail"):
+        assert f'"actor_email":"old-{f["email"]}"' not in after[name].replace(" ", ""), name
+    acted = [
+        entry
+        for entry in json.loads(after["export_json"])
+        if entry["actor_id"] == str(f["user_id"]) and entry["action"] == "invoice.approved"
+    ]
+    assert acted and all(
+        entry["actor_name"] == NAME and entry["actor_email"] == f["email"] for entry in acted
+    )
+
+
+async def test_someone_who_left_is_answered_from_the_leave_row(realdb, bookkeeper, session_redis):
+    """Leaving writes ``user.left_workspace`` with the address, as a removal
+    writes ``user.deleted``; the latest of either is the one read."""
+    f = bookkeeper
+    await _removal_row(realdb, "a", f, "user.left_workspace")
+    assert await _former(realdb, "a", f) == {f["user_id"]: "old-" + f["email"]}
+
+
+async def test_only_an_erasure_carried_out_unnames_a_former_member(
+    realdb, bookkeeper, session_redis
+):
+    """A request still waiting on open records erased nothing, so the address
+    stays; a completed one, or the row the workspace is sent when the person
+    deletes their own account, takes it off."""
+    from app.models.data_subject_request import (
+        REQUEST_ERASURE,
+        STATUS_COMPLETED,
+        STATUS_DEFERRED,
+        SUBJECT_USER,
+        DataSubjectRequest,
+    )
+
+    f = bookkeeper
+    org_id = realdb.info("a").org_id
+    await _removal_row(realdb, "a", f)
+
+    async def request(status: str) -> uuid.UUID:
+        async with realdb.sessionmaker("a")() as s:
+            row = DataSubjectRequest(
+                id=uuid.uuid4(),
+                organization_id=org_id,
+                request_type=REQUEST_ERASURE,
+                subject_type=SUBJECT_USER,
+                subject_id=f["user_id"],
+                status=status,
+                fields_redacted=0,
+            )
+            s.add(row)
+            await s.commit()
+            return row.id
+
+    async def drop(model, row_id) -> None:
+        async with realdb.sessionmaker("a")() as s:
+            await s.delete(await s.get(model, row_id))
+            await s.commit()
+
+    deferred = await request(STATUS_DEFERRED)
+    assert await _former(realdb, "a", f) == {f["user_id"]: "old-" + f["email"]}
+    completed = await request(STATUS_COMPLETED)
+    assert await _former(realdb, "a", f) == {}
+    await drop(DataSubjectRequest, completed)
+    await drop(DataSubjectRequest, deferred)
+    assert await _former(realdb, "a", f) != {}
+
+    async with realdb.sessionmaker("a")() as s:
+        marker = AuditLog(
+            correlation_id=uuid.uuid4(),
+            organization_id=org_id,
+            actor_id=f["user_id"],
+            action="auth.account.erased",
+            entity_type="auth",
+            entity_id=f["user_id"],
+            details={"requested_by_subject": True},
+        )
+        s.add(marker)
+        await s.commit()
+    assert await _former(realdb, "a", f) == {}
 
 
 async def test_an_erased_sole_member_is_not_named_either(realdb, sole_twin, session_redis):
