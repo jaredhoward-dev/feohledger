@@ -49,6 +49,13 @@ def signed_in_to_b(realdb, bookkeeper, session_redis, dispatch):
     return client, jti
 
 
+async def _store(realdb, membership_id, device_tokens: dict) -> None:
+    """Write a membership's registrations directly."""
+    async with realdb.control_sessionmaker()() as s:
+        (await s.get(Membership, membership_id)).device_tokens = device_tokens
+        await s.commit()
+
+
 async def _register(client, body=PHONE) -> None:
     r = await client.post("/api/notifications/device-token", json=body)
     assert r.status_code == 200, r.text
@@ -58,23 +65,22 @@ async def test_signing_out_stops_that_workspaces_pushes_to_the_phone(
     realdb, bookkeeper, signed_in_to_b, dispatch
 ):
     """The unregister call never arrived; the sign-out did."""
-    user_id, _a, _b = bookkeeper
+    user_id, membership_a, _b = bookkeeper
     client, jti = signed_in_to_b
     async with client as c:
         await _register(c)
-        # The same phone is registered in the person's other workspace too.
-        async with realdb.client(key="a", role="ap_clerk") as in_a:
-            await _register(in_a)
+        # The person's tablet is registered in their other workspace.
+        await _store(realdb, membership_a, {"ios": {"token": "fid-tablet"}})
         assert (await dispatch("b", user_id))[2] == ["fid-this-phone"]
 
         r = await c.post("/api/auth/logout", json={"device": PHONE})
         assert r.status_code == 204, r.text
 
     assert await is_token_blocked(jti)
-    # `b` writes the bell row and pushes nothing; `a` still reaches the phone.
+    # `b` writes the bell row and pushes nothing; `a` still reaches the tablet.
     rows, _emails, pushes = await dispatch("b", user_id)
     assert (rows, pushes) == (1, [])
-    assert (await dispatch("a", user_id))[2] == ["fid-this-phone"]
+    assert (await dispatch("a", user_id))[2] == ["fid-tablet"]
 
 
 async def test_another_phone_registered_since_keeps_its_registration(
@@ -183,17 +189,19 @@ async def test_a_sign_out_reaches_only_its_own_membership(
     realdb, bookkeeper, signed_in_to_b, dispatch
 ):
     """Signing out of `a` with the phone's id leaves `b`'s registration of
-    that same phone alone: the membership is the token's, not the body's."""
+    that same phone alone: the membership is the token's, not the body's.
+    (A registration removes the device from every other membership, so the
+    two copies are stored directly: rows from before that rule.)"""
     user_id, membership_a, membership_b = bookkeeper
     client, _jti = signed_in_to_b
     async with client as c:
         await _register(c)
+    await _store(realdb, membership_a, {"ios": {"token": PHONE["token"]}})
     token, _ = create_access_token_with_jti(
         user_id, realdb.info("a").org_id, membership_id=membership_a
     )
     async with realdb.client(key="a", role=None) as in_a:
         in_a.headers["Authorization"] = f"Bearer {token}"
-        await _register(in_a)
         r = await in_a.post("/api/auth/logout", json={"device": PHONE})
         assert r.status_code == 204, r.text
 

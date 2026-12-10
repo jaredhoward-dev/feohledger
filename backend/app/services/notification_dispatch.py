@@ -676,10 +676,10 @@ async def drop_stale_device_token(membership_id: uuid.UUID, platform: str, token
     still ``token``.
 
     Compare-and-swap on the value: a phone that re-registered a new id since
-    this send keeps it. Only the membership the push was sent for is touched;
-    the same phone registered for the person's other workspace is found
-    stale by that workspace's own next push. Best-effort; a failure only
-    means one more dead send.
+    this send keeps it. Only the membership the push was sent for is touched:
+    a device is registered to one membership at a time (the registration
+    route removes it from every other), so there is no second copy to find.
+    Best-effort; a failure only means one more dead send.
     """
     from app.database import control_session_factory
     from app.models.membership import Membership

@@ -18,13 +18,14 @@ import uuid
 from datetime import UTC, datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
-from sqlalchemy import func, select, update
+from sqlalchemy import Text, cast, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ALL_ROLES, require_roles
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import coded_refusal
 from app.database import get_control_db
+from app.models.membership import Membership
 from app.models.notification import Notification
 from app.models.user import User
 from app.schemas.notification import (
@@ -168,6 +169,81 @@ async def update_preferences(
     return NotificationPrefs(**merged)
 
 
+async def _lock_device(ctrl_db: AsyncSession, platform: str, token: str) -> None:
+    """Serialise every registration of ONE device until this transaction ends.
+
+    Two registrations of the same device racing in two workspaces would
+    otherwise each find the other's row still empty and both keep the device.
+    With the lock the second waits for the first to commit, then finds its
+    entry and removes it. Taken BEFORE any membership row is locked, so a
+    request never waits for this lock while holding a row.
+    """
+    key = f"push-device:{platform}:{token}"
+    await ctrl_db.execute(select(func.pg_advisory_xact_lock(func.hashtextextended(key, 0))))
+
+
+def _holds_device(platform: str, token: str):
+    """SQL predicate: this membership's entry for ``platform`` is ``token``."""
+    return Membership.device_tokens[platform]["token"].astext == token
+
+
+async def _lock_other_holders(
+    ctrl_db: AsyncSession, *, platform: str, token: str, own_membership_id: uuid.UUID
+) -> list[uuid.UUID]:
+    """Row-lock the caller's membership and every membership holding
+    ``(platform, token)``, on any account; return the ids of the others.
+
+    Lock order: all of them together, by id, in one statement, so two phones
+    trading places between two workspaces lock the same rows the same way
+    round instead of each holding its own row and waiting for the other's.
+
+    The rows are found by the stored value, with no index. ``memberships``
+    holds one row per person per workspace and grows with people, not with
+    activity, and a phone makes this call when it signs in or its id
+    rotates. One sequential pass measured about 20 ms at 100,000 rows, a
+    third of them holding a device. An expression index on the two platform
+    keys is the next step if the table outgrows that.
+    """
+    locked = (
+        (
+            await ctrl_db.execute(
+                select(Membership.id)
+                .where((Membership.id == own_membership_id) | _holds_device(platform, token))
+                .order_by(Membership.id)
+                .with_for_update()
+            )
+        )
+        .scalars()
+        .all()
+    )
+    return [mid for mid in locked if mid != own_membership_id]
+
+
+async def _release_device(
+    ctrl_db: AsyncSession, *, platform: str, token: str, membership_ids: list[uuid.UUID]
+) -> None:
+    """Remove ``(platform, token)`` from ``membership_ids``, in the caller's
+    transaction.
+
+    A device is registered to one membership at a time (decisions
+    §NEW-push-1): the phone is in one person's hand and signed in to one
+    workspace, so the registration it makes now ends any it left behind.
+    Nothing is returned, logged or audited about the rows touched: which
+    other workspace or account held the device is not the caller's to learn,
+    and a registration elsewhere is not that workspace's to be told.
+    """
+    if not membership_ids:
+        return
+    # The value is tested again: a row waited for may have been given another
+    # device in the meantime, and that one stays.
+    await ctrl_db.execute(
+        update(Membership)
+        .where(Membership.id.in_(membership_ids), _holds_device(platform, token))
+        .values(device_tokens=Membership.device_tokens.op("-")(cast(platform, Text)))
+        .execution_options(synchronize_session=False)
+    )
+
+
 @router.post("/device-token", response_model=DeviceTokenResponse)
 async def register_device_token(
     body: DeviceTokenRegister,
@@ -175,7 +251,7 @@ async def register_device_token(
     user: User = Depends(require_roles(*ALL_ROLES)),
 ):
     """Register (or re-register) this device's push token for the membership
-    the caller is signed in to.
+    the caller is signed in to, and for no other.
 
     The notification dispatcher's push leg sends a workspace's notices only
     to the devices registered for the recipient's membership in THAT
@@ -184,6 +260,13 @@ async def register_device_token(
     not B's; the app unregisters (``DELETE``) on sign-out and on leaving for
     another workspace, and registers again where it signs in.
 
+    A device is registered to one membership at a time (decisions
+    §NEW-push-1):
+    the same ``(platform, token)`` is removed from every OTHER membership,
+    on any account, in this same transaction. A phone that changed workspace
+    or changed hands without a clean sign-out stops receiving the previous
+    workspace's notices the moment it registers anywhere.
+
     Upsert semantics: a membership has at most one stored token per platform.
     FCM tokens rotate (app reinstall, OS-level refresh), so a fresh
     registration REPLACES whatever was stored for that platform rather than
@@ -191,7 +274,16 @@ async def register_device_token(
     dead target forever.
     """
     now = datetime.now(UTC)
+    await _lock_device(ctrl_db, body.platform, body.token)
+    elsewhere = await _lock_other_holders(
+        ctrl_db, platform=body.platform, token=body.token, own_membership_id=user.membership.id
+    )
+    # Before anything is removed: an ended membership registers nothing, so
+    # it must not take the device away from where it is registered either.
     target = await _own_membership_for_write(ctrl_db, user)
+    await _release_device(
+        ctrl_db, platform=body.platform, token=body.token, membership_ids=elsewhere
+    )
     tokens = dict(target.device_tokens or {})
     tokens[body.platform] = {"token": body.token, "updated_at": now.isoformat()}
     target.device_tokens = tokens

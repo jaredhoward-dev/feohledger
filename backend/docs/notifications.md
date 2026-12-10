@@ -638,7 +638,7 @@ user's row returns the same 404 as a missing row — no enumeration.
 | POST | `/api/notifications/read-all` | `{updated}` |
 | GET | `/api/notifications/preferences` | current prefs (defaults if unset) |
 | PATCH | `/api/notifications/preferences` | partial update; unspecified events unchanged |
-| POST | `/api/notifications/device-token` | register/re-register this device's push token for the membership the session is signed in to — see § Push device tokens |
+| POST | `/api/notifications/device-token` | register/re-register this device's push token for the membership the session is signed in to, removing it from every other membership — see § Push device tokens |
 | DELETE | `/api/notifications/device-token?platform=ios\|android` | unregister this device in the current membership (204, idempotent) — see § Push device tokens |
 
 Preferences and device tokens are the caller's **own, in the workspace the
@@ -691,15 +691,51 @@ that is **revoked** from elsewhere (the session list, an admin force-logout,
 a password change). Nothing links a registration to the session that made
 it, so ending a session by any path other than its own sign-out cannot find
 its device. The phone's own sign-out on a refused token covers the revoked
-case when it sends `device` (the route accepts a revoked token for this);
-the durable fix is tracked in `docs/followups.md`.
+case when it sends `device` (the route accepts a revoked token for this).
+Such a leftover lasts only until the phone registers again, anywhere (next
+paragraph); what remains open is a phone that never registers again, tracked
+in `docs/followups.md`.
 
-**One phone, two workspaces**: nothing stops the same physical device being
-registered for both of a person's memberships (two profiles, or an app that
-did not unregister). Each workspace's event then reaches the phone once: the
-dispatcher reads one membership per event, so there is no cross-workspace
-fan-out to deduplicate and no token-level dedupe that could swallow the second
-workspace's notice.
+**One device, one membership at a time** (decisions §NEW-push-1). A
+registration removes the same `(platform, token)` from every OTHER
+membership, on any account, in the same transaction. A phone that moved to
+another of the person's workspaces, or to another person, without a clean
+sign-out therefore stops receiving the previous workspace's notices the
+moment it registers anywhere. Only that exact pair moves: a colleague's
+different phone, the same person's other platform, and an id that matches
+only on the other platform all stay. A re-registration where the device
+already is changes nothing else.
+
+- **Nobody is told.** The response is the same `{platform, updated_at}`
+  whether or not the device was registered elsewhere, and the removal writes
+  no audit row and no log line: which workspace or account held the device
+  before is not the caller's to learn, and a registration in another
+  workspace is not the first workspace's to be told.
+- **Concurrency.** Registrations of one device are serialised by a
+  transaction-scoped advisory lock on `(platform, token)`, taken before any
+  row lock, so two of them racing in two workspaces leave the device in
+  exactly one. The caller's row and the rows holding the device are then
+  locked together in id order, so two phones trading workspaces at the same
+  instant do not deadlock. An ended membership is refused (409
+  `membership_ended`) before anything is removed.
+  One lock-order cycle is left to the database: a request ending several
+  memberships that hold the device, at the instant that device registers,
+  can be aborted as a deadlock. Nothing is left half-written and the phone
+  registers again on its next launch.
+- **Holding the id is the authority.** Any signed-in member who presents a
+  device id moves that device to their own membership. The id is known only
+  to the device and the server, the pushes that follow go to the device
+  that owns the id and never to the caller, and the most a wrong caller
+  costs the device's real user is a registration their app makes again.
+- **Lookup.** The holders are found by a sequential pass over `memberships`
+  on the stored value, with no index: the table has one row per person per
+  workspace, and a phone registers when it signs in or its id rotates. The
+  pass measured about 20 ms at 100,000 rows. An expression index on the two
+  platform keys is the next step if the table outgrows that.
+- **One profile per phone.** The same device cannot receive two workspaces'
+  pushes at once. The app signs in to one workspace at a time, so this is
+  what it already does; an app that kept two workspaces signed in side by
+  side would need a registration model that names the session.
 
 **Ending a membership drops its devices** (and its out-of-office): the
 `Membership.is_active` validator empties `device_tokens` when the workspace

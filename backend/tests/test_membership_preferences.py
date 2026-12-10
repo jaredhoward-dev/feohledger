@@ -218,36 +218,240 @@ async def test_a_push_goes_only_to_the_device_registered_for_that_membership(
     assert (await dispatch("b", user_id))[2] == ["fid-phone-b"]
 
 
-async def test_one_phone_registered_in_both_workspaces_gets_each_event_once(
+async def _devices(realdb, membership_id: uuid.UUID) -> dict:
+    """``{platform: token}`` as stored on one membership."""
+    async with realdb.control_sessionmaker()() as s:
+        stored = (await s.get(Membership, membership_id)).device_tokens
+    return {platform: entry["token"] for platform, entry in stored.items()}
+
+
+async def _membership_of(realdb, key: str, role: str) -> uuid.UUID:
+    info = realdb.info(key)
+    async with realdb.control_sessionmaker()() as s:
+        return (
+            await s.execute(
+                select(Membership.id).where(
+                    Membership.user_id == info.users[role],
+                    Membership.organization_id == info.org_id,
+                )
+            )
+        ).scalar_one()
+
+
+async def test_a_device_registered_again_leaves_the_persons_other_workspace(
     realdb, bookkeeper, dispatch
 ):
-    """Deduplication is by workspace, not by token: the same physical device
-    registered for both memberships gets a's push for a's event and b's for
-    b's, one each, never two for one event and never none."""
-    user_id, _a, _b = bookkeeper
+    """One phone, one membership at a time (decisions §NEW-push-1): the
+    phone registered in `a`, then signed in to `b` without unregistering.
+    `a` no longer holds it, and a's event pushes nothing to it."""
+    user_id, membership_a, membership_b = bookkeeper
     body = {"token": "fid-one-phone", "platform": "android"}
-    async with _in_b(realdb, bookkeeper) as c:
-        assert (await c.post("/api/notifications/device-token", json=body)).status_code == 200
     async with realdb.client(key="a", role="ap_clerk") as c:
         assert (await c.post("/api/notifications/device-token", json=body)).status_code == 200
     assert (await dispatch("a", user_id))[2] == ["fid-one-phone"]
+
+    async with _in_b(realdb, bookkeeper) as c:
+        assert (await c.post("/api/notifications/device-token", json=body)).status_code == 200
+    assert await _devices(realdb, membership_a) == {}
+    assert await _devices(realdb, membership_b) == {"android": "fid-one-phone"}
+    rows, _emails, pushes = await dispatch("a", user_id)
+    assert (rows, pushes) == (1, [])
     assert (await dispatch("b", user_id))[2] == ["fid-one-phone"]
+
+
+async def test_a_device_registered_by_another_account_leaves_the_first(
+    realdb, bookkeeper, dispatch
+):
+    """The phone changed hands: a's admin had it, then somebody else signed
+    in on it in `b`. The first person's membership no longer holds it, and
+    an event for them in `a` sends it nothing."""
+    admin_a = realdb.info("a").users["admin"]
+    admin_a_membership = await _membership_of(realdb, "a", "admin")
+    admin_b_membership = await _membership_of(realdb, "b", "admin")
+    body = {"token": "fid-handed-on", "platform": "ios"}
+    async with realdb.client(key="a", role="admin") as c:
+        assert (await c.post("/api/notifications/device-token", json=body)).status_code == 200
+    assert (await dispatch("a", admin_a))[2] == ["fid-handed-on"]
+
+    async with realdb.client(key="b", role="admin") as c:
+        r = await c.post("/api/notifications/device-token", json=body)
+        assert r.status_code == 200, r.text
+        # The answer says nothing of where the device was before.
+        assert set(r.json()) == {"platform", "updated_at"}
+    assert await _devices(realdb, admin_a_membership) == {}
+    assert await _devices(realdb, admin_b_membership) == {"ios": "fid-handed-on"}
+    rows, _emails, pushes = await dispatch("a", admin_a)
+    assert (rows, pushes) == (1, [])
+
+
+async def test_a_colleague_in_the_same_workspace_takes_the_device_over(realdb, bookkeeper):
+    """Another account, same workspace: a shared office phone."""
+    clerk = await _membership_of(realdb, "a", "ap_clerk")
+    admin = await _membership_of(realdb, "a", "admin")
+    body = {"token": "fid-office", "platform": "ios"}
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        assert (await c.post("/api/notifications/device-token", json=body)).status_code == 200
+    async with realdb.client(key="a", role="admin") as c:
+        assert (await c.post("/api/notifications/device-token", json=body)).status_code == 200
+    assert await _devices(realdb, clerk) == {}
+    assert await _devices(realdb, admin) == {"ios": "fid-office"}
+
+
+async def test_registering_a_device_touches_no_other_device(realdb, bookkeeper):
+    """Only the same (platform, id) moves. A colleague's different phone on
+    the same platform stays, so does the same person's other platform, and
+    so does an id that merely matches on ANOTHER platform."""
+    _user, membership_a, membership_b = bookkeeper
+    admin_a = await _membership_of(realdb, "a", "admin")
+    async with realdb.client(key="a", role="admin") as c:
+        for body in (
+            {"token": "fid-colleague", "platform": "ios"},
+            {"token": "fid-moving", "platform": "android"},
+        ):
+            assert (await c.post("/api/notifications/device-token", json=body)).status_code == 200
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        for body in (
+            {"token": "fid-moving", "platform": "ios"},
+            {"token": "fid-tablet", "platform": "android"},
+        ):
+            assert (await c.post("/api/notifications/device-token", json=body)).status_code == 200
+
+    async with _in_b(realdb, bookkeeper) as c:
+        r = await c.post(
+            "/api/notifications/device-token", json={"token": "fid-moving", "platform": "ios"}
+        )
+        assert r.status_code == 200, r.text
+    assert await _devices(realdb, membership_b) == {"ios": "fid-moving"}
+    assert await _devices(realdb, membership_a) == {"android": "fid-tablet"}
+    assert await _devices(realdb, admin_a) == {"ios": "fid-colleague", "android": "fid-moving"}
+
+
+async def test_registering_the_same_device_again_where_it_is_keeps_it(realdb, bookkeeper):
+    _user, membership_a, _b = bookkeeper
+    body = {"token": "fid-again", "platform": "ios"}
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        assert (await c.post("/api/notifications/device-token", json=body)).status_code == 200
+        assert (await c.post("/api/notifications/device-token", json=body)).status_code == 200
+    assert await _devices(realdb, membership_a) == {"ios": "fid-again"}
+
+
+async def test_one_device_registering_in_two_workspaces_at_once_ends_up_in_one(realdb, bookkeeper):
+    """Two registrations of one device racing each other: whichever commits
+    second removes the first's, so exactly one membership holds it."""
+    import asyncio
+
+    _user, membership_a, membership_b = bookkeeper
+    body = {"token": "fid-racing", "platform": "ios"}
+    for _round in range(5):
+        async with realdb.client(key="a", role="ap_clerk") as ca, _in_b(realdb, bookkeeper) as cb:
+            ra, rb = await asyncio.gather(
+                ca.post("/api/notifications/device-token", json=body),
+                cb.post("/api/notifications/device-token", json=body),
+            )
+        assert (ra.status_code, rb.status_code) == (200, 200), (ra.text, rb.text)
+        holders = [
+            m
+            for m in (membership_a, membership_b)
+            if await _devices(realdb, m) == {"ios": "fid-racing"}
+        ]
+        assert len(holders) == 1
+
+
+async def test_two_phones_trading_workspaces_at_once_both_register(realdb, bookkeeper):
+    """`a` holds phone X and `b` holds phone Y; X registers in `b` while Y
+    registers in `a`. Each request needs both rows: they are locked in one
+    order, so neither waits on the other for good."""
+    import asyncio
+
+    _user, membership_a, membership_b = bookkeeper
+    x, y = "fid-phone-x", "fid-phone-y"
+    for _round in range(5):
+        async with realdb.control_sessionmaker()() as s:
+            (await s.get(Membership, membership_a)).device_tokens = {"ios": {"token": x}}
+            (await s.get(Membership, membership_b)).device_tokens = {"ios": {"token": y}}
+            await s.commit()
+        async with realdb.client(key="a", role="ap_clerk") as ca, _in_b(realdb, bookkeeper) as cb:
+            ra, rb = await asyncio.gather(
+                ca.post("/api/notifications/device-token", json={"token": y, "platform": "ios"}),
+                cb.post("/api/notifications/device-token", json={"token": x, "platform": "ios"}),
+            )
+        assert (ra.status_code, rb.status_code) == (200, 200), (ra.text, rb.text)
+        assert await _devices(realdb, membership_a) == {"ios": y}
+        assert await _devices(realdb, membership_b) == {"ios": x}
+
+
+async def test_an_ended_membership_takes_no_device_from_where_it_is(realdb, bookkeeper):
+    """The membership ended after the request was authenticated: the
+    registration is refused, and the device stays where it was registered."""
+    from fastapi import HTTPException
+
+    from app.api.notifications import register_device_token
+    from app.models.user import User
+    from app.schemas.notification import DeviceTokenRegister
+    from app.services.memberships import bind_membership
+
+    user_id, membership_a, membership_b = bookkeeper
+    mk = realdb.control_sessionmaker()
+    async with mk() as s:
+        (await s.get(Membership, membership_b)).device_tokens = {"ios": {"token": "fid-stays"}}
+        await s.commit()
+    async with mk() as request_session:
+        caller = bind_membership(
+            await request_session.get(User, user_id),
+            await request_session.get(Membership, membership_a),
+        )
+        async with mk() as other:
+            (await other.get(Membership, membership_a)).is_active = False
+            await other.commit()
+        with pytest.raises(HTTPException) as refused:
+            await register_device_token(
+                DeviceTokenRegister(token="fid-stays", platform="ios"), request_session, caller
+            )
+        assert refused.value.status_code == 409
+        await request_session.rollback()
+    assert await _devices(realdb, membership_b) == {"ios": "fid-stays"}
+    assert await _devices(realdb, membership_a) == {}
+
+
+async def test_registering_a_device_writes_no_audit_row_anywhere(realdb, bookkeeper):
+    """Neither workspace's trail is told that a device moved between them."""
+    from sqlalchemy import func
+
+    from app.models.workflow import AuditLog
+
+    async def _count(key: str) -> int:
+        async with realdb.sessionmaker(key)() as s:
+            return (await s.execute(select(func.count()).select_from(AuditLog))).scalar_one()
+
+    body = {"token": "fid-quiet", "platform": "ios"}
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        assert (await c.post("/api/notifications/device-token", json=body)).status_code == 200
+    before = (await _count("a"), await _count("b"))
+    async with _in_b(realdb, bookkeeper) as c:
+        assert (await c.post("/api/notifications/device-token", json=body)).status_code == 200
+    assert (await _count("a"), await _count("b")) == before
 
 
 async def test_unregistering_in_one_workspace_leaves_the_other_registered(
     realdb, bookkeeper, dispatch
 ):
-    """What the app does on switching workspace: DELETE where it was."""
+    """DELETE names the session's own membership only: the person's tablet,
+    registered in the other workspace on the same platform, stays."""
     user_id, _a, _b = bookkeeper
-    body = {"token": "fid-switch", "platform": "ios"}
     async with realdb.client(key="a", role="ap_clerk") as c:
-        assert (await c.post("/api/notifications/device-token", json=body)).status_code == 200
+        r = await c.post(
+            "/api/notifications/device-token", json={"token": "fid-tablet", "platform": "ios"}
+        )
+        assert r.status_code == 200, r.text
     async with _in_b(realdb, bookkeeper) as c:
-        assert (await c.post("/api/notifications/device-token", json=body)).status_code == 200
+        r = await c.post(
+            "/api/notifications/device-token", json={"token": "fid-phone", "platform": "ios"}
+        )
+        assert r.status_code == 200, r.text
         r = await c.delete("/api/notifications/device-token", params={"platform": "ios"})
         assert r.status_code == 204, r.text
     assert (await dispatch("b", user_id))[2] == []
-    assert (await dispatch("a", user_id))[2] == ["fid-switch"]
+    assert (await dispatch("a", user_id))[2] == ["fid-tablet"]
 
 
 async def test_a_stale_device_is_dropped_from_the_membership_it_was_sent_for(
