@@ -397,7 +397,13 @@ def _in_workspace(detail: dict[str, str], organization_id: uuid.UUID | None) -> 
     stored (signed in before it was recorded) cannot be told apart, so every
     workspace sees and may end it, the rule `revoke_membership_sessions`
     already applies: a live session nobody can see or revoke is the failure
-    the session list exists to prevent."""
+    the session list exists to prevent.
+
+    Every sign-in has stored its workspace since sessions became per
+    membership, and a session lives at most `absolute_session_seconds`, so
+    such a record cannot outlive that release by more than one absolute
+    limit. This branch is for that window only; its removal is tracked in
+    `docs/followups.md`."""
     if organization_id is None:
         return True
     org = detail.get("org")

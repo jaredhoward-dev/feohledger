@@ -465,7 +465,84 @@ plain 403 first). Attach and provision re-check it under the partner's row
 lock, so an operator revoke and a new child link serialize (decisions §578).
 After a self-service grant the SPA re-reads `/me`, so the row appears at once.
 
-`PATCH /api/auth/me` — self-service endpoint for updating name and password (requires current password).
+`PATCH /api/auth/me` — self-service endpoint for updating name, email language and password (the password requires the current password).
+
+### Account-level changes are made from the person's own session
+
+The name and the email language are fields of the **account**
+(`users.full_name`, `users.locale`). Every workspace the person belongs to
+shows the name on its roster and beside its records, and so does a workspace
+they have left (`services/member_names` answers for a membership in any
+state); mail from all of them is written in the language. Design rule 5 of the
+multi-workspace work says an account-level change is the person's own act, so
+`PATCH /api/auth/me` changes them only from a session the person opened
+themselves (`api/auth._may_change_account_profile`, [decisions.md](decisions.md) §757), and answers
+`403 account_proof_required` otherwise, before anything is written:
+
+| The session | An account one workspace uses | An account with more than one membership |
+|---|---|---|
+| Established by a workspace's identity provider (`sso:` / `saml:`), or with no sign-in method on record | refused | refused |
+| Signed in with the account's password (`password`, `password+mfa:*`) | allowed, as before | allowed only while it is the account's own proof in full (`session_is_own_proof`): a password-only session from before a second factor became due is refused |
+
+Three choices in that table:
+
+- **"More than one membership" counts ended ones** (`membership_count`, any
+  state). A workspace the person left still reads the account's name for its
+  old rows, so a change still reaches it.
+- **An identity-provider session gets one answer on every account.** Such a
+  session is established on the workspace's say-so, not the person's. If it
+  were allowed on a sole account and refused on a shared one,
+  the answer would say whether the person has another workspace, which the
+  roster and the member list are built not to say. So the refusal depends only
+  on how the session signed in. For a person who signs in only through the
+  identity provider, the name is the workspace's to manage: an admin
+  (`PATCH /admin/users/{id}`) or the directory (SCIM), each of which acts only
+  on an account that workspace alone uses.
+- **The two password columns may differ**, and only a session that proved the
+  account's password is ever told which applies.
+
+A password change through the same route is not part of this: it takes the
+current password, whatever the session.
+
+The web profile's name form and the phone state the refusal in the reader's
+language (`refusal.accountProofRequired`; `sessionAccountProofRequired` on the
+phone). Tests: `backend/tests/test_account_profile_proof.py`.
+
+**The other account-level writes a session can reach**, and what holds each to
+the person:
+
+| Write | Route | What it takes |
+|---|---|---|
+| Password | `PATCH /auth/me {password}`, `POST /auth/change-password` | the current password |
+| First second factor (TOTP or passkey) | `POST /auth/mfa/enroll`, `POST /auth/mfa/passkey/register` | nothing on an account one workspace uses; on a shared account the step-up (password, code or passkey), see [below](#a-shared-account-without-a-password-and-a-first-second-factor) |
+| Add, replace or remove a second factor | `/auth/mfa/enroll`, `/auth/mfa/disable`, `/auth/mfa/passkey/register`, `DELETE /auth/mfa/passkey/{id}` | the step-up; a passkey the session is not shown cannot be removed by it (§ Passkeys) |
+| Completing an enrolment | `POST /auth/mfa/enroll/verify`, `POST /auth/mfa/passkey/register/verify` | the candidate secret or challenge the gated start call minted |
+| Sign out of every workspace | `POST /auth/sessions/revoke-others {"scope": "account"}` | the account's own session |
+| The list of the person's workspaces, their own export and erasure | `GET /auth/memberships`, `/account/privacy/*` | the account's own session |
+| Leaving a workspace, transferring ownership, owner recovery | § The account step-up | the account step-up |
+| Terms and Privacy acceptance | `POST /auth/legal-acceptance` | any signed-in session |
+
+There is no route that renames a passkey or changes the account's address.
+Acceptance is deliberately open to every session: it is how a person who signs
+in only through an identity provider clears the re-prompt, the record is
+append-only, keeps its first `accepted_at`, and names the workspace it was made
+in, and it puts no text in front of another workspace.
+
+One answer in that table still differs between a sole and a shared account
+for an identity-provider session: enrolling a FIRST second factor is free on
+a sole account and asks for the step-up on a shared one. Closing it the same
+way (refusing every identity-provider session) would leave a person who signs
+in only through single sign-on with no second factor to confirm a sensitive
+action with; it is tracked in `docs/followups.md`.
+
+`GET /api/auth/me` reports `has_password`, `mfa_enabled` and
+`legal_acceptance_required` to every session. They are facts about the
+account's credentials and acceptance, not about its workspaces: an account
+created by an identity provider can set a password in its only workspace
+(Forgot password) and accepts the Terms there, so none of them says another
+workspace exists. The profile page needs the first two to ask for the right
+proof, and the step-up routes' own answers would say the same. `/me` carries
+no count of passkeys.
 
 ### Terms and Privacy acceptance
 
@@ -712,7 +789,7 @@ The threat model throughout this document is a **leaked or stolen access token**
 | `DELETE /api/auth/sessions/{jti}` | Ends one of them. `404` when the JTI isn't in the caller's set **for this workspace** — the same answer for "belongs to someone else", "already gone" and "acts in another of the account's workspaces", so it can't be used to probe whether a JTI is live elsewhere. |
 | `POST /api/auth/sessions/revoke-others` | Signs out everywhere **in this workspace** except the current session. Idempotent — `revoked: 0` when nothing else is signed in. With the body `{"scope": "account"}`: every other session of the account in **every** workspace, for a session the account itself established; otherwise `403` `account_proof_required`. |
 
-**All three act through the session's membership** (#614 Phase 5, [decisions.md](decisions.md) §721). A session sees and ends only the sessions that act in its own workspace, so one established by workspace A's identity provider never sees or ends the same person's sessions in B. A record with no workspace stored (signed in before it was recorded) is shown and revocable from every workspace, the rule `revoke_membership_sessions` already applies: a live session nobody can see or revoke is the failure this surface exists to prevent. The account-wide sign-out (`scope: "account"`) asks for the account's own proof (`api/auth.session_is_own_proof`, § Your workspaces); the refusal depends only on how the asking session signed in, never on what other workspaces exist. Someone who signs in only through an identity provider ends their sessions workspace by workspace; an operator or admin force-logout, a password reset and erasure still end everything (`revoke_user_sessions`). An account-wide revocation writes one `auth.session.revoked` row **per workspace**, each carrying the count of that workspace's own sessions, so no trail says how many sessions the person held elsewhere. Tests: `backend/tests/test_membership_sessions.py`.
+**All three act through the session's membership** (#614 Phase 5, [decisions.md](decisions.md) §721). A session sees and ends only the sessions that act in its own workspace, so one established by workspace A's identity provider never sees or ends the same person's sessions in B. A record with no workspace stored (signed in before it was recorded) is shown and revocable from every workspace, the rule `revoke_membership_sessions` already applies: a live session nobody can see or revoke is the failure this surface exists to prevent. Every sign-in has recorded its workspace since the release of 2026-12-08, and a session lasts at most its absolute limit (`FEOH_SESSION_ABSOLUTE_MAX_MINUTES`, 12 hours by default), so no such record outlives that release by more than one limit, and none can meet an account with a second workspace, which only a later release can create. The branch is kept for that window (decisions §760) and its removal is tracked in `docs/followups.md`. The account-wide sign-out (`scope: "account"`) asks for the account's own proof (`api/auth.session_is_own_proof`, § Your workspaces); the refusal depends only on how the asking session signed in, never on what other workspaces exist. Someone who signs in only through an identity provider ends their sessions workspace by workspace; an operator or admin force-logout, a password reset and erasure still end everything (`revoke_user_sessions`). An account-wide revocation writes one `auth.session.revoked` row **per workspace**, each carrying the count of that workspace's own sessions, so no trail says how many sessions the person held elsewhere. Tests: `backend/tests/test_membership_sessions.py`.
 
 Every operation is keyed on `user.id`, so membership in the caller's own set **is** the authorization check: a JTI from another account is unreachable, not merely refused. Revoking blocklists the JTI (the token stops authenticating on its next request), it does not merely forget it.
 
@@ -911,8 +988,32 @@ Emailed MFA backup codes are capped separately, per **account**, at 10/hour
 exists to stop the user's inbox being weaponised, and one valid challenge token
 replayed from rotating addresses walked straight past it.
 
-Separately, changing an existing second factor is throttled 5/min per **account**
-(`_throttle_step_up`) — see [Per-user enrollment](#per-user-enrollment).
+Separately, every re-proof asked of a signed-in session (changing an existing
+second factor, the current password on a password change, a sensitive action's
+second factor, the account step-up) is throttled 5/min per **account and
+workspace** (`_throttle_step_up`) — see [Per-user enrollment](#per-user-enrollment).
+It counts attempts, not only failures: recording before the check is one atomic
+step, so a burst of parallel guesses cannot all pass a count taken before any
+of them was recorded.
+
+**Why that budget is per workspace and the sign-in budgets above are per
+account.** A step-up is asked of a session, and a session acts in one
+workspace. With one bucket per account, a session in workspace A could use up
+the attempts the same person needed in workspace B (to leave, to transfer
+ownership, to confirm an export), and A's own 429s arrived sooner while the
+person was confirming something in B, which told A's session they were active
+elsewhere. Keyed on `(account, workspace)`, each workspace's sessions spend
+their own. The challenge-minting brake on `POST /auth/mfa/step-up/passkey`
+(10/min) is keyed the same way. The sign-in failure budgets (`login`,
+`/mfa/verify`) are the opposite case and stay per account: they are spent
+before any session exists, against the account's one password and one second
+factor, so a budget per workspace would hand a guesser a fresh allowance on
+every workspace's sign-in page. The cost of the split is bounded the same way:
+an account with sessions in N workspaces has 5/min in each, and a session
+token for one workspace reaches only that workspace's.
+`POST /auth/session/renew` (12/min) and `POST /auth/legal-acceptance` (10/min)
+are budgets a signed-in session spends too, and are keyed the same way.
+Decisions §759. Tests: `backend/tests/test_step_up_budget_scope.py`.
 
 ## Auth event audit logging
 
@@ -1413,7 +1514,7 @@ coded refusals:
 `sensitive_step_up_required` (`403`, no factor proof sent — the SPA's cue to
 collect one and resend; not throttled, not audited as a failure),
 `sensitive_step_up_failed` (`400`, a proof did not verify — throttled per account
-and audited `auth.mfa.step_up.failure` like every other step-up),
+and workspace, and audited `auth.mfa.step_up.failure` like every other step-up),
 `sensitive_step_up_no_factor` (`403`, the account has no TOTP and no passkey —
 **refused, never exempted**, because exempting would make a password-only admin
 the one caller who skips the gate; a first factor enrolls on `/profile` with no
@@ -3031,7 +3132,7 @@ Passkeys are an additional second factor, gated by the same `FEOH_MFA_ENABLED` m
 POST /api/auth/mfa/passkey/register {password?|code?|assertion?}   # mints PublicKeyCredentialCreationOptions
   (browser runs navigator.credentials.create())
 POST /api/auth/mfa/passkey/register/verify   # verifies + persists a WebAuthnCredential row
-GET  /api/auth/mfa/passkey                    # list this account's passkeys (metadata only)
+GET  /api/auth/mfa/passkey                    # list this account's passkeys (metadata only; see "Which passkeys a session is shown")
 DELETE /api/auth/mfa/passkey/{id} {password?|code?|assertion?}   # remove one — step-up ALWAYS required
 ```
 
@@ -3101,6 +3202,39 @@ A passkey registered against the platform RP ID genuinely cannot be presented on
 **One account, several workspaces, several hosts (#614 Phase 5, [decisions.md](decisions.md) §723).** A shared account's passkeys are the account's, but each is still bound to the host it was registered on, and the workspaces it belongs to can sit on different hosts (the platform domain, and each custom-domain workspace's own). Nothing above changes for it, and nothing is added: one passkey per host, never a relying-party id that spans hosts. Signing in to a workspace on a host where the account has no passkey offers the factors that work there (TOTP, and always the email code), names the host the passkeys belong to (`passkey_wrong_host`), and the security page shows each passkey's `rp_id` and `usable_here`, so the person registers one on that host if they want one. The relying party of a sign-in is the workspace being signed into (the challenge's membership), so a passkey bound to one workspace's vanity host is offered only there.
 
 The residual rough edge, by design: an SSO-only account whose only factor is a passkey registered on another host cannot run the *assertion* step-up on this one (there is nothing here to sign with). It falls back to the password / TOTP proofs — the password only in a tenant that has not closed password sign-in (see [SSO-only mode](#sso-only-mode)) — or to running the step-up on the host that passkey belongs to. Regression tests: `backend/tests/test_webauthn_custom_domain.py`.
+
+#### Which passkeys a session is shown
+
+A passkey row says which host it is bound to, what the person called it and
+when it was last used. One bound to another workspace's own domain describes
+the person's sign-ins there. So `GET /api/auth/mfa/passkey` lists **every**
+passkey only to a session the account itself established
+(`session_is_own_proof`); any other session (one a workspace's identity
+provider established, or a password-only session from before a second factor
+became due) gets the passkeys **the current host's relying party can use** and
+no others, in the same shape, so `usable_here` is `true` on every row it sees.
+An account with passkeys only on other hosts reads as an empty list.
+
+Nothing else that session can ask says more exist
+(`api/auth._passkeys_shown_to` is the one rule all three read, decisions §758):
+
+- `DELETE /api/auth/mfa/passkey/{id}` answers the opaque `404` for a passkey
+  the session is not shown, before the step-up, exactly as for an unknown id;
+- `POST /api/auth/mfa/step-up/passkey` answers `passkey_not_registered`
+  instead of `passkey_wrong_host` (which names the other hosts) when the
+  account has passkeys but none this host can use.
+
+The sign-in ceremony (`/mfa/passkey/authenticate`) is unchanged: its caller
+has just proved the account's password. Whether a second factor is **due** is
+still decided on every passkey of the account, shown or not: a session is
+held to a factor it is not told about.
+
+The rule reads only how the session signed in, never what other workspaces the
+account has, so the narrowed answer says nothing about them either. The web
+passkey panel works from the list as it is given: the rows it shows are the
+ones it could ask the browser for. The phone has no passkey list.
+Tests: `backend/tests/test_passkey_list_scope.py`,
+`backend/tests/test_webauthn_custom_domain.py`.
 
 #### Purpose binding — why a step-up assertion is not a login
 

@@ -40189,3 +40189,174 @@ out-of-office it keeps (`backend/docs/privacy.md`); that is the erasure's
 to close and stays in `docs/followups.md`.
 
 Tests: `test_privacy_two_workspaces.py`.
+
+## 757. The account's name and language are changed only from a session the person opened themselves (#614; applies design rule 5 to `PATCH /api/auth/me`)
+
+`users.full_name` and `users.locale` are fields of the account. Every
+workspace of the account shows the name on its roster and beside its records
+(`services/member_names`, §734, which answers for a membership in any state,
+so a workspace the person left still reads it), and mail from all of them is
+written in the language. §703 already keeps a workspace's admin and its SCIM
+directory from writing either on a shared account. `PATCH /api/auth/me` wrote
+both for any session of the account, including one a workspace's identity
+provider established, which speaks for that membership only (§717).
+
+- **The rule** (`api/auth._may_change_account_profile`): a change to either
+  field needs a session the person opened themselves, else
+  `403 account_proof_required`, before anything is written.
+- **A session an identity provider established, or one with no sign-in
+  method on record, is refused on every account.** The alternative, allowing
+  it on a sole account and refusing it on a shared one, would answer "does
+  this person have another workspace" to that session, and the workspace
+  whose provider established it can obtain such a session for any member.
+  §738 closed that question on the roster; this does not reopen it. So the
+  refusal reads only how the session signed in.
+- **A password session is allowed on an account with one membership**, as it
+  always was, and on an account with more than one only while it is the
+  account's own proof in full (`session_is_own_proof`: a password-only
+  session from before a second factor became due is not). These two answers
+  can differ, and only a session that proved the account's password sees
+  which.
+- **"More than one membership" counts ended ones** (`membership_count`). The
+  name beside a former workspace's old records is still read from the
+  account.
+- The password change in the same route is not part of this: it takes the
+  current password.
+
+Rejected: gating only shared accounts for every session (the disclosure
+above); ignoring the write silently, as SCIM does for a shared account (a
+sole member's rename visibly works, so silence is the same signal); moving
+the name and the language onto the membership (the right shape if a person
+should be called something different in each workspace, and a migration plus
+a reader change in every place a name is shown; tracked as a follow-up, not
+done here).
+
+Consequences: someone who signs in only through their workspace's identity
+provider no longer renames themselves on the profile page. Their name is the
+workspace's to manage, by an admin or the directory, which act only on an
+account that workspace alone uses. Neither client writes the email language
+today (both keep the display language on the device), so nothing changes
+there. A session with no record of how it signed in (a store outage, a token
+minted outside sign-in) is refused the same way. The web form and the phone
+already state `account_proof_required` in the reader's language.
+
+The other account-level writes were read for the same rule and are listed
+with what holds each in `docs/authentication.md` § Account-level changes are
+made from the person's own session. Two are left as they are on purpose:
+Terms acceptance stays open to every session (it is how a person who signs
+in only through an identity provider clears the re-prompt; the record is
+append-only and names the workspace), and a FIRST second factor stays free
+on a sole account and takes the step-up on a shared one (§703), which is a
+follow-up.
+
+Tests: `backend/tests/test_account_profile_proof.py`.
+
+## 758. A session is shown the account's passkeys it can use; only the person's own session is shown all of them (#614)
+
+A passkey row carries its host (`rp_id`), the label the person gave it and
+when it was last used. `GET /api/auth/mfa/passkey` listed every passkey of
+the account to any session, so a session in one workspace read a passkey
+bound to another workspace's own domain.
+
+- **One rule, three readers** (`api/auth._passkeys_shown_to`): a session the
+  account itself established is shown every passkey; any other is shown the
+  passkeys the current host's relying party can use. The list uses it; a
+  removal by id answers the opaque `404` for a passkey the session is not
+  shown, before the step-up; the passkey step-up answers
+  `passkey_not_registered` instead of `passkey_wrong_host`, which names the
+  other hosts.
+- **Same shape, nothing to count.** The narrowed list is the ordinary list
+  with fewer rows, and an account with passkeys only elsewhere reads as an
+  account with none.
+- **Whether a factor is due is still decided on every passkey.** A session
+  is held to a factor it is not told about.
+- **It reads only how the session signed in**, never the account's other
+  workspaces, so the narrowing says nothing about them.
+- `/api/auth/me` carries no passkey count. Its `has_password`,
+  `mfa_enabled` and `legal_acceptance_required` are facts about the
+  account's credentials and acceptance that an account with one workspace
+  can have in any combination; they stay.
+
+Rejected: hiding the list from such a session altogether (it needs the rows
+it can present to manage them); keeping every row and blanking `rp_id` and
+the label (the count remains); narrowing only for shared accounts (the
+answer would then say the account is shared).
+
+Consequences: the web panel can meet a server that asks for a proof the list
+gave it no reason to expect, and shows its proof field on that refusal. All
+platform-host workspaces share one relying party, so a passkey registered
+under it is shown, with its label and last use, in each of them; a last-use
+time per workspace is a follow-up.
+
+Tests: `backend/tests/test_passkey_list_scope.py`,
+`backend/tests/test_webauthn_custom_domain.py`.
+
+## 759. Budgets a signed-in session spends are per account and workspace; the sign-in failure budgets stay per account (#614; amends §661)
+
+The step-up budget (five a minute: the current password on a password
+change, a second factor on a factor change or a sensitive action, the
+account step-up) was one bucket per account. A session acts in one workspace
+(§698), so a session in one workspace could spend the attempts the person
+needed in another, and its own 429s came sooner while the person was
+confirming something elsewhere.
+
+- `_throttle_step_up` is keyed on `(account, workspace)`. So are the passkey
+  step-up challenge brake, session renewal and Terms acceptance, the other
+  budgets a signed-in session spends.
+- **It still counts attempts, not only failures.** Recording before the
+  check is one atomic step; a failures-only budget checks first and records
+  after, and parallel requests can all pass the check.
+- **The sign-in failure budgets are not changed** (login by address,
+  `/mfa/verify` by account, `docs/authentication.md` § Brute-force
+  protection). They are spent before
+  a session exists, against the account's one password and one second
+  factor; a budget per workspace would give a fresh allowance on every
+  workspace's sign-in page.
+
+Rejected: one failures-only bucket per account (still shared across
+workspaces, and the race above); a per-account ceiling above the
+per-workspace budgets (it is the shared bucket again).
+
+Consequences: an account with sessions in N workspaces can be asked five
+times a minute in each. A session token reaches only its own workspace's
+budget.
+
+Tests: `backend/tests/test_step_up_budget_scope.py`.
+
+## 760. Session records with no workspace stay visible to every workspace of the account until none can exist (#614; §721 unchanged)
+
+§721 lists and ends a session record with no workspace stored from every
+workspace of the account, because a live session nobody can see or end is
+worse. Every sign-in has stored the workspace since the release of
+2026-12-08, and a session lasts at most its absolute limit (twelve hours by
+default), so no such record outlives that release by more than one limit. An
+account with a second workspace can only be created by a later release.
+The two cannot meet, so the rule is left as it is; removing the branch, and
+making the workspace a required argument of `register_session` for employee
+sessions, is a follow-up for the release after this one.
+
+Rejected: hiding such records from sessions that are not the account's own
+now (three routes would need the session's proof for a case that cannot
+occur, and the hidden session would be one its owner cannot end from an
+identity-provider session).
+
+## 761. A partner's owner re-send sets a password only for an account that has none and that the child alone uses (#614; narrows §703)
+
+A named owner's membership is "not joined" until its first signed-in
+request. Redeeming the set-password link does not sign in, and an account
+can come to be used by another workspace in that time, so a pending owner's
+account can already have a password, a second membership, or both. The
+re-send voided every outstanding link of the account
+(`password_reset.revoke_outstanding`) and mailed a new set-password link.
+
+- The link, and the end of the earlier ones, is for an account with no
+  password and one membership. Any other pending owner is mailed where to
+  sign in; nothing is minted and nothing is voided.
+- The partner's answer, the roster date and both audit rows are the same in
+  either case. Which mail went says whether the person already uses the
+  account, which is theirs to say.
+
+Rejected: refusing the re-send for such an account (the partner would learn
+the same thing from the refusal).
+
+Tests: `backend/tests/test_workspace_owner.py`.
