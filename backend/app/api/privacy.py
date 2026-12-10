@@ -65,6 +65,7 @@ from app.models.data_subject_request import (
     STATUS_COMPLETED,
     STATUS_NOOP,
     SUBJECT_TYPES,
+    SUBJECT_USER,
     SUBJECT_VENDOR_CONTACT,
     DataSubjectRequest,
 )
@@ -82,7 +83,11 @@ from app.schemas.privacy import (
 from app.services import partner_staff
 from app.services.admin_lockout import LAST_ADMIN_MESSAGE, LastAdminLockout
 from app.services.audit_dispatch import dispatch_audit
-from app.services.privacy_erasure import erase_subject, record_deferred_erasure
+from app.services.privacy_erasure import (
+    erase_subject,
+    record_deferred_erasure,
+    settle_deferred_erasures,
+)
 from app.services.privacy_export import (
     BankingDisclosureNotPermitted,
     SubjectNotFound,
@@ -575,6 +580,14 @@ async def erasure(
         note=body.note,
     )
     db.add(request_row)
+    # An earlier request for this person that was waiting on open records is
+    # answered by this one: closed here, in the same transaction, so the
+    # history does not go on showing it as waiting (decisions §765).
+    deferred_closed = (
+        await settle_deferred_erasures(db, organization_id=org.id, subject_id=subject_id, now=now)
+        if body.subject_type == SUBJECT_USER
+        else 0
+    )
 
     # Append-only audit row. PII-free: subject UUID + type + counts only. The
     # storage + auth legs are recorded here too — "we deleted N documents and
@@ -601,6 +614,7 @@ async def erasure(
             # No passkey count: that is a fact about the person's account,
             # which a workspace's trail is not told (decisions §732).
             "sessions_revoked": result.sessions_revoked,
+            **({"deferred_requests_closed": deferred_closed} if deferred_closed else {}),
         },
     )
     # A pending bank / tax-ID change the erasure closed gets the SAME audit

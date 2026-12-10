@@ -24,7 +24,7 @@ erased out of this workspace alone, whose membership is gone. That
 difference would tell an admin whether the erased person works elsewhere.
 
 **A former member keeps the address this workspace recorded when they went**
-(§NEW-FORMER). The auditor export and the per-invoice trail answer "who
+(§763). The auditor export and the per-invoice trail answer "who
 approved this", and a workspace's own removal row (``user.deleted``,
 ``user.left_workspace``) already states the address the person had here.
 :func:`former_member_addresses` reads that row and nothing else: never the

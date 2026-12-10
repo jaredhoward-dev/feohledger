@@ -179,7 +179,7 @@ async def test_a_removed_member_keeps_the_address_the_workspace_recorded(
     """Removing (not erasing) a person deletes the membership, so the account
     no longer answers for them here. The auditor export (JSON, CSV, PDF) and
     the per-invoice trail then show the address this workspace's own removal
-    row holds (decisions §NEW-FORMER): "who approved this" keeps an answer.
+    row holds (decisions §763): "who approved this" keeps an answer.
     The name is in no row of the workspace's, so it is gone, and the
     operational log and the summary, which print names only, show neither."""
     f = bookkeeper

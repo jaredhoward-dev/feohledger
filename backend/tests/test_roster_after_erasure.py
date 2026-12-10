@@ -12,9 +12,12 @@ the access review.
 
 from __future__ import annotations
 
-import pytest
+import uuid
 
-from app.models.user import User
+import pytest
+from sqlalchemy import func, select
+
+from app.models.user import User, UserRole
 from app.services.memberships import bound_members, list_members, members_query
 from tests.test_membership_sessions import session_redis  # noqa: F401
 from tests.test_privacy_two_workspaces import (  # noqa: F401
@@ -145,3 +148,66 @@ async def test_a_live_member_with_a_tombstone_shaped_address_stays_listed(realdb
     async with realdb.client(key="a", role="admin") as c:
         review = (await c.get("/api/access-reviews")).json()
     assert str(f["user_id"]) in {u["user_id"] for u in review["users"]}
+
+
+async def _custom_role(c) -> tuple[str, str]:
+    name = f"Reviewer {uuid.uuid4().hex[:8]}"
+    created = await c.post("/api/admin/roles", json={"name": name, "permissions": []})
+    assert created.status_code == 201, created.text
+    return created.json()["id"], name
+
+
+async def _grants(realdb, role_id: str) -> int:
+    async with realdb.control_sessionmaker()() as s:
+        return (
+            await s.execute(
+                select(func.count()).select_from(UserRole).where(UserRole.role_id == role_id)
+            )
+        ).scalar_one()
+
+
+async def test_a_custom_role_only_erased_people_held_can_be_deleted(
+    realdb, bookkeeper, sole_twin, session_redis
+):
+    """A role's "assigned to N users" counts the people the roster shows. An
+    erased person is on no roster and cannot be edited by id, so a grant left
+    on a tombstone would hold the role with nobody to detach it from. The
+    erasure takes the grants with it, for a shared person and a sole one
+    alike, and says the same of both."""
+    async with realdb.client(key="a", role="admin") as c:
+        role_id, role_name = await _custom_role(c)
+        for f in (bookkeeper, sole_twin):
+            r = await c.patch(
+                f"/api/admin/users/{f['user_id']}", json={"role_names": ["ap_clerk", role_name]}
+            )
+            assert r.status_code == 200, r.text
+        held = await c.delete(f"/api/admin/roles/{role_id}")
+        assert held.status_code == 409 and "2 user(s)" in held.json()["detail"]
+
+    erasures = [await _erase_in(realdb, "a", f["email"]) for f in (bookkeeper, sole_twin)]
+    assert [r.status_code for r in erasures] == [200, 200]
+    # Neither answer says more than the other about role grants.
+    assert erasures[0].json()["record_counts"].keys() == erasures[1].json()["record_counts"].keys()
+    assert await _grants(realdb, role_id) == 0
+
+    async with realdb.client(key="a", role="admin") as c:
+        deleted = await c.delete(f"/api/admin/roles/{role_id}")
+    assert deleted.status_code == 204, deleted.text
+
+
+async def test_a_grant_left_on_a_tombstone_does_not_hold_the_role(realdb, sole_twin, session_redis):
+    """An account erased before the erasure removed grants still carries
+    them. The role's count leaves such a holder out, as the roster does, and
+    deleting the role takes the leftover grant with it."""
+    async with realdb.client(key="a", role="admin") as c:
+        role_id, _ = await _custom_role(c)
+    assert (await _erase_in(realdb, "a", sole_twin["email"])).status_code == 200
+    async with realdb.control_sessionmaker()() as s:
+        s.add(UserRole(membership_id=sole_twin["membership_a"], role_id=uuid.UUID(role_id)))
+        await s.commit()
+    assert await _grants(realdb, role_id) == 1
+
+    async with realdb.client(key="a", role="admin") as c:
+        deleted = await c.delete(f"/api/admin/roles/{role_id}")
+    assert deleted.status_code == 204, deleted.text
+    assert await _grants(realdb, role_id) == 0

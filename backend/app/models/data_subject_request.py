@@ -55,7 +55,18 @@ STATUS_NOOP = "noop"  # erasure of an already-erased subject — safe no-op
 # rest on the person's account id (decisions §754). `record_counts` holds what
 # held it, as `{"held_by": {kind: count}}`; nothing was redacted.
 STATUS_DEFERRED = "deferred"
-REQUEST_STATUSES = (STATUS_COMPLETED, STATUS_FAILED, STATUS_NOOP, STATUS_DEFERRED)
+# A deferred request the erasure was later carried out for (decisions
+# §765): closed in the transaction that records the completed
+# erasure, `completed_at` set to that moment, so the history does not show an
+# answered request as still waiting. `record_counts` keeps what had held it.
+STATUS_SUPERSEDED = "superseded"
+REQUEST_STATUSES = (
+    STATUS_COMPLETED,
+    STATUS_FAILED,
+    STATUS_NOOP,
+    STATUS_DEFERRED,
+    STATUS_SUPERSEDED,
+)
 
 
 class DataSubjectRequest(Base, EntityMixin, TimestampMixin):

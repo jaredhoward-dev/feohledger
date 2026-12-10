@@ -412,6 +412,8 @@ record that is still open in this workspace rests on the person's account id
 | `open_expenses` | their submitted expense reports (and reports with a line they keyed) and pending pre-approval requests | the report or request is approved or rejected |
 | `open_requisitions` | purchase requisitions they requested or edited that can still be approved (draft, submitted, pending approval, rejected) | the requisition is approved, converted or cancelled |
 | `open_vendor_reviews` | pending vendor bank or tax changes they staged; working supplier-portal logins they provisioned; sanctions screens awaiting adjudication on a vendor they onboarded or whose bank details they put in place; blocked vendors whose match they adjudicated | the change is approved or rejected; the portal login is deactivated or has its password reset by someone else; the screen is adjudicated; the block is lifted by someone else or the adjudication revoked |
+| `recurring_templates` | recurring invoice templates they created or materially edited that can still generate an invoice (active or paused; each invoice a template generates is stamped with its author and material editors) | the template is ended, or deleted if it has generated nothing; someone else can set it up again under their own name. The audit trail names who created and edited each template (`recurring_template.created`, `recurring_template.updated`) |
+| `open_intake_requests` | intake requests they raised or edited that can still be converted to a requisition (open, in review, approved, rejected; the requisition takes its requester and editors from the intake) | the request is converted (the requisition then holds as `open_requisitions` until it is decided), cancelled (a rejected one after it is reopened) or deleted |
 
 **Why.** Segregation of duties is enforced by comparing the acting account's
 id with the id an earlier act left on a row: the uploader of an invoice may
@@ -474,6 +476,30 @@ the workspace's admins. Neither row holds a name, an address or the identity
 of any record; the admin's own optional `note` is stored as typed, as on a
 completed erasure.
 
+**When the erasure is later carried out, the waiting rows are closed with
+it.** The request that completes (the admin's `POST /api/privacy/erasure`, or
+the person's own account deletion) sets every `deferred` erasure row of that
+person in the workspace to `status = superseded` with `completed_at` the
+moment of the erasure, in the transaction that writes the completed row, and
+names how many on its own `privacy.erasure` audit row
+(`deferred_requests_closed`; absent when none). `record_counts` keeps what had
+held each one. A closed request gets no audit row of its own: the erasure's
+row is the event. The person's own deletion does the same in each workspace
+that had ended them and kept a deferral, on that workspace's database, after
+its own commit and best effort (a row left reading `deferred` there is closed
+by nothing else, and is the cost of not failing an erasure that has already
+happened). No migration: `status` is a free string column and `completed_at`
+already existed (decisions §766). The admin page reads a superseded row as
+"Carried out later"; for the newest deferred row of a person it lists the
+held kinds with their counts, how each is cleared (the table above), and a
+retry.
+
+**A hold no admin action clears today.** A payment run that failed or was
+only partly paid has no cancel route, so the erasure of the person who
+created it waits until someone else retries the run to completion. The page
+says so on that row. There is still no lapse and no override
+(`docs/followups.md`).
+
 **Who is never held.** Someone already erased (asking again is the idempotent
 no-op; erased means the tombstone address *and* a switched-off account, never
 the address shape alone), a former member (a workspace's erasure of someone
@@ -500,10 +526,11 @@ not, and an answer that differed would say which kind of account it is.
 
 **What it does not close** is in `docs/known-issues.md`: an invoice that was
 already paid when the person was erased and is voided afterwards, the
-standing references that have no pending decision of their own (the author
-and editors of a recurring template, the editors of an intake request, the
-onboarder of a vendor whose screen is clear today), and a write by the person
-that was already in flight when the erasure ran.
+onboarder of a vendor whose sanctions screen is clear today (held only while
+a screen awaits adjudication), and a write by the person that was already in
+flight when the erasure ran. A recurring template that has not been ended
+and an intake request that can still be converted do hold their people
+(`recurring_templates`, `open_intake_requests` above; decisions §F2NUM).
 
 **`documents_failed > 0` means the erasure is incomplete.** A storage object that
 could not be deleted leaves its DB pointer intact, so re-running the request
@@ -536,7 +563,7 @@ happens to the account.
 |---|---|---|
 | Who | an admin of that workspace | the person, on a session their own password established, after the account's step-up |
 | This workspace's records of the person | erased by the row above: notifications deleted, chat author name cleared, the person's own documents deleted, its invitations of them and its assistant-meter rows deleted; money trail and audit trail kept | the same, in the workspace the request is made from |
-| The account, when **no other workspace uses it** | erased: the row above in full | erased: the row above in full |
+| The account, when **no other workspace uses it** | erased: the row above in full. The tombstone keeps its membership row so the trail can resolve the id, but not its role grants: they are removed (uncounted, as on the shared row below), so no custom role is left "assigned" to someone no roster shows | erased: the row above in full, role grants included |
 | The account, when **other workspaces use it** | **untouched**: address, name, password, second factor, passkeys, language and identity-provider link are the person's. The membership here is deleted, with its roles, notification preferences, push devices and out-of-office; delegations in this workspace that name the person are cleared; this workspace's sessions end | refused until the person is an active member of no other workspace |
 | Other workspaces | untouched: their memberships, sessions, data, money trail and invitations | untouched, apart from the account's identity now reading as erased wherever a row still points at it |
 
@@ -573,7 +600,7 @@ What a workspace sees afterwards is the same too:
   that person's old rows, the address this workspace's own removal row
   recorded (`user.deleted` / `user.left_workspace`), so "who approved this"
   keeps an answer after someone leaves
-  (`member_names.former_member_addresses`, decisions §NEW-FORMER). It is
+  (`member_names.former_member_addresses`, decisions §763). It is
   read from the workspace's own trail and never from the account: nothing
   the person does elsewhere changes it. No name is shown (the removal row
   holds none). Once this workspace has a record of erasing the person (a
@@ -661,7 +688,7 @@ before any password is asked for, with `params.blockers`:
 | `workspace_member` (`name`, `slug`, `is_owner`, `sign_in_url`) | still an active member of another workspace | signs in there and leaves it (`POST /api/auth/memberships/leave`); an owner transfers ownership or closes the workspace first |
 | `workspace_owner` (`name`, `slug`) | owns the workspace this session is in | transfers ownership, or closes the workspace |
 | `last_admin` (`name`, `slug`) | is its last active admin | makes someone else an admin, or closes the workspace |
-| `open_invoices`, `open_receiving`, `open_exceptions`, `open_approvals`, `workflow_approver`, `open_payment_runs`, `open_expenses`, `open_requisitions`, `open_vendor_reviews` (`count`, `name`, `slug`) | open records of the named workspace (the one this session is in, or any other the account has a membership row in, ended or switched off included) still rest on the account id ([deferred while open records still name the person](#deferred-while-open-records-still-name-the-person)) | nothing alone: an admin of that workspace deactivates them now, which ends their access, and the account can be deleted once those records are settled |
+| `open_invoices`, `open_receiving`, `open_exceptions`, `open_approvals`, `workflow_approver`, `open_payment_runs`, `open_expenses`, `open_requisitions`, `open_vendor_reviews`, `recurring_templates`, `open_intake_requests` (`count`, `name`, `slug`) | open records of the named workspace (the one this session is in, or any other the account has a membership row in, ended or switched off included) still rest on the account id ([deferred while open records still name the person](#deferred-while-open-records-still-name-the-person)) | nothing alone: an admin of that workspace deactivates them now, which ends their access, and the account can be deleted once those records are settled |
 
 A membership another workspace has already **ended** does not block by
 itself (its open records that rest on the account id do, the last row): the

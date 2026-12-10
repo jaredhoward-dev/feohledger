@@ -625,6 +625,63 @@ async def refuse_while_open_records_hold(
         raise HeldByOpenRecords(holds)
 
 
+async def settle_deferred_erasures(
+    tenant_db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    subject_id: uuid.UUID,
+    now: datetime,
+) -> int:
+    """Close every ``deferred`` erasure request of the person in this
+    workspace, because the erasure has now been carried out: status
+    ``superseded``, ``completed_at`` the moment it was. Returns how many.
+
+    Called in the transaction that writes the completed request row and its
+    audit row, so the history never shows a request as waiting beside the
+    erasure that answered it (decisions §765). What had held each
+    one stays in its ``record_counts``. The caller commits, and names the
+    count on the erasure's own audit row; a closed request gets no row of
+    its own, since the erasure's row is the event.
+    """
+    from sqlalchemy import update
+
+    from app.models.data_subject_request import (
+        REQUEST_ERASURE,
+        STATUS_DEFERRED,
+        STATUS_SUPERSEDED,
+        DataSubjectRequest,
+    )
+
+    result = await tenant_db.execute(
+        update(DataSubjectRequest)
+        .where(
+            DataSubjectRequest.organization_id == organization_id,
+            DataSubjectRequest.request_type == REQUEST_ERASURE,
+            DataSubjectRequest.subject_type == SUBJECT_USER,
+            DataSubjectRequest.subject_id == subject_id,
+            DataSubjectRequest.status == STATUS_DEFERRED,
+        )
+        .values(status=STATUS_SUPERSEDED, completed_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount or 0
+
+
+async def settle_deferred_erasures_in(db_name: str, **settle) -> int:
+    """:func:`settle_deferred_erasures` in the workspace whose database is
+    ``db_name``, on a session of its own, committed. For a workspace other
+    than the one the erasure ran in (the person's own account deletion)."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.database import get_tenant_engine
+
+    factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
+    async with factory() as session:
+        closed = await settle_deferred_erasures(session, **settle)
+        await session.commit()
+        return closed
+
+
 #: The ``reason`` a deferred erasure's audit row carries: the refusal code of
 #: ``api/refusals.ERASURE_OPEN_RECORDS``, restated here so the service does
 #: not import the API layer (the web's refusal test pins the two together).
@@ -1240,6 +1297,17 @@ async def erase_user(
     # so a re-run answers as the other branch's does.
     membership.delegate_to_id = None
     membership.delegate_until = None
+    # The role grants go too, as they do when the membership is what goes
+    # (`remove_membership`). The tombstone keeps its membership so the trail
+    # can still resolve the id, but it is on no roster and cannot be edited
+    # by id (decisions §738), so a grant left on it would hold a custom role
+    # ("assigned to 1 user") with nobody to detach it from. Not counted, so
+    # the answer reads the same as the other branch's; a re-run finds none.
+    from app.models.user import UserRole
+
+    await control_db.execute(
+        sa_delete(UserRole).where(UserRole.membership_id.in_([m.id for m in own_memberships]))
+    )
 
     # Tenant-side content about the subject that is not a financial record
     # (`_erase_user_tenant_content`).

@@ -37,6 +37,7 @@ which proofs authorized it. Never a count or a name of another workspace.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Annotated
@@ -91,6 +92,8 @@ from app.services.privacy_erasure import (
     open_records_holding_elsewhere,
     record_deferred_erasure,
     record_deferred_erasure_in,
+    settle_deferred_erasures,
+    settle_deferred_erasures_in,
 )
 from app.services.privacy_export import build_account_export, stream_account_export
 from app.services.rate_limit import check_rate_limit
@@ -100,6 +103,8 @@ from app.services.session_management import list_sessions
 from app.services.workspace_owner import WorkspaceOwnerProtected
 from app.tenant import get_tenant, get_tenant_db
 from app.utils.spooled_export import drain_spool, spool_body
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth/account", tags=["auth"])
 
@@ -513,6 +518,24 @@ async def erase_my_account(
         note="Requested by the person themselves (account deleted).",
     )
     db.add(request_row)
+    # A request of theirs that was waiting on this workspace's open records
+    # is answered by this one (decisions §765).
+    deferred_closed = await settle_deferred_erasures(
+        db, organization_id=org_id, subject_id=user_id, now=now
+    )
+    # The same in each workspace that ended them and kept the row: read
+    # before the commit, closed after it.
+    ended_databases = (
+        (
+            await control_db.execute(
+                select(Organization.id, Organization.db_name).where(
+                    Organization.id.in_(ended_elsewhere)
+                )
+            )
+        ).all()
+        if ended_elsewhere
+        else []
+    )
     await dispatch_audit(
         db,
         correlation_id=uuid.uuid4(),
@@ -535,12 +558,25 @@ async def erase_my_account(
             # workspace's request about a member.
             "requested_by_subject": True,
             "step_up": proofs,
+            **({"deferred_requests_closed": deferred_closed} if deferred_closed else {}),
         },
     )
     # Tenant first, then the control plane (`api/privacy.erasure` says why).
     await db.commit()
     await control_db.commit()
 
+    for other_org_id, other_db_name in ended_databases:
+        # A deferral recorded there for this request is answered too. Best
+        # effort: the account is already erased, and a history row left
+        # reading "waiting" must not fail the response that says so.
+        try:
+            await settle_deferred_erasures_in(
+                other_db_name, organization_id=other_org_id, subject_id=user_id, now=now
+            )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Deferred erasure not closed (org=%s): %s", other_org_id, type(exc).__name__
+            )
     for other_org_id in ended_elsewhere:
         # Best effort, after the fact: each such workspace learns only that
         # the account behind its former member was erased at their request.

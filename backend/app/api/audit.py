@@ -78,7 +78,7 @@ async def _actor_names(
     "who approved this"), an actor who is no longer a member gets the address
     this workspace's own removal row recorded for them, unless the workspace
     has erased them since (``member_names.former_member_addresses``, decisions
-    §NEW-FORMER). No name: the removal row holds none. The two signature
+    §763). No name: the removal row holds none. The two signature
     reports print a name only and pass no ``tenant_db``.
     """
     names, emails = await member_name_maps(control_db, organization_id, actor_ids)

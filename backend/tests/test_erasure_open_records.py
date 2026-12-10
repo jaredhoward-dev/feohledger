@@ -22,7 +22,7 @@ erasure and voided afterwards), pinned so that closing it is a visible change.
 from __future__ import annotations
 
 import uuid
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 
 import pytest
@@ -30,7 +30,11 @@ from sqlalchemy import delete, select, update
 
 from app.api import account_privacy
 from app.api.deps import create_access_token
-from app.models.data_subject_request import STATUS_DEFERRED, DataSubjectRequest
+from app.models.data_subject_request import (
+    STATUS_DEFERRED,
+    STATUS_SUPERSEDED,
+    DataSubjectRequest,
+)
 from app.models.entity import Entity
 from app.models.exception import Exception as APException
 from app.models.expense import (
@@ -182,6 +186,24 @@ async def _deferrals(realdb, user_id: uuid.UUID) -> list[DataSubjectRequest]:
         )
 
 
+async def _requests(realdb, user_id: uuid.UUID, status: str) -> list[DataSubjectRequest]:
+    async with realdb.sessionmaker("a")() as s:
+        return list(
+            (
+                await s.execute(
+                    select(DataSubjectRequest)
+                    .where(
+                        DataSubjectRequest.subject_id == user_id,
+                        DataSubjectRequest.status == status,
+                    )
+                    .order_by(DataSubjectRequest.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
 async def _audit(realdb, action: str, **where) -> list[AuditLog]:
     async with realdb.sessionmaker("a")() as s:
         stmt = select(AuditLog).where(AuditLog.action == action)
@@ -282,6 +304,35 @@ async def test_the_uploader_of_an_unpaid_invoice_is_neither_erased_nor_deleted_u
         inv = await s.get(Invoice, invoice_id)
         assert (inv.amount, inv.uploaded_by_id, inv.status) == (AMOUNT, uid, InvoiceStatus.paid)
 
+    # The requests that were waiting are answered by this one: closed in the
+    # same transaction, with what had held them kept, and counted on the
+    # erasure's own audit row. Nothing still reads as waiting.
+    assert await _deferrals(realdb, uid) == []
+    closed = await _requests(realdb, uid, STATUS_SUPERSEDED)
+    assert [(r.requested_by, r.record_counts) for r in closed] == [
+        (uid, {"held_by": {"open_invoices": 1}}),
+        (a.users["admin"], {"held_by": {"open_invoices": 1}}),
+    ]
+    completed = (await _requests(realdb, uid, "completed"))[0]
+    assert all(r.completed_at == completed.completed_at for r in closed)
+    erased = [
+        r for r in await _audit(realdb, "privacy.erasure") if r.details["subject_id"] == str(uid)
+    ]
+    assert [r.details["deferred_requests_closed"] for r in erased] == [2]
+    async with realdb.client(key="a", role="admin") as c:
+        history = (await c.get("/api/privacy/requests")).json()["requests"]
+    mine = [r for r in history if r["subject_id"] == str(uid)]
+    assert sorted(r["status"] for r in mine) == ["completed", "superseded", "superseded"]
+    assert all(r["completed_at"] for r in mine)
+
+    # Asked again, the idempotent no-op closes nothing and says nothing of it.
+    again = await _admin_erase(realdb, str(uid))
+    assert again.status_code == 200 and again.json()["status"] == "noop", again.text
+    erased = [
+        r for r in await _audit(realdb, "privacy.erasure") if r.details["subject_id"] == str(uid)
+    ]
+    assert sum("deferred_requests_closed" in r.details for r in erased) == 1
+
 
 async def test_the_persons_own_request_goes_through_once_the_invoice_is_paid(
     realdb, pat, session_redis
@@ -298,6 +349,48 @@ async def test_the_persons_own_request_goes_through_once_the_invoice_is_paid(
     assert done.status_code == 200, done.text
     async with realdb.control_sessionmaker()() as s:
         assert (await s.get(User, uid)).email == f"erased+{uid}@redacted.invalid"
+    # Their own waiting request is closed by the erasure that answered it.
+    assert await _deferrals(realdb, uid) == []
+    assert len(await _requests(realdb, uid, STATUS_SUPERSEDED)) == 1
+
+
+async def test_a_deferral_in_another_workspace_is_closed_on_a_session_of_its_own(realdb, pat):
+    """The person's own account deletion closes the deferral it left in each
+    workspace that had ended them, in that workspace's database."""
+    from app.services.privacy_erasure import record_deferred_erasure_in, settle_deferred_erasures_in
+
+    uid, b = pat["user_id"], realdb.info("b")
+    other = uuid.uuid4()
+    for subject in (uid, other):
+        await record_deferred_erasure_in(
+            b.db_name,
+            organization_id=b.org_id,
+            subject_id=subject,
+            requested_by=subject,
+            holds={"open_invoices": 1},
+            note=None,
+            requested_by_subject=True,
+        )
+    now = datetime.now(UTC)
+    closed = await settle_deferred_erasures_in(
+        b.db_name, organization_id=b.org_id, subject_id=uid, now=now
+    )
+    assert closed == 1
+    async with realdb.sessionmaker("b")() as s:
+        rows = {
+            r.subject_id: r
+            for r in (
+                await s.execute(
+                    select(DataSubjectRequest).where(
+                        DataSubjectRequest.subject_id.in_([uid, other])
+                    )
+                )
+            ).scalars()
+        }
+    assert (rows[uid].status, rows[uid].completed_at) == (STATUS_SUPERSEDED, now)
+    assert rows[uid].record_counts == {"held_by": {"open_invoices": 1}}
+    # Someone else's request is not touched.
+    assert (rows[other].status, rows[other].completed_at) == (STATUS_DEFERRED, None)
 
 
 async def test_a_delete_goes_through_once_the_invoice_is_done(realdb, pat):
@@ -1209,3 +1302,61 @@ async def test_a_workspace_whose_open_records_name_you_cannot_be_left(realdb, se
         assert left.status_code == 204, left.text
     finally:
         await _drop(realdb, uid)
+
+
+async def test_the_owner_and_last_admin_refusals_come_before_the_open_records_one(
+    realdb, pat, monkeypatch
+):
+    """The open-records refusal says to deactivate instead. The workspace's
+    owner and its last admin cannot be deactivated either, so they are told
+    what does apply to them, whatever open records also name them."""
+    from app.api import admin as admin_api
+    from app.models.organization import Organization
+    from app.services.admin_lockout import LAST_ADMIN_MESSAGE, LastAdminLockout
+
+    uid, a = pat["user_id"], realdb.info("a")
+    await _invoice(realdb, uploaded_by_id=uid)
+    assert await _holds(realdb, uid) == {"open_invoices": 1}
+
+    async def _delete() -> tuple:
+        async with realdb.client(key="a", role="admin") as c:
+            return (
+                await c.delete(f"/api/admin/users/{uid}"),
+                await c.post("/api/admin/users/bulk-delete", json={"user_ids": [str(uid)]}),
+            )
+
+    # The last admin (reachable for someone else's row only when two requests
+    # cross, so the guard's verdict is supplied here).
+    async def _last_admin(*args, **kwargs):
+        raise LastAdminLockout()
+
+    with monkeypatch.context() as patched:
+        patched.setattr(admin_api, "guard_against_last_admin_lockout", _last_admin)
+        single, bulk = await _delete()
+    assert single.status_code == 409 and single.json()["detail"] == LAST_ADMIN_MESSAGE
+    assert bulk.status_code == 200, bulk.text
+    assert [(f["reason"], f["references"]) for f in bulk.json()["failed"]] == [("last_admin", None)]
+
+    # The owner.
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, a.org_id)
+        before = (org.owner_membership_id, org.owner_confirmed_at)
+        org.owner_membership_id, org.owner_confirmed_at = pat["membership_a"], datetime.now(UTC)
+        await s.commit()
+    try:
+        single, bulk = await _delete()
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            org = await s.get(Organization, a.org_id)
+            org.owner_membership_id, org.owner_confirmed_at = before
+            await s.commit()
+    assert single.status_code == 409, single.text
+    assert single.json()["detail"]["code"] == "workspace_owner_protected"
+    assert bulk.status_code == 409 and bulk.json()["detail"]["code"] == "workspace_owner_protected"
+
+    # Neither applies: the open-records refusal, as before.
+    single, bulk = await _delete()
+    assert single.json()["detail"]["code"] == "user_delete_open_records"
+    assert [f["reason"] for f in bulk.json()["failed"]] == ["blocked"]
+    async with realdb.control_sessionmaker()() as s:
+        assert (await s.get(User, uid)).is_active is True

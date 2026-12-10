@@ -59,6 +59,12 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
     },
     "app/api/admin.py": {
         "_lock_account": (1, LOCK, "the account row lock before a membership count changes"),
+        "delete_role": (
+            2,
+            LOCK,
+            "counts a custom role's holders as the roster does, and finds the grants "
+            "left on erased accounts; no name or address is read",
+        ),
         "list_users": (2, MEMBERS, "the roster: members of the caller's workspace"),
     },
     "app/api/auth.py": {

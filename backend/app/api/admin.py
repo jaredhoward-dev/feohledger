@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import func, literal, select, text, union_all
+from sqlalchemy import delete, func, literal, select, text, union_all
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -620,9 +620,19 @@ async def delete_role(
     if role.organization_id != org_id:
         raise HTTPException(status_code=404, detail="Role not found")
 
+    # Counted as the roster counts people: a grant on an erased account's
+    # tombstone is held by nobody an admin can see or edit (decisions §738),
+    # so it does not hold the role. The erasure removes such grants itself;
+    # one left by an erasure from before it did goes with the role below,
+    # and only such a one: a grant made to a member between the count and
+    # the delete still fails the role's foreign key, as it always did.
     in_use = (
         await db.execute(
-            select(func.count()).select_from(UserRole).where(UserRole.role_id == role_id)
+            select(func.count())
+            .select_from(UserRole)
+            .join(Membership, Membership.id == UserRole.membership_id)
+            .join(User, User.id == Membership.user_id)
+            .where(UserRole.role_id == role_id, not_erased())
         )
     ).scalar() or 0
     if in_use:
@@ -632,6 +642,14 @@ async def delete_role(
         )
 
     role_name = role.name
+    await db.execute(
+        delete(UserRole).where(
+            UserRole.role_id == role_id,
+            UserRole.membership_id.in_(
+                select(Membership.id).join(User, User.id == Membership.user_id).where(~not_erased())
+            ),
+        )
+    )
     await db.delete(role)
     await db.commit()
 
@@ -2406,11 +2424,13 @@ async def delete_user(
 
     # Pre-flight safety: refuse if the user is referenced by anything that
     # would be silently orphaned. The admin must reassign references first.
+    # Read here, before the guards below take the workspace's locks, and
+    # answered after them: its refusal says to deactivate instead, which is
+    # itself refused for the owner and for the last admin, so they are told
+    # what does apply (transfer ownership; make someone else an admin) first.
     org_q = await db.execute(select(Organization).where(Organization.id == org_id))
     org = org_q.scalar_one()
     conflict = await _user_reference_counts(org.db_name, user_id)
-    if conflict.blocks():
-        raise HTTPException(status_code=409, detail=conflict.detail())
 
     await _guard_owner(
         db,
@@ -2433,6 +2453,9 @@ async def delete_user(
         new_is_active=False,
         new_role_names=[],
     )
+    if conflict.blocks():
+        raise HTTPException(status_code=409, detail=conflict.detail())
+
     details = user_deleted_details(
         email=target.email, role_names=role_names, was_active=_member_active(target)
     )
@@ -2654,13 +2677,12 @@ async def bulk_delete_users(
         await _lock_account(db, target.id)
         shared = await membership_count_any_state(db, target.id) > 1
 
+        # Read before the last-admin guard takes its lock, answered after
+        # it, as on the single delete: a "blocked" row is advised to
+        # deactivate, which the last admin cannot.
         conflict = await _user_reference_counts(
             org.db_name, user_uuid, open_records=held.get(user_uuid)
         )
-        if conflict.blocks():
-            failed.append(BulkDeleteFailure(user_id=raw_id, reason="blocked", references=conflict))
-            continue
-
         role_names = [r.name for r in _granted_roles(target)]
         try:
             await _guard_against_last_admin_lockout(
@@ -2675,6 +2697,10 @@ async def bulk_delete_users(
         except HTTPException:
             failed.append(BulkDeleteFailure(user_id=raw_id, reason="last_admin"))
             continue
+        if conflict.blocks():
+            failed.append(BulkDeleteFailure(user_id=raw_id, reason="blocked", references=conflict))
+            continue
+
         details = user_deleted_details(
             email=target.email, role_names=role_names, was_active=_member_active(target)
         )
