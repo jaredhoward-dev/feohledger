@@ -80,6 +80,7 @@ from app.services import (
     webauthn,
     webauthn_rp,
 )
+from app.services.account_second_factor import account_requires_second_factor
 from app.services.audit_dispatch import dispatch_auth_audit, queue_auth_audit
 from app.services.billing.entitlements import get_entitlements, has_entitlement
 from app.services.billing.plan_catalog import ALL_FEATURES
@@ -89,6 +90,7 @@ from app.services.email_adapters import (
     get_email_adapter,
     is_supported_locale,
 )
+from app.services.email_text import name_on_one_line
 from app.services.memberships import (
     active_memberships,
     bind_membership,
@@ -352,6 +354,9 @@ async def _user_response(
         # The step-up's own predicate, not a client-side copy of it — see
         # `_org_closes_password_sign_in` and docs/decisions.md §201.
         password_sign_in_closed=_org_closes_password_sign_in(org, entitlements),
+        # The verdict `PATCH /auth/me` refuses on, so the profile form does
+        # not offer a Save it would be refused (`UserResponse`).
+        account_profile_editable=await _may_change_account_profile(db, user),
         roles=[r.name for r in user.roles],
         # Effective granular permissions for the SPA's `can(perm)` gate. Resolved
         # off the user's roles (system via the default map, custom via their
@@ -754,7 +759,11 @@ async def _workspace_choices(db: AsyncSession, memberships: list, *, email: str)
             continue
         url = workspace_sign_in_url(org, email=email)
         if url is not None:
-            choices.append({"name": org.name, "slug": org.slug, "sign_in_url": url})
+            # The name is its admin's text, shown on another workspace's
+            # sign-in page: one bounded line of visible characters.
+            choices.append(
+                {"name": name_on_one_line(org.name), "slug": org.slug, "sign_in_url": url}
+            )
     return choices
 
 
@@ -810,9 +819,13 @@ async def _refuse_other_workspace(
       #614 Phase 4 (decisions §718);
     * several, and the account has a second factor (TOTP or a passkey): it
       names none. The person chose not to let a password alone speak for the
-      account, and the list of an accounting firm's clients is exactly what a
-      stolen password should not buy. They sign in on a workspace's own page,
-      or ask for their workspaces by email (`/api/workspace-lookup`).
+      account, so the password alone is not told which workspaces it belongs
+      to. They sign in on a workspace's own page,
+      or ask for their workspaces by email (`/api/workspace-lookup`);
+    * several, and one of them requires a second factor of its members
+      (`account_requires_second_factor`): none either. That requirement binds
+      the account on every page (decisions §768), so the password alone
+      opens none of them.
 
     `params.workspaces` and `params.slug` are always present (an empty list
     and null when nothing is named), so a client reads one shape.
@@ -859,7 +872,7 @@ async def _refuse_other_workspace(
     workspaces: list[dict] = []
     if len(memberships) > 1:
         has_second_factor = bool(user.mfa_enabled) or bool(await _user_passkeys(db, user.id))
-        if not has_second_factor:
+        if not has_second_factor and not await account_requires_second_factor(db, user.id):
             workspaces = await _workspace_choices(db, memberships, email=email)
     # The sentence names the workspace by host only: the URL carries the
     # address as a percent-encoded `?email=`, which is unreadable in prose and
@@ -1027,6 +1040,14 @@ async def login(
     await upgrade_password_hash(db, user, body.password)
 
     org_required = mfa.org_requires_mfa(org.settings if org else None)
+    # A workspace's requirement binds the ACCOUNT, on whichever of its
+    # workspaces' pages it signs in (decisions §768): the password and the
+    # factors are the account's, so the requirement is asked on every
+    # workspace's page. An account with one workspace is decided by the
+    # page's own setting, with no extra query.
+    factor_required = org_required or (
+        len(memberships) > 1 and await account_requires_second_factor(db, user.id)
+    )
 
     # MFA gate. The master switch (`FEOH_MFA_ENABLED`) wins — if MFA is off
     # at the platform level, we skip even when an individual user is enrolled.
@@ -1034,7 +1055,7 @@ async def login(
     # (no TOTP) still has a second factor, so a registered credential also
     # trips the gate.
     passkeys = await _user_passkeys(db, user.id) if settings.mfa_enabled else []
-    if settings.mfa_enabled and (user.mfa_enabled or org_required or passkeys):
+    if settings.mfa_enabled and (user.mfa_enabled or factor_required or passkeys):
         challenge_token = mfa.create_challenge_token(user.id, membership.id)
         # If the org enforces MFA but the user hasn't enrolled, only `email`
         # is offered as a method — and the verify path returns an "enroll
@@ -1069,13 +1090,18 @@ async def login(
             details={
                 "methods": methods,
                 "ip": ip,
+                # THIS workspace's own requirement, as its trail has always
+                # recorded it. The row never names another workspace or says
+                # one asked; it records the methods offered, as every
+                # challenge row does (decisions §768).
                 "must_enroll": org_required and not user.mfa_enabled,
             },
         )
         return MFAChallengeResponse(
             mfa_challenge_token=challenge_token,
             methods=methods,
-            must_enroll=org_required and not user.mfa_enabled,
+            # Told to the caller, who has just proved the password.
+            must_enroll=factor_required and not user.mfa_enabled,
         )
 
     token, jti = create_access_token_with_jti(
@@ -1707,6 +1733,26 @@ STEP_UP_SSO_ONLY_DETAIL = coded_refusal(
 )
 
 
+#: A first second factor was asked for by a session that has not proved the
+#: account's mailbox, on an account a second factor is required of (decisions
+#: §768). The next password sign-in asks for the mailed code, and the session
+#: it opens may enrol. One sentence whichever workspace requires it: the
+#: caller has proved the account's password, and is told nothing of where.
+MFA_ENROLL_SIGN_IN_AGAIN = "mfa_enroll_sign_in_again"
+MFA_ENROLL_SIGN_IN_AGAIN_DETAIL = coded_refusal(
+    MFA_ENROLL_SIGN_IN_AGAIN,
+    "Sign out and sign in again with your password to set up a second factor: "
+    "you will be asked for a code sent to your email address first.",
+)
+
+#: The account's last second factor cannot come off while a second factor is
+#: required of it (decisions §768). The same sentence whichever of the
+#: account's workspaces requires it.
+SECOND_FACTOR_REQUIRED_DETAIL = (
+    "A second factor is required for this account, so the last one can't be removed."
+)
+
+
 def _warn_unresolvable_sso_only(org: Organization) -> None:
     """The tenant asked for SSO-only, but its IdP block does not resolve, so
     its login page offers no SSO button and the password stays open as the
@@ -1856,33 +1902,103 @@ async def _require_mfa_step_up(
     rp: webauthn_rp.RelyingParty,
     has_passkey: bool = False,
 ) -> None:
-    """Gate any change to an account's *existing* second factor.
+    """Gate a change to an account's second factor, and the enrolment of its
+    first one.
 
-    First-time enrollment is deliberately frictionless — an account with no
-    factor has nothing to protect and onboarding shouldn't demand a password
-    the user just typed. The moment a factor IS in force — a live TOTP secret
-    OR at least one registered passkey — adding to it, replacing it, or
-    removing it demands one of the three proofs in `_step_up_satisfied`: a
-    leaked access token must not be enough to downgrade or hijack the second
-    factor.
+    **A factor is in force** (a live TOTP secret OR at least one registered
+    passkey): adding to it, replacing it, or removing it demands one of the
+    three proofs in `_step_up_satisfied`: a leaked access token must not be
+    enough to downgrade or hijack the second factor. An account with no
+    password and no TOTP secret whose only factor is a passkey satisfies this
+    with an assertion from that passkey. An account with genuinely nothing to
+    challenge still can't, and is refused rather than exempted — see
+    `mfa.step_up_verified`.
 
-    An account with no password and no TOTP secret whose only factor is a
-    passkey is no longer stuck: it satisfies this with an assertion from that
-    passkey. An account with genuinely nothing to challenge still can't, and is
-    refused rather than exempted — see `mfa.step_up_verified`.
+    **The first factor** (decisions §768; amends §703). Every workspace the
+    account belongs to then relies on it, so who may enrol it is decided by
+    how the session signed in, read from the session's own record:
+
+    * The account's own password signed it in (`password`,
+      `password+mfa:<factor>`): nothing more is asked, on a sole account and
+      a shared one alike. The session already carries the account's proof,
+      and the password it would re-type is the one it signed in with.
+      EXCEPT when a second factor is required of the account
+      (`account_requires_second_factor`): then the session must have passed
+      the sign-in challenge (`password+mfa:`), which for an account with no
+      factor is the code mailed to its address. A password-only session,
+      which can only predate the requirement, is told to sign in again
+      (`MFA_ENROLL_SIGN_IN_AGAIN`): the factor is the account's, and the
+      sign-in challenge is what proves the mailbox.
+    * A workspace's identity provider signed it in (`sso:` / `saml:`): free
+      on an account only that workspace uses (someone who signs in only
+      through single sign-on must be able to enrol a factor, and the
+      provider is that account's only door). On an account other workspaces
+      share, the session speaks for one workspace and the factor is every
+      workspace's, so it takes the account's password too (§703), and where
+      a second factor is required of the account even that is not enough:
+      the answer is the same sign-in-again refusal, given only after the
+      password verified.
+    * Nothing records how it signed in: read as a password-only session for
+      the requirement (the most restricted case, as a renewal reads it), and
+      as not the account's own for everything else.
     """
     has_live_factor = bool(user.mfa_enabled and user.mfa_secret) or has_passkey
-    # A FIRST factor on an account other workspaces share is an account-level
-    # change every one of them then relies on, and the session asking may have
-    # been signed in by one workspace's own identity provider: it takes the
-    # account's own proof too (the password), not the session alone (#614
-    # Phase 3, decisions §703).
-    if not has_live_factor and await membership_count_any_state(db, user.id) <= 1:
-        return
+    method = None if has_live_factor else await _recorded_sign_in_method(user)
+    if not has_live_factor:
+        if not is_sso_method(method):
+            if await _first_factor_takes_a_new_sign_in(db, user, method):
+                raise HTTPException(status_code=403, detail=MFA_ENROLL_SIGN_IN_AGAIN_DETAIL)
+            if is_own_proof_method(method):
+                return
+        if await membership_count_any_state(db, user.id) <= 1:
+            return
     await _throttle_step_up(user)
-    if await _step_up_satisfied(db, user, body, operation=operation, rp=rp):
+    if not await _step_up_satisfied(db, user, body, operation=operation, rp=rp):
+        await _refuse_step_up(db, user, operation=operation)
+    # Reached without a factor only by an identity-provider session on a
+    # shared account, which has now proved the account's password.
+    if not has_live_factor and await _first_factor_takes_a_new_sign_in(db, user, method):
+        raise HTTPException(status_code=403, detail=MFA_ENROLL_SIGN_IN_AGAIN_DETAIL)
+
+
+async def _first_factor_takes_a_new_sign_in(
+    db: AsyncSession, user: User, method: str | None
+) -> bool:
+    """Whether this session may not enrol the account's FIRST second factor
+    and is sent to sign in again (`MFA_ENROLL_SIGN_IN_AGAIN`, decisions
+    §768). The one statement of that rule, read where an enrolment starts
+    (`_require_mfa_step_up`) and again where it completes
+    (`_refuse_first_factor_completion`).
+
+    False for a session that passed the sign-in challenge
+    (`password+mfa:<factor>`), and for an identity-provider session on an
+    account only that workspace uses. Otherwise true exactly when a second
+    factor is required of the account (`account_requires_second_factor`).
+    """
+    if method and method.startswith("password+mfa:"):
+        return False
+    if is_sso_method(method) and await membership_count_any_state(db, user.id) <= 1:
+        return False
+    return await account_requires_second_factor(db, user.id)
+
+
+async def _refuse_first_factor_completion(db: AsyncSession, user: User) -> None:
+    """Hold the COMPLETION of a first-factor enrolment to the rule its start
+    was held to.
+
+    An enrolment is two requests, and what is required of the account can
+    change between them (a workspace turns the requirement on, the account
+    joins one that has it). So the rule is read again before anything is
+    written to the account. An account that already has a factor is not
+    asked: its start took a step-up. Callers run this after the candidate
+    has been proved (the code matched the pending secret, the authenticator
+    answered the pending challenge), so a wrong code is answered as it always
+    was, and they drop the candidate before raising.
+    """
+    if (user.mfa_enabled and user.mfa_secret) or await _user_passkeys(db, user.id):
         return
-    await _refuse_step_up(db, user, operation=operation)
+    if await _first_factor_takes_a_new_sign_in(db, user, await _recorded_sign_in_method(user)):
+        raise HTTPException(status_code=403, detail=MFA_ENROLL_SIGN_IN_AGAIN_DETAIL)
 
 
 async def _refuse_step_up(
@@ -2186,6 +2302,13 @@ async def enroll_mfa_verify(
         raise HTTPException(status_code=400, detail="Start enrollment first")
     if not await mfa.verify_totp(pending, body.code):
         raise HTTPException(status_code=400, detail=MFA_CODE_INVALID_DETAIL)
+    try:
+        await _refuse_first_factor_completion(db, user)
+    except HTTPException:
+        # The candidate goes with the refusal: the enrolment starts over from
+        # the session the next sign-in opens.
+        await mfa.clear_pending_totp_secret(user.id)
+        raise
 
     # Read before the write — afterwards every account looks freshly enrolled.
     replaced = bool(user.mfa_enabled and user.mfa_secret)
@@ -2226,11 +2349,11 @@ async def disable_mfa(
         await _refuse_step_up(db, user, operation="totp_disable")
 
     org = await _load_user_org(db, user.workspace_id)
-    if mfa.org_requires_mfa(org.settings if org else None):
-        raise HTTPException(
-            status_code=400,
-            detail="Your organization requires MFA — disabling is not allowed.",
-        )
+    # Required of the ACCOUNT by any of its workspaces (decisions §768), not
+    # only the one this session is in. Checked after the step-up, so only the
+    # person is told.
+    if await account_requires_second_factor(db, user.id):
+        raise HTTPException(status_code=400, detail=SECOND_FACTOR_REQUIRED_DETAIL)
 
     user.mfa_secret = None
     user.mfa_enabled = False
@@ -2361,6 +2484,9 @@ async def passkey_register_finish(
     except webauthn.WebAuthnError as exc:
         logger.info("Passkey registration refused: %s", type(exc).__name__)
         raise HTTPException(status_code=400, detail=PASSKEY_REGISTRATION_FAILED_DETAIL) from exc
+    # Nothing to drop on a refusal: `finish_registration` consumed the pending
+    # challenge when it read it.
+    await _refuse_first_factor_completion(db, user)
 
     cred = WebAuthnCredential(
         user_id=user.id,
@@ -2434,7 +2560,8 @@ async def passkey_delete(
     (never a query string — a password must not land in access logs or
     `Referer` headers).
 
-    On top of that: if the org enforces MFA, the last surviving second factor
+    On top of that: while a second factor is required of the account (by any
+    workspace it belongs to, decisions §768), the last surviving one
     (passkey or TOTP) can't be stripped off at all.
     """
     try:
@@ -2462,16 +2589,12 @@ async def passkey_delete(
         user, body, db=db, operation="passkey_delete", rp=rp, has_passkey=True
     )
 
-    org = await _load_user_org(db, user.workspace_id)
-    if mfa.org_requires_mfa(org.settings if org else None):
+    if await account_requires_second_factor(db, user.id):
         # Don't let the user delete their last second factor under enforcement.
         remaining = await _user_passkeys(db, user.id)
         other_factor = user.mfa_enabled or len(remaining) > 1
         if not other_factor:
-            raise HTTPException(
-                status_code=400,
-                detail="Your organization requires MFA — keep at least one factor.",
-            )
+            raise HTTPException(status_code=400, detail=SECOND_FACTOR_REQUIRED_DETAIL)
 
     await db.delete(cred)
     await db.commit()
@@ -2860,8 +2983,9 @@ async def _renewal_refusal(db: AsyncSession, user: User, method: str | None) -> 
     - A password sign-in (with or without a second factor) is refused once the
       org has closed password sign-in — the same predicate login refuses on.
     - A password-only sign-in is refused once a sign-in would demand a second
-      factor: the platform switch is on and the org requires MFA or the account
-      has a factor (TOTP or a passkey) — the same test login applies.
+      factor: the platform switch is on and the account has a factor (TOTP or
+      a passkey) or any workspace it belongs to requires one — the same test
+      login applies (`_password_alone_no_longer_signs_in`).
 
     - An SSO sign-in (`sso:` = OIDC, `saml:`) is refused once that protocol
       could no longer sign anyone in: SSO switched off, moved to the other
@@ -2885,14 +3009,29 @@ async def _renewal_refusal(db: AsyncSession, user: User, method: str | None) -> 
         return None
     if _org_closes_password_sign_in(org, await _sso_only_entitlements(db, org)):
         return "password_sign_in_closed"
-    if method == "password" and settings.mfa_enabled:
-        if (
-            user.mfa_enabled
-            or mfa.org_requires_mfa(org.settings if org else None)
-            or await _user_passkeys(db, user.id)
-        ):
-            return "second_factor_required"
+    if method == "password" and await _password_alone_no_longer_signs_in(db, user):
+        return "second_factor_required"
     return None
+
+
+async def _password_alone_no_longer_signs_in(db: AsyncSession, user: User) -> bool:
+    """Would a password sign-in by this account be asked for a second factor
+    NOW? The test `login` applies, stated once for the two readers that hold a
+    password-only session to it: a renewal (`_renewal_refusal`) and the
+    account's own-proof test (`_own_proof_in_force`).
+
+    True when the platform switch is on and the account has a factor (TOTP or
+    a passkey) or a second factor is required of it by ANY workspace it
+    belongs to (`account_requires_second_factor`, decisions §768), which
+    includes the one the session is in.
+    """
+    if not settings.mfa_enabled:
+        return False
+    return bool(
+        user.mfa_enabled
+        or await account_requires_second_factor(db, user.id)
+        or await _user_passkeys(db, user.id)
+    )
 
 
 def _session_ended() -> HTTPException:
@@ -3090,8 +3229,12 @@ async def session_is_own_proof(db: AsyncSession, user: User) -> bool:
     membership in A and nothing else of the account (#614 Security items 1
     and 4, decisions §717). A bare `password` session is not own-proof
     either once a sign-in now would demand a second factor (the account
-    enrolled one, or this workspace began requiring it): the test
-    `_renewal_refusal` applies to the same session.
+    enrolled one, or any workspace it belongs to requires one, decisions
+    §768): the test `_renewal_refusal` applies to the same session
+    (`_password_alone_no_longer_signs_in`). So a password-only session in a
+    workspace that asks for nothing more is not told the account's
+    workspaces, and cannot export, erase or sign out the account, while
+    another of its workspaces requires a second factor.
     """
     return await _own_proof_in_force(db, user, await _recorded_sign_in_method(user))
 
@@ -3115,14 +3258,8 @@ async def _own_proof_in_force(db: AsyncSession, user: User, method: str | None) 
     """`session_is_own_proof` for a method already read."""
     if not is_own_proof_method(method):
         return False
-    if method == "password" and settings.mfa_enabled:
-        org = await _load_user_org(db, user.workspace_id)
-        if (
-            user.mfa_enabled
-            or mfa.org_requires_mfa(org.settings if org else None)
-            or await _user_passkeys(db, user.id)
-        ):
-            return False
+    if method == "password" and await _password_alone_no_longer_signs_in(db, user):
+        return False
     return True
 
 

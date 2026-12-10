@@ -80,7 +80,14 @@ def policy(monkeypatch):
     async def _passkeys(db, user_id):
         return state.passkeys
 
+    async def _account_requires(db, user_id):
+        # The account's one workspace is the session's (decisions §768).
+        from app.services import mfa
+
+        return mfa.org_requires_mfa(state.org_settings)
+
     monkeypatch.setattr(auth_api, "_load_user_org", _load_org)
+    monkeypatch.setattr(auth_api, "account_requires_second_factor", _account_requires)
     monkeypatch.setattr(auth_api, "_sso_only_entitlements", _entitlements)
     monkeypatch.setattr(auth_api, "_org_closes_password_sign_in", lambda org, ent: state.sso_only)
     monkeypatch.setattr(auth_api, "_user_passkeys", _passkeys)

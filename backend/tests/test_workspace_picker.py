@@ -173,6 +173,32 @@ async def test_a_correct_password_with_no_second_factor_lists_the_workspaces(
     assert detail["params"]["slug"] is None
 
 
+async def test_a_listed_name_is_one_bounded_line_of_visible_text(
+    realdb, two_workspace_clerk, links, third
+):
+    """A workspace's name is its admin's text, shown here on another
+    workspace's sign-in page: line breaks and direction characters go, and a
+    long name is cut."""
+    f = two_workspace_clerk
+    b_id = f["b"].org_id
+    async with realdb.control_sessionmaker()() as s:
+        org = await s.get(Organization, b_id)
+        saved = org.name
+        org.name = "Northwind\n\u202eTraders " + "x" * 200
+        await s.commit()
+    try:
+        r = await _login(realdb, third, f["email"])
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            (await s.get(Organization, b_id)).name = saved
+            await s.commit()
+
+    listed = r.json()["detail"]["params"]["workspaces"][1]
+    assert listed["slug"] == f["b"].slug
+    assert listed["name"].startswith("Northwind Traders xxx")
+    assert len(listed["name"]) == 80 and listed["name"].endswith("…")
+
+
 @pytest.mark.parametrize("factor", ["totp", "passkey"])
 async def test_an_account_with_a_second_factor_is_shown_no_workspace(
     realdb, two_workspace_clerk, links, third, monkeypatch, factor
@@ -216,19 +242,39 @@ async def test_no_list_without_the_right_password(realdb, two_workspace_clerk, l
         assert r.headers.get("content-length") == wrong.headers.get("content-length")
 
 
-async def test_a_workspace_the_password_does_not_open_is_not_listed(
+async def test_no_workspace_is_listed_once_one_of_them_requires_a_second_factor(
     realdb, two_workspace_clerk, links, third, monkeypatch
 ):
-    """b requires a second factor of its members, so the password alone does
-    not name it; a still is."""
+    """b requires a second factor of its members. That is asked of the
+    account on every page (decisions §768), so the password alone opens
+    neither workspace and names neither."""
     f = two_workspace_clerk
     monkeypatch.setattr(settings, "mfa_enabled", True)
     async with _org_settings(realdb, "b", mfa={"required": True}):
         r = await _login(realdb, third, f["email"])
 
     assert r.status_code == 403
+    assert r.json()["detail"]["params"] == {"sign_in_url": None, "slug": None, "workspaces": []}
+    for key in ("a", "b"):
+        assert realdb.info(key).slug not in r.text
+
+
+async def test_a_workspace_that_closed_password_sign_in_is_not_listed(
+    realdb, two_workspace_clerk, links, third, monkeypatch
+):
+    """b signs in through its identity provider only, so the password does
+    not open it and does not name it; a still is."""
+    from app.api import auth as auth_mod
+
+    f = two_workspace_clerk
+    b_id = f["b"].org_id
+    monkeypatch.setattr(
+        auth_mod, "_org_closes_password_sign_in", lambda org, entitlements: org.id == b_id
+    )
+    r = await _login(realdb, third, f["email"])
+
+    assert r.status_code == 403
     assert r.json()["detail"]["params"]["workspaces"] == [await _choice(realdb, "a", f["email"])]
-    # The workspace the password does not open is not named by slug either.
     assert realdb.info("b").slug not in r.text
 
 

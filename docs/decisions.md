@@ -40766,3 +40766,98 @@ template or an intake by someone else's act.
 
 Tests: `backend/tests/test_standing_reference_holds.py`,
 `backend/tests/test_segregation_holds_guard.py`.
+
+## 768. A workspace's second-factor requirement applies to the account wherever it signs in (#614; amends §703's first-factor rule, leaves §717 and §718 as they are)
+
+**Context.** `settings.mfa.required` was read for the workspace a sign-in
+page or a session is in. The password, the authenticator seed and the
+passkeys it asks about belong to the account, and since #614 one account can
+be a member of several workspaces. A requirement read per page is then only
+as strong as the least demanding workspace the account also belongs to,
+which is not what the admin who switched it on was told they were getting.
+
+**Decision.** One function, `services/account_second_factor.account_requires_second_factor`,
+answers "is a second factor required of this account": true when ANY
+workspace it holds a membership in force in requires one (an ended
+membership and a pending invitation do not count; nothing is required
+anywhere with `FEOH_MFA_ENABLED=false`). Every place that read the page's
+own setting for a password credential reads it:
+
+- **Password sign-in**, on any of the account's workspaces' pages: an account
+  with no factor is sent the mailed code and then to enrol, exactly as on the
+  requiring workspace's own page.
+- **The wrong-workspace list** (§718): a password alone names no workspace
+  once one of them requires a second factor.
+- **Session renewal and the account's own proof** (§717): a password-only
+  session stops renewing, and stops counting as the account's own proof (the
+  workspace list, the account export and erasure, account-wide sign-out),
+  when a sign-in now would ask for a second factor. Both read one predicate,
+  `_password_alone_no_longer_signs_in`.
+- **Turning TOTP off and removing the last passkey**: refused while a second
+  factor is required of the account, with one sentence that names no
+  workspace.
+- **The first second factor.** Who may enrol it is decided by how the session
+  signed in, and is now the same on a sole and a shared account for a
+  session the account's own password opened: nothing more is asked, since
+  the password it would re-type is the one it signed in with. When a second
+  factor is required of the account, the session must have passed the
+  sign-in challenge (for an account with no factor, the code mailed to its
+  address); a password-only session, which can only predate the
+  requirement, is answered `403 mfa_enroll_sign_in_again`. An
+  identity-provider session keeps §703's rule (free on an account only that
+  workspace uses, the account's password on a shared one) and on a shared
+  account a second factor is required of, it gets the same sign-in-again
+  answer after the password verified. The rule is read again when an
+  enrolment completes (`/mfa/enroll/verify`, `/mfa/passkey/register/verify`),
+  since what is required can change between the two requests; a refused
+  completion drops the pending candidate.
+
+**What a workspace learns about another.** Nothing by name. The person, once
+they have proved the password, is told that a second factor is required of
+the account, never by which workspace. A workspace's own audit row for a
+challenge records its own setting (`must_enroll`) and the methods offered,
+as it always has; so for an account with no factor, a challenge on a page
+that requires none is visible in that workspace's trail as an emailed-code
+challenge. That is accepted: hiding it would mean recording something false.
+
+**One workspace's switch now reaches the account's other sign-ins.** An
+admin who turns the requirement on changes how every member signs in to
+their other workspaces too (a mailed code until they enrol, then their
+factor). This is the design, not a side effect: the alternative is a
+requirement that does not hold. It asks more of a person, never less, and
+the person can always meet it from their own mailbox.
+
+**On upgrade.** No data changes and no migration. An account that already
+has a factor notices nothing. A session already signed in with the password
+alone, on an account that has no factor and belongs to a workspace that
+requires one, keeps working until its next renewal (at most 30 minutes
+idle), is then asked to sign in again, and that sign-in asks for the mailed
+code. A factor enrolled earlier stays valid.
+
+Rejected:
+
+- *Per-workspace factors* (a TOTP seed or passkey per membership). The
+  durable separation, and a much larger change: enrolment, recovery and the
+  relying party are all per account today.
+- *Hiding the requirement from the lax workspace's sign-in* (issue a
+  password-only session there and refuse it elsewhere). The session would
+  still be the account's own proof, and the first factor could still be
+  enrolled from it.
+- *Asking for the password again to enrol a first factor on a shared
+  account* (§703's rule) for a password session: it proves nothing the
+  session has not already proved.
+- *An audit row for a refused enrolment.* It would have to be written to a
+  workspace's trail, where it would say that another workspace requires a
+  factor.
+
+Consequences: the phone shows the mailed-code challenge like the web, and
+does not call the enrolment routes, so it needs no new string. Two things
+are left open in `docs/followups.md`: a factor enrolled before a workspace
+began requiring one is accepted as it stands, and a member who signs in
+only through an identity provider, on a shared account with no password,
+cannot enrol a first factor.
+
+Tests: `backend/tests/test_second_factor_binds_account.py` (the
+two-workspace fixture with real sessions), `test_workspace_picker.py`,
+`test_membership_invitations.py`, `test_session_renewal.py`,
+`test_mfa_enrollment_security.py`.

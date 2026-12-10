@@ -43,10 +43,15 @@ from tests.test_webauthn import RP_ID, SoftAuthenticator, _challenge_from_option
 def _sole_workspace_account(monkeypatch):
     """These accounts belong to one workspace. The fake session cannot count
     memberships, and a first factor on a shared account asks for the
-    password first (#614 Phase 3, decisions §703), so answer the count."""
+    password first (#614 Phase 3, decisions §703), so answer the count. Nor
+    can it say what the account's workspaces require: none of them requires
+    a second factor (decisions §768)."""
     from unittest.mock import AsyncMock
 
     monkeypatch.setattr("app.api.auth.membership_count_any_state", AsyncMock(return_value=1))
+    monkeypatch.setattr(
+        "app.api.auth.account_requires_second_factor", AsyncMock(return_value=False)
+    )
 
 
 PLATFORM_ORIGIN = "http://localhost:7777"

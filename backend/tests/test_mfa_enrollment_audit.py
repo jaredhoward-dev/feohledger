@@ -98,6 +98,11 @@ def audit(monkeypatch):
     """
     spy = AsyncMock()
     monkeypatch.setattr("app.api.auth.dispatch_auth_audit", spy)
+    # The fake sessions cannot say what the account's workspaces require:
+    # none of them requires a second factor (decisions §768).
+    monkeypatch.setattr(
+        "app.api.auth.account_requires_second_factor", AsyncMock(return_value=False)
+    )
     return spy
 
 

@@ -1823,7 +1823,9 @@ async def test_policy_of_the_joined_workspace_applies_on_its_own_page(
     realdb, monkeypatch, links, session_redis, cleanup
 ):
     """Item 17: once joined, a sign-in on a's page meets a's requirements
-    (here, MFA required by the workspace), and b's sign-in is unchanged."""
+    (here, MFA required by the workspace). A second factor is asked of the
+    ACCOUNT, so b's page asks for it too (decisions §768); someone only b
+    has is still let in by the password."""
     from app.config import settings as app_settings
 
     a, b = realdb.info("a"), realdb.info("b")
@@ -1840,9 +1842,15 @@ async def test_policy_of_the_joined_workspace_applies_on_its_own_page(
             on_a = await c.post("/api/auth/login", json=creds)
         async with realdb.client(key="b", role=None) as c:
             on_b = await c.post("/api/auth/login", json=creds)
-        assert on_a.status_code == 200 and "mfa_challenge_token" in on_a.json()
-        assert "access_token" not in on_a.json()
-        assert on_b.status_code == 200 and "access_token" in on_b.json()
+        async with realdb.client(key="b", role=None) as c:
+            only_b = await c.post(
+                "/api/auth/login",
+                json={"email": realdb.email("b", "ap_manager"), "password": PASSWORD},
+            )
+        for joined in (on_a, on_b):
+            assert joined.status_code == 200 and "mfa_challenge_token" in joined.json()
+            assert "access_token" not in joined.json()
+        assert only_b.status_code == 200 and "access_token" in only_b.json()
     finally:
         async with realdb.control_sessionmaker()() as s:
             org_a = await s.get(Organization, a.org_id)
