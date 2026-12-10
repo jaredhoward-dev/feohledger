@@ -1820,12 +1820,13 @@ async def get_audit_log(
     entries = result.scalars().all()
 
     # Resolve actor names from control DB
-    actor_ids = {e.actor_id for e in entries if e.actor_id}
-    actor_names: dict[str, str] = {}
-    if actor_ids:
-        result = await control_db.execute(select(User).where(User.id.in_(actor_ids)))
-        for u in result.scalars().all():
-            actor_names[str(u.id)] = u.full_name
+    # Members of this workspace only (decisions §NEW-G-1): an actor it has
+    # removed or erased keeps the row, not the account's name.
+    from app.services.member_names import member_name_maps
+
+    actor_names, _emails = await member_name_maps(
+        control_db, user.workspace_id, {e.actor_id for e in entries if e.actor_id}
+    )
 
     # SOX access-control auditing: viewing the audit trail is itself an
     # auditable event. Write the view-event on its own (a GET has no business

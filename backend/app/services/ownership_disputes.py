@@ -49,6 +49,7 @@ from app.models.ownership_dispute import (
     OwnershipDisputeDocument,
 )
 from app.models.user import User
+from app.services.member_names import member_names
 
 logger = logging.getLogger(__name__)
 
@@ -578,7 +579,12 @@ async def _documents(db: AsyncSession, dispute_id: uuid.UUID) -> list[DisputeDoc
 
 async def view(db: AsyncSession, dispute: OwnershipDispute) -> DisputeView:
     org = await db.get(Organization, dispute.organization_id)
-    requester = await db.get(User, dispute.requester_user_id)
+    # Named as a member of the disputed workspace (`services/member_names`,
+    # decisions §NEW-G-1): its admins read this, and a requester who has left
+    # it since is shown without the account's name.
+    requester = (await member_names(db, dispute.organization_id, [dispute.requester_user_id])).get(
+        dispute.requester_user_id
+    )
     owner = None
     if dispute.owner_membership_id is not None:
         owner = (

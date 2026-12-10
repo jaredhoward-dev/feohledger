@@ -96,6 +96,7 @@ from app.models.owner_claim import (
     OwnerClaimCosignature,
 )
 from app.models.user import User
+from app.services.member_names import member_names
 from app.services.sweep_health import SWEEP_OWNER_CLAIMS, run_sweep_loop
 
 logger = logging.getLogger(__name__)
@@ -1081,34 +1082,38 @@ async def claim_view(db: AsyncSession, org_id: uuid.UUID) -> ClaimView | None:
     """The open claim on ``org_id`` with the claimant's name and how it is
     backed, for the roster and the owner's banner. The caller decides what
     of it each reader sees (the TXT value is the claimant's)."""
-    row = (
-        await db.execute(
-            select(OwnerClaim, User)
-            .join(User, User.id == OwnerClaim.claimant_user_id)
-            .where(OwnerClaim.organization_id == org_id, OwnerClaim.resolved_at.is_(None))
-        )
-    ).first()
-    if row is None:
+    claim = await open_claim(db, org_id)
+    if claim is None:
         return None
-    claim, user = row
     org = await db.get(Organization, org_id)
-    cosigners = [
-        Backer(user_id=uid, name=name)
-        for uid, name in (
+    cosigner_ids = (
+        (
             await db.execute(
-                select(User.id, User.full_name)
-                .join(OwnerClaimCosignature, OwnerClaimCosignature.user_id == User.id)
+                select(OwnerClaimCosignature.user_id)
                 .where(OwnerClaimCosignature.claim_id == claim.id)
                 .order_by(OwnerClaimCosignature.signed_at)
             )
-        ).all()
+        )
+        .scalars()
+        .all()
+    )
+    # Names of this workspace's members only (`services/member_names`,
+    # decisions §NEW-G-1). A party to an open claim is a member (nobody else
+    # removes one while a backed claim runs, §709); one whose membership is
+    # gone since is shown without the account's name, and such a co-signer is
+    # not listed. (A deactivated co-signer keeps a membership and is listed;
+    # the tally, which counts active independent admins, is the authority.)
+    names = await member_names(db, org_id, [claim.claimant_user_id, *cosigner_ids])
+    claimant = names.get(claim.claimant_user_id)
+    cosigners = [
+        Backer(user_id=uid, name=names[uid].full_name) for uid in cosigner_ids if uid in names
     ]
     owner_domain = await owner_company_domain(db, org) if org is not None else None
     return ClaimView(
         claim_id=claim.id,
-        claimant_user_id=user.id,
-        claimant_name=user.full_name,
-        claimant_email=user.email,
+        claimant_user_id=claim.claimant_user_id,
+        claimant_name=claimant.full_name if claimant is not None else "",
+        claimant_email=claimant.email if claimant is not None else "",
         started_at=claim.started_at,
         completes_at=claim.completes_at,
         expedited=claim.expedited,
@@ -1360,17 +1365,10 @@ async def notify_owner(
             await db.rollback()
             return False
         owner = await active_owner_account(db, org)
-        claimant = await db.get(User, claim.claimant_user_id)
-        if owner is None or claimant is None:
-            await db.rollback()
-            return False
-        previous = claim.last_notified_at
-        claim.last_notified_at = now
-        backers = tuple(
+        cosigner_ids = (
             (
                 await db.execute(
-                    select(User.full_name)
-                    .join(OwnerClaimCosignature, OwnerClaimCosignature.user_id == User.id)
+                    select(OwnerClaimCosignature.user_id)
                     .where(OwnerClaimCosignature.claim_id == claim.id)
                     .order_by(OwnerClaimCosignature.signed_at)
                 )
@@ -1378,6 +1376,24 @@ async def notify_owner(
             .scalars()
             .all()
         )
+        # The people a notice names are named as members of this workspace
+        # (decisions §NEW-G-1), never off the account alone.
+        names = await member_names(db, org.id, [claim.claimant_user_id, *cosigner_ids])
+        claimant = names.get(claim.claimant_user_id)
+        if owner is not None and claimant is None:
+            # Ids only. The sweep settles (lapses) a claim whose claimant has
+            # left before it reminds, so this is a narrow window, not a loop.
+            logger.warning(
+                "Owner-claim notice not sent: claimant is not a member (claim=%s org=%s)",
+                claim.id,
+                org.id,
+            )
+        if owner is None or claimant is None:
+            await db.rollback()
+            return False
+        previous = claim.last_notified_at
+        claim.last_notified_at = now
+        backers = tuple(names[uid].full_name for uid in cosigner_ids if uid in names)
         message = claim_notice_email(
             to=owner.email,
             full_name=owner.full_name,
@@ -1417,8 +1433,12 @@ async def notify_other_admins(claim_id: uuid.UUID) -> int:
             if claim is None or claim.resolved_at is not None:
                 return 0
             org = await db.get(Organization, claim.organization_id)
-            claimant = await db.get(User, claim.claimant_user_id)
-            if org is None or claimant is None:
+            if org is None:
+                return 0
+            claimant = (await member_names(db, org.id, [claim.claimant_user_id])).get(
+                claim.claimant_user_id
+            )
+            if claimant is None:
                 return 0
             owner = await active_owner_account(db, org)
             skip = {claim.claimant_user_id} | ({owner.id} if owner is not None else set())
@@ -1486,8 +1506,10 @@ async def _notify_completed(
     try:
         async with control_session_factory() as db:
             org = await db.get(Organization, org_id)
-            claimant = await db.get(User, claimant_user_id)
-            if org is None or claimant is None:
+            if org is None:
+                return 0
+            claimant = (await member_names(db, org_id, [claimant_user_id])).get(claimant_user_id)
+            if claimant is None:
                 return 0
             recipients: list[tuple[User, bool]] = []
             if old_owner_user_id is not None:

@@ -48,6 +48,7 @@ from app.schemas.auth import (
 )
 from app.services import admin_independence, config_suspension, workspace_owner
 from app.services.audit_dispatch import record_auth_audit_or_raise
+from app.services.member_names import MemberName, member_names
 from app.services.rate_limit import check_rate_limit
 from app.tenant import get_tenant, lock_organization
 
@@ -101,7 +102,7 @@ class ReconfirmRequest(BaseModel):
     step_up: MFAStepUpRequest | None = None
 
 
-def _item(row, *, target: str | None, writer: User | None) -> SuspendedConfigItem:
+def _item(row, *, target: str | None, writer: MemberName | None) -> SuspendedConfigItem:
     return SuspendedConfigItem(
         id=str(row.id),
         kind=row.kind,
@@ -124,11 +125,9 @@ async def _list(db: AsyncSession, org: Organization, *, can_confirm: bool) -> Su
     owner_id = await workspace_owner.owner_user_id(db, org.id)
     if owner_id is not None:
         ids.add(owner_id)
-    people = (
-        {u.id: u for u in (await db.execute(select(User).where(User.id.in_(ids)))).scalars()}
-        if ids
-        else {}
-    )
+    # Members of this workspace only (decisions §NEW-G-1): a writer it has
+    # since removed or erased is listed by id, without the account's name.
+    people = await member_names(db, org.id, ids)
     items = [
         _item(
             r,

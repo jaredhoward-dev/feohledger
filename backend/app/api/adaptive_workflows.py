@@ -92,6 +92,8 @@ from app.services.currency_conversion import (
     reporting_amount_at_locked_rate,
     resolve_reporting_currency,
 )
+from app.services.member_names import member_name_maps
+from app.services.memberships import load_member
 from app.services.review import assign_reviewer, segregated_from_approving
 from app.tenant import (
     apply_entity_scope,
@@ -390,19 +392,11 @@ async def _approver_names(
             continue
     if not ids:
         return {}
-    # Members of this workspace (#614 Phase 2), active or not: an approver
-    # since removed still approved what the pattern counts.
-    rows = (
-        await ctrl_db.execute(
-            select(User.id, User.full_name)
-            .join(Membership, Membership.user_id == User.id)
-            .where(
-                User.id.in_(ids),
-                Membership.organization_id == organization_id,
-            )
-        )
-    ).all()
-    return {str(uid): name for uid, name in rows}
+    # Members of this workspace, active or not: an approver since deactivated
+    # still approved what the pattern counts. One it has removed or erased
+    # resolves to nothing (`services/member_names`, decisions §NEW-G-1).
+    names, _emails = await member_name_maps(ctrl_db, organization_id, ids)
+    return names
 
 
 # ---------------------------------------------------------------------------
@@ -1211,9 +1205,7 @@ async def apply_routing_suggestion(
     # The routing pool is built from active control-plane Users holding an
     # approval-capable role, so the chosen id resolves to a real User; re-read it
     # for the canonical display name the audited path records.
-    reviewer = (
-        await ctrl_db.execute(select(User).where(User.id == reviewer_id))
-    ).scalar_one_or_none()
+    reviewer = await load_member(ctrl_db, reviewer_id, user.workspace_id, load_roles=False)
     if reviewer is None:
         raise HTTPException(status_code=404, detail="Recommended approver not found")
 

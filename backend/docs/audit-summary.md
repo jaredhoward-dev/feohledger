@@ -30,7 +30,8 @@ The cache stores a `source_fingerprint`:
 
 ```
 source_fingerprint = { "count": <count of audit rows for this correlation_id>,
-                       "last_at": <max(created_at) ISO string> }
+                       "last_at": <max(created_at) ISO string>,
+                       "actors": <digest of the actor names it prints> }
 ```
 
 On modal open, `GET /summary` cheaply recomputes that fingerprint
@@ -41,6 +42,14 @@ value:
 - **match** → return the cached text (no LLM call)
 - **mismatch** (or `force=True` via `/regenerate`) → rebuild the summary,
   write the new text + fingerprint back to `meta`, return it
+
+The fingerprint carries a third key, `actors`: a SHA-256 digest of the names
+the summary would print, resolved through `services/member_names` for the
+actors on the trail (members of this workspace only). The cached text names
+people, and no audit row of the invoice changes when one of them is erased,
+removed from the workspace or renamed, so without it the old name would stay
+in the cache. When the digest moves the summary is rebuilt; a cache written
+before the key existed lacks it and is rebuilt once (decisions §NEW-G-1).
 
 This needs **zero changes to any audit write path** and works identically in
 `local` and `lambda` audit modes — every status transition, correction,
