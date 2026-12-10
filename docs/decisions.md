@@ -40703,3 +40703,66 @@ Consequences: an owner or last admin with open records is told to transfer
 ownership or make someone else an admin first. Tests:
 `backend/tests/test_erasure_open_records.py`,
 `backend/tests/test_roster_after_erasure.py`.
+
+## 767. A recurring template and an intake request hold their people while they can still produce a record (#614; extends §754)
+
+**Context.** §754 refuses a delete, an erasure and a leave while an open
+record rests on the person's account id, and classified two kinds of id as
+standing references it did not wait for: the author and material editors of
+a recurring invoice template, and the requester and editors of an intake
+request. Neither is on an open record yet. Both are stamped onto the next
+one: the generator writes author and editors onto every invoice a template
+raises (§141, §152), and a conversion carries requester and editors onto the
+requisition. The invoice or requisition held once it existed, but the person
+could be gone by then, and the same address added again is a new account id
+that appears in neither set.
+
+**Decision.** Both hold for as long as their row can still produce a record,
+and no longer:
+
+- `recurring_templates`: a template in any status but `ended`, for the ids
+  `recurring_invoices.implicated_actor_ids` returns (the generator's own
+  set). A paused template holds too: it generates when resumed, and by hand
+  ("generate now") while paused. Nothing takes a template out of `ended`.
+  **Cleared by** ending or deleting the template; someone else can set it up
+  again under their own name.
+- `open_intake_requests`: an intake in a status `converted` is still
+  reachable from (derived from `intake_service.VALID_TRANSITIONS`: open, in
+  review, approved, rejected), asked through the requisition approval door's
+  own refusal as the requisition it would become. **Cleared by** converting
+  it (the requisition then holds as `open_requisitions` until decided),
+  cancelling it or deleting it.
+
+The refusal contract is unchanged: a kind and a count, never a record or
+another person. `tests/test_segregation_holds_guard.py` no longer has a
+"standing" class: a person-naming column is read by the hold or is not part
+of any rule.
+
+**Not added: `vendors.onboarded_by_user_id` on a vendor with no screen
+pending.** It is never stamped onto an invoice. It feeds one set, who may
+not adjudicate that vendor's sanctions screen, and is held while a screen
+awaits adjudication (§754). Holding every onboarder for as long as the
+vendor exists would defer their erasure for the life of the vendor, with no
+act that releases it short of archiving a supplier the business still pays.
+The remaining gap (a later screen on that vendor) stays in
+`docs/known-issues.md`.
+
+Rejected:
+
+- *Holding only `active` templates.* A paused template is one request away
+  from generating.
+- *Removing the person from the template's set instead of holding.* The set
+  records who shaped the terms; taking a name out would be the exemption the
+  set exists to prevent.
+- *Keeping the id on re-add* (the durable fix in `docs/known-issues.md`).
+  Still the right end state, and larger; this narrows what is left for it.
+
+Consequences: a person who set up or edited a recurring template cannot be
+deleted, erased or leave until it is ended, which for a subscription that
+must go on means someone else re-creates it. The web states both kinds, with
+how each is cleared, in the three places the other kinds are stated. An
+admin's ability to prolong a hold is not widened: nobody can be named on a
+template or an intake by someone else's act.
+
+Tests: `backend/tests/test_standing_reference_holds.py`,
+`backend/tests/test_segregation_holds_guard.py`.

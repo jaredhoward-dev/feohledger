@@ -8,8 +8,10 @@ derived from the running code so that an addition fails here until someone
 decides what it means for the hold:
 
 * every person-naming column of a tenant table is classified: read by the
-  hold, a standing reference the hold deliberately does not wait for (and
-  ``docs/known-issues.md`` names), or not part of any such rule;
+  hold, or not part of any such rule. A reference that stands on a live row
+  and is stamped onto what the row produces next (a recurring template, an
+  intake request) is read by the hold for as long as the row is live
+  (``docs/decisions.md`` §767);
 * every segregation refusal code under ``app/`` is mapped to the kind of hold
   that covers the set behind it;
 * every owner function the module says it consults exists and is called.
@@ -34,11 +36,6 @@ APP = Path(__file__).resolve().parent.parent / "app"
 
 #: Read by the hold, through the owner named in ``segregation_holds.CONSULTED``.
 HELD = "held"
-#: A reference with no pending second act of its own: it stands for as long
-#: as the row does, so waiting for it would defer an erasure without end. The
-#: gap it leaves is in ``docs/known-issues.md`` (the "keep the id" fix closes
-#: it).
-STANDING = "standing"
 #: Names a person (or is not a person at all) and no rule compares it with an
 #: actor to refuse or withhold anything.
 NOT_A_SET = "not_a_set"
@@ -72,14 +69,10 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
     ("purchase_requisitions", "requester_user_id"): (HELD, holds.KIND_OPEN_REQUISITIONS),
     ("purchase_requisitions", "material_editor_ids"): (HELD, holds.KIND_OPEN_REQUISITIONS),
     ("purchase_requisitions", "approved_by"): (NOT_A_SET, "recorded, never compared"),
-    ("intake_requests", "requester_user_id"): (
-        STANDING,
-        "nothing is compared on an intake; its editors matter once it becomes a requisition",
-    ),
-    ("intake_requests", "material_editor_ids"): (
-        STANDING,
-        "carried onto the requisition an intake is converted to",
-    ),
+    # Carried onto the requisition an intake is converted to: held while the
+    # intake can still be converted.
+    ("intake_requests", "requester_user_id"): (HELD, holds.KIND_OPEN_INTAKE_REQUESTS),
+    ("intake_requests", "material_editor_ids"): (HELD, holds.KIND_OPEN_INTAKE_REQUESTS),
     ("punchout_sessions", "requested_by_user_id"): (NOT_A_SET, "recorded, never compared"),
     # --- vendors
     ("vendor_change_requests", "requested_by_user_id"): (HELD, holds.KIND_OPEN_VENDOR_REVIEWS),
@@ -101,13 +94,12 @@ CLASSIFIED: dict[tuple[str, str], tuple[str, str]] = {
     ("sanctions_adjudications", "adjudicated_by_user_id"): (HELD, holds.KIND_OPEN_VENDOR_REVIEWS),
     ("sanctions_adjudications", "revoked_by_user_id"): (NOT_A_SET, "revoking only tightens"),
     # --- recurring invoices
-    ("recurring_invoice_templates", "created_by_user_id"): (
-        STANDING,
-        "stamped onto each invoice the template generates; that invoice then holds",
-    ),
+    # Stamped onto each invoice the template generates: held while the
+    # template can still generate.
+    ("recurring_invoice_templates", "created_by_user_id"): (HELD, holds.KIND_RECURRING_TEMPLATES),
     ("recurring_invoice_templates", "material_editor_ids"): (
-        STANDING,
-        "stamped onto each invoice the template generates; that invoice then holds",
+        HELD,
+        holds.KIND_RECURRING_TEMPLATES,
     ),
     # --- records and history: nobody is refused against these
     ("audit_log", "actor_id"): (NOT_A_SET, "history"),
@@ -183,19 +175,10 @@ def test_every_person_naming_tenant_column_is_classified():
     gone = sorted(set(CLASSIFIED) - found)
     assert not gone, f"Classified but no longer a column: {gone}"
     for (table, column), (category, note) in CLASSIFIED.items():
-        assert category in (HELD, STANDING, NOT_A_SET), (table, column)
+        assert category in (HELD, NOT_A_SET), (table, column)
         assert note, (table, column)
         if category == HELD:
             assert note in holds.KINDS, (table, column, note)
-
-
-def test_a_standing_reference_is_named_in_known_issues():
-    """What the hold does not wait for is written down where the gap is
-    tracked, by table and column."""
-    text = (APP.parent.parent / "docs" / "known-issues.md").read_text()
-    for (table, column), (category, _) in CLASSIFIED.items():
-        if category == STANDING:
-            assert f"`{table}.{column}`" in text, f"{table}.{column}"
 
 
 #: Refusal code -> the kind of hold covering the set that refusal compares, or

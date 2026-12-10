@@ -530,7 +530,7 @@ onboarder of a vendor whose sanctions screen is clear today (held only while
 a screen awaits adjudication), and a write by the person that was already in
 flight when the erasure ran. A recurring template that has not been ended
 and an intake request that can still be converted do hold their people
-(`recurring_templates`, `open_intake_requests` above; decisions §F2NUM).
+(`recurring_templates`, `open_intake_requests` above; decisions §767).
 
 **`documents_failed > 0` means the erasure is incomplete.** A storage object that
 could not be deleted leaves its DB pointer intact, so re-running the request

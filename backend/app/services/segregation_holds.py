@@ -46,6 +46,16 @@ seat on an invoice still awaiting approval, an active workflow that names
 them), which ``DELETE /api/admin/users/{id}`` always refused and erasure did
 not.
 
+**A standing reference holds while its owning row is live.** Some ids are
+not yet on any open record but will be stamped onto the next one a live row
+produces: a recurring template stamps its author and material editors onto
+every invoice it generates, and an intake request carries its requester and
+editors onto the requisition it is converted to. Those hold for as long as
+the template can still generate (it has not been ended) and the intake can
+still be converted, and not a day longer: ending or deleting the template, or
+converting, cancelling or deleting the intake, releases the person
+(``docs/decisions.md`` §767).
+
 Reads only, on its own short session on the workspace's database: it is
 called before a destructive act and must neither see nor disturb the caller's
 open transaction. The invoice pass is batched; the other passes read only
@@ -107,6 +117,11 @@ KIND_OPEN_REQUISITIONS = "open_requisitions"
 #: Vendor bank or tax changes and sanctions reviews awaiting a second person,
 #: and working supplier-portal logins they provisioned.
 KIND_OPEN_VENDOR_REVIEWS = "open_vendor_reviews"
+#: Recurring invoice templates they created or materially edited that can
+#: still generate an invoice (not ended).
+KIND_RECURRING_TEMPLATES = "recurring_templates"
+#: Intake requests they raised or edited that can still become a requisition.
+KIND_OPEN_INTAKE_REQUESTS = "open_intake_requests"
 
 #: Reporting order.
 KINDS: tuple[str, ...] = (
@@ -119,6 +134,8 @@ KINDS: tuple[str, ...] = (
     KIND_OPEN_EXPENSES,
     KIND_OPEN_REQUISITIONS,
     KIND_OPEN_VENDOR_REVIEWS,
+    KIND_RECURRING_TEMPLATES,
+    KIND_OPEN_INTAKE_REQUESTS,
 )
 
 #: The owner of each set this module reads, as ``module:attribute`` under
@@ -139,6 +156,7 @@ CONSULTED: tuple[str, ...] = (
     "services.vendor_change_controls:change_request_approve_refusal",
     "services.sanctions_adjudication:segregation_actors",
     "services.sanctions_adjudication:unblock_refusal",
+    "services.recurring_invoices:implicated_actor_ids",
 )
 
 #: Rows per batch of the invoice pass.
@@ -526,6 +544,68 @@ async def _requisitions(session: AsyncSession, tally: _Tally) -> None:
     session.expunge_all()
 
 
+async def _recurring_templates(session: AsyncSession, tally: _Tally) -> None:
+    """Recurring templates that can still generate an invoice, by author and
+    material editors: the ids the generator stamps onto each invoice
+    (``recurring_invoices.implicated_actor_ids``, with nobody generating by
+    hand, which is the set the scheduled sweep writes).
+
+    A template can generate in every status but ``ended``: an active one on
+    its schedule, a paused one once resumed or by hand ("generate now").
+    Ending or deleting it is the way out, and anyone who can manage templates
+    can then set it up again under their own name."""
+    from app.models.recurring_invoice import STATUS_ENDED, RecurringInvoiceTemplate
+    from app.services.recurring_invoices import implicated_actor_ids
+
+    templates = (
+        (
+            await session.execute(
+                select(RecurringInvoiceTemplate).where(
+                    RecurringInvoiceTemplate.status != STATUS_ENDED
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for template in templates:
+        for person in implicated_actor_ids(template, uploader_id=None) or ():
+            tally.add(person, KIND_RECURRING_TEMPLATES)
+    session.expunge_all()
+
+
+async def _intake_requests(session: AsyncSession, tally: _Tally) -> None:
+    """Intake requests that can still be converted, by requester and material
+    editors. The requisition a conversion creates takes both from the intake
+    (``intake_service.convert_intake_to_requisition``), so the question is the
+    requisition approval door's own, asked of the intake as if it had already
+    become one."""
+    from app.models.procurement import IntakeRequest, IntakeStatus, RequisitionStatus
+    from app.services import intake_service
+    from app.services.procurement_controls import (
+        REQUISITION_APPROVAL_SEGREGATION,
+        requisition_approve_refusal,
+    )
+
+    live = _reaching(intake_service.VALID_TRANSITIONS, IntakeStatus.converted)
+    rows = (
+        (await session.execute(select(IntakeRequest).where(IntakeRequest.status.in_(live))))
+        .scalars()
+        .all()
+    )
+    for row in rows:
+        once_converted = SimpleNamespace(
+            status=RequisitionStatus.pending_approval,
+            requester_user_id=row.requester_user_id,
+            material_editor_ids=row.material_editor_ids,
+        )
+        for person in tally.ids.values():
+            refusal = requisition_approve_refusal(once_converted, person)
+            if refusal is not None and refusal.code == REQUISITION_APPROVAL_SEGREGATION:
+                tally.add(person, KIND_OPEN_INTAKE_REQUESTS)
+    session.expunge_all()
+
+
 async def _vendor_reviews(session: AsyncSession, tally: _Tally) -> None:
     """Vendor decisions that take a second person: a pending bank or tax
     change the person staged (themselves, or through a portal login they
@@ -625,6 +705,8 @@ async def open_records(
         await _expenses(session, tally)
         await _requisitions(session, tally)
         await _vendor_reviews(session, tally)
+        await _recurring_templates(session, tally)
+        await _intake_requests(session, tally)
     return tally.result()
 
 

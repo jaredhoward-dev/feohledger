@@ -104,19 +104,17 @@ uploaded, the delivery they counted in, the run they created and the rest
    the approval joins the invoice's segregation set and cannot approve it.
    Pinned as it stands by
    `test_an_invoice_paid_at_erasure_and_voided_afterwards_is_the_known_gap`.
-2. **Standing references.** Ids that stay on a row with no pending decision
-   of their own, so waiting for them would defer an erasure without end:
-   `recurring_invoice_templates.created_by_user_id` and
-   `recurring_invoice_templates.material_editor_ids` (stamped onto every
-   invoice the template generates later),
-   `intake_requests.requester_user_id` and
-   `intake_requests.material_editor_ids` (carried onto the requisition an
-   intake is converted to), and `vendors.onboarded_by_user_id` on a vendor
-   whose sanctions screen is clear today (held only while a screen awaits
-   adjudication; the next periodic screen reopens it). The invoice or
-   requisition that results is held once it exists, but by then the person
-   may already be gone. `tests/test_segregation_holds_guard.py` keeps this
-   list honest: a column classified as standing must be named here.
+2. **The onboarder of a vendor whose screen is clear.**
+   `vendors.onboarded_by_user_id` bars the person from adjudicating that
+   vendor's sanctions screen, and is held only while a screen awaits
+   adjudication. A vendor whose screen is clear today holds nobody, and the
+   next periodic screen can reopen the decision after the onboarder has been
+   deleted or erased. It is not held for the life of the vendor: nothing
+   short of archiving a supplier the business still pays would release it.
+   (The other standing references, a recurring template's author and
+   editors and an intake request's requester and editors, do hold since
+   decisions §767: while the template has not been ended and the intake
+   can still be converted.)
 3. **A write already in flight.** The check reads the workspace's records at
    one moment. A request the person started before the delete or erasure (a
    slow upload, say) and that commits after it leaves a record under the old
