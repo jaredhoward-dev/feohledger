@@ -234,7 +234,7 @@ account elsewhere.
 
 The workspace switcher and the profile page read the signed-in account's
 workspaces from `GET /api/auth/memberships` (`api/memberships.py`,
-[decisions.md](decisions.md) §NEW-A-1). Each entry is `{name, slug,
+[decisions.md](decisions.md) §717). Each entry is `{name, slug,
 sign_in_url, current, is_owner, role_names}`: the current workspace first, then
 the others, oldest membership first, at most 50. `role_names` is filled for the
 **current** workspace only and is `[]` for every other one: what someone may do
@@ -307,7 +307,7 @@ rule. Reasoning: [decisions.md](decisions.md) §288. Test:
 `backend/tests/test_email_identity_case.py::test_signing_in_on_another_workspaces_page_is_refused`.
 
 **An account in several workspaces: the picker (#614 Phase 4, decisions
-§NEW-A-2).** The refusal always carries `params.workspaces`, a list of
+§718).** The refusal always carries `params.workspaces`, a list of
 `{name, slug, sign_in_url}`, and what it holds depends on the account, never on
 the page:
 
@@ -334,14 +334,14 @@ the slug beside the single `params.sign_in_url`, and is `null` when that link
 is `null`, is on the workspace's custom domain, or is an operator-set address
 with no slug in its host: the single link is shown whatever the account's
 second factor, and there the slug would be a second name for the workspace
-that the link does not show (decisions §NEW-H-1).
+that the link does not show (decisions §750).
 Nothing here is reachable without the correct
 password: a wrong password, an unknown address and a deactivated account are
 the same `401` they were, by the same sequence of awaited steps. Tests:
 `backend/tests/test_workspace_picker.py`.
 
 **Whose audit trail a failed sign-in is written to (#614 Phase 5, decisions
-§NEW-A-4).** `api/auth._account_event_workspace` decides, for a failed
+§720).** `api/auth._account_event_workspace` decides, for a failed
 password sign-in (`bad_password`, `inactive`, `no_password`) and for a
 forgot-password request:
 
@@ -429,7 +429,7 @@ the lost race; `tests/test_migration_0138_email_lower_unique.py` the migration.
 
 `POST /api/auth/logout` — revokes the current token by adding its `jti` (unique token ID) to a Redis blocklist. The blocklist entry expires automatically when the token would have expired, so Redis doesn't accumulate stale entries.
 
-The body is optional. A phone sends `{"device": {"token", "platform"}}`, its own push registration, and the workspace it signs out of stops pushing to it in the same request: removed from the membership the token names, only if that device id is still the one stored, so another phone of the same person keeps its own. Nothing in the body can refuse the sign-out; one the route cannot read names no device (`api/auth._signed_out_device`, [decisions.md](decisions.md) §NEW-H-2, `backend/docs/notifications.md` § Push device tokens). Tests: `backend/tests/test_logout_push_device.py`.
+The body is optional. A phone sends `{"device": {"token", "platform"}}`, its own push registration, and the workspace it signs out of stops pushing to it in the same request: removed from the membership the token names, only if that device id is still the one stored, so another phone of the same person keeps its own. Nothing in the body can refuse the sign-out; one the route cannot read names no device (`api/auth._signed_out_device`, [decisions.md](decisions.md) §751, `backend/docs/notifications.md` § Push device tokens). Tests: `backend/tests/test_logout_push_device.py`.
 
 ### Current user endpoint
 
@@ -655,7 +655,7 @@ Every successful login, MFA verify, and SSO callback **also** registers the newl
 
 Configured by `FEOH_MAX_CONCURRENT_SESSIONS` (default `5`; set to `0` to disable). On each login, `register_session` adds the JTI and — if the user is over the cap — evicts the oldest entries and adds them to the blocklist. The evicted sessions stop authenticating on their next request.
 
-**The cap counts per membership** (#614 Phase 5, [decisions.md](decisions.md) §NEW-A-5): only sessions recorded for the same workspace as the new one compete for its slots (`session_management._evict_over_cap`), so signing in to one workspace never evicts a session in another. One account may therefore hold up to the cap in each workspace it belongs to. A session recorded with no workspace (the supplier portal's, under vendor-user ids) competes only with its own kind, which is the old behaviour there.
+**The cap counts per membership** (#614 Phase 5, [decisions.md](decisions.md) §721): only sessions recorded for the same workspace as the new one compete for its slots (`session_management._evict_over_cap`), so signing in to one workspace never evicts a session in another. One account may therefore hold up to the cap in each workspace it belongs to. A session recorded with no workspace (the supplier portal's, under vendor-user ids) competes only with its own kind, which is the old behaviour there.
 
 ### Forced logout on role change
 
@@ -693,7 +693,7 @@ The threat model throughout this document is a **leaked or stolen access token**
 | `DELETE /api/auth/sessions/{jti}` | Ends one of them. `404` when the JTI isn't in the caller's set **for this workspace** — the same answer for "belongs to someone else", "already gone" and "acts in another of the account's workspaces", so it can't be used to probe whether a JTI is live elsewhere. |
 | `POST /api/auth/sessions/revoke-others` | Signs out everywhere **in this workspace** except the current session. Idempotent — `revoked: 0` when nothing else is signed in. With the body `{"scope": "account"}`: every other session of the account in **every** workspace, for a session the account itself established; otherwise `403` `account_proof_required`. |
 
-**All three act through the session's membership** (#614 Phase 5, [decisions.md](decisions.md) §NEW-A-5). A session sees and ends only the sessions that act in its own workspace, so one established by workspace A's identity provider never sees or ends the same person's sessions in B. A record with no workspace stored (signed in before it was recorded) is shown and revocable from every workspace, the rule `revoke_membership_sessions` already applies: a live session nobody can see or revoke is the failure this surface exists to prevent. The account-wide sign-out (`scope: "account"`) asks for the account's own proof (`api/auth.session_is_own_proof`, § Your workspaces); the refusal depends only on how the asking session signed in, never on what other workspaces exist. Someone who signs in only through an identity provider ends their sessions workspace by workspace; an operator or admin force-logout, a password reset and erasure still end everything (`revoke_user_sessions`). An account-wide revocation writes one `auth.session.revoked` row **per workspace**, each carrying the count of that workspace's own sessions, so no trail says how many sessions the person held elsewhere. Tests: `backend/tests/test_membership_sessions.py`.
+**All three act through the session's membership** (#614 Phase 5, [decisions.md](decisions.md) §721). A session sees and ends only the sessions that act in its own workspace, so one established by workspace A's identity provider never sees or ends the same person's sessions in B. A record with no workspace stored (signed in before it was recorded) is shown and revocable from every workspace, the rule `revoke_membership_sessions` already applies: a live session nobody can see or revoke is the failure this surface exists to prevent. The account-wide sign-out (`scope: "account"`) asks for the account's own proof (`api/auth.session_is_own_proof`, § Your workspaces); the refusal depends only on how the asking session signed in, never on what other workspaces exist. Someone who signs in only through an identity provider ends their sessions workspace by workspace; an operator or admin force-logout, a password reset and erasure still end everything (`revoke_user_sessions`). An account-wide revocation writes one `auth.session.revoked` row **per workspace**, each carrying the count of that workspace's own sessions, so no trail says how many sessions the person held elsewhere. Tests: `backend/tests/test_membership_sessions.py`.
 
 Every operation is keyed on `user.id`, so membership in the caller's own set **is** the authorization check: a JTI from another account is unreachable, not merely refused. Revoking blocklists the JTI (the token stops authenticating on its next request), it does not merely forget it.
 
@@ -720,7 +720,7 @@ after the commit — sparing the caller's own session, so they are not logged ou
 of the tab they just used — and write the existing PII-free
 `auth.session.revoked` audit row. The password is the account's, so this ends
 its other sessions in **every** workspace, and each workspace's trail gets its
-own row with its own count (§NEW-A-5). That row is the logout's, not the change's:
+own row with its own count (§721). That row is the logout's, not the change's:
 the change itself writes `auth.password.changed` first (`{via, forced}`), so the
 trail can say when an owner set the credential they sign in with (#566). `POST /api/portal/auth/change-password`
 blocklists the vendor's current JTI and its tracked siblings.
@@ -899,7 +899,7 @@ Separately, changing an existing second factor is throttled 5/min per **account*
 
 Every auth action writes a row to the tenant `audit_log` table via `app/services/audit_dispatch.py::dispatch_auth_audit`. Because auth endpoints run on the control-plane DB (where users live) but the audit log is tenant-scoped, the helper resolves the tenant DB from the workspace the event belongs to (the session's own workspace, `User.workspace_id`; for a pre-sign-in event, `_account_event_workspace`) and opens a short-lived session to write the row. Failures are caught + logged at WARN level (class name only — `details` carries the submitted address) — auth itself never errors because the audit write couldn't complete. `queue_auth_audit` is the same write scheduled as a task instead of awaited, for the one branch whose response time must not depend on whether the account exists — see [The failure row is written off the response path](#the-failure-row-is-written-off-the-response-path).
 
-**One workspace per row (#614, decisions §NEW-G-2).** An account can belong to several workspaces, and each has its own `audit_log`. A row is written to the workspace the act happened in and to no other: a password or second-factor change made while signed in to one workspace is that workspace's row, and another workspace the person belongs to hears of it only as its own `auth.session.revoked` row, counting its own sessions that ended. No row's `details` carries another workspace's name, address, id or a count that spans workspaces. A fact that would say an account exists elsewhere (removing a member whose account other workspaces share) goes in the operator-only `restricted` block, which the tenant-facing readers drop. The auditor export, the per-invoice trail and the shipped copy each read one tenant database. `tests/test_audit_two_workspaces.py` pins it on row contents.
+**One workspace per row (#614, decisions §735).** An account can belong to several workspaces, and each has its own `audit_log`. A row is written to the workspace the act happened in and to no other: a password or second-factor change made while signed in to one workspace is that workspace's row, and another workspace the person belongs to hears of it only as its own `auth.session.revoked` row, counting its own sessions that ended. No row's `details` carries another workspace's name, address, id or a count that spans workspaces. A fact that would say an account exists elsewhere (removing a member whose account other workspaces share) goes in the operator-only `restricted` block, which the tenant-facing readers drop. The auditor export, the per-invoice trail and the shipped copy each read one tenant database. `tests/test_audit_two_workspaces.py` pins it on row contents.
 
 Action names:
 
@@ -908,7 +908,7 @@ Action names:
 | Successful password login | `auth.login.success` |
 | Failed password login (bad password / no password) | `auth.login.failure` |
 | Logout | `auth.logout` |
-| Self-service session revoke (one, everywhere else in this workspace, or account-wide) | `auth.session.revoked` — PII-free, records only `{scope: "single"\|"others"\|"account", revoked: <count>}`. An account-wide revocation (`scope: "account"`, or a credential change, which adds `reason`) writes one row per workspace, each with that workspace's own count (§NEW-A-5) |
+| Self-service session revoke (one, everywhere else in this workspace, or account-wide) | `auth.session.revoked` — PII-free, records only `{scope: "single"\|"others"\|"account", revoked: <count>}`. An account-wide revocation (`scope: "account"`, or a credential change, which adds `reason`) writes one row per workspace, each with that workspace's own count (§721) |
 | Admin force-logout of another user | `user.sessions_revoked` — PII-free, records only the revoked count |
 | Admin reset of another user's password (`POST /api/admin/users/{id}/reset-password`) | `user.password_reset` — PII-free, records `{changed_fields: ["password"], delivery: "set_password_link", sessions_revoked: <count>}` (`null` when the forced logout failed — the reset still answers 200, with `sessions_revoked: false` on the response); never the link or token. The link's redemption writes the ordinary `auth.password_reset.completed` |
 | Admin edit of a user (`PATCH /api/admin/users/{id}`) | `user.updated` — `changed_fields` names only fields whose value actually changed (the Edit form resends every field; a resent unchanged value is neither applied nor named — #566). Each changed field is recorded **before and after**: `previous_role_names` / `role_names`, `previous_is_active` / `is_active`, `previous_email` / `email` (the address, like the `auth.*` rows record it). `full_name` is named but its value never recorded. Built by `services/user_audit.user_updated_details`, shared with SCIM |
@@ -3079,7 +3079,7 @@ A passkey registered against the platform RP ID genuinely cannot be presented on
 - The login `methods` list omits `passkey` on a host where none is usable — but the **MFA gate itself still counts every passkey**, so a vanity-host passkey remains a second factor on the platform host. `email` is always offered, so narrowing the menu can never strand an account.
 - **Deleting** a passkey is deliberately *not* host-scoped: a user must be able to remove a credential from wherever they happen to be signed in.
 
-**One account, several workspaces, several hosts (#614 Phase 5, [decisions.md](decisions.md) §NEW-A-7).** A shared account's passkeys are the account's, but each is still bound to the host it was registered on, and the workspaces it belongs to can sit on different hosts (the platform domain, and each custom-domain workspace's own). Nothing above changes for it, and nothing is added: one passkey per host, never a relying-party id that spans hosts. Signing in to a workspace on a host where the account has no passkey offers the factors that work there (TOTP, and always the email code), names the host the passkeys belong to (`passkey_wrong_host`), and the security page shows each passkey's `rp_id` and `usable_here`, so the person registers one on that host if they want one. The relying party of a sign-in is the workspace being signed into (the challenge's membership), so a passkey bound to one workspace's vanity host is offered only there.
+**One account, several workspaces, several hosts (#614 Phase 5, [decisions.md](decisions.md) §723).** A shared account's passkeys are the account's, but each is still bound to the host it was registered on, and the workspaces it belongs to can sit on different hosts (the platform domain, and each custom-domain workspace's own). Nothing above changes for it, and nothing is added: one passkey per host, never a relying-party id that spans hosts. Signing in to a workspace on a host where the account has no passkey offers the factors that work there (TOTP, and always the email code), names the host the passkeys belong to (`passkey_wrong_host`), and the security page shows each passkey's `rp_id` and `usable_here`, so the person registers one on that host if they want one. The relying party of a sign-in is the workspace being signed into (the challenge's membership), so a passkey bound to one workspace's vanity host is offered only there.
 
 The residual rough edge, by design: an SSO-only account whose only factor is a passkey registered on another host cannot run the *assertion* step-up on this one (there is nothing here to sign with). It falls back to the password / TOTP proofs — the password only in a tenant that has not closed password sign-in (see [SSO-only mode](#sso-only-mode)) — or to running the step-up on the host that passkey belongs to. Regression tests: `backend/tests/test_webauthn_custom_domain.py`.
 

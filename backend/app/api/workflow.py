@@ -1820,7 +1820,7 @@ async def get_audit_log(
     entries = result.scalars().all()
 
     # Resolve actor names from control DB
-    # Members of this workspace only (decisions §NEW-G-1): an actor it has
+    # Members of this workspace only (decisions §734): an actor it has
     # removed or erased keeps the row, not the account's name.
     from app.services.member_names import member_name_maps
 

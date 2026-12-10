@@ -18,7 +18,7 @@ class LogoutRequest(BaseModel):
     ``device`` is the push registration of the device signing out, the same
     `{token, platform}` it registered with. The server removes it from the
     session's membership only if it is still the one stored there, so a
-    second phone that registered since keeps its own (decisions §NEW-H-2).
+    second phone that registered since keeps its own (decisions §751).
     """
 
     device: DeviceTokenRegister | None = None
@@ -361,7 +361,7 @@ STEP_UP_OPERATION_CONFIG_RECONFIRM = "config_reconfirm"
 STEP_UP_OPERATION_CONFIG_DISCARD = "config_discard"
 # The person's own account-level requests (`api/account_privacy`): downloading
 # what the platform holds about their account, and deleting the account
-# (decisions §NEW-C-2, §NEW-C-4). Both take the ACCOUNT step-up.
+# (decisions §731, §733). Both take the ACCOUNT step-up.
 STEP_UP_OPERATION_ACCOUNT_EXPORT = "account_export"
 STEP_UP_OPERATION_ACCOUNT_ERASURE = "account_erasure"
 STEP_UP_OPERATIONS = (
@@ -529,7 +529,7 @@ class SessionRenewResponse(BaseModel):
     session_expires_at: datetime
 
 
-#: `POST /auth/sessions/revoke-others` scopes (decisions §NEW-A-5).
+#: `POST /auth/sessions/revoke-others` scopes (decisions §721).
 SESSION_SCOPE_WORKSPACE = "workspace"
 SESSION_SCOPE_ACCOUNT = "account"
 

@@ -2,7 +2,7 @@
 push devices and the out-of-office delegation are copied from the account
 onto its membership(s) once, a re-run changes nothing, the downgrade refuses
 to pick between workspaces that disagree, and a tenant database is untouched
-(#614 Phase 5, decisions §NEW-B-1, §NEW-B-2, §NEW-B-4).
+(#614 Phase 5, decisions §724, §725, §727).
 
 The harness builds its control plane with ``create_all`` (the 0178 shape), so
 the test first steps back with the downgrade, plants the cases that matter in

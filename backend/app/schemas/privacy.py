@@ -134,7 +134,7 @@ class ErasureResponse(BaseModel):
     orphaned_objects_failed: int = 0
     # Always 0, kept so existing clients still parse the response. How many
     # passkeys a person had is a fact about their account, which a workspace
-    # is not told (decisions §NEW-C-1, §NEW-C-3); the passkeys of an account
+    # is not told (decisions §730, §732); the passkeys of an account
     # that is erased are still deleted.
     passkeys_deleted: int = 0
     # The subject's sessions in this workspace that the erasure ended.

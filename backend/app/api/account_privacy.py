@@ -1,6 +1,6 @@
 """The person's own privacy requests (`/api/auth/account`): download what the
 platform holds about their account, and delete the account — #614 Phase 5,
-``docs/decisions.md`` §NEW-C-2, §NEW-C-4.
+``docs/decisions.md`` §731, §733.
 
 `/api/privacy` is a WORKSPACE's surface: its admin exports and erases that
 workspace's records of a person, and nothing of any other workspace. These two

@@ -610,7 +610,7 @@ test.describe('the sign-in page names no workspace it was not shown proof for', 
 test.describe('an account told of one workspace', () => {
 	// The worker's seeded admin belongs to one workspace. A session a
 	// workspace's identity provider issued is told exactly this, in this
-	// shape, whatever else the account belongs to (decisions §NEW-A-1), so
+	// shape, whatever else the account belongs to (decisions §717), so
 	// this is all the page ever sees of such a session too.
 	test('sees no switcher, and its profile offers the lookup', async ({ page }) => {
 		const listed = page.waitForResponse(

@@ -12,7 +12,7 @@ What is redacted vs. preserved, per subject type:
     the only one it belongs to, or at the person's own request; when a
     workspace asks and other workspaces share the account, only this
     workspace's membership and records go (:func:`_erase_membership`,
-    decisions §NEW-C-3, §NEW-C-4), and someone no longer a member has what
+    decisions §732, §733), and someone no longer a member has what
     the workspace still holds erased (:func:`_erase_former_member`). For the
     account: redact ``email`` / ``full_name`` / ``sso_*``,
     null the MFA secret + password + ``locale``, empty ``device_tokens`` (the
@@ -548,7 +548,7 @@ async def _forget_credential_state(subject_id: uuid.UUID) -> None:
 
 class AccountStillInWorkspaces(Exception):
     """The person asked for their account to be erased while still an active
-    member of another workspace (decisions §NEW-C-4)."""
+    member of another workspace (decisions §733)."""
 
 
 async def _revoke_workspace_sessions(
@@ -626,7 +626,7 @@ async def _erase_former_member(
     now: datetime,
 ) -> ErasureResult:
     """What ONE workspace still holds about an employee who is no longer a
-    member of it (decisions §NEW-C-3): someone who left
+    member of it (decisions §732): someone who left
     (``POST /api/auth/memberships/leave``), or whom an admin removed while
     other workspaces used the account. Either ended the membership and its
     settings and left this workspace's records of the person in place; this
@@ -703,7 +703,7 @@ async def _erase_membership(
     actor_id: uuid.UUID | None,
 ) -> ErasureResult:
     """A WORKSPACE's erasure of a person whose account other workspaces also
-    use (decisions §NEW-C-3): this workspace's membership and this
+    use (decisions §732): this workspace's membership and this
     workspace's records of the person go, by exactly the rules the account's
     erasure applies to the workspace it runs in; the account, its credentials
     and every other workspace are untouched.
@@ -819,7 +819,7 @@ async def erase_user(
     """Erase an employee from ``organization_id``.
 
     Two outcomes, chosen by who is asking and what the account is
-    (decisions §NEW-C-3, §NEW-C-4):
+    (decisions §732, §733):
 
     * **The account** is erased (identity tombstoned, credentials and
       passkeys gone, every session ended) when this workspace is the only one
@@ -980,7 +980,7 @@ async def erase_user(
     # reports. `account_fields` is what was cleared of the account itself;
     # it makes a re-run real work but is never reported, because whether a
     # person had set a language or enrolled a second factor is a fact about
-    # their account, not this workspace's (decisions §NEW-C-3).
+    # their account, not this workspace's (decisions §732).
     device_fields = 0
     account_fields = 0
     # Per membership since migration 0178 (#614 Phase 5); the account-level
@@ -1106,7 +1106,7 @@ async def erase_user(
 def _user_record_counts(result: ErasureResult, *, users: int) -> dict[str, int]:
     """PII-free breakdown for the `user` leg — counts only, never identifiers."""
     # No passkey count: how many passkeys a person had is a fact about their
-    # account, which a workspace is not told (decisions §NEW-C-1, §NEW-C-3).
+    # account, which a workspace is not told (decisions §730, §732).
     counts = {"users": users}
     if result.assistant_usage_rows_deleted:
         counts["assistant_usage_rows_deleted"] = result.assistant_usage_rows_deleted

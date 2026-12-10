@@ -624,7 +624,7 @@ async def compute_fingerprint(
     correlation_id. Uses the existing index on `audit_log.correlation_id`.
 
     With ``control_db`` and ``organization_id`` it also carries ``actors``, a
-    digest of the names the summary would print (decisions §NEW-G-1). The
+    digest of the names the summary would print (decisions §734). The
     cached text names the people in the trail, so it must not outlive a name:
     when this workspace removes or erases one of them, or they are renamed,
     the digest moves and the next read regenerates without the old name. A
@@ -659,7 +659,7 @@ async def _load_events(
     )
     rows = result.scalars().all()
 
-    # Members of this workspace only (decisions §NEW-G-1): the summary, and
+    # Members of this workspace only (decisions §734): the summary, and
     # the model it may be sent to, never get the name of an account this
     # workspace no longer has.
     actor_names, _emails = await member_name_maps(

@@ -1,6 +1,6 @@
 # ruff: noqa: F811 -- shared fixtures imported from the two-workspace privacy tests
 """Names beside a workspace's records are its own members' (#614 Phase 5,
-``docs/decisions.md`` §NEW-G-1).
+``docs/decisions.md`` §734).
 
 ``services/member_names.member_names`` is the one place a tenant-facing
 response turns an account id into a name. It answers only for an account
@@ -230,7 +230,7 @@ async def test_erased_sole_and_erased_shared_actors_render_the_same(
 
 async def test_a_live_member_with_a_tombstone_shaped_address_is_still_named(realdb, bookkeeper):
     """Erased means both marks (the address and the account switched off,
-    §NEW-G-5). An address an admin or an IdP set does not unname someone who
+    §738). An address an admin or an IdP set does not unname someone who
     can still act."""
     f = bookkeeper
     async with realdb.control_sessionmaker()() as s:

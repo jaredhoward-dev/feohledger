@@ -778,7 +778,7 @@ app.include_router(delegation.router, prefix="/api")
 app.include_router(invitations.router, prefix="/api")
 # A person leaving one of their workspaces (#614 Phase 3, decisions §703).
 app.include_router(memberships.router, prefix="/api")
-# The person's own account export and account deletion (decisions §NEW-C-2, §NEW-C-4).
+# The person's own account export and account deletion (decisions §731, §733).
 app.include_router(account_privacy.router, prefix="/api")
 # The workspace owner's transfer and admin recovery (decisions §703, Owner model).
 app.include_router(workspace_owner.router, prefix="/api")

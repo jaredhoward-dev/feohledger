@@ -114,7 +114,7 @@ export function withNext(path: string, next: string | null | undefined): string 
 
 /**
  * The query parameter that asks a workspace's `/login` to use the session
- * this browser already holds THERE, if it holds one (decisions §NEW-D-3). Only
+ * this browser already holds THERE, if it holds one (decisions §741). Only
  * the workspace switcher's links carry it (`utils/workspaces.ts::entryUrl`); a
  * bare `/login` still shows the form to a signed-in visitor, who may be there
  * to sign in as someone else. It grants nothing: the root layout forwards

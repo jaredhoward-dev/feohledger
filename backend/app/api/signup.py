@@ -722,7 +722,7 @@ async def continue_signup(
         )
     except AccountUnavailable as exc:
         # The account was erased or switched off since this request was
-        # authenticated (decisions §NEW-G-4): nothing was created, and the
+        # authenticated (decisions §737): nothing was created, and the
         # answer is the one a link with no account behind it always gets.
         await db.rollback()
         raise _invalid_link() from exc

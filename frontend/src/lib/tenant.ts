@@ -89,7 +89,7 @@ export function sharedCookieDomain(): string | null {
 /**
  * Whether `hostname` is a workspace's own platform host (`<slug>.<platform
  * domain>`) — the only kind of host a workspace list's sign-in link may point
- * at (`utils/workspaces.ts`, decisions §NEW-A-2). With no platform domain
+ * at (`utils/workspaces.ts`, decisions §718). With no platform domain
  * declared the build cannot tell a platform host from any other, so it
  * answers `true` and the link stands on its http(s) check alone.
  */

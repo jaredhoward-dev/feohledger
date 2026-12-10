@@ -2,7 +2,7 @@
 	/**
 	 * Profile → Account → Your data: the person's own privacy requests
 	 * (`POST /api/auth/account/export`, `POST /api/auth/account/erasure`; #614
-	 * Phase 5, decisions §NEW-C-2, §NEW-C-4).
+	 * Phase 5, decisions §731, §733).
 	 *
 	 * Both act on the ACCOUNT, in every workspace it belongs to, so both are
 	 * the person's own act and take the account step-up

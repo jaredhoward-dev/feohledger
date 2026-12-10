@@ -125,7 +125,7 @@ async def _list(db: AsyncSession, org: Organization, *, can_confirm: bool) -> Su
     owner_id = await workspace_owner.owner_user_id(db, org.id)
     if owner_id is not None:
         ids.add(owner_id)
-    # Members of this workspace only (decisions §NEW-G-1): a writer it has
+    # Members of this workspace only (decisions §734): a writer it has
     # since removed or erased is listed by id, without the account's name.
     people = await member_names(db, org.id, ids)
     items = [

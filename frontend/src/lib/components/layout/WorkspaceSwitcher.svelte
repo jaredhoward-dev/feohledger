@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * The sidebar's workspace switcher (#614 Phase 4, decisions §NEW-D-1,
-	 * §NEW-D-2): the workspaces the signed-in account belongs to, each other
+	 * The sidebar's workspace switcher (#614 Phase 4, decisions §739,
+	 * §740): the workspaces the signed-in account belongs to, each other
 	 * one a link to that workspace's OWN sign-in page.
 	 *
 	 * There is no switch here, only a way to go. A session belongs to one

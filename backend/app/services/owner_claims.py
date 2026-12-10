@@ -1098,7 +1098,7 @@ async def claim_view(db: AsyncSession, org_id: uuid.UUID) -> ClaimView | None:
         .all()
     )
     # Names of this workspace's members only (`services/member_names`,
-    # decisions §NEW-G-1). A party to an open claim is a member (nobody else
+    # decisions §734). A party to an open claim is a member (nobody else
     # removes one while a backed claim runs, §709); one whose membership is
     # gone since is shown without the account's name, and such a co-signer is
     # not listed. (A deactivated co-signer keeps a membership and is listed;
@@ -1377,7 +1377,7 @@ async def notify_owner(
             .all()
         )
         # The people a notice names are named as members of this workspace
-        # (decisions §NEW-G-1), never off the account alone.
+        # (decisions §734), never off the account alone.
         names = await member_names(db, org.id, [claim.claimant_user_id, *cosigner_ids])
         claimant = names.get(claim.claimant_user_id)
         if owner is not None and claimant is None:

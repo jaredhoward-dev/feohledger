@@ -1,6 +1,6 @@
 # ruff: noqa: F811 -- shared fixtures imported from the two-workspace privacy tests
 """The member list after an erasure answers the same for a shared person and
-a sole one (#614 Phase 5, ``docs/decisions.md`` §NEW-G-5).
+a sole one (#614 Phase 5, ``docs/decisions.md`` §738).
 
 Erasing a person only this workspace has tombstones the account, which keeps
 its membership; erasing one other workspaces share deletes the membership.

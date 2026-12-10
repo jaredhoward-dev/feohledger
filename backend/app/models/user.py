@@ -126,7 +126,7 @@ class User(Base, TimestampMixin):
     mfa_enabled: Mapped[bool] = mapped_column(default=False, nullable=False)
     mfa_enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    # LEGACY, read by nothing (#614 Phase 5, decisions §NEW-B-1..§NEW-B-4).
+    # LEGACY, read by nothing (#614 Phase 5, decisions §724..§727).
     # Out-of-office delegation, notification preferences and push device
     # registrations belong to a MEMBERSHIP since migration 0178
     # (`models/membership.py`); these four are the account-level columns they
@@ -154,7 +154,7 @@ class User(Base, TimestampMixin):
 
     # Account-level email language preference — "what language to email this
     # person in" (signup/welcome, invoice notifications, supplier chat). NULL =
-    # English fallback. Deliberately NOT per membership (decisions §NEW-B-3):
+    # English fallback. Deliberately NOT per membership (decisions §726):
     # it is the person's own reading language, and mail sent before any
     # workspace is chosen (reset, workspace lookup, invitations) needs it.
     # Validated against the supported set at the write path

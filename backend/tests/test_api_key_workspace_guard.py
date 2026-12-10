@@ -1,6 +1,6 @@
 """API keys belong to a workspace, never to an account (#614 Phase 5).
 
-``docs/decisions.md`` §NEW-F-1. An ``X-API-Key`` request is the WORKSPACE
+``docs/decisions.md`` §728. An ``X-API-Key`` request is the WORKSPACE
 acting, not a person: the key row names one organization, and that
 organization alone picks the tenant database. Nothing about the person who
 minted the key is consulted — not their account, not their membership, not
@@ -122,7 +122,7 @@ def test_key_auth_never_reaches_for_a_person_a_membership_or_a_header():
     assert not wrong, (
         f"API-key auth references a person / membership / header resolver: {wrong}. A key "
         "acts as its own workspace (`ApiKey.organization_id`), never through whoever "
-        "minted it (decisions §NEW-F-1)."
+        "minted it (decisions §728)."
     )
 
 

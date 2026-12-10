@@ -1,7 +1,7 @@
 """Out-of-office delegation: the caller's own, in the workspace they are
 signed in to (``/api/auth/delegation``).
 
-A delegation belongs to one MEMBERSHIP (#614 Phase 5, decisions §NEW-B-4,
+A delegation belongs to one MEMBERSHIP (#614 Phase 5, decisions §727,
 ``memberships.delegate_to_id`` / ``delegate_until``): it is read and written
 through the session's membership, names a colleague who is an active member
 of the same workspace, and routes only that workspace's approvals. A person
@@ -244,7 +244,7 @@ async def set_delegation(
         )
 
     # Written on the session's MEMBERSHIP, never the account: the person's
-    # other workspaces neither see nor follow it (decisions §NEW-B-4).
+    # other workspaces neither see nor follow it (decisions §727).
     membership = await lock_own_membership(db, user)
     if membership is None:
         # Ended since this request was authenticated: an ended membership

@@ -30,7 +30,7 @@ Future<void> showWorkspaceSwitcherSheet(BuildContext context) {
 /// session ever moves: after a confirmation it ends this workspace's session
 /// on the phone, exactly as sign-out does, and the sign-in screen opens with
 /// that workspace and the person's e-mail address filled in
-/// ([AuthStore.switchWorkspace], decisions §NEW-E-1). The auth gate then
+/// ([AuthStore.switchWorkspace], decisions §746). The auth gate then
 /// drops this sheet with every other route.
 class WorkspaceSwitcherSheet extends StatefulWidget {
   /// Injected by tests, for the lookup link.

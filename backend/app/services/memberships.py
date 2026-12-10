@@ -108,7 +108,7 @@ async def remove_membership(db: AsyncSession, user: User, membership: Membership
     # push devices and out-of-office (they are columns on it, #614 Phase 5).
     # What does not go by itself is a delegation ANOTHER member of this
     # workspace set naming this person: cleared here, so that re-joining
-    # later cannot wake it (decisions §NEW-B-4; the §703 property, now per
+    # later cannot wake it (decisions §727; the §703 property, now per
     # workspace). The account's other memberships are untouched.
     from app.services.delegation import (
         clear_delegations_naming_stmt,
@@ -333,7 +333,7 @@ async def load_listed_member(
 ) -> User | None:
     """:func:`load_member` for a route that ACTS on a member named by id (the
     admin user routes, SCIM): an erased account is not found, as it is not
-    listed (:func:`members_query`, decisions §NEW-G-5).
+    listed (:func:`members_query`, decisions §738).
 
     Without this, an id read off the audit trail would answer differently for
     an erased person only this workspace had (a tombstone with a membership)
@@ -357,7 +357,7 @@ def members_query(organization_id: uuid.UUID, *, active_only: bool = True):
     result to :func:`bound_members`. Active means BOTH the membership (the
     workspace has not removed them) and the account (not switched off).
 
-    An erased account is never listed, active or not (decisions §NEW-G-5).
+    An erased account is never listed, active or not (decisions §738).
     Erasing a person only this workspace has leaves a tombstoned account
     with its membership; erasing one that other workspaces share leaves no
     membership at all. Listing the tombstone would make the roster the place

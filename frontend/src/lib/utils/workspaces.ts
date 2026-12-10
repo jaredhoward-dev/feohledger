@@ -4,13 +4,13 @@
  * Two server answers carry a list of workspaces, and both become links:
  *
  * - `GET /api/auth/memberships` — the account's workspaces, for the sidebar
- *   switcher and the profile card (decisions §NEW-A-1). A session the account
+ *   switcher and the profile card (decisions §717). A session the account
  *   did not establish with its own proof is told its current workspace alone,
  *   in the same shape, so nothing here can tell the two apart — and nothing
  *   here tries to.
  * - a 403 `wrong_workspace` sign-in refusal's `params.workspaces` — the
  *   workspaces that password opens, for the picker on `/login`
- *   (decisions §NEW-A-2). Possibly empty.
+ *   (decisions §718). Possibly empty.
  *
  * Entering another workspace is always a full navigation to that workspace's
  * own sign-in page (`sign_in_url`); there is no session switch. So the one
@@ -72,7 +72,7 @@ export function httpUrl(raw: unknown): string | null {
 /**
  * Which hosts a workspace link may point at. The server only ever lists
  * platform workspace hosts (never a customer's own domain: decisions
- * §NEW-A-2); a caller that knows the platform's domains passes
+ * §718); a caller that knows the platform's domains passes
  * `tenant.ts::isPlatformWorkspaceHost` so a link anywhere else is dropped even
  * if a response carried one. Omitted, every http(s) host is allowed.
  */
@@ -85,7 +85,7 @@ export const MAX_NAME_LENGTH = 80;
 /**
  * A workspace's sign-in page as the switcher links to it: the server's
  * `sign_in_url`, asking that page to carry an already-signed-in visitor
- * straight in (`?resume=1`, decisions §NEW-D-3). The marker goes only on a `/login` page; any other URL is
+ * straight in (`?resume=1`, decisions §741). The marker goes only on a `/login` page; any other URL is
  * linked as the server gave it. Not a URL at all → `null`.
  */
 export function entryUrl(signInUrl: unknown, linkHost?: LinkHostCheck): string | null {

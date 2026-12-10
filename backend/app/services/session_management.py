@@ -69,7 +69,7 @@ def is_own_proof_method(method: str | None) -> bool:
     established (`SSO_METHOD_PREFIXES`) proves only what that workspace's IdP
     asserted, and an unrecorded method proves nothing, so both read as not the
     account's own (the fail-closed direction, #614 Security items 1 and 4,
-    ``docs/decisions.md`` §NEW-A-1).
+    ``docs/decisions.md`` §717).
     """
     # Exactly the two shapes password sign-in records, not a prefix test: a
     # method added later must opt in here rather than match by its name.
@@ -312,7 +312,7 @@ async def register_session(
     `organization_id` is the workspace (membership) the session acts in
     (#614 Phase 2), so a workspace that ends a membership revokes only its own
     sessions (`revoke_membership_sessions`). The cap counts per MEMBERSHIP
-    (``docs/decisions.md`` §NEW-A-5): only sessions recorded for the same
+    (``docs/decisions.md`` §721): only sessions recorded for the same
     workspace as this one compete for its slots, so signing in to one
     workspace never evicts a session in another. A session recorded with no
     workspace (the supplier portal's, or an employee's from before the
@@ -506,7 +506,7 @@ async def list_sessions(
 
     With ``organization_id``, only the sessions that act in that workspace
     (`_in_workspace`): what a session of one membership may see of the account
-    (``docs/decisions.md`` §NEW-A-5). Expired entries are pruned whichever
+    (``docs/decisions.md`` §721). Expired entries are pruned whichever
     workspace they were recorded for.
 
     Entries whose access token has already expired on its own are pruned in
@@ -624,7 +624,7 @@ async def revoke_other_sessions(
     With ``organization_id``, only the sessions that act in that workspace
     (`_in_workspace`) are ended: the account's sessions in its other
     workspaces are not this membership's to end (``docs/decisions.md``
-    §NEW-A-5). Without it, the whole account's (the supplier portal's use;
+    §721). Without it, the whole account's (the supplier portal's use;
     an employee account's account-wide sign-out is
     `revoke_other_account_sessions`, which also says which workspace each
     ended session acted in).
@@ -662,7 +662,7 @@ async def revoke_other_account_sessions(
     account-wide sign-out an own-proof session asks for. The workspace of each
     ended session is read in the same pass that ends it, so the caller can
     tell each workspace's audit trail how many of ITS sessions ended and
-    nothing about any other's (``docs/decisions.md`` §NEW-A-5). It runs again
+    nothing about any other's (``docs/decisions.md`` §721). It runs again
     until nothing but ``keep_jti`` is tracked, so a sign-in that lands while
     it works is ended too rather than surviving the sign-out.
     """

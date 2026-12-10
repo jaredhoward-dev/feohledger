@@ -18,7 +18,7 @@ import 'package:feohledger_mobile/widgets/external_link.dart';
 /// public lookup endpoint requires a captcha on every deployed environment,
 /// and the page is where the captcha is. The app sends nothing, so it has
 /// no answer to show, and nothing on this screen depends on whether an
-/// address has an account (decisions §NEW-E-2).
+/// address has an account (decisions §747).
 class WorkspaceLookupLink extends StatelessWidget {
   /// Injected by tests; defaults to the platform browser.
   final UrlOpener? opener;

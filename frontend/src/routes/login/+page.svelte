@@ -54,7 +54,7 @@
 	// on another workspace's page (`wrong_workspace`, decisions §288).
 	let ownWorkspaceUrl = $state<string | null>(null);
 	// The workspaces that refusal names instead, when this password opens
-	// several: the picker (#614 Phase 4, decisions §NEW-A-2). Only ever set by
+	// several: the picker (#614 Phase 4, decisions §718). Only ever set by
 	// a refusal that followed a correct password — nothing on this page lists
 	// a workspace before that, whatever brought the visitor here.
 	let pickerList = $state<PickerWorkspace[]>([]);
@@ -87,7 +87,7 @@
 
 	// Arrived from another workspace's switcher (`?resume=1`) with a session
 	// already stored for THIS origin: the root layout loads the account and
-	// carries the visitor in (`utils/tenantHostRoute.ts`, decisions §NEW-D-3),
+	// carries the visitor in (`utils/tenantHostRoute.ts`, decisions §741),
 	// so the form is held back rather than flashed. If the account cannot be
 	// loaded the form comes back; a session the server refuses is cleared by
 	// `api.ts`, which also brings it back.

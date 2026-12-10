@@ -245,7 +245,7 @@ async def test_membership_revocation_spares_the_other_workspaces_sessions(sessio
 
 
 # ---------------------------------------------------------------------------
-# Sessions are capped, listed and revoked per membership (decisions §NEW-A-5)
+# Sessions are capped, listed and revoked per membership (decisions §721)
 # ---------------------------------------------------------------------------
 
 

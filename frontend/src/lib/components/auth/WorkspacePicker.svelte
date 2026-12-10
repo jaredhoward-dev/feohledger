@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * The sign-in page's workspace picker (#614 Phase 4, decisions §NEW-A-2,
-	 * §NEW-D-4): the workspaces a refused sign-in named, each a link to that
+	 * The sign-in page's workspace picker (#614 Phase 4, decisions §718,
+	 * §742): the workspaces a refused sign-in named, each a link to that
 	 * workspace's own sign-in page, inside the page's error banner.
 	 *
 	 * It is rendered only from a 403 `wrong_workspace` refusal that followed a

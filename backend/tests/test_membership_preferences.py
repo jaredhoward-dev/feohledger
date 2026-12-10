@@ -1,12 +1,12 @@
 """Notification preferences, push devices and out-of-office are per MEMBERSHIP
-(#614 Phase 5, migration 0178, decisions §NEW-B-1 to §NEW-B-4).
+(#614 Phase 5, migration 0178, decisions §724 to §727).
 
 The fixture is #614's bookkeeper: one account (the harness's `a` clerk) with a
 second, admin membership in `b`. Each test changes something in one workspace
 and proves the other is untouched, through the real routes and the real
 recipient load of the dispatcher.
 
-Display language is the exception and stays on the account (§NEW-B-3): the
+Display language is the exception and stays on the account (§726): the
 last tests pin that only the person's own profile route writes it.
 """
 
@@ -434,7 +434,7 @@ def test_no_bulk_write_ends_a_membership_behind_the_models_back():
     assert offenders == []
 
 
-# --- Display language stays on the account (§NEW-B-3) ------------------------
+# --- Display language stays on the account (§726) ------------------------
 
 
 def _locale_writers() -> dict[str, set[str]]:

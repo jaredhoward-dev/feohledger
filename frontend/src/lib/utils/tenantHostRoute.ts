@@ -76,7 +76,7 @@ export function tenantHostRoute(s: TenantHostState): TenantHostAction {
 	}
 
 	// The workspace switcher's link into a workspace this browser is already
-	// signed in to (`/login?resume=1`, decisions §NEW-D-3): no form, straight
+	// signed in to (`/login?resume=1`, decisions §741): no form, straight
 	// in. The session is this origin's own stored one, and it has just loaded
 	// its account against this host's workspace (`userLoaded`), so nothing
 	// crosses from the workspace the visitor came from. The destination is

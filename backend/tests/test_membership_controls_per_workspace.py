@@ -1,6 +1,6 @@
 # ruff: noqa: F811 -- shared fixtures imported from the membership session tests
 """Access reviews, the last-admin guard and the segregation-of-duties sets
-are keyed per workspace (#614 Phase 5, ``docs/decisions.md`` §NEW-G-3).
+are keyed per workspace (#614 Phase 5, ``docs/decisions.md`` §736).
 
 One account holding roles in two workspaces must not combine them:
 

@@ -219,7 +219,7 @@ async def test_dsar_user_bundle_includes_device_registrations_and_locale(realdb)
         data = resp.json()["data"]
         # The email language is the ACCOUNT's, one for every workspace the
         # person belongs to: it is in their own export, not a workspace's
-        # (decisions §NEW-C-1; `test_privacy_two_workspaces.py`).
+        # (decisions §730; `test_privacy_two_workspaces.py`).
         assert "locale" not in data["profile"]
         devices = data["push_devices"]
         assert [d["platform"] for d in devices] == ["android"]
@@ -1014,7 +1014,7 @@ async def test_dsar_user_bundle_carries_no_passkey_of_the_account(realdb):
         data = resp.json()["data"]
         # How a person signs in belongs to their account, not to a workspace:
         # the workspace's export carries no passkey, not its name, not its
-        # host and not a count (decisions §NEW-C-1). The person's own export
+        # host and not a count (decisions §730). The person's own export
         # lists them (`test_privacy_two_workspaces.py`).
         assert "passkeys" not in data
         assert "passkeys" not in resp.json()["record_counts"]
@@ -1258,7 +1258,7 @@ async def test_erasure_user_deletes_passkeys_and_revokes_sessions(realdb, monkey
         body = resp.json()
         # The passkey is deleted (below), and the workspace is not told how
         # many the person had: that is a fact about their account
-        # (decisions §NEW-C-3).
+        # (decisions §732).
         assert body["passkeys_deleted"] == 0
         assert "passkeys_deleted" not in body["record_counts"]
         assert body["sessions_revoked"] == 2

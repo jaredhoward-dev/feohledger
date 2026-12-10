@@ -68,7 +68,7 @@ async def _actor_names(
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Return ({actor_id: name}, {actor_id: email}) for the actors that hold a
     membership in this workspace (``services/member_names``, decisions
-    §NEW-G-1). An actor this workspace removed or erased, whose account other
+    §734). An actor this workspace removed or erased, whose account other
     workspaces still use, resolves to nothing here: the trail keeps the id."""
     return await member_name_maps(control_db, organization_id, actor_ids)
 

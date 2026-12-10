@@ -50,7 +50,7 @@ PINNED: dict[str, int] = {
     # to write it to) falls back to the account's own workspace.
     "app/api/auth.py": 1,
     # Phase 3 (decisions §703) moved signup's existing-account answer and the
-    # "who holds this address" lookup onto memberships; Phase 4 (§NEW-A-3)
+    # "who holds this address" lookup onto memberships; Phase 4 (§719)
     # moved "email me my workspace address", which now lists every workspace
     # the account's memberships name.
     # The membership writer: an account's home workspace IS this column until

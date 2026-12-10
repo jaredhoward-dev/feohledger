@@ -103,7 +103,7 @@ class AuthApi {
   /// `GET /api/auth/memberships`: the workspaces the signed-in account
   /// belongs to, the current one first. A session the account did not
   /// establish with its own password (a workspace's SSO) is told its current
-  /// workspace alone, in the same shape (backend decisions §NEW-A-1).
+  /// workspace alone, in the same shape (backend decisions §717).
   static Future<List<Workspace>> memberships() async {
     final items = await _api.getList('/auth/memberships');
     return [for (final item in items) ?Workspace.fromJsonOrNull(item)];

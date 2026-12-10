@@ -39,8 +39,8 @@ not: a workspace deletion sweeps memberships explicitly
 rule as the other control-plane tables. ``invited_by_id`` is set NULL when the
 inviter's account goes: it is a record, not a dependency.
 
-Per-membership settings (#614 Phase 5, migration 0178, decisions §NEW-B-1,
-§NEW-B-2, §NEW-B-4): ``notification_prefs``, ``device_tokens`` and the
+Per-membership settings (#614 Phase 5, migration 0178, decisions §724,
+§725, §727): ``notification_prefs``, ``device_tokens`` and the
 out-of-office delegation (``delegate_to_id`` / ``delegate_until``) are this
 MEMBERSHIP's, not the account's. A person mutes, registers a phone and goes
 out of office in one workspace at a time. Ending the membership ends them:
@@ -143,14 +143,14 @@ class Membership(Base):
     # of event_type -> {"email": bool, "in_app": bool}; `{}` means "use the
     # defaults" (all channels on, `notification_dispatch.resolve_prefs`).
     # Muting approvals here leaves them on in the person's other workspaces
-    # (decisions §NEW-B-1).
+    # (decisions §724).
     notification_prefs: Mapped[dict] = mapped_column(
         JSONB, nullable=False, default=dict, server_default="{}"
     )
     # Push device registrations for THIS membership, one per platform:
     # {"ios": {"token": "...", "updated_at": "<iso8601>"}, "android": {...}}.
     # A phone registers for the membership it is signed in to, and a push for
-    # this workspace goes only to these (decisions §NEW-B-2). Written by
+    # this workspace goes only to these (decisions §725). Written by
     # `POST` / `DELETE /api/notifications/device-token`; the dispatcher's push
     # leg reads it and drops an entry the provider reports unregistered.
     device_tokens: Mapped[dict] = mapped_column(
@@ -163,7 +163,7 @@ class Membership(Base):
     # An account id, not a foreign key: the workspace is this row's own, so
     # the pair (this workspace, that account) names one membership, and the
     # audit trail and the API have always carried the account id
-    # (decisions §NEW-B-4).
+    # (decisions §727).
     delegate_to_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     delegate_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -179,8 +179,8 @@ class Membership(Base):
                 self.ended_at = datetime.now(UTC)
             # An ended membership receives no push and routes no approvals:
             # its phones are unregistered and its out-of-office is over. The
-            # preferences stay, for a reactivation (decisions §NEW-B-2,
-            # §NEW-B-4). Every path that ends a membership sets this
+            # preferences stay, for a reactivation (decisions §725,
+            # §727). Every path that ends a membership sets this
             # attribute, so this is the one place it has to be done.
             self.device_tokens = {}
             self.delegate_to_id = None
@@ -203,7 +203,7 @@ class Membership(Base):
 @event.listens_for(Session, "before_flush")
 def _end_delegations_to_ended(session, _flush_context, _instances) -> None:
     """When a membership is ended, clear every out-of-office delegation in
-    that workspace that names its account (decisions §NEW-B-4).
+    that workspace that names its account (decisions §727).
 
     A delegate who is not an active member is never followed
     (``services/delegation.is_eligible_delegate``, read at every use), so

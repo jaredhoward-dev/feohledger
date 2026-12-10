@@ -186,7 +186,7 @@ only the lines of the reports this response happened to return.
 
 Since one account can belong to several workspaces (#614), an employee's data
 has two homes, and each export covers exactly one of them
-(`docs/decisions.md` §NEW-C-1, §NEW-C-2):
+(`docs/decisions.md` §730, §731):
 
 - **Each workspace is the controller of its own records.** Its admin's export
   (`POST /api/privacy/dsar`) is that workspace's view of the person: the
@@ -208,7 +208,7 @@ person works anywhere else:
 | `passkeys` (name, host, transports, counter, dates) | own export, `passkeys` | A passkey is the account's credential, and its host can be another workspace's custom domain. Not even a count is left: the count would include those. |
 | `profile.sso_provider`, `profile.sso_provider_id` | own export, `account` | One link per account; it may have been made by another workspace's identity provider, and nothing on the row says which. |
 | `profile.mfa_enabled`, `profile.mfa_enrolled_at` | own export, `account` | The account's second-factor state. |
-| `profile.locale` | own export, `account` | The person's email language, one for every workspace (decisions §NEW-B-3). |
+| `profile.locale` | own export, `account` | The person's email language, one for every workspace (decisions §726). |
 | `profile.created_at` (the account's) | own export, `account.created_at` | An account older than the membership says it began somewhere else. The workspace's own dates are in `membership`. |
 | every `legal_acceptances` row | workspace export: only rows accepted while acting in this workspace. Own export: all of them, each with its workspace | The acceptance is the platform's record with the person; the row carries the workspace it was given in. |
 
@@ -417,7 +417,7 @@ transactional rows.** We redact PII *text* fields and keep the money trail.
 
 ### Erasing a membership and erasing an account
 
-An employee's erasure has two forms (`docs/decisions.md` §NEW-C-3, §NEW-C-4).
+An employee's erasure has two forms (`docs/decisions.md` §732, §733).
 Both apply the row above to the workspace they run in; they differ in what
 happens to the account.
 
@@ -448,7 +448,7 @@ erased sole member looks like:
 - **The roster: the same.** An erased account is listed nowhere: not in the
   member list or its total, not in a people picker, the access review or
   SCIM's user list (`services/memberships.members_query`, decisions
-  §NEW-G-5). A sole member's tombstoned account still exists with its
+  §738). A sole member's tombstoned account still exists with its
   membership; it is the roster query that leaves it out.
 - **A later export by account id.** A sole member still resolves as a member,
   with the tombstone address; a shared member is a
@@ -457,7 +457,7 @@ erased sole member looks like:
   tenant-facing name beside a row is resolved by
   `services/member_names.member_names`, which answers only for an account
   that holds a membership in the asking workspace and that no erasure has
-  tombstoned (decisions §NEW-G-1). A shared member's membership is gone; a
+  tombstoned (decisions §734). A shared member's membership is gone; a
   sole member's tombstoned account keeps its membership and is left out by
   the resolver. Both people's rows keep the account id and show no name and
   no address, exactly as a deleted account's rows always have. The cached

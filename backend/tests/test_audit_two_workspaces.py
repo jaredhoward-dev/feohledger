@@ -1,6 +1,6 @@
 # ruff: noqa: F811 -- shared fixtures imported from the two-workspace privacy tests
 """Every audit row stays in the workspace it happened in (#614 Phase 5,
-``docs/decisions.md`` §NEW-G-2).
+``docs/decisions.md`` §735).
 
 One account, ``admin`` in ``a`` and ``ap_clerk`` in ``b``. Each workspace has
 its own database and so its own ``audit_log``; what is pinned here is what

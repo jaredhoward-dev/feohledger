@@ -128,7 +128,7 @@ to the session that produced them. `services/session.dart` is the chokepoint;
   The unregistration gets 3 seconds (`PushService.unregisterTimeout`) so an
   offline sign-out is not held up by it, and a second `logout()` while one is
   under way joins the first.
-- **The sign-out names this phone** (backend decisions §NEW-H-2): while push
+- **The sign-out names this phone** (backend decisions §751): while push
   is live and the phone holds its registration, `POST /api/auth/logout`
   carries `{"device": {"token", "platform"}}` (`PushService.signOutDevice`),
   and the server removes that registration if it is still the one stored,

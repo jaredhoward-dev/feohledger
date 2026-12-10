@@ -2,7 +2,7 @@
 	/**
 	 * Profile → Signed-in devices → Sign out everywhere (`POST
 	 * /api/auth/sessions/revoke-others {"scope": "account"}`, #614 Phase 5,
-	 * decisions §NEW-A-5).
+	 * decisions §721).
 	 *
 	 * The device list and "sign out other sessions" act on THIS workspace's
 	 * sessions. This is the account-wide remedy — every other sign-in, in every

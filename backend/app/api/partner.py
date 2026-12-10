@@ -782,7 +782,7 @@ async def provision_child(
             )
     except AccountUnavailable as exc:
         # The provisioning staffer's own account was erased or switched off
-        # since this request was authenticated (decisions §NEW-G-4): nothing
+        # since this request was authenticated (decisions §737): nothing
         # was created.
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,

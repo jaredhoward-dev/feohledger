@@ -7,7 +7,7 @@ the ONLY party it ever tells which workspace an address belongs to is the
 mailbox itself, by email.
 
 **Every workspace the account may act in is listed** (#614 Phase 4, decisions
-§NEW-A-3): one account can belong to several, and the mailbox is the one
+§719): one account can belong to several, and the mailbox is the one
 channel that may say which before anyone has signed in. Each link is built on
 the platform host (decisions §703). The HTTP answer stays the same for an
 address with none, one or many.

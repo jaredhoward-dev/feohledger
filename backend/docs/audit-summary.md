@@ -49,7 +49,7 @@ actors on the trail (members of this workspace only). The cached text names
 people, and no audit row of the invoice changes when one of them is erased,
 removed from the workspace or renamed, so without it the old name would stay
 in the cache. When the digest moves the summary is rebuilt; a cache written
-before the key existed lacks it and is rebuilt once (decisions §NEW-G-1).
+before the key existed lacks it and is rebuilt once (decisions §734).
 
 This needs **zero changes to any audit write path** and works identically in
 `local` and `lambda` audit modes — every status transition, correction,

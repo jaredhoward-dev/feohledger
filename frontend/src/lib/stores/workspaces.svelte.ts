@@ -5,12 +5,12 @@ import { parseMemberships, type WorkspaceMembership } from '#lib/utils/workspace
 
 /**
  * The signed-in account's workspaces (`GET /api/auth/memberships`, #614
- * Phase 4, decisions §NEW-A-1), for the sidebar's workspace switcher and the
+ * Phase 4, decisions §717), for the sidebar's workspace switcher and the
  * profile page's "Your workspaces" card.
  *
  * Read ONCE per sign-in and kept in memory — never per page, never per
  * navigation (decisions §714 turned down a membership query on every page
- * load; §NEW-D-1). "Per sign-in" is exact: the list is remembered against the
+ * load; §739). "Per sign-in" is exact: the list is remembered against the
  * session it was read with (`sessionHandleOf`: the account and the session
  * handle, which a renewed token keeps), so the session keeper's renewals do
  * not read it again, while a different session in this tab (signing out and

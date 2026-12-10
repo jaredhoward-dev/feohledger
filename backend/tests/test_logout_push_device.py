@@ -1,7 +1,7 @@
 # ruff: noqa: F811 -- shared fixtures imported from test_membership_preferences
 """Signing out removes the device's push registration from the workspace it
 signs out of, in the sign-out request itself (#614, ``docs/decisions.md``
-§NEW-H-2).
+§751).
 
 The phone sends ``DELETE /api/notifications/device-token`` before
 ``POST /api/auth/logout``, best effort. When that call is lost the workspace

@@ -1,5 +1,5 @@
 /// One workspace the signed-in account belongs to, as
-/// `GET /api/auth/memberships` lists it (backend decisions §NEW-A-1).
+/// `GET /api/auth/memberships` lists it (backend decisions §717).
 ///
 /// The phone names a workspace by its [slug]: it is what the sign-in screen's
 /// Workspace field takes and what every request carries as `X-Tenant-Slug`.
@@ -60,12 +60,12 @@ class Workspace {
 }
 
 /// A workspace a refused sign-in names (`POST /api/auth/login` 403
-/// `wrong_workspace`, backend decisions §NEW-A-2).
+/// `wrong_workspace`, backend decisions §718).
 ///
 /// A listed workspace carries its [name], its web sign-in page and its
 /// [slug]; the single-workspace form carries the page and a slug that is
 /// null when the page is on the workspace's own domain or its address does
-/// not hold the slug (backend decisions §NEW-H-1). An entry is offered as a
+/// not hold the slug (backend decisions §750). An entry is offered as a
 /// choice only when the server sent its slug. Without one it is stated with
 /// its address and the person types the workspace: the phone never works a
 /// slug out of an address.

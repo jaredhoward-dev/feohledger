@@ -352,7 +352,7 @@ async def organization_slug_exists(slug: str) -> bool:
 class AccountUnavailable(Exception):
     """``provision_tenant(existing_user_id=...)`` found no usable account: it
     was deleted, erased or switched off before the new workspace's membership
-    could be written (decisions §NEW-G-4). Nothing was created."""
+    could be written (decisions §737). Nothing was created."""
 
 
 class ResendRefused(Exception):
@@ -581,7 +581,7 @@ async def _usable_account(session, user_id: uuid.UUID, *, lock: bool) -> None:
     ``api/admin._lock_account``, ``membership_invitations.accept``), so the
     account's own deletion and this new membership cannot interleave: the
     erasure either commits first and is seen here, or waits and then counts
-    the membership written under this lock (decisions §NEW-G-4).
+    the membership written under this lock (decisions §737).
     """
     stmt = select(User.email, User.is_active).where(User.id == user_id)
     if lock:

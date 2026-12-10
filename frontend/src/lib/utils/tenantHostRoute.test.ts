@@ -74,7 +74,7 @@ describe('tenantHostRoute', () => {
 		expect(tenantHostRoute({ ...SIGNED_IN, path: '/invoices' })).toEqual({ kind: 'stay' });
 	});
 
-	// The workspace switcher's link (`/login?resume=1`, decisions §NEW-D-3).
+	// The workspace switcher's link (`/login?resume=1`, decisions §741).
 	describe('a sign-in page asked to resume', () => {
 		it('carries a signed-in, loaded visitor straight in', () => {
 			expect(tenantHostRoute({ ...SIGNED_IN, path: '/login', search: '?resume=1' })).toEqual({

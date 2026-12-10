@@ -1,6 +1,6 @@
 # ruff: noqa: F811 -- shared fixtures imported from test_membership_sessions
 """DSAR export and erasure for an account that belongs to TWO workspaces
-(#614 Phase 5, ``docs/decisions.md`` §NEW-C-1 .. §NEW-C-4).
+(#614 Phase 5, ``docs/decisions.md`` §730 .. §733).
 
 The fixture is the issue's: ONE account, an ``admin`` in workspace ``a``
 ("acme") and an ``ap_clerk`` in ``b`` ("globex"), with distinguishable data in

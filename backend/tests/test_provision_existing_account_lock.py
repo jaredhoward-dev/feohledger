@@ -1,6 +1,6 @@
 # ruff: noqa: F811 -- shared fixtures imported from the two-workspace privacy tests
 """A new workspace for an EXISTING account takes the account row lock
-(#614 Phase 5, ``docs/decisions.md`` §NEW-G-4).
+(#614 Phase 5, ``docs/decisions.md`` §737).
 
 ``provision_tenant(existing_user_id=...)`` adds a membership to an account
 that already exists. The account's own deletion

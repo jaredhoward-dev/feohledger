@@ -505,7 +505,7 @@
 	// --- Active sessions ----------------------------------------------------
 	// This workspace's sessions only: a session belongs to one membership, so
 	// the list, the single sign-out and "sign out other sessions" all stop at
-	// this workspace (decisions §NEW-A-5). "Sign out everywhere" is the one
+	// this workspace (decisions §721). "Sign out everywhere" is the one
 	// account-wide action, behind its own dialog
 	// (`profile/SignOutEverywhereDialog`).
 	//
@@ -779,7 +779,7 @@
 				     under Account rather than in a rail entry of its own. -->
 				<LeaveWorkspacePanel />
 				<!-- The account itself, in every workspace: the person's own data
-				     download and account deletion (decisions §NEW-C-2, §NEW-C-4). -->
+				     download and account deletion (decisions §731, §733). -->
 				<AccountPrivacyCard />
 			{/if}
 

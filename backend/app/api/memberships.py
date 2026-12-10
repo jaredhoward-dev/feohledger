@@ -1,5 +1,5 @@
 """A person's own workspaces: the list, and leaving one — #614 Phases 3 and
-4, ``docs/decisions.md`` §703, §NEW-A-1.
+4, ``docs/decisions.md`` §703, §717.
 
 ``GET /api/auth/memberships`` lists the workspaces the signed-in ACCOUNT may
 act in, for the workspace switcher and the profile page. It is an account

@@ -21,7 +21,7 @@ Whether the delegate can clear one PARTICULAR invoice (segregation of duties,
 the money gates) is a further, per-invoice question answered by
 ``review.delegate_refusal`` from the approval path's own gates.
 
-A delegation belongs to ONE MEMBERSHIP (#614 Phase 5, decisions §NEW-B-4):
+A delegation belongs to ONE MEMBERSHIP (#614 Phase 5, decisions §727):
 ``memberships.delegate_to_id`` / ``delegate_until``. It is set in the
 workspace the person is signed in to, names a colleague who is an active
 member of that same workspace, and is followed only for assignments in that
@@ -52,7 +52,7 @@ from app.services.memberships import load_member
 from app.services.post_commit import enqueue_post_commit
 
 # ---------------------------------------------------------------------------
-# Ending a delegation with a membership (decisions §NEW-B-4)
+# Ending a delegation with a membership (decisions §727)
 # ---------------------------------------------------------------------------
 #
 # Two writes must not pass each other: someone naming D as their delegate, and
@@ -171,7 +171,7 @@ async def eligible_delegate_of(
 
     Only the delegation of the membership in ``organization_id`` is read: what
     the same account set in another workspace is that workspace's business
-    (decisions §NEW-B-4). An ENDED membership has no delegation (it is cleared
+    (decisions §727). An ENDED membership has no delegation (it is cleared
     when the membership ends), so the delegator is loaded as an active member.
     The ACCOUNT's own ``is_active`` is not asked: an erased or switched-off
     account whose membership stands keeps routing in-flight approvals to its

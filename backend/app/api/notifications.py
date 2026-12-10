@@ -5,7 +5,7 @@ In-app notifications live in the tenant DB (`get_tenant_db`), always scoped to
 Preferences and push device registrations belong to the caller's MEMBERSHIP
 in the workspace this session is signed in to (control plane,
 `memberships.notification_prefs` / `device_tokens`; #614 Phase 5, decisions
-§NEW-B-1, §NEW-B-2): every read and write here goes through the session's
+§724, §725): every read and write here goes through the session's
 membership, so what a person sets in one workspace never changes another.
 
 Every endpoint is behind an auth dependency. Notifications are per-user, not

@@ -2,7 +2,7 @@
 
 Three effects per recipient, each gated by that recipient's preference IN THE
 WORKSPACE THE EVENT HAPPENED IN (``memberships.notification_prefs``, #614
-Phase 5, decisions §NEW-B-1): someone who muted approvals in workspace A still
+Phase 5, decisions §724): someone who muted approvals in workspace A still
 gets them in B.
 
 1. **in-app** — insert a `Notification` row into the *tenant* DB (the same
@@ -12,7 +12,7 @@ gets them in B.
    the chat post below it, run **after the caller commits** (see below).
 3. **mobile push** — when the in-app row is on and the user has registered a
    phone FOR THEIR MEMBERSHIP IN THAT WORKSPACE (``memberships.device_tokens``,
-   decisions §NEW-B-2), one short push per device through the configured push
+   decisions §725), one short push per device through the configured push
    adapter (``mock`` by default). Post-commit, like email. A phone signed in
    to another workspace is not registered here and gets nothing.
 
@@ -396,7 +396,7 @@ async def notify_event(
             continue
 
         # This workspace's membership: its preferences and its devices, never
-        # the account's in another workspace (decisions §NEW-B-1, §NEW-B-2).
+        # the account's in another workspace (decisions §724, §725).
         membership_id, prefs, devices = membership_settings(user)
         channels = resolve_prefs(prefs, event_type)
 

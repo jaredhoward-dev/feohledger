@@ -39086,3 +39086,945 @@ sitemap and the canonical URLs for no reader who exists yet).
 Tests: `landingPages.test.ts`, `messages_parity.test.ts`, `slices.test.ts`,
 `tests-e2e/marketing/public-pages.spec.ts` (English without JavaScript; German
 after hydration, head included, with nothing left marked `lang="en"`).
+
+## 717. The list of an account's workspaces is told only to a session the account itself established (#614 Phase 4)
+
+Nothing returned the signed-in account's workspaces, so a switcher had
+nothing to read. The obvious route is dangerous: workspace A's admin controls
+A's identity provider and can have it assert any address, so a session A's
+IdP yields must learn nothing about the person's other workspaces (#614
+Security, items 1 and 4). §714 had already turned down a membership count on
+`GET /api/auth/me`.
+
+- **The route:** `GET /api/auth/memberships` answers a list of `{name, slug,
+  sign_in_url, current, is_owner, role_names}`, the current workspace first,
+  at most 50. `role_names` is filled for the current workspace only.
+- **Own proof:** the full list goes to a session the account established
+  with its own password or passkey, read from the session's server-written
+  record (`password`, `password+mfa:<factor>`). A bare-password session stops
+  counting once a sign-in would demand a second factor.
+- **Everyone else gets the same shape with one entry:** a session an
+  identity provider established, and one whose record is missing or
+  unreadable, is told its current workspace alone. Nothing in the answer says
+  that others exist.
+- **Not listed:** pending invitations, ended memberships, closed workspaces.
+- **No switch endpoint.** Entering another workspace stays a sign-in on that
+  workspace's own page (§698).
+- **Rate limit:** 30 a minute per membership, so a session in one workspace
+  cannot spend the budget of the same account's session in another.
+
+Rejected: a token claim for the sign-in method (the session record already
+holds it, and a claim would outlive a change to it); a distinct answer for
+identity-provider sessions (it would reveal that other workspaces exist);
+role names for the other workspaces (role bleed by display); a 500 when the
+session store is down (it fails closed to the current workspace instead).
+
+Consequences: someone who signs in only through an identity provider sees
+one workspace and no switcher, and uses the lookup mail (§719) for the rest.
+
+Tests: `test_my_workspaces.py` (own proof and the three kinds of session
+without it, the cap, a workspace with no sign-in page configured, the
+per-membership rate limit).
+
+## 718. The wrong-workspace refusal lists workspaces only for an account with no second factor, only those the password opens, and only on the platform host (#614 Phase 4; amends §698, §288)
+
+§698 named none of several workspaces when a correct password was typed on
+a page the account does not belong to. §288 accepted naming the one
+workspace after a correct password.
+
+- **`params.workspaces` is always present** on the 403 `wrong_workspace`.
+  For an account with several memberships and no TOTP or passkey it holds
+  `{name, sign_in_url}` (and, since §750, `slug`) for each workspace that
+  does not require a second factor and has not closed password sign-in, at
+  most 50. For an account with a second factor it is empty. An account with
+  one membership keeps the single §288 link, unchanged.
+- **Links in any list are on the platform host.** This list and §717's never
+  carry a custom domain.
+- **`workspace_required`** (400, `params: {}`) answers a sign-in that names
+  no workspace for an account with several.
+
+Rejected: listing for an account with a second factor (a stolen password
+would buy an accounting firm's client list before the factor is asked);
+custom-domain links in a list (one accepted invitation makes someone a
+member, after which that workspace's admin picks its name and domain, and a
+link shown beside real workspaces inside the product is a phishing surface);
+listing workspaces that require a second factor or SSO (the password does not
+open them, so naming them tells more than the proof given).
+
+Consequences: the list can be partial or empty, so every client always
+offers the lookup mail beside it.
+
+Tests: `test_workspace_picker.py` (each narrowing, the cap, a page named by
+Host alone, an unregistered host, a member's own vanity host).
+
+## 719. The workspace-lookup mail lists every workspace whose membership is in force (#614 Phase 4; amends §518)
+
+§518's "email me my workspace address" mailed the account's one sign-in
+page, read from the account's home workspace.
+
+- The mail lists every workspace the address is an active member of, oldest
+  first, at most 50, each link on the platform host (§703).
+- The HTTP answer is the same for every address, and everything still runs
+  after the response.
+- Each listed workspace's trail gets its own `auth.workspace_lookup.emailed`
+  row carrying the requester's IP only.
+- A workspace with no sign-in page configured is left out of the mail, and
+  with none linked nothing is sent. Workspace names are folded to one line
+  in the text part.
+
+Rejected: one audit row in one workspace (it would either hide the event
+from the others or name them in it); custom-domain links (§718's reason).
+
+Consequences: the lookup no longer reads `User.organization_id`, so its entry
+is gone from `test_user_organization_id_readers.py`. An account removed from
+its home workspace but active elsewhere is now mailed.
+
+Tests: `test_workspace_lookup.py`.
+
+## 720. A failed sign-in or reset request is audited in the page's workspace when the account is an active member there (#614 Phase 5; closes a §698 open item)
+
+§698 left open which workspace a failure row goes to once an account has
+several.
+
+- **On a member's own page:** that workspace's trail, and a reset link is
+  that workspace's.
+- **On any other page:** the account's oldest active workspace, as before,
+  never the page's (§291: the page's admins must not learn that the address
+  exists elsewhere).
+- **No active membership anywhere:** the account's home workspace.
+- **Unknown address:** nowhere.
+- The `wrong_workspace` row keeps its destination. The page's workspace is
+  resolved from the request's headers alone, before the credential checks,
+  for every address, so the timing does not depend on whether the address
+  is known.
+
+Rejected: writing to an ended membership's workspace; writing to every
+workspace of the account (it tells each about the others).
+
+Consequences: one read of `User.organization_id` remains in `api/auth.py`
+(the removed-everywhere fallback), pinned in
+`test_user_organization_id_readers.py`. Replacing it needs a query only a
+known address would run, which would break the timing parity.
+
+Tests: `test_workspace_picker.py`.
+
+## 721. Sessions are capped, listed and revoked per membership; the account-wide sign-out needs the account's own proof (#614 Phase 5; closes a §698 open item)
+
+The concurrent-session cap counted an account's sessions wherever they were,
+so a bookkeeper signing in to a second client evicted their session in the
+first.
+
+- **Cap:** counts the sessions recorded for the same workspace.
+- **List and revoke:** `GET /api/auth/sessions`, `DELETE
+  /api/auth/sessions/{id}` and `POST /api/auth/sessions/revoke-others` act on
+  the caller's workspace.
+- **Everywhere:** `revoke-others` with `{"scope": "account"}` ends every
+  other session of the account, for a session with the account's own proof
+  (§717); any other session gets 403 `account_proof_required`.
+- **Audit:** an account-wide revocation writes one `auth.session.revoked`
+  row per workspace, each with that workspace's own count.
+- **Unchanged:** a credential change, an admin's force-logout, a reset and
+  an erasure still end everything.
+
+Rejected: keeping the per-account cap (sign-ins in B evict A); a separate
+route for the account-wide sign-out; one audit row with the total (it tells
+one workspace how many sessions exist elsewhere).
+
+Consequences: one account can hold the cap in each of its workspaces.
+Someone who signs in only through an identity provider signs out workspace
+by workspace; an admin or the operator revokes everything. A session
+recorded before workspaces were tagged stays visible and revocable from
+every workspace.
+
+Tests: `test_membership_sessions.py`.
+
+## 722. A workspace's sign-in policy applies on its own page to a shared account (#614 Phase 5; no behaviour change)
+
+A password, a TOTP seed and a passkey belong to the account (§698), so the
+question was whether a workspace that requires SSO or a second factor still
+gets it from an account whose credential another workspace also accepts. It
+does, and did before this entry: the policy is read from the page's
+workspace at sign-in. `test_workspace_picker.py::
+test_an_sso_only_workspace_refuses_the_shared_password_on_its_own_page` is
+the SSO-only twin of the existing MFA test, so both halves are pinned.
+
+## 723. Passkeys across hosts: one passkey per host, never a relying-party id that spans them (#614 Phase 5; no behaviour change)
+
+A passkey is bound to a host, and a shared account can meet a workspace on
+the platform host and another on a custom domain. Read in the code and in
+`test_webauthn_custom_domain.py`: the offer at sign-in is narrowed to the
+credentials usable on this host, `passkey_wrong_host` names the other host,
+`usable_here` is on the credential list, and the email code is always
+offered.
+
+Decision: keep it. A shared account registers a passkey on each host it
+wants one on.
+
+Rejected: a relying-party id spanning hosts. WebAuthn binds a credential to
+one registrable domain, and Related Origin Requests would have every
+custom-domain workspace trust the others' origins.
+
+## 724. Notification preferences are per membership (#614 Phase 5)
+
+`users.notification_prefs` was one map per account, so a person in several
+workspaces muted or unmuted all of them at once.
+
+- `memberships.notification_prefs` (migration 0178). The routes read and
+  write the session's membership; `notify_event` reads the recipient's
+  membership in the event's workspace.
+- 0178 copied each account's map onto every membership it had.
+
+Rejected: one account-level map with per-workspace overrides (two sources
+for one answer, and the dispatcher would need both).
+
+Consequences: a recipient loaded with no workspace bound gets the default
+channels. The `users` column is legacy until a later release drops it
+(`docs/followups.md`).
+
+Tests: `test_membership_preferences.py`,
+`test_migration_0178_membership_preferences.py`.
+
+## 725. Push devices are per membership, and an ended membership has none (#614 Phase 5)
+
+A device token on the account received every workspace's pushes whichever
+workspace the phone was signed in to, and no route removed one.
+
+- `memberships.device_tokens`, one device per platform per membership.
+- `DELETE /api/notifications/device-token?platform=` removes the caller's
+  own registration in the current membership (204).
+- The dispatcher sends a workspace's push only to that membership's devices.
+  A phone registered in two memberships gets each workspace's event once,
+  because the dispatcher reads one membership per event; there is no
+  token-level dedupe.
+- Deactivating a membership empties the column; deleting it takes the row.
+- 0178 copied the token only for an account with one active membership.
+
+Rejected: copying the token onto every membership (it keeps cross-workspace
+pushes with no session able to remove the copy); the token in the DELETE's
+URL (device tokens must not reach access logs).
+
+Consequences: an account in several workspaces receives no push until the
+app next signs in. The phone removes its registration on sign-out and on
+switching workspace (§746, §751, §752).
+
+Tests: `test_membership_preferences.py`, `test_push_notifications.py`.
+
+## 726. Display language stays per account (#614 Phase 5; departs from the issue's wording)
+
+#614 lists display language with the per-membership settings.
+
+Decision: `users.locale` stays on the account. It is the person's own
+reading language; mail sent before any membership is chosen (a reset, the
+workspace lookup, an invitation) has no membership to read; and a
+per-workspace language would change one person's mail by sender. Only the
+person's own profile route and erasure write it, pinned by
+`test_membership_preferences.py`.
+
+Rejected: a per-membership locale with an account fallback (two values for
+one person, with no user need behind it).
+
+## 727. Out-of-office delegation is per membership (#614 Phase 5; amends §698, §703, §511)
+
+The delegation lived on the account and named no workspace. §698 refused it
+for a shared account and routed a stored one nowhere; §703 cleared it on
+removal so it could not wake.
+
+- **Storage:** `memberships.delegate_to_id` / `delegate_until` (migration
+  0178). The delegate is an account id, read as an active member of the
+  delegation's own workspace at write and at every use. The routes are
+  served from `api/delegation.py`, same paths and shapes.
+- **Scope:** the shared-account refusal is lifted for delegation only. A
+  delegation in A never routes B. Eligibility and segregation of duties for
+  a delegate are unchanged (§511).
+- **Ending:** ending either membership ends the delegation. The delegator's
+  is cleared with their membership; delegations naming an ended or removed
+  member are cleared and audited `auth.delegation.cleared` with reason
+  `delegate_membership_ended`. A removed delegator's delegation is no longer
+  followed. A write through an ended membership answers 409
+  `membership_ended`.
+- **Erased accounts:** an erased or switched-off account whose membership
+  stands still routes, so in-flight approvals are not stranded by an
+  erasure. Kept deliberately.
+- **Locking:** setting a delegation and ending a membership serialize on one
+  advisory lock per workspace.
+- **Backfill:** 0178 copies only for an account with one active membership
+  whose delegate is an active member.
+
+Rejected: the delegate as a membership foreign key (the API and the audit
+trail carry account ids, and the workspace is the row's own); hooking each
+call site that ends a membership (they share only `is_active`, so the model
+validator and flush listener are the single place); keeping "a removed
+delegator still routes".
+
+Consequences: an invoice already routed to a delegate on a named-approver
+level strands when the delegator is removed, earlier than the window's end;
+escalation or an admin's rework is the backstop. A bulk `UPDATE` of
+`memberships.is_active` would skip the cleanup and is forbidden by a guard
+test. The advisory lock is reasoned by reading; no two-session concurrency
+test exists.
+
+Tests: `test_membership_preferences.py`, `test_auth_delegation.py`,
+`test_membership_third_parties.py`, `test_membership_invitations.py`.
+
+## 728. API keys stay per workspace, never per account (#614 Phase 5; no behaviour change)
+
+An `X-API-Key` request is the workspace acting, not a person. With one
+account now able to belong to several workspaces, the question was whether
+anything about the person who minted a key could widen or move it.
+
+Decision: nothing does, and it is now pinned. The key row names one
+organization, and that organization alone picks the tenant database. The
+minter's account, membership and roles are not consulted at authentication:
+
+- a key minted by someone who belongs to two workspaces acts in the one it
+  was minted in, whatever slug or session is sent with it;
+- a key outlives its minter's membership. The integration it serves is the
+  workspace's, and revoking it is an admin's act. The one automatic
+  revocation, a departing partner staffer's keys, is §703's and happens at
+  removal, not at authentication;
+- a key alone opens no employee route.
+
+Rejected: a key per account that names a workspace at request time (it
+makes a header choose the tenant for a credential with no session, the
+shape `get_tenant` exists to refuse); revoking a key when its minter's
+membership ends (it breaks the workspace's integration for a staffing
+change, and the admin who removes the member can revoke the key in the same
+screen).
+
+What guards it: `test_api_key_workspace_guard.py`. A source guard lists the
+dependencies that authenticate and scope a key request
+(`get_api_key_principal`, `get_api_key_db`, `require_api_scope`,
+`require_api_entitlement`, `_record_api_key_usage`) and fails if one
+references a user, a membership, a JWT, the Authorization header, a
+header-chosen tenant or `created_by_id`, or if a new key dependency is not
+listed; it fails too if a key-authenticated route also resolves a person or
+a header tenant, or if the key model gains an authority column naming a
+person. The behavioural half mints a key through the two-workspace
+account's admin session and shows it reads only that workspace when sent
+with the other workspace's slug and session, and goes on working after the
+minter's membership ends.
+
+## 729. The cross-workspace acceptance tests read every route and every generated output with one account in two workspaces; a route that resolves no tenant answers for the token's own membership (#614)
+
+#614 makes cross-tenant isolation the acceptance criterion and asks for a
+matrix derived from the route table, not a hand list. The existing matrix
+(§698) proved the refusals. It did not prove what an admitted request
+answers with, because that needs distinguishable data in both workspaces.
+
+- **The fixture** (`tests/_two_workspace.py`): the issue's own account, an
+  admin in one harness workspace and an `ap_clerk` in the other; one row in
+  every tenant table of each workspace, derived from the model metadata, and
+  the control-plane rows scoped to each (a member, a custom role, an API
+  key, a webhook, an invitation, branding). Every free-text field carries
+  its workspace's marker and every person-id column names the shared
+  account, so a query keyed by account id alone would find the other
+  workspace's row.
+- **Matrix case 4** (`test_membership_route_matrix.py`): every GET an
+  employee session can make is read with the account's session on its own
+  workspace, on the production dependency chain, and every body (PDF text
+  layers and zip members included) is searched for the other workspace's
+  marker, organization id and slug. The control is tied to it: the same
+  sources are first shown to be readable by the other workspace's own
+  readers, and whatever they were shown must have been read on this side
+  too. A route is either answered 2xx or named with a reason, and both lists
+  fail when they go stale.
+- **Side channels** (`test_membership_side_channels.py`): what is generated
+  rather than read. Notification e-mails and in-app notices for an event in
+  each workspace addressed to the one account, who a role-addressed notice
+  reaches, every scheduled-report e-mail (the only periodic e-mail; there
+  is no notification digest), the assistant's tool results, answer, stream,
+  stored conversation and meter on the mock adapter, every search
+  parameter, and every export in every format. Each asserts on rendered
+  content, with the workspace's own marker required so an empty render
+  cannot pass.
+- **Role resolution** (`test_membership_role_resolution_guard.py`): every
+  function under `app/` that names the `user_roles` grant table is listed
+  with how it is keyed (one workspace through `Membership.organization_id`,
+  one membership, or one role) and why. An unlisted function, a stale
+  entry, a use not keyed as pinned, or a different number of uses fails.
+  The table is pinned to its two columns, so a grant cannot be keyed by an
+  account at all.
+- **Case 1b: routes that resolve no tenant.** Case 1 (a token for A with
+  B's slug is refused 403 `token_tenant_mismatch` or 401) covers the routes
+  with `get_tenant` in their dependency chain, 548 of the 597 employee
+  routes when this was written. The other 49 (`GET /api/auth/me`, the
+  session and MFA routes, the admin roster and roles, delegation,
+  notification preferences, a few catalogues) never read the tenant
+  selector: they act through the one membership the token names. So A's
+  token sent with B's `X-Tenant-Slug` to `/api/auth/me` answers 200, with
+  A's organization, A's roles and nothing of B. A lane's local end-to-end
+  run met that 200 and could not tell whether it was meant; it is, and it
+  is now pinned three ways: no employee route outside case 1 reads
+  `X-Tenant-Slug`, `get_tenant_slug` or `get_tenant_db` (there is no third
+  kind of route, one that takes the selector without the check); `/me`
+  answers for the token's own membership whether the other slug, no slug
+  or an unknown slug is sent; and every GET among those routes, read with
+  A's session while naming B, answers as it does when A is named and
+  carries nothing of B.
+
+Rejected: a hand-written route list (a new route would be uncovered until
+someone remembered it); asserting on counts (an empty render passes);
+making the slug-blind routes refuse a foreign slug (it would add a tenant
+lookup to `/me` and the session routes for no isolation gain, since they
+cannot reach a workspace other than the token's own, and it would make a
+stale header end a valid session's account load).
+
+Consequences: a new tenant table the seeder cannot fill, a new GET the
+reader cannot answer, a new function touching the grant table and a new
+employee route that reads the tenant selector without `get_tenant` each
+fail until taught or named.
+
+## 730. A workspace's export of a person is that workspace's view; account-level facts are in the person's own export (#614 Phase 5)
+
+One account can belong to several workspaces. The admin export
+(`POST /api/privacy/dsar`, employee subject) carried every passkey with its
+host, the identity-provider subject, second-factor state, the email language
+and every Terms / Privacy acceptance, wherever they came from.
+
+Decision: each workspace is the controller of its own records. The export
+returns the identity the workspace holds, the membership (dates, who added
+them, the grant record, its settings, out-of-office, this workspace's
+invitations), roles, and that workspace's activity and tenant data.
+
+- **Removed for every subject, shared or not:** `passkeys` (the whole
+  section, no count left), `profile.sso_provider` / `sso_provider_id`,
+  `profile.mfa_enabled`, `profile.mfa_enrolled_at`, `profile.locale`,
+  `profile.created_at`.
+- **`legal_acceptances`** is limited to the rows accepted in that workspace.
+- **A fixed `account_level_data` sentence** says where the rest is.
+- **A former member** is addressed by account id and resolved only on the
+  tenant's own rows; the account row is not read, and the profile says
+  `former_member: true`.
+
+Rejected: removing the fields only for shared accounts (their absence would
+reveal the sharing); listing the passkeys usable on this workspace's host (a
+platform-host passkey registered while working elsewhere would appear, with
+its label); a passkey count (it includes other hosts); exporting the SSO
+link when it "looks like" this workspace's (nothing on the row says which
+identity provider made it).
+
+Consequences: a sole member's export lost those fields too; the person gets
+them from their own export (§731). `DSAR_COUNTED_SECTIONS` is unchanged.
+
+Tests: `test_privacy_two_workspaces.py`, `test_privacy.py`.
+
+## 731. The person's own export: the account, control plane only, for an own-proof session with step-up (#614 Phase 5)
+
+No self-service export existed.
+
+- **Route:** `POST /api/auth/account/export` returns the profile, sign-in
+  facts (no hash, seed, credential id, public key, push token or invitation
+  token), acceptances with their workspace, live sessions, every membership
+  with its roles and settings, pending invitations, assistant usage and
+  ownership disputes, as a JSON attachment that is spooled and never stored.
+- **No tenant database is opened.** The file tells the person to ask each
+  workspace's administrator for that workspace's records.
+- **Who:** a session with the account's own proof (§717; otherwise 403
+  `account_proof_required`), then the account step-up (operation
+  `account_export`). The own-proof check runs before the rate limit, so a
+  session an identity provider minted cannot spend the person's budget of 5
+  an hour.
+- **Audit:** `auth.account.exported` in the session's workspace, carrying
+  the proofs only. A row that cannot be written is 503
+  `account_export_unrecorded` and nothing is sent.
+
+Rejected: pulling each workspace's tenant rows (one session reading another
+tenant, the thing §698 forbids); allowing identity-provider sessions (A's
+admin could mint one and read the workspace list); section counts in the
+audit row (they reveal how many workspaces the account has); a GET (the
+step-up needs a body).
+
+Consequences: `workspaces[].roles` lists the roles granted in other
+workspaces to an own-proof session, which `GET /api/auth/memberships`
+deliberately does not. It is the person's data and grants nothing. #614's
+"the person's own export covers all of theirs" is met for what the account
+holds; a workspace's records stay that workspace's to export.
+
+Tests: `test_privacy_two_workspaces.py`, `accountPrivacy.test.ts`,
+`tests-e2e/auth/account-privacy.spec.ts`.
+
+## 732. A workspace's erasure of a shared person erases the membership, and answers as a sole member's does (#614 Phase 5; amends §698, §703)
+
+§698 and §703 refused a workspace's erasure of a shared account with a 409,
+which itself told the admin the person works elsewhere.
+
+- **Guards, asked of this workspace only**, under the account row lock: is
+  the person its owner, a party to a backed ownership claim (by anyone
+  else), or its last active admin (new, 409 `erasure_last_admin`).
+- **A shared member:** this workspace's storage leg runs, its notifications
+  to the person are deleted, chat author names cleared, its meter rows and
+  invitations deleted, the partner offboarding every removal applies is
+  applied, the membership is deleted and this workspace's sessions end.
+  `users` is not written, and no other workspace is touched.
+- **One answer for both cases:** the response, the audit row and the request
+  row use one formula, six identity fields plus this membership's settings
+  and this workspace's invitations. No passkey count is reported;
+  `passkeys_deleted` is always 0 on the admin response.
+- **A non-member** is addressed by account id and resolved only on the
+  tenant's own rows.
+
+Rejected: keeping the 409 (it reveals the sharing); keeping an ended
+membership row (the roster would show the live account's name); reporting
+true per-branch counters (a tell); failing the owner check on "owns any
+workspace" (it tells A about B).
+
+Consequences: after the erasure the two cases look the same on the roster
+(§738) and beside old audit rows (§734). What still differs, stated in
+`backend/docs/privacy.md`: a later export by account id (a sole member
+still resolves as a member, a shared one as a former member), the
+`delegation ended` rows a shared member's erasure writes for delegations
+naming them, and the person's own out-of-office, kept for a sole member and
+gone with a shared member's membership. The last-admin refusal and the
+missing passkey count change single-workspace behaviour too.
+
+Tests: `test_privacy_two_workspaces.py`, `test_privacy.py`.
+
+## 733. The account is deleted only by the person, once they are an active member of no other workspace (#614 Phase 5)
+
+Account-level changes are the person's own act, and each workspace controls
+its own records.
+
+- **Route:** `POST /api/auth/account/erasure` with `{confirm, step_up}`. No
+  workspace admin and no identity provider can trigger it.
+- **Order:** own-proof session; then the blockers, 409
+  `account_erasure_blocked` with `params.blockers` of kind
+  `workspace_member` (still an active member of another workspace),
+  `workspace_owner` or `last_admin` (of the workspace the session is in),
+  returned before any password is asked; then the step-up (operation
+  `account_erasure`); then the sole-member erasure in the session's
+  workspace. The blockers are checked again under the account lock.
+- **A membership another workspace already ended does not block.** That
+  workspace gets `auth.account.erased` in its own trail.
+- **Kept:** acceptance rows (§495). Recorded as `privacy.erasure` with
+  `requested_by_subject: true`. Tenant commit first.
+- The erasure also clears `mfa_enrolled_at`, the legacy delegation copies on
+  the account and in-flight credential state in Redis.
+
+The brief for this asked for "a member of no workspace". That is
+unreachable: a signed-in session always has an active membership, and
+leaving one's only workspace is refused. It was built as no **other** active
+membership, which is what the brief's own test described.
+
+Rejected: erasing every workspace's tenant records from one request (it
+opens tenant databases outside the session's own); letting an ended
+membership block (the person cannot leave it).
+
+Consequences: records in workspaces the person left earlier stay until that
+workspace erases them as a former member. Leaving a workspace is not an
+erasure.
+
+Tests: `test_privacy_two_workspaces.py`.
+
+## 734. Names beside a workspace's records are resolved only for its own members, and for no erased account (#614 Phase 5)
+
+Tenant rows name people by account id; the name lives on the control-plane
+`users` row every workspace of the person shares. The audit export, the
+per-invoice trail, the invoice audit log, the audit summary, the
+suspended-settings list, approval patterns and the ownership claim and
+dispute views each read it by id. After a workspace erased or removed a
+shared person, it kept showing their live name and address.
+
+- **One resolver:** `services/member_names.member_names` is the one
+  tenant-facing lookup. It answers for an account with a membership in the
+  asking workspace, active or ended. Any other id is absent and renders as a
+  deleted account's always has: the id, no name.
+- **No erased account is named.** An erased sole member keeps its membership
+  on a tombstoned account. The resolver leaves it out, by the two marks the
+  roster uses (§738), so its rows read exactly like those of a shared person
+  erased out of this workspace. The first build answered with the tombstone
+  label for one and no name for the other; neither showed the person, but
+  the difference told an admin which erased person works elsewhere.
+- **The cached audit summary** names the approver and nothing invalidated it
+  on erasure. Its fingerprint now carries a digest of the names it prints.
+- **Guard:** `test_member_name_lookup_guard.py` lists every function under
+  `app/` that reads `users` by account id, with why it is the resolver, is
+  membership-scoped itself, or needs neither. A new unlisted one fails.
+
+Rejected: "ever had a membership and was not erased here" (no record of an
+ended membership survives a removal, and a sole member's delete already
+loses the name); clearing cached summaries in the erasure (it misses
+removal and rename); keeping the tombstone label for an erased sole member
+(the tell above).
+
+Consequences: a removed shared member's rows lose their name, as a deleted
+sole member's always did. Each cached summary is rebuilt once on its next
+read. The ownership claim and dispute views can carry an empty claimant or
+requester name.
+
+Tests: `test_member_names.py`, `test_member_name_lookup_guard.py`.
+
+## 735. An audit row belongs to one workspace, and says nothing of another (#614 Phase 5)
+
+Verification of #614's audit-trail line, with one defect fixed.
+
+- A row is written to the workspace the act happened in. An act in B writes
+  nothing to A's trail and appears in none of A's export formats, per-invoice
+  trail, signature report or shipped payload.
+- An account-level change reaches another workspace only as that
+  workspace's own `auth.session.revoked` row, with its own count (§721).
+- A fact that an account exists elsewhere goes in the operator-only
+  `restricted` block. `user.deleted` for a shared account wrote a
+  tenant-visible `scope: "membership"` into the trail; it now writes
+  `restricted: {account: "existing"}`.
+
+Rejected: writing `auth.password.changed` into every workspace of the
+account (it tells each trail about an act made elsewhere, and writes rows
+where the person held no session).
+
+Consequences: a workspace with no live session of the person has no record
+that their credential changed. Read rather than tested: MFA and passkey
+events go to the session's workspace, and the shipper reads one tenant
+database per pass and resolves no names. The SSO, SCIM, invitation and
+legal-acceptance writers were not re-read for this entry
+(`docs/followups.md`).
+
+Tests: `test_audit_two_workspaces.py`.
+
+## 736. Access review, last-admin guard and segregation sets are per workspace; nothing combines (#614 Phase 5; tests only)
+
+Verification of #614's line. No approval or segregation code changed.
+
+- The access review and the roster read the membership's roles.
+- The last-admin guard counts memberships in that workspace: B's only admin
+  cannot be demoted or switched off because the same account administers A,
+  and the shared account as B's only admin cannot lose it.
+- Segregation sets are account ids on the workspace's own tenant rows,
+  compared with the acting account id. Another workspace's rows decide
+  nothing here: an uploader in A neither refuses nor permits an approval in
+  B, with the same invoice id in both databases. Leaving and re-joining
+  with a shared account sheds nothing, because the account id is the same.
+
+Consequences: deleting or erasing a person whose account only this
+workspace uses, then re-adding the address, creates a new account id with
+no history. It predates this work, needs a user-manager's cooperation and
+leaves `user.deleted` / `privacy.erasure` rows; it is recorded in
+`docs/known-issues.md`. The receiver, inspector, approver and
+exception-raiser sets have no two-workspace test of their own; the
+money-path review read them as the same pattern.
+
+Tests: `test_membership_controls_per_workspace.py`.
+
+## 737. A new workspace for an existing account takes the account row lock (#614 Phase 5)
+
+`provision_tenant(existing_user_id=…)` wrote a membership without the lock
+erasure and removal take, and accepted an already-erased account, because
+the tombstoned row still exists.
+
+Decision: the account is checked before the database is created, and again
+under `SELECT … FOR UPDATE` in the transaction that writes the membership. A
+missing, switched-off or erased account raises `AccountUnavailable`; the
+created database is dropped and no row is left. Signup answers its uniform
+invalid link; partner provisioning a 401.
+
+Rejected: checking only before the database is created (the race with the
+person's own account erasure remains); a distinct coded refusal (the
+session is over anyway).
+
+Tests: `test_provision_existing_account_lock.py`.
+
+## 738. An erased account is listed nowhere and cannot be reached by id (#614 Phase 5)
+
+A sole member's erasure left a tombstone row on the roster; a shared
+member's left none, which told the admin the person works elsewhere.
+
+- `members_query`, the admin roster's paging query and SCIM's list and
+  count leave out an account that has **both** marks an erasure leaves: the
+  tombstone address and the account switched off.
+- `load_listed_member` makes the admin and SCIM by-id routes answer 404 for
+  one, so a tombstone cannot be reactivated, re-granted roles or deleted
+  through them.
+
+Rejected: the address shape alone as the mark (an admin or an identity
+provider can set an address, which would hide a live member from the roster
+and the access review while they can still act); an `erased_at` column (it
+needs a migration this work was not assigned).
+
+Consequences: the tombstone address is still the mark, so a write path that
+accepted `@redacted.invalid` for a switched-off account would hide it;
+rejecting that address on every `users.email` write, or the column, is in
+`docs/followups.md`. The privacy export by account id still resolves a sole
+tombstone as a member (§732).
+
+Tests: `test_roster_after_erasure.py`.
+
+## 739. The web reads an account's workspaces once per sign-in, in memory, and shows a switcher only when there is somewhere to go (#614 Phase 4)
+
+§714 turned down a membership query on every page load. The sidebar has to
+know whether the account has several workspaces.
+
+Decision: `GET /api/auth/memberships` is read once per session and kept in
+a rune store keyed on the token's account and session handle (`sub:jti`,
+which a renewal keeps). Nothing is written to browser storage. With one
+workspace the sidebar shows nothing. The store, the switcher and their
+strings are lazy chunks.
+
+Rejected: a count on `/me` (§714); a flag in sessionStorage (a client list
+on disk, and a row in the published storage inventory); fetching only when
+the switcher opens (the affordance could not be hidden for an account with
+one workspace).
+
+Consequences: one small request per document load of a signed-in page. A
+workspace joined mid-session appears after the next sign-in or reload.
+
+Tests: `workspaces.svelte.test.ts`, `workspaces.test.ts`,
+`tests-e2e/auth/workspace-switcher.spec.ts`.
+
+## 740. The workspace switcher is a disclosure of links to each workspace's own sign-in page (#614 Phase 4)
+
+- Each other workspace is an `<a href>` to its `sign_in_url`. The trigger
+  states `aria-expanded` and nothing else. It sits above the entity switcher
+  and differs from it in caption and shape.
+- The profile's "Your workspaces" card and the lookup mail are offered to
+  everyone in the same words, whatever kind of session they hold.
+- Links are vetted in the client: http(s) only, no credentials, and a
+  platform workspace host when the build declares its domains. Names are
+  cut at 80 characters.
+
+Rejected: an ARIA menu or listbox (these are destinations, not actions or
+values); an in-place switch (§698); a distinct message for
+identity-provider sessions (§717).
+
+Tests: `workspaces.test.ts`, `tests-e2e/auth/workspace-switcher.spec.ts`
+(axe in both themes, a long name at 320px).
+
+## 741. `/login?resume=1` carries an already-signed-in visitor in; a bare `/login` does not (#614 Phase 4)
+
+Switching to a workspace the browser already holds a session for should not
+ask for the password again.
+
+Decision: switcher, card, picker and blocker links add `resume=1` to a
+`/login` URL. On exactly `/login` with that marker, a stored session whose
+account has loaded against this host is forwarded to the validated
+same-origin `next`, else `/`, after the forced password change.
+
+Rejected: forwarding every signed-in visit to `/login` (people open it to
+sign in as someone else, and much of the end-to-end suite does).
+
+Consequences: the marker grants nothing. It only uses that origin's own
+stored session.
+
+Tests: `tenantHostRoute.test.ts`,
+`tests-e2e/auth/workspace-switcher.spec.ts`.
+
+## 742. The sign-in picker appears only from a `wrong_workspace` refusal, and the notice before it lists nothing (#614 Phase 4)
+
+#614 words this as "`/login?reason=other_workspace` becomes a picker". It
+was not built that way.
+
+- A non-empty `params.workspaces` on the refusal (§718) renders links, with
+  the lookup mail under them. One workspace keeps the §288 link.
+- An empty list and `workspace_required` get the notice and the lookup.
+- `?reason=other_workspace`, the notice shown on arrival from a session for
+  another workspace, offers the lookup only.
+
+Rejected: listing on arrival from a session for another workspace. No proof
+has been given on this page yet, and nothing on screen before
+authentication may say which workspaces an address belongs to.
+
+Tests: `tests-e2e/auth/workspace-switcher.spec.ts`.
+
+## 743. "Everywhere" means the account; the admin's sign-out names this workspace (#614 Phase 5)
+
+The profile's session list and "Sign out other sessions in this workspace"
+stop at the workspace (§721). "Sign out everywhere" is a separate confirmed
+action whose dialog states `account_proof_required` when the session cannot
+prove the account. The admin Users row action read "Sign out everywhere"
+but only ends that workspace's sessions; it is now "Sign out of this
+workspace".
+
+Tests: `tests-e2e/auth/workspace-switcher.spec.ts`.
+
+## 744. Deleting your account asks what holds it before it asks for a password (#614 Phase 5)
+
+The profile's "Your data" card (`AccountPrivacyCard`) offers "Download my
+data" (§731) and "Delete my account" (§733).
+
+Decision: the card calls the erasure once with `{confirm: true}` and no
+proof. Blockers are listed in place, each with what to do. Only
+`account_step_up_required` opens the confirm dialog; any other refusal is
+stated on the card. On success the browser goes to
+`/login?reason=account_deleted`.
+
+Rejected: opening the password dialog first (a password typed only to be
+told to leave a workspace).
+
+Tests: `accountPrivacy.test.ts`, `tests-e2e/auth/account-privacy.spec.ts`
+(both endpoints are stubbed there: a real erasure would delete the seeded
+admin).
+
+## 745. The Terms / Privacy accept step is a lazy chunk of the root layout (bundle budget)
+
+The switcher's first build was 153 bytes over the gated total.
+`LegalAcceptStep` left the shell: it loads in the same branch as before, so
+nothing behind it can render while it loads, and a failed chunk shows the
+account-load error panel with Retry and Log out. With the membership store
+and the switcher lazy too (§739), the shell went from 212,443 to 209,373
+bytes. The ceiling is unchanged.
+
+## 746. On the phone, switching workspace is a sign-out followed by a prefilled sign-in (#614 Phase 4)
+
+A session never hops workspaces (§698), and the phone holds one session.
+
+- The workspace title is a button, with an arrow, only for an account with
+  more than one workspace. Its sheet lists `GET /api/auth/memberships`: the
+  current workspace with its role names and an Owner pill, the others as
+  rows that start the switch, and an entry with no sign-in page shown with
+  the reason and not selectable.
+- After a confirmation the switch runs the sign-out path itself
+  (`AuthStore.logout`, the one exit: push registration removed, server
+  session ended, credentials, cache and every store cleared) and hands the
+  sign-in screen the workspace slug and the person's e-mail, in memory,
+  taken once, never a password.
+- The list is read once per session, to decide whether the title is a
+  button, and again when the sheet opens.
+- The sheet carries no per-workspace counts, which #846's design sketched: a
+  session for one workspace cannot read another's.
+
+Rejected: a second exit path for the switch; several sessions kept on the
+phone; reading the list on every screen.
+
+Consequences: the password and that workspace's second factor are entered
+on each switch. A session that came through SSO sees one workspace and no
+switcher.
+
+Tests: `workspace_switcher_sheet_test.dart`, `workspace_switch_test.dart`,
+the 360 dp fit cases in all seven locales, `accessibility_test.dart`.
+
+## 747. "Email me my workspaces" on the phone opens the website (#614 Phase 4)
+
+The lookup requires a captcha in every deployed environment (§553), and the
+app has none.
+
+Decision: the sheet and the sign-in screen always show a link to
+`/find-workspace`. The app sends nothing and carries no address in the
+link.
+
+Rejected: sending without a captcha (refused in production); embedding a
+captcha web view.
+
+Consequences: the person retypes their address on the web page. An in-app
+send needs a captcha-free path for the app (`docs/followups.md`).
+
+## 748. Nothing started under an ended session may act on the next one (mobile)
+
+A fast switch makes "one session ends, the next begins seconds later"
+routine, and it exposed four leaks from the old session into the new one: a
+request sequence that rewound to 0 at reset, so a late response's token
+matched the next session's first request; three stores with no sequence at
+all; a cache write landing in whichever session was current; and a late
+401 for an old request ending the new session.
+
+Decision: request sequences move on at reset and never rewind; every store
+that reads the API holds one; a cache write is bound to the session it
+started under; a 401 ends the session only when it refuses the token still
+held.
+
+Rejected: cancelling in-flight HTTP requests (the `http` client cannot, and
+the answer may already be on its way).
+
+Consequences: a new store without a sequence fails a source-derived guard
+test.
+
+Tests: `workspace_switch_test.dart`, `session_test.dart`.
+
+## 749. A refused sign-in on the phone states workspaces, and enters one only by the server's slug (#614 Phase 4)
+
+The phone names a workspace by slug. A `wrong_workspace` refusal's entries
+show the name and the sign-in host, and are buttons only when they carry a
+slug, which fills the Workspace field. Since §750 every listed workspace
+carries one; a single link whose `slug` is null (a custom domain, or an
+operator-set address without the slug) is stated, not tappable, with a line
+telling the person to type the first part of its sign-in address. A refusal
+naming nothing, and `workspace_required`, keep the wrong-password sentence.
+`membership_ended` and `account_proof_required` get plain localized
+messages wherever a store reports an error.
+
+Rejected: deriving a slug from a hostname in the app (it fails on any
+address that is not `<slug>.<platform>`).
+
+Tests: `login_screen_test.dart`.
+
+## 750. The wrong-workspace refusal gives a workspace's slug only where its name and link already are (#614 Phase 4; amends §718)
+
+The phone could not enter a row of §718's list without parsing a hostname.
+
+- Each `params.workspaces` entry carries `slug`, under the list's existing
+  conditions.
+- `params.slug` sits beside the single `params.sign_in_url`, always present,
+  and is given only when that link is the platform's page for the workspace
+  and the slug is a label of its host. It is null with no link, on a custom
+  domain, and on an operator-set address without the slug.
+
+Rejected: the slug beside every single link (that link is shown whatever
+the account's second factor and whether or not the workspace takes
+passwords, so a stolen password would learn a name the link does not show);
+withholding it from list entries on slug-less addresses (every listed
+workspace is one the password opens, and a session there reads the slug
+from the workspace list); deriving the slug from the hostname in the
+client.
+
+Consequences: web is unaffected; its parsers ignore the field.
+
+Tests: `test_workspace_picker.py`.
+
+## 751. A sign-out names its own push device, and the server removes it only if it is still the one registered (#614 Phase 5)
+
+A registration belongs to one membership (§725). The phone's unregister
+before sign-out is best effort; when it was lost, the workspace kept
+pushing notification text to a signed-out phone. A membership stores one
+device per platform and does not record which session registered it.
+
+- `POST /api/auth/logout` takes an optional `{"device": {token, platform}}`
+  and still answers 204.
+- After the session is ended, the registration is removed from the
+  membership the token's `mid` names, by compare-and-swap on the device id.
+- Only a session's access token acts; an MFA challenge token removes
+  nothing.
+- The body is read after the session ends and parsed by hand. One the route
+  cannot read (missing, malformed, over 16 KiB, without a length) is a
+  sign-out that names no device.
+
+Rejected: a bare `platform` (it would remove another phone's registration
+when that phone registered since); a declared request body (a malformed
+one would answer 422 before the session ended); clearing every
+registration of the membership on sign-out; stamping the registering
+session on the registration now (the durable fix, but it reaches the
+registration route, the dispatcher and every revoke path).
+
+Consequences: a session that expires or is revoked from elsewhere still
+leaves its registration until the next one replaces it or the provider
+reports it stale; the session-stamp design is in `docs/followups.md`.
+
+Tests: `test_logout_push_device.py`.
+
+## 752. The phone names its push device on every sign-out, including one the server forces, and keeps the id between launches (#614 Phase 5; phone side of §751)
+
+§751 lets a sign-out name its device. The phone held the id in memory only,
+set by a plugin event that is not relied on to fire at each launch, so a
+relaunched app could hold none. A session ended by a 401 ran no sign-out at
+all.
+
+- `AuthStore.logout`, and so the workspace switch, sends `device` whenever
+  push is live and an id is held, after the best-effort `DELETE`.
+- A 401 that ends the session sends the same request once with the refused
+  token, unawaited and outside the 401 handling, only when there is a
+  device to name. It gets three seconds, and the next device registration
+  waits for it, so it cannot remove the registration made by signing
+  straight back in.
+- The id is kept in secure storage as a device fact and read back at start.
+  It travels in request bodies only, and is not registered at sign-in when
+  the OS refused notification permission this launch.
+
+Rejected: awaiting the forced request (it delays the teardown callers wait
+on); sending it through the normal `post` (its 401 would re-enter the
+handler); clearing the stored id at sign-out (the next sign-in would have
+nothing to register); deriving the device server-side from the session
+(it needs the session-stamp design §751 defers).
+
+Consequences: a session revoked elsewhere drops its registration the next
+time the phone makes any request while the token is unexpired. An expired
+token, or a phone that never makes another request, still leaves the
+registration behind.
+
+Tests: `workspace_switch_test.dart`, `push_service_test.dart`. Nothing was
+tried on a device.

@@ -401,7 +401,7 @@ async def test_the_email_is_built_on_the_platform_host_not_an_unverified_one(rea
 
 
 # ---------------------------------------------------------------------------
-# An account in several workspaces is mailed every one (decisions §NEW-A-3)
+# An account in several workspaces is mailed every one (decisions §719)
 # ---------------------------------------------------------------------------
 
 

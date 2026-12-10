@@ -329,7 +329,7 @@ async def list_users(
         )
         .select_from(Membership)
         .join(User, User.id == Membership.user_id)
-        # An erased account is not listed (decisions §NEW-G-5): the same
+        # An erased account is not listed (decisions §738): the same
         # predicate `members_query` applies, here so the total and the pages
         # agree with the rows loaded below.
         .where(Membership.organization_id == org_id, not_erased(), *member_filters),
@@ -2388,7 +2388,7 @@ async def delete_user(
     if shared:
         # Operator-only (`user_audit.restricted`): this workspace's readers of
         # its own trail are not told the account lives on elsewhere
-        # (decisions §NEW-G-2).
+        # (decisions §735).
         details.update(restricted(account=ACCOUNT_EXISTING))
 
     # The record is written before the delete commits, and a failed write

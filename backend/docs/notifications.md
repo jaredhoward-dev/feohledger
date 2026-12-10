@@ -409,7 +409,7 @@ amount — would have been addressed outside the tenant it belongs to.
 
 ## Preferences
 
-**Per membership** (#614 Phase 5, decisions §NEW-B-1): stored on the
+**Per membership** (#614 Phase 5, decisions §724): stored on the
 control-plane `memberships.notification_prefs` JSONB, one map for each
 workspace the person belongs to. The routes below read and write the
 membership the session is signed in to, and `notify_event` reads the
@@ -421,7 +421,7 @@ membership it had, so nobody's delivery changed on deploy; the `users` column
 is no longer read and is dropped by a later migration (mapped as
 `User.legacy_notification_prefs` until then, so a stale read fails loudly).
 The **email language** is the one notification setting that stays on the
-account (`users.locale`, decisions §NEW-B-3): see § Localized email.
+account (`users.locale`, decisions §726): see § Localized email.
 
 Shape:
 
@@ -544,7 +544,7 @@ UI.
   `PATCH /api/portal/auth/me`, same validation. Surfaced on the portal me-route.
 
 **`User.locale` is per ACCOUNT, deliberately, while the preferences and push
-devices around it are per membership** (#614 Phase 5, decisions §NEW-B-3). It
+devices around it are per membership** (#614 Phase 5, decisions §726). It
 is the person's own reading language, not a fact about a workspace; mail sent
 before any workspace is chosen (password reset, the workspace-lookup email, an
 invitation to a second workspace) has no membership to read it from; and a
@@ -652,7 +652,7 @@ named.
 lets the mobile app register its current Firebase identifier. The backend
 sends to it — see [§ Mobile push](#mobile-push) below.
 
-**Per membership** (#614 Phase 5, decisions §NEW-B-2). Stored on the
+**Per membership** (#614 Phase 5, decisions §725). Stored on the
 control-plane `memberships.device_tokens` JSONB column (migration
 `0178_membership_preferences`; it was `users.device_tokens`, migration 0078,
 until then): a phone registers for the membership it is signed in to, and a
@@ -672,7 +672,7 @@ whole key and travels in the query string; the token never does (a device
 token must not reach an access log). Removing a registration that is not
 there is a 204 too.
 
-**Signing out unregisters too** (decisions §NEW-H-2). That `DELETE` is best
+**Signing out unregisters too** (decisions §751). That `DELETE` is best
 effort, and when it was lost the workspace kept pushing notification text to
 a phone nobody was signed in on. So `POST /api/auth/logout` takes an optional
 body `{"device": {"token": "...", "platform": "ios"|"android"}}`, the

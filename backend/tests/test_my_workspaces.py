@@ -1,6 +1,6 @@
 # ruff: noqa: F811 -- shared fixtures imported from test_membership_sessions
 """``GET /api/auth/memberships``: the workspaces the signed-in account may act
-in (#614 Phase 4, ``docs/decisions.md`` §NEW-A-1).
+in (#614 Phase 4, ``docs/decisions.md`` §717).
 
 The fixture is ONE account that is a clerk in its home workspace ``a`` and an
 admin in ``b`` (``tests/test_membership_sessions.py``). What is pinned:

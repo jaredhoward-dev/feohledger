@@ -1,7 +1,7 @@
 <script lang="ts">
 	/**
-	 * Profile → Account → Your workspaces (#614 Phase 4, decisions §NEW-D-1,
-	 * §NEW-D-2): the workspaces this account belongs to, from the same store
+	 * Profile → Account → Your workspaces (#614 Phase 4, decisions §739,
+	 * §740): the workspaces this account belongs to, from the same store
 	 * as the sidebar's switcher (`stores/workspaces`), read once per sign-in.
 	 *
 	 * The current workspace states the person's roles HERE and whether they own
@@ -11,7 +11,7 @@
 	 *
 	 * The list can be short of the truth without anyone being told so: a
 	 * session established by a workspace's identity provider learns only that
-	 * workspace, in the same shape (decisions §NEW-A-1). The page cannot know
+	 * workspace, in the same shape (decisions §717). The page cannot know
 	 * which kind it holds and must not guess, so the offer under the list —
 	 * every workspace of the address, by email — is made to everyone, in the
 	 * same words. It is the existing public lookup (decisions §518): the same

@@ -3,7 +3,7 @@
 
 Why
 ---
-``docs/decisions.md`` §NEW-B-1, §NEW-B-2, §NEW-B-4. An account can belong to
+``docs/decisions.md`` §724, §725, §727. An account can belong to
 several workspaces, and these four settings were columns on ``users``, so one
 value served them all: muting approvals in one client's workspace muted every
 client's, a phone signed in to one workspace received another's pushes, and an

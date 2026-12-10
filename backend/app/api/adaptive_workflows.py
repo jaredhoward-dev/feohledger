@@ -394,7 +394,7 @@ async def _approver_names(
         return {}
     # Members of this workspace, active or not: an approver since deactivated
     # still approved what the pattern counts. One it has removed or erased
-    # resolves to nothing (`services/member_names`, decisions §NEW-G-1).
+    # resolves to nothing (`services/member_names`, decisions §734).
     names, _emails = await member_name_maps(ctrl_db, organization_id, ids)
     return names
 

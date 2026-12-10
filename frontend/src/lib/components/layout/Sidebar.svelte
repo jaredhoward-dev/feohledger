@@ -31,7 +31,7 @@
 	});
 
 	// The account's workspaces, read once per sign-in (never per page:
-	// decisions §714, §NEW-D-1), so the switcher appears only for an account
+	// decisions §714, §739), so the switcher appears only for an account
 	// with somewhere to switch to. The store is a lazy chunk, as the switcher
 	// is: neither is in the bundle every page downloads. Untracked: the store's
 	// own state must not re-run this, or a failed read would retry in a loop.
@@ -186,7 +186,7 @@
 	</div>
 
 	<!-- Only for an account that belongs to several workspaces, and a lazy
-	     chunk: everyone else downloads and sees nothing (§NEW-D-1). It sits
+	     chunk: everyone else downloads and sees nothing (§739). It sits
 	     above the entity switcher because a workspace contains its entities. -->
 	{#if workspaces?.several}
 		{#await import('#lib/components/layout/WorkspaceSwitcher.svelte') then { default: WorkspaceSwitcher }}

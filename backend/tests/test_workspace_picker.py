@@ -1,7 +1,7 @@
 # ruff: noqa: F811 -- shared fixtures imported from test_membership_sessions
 """The workspace picker on a wrong-workspace sign-in, and whose audit trail a
 failed sign-in is written to (#614 Phases 4 and 5, ``docs/decisions.md``
-§NEW-A-2, §NEW-A-4, §NEW-A-6).
+§718, §720, §722).
 
 The fixture is the one at the centre of #614's test plan
 (``tests/test_membership_sessions.py``): ONE account that is a clerk in its
@@ -146,7 +146,7 @@ async def _choice(realdb, key: str, email: str) -> dict:
 
 
 # ---------------------------------------------------------------------------
-# The picker (decisions §NEW-A-2)
+# The picker (decisions §718)
 # ---------------------------------------------------------------------------
 
 
@@ -166,7 +166,7 @@ async def test_a_correct_password_with_no_second_factor_lists_the_workspaces(
         await _choice(realdb, "a", f["email"]),
         await _choice(realdb, "b", f["email"]),
     ]
-    # The slug a client names the workspace by (decisions §NEW-H-1), and no
+    # The slug a client names the workspace by (decisions §750), and no
     # role or id field beside it. No single link, so no single slug.
     assert [w["slug"] for w in detail["params"]["workspaces"]] == [f["a"].slug, f["b"].slug]
     assert all(set(w) == {"name", "slug", "sign_in_url"} for w in detail["params"]["workspaces"])
@@ -264,7 +264,7 @@ async def test_one_workspace_on_its_own_domain_is_linked_but_not_named_by_slug(
 ):
     """The single link prefers the workspace's custom domain (decisions §288)
     and is shown whatever the account's second factor. The slug is a second
-    name the link does not show there, so it is left out (§NEW-H-1)."""
+    name the link does not show there, so it is left out (§750)."""
     email = realdb.email("b", "ap_manager")
     host = f"ap.{uuid.uuid4().hex[:8]}.example"
     async with _org_settings(realdb, "b", brand={"custom_domains": [host]}):
@@ -283,7 +283,7 @@ async def test_one_workspace_on_an_address_without_its_slug_is_not_named_by_slug
 ):
     """An operator-set address carries no slug. The single link is given to
     anyone holding the password, second factor or not, so the slug the link
-    does not show is not added to it (§NEW-H-1)."""
+    does not show is not added to it (§750)."""
     email = realdb.email("b", "ap_manager")
     brand = {
         "tenant_url_template": "https://books.operator.example",
@@ -431,7 +431,7 @@ async def test_a_members_own_vanity_host_signs_in_to_that_workspace(
 
 
 # ---------------------------------------------------------------------------
-# Whose audit trail a failure is written to (decisions §NEW-A-4)
+# Whose audit trail a failure is written to (decisions §720)
 # ---------------------------------------------------------------------------
 
 
@@ -515,7 +515,7 @@ async def test_a_reset_request_is_audited_in_the_workspace_whose_page_asked(
 
 
 # ---------------------------------------------------------------------------
-# A workspace's sign-in policy applies on its own page (decisions §NEW-A-6)
+# A workspace's sign-in policy applies on its own page (decisions §722)
 # ---------------------------------------------------------------------------
 
 

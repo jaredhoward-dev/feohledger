@@ -1064,7 +1064,7 @@ const BUILDERS: Record<string, Builder> = {
 	// readable, and leaves the link itself to a button (the login page renders
 	// one under the text). A URL that is not a plain http(s) one names nothing.
 	// With several workspaces the password opens (`params.workspaces`, #614
-	// Phase 4, decisions §NEW-A-2) the sentence introduces the list the login
+	// Phase 4, decisions §718) the sentence introduces the list the login
 	// page renders under it, each a link to that workspace's own sign-in page.
 	wrong_workspace: (p, t) => {
 		if (pickerWorkspaces(p).length > 0) return t('refusal.wrongWorkspaceChoose');
@@ -1086,7 +1086,7 @@ const BUILDERS: Record<string, Builder> = {
 	membership_ended: fixed('refusal.membershipEnded'),
 	// `api/auth.py::ACCOUNT_PROOF_REQUIRED` — "sign out everywhere" asked of a
 	// session the account's own password did not establish (decisions
-	// §NEW-A-5); the person's own export and erasure answer it too.
+	// §721); the person's own export and erasure answer it too.
 	account_proof_required: fixed('refusal.accountProofRequired'),
 	// `api/account_privacy.py` — the person's own export and erasure (#614
 	// Phase 5). The profile card lists an erasure's blockers itself

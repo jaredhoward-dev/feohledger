@@ -602,7 +602,7 @@ async def list_users(
         .select_from(Membership)
         .join(User, User.id == Membership.user_id)
         # As `members_query` below: an erased account is not listed
-        # (decisions §NEW-G-5), so the total counts what the pages hold.
+        # (decisions §738), so the total counts what the pages hold.
         .where(Membership.organization_id == org.id, not_erased())
     )
     base_query = members_query(org.id, active_only=False)

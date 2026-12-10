@@ -13,8 +13,8 @@ Three subject types, each living in a different place:
                          belongs to the person's account (passkeys, IdP link,
                          second-factor state, language, acceptances given
                          elsewhere): those are in the person's own export,
-                         :func:`build_account_export` (decisions §NEW-C-1,
-                         §NEW-C-2). Art. 15 is a right to the data, not to a
+                         :func:`build_account_export` (decisions §730,
+                         §731). Art. 15 is a right to the data, not to a
                          tally of it — the legacy ``activity`` counts are
                          still returned beside it so nothing that read them
                          breaks.
@@ -346,7 +346,7 @@ async def resolve_subject_id(
             if row is None:
                 raise SubjectNotFound("No user with that email in this organization")
             return row
-        # By account id: a member, or a FORMER member (decisions §NEW-C-3).
+        # By account id: a member, or a FORMER member (decisions §732).
         # Someone who left, or was removed while other workspaces used their
         # account, has no membership here and no address this workspace may
         # look up any more, but the workspace still holds what they did in it.
@@ -677,7 +677,7 @@ async def _plan_user(
     # The acceptances recorded IN THIS WORKSPACE'S context (the row carries
     # the workspace the person was acting in when they accepted). The
     # platform's whole record with the person, acceptances given elsewhere
-    # included, is in the person's own export (decisions §NEW-C-1).
+    # included, is in the person's own export (decisions §730).
     acceptances = (
         (
             await control_db.execute(
@@ -779,7 +779,7 @@ async def _plan_user(
 
     head = {
         # The workspace's view of the person and nothing more (decisions
-        # §NEW-C-1): who they are to it, and whether they are active in it.
+        # §730): who they are to it, and whether they are active in it.
         # Account-level facts that belong to the person across workspaces
         # are deliberately absent, for EVERY subject, so the shape of an
         # export never says whether the account is used elsewhere; see
@@ -910,7 +910,7 @@ async def build_account_export(
     now: datetime,
 ) -> dict[str, Any]:
     """The account-level facts the PLATFORM holds about ``user``, as the
-    ``data`` of the person's own export (decisions §NEW-C-2).
+    ``data`` of the person's own export (decisions §731).
 
     Control plane only. No tenant database is opened: a workspace's business
     records are that workspace's, as controller, and one workspace's session

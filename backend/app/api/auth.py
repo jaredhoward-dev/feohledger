@@ -643,7 +643,7 @@ def _account_event_workspace(
 ) -> uuid.UUID | None:
     """The workspace an ACCOUNT's pre-sign-in event belongs to: whose audit
     trail a failed sign-in is written to, and which workspace a reset request
-    is mailed and audited for (#614 Phase 5, decisions §NEW-A-4).
+    is mailed and audited for (#614 Phase 5, decisions §720).
 
     * The page's workspace, when the account is an active member there: the
       attempt happened on that workspace's page against one of its members,
@@ -713,7 +713,7 @@ def workspace_sign_in_url(org: Organization, *, email: str) -> str | None:
     product's own screen, those would be a link to a host of the admin's
     choosing under a name of the admin's choosing. So a list links only where
     the platform routes (the rule mailed links follow, §703); the slug page
-    signs in to the same workspace (decisions §NEW-A-2).
+    signs in to the same workspace (decisions §718).
     """
     return sign_in_url(org.slug, org.settings, email=email)
 
@@ -733,7 +733,7 @@ async def _workspace_choices(db: AsyncSession, memberships: list, *, email: str)
     sends `X-Tenant-Slug`) must not have to take a hostname apart to find it.
     It tells the holder of the password nothing new. Every workspace listed
     is one that password opens, and a session there reads the slug from
-    `GET /auth/memberships` (decisions §NEW-H-1).
+    `GET /auth/memberships` (decisions §750).
     """
     listed = memberships[:WRONG_WORKSPACE_MAX_LISTED]
     orgs = {
@@ -769,7 +769,7 @@ def _single_workspace_slug(org: Organization, url: str, *, email: str) -> str | 
     custom domain, or an operator-set address with no slug in it, the slug
     would be a second name for the workspace that the link does not show: it
     is left out, and a client that needs a slug has the person type the
-    address (decisions §NEW-H-1).
+    address (decisions §750).
     """
     if url != workspace_sign_in_url(org, email=email):
         return None
@@ -806,7 +806,7 @@ async def _refuse_other_workspace(
       already shows it (`_single_workspace_slug`);
     * several, and the account has NO second factor: `params.workspaces`
       lists the ones the password opens (`_workspace_choices`), the picker of
-      #614 Phase 4 (decisions §NEW-A-2);
+      #614 Phase 4 (decisions §718);
     * several, and the account has a second factor (TOTP or a passkey): it
       names none. The person chose not to let a password alone speak for the
       account, and the list of an accounting firm's clients is exactly what a
@@ -1258,7 +1258,7 @@ async def forgot_password(
                 # The link and its audit row belong to the workspace whose
                 # page asked, when the account is a member there; otherwise
                 # to its oldest workspace, never to the page's (decisions
-                # §NEW-A-4).
+                # §720).
                 org_id=_account_event_workspace(memberships, page_org, user),
                 to=user.email,
                 full_name=user.full_name,
@@ -2619,7 +2619,7 @@ async def logout(request: Request, authorization: str = Header()):
     app's own unregister call (`DELETE /api/notifications/device-token`) is
     best effort and sent first; when it is lost, this is what keeps the
     workspace from sending notification text to a signed-out phone until the
-    next registration replaces it (decisions §NEW-H-2).
+    next registration replaces it (decisions §751).
     """
     token = authorization.removeprefix("Bearer ")
     payload = decode_token(token)
@@ -2982,7 +2982,7 @@ async def renew_session(
 # second factor would slow down the one action a compromised user needs fastest.
 #
 # A session acts through ONE membership, and so do these routes (decisions
-# §NEW-A-5): the list shows, and the two revocations end, only the sessions
+# §721): the list shows, and the two revocations end, only the sessions
 # that act in the caller's workspace. A session workspace A's identity provider
 # established therefore never sees or ends the same person's sessions in B.
 # The account-wide sign-out (`scope: "account"`) is for a session the account
@@ -3005,7 +3005,7 @@ async def session_is_own_proof(db: AsyncSession, user: User) -> bool:
     recorded are all NOT own-proof: workspace A's admin controls A's IdP and
     can have it assert any address, so such a session speaks for the
     membership in A and nothing else of the account (#614 Security items 1
-    and 4, decisions §NEW-A-1). A bare `password` session is not own-proof
+    and 4, decisions §717). A bare `password` session is not own-proof
     either once a sign-in now would demand a second factor (the account
     enrolled one, or this workspace began requiring it): the test
     `_renewal_refusal` applies to the same session.
@@ -3284,7 +3284,7 @@ async def _revoke_other_account_sessions(
     Each workspace's trail gets one `auth.session.revoked` row carrying the
     count of ITS OWN sessions that ended, so no workspace's log says how many
     sessions the person held elsewhere, or that they held any (#614 Security
-    item 7, decisions §NEW-A-5). The caller's workspace always gets its row,
+    item 7, decisions §721). The caller's workspace always gets its row,
     even at zero; a session recorded with no workspace is counted there.
     """
     here = str(user.workspace_id)

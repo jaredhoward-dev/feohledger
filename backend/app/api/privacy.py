@@ -4,8 +4,8 @@ Two coupled data-subject rights, both **admin-only** (the privacy-officer
 privilege) and both audited into the tenant's append-only trail. This router
 is a WORKSPACE's surface: for an employee it exports and erases this
 workspace's records of the person, never another workspace's and never the
-person's sign-in account when other workspaces use it (decisions §NEW-C-1,
-§NEW-C-3). The person's own export and account deletion are
+person's sign-in account when other workspaces use it (decisions §730,
+§732). The person's own export and account deletion are
 ``api/account_privacy`` (``/api/auth/account``).
 
 - ``POST /privacy/dsar`` — assemble everything held about a data subject into a
@@ -484,7 +484,7 @@ async def erasure(
     ``noop`` status with no further change.
 
     For a ``user`` this is the WORKSPACE's act, and it reaches this workspace
-    only (decisions §NEW-C-3). A person whose account no other workspace uses
+    only (decisions §732). A person whose account no other workspace uses
     has the account erased with it; one whose account other workspaces use
     has this workspace's membership and records erased, by the same rules, and
     the account left as it is. The response and the audit row are the same in
@@ -570,7 +570,7 @@ async def erasure(
             "documents_failed": result.documents_failed,
             "orphaned_objects_failed": result.orphaned_objects_failed,
             # No passkey count: that is a fact about the person's account,
-            # which a workspace's trail is not told (decisions §NEW-C-3).
+            # which a workspace's trail is not told (decisions §732).
             "sessions_revoked": result.sessions_revoked,
         },
     )

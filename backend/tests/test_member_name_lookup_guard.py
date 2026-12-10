@@ -1,5 +1,5 @@
 """Every read of the ``users`` table by account id, pinned (#614 Phase 5,
-``docs/decisions.md`` §NEW-G-1).
+``docs/decisions.md`` §734).
 
 ``users`` is one control-plane table shared by every workspace an account
 belongs to. A lookup by account id answers with the account's name and

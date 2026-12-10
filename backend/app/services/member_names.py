@@ -1,5 +1,5 @@
 """Names shown beside a workspace's own records come from its own members
-(#614 Phase 5, ``docs/decisions.md`` §NEW-G-1).
+(#614 Phase 5, ``docs/decisions.md`` §734).
 
 A tenant's rows name people by account id (``audit_log.actor_id``,
 ``uploaded_by_id``, an approver, a claimant). The name and address behind an
@@ -62,7 +62,7 @@ def is_erased_account(email: str | None) -> bool:
 def not_erased():
     """SQL predicate: the ``users`` row is not an erased account. For the
     member list and the people pickers, which leave erased accounts out
-    (§NEW-G-5), and for :func:`member_names`, which names none (§NEW-G-1).
+    (§738), and for :func:`member_names`, which names none (§734).
 
     Erased means BOTH marks an erasure leaves: the tombstone address and the
     account switched off. The address alone is not trusted: a workspace admin

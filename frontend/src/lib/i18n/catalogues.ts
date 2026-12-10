@@ -58,7 +58,7 @@ export const CATALOGUE_LOADERS: Record<Locale, () => Promise<Messages>> = {
 //              `audit.verify.*`, …) stays in the main catalogue.
 //   workspaces — the sidebar's workspace switcher, the profile's "Your
 //              workspaces" card and the per-workspace notes on its sessions
-//              and out-of-office panels (#614 Phase 4, §NEW-D-1). Loaded by
+//              and out-of-office panels (#614 Phase 4, §739). Loaded by
 //              /profile's `+layout.ts`, and by `layout/WorkspaceSwitcher`
 //              itself, which the sidebar mounts only for an account with
 //              somewhere to switch to and which draws nothing until the

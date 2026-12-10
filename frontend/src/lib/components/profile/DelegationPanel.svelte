@@ -170,7 +170,7 @@
 	<p class="hint">{m('profile.delegation.hint')}</p>
 	<p class="hint">{m('profile.delegation.limits')}</p>
 	<!-- Out of office is the membership's, not the account's (decisions
-	     §NEW-B-1): a person who approves in several workspaces sets it in each. -->
+	     §724): a person who approves in several workspaces sets it in each. -->
 	<p class="hint" data-testid="delegation-scope">{m('workspaces.delegation.scope')}</p>
 
 	{#if !loaded}
