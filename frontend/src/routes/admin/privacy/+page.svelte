@@ -24,10 +24,14 @@
 	import { PERM_VENDOR_BANK_CHANGE_APPROVE } from '#lib/types/admin.ts';
 	import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 	import { ApiError } from '#lib/api.ts';
+	import { openRecordParts } from '#lib/api/codedRefusals.ts';
 	import {
 		SUBJECT_TYPES,
 		SUBJECT_TYPE_LABEL_KEYS,
 		SUBJECT_IDENTIFIER_HINT_KEYS,
+		DEFERRED_NEXT_KEYS,
+		deferredHolds,
+		openDeferrals,
 		dsarCountLines,
 		subjectTypeLabelKey,
 		type SubjectType
@@ -214,6 +218,11 @@
 	function closeErasureConfirm() {
 		if (erasureSubmitting) return; // don't let a stray Esc/backdrop click abandon an in-flight erasure
 		erasing = false;
+		// A retry from the history borrowed the form: give it back.
+		if (formBeforeRetry) {
+			({ subjectType, identifier } = formBeforeRetry);
+			formBeforeRetry = null;
+		}
 	}
 
 	async function handleErasureConfirm() {
@@ -252,6 +261,7 @@
 				toast(m('admin.privacy.toast.erasureIncomplete', { failed: notDeleted }), 'error');
 			}
 			identifier = '';
+			formBeforeRetry = null;
 			await loadRequests();
 		} catch (e) {
 			toast(privacyError(e, m('admin.privacy.error.erase')), 'error');
@@ -261,6 +271,40 @@
 		} finally {
 			erasureSubmitting = false;
 			erasureArmed = false;
+		}
+	}
+
+	// ── A deferred erasure (decisions §754, §765) ───────────────
+	// The row says what it is waiting on and what to do about each kind, from
+	// the counts stored with it, and offers to ask again. Only the newest
+	// deferral of a person is explained; one the erasure was later carried
+	// out for reads "Carried out later" with the date.
+	const openDeferred = $derived(openDeferrals(requests));
+
+	/** Each kind holding the request: what it counts, then how it is cleared. */
+	function deferredLines(r: DataSubjectRequestSummary): { what: string; next: string }[] {
+		const holds = deferredHolds(r);
+		const what = openRecordParts(r.record_counts?.held_by, m);
+		return holds.map((h, i) => ({ what: what[i], next: m(DEFERRED_NEXT_KEYS[h.kind]) }));
+	}
+
+	/** Ask again: the same confirm-then-act erasure, addressed by account id. */
+	let formBeforeRetry: { subjectType: SubjectType; identifier: string } | null = null;
+
+	function askAgain(r: DataSubjectRequestSummary) {
+		if (!r.subject_id) return;
+		formBeforeRetry = { subjectType, identifier };
+		subjectType = 'user';
+		identifier = r.subject_id;
+		openErasureConfirm();
+	}
+
+	async function copySubjectId(id: string) {
+		try {
+			await navigator.clipboard.writeText(id);
+			toast(m('admin.privacy.toast.copied'), 'success');
+		} catch {
+			toast(m('admin.privacy.toast.copyFailed'), 'error');
 		}
 	}
 
@@ -381,9 +425,18 @@
 							<div class="subject-cell">
 								<span>{subjectLabel(r.subject_type)}</span>
 								{#if r.subject_id}
-									<span class="mono subject-id" title={r.subject_id}
-										>{r.subject_id.slice(0, 8)}…</span
+									<!-- The whole id, selectable: it is how a former member
+									     is addressed in the form above. -->
+									<span class="mono subject-id" data-testid="privacy-subject-id">{r.subject_id}</span>
+									<RowAction
+										ariaLabel={m('common.rowActionAria', {
+											action: m('admin.privacy.copyId'),
+											name: r.subject_id
+										})}
+										onclick={() => copySubjectId(r.subject_id ?? '')}
 									>
+										{m('admin.privacy.copyId')}
+									</RowAction>
 								{/if}
 							</div>
 						</td>
@@ -392,8 +445,34 @@
 								<Badge tone="success">{m('admin.privacy.status.completed')}</Badge>
 							{:else if r.status === 'noop'}
 								<Badge tone="muted">{m('admin.privacy.status.noop')}</Badge>
+							{:else if r.status === 'superseded'}
+								<Badge tone="muted">{m('admin.privacy.status.superseded')}</Badge>
 							{:else if r.status === 'deferred'}
 								<Badge tone="warning">{m('admin.privacy.status.deferred')}</Badge>
+								{#if openDeferred.has(r.id)}
+									{@const lines = deferredLines(r)}
+									<div class="deferred" data-testid="erasure-deferred">
+										<!-- A row with no counts this build can state (an older
+										     record, a kind it predates) gets the retry alone. -->
+										{#if lines.length > 0}
+											<p>{m('admin.privacy.deferred.lead')}</p>
+											<ul>
+												{#each lines as line (line.what)}
+													<li><strong>{line.what}.</strong> {line.next}</li>
+												{/each}
+											</ul>
+										{/if}
+										<RowAction
+											ariaLabel={m('common.rowActionAria', {
+												action: m('common.tryAgain'),
+												name: r.subject_id ?? ''
+											})}
+											onclick={() => askAgain(r)}
+										>
+											{m('common.tryAgain')}
+										</RowAction>
+									</div>
+								{/if}
 							{:else}
 								<Badge tone="danger">{m('admin.privacy.status.failed')}</Badge>
 							{/if}
@@ -650,6 +729,28 @@
 	.subject-id {
 		color: var(--text-muted);
 		font-size: 0.78rem;
+		overflow-wrap: anywhere;
+		user-select: all;
+	}
+
+	.subject-cell :global(.row-action) {
+		align-self: flex-start;
+	}
+
+	.deferred {
+		margin-top: 0.4rem;
+		max-width: 34rem;
+		font-size: 0.85rem;
+		white-space: normal;
+	}
+
+	.deferred p {
+		margin: 0 0 0.3rem;
+	}
+
+	.deferred ul {
+		margin: 0 0 0.5rem;
+		padding-left: 1.1rem;
 	}
 
 	.mono {

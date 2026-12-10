@@ -12,6 +12,47 @@ import { expect, signInAndWait, test } from '../fixtures/helpers';
  */
 
 test.describe('audit console (admin)', () => {
+	test('a removal row shows the departed account id whole, and the address beside old rows', async ({
+		page
+	}) => {
+		// Mocked: the id is how /admin/privacy addresses a former member, and a
+		// removed member's old rows carry the address the workspace recorded
+		// (`backend/tests/test_member_names.py` pins what the server sends).
+		const gone = '0b9f7c1e-5a52-4c8e-9f0a-3d1c2b4a5e6f';
+		const entry = (over: Record<string, unknown>) => ({
+			correlation_id: 'c0000000-0000-4000-8000-000000000001',
+			actor_id: gone,
+			actor_name: null,
+			actor_email: 'former.member@example.test',
+			entity_type: 'invoice',
+			entity_id: 'aaaaaaaa-0000-4000-8000-000000000002',
+			details: null,
+			created_at: '2026-12-01T10:00:00+00:00',
+			...over
+		});
+		await page.route('**/api/audit/export*', async (route) => {
+			await route.fulfill({
+				json: [
+					entry({ id: 'e1', action: 'invoice.approved' }),
+					entry({
+						id: 'e2',
+						action: 'user.deleted',
+						entity_type: 'auth',
+						entity_id: gone,
+						actor_id: null,
+						actor_email: null
+					})
+				]
+			});
+		});
+		await page.goto('/audit');
+		await page.getByRole('button', { name: 'Run query' }).click();
+		await expect(page.getByTestId('audit-former-member-id')).toHaveText(gone);
+		const approval = page.locator('.grid-container tbody tr', { hasText: 'invoice.approved' });
+		await expect(approval).toContainText('former.member@example.test');
+		await expect(approval.getByTestId('audit-former-member-id')).toHaveCount(0);
+	});
+
 	test('runs a date-range query and sees rows', async ({ page }) => {
 		await page.goto('/audit');
 		await expect(page.locator('h1', { hasText: 'Audit Trail' })).toBeVisible();
