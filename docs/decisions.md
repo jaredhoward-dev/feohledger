@@ -39805,8 +39805,11 @@ ask for the password again.
 
 Decision: switcher, card, picker and blocker links add `resume=1` to a
 `/login` URL. On exactly `/login` with that marker, a stored session whose
-account has loaded against this host is forwarded to the validated
-same-origin `next`, else `/`, after the forced password change.
+account has loaded is forwarded to the validated same-origin `next`, else
+`/`, after the forced password change. The load does not check the
+workspace (the profile call does not read it): the session is this
+origin's own, and every workspace-scoped call refuses one issued for
+another workspace.
 
 Rejected: forwarding every signed-in visit to `/login` (people open it to
 sign in as someone else, and much of the end-to-end suite does).
@@ -40095,3 +40098,94 @@ workspace. None shared the defect. The supplier portal's token already
 carries its tenant.
 
 Tests: `test_forgot_reset_password.py`, `test_tenant_provisioning.py`.
+
+## 755. A push device is registered to one membership at a time (#614 Phase 5; narrows what §751 left open)
+
+A registration belongs to one membership (§725), and a sign-out removes its
+own (§751, §752). A session that expired, was revoked from elsewhere, or
+signed out offline still left its registration behind, and the workspace
+kept pushing notification text to that phone, whoever held it next and
+whichever workspace it had signed in to since.
+
+- `POST /api/notifications/device-token` removes the same
+  `(platform, token)` from every other membership, on any account, in the
+  transaction that stores it.
+- Only that exact pair moves. Another device on the same platform, the same
+  person's other platform, and an equal id on the other platform stay.
+- The response is the same whether or not the device was registered
+  elsewhere. The removal writes no audit row and no log line: where the
+  device was is not the caller's to learn, and a registration in another
+  workspace is not the first workspace's to be told.
+- Holding the device id is the authority. The id is known to the device and
+  the server; pushes go to the device that owns it, never to the caller. A
+  wrong caller costs the device's user one registration, which their app
+  makes again.
+- Registrations of one device are serialised by a transaction-scoped
+  advisory lock on the pair, taken before any row lock. The caller's row and
+  the rows holding the device are then locked together in id order. An ended
+  membership is refused (409 `membership_ended`) before anything is removed.
+- The holders are found by a sequential pass over `memberships` on the
+  stored value. The table has one row per person per workspace and a phone
+  registers at sign-in or when its id rotates; the pass measured about 20 ms
+  at 100,000 rows. No migration.
+
+Rejected: removing the device only from the same account's other
+memberships (a phone that changed hands is the case that matters most);
+stamping the registering session on the entry and clearing it on every
+revoke path (still the fix for a phone that never registers again, and far
+wider: `docs/followups.md`); an audit row in the workspace that lost the
+device (it would tell that workspace its member, or their phone, is in
+another one); an expression index now (a migration for a scan of a small
+table on a rare call).
+
+Consequences: one phone cannot receive two workspaces' pushes at once. The
+app holds one session, so it never did on purpose. A request ending several
+memberships that hold a device, at the instant that device registers, can
+be aborted by the database as a deadlock; nothing is half-written and the
+phone registers again on its next launch. Still open: a phone that never
+registers again after its session ended without a sign-out.
+
+Tests: `test_membership_preferences.py`, `test_logout_push_device.py`.
+
+## 756. An erased person is a former member in every later export, whether or not their account row is still there (#614; closes what §732 and §738 left open on the export)
+
+A workspace's erasure of a person leaves one of two things. An account that
+was the workspace's alone is tombstoned and switched off, and keeps its
+membership row. An account other workspaces use is untouched, and the
+membership is deleted (§732). The roster and the names beside old rows read
+the same for both (§734, §738). A later export by account id did not: the
+first resolved as a member, with the tombstone address, and the second as a
+former member. The difference said whether the person works elsewhere.
+
+- `privacy_export.resolve_subject_id` leaves erased accounts out of its
+  member lookup, by the roster's definition (`member_names.not_erased`:
+  tombstone address and switched off).
+- By id, a non-member resolves on the workspace's own evidence (§732), which
+  now includes a privacy request the workspace itself recorded for that id.
+  An erasure always records one, so a person who did nothing else in the
+  workspace is found in both cases.
+- An erased account that still has its membership row here resolves too, so
+  a repeated erasure reaches whatever an earlier one left on the row.
+- `_plan_user` exports an erased member in the former-member shape. The
+  tombstoned row is not read into the bundle.
+- The address an erasure leaves on an account
+  (`erased+<id>@redacted.invalid`) is the id written another way and is
+  looked up as the id, after a member's own address: a live member given
+  such an address is still found by it.
+
+Rejected: answering "not found" for every erased id (the workspace still
+holds the person's audit rows and must be able to export and erase them);
+resolving a tombstone address only where a tombstoned row exists (the
+address can be built from the id, so it would be the same difference by
+another spelling); a second definition of "erased" for the export.
+
+Consequences: a member who was only deactivated and then given a
+tombstone-shaped address reads as erased, here as on the roster; the two
+marks are all an erasure leaves. The request history is now evidence that a
+workspace holds something of a person, so it must stay undeleted while the
+workspace exists (nothing deletes it today). The erasure itself still
+differs between the two cases in the delegation rows it writes and the
+out-of-office it keeps (`backend/docs/privacy.md`); that is the erasure's
+to close and stays in `docs/followups.md`.
+
+Tests: `test_privacy_two_workspaces.py`.

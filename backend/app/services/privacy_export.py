@@ -331,7 +331,7 @@ async def resolve_subject_id(
         # A MEMBER of this workspace (#614 Phase 2), current or removed: an
         # account whose only tie to it is another workspace's never resolves.
         # An ERASED account is not a member for this purpose (decisions
-        # §NEW-export-1). An erased person whose account was this workspace's
+        # §756). An erased person whose account was this workspace's
         # alone keeps a tombstoned row and its membership; one whose account
         # other workspaces use keeps neither here. Both resolve the same way,
         # as a former member below.
@@ -719,7 +719,7 @@ async def _plan_user(
     # workspace's grants, never another workspace's.
     user = await load_member(control_db, subject_id, organization_id, active_only=False)
     # An erased account is exported as a former member whether or not its row
-    # and membership are still there (decisions §NEW-export-1). What is left
+    # and membership are still there (decisions §756). What is left
     # on a tombstoned row is not the person's data, and reading it would make
     # this bundle differ from the one for an erased person whose account
     # other workspaces use, who has no membership here at all.

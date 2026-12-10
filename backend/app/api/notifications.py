@@ -226,7 +226,7 @@ async def _release_device(
     transaction.
 
     A device is registered to one membership at a time (decisions
-    §NEW-push-1): the phone is in one person's hand and signed in to one
+    §755): the phone is in one person's hand and signed in to one
     workspace, so the registration it makes now ends any it left behind.
     Nothing is returned, logged or audited about the rows touched: which
     other workspace or account held the device is not the caller's to learn,
@@ -261,7 +261,7 @@ async def register_device_token(
     another workspace, and registers again where it signs in.
 
     A device is registered to one membership at a time (decisions
-    §NEW-push-1):
+    §755):
     the same ``(platform, token)`` is removed from every OTHER membership,
     on any account, in this same transaction. A phone that changed workspace
     or changed hands without a clean sign-out stops receiving the previous

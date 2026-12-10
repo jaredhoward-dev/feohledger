@@ -1025,7 +1025,7 @@ async def test_an_export_by_account_id_is_the_same_for_an_erased_sole_and_shared
     each one's export by account id. One account was a's alone and keeps a
     tombstoned row and its membership; the other is still used by b and has
     no membership in a any more. Both are former members to a (decisions
-    §NEW-export-1), and the two answers match field for field."""
+    §756), and the two answers match field for field."""
     await _erased_pair_exports(realdb, bookkeeper, sole_twin)
 
 

@@ -696,7 +696,7 @@ Such a leftover lasts only until the phone registers again, anywhere (next
 paragraph); what remains open is a phone that never registers again, tracked
 in `docs/followups.md`.
 
-**One device, one membership at a time** (decisions §NEW-push-1). A
+**One device, one membership at a time** (decisions §755). A
 registration removes the same `(platform, token)` from every OTHER
 membership, on any account, in the same transaction. A phone that moved to
 another of the person's workspaces, or to another person, without a clean

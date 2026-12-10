@@ -241,7 +241,7 @@ async def _membership_of(realdb, key: str, role: str) -> uuid.UUID:
 async def test_a_device_registered_again_leaves_the_persons_other_workspace(
     realdb, bookkeeper, dispatch
 ):
-    """One phone, one membership at a time (decisions §NEW-push-1): the
+    """One phone, one membership at a time (decisions §755): the
     phone registered in `a`, then signed in to `b` without unregistering.
     `a` no longer holds it, and a's event pushes nothing to it."""
     user_id, membership_a, membership_b = bookkeeper
