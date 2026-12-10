@@ -39,7 +39,7 @@ def _sole_workspace_account(monkeypatch):
     password first (#614 Phase 3, decisions §703), so answer the count."""
     from unittest.mock import AsyncMock
 
-    monkeypatch.setattr("app.api.auth.membership_count", AsyncMock(return_value=1))
+    monkeypatch.setattr("app.api.auth.membership_count_any_state", AsyncMock(return_value=1))
 
 
 def _fake_user(*, mfa_enabled: bool = False):

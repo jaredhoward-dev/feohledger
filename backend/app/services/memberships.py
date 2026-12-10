@@ -148,9 +148,9 @@ class SharedAccountError(Exception):
     person's, shared by every workspace they belong to, so no one workspace's
     admin, SCIM client or IdP may change them. Mapped to a coded 409 by the
     app-wide handler in ``app/main.py``. Raised by
-    :func:`assert_sole_membership`; until Phase 3 creates a second membership
-    it cannot fire, which is the point: Phase 3 fails loudly at each such site
-    instead of silently letting workspace A rewrite an account B relies on.
+    :func:`assert_sole_membership` (any other membership, ended ones
+    included) and :func:`assert_no_membership_in_force_elsewhere` (only one
+    in force in another workspace); which applies where is decisions §762.
     """
 
 
@@ -158,8 +158,17 @@ class SharedAccountError(Exception):
 SHARED_ACCOUNT = "account_shared_with_other_workspaces"
 
 
-async def membership_count(db: AsyncSession, user_id: uuid.UUID) -> int:
-    """How many memberships the account holds, in any state."""
+async def membership_count_any_state(db: AsyncSession, user_id: uuid.UUID) -> int:
+    """How many memberships the account holds, ENDED ONES INCLUDED.
+
+    The count for every question about the account row itself: whether it may
+    be deleted or erased (an ended membership still rests on it), whether a
+    workspace's IdP, SCIM client or partner may act on it, which host its
+    links are built on, what its own session must prove to change it. For
+    "does the person work somewhere else today" use
+    :func:`has_membership_in_force_elsewhere`; the two are separate functions
+    so that a caller picks one on purpose (decisions §762).
+    """
     from sqlalchemy import func
 
     return (
@@ -167,12 +176,45 @@ async def membership_count(db: AsyncSession, user_id: uuid.UUID) -> int:
     ).scalar_one()
 
 
+async def has_membership_in_force_elsewhere(
+    db: AsyncSession, user_id: uuid.UUID, organization_id: uuid.UUID
+) -> bool:
+    """Whether the account has a membership IN FORCE (``is_active``) in a
+    workspace other than ``organization_id``. One a workspace has ended does
+    not count, and neither does the account's membership in
+    ``organization_id`` itself, in force or not."""
+    return (
+        await db.execute(
+            select(Membership.id)
+            .where(
+                Membership.user_id == user_id,
+                Membership.organization_id != organization_id,
+                Membership.is_active.is_(True),
+            )
+            .limit(1)
+        )
+    ).first() is not None
+
+
 async def assert_sole_membership(db: AsyncSession, user_id: uuid.UUID) -> None:
     """Raise :class:`SharedAccountError` unless the account has at most one
-    membership (in any state). Call it before every account-level write a
-    workspace can trigger: email change, admin password reset, account delete,
-    SSO re-link, erasure."""
-    if await membership_count(db, user_id) > 1:
+    membership (in any state). Call it before an account-level write a
+    workspace can trigger that changes how the person signs in or removes
+    the account: email change, admin password reset, account delete, SSO
+    re-link, erasure."""
+    if await membership_count_any_state(db, user_id) > 1:
+        raise SharedAccountError(str(user_id))
+
+
+async def assert_no_membership_in_force_elsewhere(
+    db: AsyncSession, user_id: uuid.UUID, organization_id: uuid.UUID
+) -> None:
+    """Raise :class:`SharedAccountError` when another workspace has the person
+    as a member in force. The rule for a workspace admin's change to the
+    account's display name (decisions §762): a workspace that has ended the
+    person no longer holds the other one to it. The address and the password
+    stay with :func:`assert_sole_membership`."""
+    if await has_membership_in_force_elsewhere(db, user_id, organization_id):
         raise SharedAccountError(str(user_id))
 
 

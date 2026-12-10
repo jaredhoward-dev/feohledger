@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**166 open: 128 (c) · 12 (a) · 26 (b)** — re-derived from the file, never carried
+**167 open: 129 (c) · 12 (a) · 26 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -2236,6 +2236,16 @@ the runbook, no acceptance record on signup).
       field), but the button reads as ready. **Durable fix:** disable Save, or
       show it as loading, until the verdict arrives. **Trigger:** the next
       invoice-modal change.
+- [ ] **(c) A workspace admin's edit of a member's name and address
+      follows a rule that depends on the member's other workspaces.** §703
+      and §762: the name is editable unless another workspace has the person
+      in force, the address and the admin password reset only on an account
+      with no other membership. **Durable fix,** one of: a display name on
+      the membership, so a workspace edits its own and never the account's;
+      or no account-level edit (name, address) by any workspace admin once
+      the member has signed in, so one rule holds for every member.
+      **Trigger:** before accounts shared between two customers' workspaces
+      are in production use.
 
 ## (a) Blocked on external credentials, accounts, or hardware
 

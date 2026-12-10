@@ -88,12 +88,13 @@ from app.services.identity_provisioning import HELD_HERE, email_holder
 from app.services.member_names import not_erased
 from app.services.memberships import (
     add_home_membership,
+    assert_no_membership_in_force_elsewhere,
     assert_sole_membership,
     bind_membership,
     bound_members,
     load_listed_member,
     members_query,
-    membership_count,
+    membership_count_any_state,
     remove_membership,
 )
 from app.services.rate_limit import (
@@ -1506,8 +1507,10 @@ async def update_user(
     # untouched).
     changed_fields = []
     if body.full_name is not None and body.full_name != target.full_name:
-        # The name is the account's, shown in every workspace's audit trail.
-        await assert_sole_membership(db, user_id)
+        # The name is the account's, shown wherever the person works: not
+        # this workspace's to change while another has them as a member in
+        # force. One that ended them does not hold it (decisions §762).
+        await assert_no_membership_in_force_elsewhere(db, user_id, org_id)
         target.full_name = body.full_name
         changed_fields.append("full_name")
     target_email_new: str | None = None
@@ -1516,7 +1519,9 @@ async def update_user(
         if new_email != normalize_email(target.email):
             target_email_new = new_email
             # The address is the ACCOUNT's sign-in name: never one workspace's
-            # to change when others share the account (#614, decisions §698).
+            # to change when the account has any other membership, an ended
+            # one included, since that workspace can reinstate the person
+            # under the address it knows (#614, decisions §698, §762).
             await assert_sole_membership(db, user_id)
             await _refuse_taken_email(db, org_id, new_email, exclude_user_id=user_id)
             # Assigned inside the savepoint below, not here: any query in
@@ -1951,10 +1956,11 @@ async def reset_user_password(
     # ACCOUNT-level action (#614 Security item 5): the password is the
     # account's, so a reset here would also lock the person out of every other
     # workspace they belong to, and the revoke below is account-wide. Refused
-    # when other workspaces share the account (`assert_sole_membership`, coded
-    # 409): the person resets their own password with Forgot password, and
-    # this workspace can still end its own sessions or remove them
-    # (decisions §703).
+    # when the account has any other membership, an ended one included
+    # (`assert_sole_membership`, coded 409; stricter than the rename's rule,
+    # decisions §762, because this replaces the credential): the person
+    # resets their own password with Forgot password, and this workspace can
+    # still end its own sessions or remove them (decisions §703).
     target = await load_listed_member(db, user_id, org_id, active_only=False)
     if target is None:
         # A pending invitation's "reset" re-sends it (decisions §703).
@@ -2396,7 +2402,7 @@ async def delete_user(
     # workspaces removing the same person at once (or an acceptance adding a
     # membership) serialize: the second sees what the first left.
     await _lock_account(db, target.id)
-    shared = await membership_count(db, target.id) > 1
+    shared = await membership_count_any_state(db, target.id) > 1
 
     # Pre-flight safety: refuse if the user is referenced by anything that
     # would be silently orphaned. The admin must reassign references first.
@@ -2646,7 +2652,7 @@ async def bulk_delete_users(
             failed.append(BulkDeleteFailure(user_id=raw_id, reason="forbidden"))
             continue
         await _lock_account(db, target.id)
-        shared = await membership_count(db, target.id) > 1
+        shared = await membership_count_any_state(db, target.id) > 1
 
         conflict = await _user_reference_counts(
             org.db_name, user_uuid, open_records=held.get(user_uuid)

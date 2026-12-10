@@ -61,7 +61,7 @@ from app.services.memberships import (
     bound_members,
     load_listed_member,
     members_query,
-    membership_count,
+    membership_count_any_state,
 )
 from app.services.rate_limit import RateLimitExceeded
 from app.services.session_management import revoke_membership_sessions
@@ -576,7 +576,7 @@ async def _account_is_shared(db: AsyncSession, org: Organization, user: User) ->
     # Locked first, as an acceptance takes the same row before it adds a
     # membership (fraudster review L5): the answer holds to the commit.
     await db.execute(select(User.id).where(User.id == user.id).with_for_update())
-    shared = await membership_count(db, user.id) > 1
+    shared = await membership_count_any_state(db, user.id) > 1
     if shared:
         logger.warning(
             "SCIM left account-level fields unchanged on a shared account: org=%s user=%s",

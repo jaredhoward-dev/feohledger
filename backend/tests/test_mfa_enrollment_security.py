@@ -150,7 +150,7 @@ async def test_first_time_enroll_start_is_frictionless_and_writes_nothing_to_the
     # A sole-workspace account: a shared one takes the password first (§703).
     with (
         patch("app.api.auth.settings.mfa_enabled", True),
-        patch("app.api.auth.membership_count", AsyncMock(return_value=1)),
+        patch("app.api.auth.membership_count_any_state", AsyncMock(return_value=1)),
     ):
         resp = await enroll_mfa_start(user=user, db=_passkey_db())
 

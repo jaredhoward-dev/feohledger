@@ -486,9 +486,12 @@ themselves (`api/auth._may_change_account_profile`, [decisions.md](decisions.md)
 
 Three choices in that table:
 
-- **"More than one membership" counts ended ones** (`membership_count`, any
-  state). A workspace the person left still reads the account's name for its
-  old rows, so a change still reaches it.
+- **"More than one membership" counts ended ones**
+  (`membership_count_any_state`). A workspace the person left still reads the
+  account's name for its old rows, so a change still reaches it. A workspace
+  admin's rename is held to a different question, whether another workspace
+  has the person in force (`has_membership_in_force_elsewhere`, decisions
+  §762); the two are separate functions on purpose.
 - **An identity-provider session gets one answer on every account.** Such a
   session is established on the workspace's say-so, not the person's. If it
   were allowed on a sole account and refused on a shared one,

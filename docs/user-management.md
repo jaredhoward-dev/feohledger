@@ -460,8 +460,20 @@ SCIM deprovisioning) ends their membership here only: their account, their
 other workspaces and their sessions there are untouched, and only this
 workspace's sessions end. If this was the workspace the account was created
 in, the account is re-homed to its oldest other workspace. Their address,
-name and password are theirs: changing them, or an admin password reset, is
-refused `409 account_shared_with_other_workspaces` (they use Forgot password).
+name and password are theirs, and a workspace admin's change is refused
+`409 account_shared_with_other_workspaces` under one of two rules
+(decisions §762):
+
+- **Name** (`PATCH /api/admin/users/{id}`, `full_name`): refused while
+  another workspace has the person as a member **in force**. A workspace that
+  has ended the person does not hold this one to it, so the rename goes
+  through once this is the only membership in force.
+- **Address** (the same route, `email`) and **admin password reset**
+  (`POST /api/admin/users/{id}/reset-password`): refused while the account
+  has **any** other membership, an ended one included. Both change how the
+  person signs in, and a workspace that ended the person can reinstate them
+  under the address it knows; the person changes these themselves (Forgot
+  password for the password).
 
 ### Independent admins and suspended settings
 

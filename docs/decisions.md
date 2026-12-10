@@ -40475,3 +40475,58 @@ Rejected: refusing the re-send for such an account (the partner would learn
 the same thing from the refusal).
 
 Tests: `backend/tests/test_workspace_owner.py`.
+
+## 762. A workspace admin's rename is refused only while another workspace has the person in force; the address and the password reset keep the any-state rule, and the two questions are two functions (#614; amends §703, leaves §757 and §761 as they are)
+
+§703 refuses a workspace admin's change to a member's display name or address,
+and an admin password reset, with `409 account_shared_with_other_workspaces`
+whenever the account has more than one membership. The count
+(`membership_count`) took memberships in any state, so a person another
+workspace had already ended could not have a misspelt name corrected by the
+one workspace they work in, for good.
+
+- **Name** (`PATCH /api/admin/users/{id}`, `full_name`): refused while
+  another workspace has the person as a member in force
+  (`memberships.assert_no_membership_in_force_elsewhere`). An ended
+  membership elsewhere does not hold this workspace to it; if that workspace
+  reinstates the person, the refusal returns.
+- **Address** (the same route, `email`): unchanged, refused on any other
+  membership, ended ones included (`assert_sole_membership`). The address is
+  how the account signs in and how the other workspace knows the person. An
+  ended membership keeps its roles and can be reinstated by that workspace's
+  admin or its directory, so the address stays the person's to change for as
+  long as such a row exists.
+- **Admin password reset**: unchanged, on the same any-state rule. The route
+  clears the password, voids every outstanding link of the account and ends
+  every session of the account, none of which is one workspace's while
+  another holds a membership row.
+- **Two functions, no flag.** `membership_count` is now
+  `membership_count_any_state`, and the new question is
+  `has_membership_in_force_elsewhere(db, user_id, organization_id)`. Every
+  other caller keeps the any-state count, each for a reason of its own:
+  deleting or erasing the account (an ended membership still rests on the
+  row), leaving (the account is re-homed to what remains), SCIM and the
+  identity provider's re-link, the partner's owner re-send (§761), which
+  host a forgot-password link is built on, the first second factor, and the
+  person's own profile edit (§757, which is about what the person's own
+  session must prove, not about what an admin may do).
+
+Rejected:
+
+- *A `state=` argument on one function.* A default picks a meaning for a
+  caller who did not think about it, and the two questions have different
+  inputs (the in-force one needs the asking workspace).
+- *Moving every caller to "in force".* Deleting an account because its other
+  memberships are ended would take those workspaces' rows with it.
+- *The in-force rule for the address too.* See the address bullet.
+- *A display name per membership*, or *no account-level edit by any
+  workspace admin once the member has signed in*. Either would give one rule
+  for every member where today's depends on the member's other workspaces.
+  Both are larger changes, tracked in `docs/followups.md`.
+
+Consequences: the admin Users screen shows the same refusal text as before;
+a rename meets it less often. A rename by this workspace's admin is read by
+a workspace that ended the person, in its old rows, as the person's own
+rename would be.
+
+Tests: `backend/tests/test_shared_account_guard.py`.

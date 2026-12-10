@@ -76,7 +76,12 @@ from app.services import email_budget, membership_invitations, partner_staff, wo
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.billing.entitlements import live_plan_codes
 from app.services.email_adapters import EmailMessage
-from app.services.memberships import list_members, load_member, membership_count, membership_in
+from app.services.memberships import (
+    list_members,
+    load_member,
+    membership_count_any_state,
+    membership_in,
+)
 from app.services.partner_capability import child_limit_reached, effective_child_limit
 from app.services.partner_link_notices import (
     notify_partner_admins_owner_named,
@@ -1166,7 +1171,8 @@ async def resend_child_owner_invitation(
         # (another workspace's sign-in page may have issued one) and nobody
         # needs a new password: they are told where to sign in.
         fresh_account = (
-            account.hashed_password is None and await membership_count(db, account.id) <= 1
+            account.hashed_password is None
+            and await membership_count_any_state(db, account.id) <= 1
         )
         if fresh_account:
             # Earlier links die first: only the newest one works.

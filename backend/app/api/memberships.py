@@ -56,7 +56,11 @@ from app.services.admin_lockout import (
     role_names_for,
 )
 from app.services.audit_dispatch import record_auth_audit_or_raise
-from app.services.memberships import active_memberships, membership_count, remove_membership
+from app.services.memberships import (
+    active_memberships,
+    membership_count_any_state,
+    remove_membership,
+)
 from app.services.rate_limit import check_rate_limit
 from app.services.session_management import revoke_membership_sessions
 from app.tenant import get_tenant
@@ -240,7 +244,7 @@ async def leave_workspace(
         raise HTTPException(
             status_code=409, detail=workspace_owner.protected_detail(self_target=True)
         ) from None
-    if await membership_count(db, user_id) <= 1:
+    if await membership_count_any_state(db, user_id) <= 1:
         raise HTTPException(
             status_code=409,
             detail=coded_refusal(

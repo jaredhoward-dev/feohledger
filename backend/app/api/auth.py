@@ -93,7 +93,7 @@ from app.services.memberships import (
     active_memberships,
     bind_membership,
     membership_by_id,
-    membership_count,
+    membership_count_any_state,
 )
 from app.services.rate_limit import (
     EMAIL_OTP_PER_ACCOUNT_PER_HOUR,
@@ -1171,7 +1171,7 @@ async def _issue_and_send_reset(
         # account's, so its link is the platform's. A sole account keeps its
         # workspace's own host, as before. Counted here, off the response
         # path, like everything else only a matching address does.
-        platform_host = await membership_count(db, user_id) > 1
+        platform_host = await membership_count_any_state(db, user_id) > 1
     if org is None:
         return
     try:
@@ -1877,7 +1877,7 @@ async def _require_mfa_step_up(
     # been signed in by one workspace's own identity provider: it takes the
     # account's own proof too (the password), not the session alone (#614
     # Phase 3, decisions §703).
-    if not has_live_factor and await membership_count(db, user.id) <= 1:
+    if not has_live_factor and await membership_count_any_state(db, user.id) <= 1:
         return
     await _throttle_step_up(user)
     if await _step_up_satisfied(db, user, body, operation=operation, rp=rp):
@@ -3155,7 +3155,7 @@ async def _may_change_account_profile(db: AsyncSession, user: User) -> bool:
     method = await _recorded_sign_in_method(user)
     if not is_own_proof_method(method):
         return False
-    if await membership_count(db, user.id) <= 1:
+    if await membership_count_any_state(db, user.id) <= 1:
         return True
     return await _own_proof_in_force(db, user, method)
 

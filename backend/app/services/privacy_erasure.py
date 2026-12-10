@@ -122,7 +122,7 @@ from app.models.vendor_change_request import VendorChangeRequest
 from app.models.vendor_user import VendorUser
 from app.models.webauthn_credential import WebAuthnCredential
 from app.services import invoice_objects
-from app.services.memberships import membership_count, membership_in, remove_membership
+from app.services.memberships import membership_count_any_state, membership_in, remove_membership
 from app.services.privacy_documents import (
     DELETE,
     KIND_CHAT_ATTACHMENT,
@@ -1047,7 +1047,7 @@ async def erase_user(
             result=result,
             now=now,
         )
-    shared = await membership_count(control_db, subject_id) > 1
+    shared = await membership_count_any_state(control_db, subject_id) > 1
 
     # Not the owner of THIS workspace: ownership is transferred first
     # (decisions §703, Owner model). Nor, by anyone else's act, the claimant
