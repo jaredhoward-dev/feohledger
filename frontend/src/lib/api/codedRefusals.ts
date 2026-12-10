@@ -402,7 +402,9 @@ const OPEN_RECORD_KEYS: Record<OpenRecordKind, MessageKey> = {
 	open_payment_runs: 'refusal.openRecords.openPaymentRuns',
 	open_expenses: 'refusal.openRecords.openExpenses',
 	open_requisitions: 'refusal.openRecords.openRequisitions',
-	open_vendor_reviews: 'refusal.openRecords.openVendorReviews'
+	open_vendor_reviews: 'refusal.openRecords.openVendorReviews',
+	recurring_templates: 'refusal.openRecords.recurringTemplates',
+	open_intake_requests: 'refusal.openRecords.openIntakeRequests'
 };
 
 /** The kinds of open record that still name a person, each with its count. */
@@ -1115,6 +1117,10 @@ const BUILDERS: Record<string, Builder> = {
 	// session the account's own password did not establish (decisions
 	// §721); the person's own export and erasure answer it too.
 	account_proof_required: fixed('refusal.accountProofRequired'),
+	// `api/auth.py::MFA_ENROLL_SIGN_IN_AGAIN` — a first second factor asked
+	// for by a session that has not answered the mailed sign-in code, on an
+	// account a second factor is required of.
+	mfa_enroll_sign_in_again: fixed('refusal.mfaEnrollSignInAgain'),
 	// `api/account_privacy.py` — the person's own export and erasure (#614
 	// Phase 5). The profile card lists an erasure's blockers itself
 	// (`params.blockers`); this is the sentence for anywhere else.

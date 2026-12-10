@@ -53,7 +53,10 @@
 		open_payment_runs: 'workspaces.account.blocker.openPaymentRuns',
 		open_expenses: 'workspaces.account.blocker.openExpenses',
 		open_requisitions: 'workspaces.account.blocker.openRequisitions',
-		open_vendor_reviews: 'workspaces.account.blocker.openVendorReviews'
+		open_vendor_reviews: 'workspaces.account.blocker.openVendorReviews',
+		// Standing references on a live row (decisions §767).
+		recurring_templates: 'workspaces.account.blocker.recurringTemplates',
+		open_intake_requests: 'workspaces.account.blocker.openIntakeRequests'
 	} as const;
 
 	/** Whether any blocker is an open record: those have their own way out. */

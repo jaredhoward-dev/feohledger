@@ -1906,6 +1906,9 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 			'ACCOUNT_PROOF_REQUIRED = "account_proof_required"'
 		);
 		expect(backendSource('api/auth.py')).toContain('WORKSPACE_REQUIRED = "workspace_required"');
+		expect(backendSource('api/auth.py')).toContain(
+			'MFA_ENROLL_SIGN_IN_AGAIN = "mfa_enroll_sign_in_again"'
+		);
 		expect(backendSource('api/account_privacy.py')).toContain(
 			'ACCOUNT_ERASURE_BLOCKED = "account_erasure_blocked"'
 		);
@@ -1916,6 +1919,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		for (const code of [
 			'membership_ended',
 			'account_proof_required',
+			'mfa_enroll_sign_in_again',
 			'workspace_required',
 			'account_erasure_blocked',
 			'account_export_unrecorded',

@@ -24,7 +24,9 @@ export const OPEN_RECORD_KINDS = [
 	'open_payment_runs',
 	'open_expenses',
 	'open_requisitions',
-	'open_vendor_reviews'
+	'open_vendor_reviews',
+	'recurring_templates',
+	'open_intake_requests'
 ] as const;
 export type OpenRecordKind = (typeof OPEN_RECORD_KINDS)[number];
 
