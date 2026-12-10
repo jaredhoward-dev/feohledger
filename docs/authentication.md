@@ -316,14 +316,16 @@ the page:
 | one workspace | its sign-in page (above) | `[]` |
 | several, and **no** second factor | `null` | each workspace the password opens, oldest membership first, at most 50 |
 | several, and TOTP or a passkey | `null` | `[]` |
+| several, and one of them requires a second factor | `null` | `[]` |
 
-"The password opens" leaves out a workspace that requires a second factor of
-its members or has closed password sign-in for single sign-on: the password
-alone does not get in there, so the password alone does not name it. An
-account with a second factor is shown nothing on the password alone, exactly as
-before the picker: the person chose not to let a password speak for the
-account, and the list of an accounting firm's clients is what a stolen password
-should not buy. They sign in on a workspace's own page, or ask for their
+"The password opens" leaves out a workspace that has closed password sign-in
+for single sign-on: the password alone does not get in there, so the password
+alone does not name it. When any of the account's workspaces requires a second
+factor of its members, that is required of the account on every page
+(§ Org enforcement, decisions §768), so the password alone opens none of
+them and names none. An account with a second factor is shown nothing on the
+password alone, exactly as before the picker: the person chose not to let a
+password speak for the account. They sign in on a workspace's own page, or ask for their
 workspaces by email (`POST /api/workspace-lookup`, which mails every one).
 Links in the list are on the platform host (`api/auth.workspace_sign_in_url`,
 see § Your workspaces). Each entry carries the workspace's `slug`, for a client
@@ -870,7 +872,7 @@ window from now. It refuses:
 | Answer | When |
 |---|---|
 | `401 Session has ended` | The token has no `jti`; its `org` is not the account's; the session is no longer tracked (revoked, evicted, logged out, pruned); or it is past `sxp`. A blocklisted token or a deactivated account never reaches the route (`get_authenticated_user`). |
-| `403 session_renewal_refused` (`params.reason`) | `client_changed`: the request's client class (browser family plus OS / device class) does not match the keyed digest recorded at sign-in; `client_unverifiable`: none was recorded (a session from before the digest existed). Otherwise a sign-in now would not grant this session: `password_sign_in_closed` (it signed in with a password and the org has since closed password sign-in), `second_factor_required` (it signed in with a password alone and the platform switch is on while the org requires MFA or the account has TOTP or a passkey), or `sso_sign_in_unavailable` (it signed in through OIDC or SAML and that protocol is switched off, replaced, no longer resolves, or not on the plan — `services/sso.sso_sign_in_available`). The current token stays valid until its own `exp`. |
+| `403 session_renewal_refused` (`params.reason`) | `client_changed`: the request's client class (browser family plus OS / device class) does not match the keyed digest recorded at sign-in; `client_unverifiable`: none was recorded (a session from before the digest existed). Otherwise a sign-in now would not grant this session: `password_sign_in_closed` (it signed in with a password and the org has since closed password sign-in), `second_factor_required` (it signed in with a password alone and the platform switch is on while any workspace the account belongs to requires MFA, decisions §768, or the account has TOTP or a passkey), or `sso_sign_in_unavailable` (it signed in through OIDC or SAML and that protocol is switched off, replaced, no longer resolves, or not on the plan — `services/sso.sso_sign_in_available`). The current token stays valid until its own `exp`. |
 | `429` | More than 12 renewals a minute for the account (charged only to requests from the session's own client), or more than 12 refused renewal attempts a minute from one IP. |
 
 Before handing out the token the route records the new expiry in the session's
@@ -3337,7 +3339,7 @@ Every step-up check is **throttled and audited**: 5 attempts per minute keyed on
 
 Both surfaces funnel through one helper each (`api/auth._audit_mfa_event`, `api/portal_auth._audit_portal_mfa_event`) so the shape can't drift: `actor_id` and `entity_id` are both the account, `entity_type` is `auth`, and `details` is a small dict of fixed literals. A vendor user with no `organization_id` (a legacy portal row) has no tenant DB to route to, so its row is skipped rather than failing the request. Regression coverage: `backend/tests/test_mfa_enrollment_audit.py`, which asserts the details of every one of these rows against the credential that produced it and reads one back out of a real tenant `audit_log` end to end.
 
-`/mfa/disable` rides the same three-proof gate: password, a code from the authenticator being turned off, or a passkey assertion (`operation=totp_disable`). It used to be password-only, which left an SSO-only account unable to disable its own TOTP. A stolen session still can't silently strip MFA off, and if the org enforces MFA, disable is blocked outright.
+`/mfa/disable` rides the same three-proof gate: password, a code from the authenticator being turned off, or a passkey assertion (`operation=totp_disable`). It used to be password-only, which left an SSO-only account unable to disable its own TOTP. A stolen session still can't silently strip MFA off, and while a second factor is required of the account (by any workspace it belongs to, § Org enforcement), disable is blocked outright, as is removing the last passkey.
 
 **The supplier portal has no passkey step-up.** `WebAuthnCredential` hangs off a control-plane `users.id` and `VendorUser` is tenant-scoped, so a portal user has no passkey to assert with; `/portal/auth/mfa/*` remains password-or-TOTP-code only. Adding portal passkeys would need a tenant-scoped credential table and is not part of this change.
 
@@ -3348,6 +3350,23 @@ Both surfaces funnel through one helper each (`api/auth._audit_mfa_event`, `api/
 - Every user without `mfa_enabled` is gated. They can complete one email-OTP login but are routed straight to `/profile` to enroll TOTP.
 - Per-user disable is blocked — if you don't want enforcement, turn off the org setting first.
 - New users (including SCIM-provisioned ones) follow the same gate.
+
+**The requirement applies to the account, wherever it signs in** (decisions §768). The password, the authenticator and the passkeys belong to the account, and one account can be a member of several workspaces, so a second factor is required of an account when ANY workspace it holds an active membership in requires one (`services/account_second_factor.account_requires_second_factor`; an ended membership and a pending invitation do not count). Every reader of the setting for a password credential asks that one function:
+
+| Where | What happens when a second factor is required of the account |
+|---|---|
+| Password sign-in on any of its workspaces' pages | The challenge. With no factor yet: the mailed code, then `/profile` to enrol (`must_enroll: true` in the response) |
+| The list a sign-in on the wrong page answers with | No workspace is named (`params.workspaces: []`) |
+| `POST /api/auth/session/renew` on a password-only session | `403 session_renewal_refused`, `reason: second_factor_required` |
+| The account's own proof (§ What a session may change of the account, the workspace list, account export and erasure, account-wide sign-out) | A password-only session does not count |
+| `POST /api/auth/mfa/disable`, `DELETE /api/auth/mfa/passkey/{id}` for the last factor | `400`, "A second factor is required for this account, so the last one can't be removed." |
+| `POST /api/auth/mfa/enroll`, `/mfa/passkey/register` and their `/verify` for a FIRST factor | A session that has not passed the sign-in challenge gets `403 mfa_enroll_sign_in_again`; the next password sign-in asks for the mailed code, and that session enrols |
+
+- **Nothing names the workspace that requires it.** The person is told, after proving the password, that a second factor is required of the account. A workspace's audit row for a sign-in challenge records its own setting (`must_enroll`) and the methods offered, as before.
+- **Turning the requirement on changes how members sign in to their other workspaces too** (a mailed code until they enrol, then their factor). It asks more of a person, never less.
+- **The first factor.** A session the account's own password opened enrols with nothing more asked, on a sole and a shared account alike; where a second factor is required it must have passed the sign-in challenge. A session a workspace's identity provider opened enrols freely on an account only that workspace uses, needs the account's password on a shared one (§703), and on a shared account a second factor is required of is told to sign in with the password (the same `mfa_enroll_sign_in_again`, answered only after the password verified). The rule is read again when the enrolment completes, and a refused completion drops the pending candidate.
+- **On upgrade** nothing is migrated. An account with a factor notices nothing; a password-only session on an account now covered stops at its next renewal and signs in again with the mailed code.
+- Tests: `backend/tests/test_second_factor_binds_account.py`.
 
 ### What stays where
 
@@ -3871,8 +3890,14 @@ broken by renaming the real one.
 
 ### A shared account without a password and a first second factor
 
-Enrolling the first TOTP or passkey on an account several workspaces share
-asks for the account's password (decisions §703). An account with no password
-(created by SSO or SCIM in its home workspace) cannot pass that, so enrolment
-is refused (fail-closed). The way forward: set a password with Forgot
-password on the workspace's sign-in page, then enrol.
+Enrolling the first TOTP or passkey from a session a workspace's identity
+provider opened, on an account several workspaces share, asks for the
+account's password (decisions §703). An account with no password (created by
+SSO or SCIM in its home workspace) cannot pass that, so enrolment is refused
+(fail-closed). Such a member is not locked out of anything: single sign-on
+does not ask for the platform's second factor. The way forward: set a
+password with Forgot password on the workspace's sign-in page, sign in with
+it, then enrol. Where a second factor is required of the account (decisions
+§768), that password sign-in asks for the code mailed to the account first,
+and the session it opens enrols. A session the account's own password opened
+is asked for nothing more.
