@@ -429,7 +429,17 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
         l.payQueueDiscount(_money(item.discountAmountDisplay!, item.currency)),
     ];
 
+    final canToggle = _canManage && selectable;
+    // ONE node for the row, and it is the selection control: excludeSemantics
+    // drops the Checkbox (and the ListTile's tap) with the rest, so the row's
+    // own node carries the checked state and the toggle, as InvoiceListTile
+    // does. Without them a screen-reader user heard the row as text and could
+    // not select a payment.
     final row = Semantics(
+      container: true,
+      checked: _canManage ? selected : null,
+      enabled: _canManage ? selectable : null,
+      onTap: canToggle ? () => store.toggleSelection(item) : null,
       label:
           '${item.vendorName}, '
           '${_money(item.amountDisplay, item.currency)}, '
@@ -501,9 +511,7 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
                   // picker — offering four options where the backend accepts
                   // one is offering a choice that doesn't exist.
                   if (_canManage && selectable && pinnedMethod != null)
-                    _pinnedMethodChip(pinnedMethod)
-                  else if (_canManage && selectable && selected)
-                    _methodDropdown(item),
+                    _pinnedMethodChip(pinnedMethod),
                 ],
               ),
               if (rescheduledText != null)
@@ -528,17 +536,31 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
         ),
         // Blocked rows stay visible and readable — an operator has to see WHAT
         // is blocked to go and clear it — they just aren't selectable.
-        onTap: _canManage && selectable
-            ? () => store.toggleSelection(item)
-            : null,
+        onTap: canToggle ? () => store.toggleSelection(item) : null,
       ),
     );
-    // The record action sits OUTSIDE the row's merged announcement: inside an
-    // `excludeSemantics` it would be unreachable to a screen reader.
-    if (!AuthStore.instance.canRecordExternalPayment) return row;
+    // The rail picker and the record action sit OUTSIDE the row's merged
+    // announcement: inside an `excludeSemantics` a screen reader can't reach
+    // them (the picker used to sit in the row's subtitle, unreachable).
+    final picker = canToggle && pinnedMethod == null && selected;
+    final record = AuthStore.instance.canRecordExternalPayment;
+    if (!picker && !record) return row;
     return Column(
       mainAxisSize: MainAxisSize.min,
-      children: [row, _recordAction(item)],
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row,
+        if (picker)
+          Padding(
+            // Under the row's text, past the checkbox column.
+            padding: const EdgeInsets.fromLTRB(72, 0, 16, 4),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: _methodDropdown(item),
+            ),
+          ),
+        if (record) _recordAction(item),
+      ],
     );
   }
 
@@ -655,7 +677,6 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
       label: l.payMethodLabel(item.invoiceNumber),
       child: DropdownButton<PaymentMethod>(
         value: store.methodFor(item),
-        isDense: true,
         underline: const SizedBox.shrink(),
         items: PaymentMethod.values
             .map(

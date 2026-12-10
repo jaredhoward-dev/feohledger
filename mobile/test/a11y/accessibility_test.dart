@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:ui' show Tristate;
+import 'dart:ui' show CheckedState, Tristate;
 
 import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:material_ui/material_ui.dart';
@@ -1475,6 +1475,78 @@ void main() {
     });
   });
 
+  group('namedTapTargetGuideline: a dropped selection control', () {
+    Widget row({bool? checked, VoidCallback? onTap, bool enabled = true}) =>
+        _host(ListView(children: [
+          Semantics(
+            container: true,
+            label: 'Acme Supplies, \$1,500.00, INV-1',
+            checked: checked,
+            onTap: onTap,
+            excludeSemantics: true,
+            child: ListTile(
+              leading: Checkbox(
+                value: false,
+                onChanged: enabled ? (_) {} : null,
+              ),
+              title: const Text('Acme Supplies'),
+            ),
+          ),
+        ]));
+
+    testWidgets('fails a row that hides its checkbox and stands in for none',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(row());
+      final result = await namedTapTargetGuideline.evaluate(tester);
+      expect(result.passed, isFalse);
+      expect(result.reason, contains('Checkbox'));
+      handle.dispose();
+    });
+
+    testWidgets('fails a row that states the selection but cannot toggle it',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(row(checked: false));
+      final result = await namedTapTargetGuideline.evaluate(tester);
+      expect(result.passed, isFalse);
+      expect(result.reason, contains('no tap action'));
+      handle.dispose();
+    });
+
+    testWidgets('passes a row carrying checked and the toggle', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(row(checked: false, onTap: () {}));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
+      handle.dispose();
+    });
+
+    testWidgets('passes a disabled checkbox whose row states it',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(row(checked: false, enabled: false));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
+      handle.dispose();
+    });
+
+    testWidgets('fails a picker inside a merged row', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_host(Semantics(
+        label: 'row',
+        excludeSemantics: true,
+        child: DropdownButton<int>(
+          value: 1,
+          items: const [DropdownMenuItem(value: 1, child: Text('One'))],
+          onChanged: (_) {},
+        ),
+      )));
+      final result = await namedTapTargetGuideline.evaluate(tester);
+      expect(result.passed, isFalse);
+      expect(result.reason, contains('DropdownButton'));
+      handle.dispose();
+    });
+  });
+
   group('PaymentQueueScreen', () {
     setUp(() {
       PaymentQueueStore.instance.reset();
@@ -1673,6 +1745,91 @@ void main() {
           findsOneWidget);
       handle.dispose();
     });
+    testWidgets(
+        'a selectable row is ONE node that states and toggles its selection, '
+        'and the rail picker it reveals is reachable', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.binding.setSurfaceSize(const Size(800, 1400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      http.Response j(Object body) => http.Response(jsonEncode(body), 200,
+          headers: {'content-type': 'application/json'});
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          final path = req.url.path;
+          if (path == '/api/auth/login') return j({'access_token': 'tok'});
+          if (path.endsWith('/auth/me')) {
+            return j({
+              'id': 'u1',
+              'email': 'demo@acme.com',
+              'full_name': 'Demo User',
+              'organization_id': 'org1',
+              'roles': ['ap_manager'],
+            });
+          }
+          if (path.endsWith('/payments/queue')) {
+            return j({
+              'items': [
+                {
+                  'id': '1',
+                  'invoice_number': 'INV-1',
+                  'vendor_name': 'Acme Supplies',
+                  'amount': 1500.0,
+                  'currency': 'USD',
+                  'due_date': '2026-02-01',
+                  'status': 'approved',
+                  'is_overdue': false,
+                  'discount_eligible': false,
+                  'blocked': false,
+                  'blocked_reason': null,
+                  'required_method': null,
+                },
+              ],
+              'total': 1,
+            });
+          }
+          if (path.endsWith('/payments/summary')) {
+            return j({
+              'total_paid': 0.0,
+              'total_pending': 0.0,
+              'payment_count': 0,
+              'total_rebates': 0.0,
+              'queue_count': 1,
+            });
+          }
+          return j({'items': [], 'total': 0});
+        }),
+      );
+      await AuthStore.instance.login('demo@acme.com', 'demo', 'acme');
+
+      await tester.pumpWidget(_screenHost(const PaymentQueueScreen()));
+      await _pumpUntil(tester, find.text('Acme Supplies'));
+
+      // What is being selected, in the row's one announcement.
+      final row = find.bySemanticsLabel(RegExp(r'^Acme Supplies, .*INV-1'));
+      expect(row, findsOneWidget);
+      var data = tester.getSemantics(row).getSemanticsData();
+      expect(data.flagsCollection.isChecked, CheckedState.isFalse);
+      expect(data.hasAction(SemanticsAction.tap), isTrue);
+      expect(tester.getSize(row).height, greaterThanOrEqualTo(48));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
+
+      // The screen reader's tap is the row's own: it selects the payment.
+      tester.semantics
+          .tap(find.semantics.byLabel(RegExp(r'^Acme Supplies, .*INV-1')));
+      await tester.pump();
+      expect(PaymentQueueStore.instance.isSelected('1'), isTrue);
+      data = tester.getSemantics(row).getSemanticsData();
+      expect(data.flagsCollection.isChecked, CheckedState.isTrue);
+
+      // The rail picker it reveals is its own node, outside the row's.
+      expect(find.bySemanticsLabel(RegExp('INV-1')), findsNWidgets(2));
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+      handle.dispose();
+    });
+
     testWidgets(
         'a run row keeps its "Run actions" menu reachable beside its merged '
         'announcement', (tester) async {

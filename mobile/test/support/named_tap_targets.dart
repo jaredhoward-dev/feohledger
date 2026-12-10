@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/rendering.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 
 /// Every control a screen reader can land on is ONE node that both names
 /// itself and does what it says (#846).
@@ -24,6 +25,21 @@ import 'package:flutter_test/flutter_test.dart';
 ///
 /// The fix for any of them is `LabelledIconButton`
 /// (`lib/widgets/labelled_icon_button.dart`), or the same single-node shape.
+///
+/// And, from the widget tree, on a [Checkbox], [Switch] or [Radio] (the ones
+/// inside a `CheckboxListTile` / `SwitchListTile` included) whose semantics an
+/// ancestor drops (`Semantics(excludeSemantics: true)` or [ExcludeSemantics]),
+/// when the node a screen reader lands on in its place does not stand in for
+/// it: that node must expose the control's `checked` / `toggled` state and,
+/// while the control is enabled, its tap. Otherwise the row reads as text and
+/// the control is unreachable: the payment queue's rows hid their selection
+/// checkbox this way, and none of the checks above saw it, because a row
+/// that is not marked a button with no tap action breaks none of them. The
+/// fix is the invoice tile's shape: the row's own `Semantics` carries
+/// `checked:` and `onTap:`. Controls in an offstage subtree (a hidden tab)
+/// are not checked; nothing reaches them. A [DropdownButton] under such an
+/// ancestor always fails: a row cannot carry a choice of several values (the
+/// payment queue's rail picker sat in the same merged row).
 class NamedTapTargetGuideline extends AccessibilityGuideline {
   const NamedTapTargetGuideline();
 
@@ -38,7 +54,90 @@ class NamedTapTargetGuideline extends AccessibilityGuideline {
     for (final view in tester.binding.renderViews) {
       result += _traverse(view.owner!.semanticsOwner!.rootSemanticsNode!);
     }
+    return result + _excludedToggles();
+  }
+
+  /// The toggle check described on the class.
+  Evaluation _excludedToggles() {
+    var result = const Evaluation.pass();
+    final toggles = find.byWidgetPredicate(
+      (w) => w is Checkbox || w is Switch || w is Radio || w is DropdownButton,
+    );
+    for (final element in toggles.evaluate()) {
+      final control = element.widget;
+      Element? excluder;
+      element.visitAncestorElements((ancestor) {
+        final w = ancestor.widget;
+        if ((w is Semantics && w.excludeSemantics) ||
+            (w is ExcludeSemantics && w.excluding)) {
+          excluder = ancestor;
+          return false;
+        }
+        return true;
+      });
+      final dropping = excluder;
+      // Not dropped: the control is its own node, and the checks above see
+      // it like any other.
+      if (dropping == null) continue;
+
+      final name = control.runtimeType;
+      // A choice of several values has no state a row could carry for it.
+      if (control is DropdownButton) {
+        result += Evaluation.fail(
+          '$name is hidden from screen readers by an ancestor '
+          '${dropping.widget.runtimeType} that drops its semantics; no row '
+          'can stand in for a picker. Move it outside the merged node.',
+        );
+        continue;
+      }
+      final node = _landingNode(dropping.renderObject);
+      if (node == null) {
+        result += Evaluation.fail(
+          '$name under ${dropping.widget.runtimeType}: its semantics are '
+          'dropped and no node stands in for it.',
+        );
+        continue;
+      }
+      final data = node.getSemanticsData();
+      final flags = data.flagsCollection;
+      final statesIt =
+          flags.isChecked != ui.CheckedState.none ||
+          flags.isToggled != ui.Tristate.none;
+      final enabled = switch (control) {
+        Checkbox(:final onChanged) => onChanged != null,
+        Switch(:final onChanged) => onChanged != null,
+        Radio(:final enabled) => enabled ?? true,
+        _ => true,
+      };
+      final tappable = data.hasAction(ui.SemanticsAction.tap);
+      if (!statesIt || (enabled && !tappable)) {
+        result += Evaluation.fail(
+          '$name is hidden from screen readers by an ancestor that drops its '
+          'semantics, and the node read in its place ("${data.label}") '
+          '${statesIt ? '' : 'exposes no checked / toggled state'}'
+          '${!statesIt && enabled && !tappable ? ' and ' : ''}'
+          '${enabled && !tappable ? 'carries no tap action' : ''}. '
+          'Give that Semantics `checked:` (or `toggled:`) and `onTap:`, as '
+          'InvoiceListTile does.',
+        );
+      }
+    }
     return result;
+  }
+
+  /// The node a screen reader lands on for [render]'s subtree: the nearest
+  /// render object at or above it that owns a semantics node, lifted past
+  /// nodes merged into their parent. `null` with semantics off.
+  static SemanticsNode? _landingNode(RenderObject? render) {
+    RenderObject? current = render;
+    while (current != null && current.debugSemantics == null) {
+      current = current.parent;
+    }
+    var node = current?.debugSemantics;
+    while (node != null && node.isMergedIntoParent) {
+      node = node.parent;
+    }
+    return node;
   }
 
   Evaluation _traverse(SemanticsNode node) {
