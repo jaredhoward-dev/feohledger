@@ -306,12 +306,13 @@ through `ui/LinkedMessage.svelte`; fragmenting it into `…Pre`/`…Post` entrie
 fixes the link order and cannot be translated (`frontend/docs/i18n.md` § A
 sentence with a link inside it).
 
-**The landing pages' body copy is English too** (`lib/marketing/landingPages.ts`,
-rendered `lang="en"` by `marketing/LandingArticle.svelte` with a localized
-"this page is in English" notice; `docs/decisions.md` §711). It is draft copy
-for English searches; translating it once approved is in `docs/followups.md`.
-Their header, footer, call to action and meta tags for the home and pricing
-pages are catalogued in all six locales like any other UI.
+**The landing pages' copy is NOT an exception** (`docs/decisions.md` §716):
+`lib/marketing/landingPages.ts` holds only each page's shape, and every word is
+a `marketing.landing.*` key in the `marketing` slice, in all six locales, like
+the home and pricing pages. It carries no figures in any locale, and a claim
+changes in all six in the same commit (`landingPages.test.ts`). The prerendered
+HTML of every public page is English, because the build knows no reader; the
+reader's language replaces it on hydration (§711).
 
 **The help centre's guide prose is the other, narrower exception** (`docs/decisions.md`
 §244): chrome, glossary term names + one-liners and diagram labels are catalogued

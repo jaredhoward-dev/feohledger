@@ -39014,3 +39014,75 @@ login, the two invite answers, scope and roles),
 un-stamp a staged request), `test_workspace_closure.py` (a deactivated login
 does not block), `codedRefusals.test.ts`,
 `tests-e2e/vendors/portal-user-deactivate.spec.ts`.
+
+## 716. The landing pages' copy is catalogued in all six locales; the prerendered HTML stays English (amends §711's "the landing pages are English, and draft")
+
+§711 shipped the three landing pages as English data
+(`lib/marketing/landingPages.ts`), rendered `lang="en"` with a notice telling a
+reader in another locale that the page was English. Its reason was that the
+copy was a draft: translating it five times would have meant re-translating it
+with every revision. The operator read the three live pages and approved the
+wording on 2026-12-09, so that reason is gone.
+
+- **The words are catalogue keys.** `marketing.landing.<page>.<slot>` in the
+  `marketing` slice, all six locales. `landingPages.ts` keeps only the pages'
+  shape: which key is a heading, a paragraph, a list item, a question. The
+  English strings were generated from the approved data, not retyped, so the
+  English a crawler reads is unchanged. `LandingArticle.svelte` renders each
+  key through `m()`; the `lang="en"` attribute, the notice and its
+  `marketing.landingPage.englishOnly` key are removed.
+- **The accounting systems are one key per locale**
+  (`marketing.landing.erpNames`), filled into the three sentences that name
+  them through an `{erps}` parameter. A list is joined differently in each
+  language (and, und, y, et, e, 、), and one key keeps the seven names in step
+  across the three sentences. Product names are not translated.
+- **What stays English, and why.** The prerendered HTML: the build renders for
+  no visitor, so every public page's file is English and the reader's locale
+  is applied when the page hydrates (§711). That covers the landing pages'
+  `<title>`, description and Open Graph tags too, which are what a search
+  result and a link preview show. A reader in another locale therefore sees
+  English for a moment and then their language, head included. Serving a
+  translated page to a crawler needs locale-prefixed URLs and `hreflang`,
+  which stays in `docs/followups.md`, tied to marketing in a non-English
+  market.
+- **The guards apply to every locale.** `landingPages.test.ts` reads the six
+  catalogues: no figure in any translation (the substantiation rule, one claim
+  in every translation: `docs/marketing-substantiation.md`), no drafting
+  marker, no unfilled parameter, a unique title and heading per page, every
+  `marketing.landing.*` key rendered by some page, and the English title and
+  `<h1>` of each page pinned as approved. The drafting-marker words are
+  matched case-blind in English, as before, and as written elsewhere, because
+  "todos" is Spanish and Portuguese for "all". The search-size limits on the
+  title and description stay on English only, the text a search result shows.
+  `messages_parity.test.ts` already holds every slice key to all six locales
+  with the same placeholders.
+- **No native speaker has checked the translations.** They follow the
+  vocabulary the app's catalogues already use (the role and page names a
+  reader will meet after signing up), and they are a faithful rendering of
+  approved English, not new claims. A wrong or stiff phrase is a copy fix in
+  one locale file.
+- **The bundle.** The copy added about 3 KB gzipped to the largest
+  `marketing` catalogue (5.9 → 8.9 KB), which every gated total counts once
+  (the largest catalogue of each kind), and that put the gated total about
+  0.8 KB over the 480 KB ceiling. A separate slice for the landing copy was
+  rejected: the measure counts the largest file of every catalogue kind, so a
+  new kind costs exactly the same, and placing the translations outside
+  `locales/` to avoid the count would hide catalogue weight from the gate
+  built to see it. The ceiling is unchanged. The trim the workflow's log
+  named next was taken from /organization: five rarely opened panels
+  (Branding, Custom Domains, Data Residency, SSO, SCIM token) are awaited
+  imports of their section, as Commerce, Partner access, Partner link and
+  Close workspace already were (the workflow log's 2026-12-08 entry). Measured locally: 489,449
+  bytes of 491,520 (478 KB), the same margin `main` had; /organization
+  78 → 72 KB, so /payments (76) is the heaviest route.
+
+Rejected: keeping the copy in `landingPages.ts` as one object per locale
+(it would escape the parity and slice guards every other string is held to);
+translating the `<title>` only in the catalogue and leaving the body English
+(the half-state §711 already was); and prerendering one file per locale now
+(no non-English market is being targeted, and it changes the router, the
+sitemap and the canonical URLs for no reader who exists yet).
+
+Tests: `landingPages.test.ts`, `messages_parity.test.ts`, `slices.test.ts`,
+`tests-e2e/marketing/public-pages.spec.ts` (English without JavaScript; German
+after hydration, head included, with nothing left marked `lang="en"`).

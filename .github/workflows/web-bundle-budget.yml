@@ -345,6 +345,18 @@ env:
   # 480 (shell 207, heaviest route 78 /organization, then /payments 75),
   # largest chunk 98 (the main catalogue). Next trims: /organization again,
   # and the shell.
+  # 2026-12-09 — no ceiling change. The landing pages' copy moved into the
+  # marketing catalogue in all six locales (PR #865, decisions §716): the
+  # largest marketing catalogue grew 6 → 9 KB (5,890 → 8,866 bytes, ja), and
+  # the gated total measured 481 KB locally (492,313 bytes, 793 over). A
+  # slice of its own would cost the same, since every catalogue kind's
+  # largest file is counted. Taken from /organization, the trim the last
+  # entry named: five more rarely opened panels (Branding, Custom Domains,
+  # Data Residency, SSO, SCIM token) are awaited imports of their section.
+  # Measured locally: gated 478 KB of 480 (489,449 bytes; shell 208, heaviest
+  # route 76 /payments, then /organization 72; marketing 9), largest chunk
+  # 98 (the main catalogue). Next trims: /payments (GenerateCardsModal and
+  # the record-payment fields are static imports), then the shell.
   MAX_TOTAL_KB: 480
   MAX_LARGEST_CHUNK_KB: 100
 
