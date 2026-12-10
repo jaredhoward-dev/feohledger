@@ -40039,3 +40039,59 @@ registration behind.
 
 Tests: `workspace_switch_test.dart`, `push_service_test.dart`. Nothing was
 tried on a device.
+
+## 753. A redeemed reset or set-password link is audited in the workspace that issued it; the token records which (#614; closes the open item §735 named)
+
+§720 sends a reset request's row and link to the page's workspace. The
+redemption did not follow: the token stored an account id only, so
+`auth.password_reset.completed`, and the Terms / Privacy acceptance recorded
+with a first password, went to the account's oldest active workspace. For a
+shared account the workspace the person was resetting on saw the request and
+never the completion, and the oldest workspace got a completion for a
+request it never saw. The same was true of every set-password link: an
+admin's invite or reset, a partner's provisioning, signup, the operator's
+script.
+
+- **The token records its workspace.** The stored value is
+  `<organization_id>:<user_id>#<generation>`; `issue_reset_token` takes
+  `organization_id`, and `mint_employee_link` requires it. Every minter
+  passes the workspace it acts for. No migration: the record is the Redis
+  value, read and deleted by the one `GETDEL`.
+- **The completion follows it** (`api/auth._reset_completion_workspace`):
+  the issuing workspace, while the account is an active member there;
+  otherwise the account's oldest active workspace, §720's fallback. The
+  acceptance record and its `auth.legal.accepted` row go with it.
+- **The redeeming request chooses nothing.** Its host and `X-Tenant-Slug`
+  are not read.
+- **No other workspace gets a row.** A reset writes no
+  `auth.session.revoked` row anywhere, as before.
+- A value with no workspace part (minted before this, or by a caller that
+  names none) redeems as before, to the oldest active workspace. A workspace
+  part that is not an id voids the token.
+
+Rejected: reading the workspace from the redeeming request's page (the
+holder of the link picks the host and header, and so the trail the row lands
+in); a second Redis key beside the token (two keys to expire, clean up and
+read atomically for one fact); a column or table for it (the token has no
+row, and needs none); writing the completion to every workspace of the
+account (§735); refusing the redemption when the issuing membership has
+ended while another is active (the password is the account's, and §720
+already says where such a row goes).
+
+Consequences: an image from before this cannot read a token minted after it,
+and refuses the link as expired; after a rollback, links sent since the
+deploy must be requested or sent again. A reset link expires in minutes; an
+invite lasts `FEOH_SET_PASSWORD_LINK_TTL_HOURS`. The keyword on
+`issue_reset_token` is optional so an old value stays readable, which makes
+leaving it out silent: a test walks `app/` and `scripts/` and fails on a
+minter that names no workspace. The workspaces other than the issuing one
+still have no record that the account's password changed (§735).
+
+Sibling flows read: the password change in session and the forced first
+change (`/auth/change-password`, `PATCH /auth/me`) and the in-app
+acceptance write to the session's workspace; signup's e-mail verification
+to the workspace it creates; an invitation's acceptance to the invitation's
+workspace. None shared the defect. The supplier portal's token already
+carries its tenant.
+
+Tests: `test_forgot_reset_password.py`, `test_tenant_provisioning.py`.

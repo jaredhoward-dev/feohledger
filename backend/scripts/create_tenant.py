@@ -70,12 +70,14 @@ EXIT_LINK_NOT_DELIVERED = 3
 
 
 async def _deliver_set_password_link(
-    *, name: str, slug: str, admin_email: str, admin_name: str, user_id
+    *, name: str, slug: str, admin_email: str, admin_name: str, user_id, organization_id
 ) -> None:
     """Mint the first admin's set-password link and email it. The link never
     reaches stdout. Raises ``HTTPException`` (503 / 502, coded) when it could
     not be minted or sent — never with the link in it."""
-    link = await mint_employee_link(slug, None, user_id, set_password=True)
+    link = await mint_employee_link(
+        slug, None, user_id, organization_id=organization_id, set_password=True
+    )
     await send_set_password_email(
         workspace_admin_email(
             org_name=name, admin_name=admin_name, admin_email=admin_email, link=link
@@ -115,7 +117,11 @@ async def _resend_set_password_link(slug: str, admin_email: str) -> None:
             raise link_unavailable() from exc
         revoked = True
         link = await mint_employee_link(
-            target.slug, target.org_settings, target.user_id, set_password=True
+            target.slug,
+            target.org_settings,
+            target.user_id,
+            organization_id=target.organization_id,
+            set_password=True,
         )
         await send_set_password_email(
             workspace_admin_email(
@@ -291,6 +297,7 @@ async def main():
             admin_email=args.admin_email,
             admin_name=admin_name,
             user_id=result.user_id,
+            organization_id=result.organization_id,
         )
     except HTTPException as exc:
         code = exc.detail.get("code") if isinstance(exc.detail, dict) else exc.status_code

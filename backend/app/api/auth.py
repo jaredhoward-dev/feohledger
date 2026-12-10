@@ -1174,7 +1174,9 @@ async def _issue_and_send_reset(
     if org is None:
         return
     try:
-        token = await password_reset.issue_reset_token(user_id)
+        # The token records the workspace the link is issued for, so the
+        # completion is audited where the request was (decisions §753).
+        token = await password_reset.issue_reset_token(user_id, organization_id=org_id)
     except Exception:  # noqa: BLE001
         logger.exception("Forgot-password token not minted (user=%s)", user_id)
         return
@@ -1318,6 +1320,25 @@ async def _set_password_needs_acceptance(db: AsyncSession, user: User) -> bool:
     return bool(await legal_acceptance.missing_documents(db, user.id))
 
 
+def _reset_completion_workspace(memberships: list, issued_for: uuid.UUID | None) -> uuid.UUID:
+    """The workspace a redeemed link's audit and acceptance rows belong to
+    (#614, decisions §753): the one the link was issued for, while the account
+    is still an active member there, and otherwise the account's oldest active
+    workspace — §720's rule for the request, applied to the completion.
+
+    ``issued_for`` is what the server stored with the token when it minted it
+    (`password_reset.consume_reset_token`). Nothing on the redeeming request is
+    consulted: whoever holds the link chooses the host and headers it is
+    redeemed with, and could otherwise pick the trail the row lands in. A
+    workspace that ended the membership after the link was sent holds no such
+    member any more, so nothing is written there. ``memberships`` is the
+    account's active ones, oldest first, and not empty.
+    """
+    if issued_for is not None and any(m.organization_id == issued_for for m in memberships):
+        return issued_for
+    return memberships[0].organization_id
+
+
 @router.post("/reset-password", response_model=ResetPasswordResponse)
 async def reset_password(
     body: ResetPasswordRequest,
@@ -1355,18 +1376,16 @@ async def reset_password(
         if holder is not None and await _set_password_needs_acceptance(db, holder):
             raise HTTPException(status_code=422, detail=legal_acceptance.acceptance_refusal())
 
-    user_id = await password_reset.consume_reset_token(body.token)
-    if user_id is None:
+    redeemed = await password_reset.consume_reset_token(body.token)
+    if redeemed is None:
         raise HTTPException(status_code=400, detail="Invalid or expired reset link.")
 
-    result = await db.execute(select(User).where(User.id == user_id))
+    result = await db.execute(select(User).where(User.id == redeemed.user_id))
     user = result.scalar_one_or_none()
     memberships = await active_memberships(db, user.id) if user is not None else []
     if user is None or not user.is_active or not memberships:
         raise HTTPException(status_code=400, detail="Invalid or expired reset link.")
-    # Where the reset's audit and acceptance rows go: the account's oldest
-    # active workspace (its own, while each account has one membership).
-    workspace_id = memberships[0].organization_id
+    workspace_id = _reset_completion_workspace(memberships, redeemed.organization_id)
 
     user.hashed_password = await hash_password(body.new_password)
     user.must_change_password = False

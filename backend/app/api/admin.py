@@ -1246,7 +1246,13 @@ async def _create_new_account(
     # and the request's transaction unwinds — no account whose link never
     # arrived. (A token minted for a user the rollback discards resolves to
     # no account, so redeeming it is the same 400 as any dead link.)
-    link = await mint_employee_link(org_row.slug, org_row.settings, new_user.id, set_password=True)
+    link = await mint_employee_link(
+        org_row.slug,
+        org_row.settings,
+        new_user.id,
+        organization_id=org_row.id,
+        set_password=True,
+    )
     await _send_set_password_email(
         org_row,
         new_user,
@@ -1769,7 +1775,13 @@ async def _invitation_to_account(
     await db.flush()
     await db.refresh(membership, attribute_names=["roles"])
     new_user = bind_membership(new_user, membership)
-    link = await mint_employee_link(org_row.slug, org_row.settings, new_user.id, set_password=True)
+    link = await mint_employee_link(
+        org_row.slug,
+        org_row.settings,
+        new_user.id,
+        organization_id=org_row.id,
+        set_password=True,
+    )
     await _send_set_password_email(
         org_row,
         new_user,
@@ -1992,7 +2004,13 @@ async def reset_user_password(
 
     # Mint and mail before the commit, so a failure of either leaves the old
     # password working rather than an account nobody can sign in to.
-    link = await mint_employee_link(org_row.slug, org_row.settings, target.id, set_password=False)
+    link = await mint_employee_link(
+        org_row.slug,
+        org_row.settings,
+        target.id,
+        organization_id=org_row.id,
+        set_password=False,
+    )
     await _send_set_password_email(
         org_row,
         target,

@@ -549,7 +549,9 @@ async def signup_complete(
     #    One token serves both the browser that just proved it can read this
     #    mailbox (the /verify response) and the welcome email to that mailbox,
     #    so whichever is used first kills the other.
-    set_password_url = await _mint_set_password_url(verification.slug, provisioned.user_id)
+    set_password_url = await _mint_set_password_url(
+        verification.slug, provisioned.user_id, provisioned.organization_id
+    )
     if set_password_url is not None:
         # The forgot-password request is audited; so is this issuance, PII-free
         # (never the link or token). Fail-soft, like every auth audit row.
@@ -983,8 +985,13 @@ async def _answer_spent_link(
     raise _invalid_link()
 
 
-async def _mint_set_password_url(slug: str, user_id: uuid.UUID) -> str | None:
+async def _mint_set_password_url(
+    slug: str, user_id: uuid.UUID, organization_id: uuid.UUID
+) -> str | None:
     """The new admin's set-password link, or ``None`` when Redis refuses it.
+
+    The token records the new workspace, so setting the password is audited
+    there (decisions §753).
 
     The tenant base URL was already checked before provisioning, so the
     builder has somewhere to point. A token-store failure must not fail the
@@ -995,7 +1002,9 @@ async def _mint_set_password_url(slug: str, user_id: uuid.UUID) -> str | None:
     """
     try:
         token = await password_reset.issue_reset_token(
-            user_id, ttl_seconds=settings.signup_set_password_ttl_hours * 3600
+            user_id,
+            organization_id=organization_id,
+            ttl_seconds=settings.signup_set_password_ttl_hours * 3600,
         )
     except Exception:  # noqa: BLE001
         logger.exception("Could not mint the set-password token (slug=%s)", slug)

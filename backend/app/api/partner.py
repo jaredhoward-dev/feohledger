@@ -1004,7 +1004,9 @@ async def _send_child_admin_link(
     """Mint and mail the child admin's set-password link; ``False`` on any
     failure (logged by slug and ids only — never the address or the link)."""
     try:
-        link = await mint_employee_link(child.slug, child.settings, user_id, set_password=True)
+        link = await mint_employee_link(
+            child.slug, child.settings, user_id, organization_id=child.id, set_password=True
+        )
         await send_set_password_email(
             workspace_admin_email(
                 org_name=child.name, admin_name=admin_name, admin_email=admin_email, link=link
@@ -1151,7 +1153,13 @@ async def resend_child_owner_invitation(
         email = account.email
         # Earlier links die first: only the newest one works.
         await password_reset.revoke_outstanding(account.id)
-        link = await mint_employee_link(child.slug, child.settings, account.id, set_password=True)
+        link = await mint_employee_link(
+            child.slug,
+            child.settings,
+            account.id,
+            organization_id=child.id,
+            set_password=True,
+        )
         await send_set_password_email(
             workspace_admin_email(
                 org_name=child.name,
@@ -1350,7 +1358,13 @@ async def name_child_owner(
             db, organization_id=child.id, email=owner_email
         )
         await db.flush()
-        link = await mint_employee_link(child.slug, child.settings, new_user.id, set_password=True)
+        link = await mint_employee_link(
+            child.slug,
+            child.settings,
+            new_user.id,
+            organization_id=child.id,
+            set_password=True,
+        )
         message = workspace_admin_email(
             org_name=child.name, admin_name=owner_name, admin_email=owner_email, link=link
         )

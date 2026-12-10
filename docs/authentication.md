@@ -355,6 +355,25 @@ forgot-password request:
 - an account every workspace has removed: its home workspace. An unknown
   address: nowhere.
 
+**Whose trail the redeemed link is written to (#614, decisions §753).** The
+completion follows the request. A reset or set-password token stores the
+workspace its link was issued for beside the account
+(`services/password_reset.issue_reset_token(..., organization_id=)`): the
+workspace `_account_event_workspace` chose for a forgot-password request, the
+inviting or resetting admin's workspace, the partner's child workspace, the
+workspace signup or the operator's script just created. On redemption
+`api/auth._reset_completion_workspace` writes `auth.password_reset.completed`,
+and the `auth.legal.accepted` row and acceptance record made with it, to that
+workspace while the account is still an active member there. If that
+membership ended after the link was sent, or the token records no workspace
+(one minted before this), they go to the account's oldest active workspace.
+The host and headers of the redeeming request are never consulted: whoever
+holds the link chooses them. No other workspace of the account gets a row. A
+reset still ends every session of the account (`revoke_user_sessions`) and
+writes no `auth.session.revoked` row anywhere, so a workspace other than the
+issuing one has no record of it. Tests:
+`backend/tests/test_forgot_reset_password.py`.
+
 The page's workspace is read from the request alone
 (`api/auth._page_workspace`), for every address and before the credential
 checks, so a known and an unknown address still cost the same round trips.
@@ -919,7 +938,7 @@ Action names:
 | SCIM group change that would strip `admin` from the last active admin, refused | `auth.scim.role_revoke_refused` — `{role: "admin", source: "scim_group", reason: "last_active_admin"}`, `entity_type: "organization"` |
 | Self-service password change (`POST /auth/change-password`, incl. the forced first-login change; `PATCH /auth/me` with `password`) | `auth.password.changed` — PII-free, records `{via: "change_password" \| "profile", forced: <bool>}`; `forced` is true when it replaced a temporary password — no flow issues one any more (decisions §283), so only an account still holding a pre-§283 temp, or a CLI-provisioned tenant admin, can be forced. Written before the `auth.session.revoked` row the same change's forced logout writes, which is a side effect and not the event |
 | Supplier-portal password change (`POST /portal/auth/change-password`, incl. the forced first sign-in change) | `portal.password.changed` — the portal twin of `auth.password.changed`: PII-free, records `{via: "change_password", forced: <bool>}` (`forced` = it replaced a temp the AP team issued before the set-password links; a link redemption writes `{via: "set_password_link", forced: false}`), identifies the account by `actor_id`/`entity_id`, never by address. Written before the `portal.session.revoked` side-effect row |
-| Forgot-password link requested / redeemed (`POST /auth/forgot-password`, `POST /auth/reset-password`) | `auth.password_reset.requested` (`actor_id` null — the requester is unauthenticated) · `auth.password_reset.completed` (`actor_id` = the account) — both PII-free, recording only `{ip}`; never the token or the new password. `requested` is written only for an existing, active account with a tenant to route to |
+| Forgot-password link requested / redeemed (`POST /auth/forgot-password`, `POST /auth/reset-password`) | `auth.password_reset.requested` (`actor_id` null — the requester is unauthenticated) · `auth.password_reset.completed` (`actor_id` = the account) — both PII-free, recording only `{ip}`; never the token or the new password. `requested` is written only for an existing, active account with a tenant to route to. For an account in several workspaces both rows go to the workspace the link was issued for (§ Whose trail the redeemed link is written to) |
 | Terms / Privacy acceptance recorded (signup `/complete`, a set-password redemption that carried it, `POST /auth/legal-acceptance` when something was missing) | `auth.legal.accepted` — `{versions: {terms, privacy}, source: "signup" \| "set_password" \| "reprompt", ip}`; actor and entity are the accepting user. The control-plane `legal_acceptances` row is the record; this is the trail entry (decisions §495) |
 | MFA challenge issued during login | `auth.mfa.challenge_issued` |
 | Successful MFA verify | `auth.mfa.verify.success` |
