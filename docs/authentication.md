@@ -1790,7 +1790,7 @@ its token gone, stays on the loading state, and lets that navigation to
 | `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` | `720`    | Absolute limit on one employee sign-in, however active |
 | `FEOH_SSO_SESSION_ABSOLUTE_MAX_MINUTES` | `480` | Absolute limit on an OIDC / SAML sign-in, capped at the one above |
 | `FEOH_REDIS_URL`  | `redis://localhost:6379`   | Redis URL for blocklist + active-session tracking |
-| `FEOH_MAX_CONCURRENT_SESSIONS` | `5`        | Concurrent sessions per user. `0` disables the cap. |
+| `FEOH_MAX_CONCURRENT_SESSIONS` | `5`        | Concurrent sessions per user **per workspace** (decisions §721). `0` disables the cap. |
 
 Set `FEOH_SECRET_KEY` to a strong, random value in production.
 
@@ -3266,6 +3266,8 @@ The supplier portal has its own TOTP MFA (with an email-OTP backup) for `VendorU
 
 A user who holds `invoice.approve` can set a delegate who receives their approval assignments while they are away.
 
+**A delegation belongs to one workspace** (#614 Phase 5, [decisions.md](decisions.md) §727). It is stored on the delegator's membership (`memberships.delegate_to_id` / `delegate_until`, migration 0178) and served from `api/delegation.py`, so the routes below read and write the workspace the session is in. A person in two workspaces sets an out-of-office in each; one set in workspace A never routes workspace B. The refusal a shared account used to get (`409 account_shared_with_other_workspaces`, §698) is lifted for delegation. The delegate is an account id, read as an active member of the same workspace at write and at every use. Ending either membership ends the delegation: the delegator's goes with their membership, and a delegation naming someone who is removed or deactivated is cleared and audited `auth.delegation.cleared` with reason `delegate_membership_ended`. A write through a membership that has ended answers `409 membership_ended`. An erased or switched-off account whose membership still stands keeps routing, so an erasure does not strand approvals in flight.
+
 - **Set a delegate:** `POST /api/auth/delegation` with `{delegate_to_id, until}` — `until` is an ISO datetime after which delegation automatically expires. Caller must hold `invoice.approve` (`403` otherwise).
 - **Check status:** `GET /api/auth/delegation` — returns the current delegation (delegate user, expiry) or empty if none is active. Open to every signed-in user.
 - **Clear:** `DELETE /api/auth/delegation` — removes the delegation immediately. Open to every signed-in user, so someone who has since lost `invoice.approve` can still end a stale one.
@@ -3287,7 +3289,7 @@ removed while a delegation was on record still sees it in the panel (if they
 reach it) with only an End button, and the rest reads as approvers-only rather
 than as a load failure. The panel says new invoices go to the delegate when the
 delegate can approve them and otherwise stay with the delegator. There is one
-delegation per person and it starts when saved — the model has an end
+delegation per person per workspace and it starts when saved — the model has an end
 (`delegate_until`) but no start date, so the panel asks only for the last day
 away and the delegation ends at the start of the following day in the reader's
 time zone.

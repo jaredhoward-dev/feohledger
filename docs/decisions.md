@@ -39223,8 +39223,10 @@ first.
   (§717); any other session gets 403 `account_proof_required`.
 - **Audit:** an account-wide revocation writes one `auth.session.revoked`
   row per workspace, each with that workspace's own count.
-- **Unchanged:** a credential change, an admin's force-logout, a reset and
-  an erasure still end everything.
+- **Unchanged:** a password change, a reset and the account's erasure still
+  end every session of the account. An admin's force-logout
+  (`POST /api/admin/users/{id}/revoke-sessions`) ends the sessions in the
+  admin's own workspace, as §698 made it.
 
 Rejected: keeping the per-account cap (sign-ins in B evict A); a separate
 route for the account-wide sign-out; one audit row with the total (it tells
@@ -39232,7 +39234,8 @@ one workspace how many sessions exist elsewhere).
 
 Consequences: one account can hold the cap in each of its workspaces.
 Someone who signs in only through an identity provider signs out workspace
-by workspace; an admin or the operator revokes everything. A session
+by workspace; each workspace's admin can end that workspace's sessions, and
+only the operator ends them all at once. A session
 recorded before workspaces were tagged stays visible and revocable from
 every workspace.
 
@@ -39674,9 +39677,17 @@ where the person held no session).
 Consequences: a workspace with no live session of the person has no record
 that their credential changed. Read rather than tested: MFA and passkey
 events go to the session's workspace, and the shipper reads one tenant
-database per pass and resolves no names. The SSO, SCIM, invitation and
-legal-acceptance writers were not re-read for this entry
-(`docs/followups.md`).
+database per pass and resolves no names. The SSO / SAML, SCIM, invitation
+and Terms / Privacy acceptance writers were read afterwards, about fifty
+call sites: each takes its workspace from the act (the identity provider's
+own workspace, the SCIM token's, the invitation's, the session's), none from
+the account's home. Two things that read shows are deliberate: a partner
+invitation and a partner's staff offboarding write a row in the partner and
+in the client workspace, each naming the other, because that relationship
+is a fact both sides consented to (§574, §703). One is not: a password set
+through a reset link, and the acceptance recorded with it, are audited in
+the account's oldest active workspace, not the workspace whose page issued
+the link (`docs/followups.md`).
 
 Tests: `test_audit_two_workspaces.py`.
 

@@ -404,8 +404,11 @@ All exception endpoints require `admin/manager`.
 
 Per-user, any authenticated role. List + mark endpoints are tenant-scoped to
 `recipient_user_id == current user`; a notification belonging to another user
-returns the same `404` as a missing one (no enumeration). Preferences are
-user-global (control plane). See `notifications.md`.
+returns the same `404` as a missing one (no enumeration). Preferences and
+push devices belong to the caller's **membership** in the workspace the
+session is in (control plane, `memberships.notification_prefs` /
+`device_tokens`, decisions §724–§725), so a person in two workspaces sets them
+for each. See `notifications.md`.
 
 | Method  | Path                                  | Description |
 |---------|---------------------------------------|-------------|

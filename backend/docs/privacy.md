@@ -452,7 +452,8 @@ erased sole member looks like:
   membership; it is the roster query that leaves it out.
 - **A later export by account id.** A sole member still resolves as a member,
   with the tombstone address; a shared member is a
-  [former member](#a-former-member).
+  [former member](#a-former-member). Closing this is tracked in
+  `docs/followups.md`.
 - **Names and addresses beside old audit rows: the same.** Every
   tenant-facing name beside a row is resolved by
   `services/member_names.member_names`, which answers only for an account
