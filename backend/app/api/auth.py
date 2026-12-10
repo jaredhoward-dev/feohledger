@@ -129,6 +129,7 @@ from app.services.session_management import (
 from app.services.sso import SAML_PROTOCOL, is_sso_only, sso_only_requested, sso_sign_in_available
 from app.services.sso_plan import plan_scoped_settings, sign_in_entitlements
 from app.tenant import resolve_tenant_slug_by_custom_domain
+from app.utils.body_limits import read_body_capped
 from app.utils.detached_tasks import spawn_detached
 from app.utils.emails import email_matches, exact_email_first, normalize_email
 from app.utils.passwords import (
@@ -2702,8 +2703,10 @@ async def _signed_out_device(request: Request):
     if declared <= 0 or declared > _LOGOUT_BODY_MAX_BYTES:
         return None
     try:
-        raw = await request.body()
-        if len(raw) > _LOGOUT_BODY_MAX_BYTES:
+        # The bounded reader stops at the cap even when the declared length
+        # understates the body (decisions §658).
+        raw = await read_body_capped(request, _LOGOUT_BODY_MAX_BYTES, label="logout")
+        if raw is None:
             return None
         return LogoutRequest.model_validate_json(raw).device
     except Exception:  # noqa: BLE001 -- nothing in a body may refuse a sign-out

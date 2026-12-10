@@ -52,6 +52,10 @@ class MemberName:
 #: account carries.
 _TOMBSTONE_PREFIX = "erased+"
 _TOMBSTONE_SUFFIX = "@redacted.invalid"
+#: The LIKE pattern for that address. Built once from the two constants, which
+#: hold no LIKE wildcard (`@redacted.invalid` cannot be a real address:
+#: `.invalid` is reserved), never from a caller's text.
+_TOMBSTONE_PATTERN = _TOMBSTONE_PREFIX + "%" + _TOMBSTONE_SUFFIX
 
 
 def is_erased_account(email: str | None) -> bool:
@@ -70,12 +74,7 @@ def not_erased():
     tombstone-shaped one must stay on the roster and in the access review,
     not vanish from them while still able to act.
     """
-    # `@redacted.invalid` cannot be a real address (`.invalid` is reserved);
-    # the prefix and suffix hold no LIKE wildcard.
-    return or_(
-        User.is_active.is_(True),
-        ~User.email.like(f"{_TOMBSTONE_PREFIX}%{_TOMBSTONE_SUFFIX}"),
-    )
+    return or_(User.is_active.is_(True), ~User.email.like(_TOMBSTONE_PATTERN))
 
 
 def is_erased_member(user: User) -> bool:
