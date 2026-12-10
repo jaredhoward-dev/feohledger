@@ -51,7 +51,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'System roles cannot be edited or deleted. When you change someone’s roles, they are signed out everywhere so the new access takes effect at once.'
+				text: 'System roles cannot be edited or deleted. When you change someone’s roles, their sessions in this workspace are ended so the new access takes effect at once. If they also work in another workspace, they stay signed in there.'
 			}
 		]
 	},
@@ -104,7 +104,11 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'Prefer deactivating to removing. A deactivated person keeps their history in the [[audit-trail]] and can be reactivated later. {ui:admin.users.row.remove} takes them out of this workspace and ends their sessions here; if this is the only workspace their account belongs to, the account is deleted, otherwise they keep signing in to their other workspaces. Removing is refused while the person still has open invoices, pending approvals or active workflows. Neither applies to the workspace’s [[workspace-owner|owner]].'
+				text: 'Prefer deactivating to removing. A deactivated person keeps their history in the [[audit-trail]] and can be reactivated later. {ui:admin.users.row.remove} takes them out of this workspace and ends their sessions here; if this is the only workspace their account belongs to, the account is deleted, otherwise they keep signing in to their other workspaces. Neither applies to the workspace’s [[workspace-owner|owner]].'
+			},
+			{
+				type: 'p',
+				text: 'Removing is refused while open records still rest on the person: an invoice they entered, changed or approved that is not yet paid, a delivery or inspection they recorded, an approval waiting on them, a payment run they created that is not finished, and similar work in progress. The check that stops someone approving their own work needs their account to stay as it is until those records are settled. The screen lists what is open, each with a count, and offers {ui:admin.users.notRemoved.deactivate}: deactivating ends their access at once and keeps everything else in place. Remove them once the list is clear. The workspace’s last active admin cannot be removed or deactivated until someone else is an admin.'
 			},
 			{
 				type: 'note',
