@@ -54,11 +54,12 @@ from app.services.admin_lockout import (
 )
 from app.services.audit_dispatch import dispatch_auth_audit
 from app.services.identity_provisioning import HELD_ELSEWHERE, HELD_HERE, email_holder
+from app.services.member_names import not_erased
 from app.services.memberships import (
     add_home_membership,
     bind_membership,
     bound_members,
-    load_member,
+    load_listed_member,
     members_query,
     membership_count,
 )
@@ -283,7 +284,7 @@ def _member_active(user: User) -> bool:
 async def _load_scim_member(db: AsyncSession, org: Organization, user_id: uuid.UUID) -> User:
     """The user AS A MEMBER of the SCIM token's workspace, active or ended,
     bound to that membership; anyone else is this IdP's 404."""
-    user = await load_member(db, user_id, org.id, active_only=False)
+    user = await load_listed_member(db, user_id, org.id, active_only=False)
     if user is None:
         raise _scim_http_error(404, f"User {user_id} not found.")
     return user
@@ -600,7 +601,9 @@ async def list_users(
         select(func.count())
         .select_from(Membership)
         .join(User, User.id == Membership.user_id)
-        .where(Membership.organization_id == org.id)
+        # As `members_query` below: an erased account is not listed
+        # (decisions §NEW-G-5), so the total counts what the pages hold.
+        .where(Membership.organization_id == org.id, not_erased())
     )
     base_query = members_query(org.id, active_only=False)
     if filter:

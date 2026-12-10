@@ -323,15 +323,56 @@ async def load_member(
     return bind_membership(user, membership)
 
 
+async def load_listed_member(
+    db: AsyncSession,
+    user_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    *,
+    active_only: bool = True,
+    load_roles: bool = True,
+) -> User | None:
+    """:func:`load_member` for a route that ACTS on a member named by id (the
+    admin user routes, SCIM): an erased account is not found, as it is not
+    listed (:func:`members_query`, decisions §NEW-G-5).
+
+    Without this, an id read off the audit trail would answer differently for
+    an erased person only this workspace had (a tombstone with a membership)
+    and one other workspaces share (no membership), and a tombstone could be
+    re-activated, re-granted roles or given a new address through a roster it
+    does not appear on.
+    """
+    from app.services.member_names import is_erased_member
+
+    user = await load_member(
+        db, user_id, organization_id, active_only=active_only, load_roles=load_roles
+    )
+    if user is None or is_erased_member(user):
+        return None
+    return user
+
+
 def members_query(organization_id: uuid.UUID, *, active_only: bool = True):
     """``select(Membership, User)`` for the members of one workspace, roles
     loaded. Add your own ``.where(User...)`` / ``.order_by`` and pass the
     result to :func:`bound_members`. Active means BOTH the membership (the
-    workspace has not removed them) and the account (not switched off)."""
+    workspace has not removed them) and the account (not switched off).
+
+    An erased account is never listed, active or not (decisions §NEW-G-5).
+    Erasing a person only this workspace has leaves a tombstoned account
+    with its membership; erasing one that other workspaces share leaves no
+    membership at all. Listing the tombstone would make the roster the place
+    an admin reads which of the two happened, that is, whether the person
+    works somewhere else. The audit trail still resolves a tombstone's id
+    (``services/member_names``); the roster's own paging query
+    (``api/admin.list_users``) and SCIM's count apply the same predicate, and
+    the routes that act on a member by id use :func:`load_listed_member`.
+    """
+    from app.services.member_names import not_erased
+
     stmt = (
         select(Membership, User)
         .join(User, User.id == Membership.user_id)
-        .where(Membership.organization_id == organization_id)
+        .where(Membership.organization_id == organization_id, not_erased())
         .options(selectinload(Membership.roles))
     )
     if active_only:

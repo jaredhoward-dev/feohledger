@@ -445,19 +445,23 @@ decisions §703).
 What still differs, and cannot be made the same without changing what an
 erased sole member looks like:
 
-- **The roster.** A sole member's erased account stays on the roster as a
-  deactivated row with a tombstone address; a shared member's membership is
-  deleted, so no row is left.
+- **The roster: the same.** An erased account is listed nowhere: not in the
+  member list or its total, not in a people picker, the access review or
+  SCIM's user list (`services/memberships.members_query`, decisions
+  §NEW-G-5). A sole member's tombstoned account still exists with its
+  membership; it is the roster query that leaves it out.
 - **A later export by account id.** A sole member still resolves as a member,
   with the tombstone address; a shared member is a
   [former member](#a-former-member).
-- **Names and addresses beside old audit rows.** The audit list and the audit
-  export resolve an actor's name and email from the account. A sole member's
-  now read `[redacted]` and the tombstone; a shared member's account still has
-  both, and `api/audit._actor_names` does not ask whether the actor is still a
-  member (the same lookup by id exists in `api/adaptive_workflows` and
-  `services/owner_claims`). Until they do, this is also a gap in the erasure
-  itself (tracked in `docs/followups.md`).
+- **Names and addresses beside old audit rows.** Every tenant-facing name
+  beside a row is resolved by `services/member_names.member_names`, which
+  answers only for an account holding a membership in the asking workspace
+  (decisions §NEW-G-1). A shared member's membership is gone, so their rows
+  keep the account id and show no name or address, exactly as a deleted
+  account's rows always have. A sole member's rows resolve to the tombstone
+  (`[redacted]` and the tombstone address). Neither shows the person; the
+  two labels differ. The cached audit summary of an invoice is keyed on the
+  names it prints, so it is rebuilt without the name on its next read.
 - **Delegations naming the person.** A shared member's erasure clears them
   and writes each delegator's `delegation ended` row, as every removal of a
   member does; a sole member's leaves them inert.

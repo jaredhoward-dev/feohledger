@@ -84,12 +84,13 @@ from app.services.admin_lockout import (
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.email_adapters import EmailMessage
 from app.services.identity_provisioning import HELD_HERE, email_holder
+from app.services.member_names import not_erased
 from app.services.memberships import (
     add_home_membership,
     assert_sole_membership,
     bind_membership,
     bound_members,
-    load_member,
+    load_listed_member,
     members_query,
     membership_count,
     remove_membership,
@@ -328,7 +329,10 @@ async def list_users(
         )
         .select_from(Membership)
         .join(User, User.id == Membership.user_id)
-        .where(Membership.organization_id == org_id, *member_filters),
+        # An erased account is not listed (decisions §NEW-G-5): the same
+        # predicate `members_query` applies, here so the total and the pages
+        # agree with the rows loaded below.
+        .where(Membership.organization_id == org_id, not_erased(), *member_filters),
         select(
             MembershipInvitation.id.label("id"),
             MembershipInvitation.created_at.label("created_at"),
@@ -1361,7 +1365,7 @@ async def update_user(
             ),
         )
 
-    target = await load_member(db, user_id, org_id, active_only=False)
+    target = await load_listed_member(db, user_id, org_id, active_only=False)
     if target is None:
         # A pending invitation is a roster row too (decisions §703).
         invitation = await _pending_invitation(db, org_id, user_id)
@@ -1938,7 +1942,7 @@ async def reset_user_password(
     # 409): the person resets their own password with Forgot password, and
     # this workspace can still end its own sessions or remove them
     # (decisions §703).
-    target = await load_member(db, user_id, org_id, active_only=False)
+    target = await load_listed_member(db, user_id, org_id, active_only=False)
     if target is None:
         # A pending invitation's "reset" re-sends it (decisions §703).
         invitation = await _pending_invitation(db, org_id, user_id)
@@ -2150,7 +2154,7 @@ async def confirm_independent_admin(
     caller_mid = caller_membership.id if caller_membership is not None else None
     if not await admin_independence.is_owner_or_independent_admin(db, org_id, caller_mid):
         raise HTTPException(status_code=403, detail=_independent_required())
-    target = await load_member(db, user_id, org_id, active_only=True)
+    target = await load_listed_member(db, user_id, org_id, active_only=True)
     if target is None:
         raise HTTPException(status_code=404, detail="User not found")
     await _refuse_unconfirmable(db, org_id, target)
@@ -2168,7 +2172,7 @@ async def confirm_independent_admin(
     # Re-read under the org row lock, which a transfer and a role change take.
     if not await admin_independence.is_owner_or_independent_admin(db, org_id, caller_mid):
         raise HTTPException(status_code=403, detail=_independent_required())
-    target = await load_member(db, user_id, org_id, active_only=True)
+    target = await load_listed_member(db, user_id, org_id, active_only=True)
     if target is None:
         raise HTTPException(status_code=404, detail="User not found")
     await _refuse_unconfirmable(db, org_id, target)
@@ -2191,7 +2195,7 @@ async def confirm_independent_admin(
             detail="The change could not be recorded in the audit trail, so it was not made.",
         ) from None
     await db.commit()
-    target = await load_member(db, user_id, org_id, active_only=False)
+    target = await load_listed_member(db, user_id, org_id, active_only=False)
     return await _member_response(db, org_id, target)
 
 
@@ -2257,7 +2261,7 @@ async def revoke_user_sessions_endpoint(
     6): the person's sessions in their other workspaces are not this
     workspace's to end.
     """
-    target = await load_member(db, user_id, org_id, active_only=False)
+    target = await load_listed_member(db, user_id, org_id, active_only=False)
     if target is None:
         # A pending invitation has signed nothing in: nothing to end, answered
         # as for a member with no session (decisions §703).
@@ -2300,7 +2304,7 @@ async def delete_user(
     # workspaces share keeps existing: only its membership here is deleted,
     # and only this workspace's sessions end, since the person's other
     # workspaces are not this admin's (#614 Security item 5, decisions §703).
-    target = await load_member(db, user_id, org_id, active_only=False)
+    target = await load_listed_member(db, user_id, org_id, active_only=False)
     if target is None:
         # A pending invitation is withdrawn (decisions §703).
         invitation = await _pending_invitation(db, org_id, user_id)
@@ -2382,7 +2386,10 @@ async def delete_user(
         raise HTTPException(status_code=503, detail=_LEAVING_UNRECORDED) from None
     await _delete_member(db, target, shared=shared)
     if shared:
-        details["scope"] = "membership"
+        # Operator-only (`user_audit.restricted`): this workspace's readers of
+        # its own trail are not told the account lives on elsewhere
+        # (decisions §NEW-G-2).
+        details.update(restricted(account=ACCOUNT_EXISTING))
 
     # The record is written before the delete commits, and a failed write
     # refuses the delete: once the row is gone this audit row is the only place
@@ -2552,7 +2559,7 @@ async def bulk_delete_users(
         # A member of this workspace, active or not: a sole member's account
         # is deleted, a shared account loses only its membership here (as on
         # the single delete above). A pending invitation is withdrawn.
-        target = await load_member(db, user_uuid, org_id, active_only=False)
+        target = await load_listed_member(db, user_uuid, org_id, active_only=False)
         if not target:
             invitation = await _pending_invitation(db, org_id, user_uuid)
             if invitation is None:
@@ -2617,7 +2624,7 @@ async def bulk_delete_users(
         # after the commit, so a failed write lost the record while the delete
         # stood.
         if shared:
-            details["scope"] = "membership"
+            details.update(restricted(account=ACCOUNT_EXISTING))
         savepoint = await db.begin_nested()
         try:
             ended_rows = await _members_leaving(db, org_id, [user_uuid], current_user.id)
