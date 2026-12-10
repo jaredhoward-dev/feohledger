@@ -5,7 +5,12 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 
-from app.services.email_text import MAX_NAME_LENGTH, address_for_email, name_for_email
+from app.services.email_text import (
+    MAX_NAME_LENGTH,
+    address_for_email,
+    name_for_email,
+    name_on_one_line,
+)
 
 HOSTILE = "Acme\r\nBcc: x@evil.test <a href='https://evil.test/login'>Pay</a> www.evil.test"
 
@@ -79,8 +84,20 @@ def _assert_email_clean(message) -> None:
     assert "<a href" not in message.body_text
 
 
+def test_name_on_one_line_keeps_visible_text_and_nothing_else():
+    """The filter for a name printed as plain text on a screen: one bounded
+    line, no control or direction characters. Dots and brackets stay."""
+    assert name_on_one_line("Acme\r\n\u202eLedger\u200b  Co.") == "Acme Ledger Co."
+    assert name_on_one_line("acme.example <EU>") == "acme.example <EU>"
+    long_name = name_on_one_line("L" * 300)
+    assert len(long_name) == MAX_NAME_LENGTH and long_name.endswith("…")
+    assert name_on_one_line("\u200b\n", fallback="-") == "-"
+    assert name_on_one_line(None) == ""
+
+
 def test_every_owner_model_email_runs_its_names_through_the_filter():
     from app.api.set_password_links import workspace_admin_email
+    from app.api.workspace_lookup import workspace_address_message
     from app.services import owner_claims, partner_staff, workspace_owner
     from app.services.membership_invitations import invitation_email
 
@@ -132,6 +149,18 @@ def test_every_owner_model_email_runs_its_names_through_the_filter():
             admin_name=HOSTILE,
             admin_email="o@example.test",
             link="https://a.test/x",
+        ),
+        workspace_address_message(
+            to="o@example.test",
+            full_name=HOSTILE,
+            workspaces=[(HOSTILE, "https://a.test/login")],
+            locale="en",
+        ),
+        workspace_address_message(
+            to="o@example.test",
+            full_name=HOSTILE,
+            workspaces=[(HOSTILE, "https://a.test/login"), (HOSTILE, "https://b.test/login")],
+            locale="en",
         ),
     ]
     for message in messages:

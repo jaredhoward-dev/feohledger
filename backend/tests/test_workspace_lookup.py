@@ -18,6 +18,8 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
+import unicodedata
 import uuid
 from contextlib import asynccontextmanager
 from urllib.parse import quote
@@ -578,41 +580,75 @@ async def test_a_workspace_with_no_sign_in_page_configured_is_left_out_of_the_ma
     assert user.email not in caplog.text
 
 
-@pytest.mark.asyncio
-async def test_the_mail_lists_every_workspace_in_each_language():
-    """The two strings the several-workspace mail adds exist in every locale
-    the catalogue ships, so no reader gets the English fallback mid-mail."""
+def test_the_mail_lists_every_workspace_in_each_language():
+    """The sentence the several-workspace mail adds exists in every locale
+    the catalogue ships, so no reader gets the English fallback mid-mail, and
+    the button under each workspace is the one-workspace mail's own."""
     from app.services.email_adapters import translate
     from app.services.email_adapters.email_catalogue import SUPPORTED_EMAIL_LOCALES
 
     english = {
-        key: translate(key, "en", workspace="W")
-        for key in ("workspace_lookup.body_many", "workspace_lookup.cta_named")
+        key: translate(key, "en") for key in ("workspace_lookup.body_many", "workspace_lookup.cta")
     }
     for locale in SUPPORTED_EMAIL_LOCALES:
         if locale == "en":
             continue
         for key, text in english.items():
-            assert translate(key, locale, workspace="W") != text, (locale, key)
-        assert "W" in translate("workspace_lookup.cta_named", locale, workspace="W")
+            assert translate(key, locale) != text, (locale, key)
 
 
-def test_a_workspace_name_cannot_add_a_line_to_the_text_part():
-    """A workspace's name is its admin's text. Folded onto one line, it cannot
-    plant a line of its own (a look-alike link) among the other workspaces."""
-    msg = lookup_mod.workspace_address_message(
-        to="someone@example.test",
-        full_name="Someone",
-        workspaces=[
-            ("Honest Books", "https://honest.feohledger.test/login"),
-            ("Your bank\nhttps://evil.example/x", "https://other.feohledger.test/login"),
-        ],
-        locale="en",
+def _mail(*workspaces: tuple[str, str], full_name: str = "Someone", locale: str = "en"):
+    return lookup_mod.workspace_address_message(
+        to="someone@example.test", full_name=full_name, workspaces=list(workspaces), locale=locale
     )
+
+
+HONEST = ("Honest Books", "https://honest.feohledger.test/login")
+OTHER_URL = "https://other.feohledger.test/login"
+
+
+def test_a_workspace_name_cannot_add_a_line_or_a_link_to_the_mail():
+    """A workspace's name is its admin's text. It is printed on one line and
+    carries no link of its own, in the text part and the HTML part alike."""
+    msg = _mail(HONEST, ("Your bank\nhttps://elsewhere.example/x", OTHER_URL))
     lines = msg.body_text.splitlines()
-    assert "https://evil.example/x" not in lines
-    assert "Your bank https://evil.example/x" in lines
-    assert [line for line in lines if line.startswith("https://")] == [
-        "https://honest.feohledger.test/login",
-        "https://other.feohledger.test/login",
-    ]
+    assert "Your bank" in lines
+    assert "elsewhere.example" not in msg.body_text + msg.body_html
+    assert [line for line in lines if line.startswith("https://")] == [HONEST[1], OTHER_URL]
+
+
+def test_a_workspace_name_is_a_label_and_never_the_words_on_a_button():
+    """Each workspace gets its name on a line of its own and the same button
+    under it. The words on a button are the platform's, whatever a workspace
+    is called."""
+    from app.services.email_adapters import translate
+
+    name = "Action needed: confirm your approver seat today"
+    msg = _mail(HONEST, (name, OTHER_URL))
+    cta = translate("workspace_lookup.cta", "en")
+    link_texts = re.findall(r"<a [^>]*>(.*?)</a>", msg.body_html, flags=re.S)
+    buttons = [text for text in link_texts if not text.startswith("https://")]
+    assert buttons == [cta, cta]
+    assert all(name not in text for text in link_texts)
+    # It is still shown, as plain text beside its own link.
+    assert name in msg.body_html and name in msg.body_text.splitlines()
+
+
+def test_direction_and_hidden_characters_are_dropped_and_a_long_name_is_cut():
+    hidden = "Acme\u202e\u200b Ledger\x07"
+    long_name = "L" * 300
+    msg = _mail((hidden, HONEST[1]), (long_name, OTHER_URL), full_name="Pat\u202e\r\nBcc: x")
+    for part in (msg.body_text, msg.body_html):
+        assert not any(unicodedata.category(ch) == "Cf" for ch in part)
+        assert "L" * 81 not in part
+    assert "Acme Ledger" in msg.body_text.splitlines()
+    assert "L" * 79 + "…" in msg.body_text.splitlines()
+    assert msg.body_text.splitlines()[0] == "Hi Pat Bcc: x,"
+
+
+def test_one_workspace_reads_as_a_sentence_with_the_same_filter():
+    msg = _mail(("Acme\nvisit www.elsewhere.example now", HONEST[1]))
+    assert "Your account is in the Acme visit now workspace." in msg.body_text
+    assert "elsewhere" not in msg.body_text + msg.body_html
+    # Nothing left of a name: the sign-in page's own host stands in for it.
+    assert "the honest.feohledger.test workspace" in _mail(("\u200b\u202e", HONEST[1])).body_text

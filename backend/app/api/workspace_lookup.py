@@ -47,6 +47,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import select
@@ -72,6 +73,7 @@ from app.services.email_adapters.layout import (
     email_note,
     email_paragraph,
 )
+from app.services.email_text import name_for_email
 from app.services.memberships import active_memberships
 from app.services.rate_limit import auth_identity_key, check_rate_limit, resolve_client_ip
 from app.utils.detached_tasks import spawn_detached
@@ -234,31 +236,36 @@ def workspace_address_message(
 ) -> EmailMessage:
     """The email: whose workspace(s), each one's sign-in link, and an "ignore
     if not you". ``workspaces`` is ``(name, sign-in URL)`` per workspace, at
-    least one. One workspace reads as it always has; several get one named
-    button each, and the plain-text part a name and link per line pair."""
+    least one. One workspace reads as it always has; several get, each, its
+    name on a line of its own and the same button under it, and the
+    plain-text part a name and link per line pair.
+
+    The person's name and the workspace names are text their owners typed,
+    in a mail sent from the platform's own address. Each goes through
+    ``name_for_email`` (one line, no control or direction characters, no
+    link, a bounded length), as in the invitation and set-password mails, and a
+    workspace's name is only ever a label: the words on a button are the
+    platform's own, the same for every workspace.
+    """
+    full_name = name_for_email(full_name)
+    workspaces = [
+        (name_for_email(name, fallback=urlsplit(url).hostname or ""), url)
+        for name, url in workspaces
+    ]
     greeting = translate("workspace_lookup.greeting", locale, name=full_name)
     note = translate("workspace_lookup.ignore", locale)
     brand = get_brand_context(None)
-    # The name and workspace names are stored user input. Every HTML layout
-    # block escapes what it is given; the plain-text part cannot, so a
-    # workspace name is first folded onto one line: a name an admin set to
-    # carry a line break could otherwise put a line of its own (a second
-    # "link") into a mail that lists other workspaces too.
-    workspaces = [(" ".join(name.split()), url) for name, url in workspaces]
+    cta = translate("workspace_lookup.cta", locale)
     if len(workspaces) == 1:
         ((workspace, url),) = workspaces
         lead = translate("workspace_lookup.body", locale, workspace=workspace)
-        links_html = email_button(
-            url, translate("workspace_lookup.cta", locale), brand
-        ) + email_note(note)
+        links_html = email_button(url, cta, brand) + email_note(note)
         links_html += email_fallback_link(translate("email.layout.fallback_link", locale), url)
         links_text = url
     else:
         lead = translate("workspace_lookup.body_many", locale)
         links_html = "".join(
-            email_button(
-                url, translate("workspace_lookup.cta_named", locale, workspace=workspace), brand
-            )
+            email_paragraph(workspace) + email_button(url, cta, brand)
             for workspace, url in workspaces
         ) + email_note(note)
         links_html += "".join(email_fallback_link(workspace, url) for workspace, url in workspaces)
