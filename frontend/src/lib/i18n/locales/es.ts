@@ -5749,4 +5749,5 @@ export const messages = {
 	'supplierChat.error.reopen': "No se pudo reabrir la conversación",
 	'supplierChat.error.download': "Error en la descarga",
 	'stepUpPrompt.hint.configDiscard': "Descartar un ajuste suspendido requiere un segundo factor. Introduzca un código actual de su aplicación de autenticación o use una llave de acceso registrada.",
+	'payments.cards.generateLoadFailed': "No se pudo cargar el formulario de tarjetas. Compruebe su conexión e inténtelo de nuevo.",
 } satisfies Messages;

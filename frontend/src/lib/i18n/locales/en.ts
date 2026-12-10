@@ -5946,4 +5946,5 @@ export const en = {
 	'supplierChat.error.reopen': "Could not reopen thread",
 	'supplierChat.error.download': "Download failed",
 	'stepUpPrompt.hint.configDiscard': "Discarding a suspended setting needs a second factor. Enter a current code from your authenticator app, or use a registered passkey.",
+	'payments.cards.generateLoadFailed': "The card form could not be loaded. Check your connection and try again.",
 } satisfies Record<string, string>;

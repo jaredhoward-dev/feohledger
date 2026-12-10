@@ -5757,4 +5757,5 @@ export const messages = {
 	'supplierChat.error.reopen': "Thread konnte nicht wieder geöffnet werden",
 	'supplierChat.error.download': "Download fehlgeschlagen",
 	'stepUpPrompt.hint.configDiscard': "Das Verwerfen einer ausgesetzten Einstellung erfordert einen zweiten Faktor. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
+	'payments.cards.generateLoadFailed': "Das Kartenformular konnte nicht geladen werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
 } satisfies Messages;

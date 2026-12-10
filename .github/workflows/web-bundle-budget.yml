@@ -365,6 +365,19 @@ env:
   # (489,106 bytes; shell 205, heaviest route 76 /payments, then
   # /organization 72; the new workspaces slice 2), largest chunk 98 (the
   # main catalogue, 99,707 bytes). Next trims: unchanged.
+  # 2026-12-10 — no ceiling change. Later work on #864 left 388 bytes
+  # (491,132 of 491,520), and the copy added since goes into three
+  # catalogues (what a deferred erasure waits on and how each kind is
+  # cleared, the profile's managed-name sentences, the not-removed dialog,
+  # two more kinds of open record): settings 45,192 → 45,780 bytes, refusal
+  # 22,697 → 22,967, workspaces 2,190 → 2,504. Taken from /payments, the
+  # trim the last entries named: GenerateCardsModal is no longer a static
+  # import of the page but a chunk fetched as the Cards tab loads. Measured
+  # locally: gated 476 KB of 480 (487,157 bytes; shell 205, heaviest route
+  # 72 /organization, then /payments 71, /admin 58), largest chunk 98 (the
+  # main catalogue, 99,737 bytes). Next trims: /organization and /payments
+  # are level, so the shell and the main catalogue (a route's copy into a
+  # slice) come first.
   MAX_TOTAL_KB: 480
   MAX_LARGEST_CHUNK_KB: 100
 
