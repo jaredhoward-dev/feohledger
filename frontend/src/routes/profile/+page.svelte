@@ -17,6 +17,7 @@
 	import AccountPrivacyCard from '#lib/components/profile/AccountPrivacyCard.svelte';
 	import SignOutEverywhereDialog from '#lib/components/profile/SignOutEverywhereDialog.svelte';
 	import { SUPPORTED_LOCALES, LOCALE_LABELS, type Locale } from '#lib/i18n/locale.ts';
+	import { PROFILE_NAME_LOCK_KEYS, profileNameLock } from '#lib/utils/accountProfile.ts';
 	import { currentLocale, setLocale, m } from '#lib/i18n/store.svelte.ts';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
@@ -225,8 +226,13 @@
 		}
 	});
 
+	// A session a workspace's sign-in provider opened cannot change the
+	// account's name (decisions §757): it is shown with the other read-only
+	// facts, with who can change it, and no field or Save to be refused.
+	const nameLock = $derived(profileNameLock(auth.user));
+
 	async function saveProfile() {
-		if (!fullName.trim() || fullName === auth.user?.full_name) return;
+		if (nameLock || !fullName.trim() || fullName === auth.user?.full_name) return;
 		savingProfile = true;
 		try {
 			await api.patch('/api/auth/me', { full_name: fullName.trim() });
@@ -750,10 +756,12 @@
 							saveProfile();
 						}}
 					>
-						<label>
-							<span>{m('profile.account.fullName')}</span>
-							<input type="text" bind:value={fullName} required autocomplete="name" />
-						</label>
+						{#if !nameLock}
+							<label>
+								<span>{m('profile.account.fullName')}</span>
+								<input type="text" bind:value={fullName} required autocomplete="name" />
+							</label>
+						{/if}
 						<!-- Each term/definition pair is its own wrapping row (a <div> inside
 						     a <dl> is valid and keeps the dt→dd association intact). A
 						     two-column grid could not collapse at a 320px viewport: an
@@ -761,6 +769,12 @@
 						     token, so the value column's min-content pushed the whole
 						     document sideways — WCAG 1.4.10. -->
 						<dl class="readonly">
+							{#if nameLock}
+								<div class="pair">
+									<dt>{m('profile.account.fullName')}</dt>
+									<dd data-testid="profile-name-readonly">{auth.user?.full_name ?? '—'}</dd>
+								</div>
+							{/if}
 							<div class="pair">
 								<dt>{m('profile.account.email')}</dt>
 								<dd>{auth.user?.email ?? '—'}</dd>
@@ -770,14 +784,18 @@
 								<dd data-testid="profile-roles">{roleLabels(auth.user?.roles) || '—'}</dd>
 							</div>
 						</dl>
-						<div class="actions">
-							<button
-								type="submit"
-								disabled={savingProfile || !fullName.trim() || fullName === auth.user?.full_name}
-							>
-								{savingProfile ? m('common.saving') : m('common.save')}
-							</button>
-						</div>
+						{#if nameLock}
+							<p class="hint" data-testid="profile-name-locked">{m(PROFILE_NAME_LOCK_KEYS[nameLock])}</p>
+						{:else}
+							<div class="actions">
+								<button
+									type="submit"
+									disabled={savingProfile || !fullName.trim() || fullName === auth.user?.full_name}
+								>
+									{savingProfile ? m('common.saving') : m('common.save')}
+								</button>
+							</div>
+						{/if}
 					</form>
 				</section>
 				<!-- Every workspace the account belongs to, then leaving THIS one

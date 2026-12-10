@@ -59,5 +59,10 @@ export const messages = {
 	'workspaces.account.blocker.openExpenses': "{name}：{n, plural, other {あなたの経費精算書または事前承認申請のうち # 件が決定待ちです。}}",
 	'workspaces.account.blocker.openRequisitions': "{name}：{n, plural, other {あなたが申請または編集した未承認の購買依頼が # 件あります。}}",
 	'workspaces.account.blocker.openVendorReviews': "{name}：{n, plural, other {2 人目の確認を待っている仕入先変更または制裁審査が # 件あります。}}",
+	'workspaces.account.blocker.recurringTemplates': "{name}：{n, plural, other {あなたが作成または編集した、終了していない定期請求書テンプレートが # 件あります。}}",
+	'workspaces.account.blocker.openIntakeRequests': "{name}：{n, plural, other {あなたが申請または編集した、まだ購買依頼に変換できる受付リクエストが # 件あります。}}",
 	'workspaces.account.erase.openRecordsWayOut': "アカウントを削除するには、これらの記録が完了している必要があります。それまでの間、ワークスペースの管理者があなたを無効化でき、アクセスはすぐに止まります。記録が完了したら、もう一度アカウントを削除してください。ご依頼はワークスペースの管理者向けに記録されました。",
+	'workspaces.profile.nameManaged': "お名前は所属組織のサインインプロバイダーで管理されています。変更は管理者に依頼してください。別のワークスペースにも所属している場合、管理者は変更できません。ご自身のパスワードがない場合は、現時点ではご本人も変更できません。",
+	'workspaces.profile.nameNeedsProof': "お名前を変更するには、ご自身のパスワード（設定している場合は二要素認証も）でサインインし直してください。",
+	'workspaces.profile.nameClosedHere': "このワークスペースでは、お名前は所属組織のサインインプロバイダーで管理されています。変更は管理者に依頼してください。別のワークスペースにも所属している場合は、そちらにご自身のパスワードでサインインすると、ご自身で変更できます。",
 } satisfies WorkspacesMessages;

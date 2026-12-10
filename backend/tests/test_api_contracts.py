@@ -57,8 +57,15 @@ def test_user_response_contract():
         # JIT-provisioned by OIDC/SAML or created by SCIM. /profile reads it to
         # replace the dead Change-password form for such an account.
         "has_password",
+        # Whether THIS session may change the account's name and language,
+        # the verdict `PATCH /auth/me` refuses on. /profile reads it to show
+        # who can change the name in place of a Save that would be refused.
+        "account_profile_editable",
     }
     assert required_fields.issubset(data.keys())
+    # Fails open: a caller built without it describes an ordinary session,
+    # and the PATCH still refuses what it must.
+    assert data["account_profile_editable"] is True
     assert isinstance(data["roles"], list)
 
 

@@ -116,6 +116,14 @@ class UserResponse(BaseModel):
     # to stop offering a password field for a factor change (docs/decisions.md
     # §201, §204).
     password_sign_in_closed: bool = False
+    # Whether THIS session may change the account's name and email language:
+    # the verdict `PATCH /auth/me` itself refuses on
+    # (`api/auth._may_change_account_profile`), never a copy of it. A session a
+    # workspace's sign-in provider opened always reads False, whatever the
+    # account, so the answer tells such a session nothing about the account's
+    # other workspaces (decisions §757). The profile page reads it to show who
+    # can change the name in place of a Save that would be refused.
+    account_profile_editable: bool = True
     roles: list[str] = []
     # The user's effective granular permissions — the union over their roles
     # (system roles via the static default map, custom roles via their stored

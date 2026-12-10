@@ -59,5 +59,10 @@ export const enWorkspaces = {
 	'workspaces.account.blocker.openExpenses': "{name}: {n, plural, one {# expense report or pre-approval of yours is} other {# expense reports or pre-approvals of yours are}} awaiting a decision.",
 	'workspaces.account.blocker.openRequisitions': "{name}: {n, plural, one {# purchase requisition} other {# purchase requisitions}} you requested or edited, not yet approved.",
 	'workspaces.account.blocker.openVendorReviews': "{name}: {n, plural, one {# vendor change or sanctions review is} other {# vendor changes or sanctions reviews are}} waiting for a second person.",
+	'workspaces.account.blocker.recurringTemplates': "{name}: {n, plural, one {# recurring invoice template you set up or edited has not been ended} other {# recurring invoice templates you set up or edited have not been ended}}.",
+	'workspaces.account.blocker.openIntakeRequests': "{name}: {n, plural, one {# intake request} other {# intake requests}} you raised or edited that can still become a requisition.",
 	'workspaces.account.erase.openRecordsWayOut': "These records have to be settled before your account can go. Until then, an admin of the workspace can deactivate you, which ends your access at once; come back and delete your account when they are settled. Your request has been recorded for the workspace's admins.",
+	'workspaces.profile.nameManaged': "Your name is managed by your organization's sign-in provider. Ask an administrator to change it. If you also belong to another workspace, an administrator can't change it, and without a password of your own you can't yet either.",
+	'workspaces.profile.nameNeedsProof': "To change your name, sign in again with your own password, and your second factor if you have one.",
+	'workspaces.profile.nameClosedHere': "Your name is managed by your organization's sign-in provider here. Ask an administrator to change it. If you also belong to another workspace, sign in there with your own password to change it yourself.",
 };

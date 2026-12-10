@@ -507,9 +507,22 @@ Three choices in that table:
 A password change through the same route is not part of this: it takes the
 current password, whatever the session.
 
-The web profile's name form and the phone state the refusal in the reader's
-language (`refusal.accountProofRequired`; `sessionAccountProofRequired` on the
-phone). Tests: `backend/tests/test_account_profile_proof.py`.
+**The form knows beforehand.** `GET /api/auth/me` carries the same verdict
+for the session that asks, as `account_profile_editable`
+(`_may_change_account_profile` again, never a copy; decisions §764).
+An identity-provider session reads `false` on every account, so the flag
+says no more than the refusal does. Where it is `false` the web profile shows
+the name with the other read-only facts and, in place of Save, who can change
+it (`frontend/src/lib/utils/accountProfile.ts`): an administrator, for
+someone with no password; the password where it is accepted, for someone
+whose workspace has closed password sign-in; signing in again with it, for
+someone who has one that works here. A person with no password is never told
+to sign in with one.
+
+A refusal that arrives anyway is stated in the reader's language
+(`refusal.accountProofRequired`; `sessionAccountProofRequired` on the
+phone). Tests: `backend/tests/test_account_profile_proof.py`,
+`frontend/tests-e2e/auth/profile-account-proof.spec.ts`.
 
 **The other account-level writes a session can reach**, and what holds each to
 the person:

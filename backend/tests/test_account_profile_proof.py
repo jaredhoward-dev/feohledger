@@ -237,3 +237,50 @@ async def test_the_password_change_is_not_this_rules(realdb, shared, session_red
         )
     assert r.status_code == 400, r.text
     assert r.json() == {"detail": "Current password is incorrect"}
+
+
+async def _editable(realdb, token: str) -> bool:
+    async with client_with(realdb, "a", token) as c:
+        me = await c.get("/api/auth/me")
+        assert me.status_code == 200, me.text
+        return me.json()["account_profile_editable"]
+
+
+async def test_me_says_beforehand_what_the_patch_would_answer(
+    realdb, shared, sole, session_redis, monkeypatch
+):
+    """`GET /api/auth/me` carries the PATCH's own verdict for this session
+    (`account_profile_editable`), so the profile form shows who can change the
+    name instead of a Save that would be refused. An identity-provider session
+    reads False on a sole account and a shared one alike: the flag says no
+    more about the account's other workspaces than the refusal does."""
+    from app.config import settings
+
+    sole_id, sole_email = sole
+    for user_id in (sole_id, shared.user_id):
+        assert await _editable(realdb, await idp_session(realdb, "a", user_id)) is False
+    assert (
+        await _editable(realdb, await idp_session(realdb, "a", sole_id, method="saml:corp"))
+        is False
+    )
+
+    shared_token = await password_session(realdb, "a", shared.email)
+    sole_token = await password_session(realdb, "a", sole_email)
+    assert await _editable(realdb, shared_token) is True
+    assert await _editable(realdb, sole_token) is True
+
+    # A password-only session from before a second factor became due: the
+    # flag follows the PATCH on each account.
+    monkeypatch.setattr(settings, "mfa_enabled", True)
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(User).where(User.id.in_([shared.user_id, sole_id])).values(mfa_enabled=True)
+        )
+        await s.commit()
+    assert await _editable(realdb, shared_token) is False
+    assert await _editable(realdb, sole_token) is True
+    async with client_with(realdb, "a", shared_token) as c:
+        r = await c.patch("/api/auth/me", json={"full_name": "Stale Session"})
+        assert r.status_code == 403 and r.json() == {"detail": REFUSAL}
+        # The refusal itself still answers with the profile unchanged.
+        assert (await c.get("/api/auth/me")).json()["account_profile_editable"] is False

@@ -99,6 +99,12 @@ interface User {
 	// `/profile` reads it to replace the Change-password form, which such an
 	// account could never submit, with a sentence.
 	has_password: boolean;
+	// Whether THIS session may change the account's name and email language:
+	// the predicate `PATCH /api/auth/me` refuses on (a session a workspace's
+	// sign-in provider opened may not, decisions §757). `/profile` reads it to
+	// show a sentence in place of a Save that would be refused
+	// (`utils/accountProfile.ts`). Absent on an older response: editable.
+	account_profile_editable?: boolean;
 	// The org has closed password sign-in (`sso_only`), so the server refuses
 	// the password as a step-up proof too. The server's own predicate — the
 	// one login and the step-up call — so `/profile` can stop offering a
