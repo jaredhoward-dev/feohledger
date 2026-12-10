@@ -1,6 +1,8 @@
 import 'package:flutter/foundation.dart';
 
+import 'package:feohledger_mobile/models/push_device.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
+import 'package:feohledger_mobile/services/push_service.dart';
 import 'package:feohledger_mobile/stores/adaptive_store.dart';
 import 'package:feohledger_mobile/stores/admin_user_store.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
@@ -75,6 +77,12 @@ class SessionManager {
   /// `ApiClient`, which cannot reach the stores itself.
   static void legalAcceptanceRefused() =>
       AuthStore.instance.legalAcceptanceRefused();
+
+  /// This phone's push registration, for a sign-out to name to the server,
+  /// or null when there is none to name. Read by `ApiClient` for the
+  /// sign-out a refused token forces, as `AuthStore.logout` reads it for the
+  /// one the person asks for.
+  static PushDevice? signOutDevice() => PushService.instance.signOutDevice;
 
   /// Drop the in-memory state of every account-scoped store singleton.
   ///

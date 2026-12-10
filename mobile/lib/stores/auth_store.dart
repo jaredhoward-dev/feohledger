@@ -500,8 +500,11 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
   ///
   /// The device's push registration belongs to the membership being left, so
   /// it is removed first, while the token that may remove it still works
-  /// (best effort; `PushService.unregisterFromBackend`). [switchWorkspace]
-  /// ends the session through here too: there is one way out.
+  /// (best effort; `PushService.unregisterFromBackend`). The sign-out itself
+  /// then names the device (`PushService.signOutDevice`), so the server
+  /// removes the registration with the session when that first call was
+  /// lost. [switchWorkspace] ends the session through here too: there is one
+  /// way out.
   ///
   /// A second call while one is under way (a double tap, a switch started
   /// during a sign-out) joins the first instead of ending the session twice.
@@ -512,7 +515,7 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
   Future<void> _logout() async {
     try {
       await PushService.instance.unregisterFromBackend();
-      await AuthApi.logout();
+      await AuthApi.logout(device: PushService.instance.signOutDevice);
     } finally {
       _loggingOut = null;
       notifyListeners();

@@ -16,6 +16,7 @@ import 'package:feohledger_mobile/models/notification.dart';
 import 'package:feohledger_mobile/models/organization.dart';
 import 'package:feohledger_mobile/models/payment.dart';
 import 'package:feohledger_mobile/models/payment_queue.dart';
+import 'package:feohledger_mobile/models/push_device.dart';
 import 'package:feohledger_mobile/models/user.dart';
 import 'package:feohledger_mobile/models/vendor.dart';
 import 'package:feohledger_mobile/models/workflow.dart';
@@ -108,9 +109,17 @@ class AuthApi {
     return [for (final item in items) ?Workspace.fromJsonOrNull(item)];
   }
 
-  static Future<void> logout() async {
+  /// `POST /api/auth/logout`, then the local teardown whatever it answered.
+  ///
+  /// [device] names this phone's push registration, and the server removes
+  /// it from the workspace being left if it is still the one stored there.
+  /// It goes in the JSON body and nowhere else; with none, no body is sent.
+  static Future<void> logout({PushDevice? device}) async {
     try {
-      await _api.post('/auth/logout');
+      await _api.post(
+        ApiClient.logoutPath,
+        device == null ? null : {'device': device.toJson()},
+      );
     } catch (_) {
       // Ignore — clear local session regardless
     }
@@ -654,6 +663,9 @@ class NotificationApi {
   /// token to read later. Upsert: replaces any token already stored for the
   /// same platform on this account.
   static Future<void> registerDeviceToken(String token, String platform) async {
+    // A sign-out still on its way for a session the server refused names
+    // this same id; let it land first so it cannot remove this registration.
+    await _api.refusedSessionSignOutSettled();
     await _api.post('/notifications/device-token', {
       'token': token,
       'platform': platform,

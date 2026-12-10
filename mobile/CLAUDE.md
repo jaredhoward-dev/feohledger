@@ -128,6 +128,20 @@ to the session that produced them. `services/session.dart` is the chokepoint;
   The unregistration gets 3 seconds (`PushService.unregisterTimeout`) so an
   offline sign-out is not held up by it, and a second `logout()` while one is
   under way joins the first.
+- **The sign-out names this phone** (backend decisions §NEW-H-2): while push
+  is live and the phone holds its registration, `POST /api/auth/logout`
+  carries `{"device": {"token", "platform"}}` (`PushService.signOutDevice`),
+  and the server removes that registration if it is still the one stored,
+  which covers a lost unregistration. A session ended by a 401 sends the
+  same body with the refused token (`ApiClient._nameDeviceOfRefusedSession`,
+  never awaited, outside the 401 handling): sign-out is the one route that
+  still acts for a session revoked from elsewhere, and nobody ran
+  `logout()` for it. With no device to name, a forced sign-out sends
+  nothing. **The device id is secret-like: request bodies only**, never a
+  URL, a log line, an error message or a `toString` (`PushDevice`). It is
+  kept in secure storage between launches (`push_registration_id`, a device
+  fact that `clearSession()` leaves alone), because `onRegistered` is not
+  relied on to fire every launch.
 - **Nothing started under a session may write after it ends.** A store that
   reads the API holds a request sequence and its `reset()` supersedes it
   (`debugResetSequence()` / `RequestSequence.reset()`, which move the counter
@@ -204,8 +218,8 @@ The mobile app talks to the same FastAPI backend as the web frontend:
 
 | Screen | API calls |
 |--------|-----------|
-| Login | `POST /api/auth/login`, `GET /api/auth/me`. A 403 `wrong_workspace` lists `params.workspaces` (or the single `params.sign_in_url`) by name and sign-in host; an entry is a button only when it carries a `slug`, which the server does not send today. One that names nothing, and a 400 `workspace_required`, keep the wrong-password sentence. "Email me my workspaces" opens the website's `/find-workspace` (no request from the app) |
-| Workspace switcher (sheet behind the workspace title) | `GET /api/auth/memberships` (once per session from `HomeScreen`, again on each open). Switching and Sign Out: `DELETE /api/notifications/device-token?platform=ios\|android` (only while push is live), then `POST /api/auth/logout` |
+| Login | `POST /api/auth/login`, `GET /api/auth/me`. A 403 `wrong_workspace` lists `params.workspaces` (or the single `params.sign_in_url`) by name and sign-in host; an entry is a button only when it carries a `slug`: every listed workspace does, and the single link does unless it is on a custom domain or an address without the slug (`params.slug` null), where it is stated and the person types the workspace. One that names nothing, and a 400 `workspace_required`, keep the wrong-password sentence. "Email me my workspaces" opens the website's `/find-workspace` (no request from the app) |
+| Workspace switcher (sheet behind the workspace title) | `GET /api/auth/memberships` (once per session from `HomeScreen`, again on each open). Switching and Sign Out: `DELETE /api/notifications/device-token?platform=ios\|android` (only while push is live), then `POST /api/auth/logout` (body `{device: {token, platform}}` while push is live and the phone holds its registration, else none). A 401 that ends the session (the refused token is the one still held, and the refused request was not the sign-out itself) sends that same `POST` once, only when there is a device to name |
 | Terms / Privacy accept (blocking, decisions §498) | `GET /api/auth/me` (`legal_acceptance_required`; re-read on app resume), `POST /api/auth/legal-acceptance` (`accepted_terms_version` / `accepted_privacy_version` from `lib/legal_versions.generated.dart`; coded 422 → "update the app", 429 → standard error) |
 | MFA (second factor) | `POST /api/auth/mfa/verify` (totp/email → JWT), `POST /api/auth/mfa/challenge/email` (request email OTP) |
 | Dashboard | `GET /api/dashboard` (`overdue_oldest_days` → the overdue row's second line), plus the Home "Needs you" reads: `GET /api/invoices/counts?awaiting_my_decision=true` (`total` + per-currency `totals`, read beside the Approvals queue's first page; its `total` is the badge's and the row's number), `GET /api/exceptions/summary` (`payment_blocking`) |

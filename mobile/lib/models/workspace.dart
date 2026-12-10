@@ -62,10 +62,13 @@ class Workspace {
 /// A workspace a refused sign-in names (`POST /api/auth/login` 403
 /// `wrong_workspace`, backend decisions §NEW-A-2).
 ///
-/// The refusal carries a [name] and the workspace's web sign-in page, and no
-/// slug, so the phone can state where the sign-in belongs and cannot enter
-/// it on the person's behalf. [slug] is read when the server sends one, and
-/// only then is the entry offered as a choice.
+/// A listed workspace carries its [name], its web sign-in page and its
+/// [slug]; the single-workspace form carries the page and a slug that is
+/// null when the page is on the workspace's own domain or its address does
+/// not hold the slug (backend decisions §NEW-H-1). An entry is offered as a
+/// choice only when the server sent its slug. Without one it is stated with
+/// its address and the person types the workspace: the phone never works a
+/// slug out of an address.
 class SignInWorkspaceHint {
   /// `null` for the single-workspace form, which carries a link and no name.
   final String? name;
@@ -132,7 +135,7 @@ class SignInRefusal {
         for (final entry in listed) ?SignInWorkspaceHint.fromJsonOrNull(entry),
     ];
     if (hints.isEmpty) {
-      // The single-workspace form: a link, and no name.
+      // The single-workspace form: a link, no name, and a slug or null.
       final single = SignInWorkspaceHint.fromJsonOrNull({
         'sign_in_url': params['sign_in_url'],
         'slug': params['slug'],

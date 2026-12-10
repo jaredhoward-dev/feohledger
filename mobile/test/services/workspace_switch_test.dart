@@ -9,6 +9,7 @@ import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -170,7 +171,7 @@ void main() {
 
   group('sign-out', () {
     test('removes the device registration before it ends the session, and '
-        'never sends the device token', () async {
+        'that request never carries the device id', () async {
       PushService.debugPushLiveOverride = true;
       PushService.instance.debugSetRegistration('fid-secret-123');
       addTearDown(() => PushService.instance.debugSetRegistration(null));
@@ -196,6 +197,270 @@ void main() {
       expect(unregister.url.toString(), isNot(contains('fid-secret-123')));
       expect(unregister.body, isEmpty);
       expect(AuthStore.instance.loggedIn, isFalse);
+      expect(ApiClient().hasToken, isFalse);
+    });
+
+    test('names this phone in the sign-out body, and nowhere else', () async {
+      PushService.debugPushLiveOverride = true;
+      PushService.instance.debugSetRegistration('fid-secret-123');
+      addTearDown(() => PushService.instance.debugSetRegistration(null));
+      await signIn('acme');
+      server.log.clear();
+      final printed = <String>[];
+      final print = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) =>
+          printed.add(message ?? '');
+      addTearDown(() => debugPrint = print);
+
+      await AuthStore.instance.logout();
+
+      final signOut = server.log.last;
+      expect(signOut.url.path, '/api/auth/logout');
+      expect(signOut.headers['Authorization'], 'Bearer tok-acme');
+      expect(signOut.headers['X-Tenant-Slug'], 'acme');
+      expect(signOut.headers['Content-Type'], startsWith('application/json'));
+      expect(jsonDecode(signOut.body), {
+        'device': {
+          'token': 'fid-secret-123',
+          'platform': Platform.isIOS ? 'ios' : 'android',
+        },
+      });
+      // The server reads the body only when its length is stated.
+      expect(signOut.contentLength, utf8.encode(signOut.body).length);
+      for (final r in server.log) {
+        expect(r.url.toString(), isNot(contains('fid-secret-123')));
+        expect(r.headers.values.join(' '), isNot(contains('fid-secret-123')));
+      }
+      expect(printed, isNotEmpty);
+      expect(printed.join('\n'), isNot(contains('fid-secret-123')));
+      expect(
+        PushService.instance.signOutDevice.toString(),
+        isNot(contains('fid-secret-123')),
+      );
+    });
+
+    test('a sign-out names no device when the phone holds no registration',
+        () async {
+      PushService.debugPushLiveOverride = true;
+      PushService.instance.debugSetRegistration(null);
+      await signIn('acme');
+      server.log.clear();
+
+      await AuthStore.instance.logout();
+
+      expect(server.log.last.url.path, '/api/auth/logout');
+      expect(server.log.last.body, isEmpty);
+    });
+
+    test('a sign-out names no device while push is not live', () async {
+      PushService.debugPushLiveOverride = false;
+      PushService.instance.debugSetRegistration('fid-secret-123');
+      addTearDown(() => PushService.instance.debugSetRegistration(null));
+      await signIn('acme');
+      server.log.clear();
+
+      await AuthStore.instance.logout();
+
+      expect(server.log.single.url.path, '/api/auth/logout');
+      expect(server.log.single.body, isEmpty);
+    });
+
+    test('a failed sign-out request says nothing of the device', () async {
+      PushService.debugPushLiveOverride = true;
+      PushService.instance.debugSetRegistration('fid-secret-123');
+      addTearDown(() => PushService.instance.debugSetRegistration(null));
+      await signIn('acme');
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => throw http.ClientException('offline', req.url),
+        ),
+      );
+      await ApiClient().setTenant('acme');
+      await ApiClient().setToken('tok-acme');
+      final printed = <String>[];
+      final print = debugPrint;
+      debugPrint = (String? message, {int? wrapWidth}) =>
+          printed.add(message ?? '');
+      addTearDown(() => debugPrint = print);
+
+      await AuthStore.instance.logout();
+
+      expect(printed.join('\n'), contains('/auth/logout'));
+      expect(printed.join('\n'), isNot(contains('fid-secret-123')));
+      expect(ApiClient().hasToken, isFalse);
+    });
+  });
+
+  group('a session the server refuses', () {
+    setUp(() {
+      PushService.debugPushLiveOverride = true;
+      PushService.instance.debugSetRegistration('fid-secret-123');
+      addTearDown(() => PushService.instance.debugSetRegistration(null));
+    });
+
+    test('names this phone to the sign-out route with the refused token',
+        () async {
+      await signIn('acme');
+      server.log.clear();
+      server.revoked.add('acme /api/dashboard');
+
+      await DashboardStore.instance.fetch();
+      await settle();
+
+      expect(ApiClient().hasToken, isFalse);
+      expect(AuthStore.instance.loggedIn, isFalse);
+      expect(
+        [for (final r in server.log) '${r.method} ${r.url.path}'],
+        ['GET /api/dashboard', 'POST /api/auth/logout'],
+      );
+      final signOut = server.log.last;
+      expect(signOut.headers['Authorization'], 'Bearer tok-acme');
+      expect(signOut.headers['X-Tenant-Slug'], 'acme');
+      expect(jsonDecode(signOut.body), {
+        'device': {
+          'token': 'fid-secret-123',
+          'platform': Platform.isIOS ? 'ios' : 'android',
+        },
+      });
+      expect(signOut.contentLength, utf8.encode(signOut.body).length);
+      expect(signOut.url.toString(), isNot(contains('fid-secret-123')));
+    });
+
+    test('does not wait for that request before the session is torn down',
+        () async {
+      await signIn('acme');
+      final gate = Completer<void>();
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.url.path == '/api/auth/logout') {
+            await gate.future;
+            return _json({});
+          }
+          return http.Response('', 401);
+        }),
+      );
+      await ApiClient().setTenant('acme');
+      await ApiClient().setToken('tok-acme');
+
+      await DashboardStore.instance.fetch();
+
+      expect(ApiClient().hasToken, isFalse);
+      gate.complete();
+      await settle();
+    });
+
+    test('its own 401 ends nothing: the next session stays', () async {
+      await signIn('acme');
+      final gate = Completer<void>();
+      final log = <String>[];
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          log.add('${req.method} ${req.url.path}');
+          if (req.url.path == '/api/auth/logout') {
+            await gate.future;
+            return http.Response('', 401);
+          }
+          return switch (req.url.path) {
+            '/api/auth/login' => _json({'access_token': 'tok-globex'}),
+            '/api/auth/me' => _json({
+              'id': 'u1',
+              'email': 'pat@example.test',
+              'full_name': 'Pat',
+              'organization_id': 'org-globex',
+              'roles': ['admin'],
+            }),
+            _ => http.Response('', 401),
+          };
+        }),
+      );
+      await ApiClient().setTenant('acme');
+      await ApiClient().setToken('tok-acme');
+
+      await DashboardStore.instance.fetch();
+      await signIn('globex');
+      gate.complete();
+      await settle();
+
+      expect(log.where((c) => c == 'POST /api/auth/logout'), hasLength(1));
+      expect(AuthStore.instance.loggedIn, isTrue);
+      expect(ApiClient().hasToken, isTrue);
+    });
+
+    test('the next device registration waits for it, so it cannot remove '
+        'that registration', () async {
+      await signIn('acme');
+      final gate = Completer<void>();
+      final log = <String>[];
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          final path = req.url.path;
+          if (path == '/api/auth/logout') {
+            await gate.future;
+            log.add('sign-out answered');
+            return _json({});
+          }
+          log.add('${req.method} $path');
+          if (path == '/api/dashboard') return http.Response('', 401);
+          return _json({'platform': 'android', 'updated_at': 'x'});
+        }),
+      );
+      await ApiClient().setTenant('acme');
+      await ApiClient().setToken('tok-acme');
+      await DashboardStore.instance.fetch();
+      await ApiClient().setTenant('acme');
+      await ApiClient().setToken('tok-acme-2');
+
+      final registered = PushService.instance.registerWithBackend();
+      await settle();
+      expect(log, ['GET /api/dashboard']);
+
+      gate.complete();
+      await registered;
+      expect(log, [
+        'GET /api/dashboard',
+        'sign-out answered',
+        'POST /api/notifications/device-token',
+      ]);
+      await ApiClient().clearSession();
+    });
+
+    test('sends nothing when the phone holds no registration', () async {
+      PushService.instance.debugSetRegistration(null);
+      await signIn('acme');
+      server.log.clear();
+      server.revoked.add('acme /api/dashboard');
+
+      await DashboardStore.instance.fetch();
+      await settle();
+
+      expect(
+        [for (final r in server.log) '${r.method} ${r.url.path}'],
+        ['GET /api/dashboard'],
+      );
+      expect(ApiClient().hasToken, isFalse);
+    });
+
+    test('a sign-out the server answers 401 is not sent a second time',
+        () async {
+      await signIn('acme');
+      final log = <String>[];
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          log.add('${req.method} ${req.url.path}');
+          if (req.method == 'DELETE') return http.Response('', 204);
+          return http.Response('', 401);
+        }),
+      );
+      await ApiClient().setTenant('acme');
+      await ApiClient().setToken('tok-acme');
+
+      await AuthStore.instance.logout();
+      await settle();
+
+      expect(log, [
+        'DELETE /api/notifications/device-token',
+        'POST /api/auth/logout',
+      ]);
       expect(ApiClient().hasToken, isFalse);
     });
 

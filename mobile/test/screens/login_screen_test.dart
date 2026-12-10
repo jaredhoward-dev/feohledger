@@ -274,21 +274,31 @@ void main() {
   });
 
   group('a sign-in refused for the workspace', () {
-    testWidgets('lists the workspaces the server names, with their sign-in '
-        'address, and says what to do', (tester) async {
+    // The shapes below are the server's own (`POST /api/auth/login` 403
+    // `wrong_workspace`): `params` always carries `sign_in_url`, `slug` and
+    // `workspaces`, and every listed workspace carries `name`, `slug` and
+    // `sign_in_url`.
+    testWidgets('lists the workspaces the server names as buttons, each with '
+        'its sign-in address, and choosing one sets the workspace',
+        (tester) async {
       ApiClient().debugConfigure(
         client: MockClient(
           (req) async => _refusal(403, 'wrong_workspace', {
             'sign_in_url': null,
+            'slug': null,
             'workspaces': [
               {
                 'name': 'Acme Corp',
+                'slug': 'acme',
                 'sign_in_url':
                     'https://acme.example.test/login?email=pat%40example.test',
               },
               {
+                // On its own domain: the address does not hold the slug.
                 'name': 'Globex',
-                'sign_in_url': 'https://globex.example.test/login',
+                'slug': 'globex',
+                'sign_in_url':
+                    'https://ap.globex-group.example/login?email=pat%40example.test',
               },
             ],
           }),
@@ -306,32 +316,49 @@ void main() {
       expect(find.text('Acme Corp'), findsOneWidget);
       // The host only: the link's query (the e-mail address) is not shown.
       expect(find.text('acme.example.test'), findsOneWidget);
-      expect(find.text('globex.example.test'), findsOneWidget);
+      expect(find.text('ap.globex-group.example'), findsOneWidget);
       expect(find.textContaining('pat%40'), findsNothing);
-      expect(
-        find.text(
-          'Type the first part of its sign-in address in the Workspace field '
-          'above, then sign in again.',
-        ),
-        findsOneWidget,
-      );
-      // No slug came with them, so they are stated, not offered as buttons.
-      final row = tester
-          .getSemantics(find.bySemanticsLabel('Acme Corp, acme.example.test'))
-          .getSemanticsData();
-      expect(row.hasAction(SemanticsAction.tap), isFalse);
-      expect(row.flagsCollection.isButton, isFalse);
+      // Every entry can be chosen, so there is nothing to type.
+      expect(find.textContaining('Type the first part'), findsNothing);
       expect(_fieldText(tester, 'Workspace'), 'wrong');
       expect(find.byType(WorkspaceLookupLink), findsOneWidget);
+      for (final label in [
+        'Use Acme Corp, acme.example.test',
+        'Use Globex, ap.globex-group.example',
+      ]) {
+        final node = tester.getSemantics(find.bySemanticsLabel(label));
+        final data = node.getSemanticsData();
+        expect(data.flagsCollection.isButton, isTrue);
+        expect(data.hasAction(SemanticsAction.tap), isTrue);
+        expect(node.rect.height, greaterThanOrEqualTo(48));
+      }
+
+      final choice = find.bySemanticsLabel(
+        'Use Globex, ap.globex-group.example',
+      );
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pump();
+
+      // The slug the server sent, never a piece of the address.
+      expect(_fieldText(tester, 'Workspace'), 'globex');
+      expect(_fieldText(tester, 'Email'), 'pat@example.test');
       handle.dispose();
     });
 
-    testWidgets('an entry that carries a slug is a button that sets the '
-        'workspace and keeps the e-mail address', (tester) async {
+    testWidgets('an entry with no slug is stated with its address, not '
+        'offered, and a line says what to type', (tester) async {
       ApiClient().debugConfigure(
         client: MockClient(
           (req) async => _refusal(403, 'wrong_workspace', {
+            'sign_in_url': null,
+            'slug': null,
             'workspaces': [
+              {
+                'name': 'Acme Corp',
+                'slug': null,
+                'sign_in_url': 'https://acme.example.test/login',
+              },
               {
                 'name': 'Globex',
                 'slug': 'globex',
@@ -346,37 +373,38 @@ void main() {
       await _submit(tester);
 
       expect(
-        find.text('This sign-in belongs to this workspace:'),
+        find.text(
+          'Type the first part of its sign-in address in the Workspace field '
+          'above, then sign in again.',
+        ),
         findsOneWidget,
       );
-      // Every entry can be chosen, so there is nothing to type.
-      expect(find.textContaining('Type the first part'), findsNothing);
-      final choice = find.bySemanticsLabel(
-        'Use Globex, globex.example.test',
+      final row = tester
+          .getSemantics(find.bySemanticsLabel('Acme Corp, acme.example.test'))
+          .getSemanticsData();
+      expect(row.hasAction(SemanticsAction.tap), isFalse);
+      expect(row.flagsCollection.isButton, isFalse);
+      expect(
+        find.bySemanticsLabel('Use Globex, globex.example.test'),
+        findsOneWidget,
       );
-      final node = tester.getSemantics(choice);
-      expect(node.getSemanticsData().flagsCollection.isButton, isTrue);
-      expect(node.rect.height, greaterThanOrEqualTo(48));
-
-      await tester.tap(choice);
-      await tester.pump();
-
-      expect(_fieldText(tester, 'Workspace'), 'globex');
-      expect(_fieldText(tester, 'Email'), 'pat@example.test');
+      expect(_fieldText(tester, 'Workspace'), 'wrong');
       handle.dispose();
     });
 
-    testWidgets('the single-workspace form shows that workspace\'s sign-in '
-        'address', (tester) async {
+    testWidgets('the single-workspace form with a slug is a button that sets '
+        'the workspace', (tester) async {
       ApiClient().debugConfigure(
         client: MockClient(
           (req) async => _refusal(403, 'wrong_workspace', {
             'sign_in_url':
                 'https://acme.example.test/login?email=pat%40example.test',
+            'slug': 'acme',
             'workspaces': <Object>[],
           }),
         ),
       );
+      final handle = tester.ensureSemantics();
       await tester.pumpWidget(_host(const LoginScreen()));
       await _submit(tester);
 
@@ -385,7 +413,61 @@ void main() {
         findsOneWidget,
       );
       expect(find.text('acme.example.test'), findsOneWidget);
-      expect(find.textContaining('Type the first part'), findsOneWidget);
+      expect(find.textContaining('pat%40'), findsNothing);
+      expect(find.textContaining('Type the first part'), findsNothing);
+      final choice = find.bySemanticsLabel('Use acme.example.test');
+      final node = tester.getSemantics(choice);
+      expect(node.getSemanticsData().flagsCollection.isButton, isTrue);
+      expect(node.rect.height, greaterThanOrEqualTo(48));
+
+      await tester.ensureVisible(choice);
+      await tester.tap(choice);
+      await tester.pump();
+
+      expect(_fieldText(tester, 'Workspace'), 'acme');
+      expect(_fieldText(tester, 'Email'), 'pat@example.test');
+      handle.dispose();
+    });
+
+    testWidgets('the single-workspace form with a null slug (a custom domain, '
+        'or an address without the slug) is stated, not offered, with what to '
+        'type', (tester) async {
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => _refusal(403, 'wrong_workspace', {
+            'sign_in_url':
+                'https://ap.acme-corp.example/login?email=pat%40example.test',
+            'slug': null,
+            'workspaces': <Object>[],
+          }),
+        ),
+      );
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_host(const LoginScreen()));
+      await _submit(tester);
+
+      expect(
+        find.text('This sign-in belongs to this workspace:'),
+        findsOneWidget,
+      );
+      expect(find.text('ap.acme-corp.example'), findsOneWidget);
+      expect(find.textContaining('pat%40'), findsNothing);
+      expect(
+        find.text(
+          'Type the first part of its sign-in address in the Workspace field '
+          'above, then sign in again.',
+        ),
+        findsOneWidget,
+      );
+      final row = tester
+          .getSemantics(find.bySemanticsLabel('ap.acme-corp.example'))
+          .getSemanticsData();
+      expect(row.hasAction(SemanticsAction.tap), isFalse);
+      expect(row.flagsCollection.isButton, isFalse);
+      expect(find.byIcon(Icons.chevron_right), findsNothing);
+      // Nothing is worked out of the address on the person's behalf.
+      expect(_fieldText(tester, 'Workspace'), 'wrong');
+      handle.dispose();
     });
 
     testWidgets('a link that is not https is never shown', (tester) async {
@@ -393,6 +475,7 @@ void main() {
         client: MockClient(
           (req) async => _refusal(403, 'wrong_workspace', {
             'sign_in_url': 'javascript:alert(1)',
+            'slug': null,
             'workspaces': <Object>[],
           }),
         ),
@@ -413,6 +496,7 @@ void main() {
         'wrong_workspace naming nothing',
         _refusal(403, 'wrong_workspace', {
           'sign_in_url': null,
+          'slug': null,
           'workspaces': <Object>[],
         }),
       ),
@@ -458,8 +542,14 @@ void main() {
           if (!first) return http.Response('nope', 401);
           first = false;
           return _refusal(403, 'wrong_workspace', {
+            'sign_in_url': null,
+            'slug': null,
             'workspaces': [
-              {'name': 'Globex', 'sign_in_url': 'https://g.example.test/login'},
+              {
+                'name': 'Globex',
+                'slug': 'globex',
+                'sign_in_url': 'https://g.example.test/login',
+              },
             ],
           });
         }),
@@ -475,10 +565,15 @@ void main() {
   });
 
   group('on a 360dp phone', () {
+    // One stated and one offered, so the line saying what to type is laid
+    // out too.
     final refusal = _refusal(403, 'wrong_workspace', {
+      'sign_in_url': null,
+      'slug': null,
       'workspaces': [
         {
           'name': 'Northwind Traders International Holdings',
+          'slug': null,
           'sign_in_url': 'https://northwind-traders-international.example.test/login',
         },
         {

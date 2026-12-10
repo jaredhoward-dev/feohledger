@@ -283,10 +283,12 @@ class _LoginScreenState extends State<LoginScreen> {
 
 /// The workspaces a refused sign-in belongs to, under its error sentence.
 ///
-/// An entry the server sent with a slug is a button that fills the Workspace
-/// field. One without (all of them, until the refusal carries a slug) is
-/// stated with its sign-in address, and a line says what to do with it: the
-/// app does not work a workspace name out of an address itself.
+/// An entry the server sent with a slug (every listed workspace, and a
+/// single link on the platform's own address) is a button that fills the
+/// Workspace field. One without (a single link on a custom domain, or on an
+/// address that does not hold the slug) is stated with its sign-in address,
+/// and a line says what to do with it: the app does not work a workspace
+/// name out of an address itself.
 class _RefusedWorkspaces extends StatelessWidget {
   final List<SignInWorkspaceHint> workspaces;
   final ValueChanged<String> onUse;

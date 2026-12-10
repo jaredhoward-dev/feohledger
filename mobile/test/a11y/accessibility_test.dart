@@ -911,9 +911,12 @@ void main() {
                 'code': 'wrong_workspace',
                 'message': 'x',
                 'params': {
+                  'sign_in_url': null,
+                  'slug': null,
                   'workspaces': [
                     {
                       'name': 'Acme Corp',
+                      'slug': null,
                       'sign_in_url': 'https://acme.example.test/login',
                     },
                     {
