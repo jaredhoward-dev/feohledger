@@ -3733,6 +3733,7 @@ export const messages = {
 	'auth.login.signedOutIdle': "Sie wurden nach einer Zeit der Inaktivität abgemeldet. Melden Sie sich an, um dort weiterzumachen, wo Sie aufgehört haben.",
 	'auth.login.workspaceClosed': "Dieser Workspace wurde geschlossen. Konten, die nur zu ihm gehörten, wurden gelöscht; ihre E-Mail-Adressen können wieder verwendet werden. Konten, die auch zu einem anderen Workspace gehören, funktionieren dort weiterhin.",
 	'auth.login.leftWorkspace': "Sie haben diesen Workspace verlassen. Ihr Konto und Ihre anderen Workspaces sind unverändert: Melden Sie sich bei einem davon unter dessen eigener Adresse an. Über den Link unten erhalten Sie Ihre Workspace-Adressen per E-Mail.",
+	'auth.login.accountDeleted': "Ihr Konto wurde gelöscht.",
 	'auth.login.storageBlocked': "Ihr Browser verhindert, dass diese Website Daten speichert, daher können Sie nicht angemeldet bleiben. Erlauben Sie in den Browsereinstellungen Websitedaten (Cookies und Websitespeicher) für diese Website und laden Sie die Seite dann neu.",
 	'auth.login.goToOwnWorkspace': "Zur Anmeldeseite Ihres Workspace",
 	'auth.login.devAccounts.heading': 'Entwicklungskonten',

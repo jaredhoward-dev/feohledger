@@ -3914,6 +3914,7 @@ export const en = {
 	'auth.login.signedOutIdle': "You were signed out after a period of inactivity. Sign in to pick up where you left off.",
 	'auth.login.workspaceClosed': "This workspace has been closed. Accounts that belonged only to it were deleted, so their email addresses can be used again. Accounts that also belong to another workspace still work there.",
 	'auth.login.leftWorkspace': "You left this workspace. Your account and your other workspaces are unchanged: sign in to one of them at its own address. The link below emails you your workspace addresses.",
+	'auth.login.accountDeleted': "Your account has been deleted.",
 	'auth.login.storageBlocked': "Your browser is blocking this site from storing data, so you can't stay signed in. Allow site data (cookies and site storage) for this site in your browser settings, then reload the page.",
 	'auth.login.goToOwnWorkspace': "Go to your workspace's sign-in page",
 	'auth.login.devAccounts.heading': 'Dev accounts',

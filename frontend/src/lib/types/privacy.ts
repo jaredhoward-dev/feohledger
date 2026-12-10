@@ -155,6 +155,9 @@ export interface ErasureResponse {
 	/** Deleted invoices' folders not emptied in this pass (decisions §592): may
 	 *  hold the subject's document, so `> 0` also means re-run. */
 	orphaned_objects_failed?: number;
+	/** Always 0 from an admin's erasure since #614 Phase 5: passkeys belong to
+	 *  the account, which only its owner erases. Kept for the wire shape;
+	 *  nothing renders it. */
 	passkeys_deleted: number;
 	sessions_revoked: number;
 }

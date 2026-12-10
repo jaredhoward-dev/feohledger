@@ -39,6 +39,8 @@ export type StepUpOperation =
 	| 'workspace_owner_transfer'
 	| 'workspace_admin_recovery'
 	| 'membership_leave'
+	| 'account_export'
+	| 'account_erasure'
 	| 'workspace_owner_claim'
 	| 'workspace_owner_claim_cancel'
 	| 'workspace_owner_claim_back'

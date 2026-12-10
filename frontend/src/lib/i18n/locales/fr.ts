@@ -3733,6 +3733,7 @@ export const messages = {
 	'auth.login.signedOutIdle': "Vous avez été déconnecté après une période d'inactivité. Connectez-vous pour reprendre là où vous en étiez.",
 	'auth.login.workspaceClosed': "Cet espace de travail a été fermé. Les comptes qui n’appartenaient qu’à lui ont été supprimés, leurs adresses e-mail peuvent donc être réutilisées. Les comptes qui appartiennent aussi à un autre espace de travail y fonctionnent toujours.",
 	'auth.login.leftWorkspace': "Vous avez quitté cet espace de travail. Votre compte et vos autres espaces de travail sont inchangés : connectez-vous à l’un d’eux à sa propre adresse. Le lien ci-dessous vous envoie par e-mail les adresses de vos espaces de travail.",
+	'auth.login.accountDeleted': "Votre compte a été supprimé.",
 	'auth.login.storageBlocked': "Votre navigateur empêche ce site d'enregistrer des données, vous ne pouvez donc pas rester connecté. Autorisez les données de site (cookies et stockage du site) pour ce site dans les paramètres de votre navigateur, puis rechargez la page.",
 	'auth.login.goToOwnWorkspace': "Aller à la page de connexion de votre espace de travail",
 	'auth.login.devAccounts.heading': 'Comptes de développement',

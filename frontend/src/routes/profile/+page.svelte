@@ -14,6 +14,7 @@
 	import DelegationPanel from '#lib/components/profile/DelegationPanel.svelte';
 	import LeaveWorkspacePanel from '#lib/components/profile/LeaveWorkspacePanel.svelte';
 	import WorkspacesCard from '#lib/components/profile/WorkspacesCard.svelte';
+	import AccountPrivacyCard from '#lib/components/profile/AccountPrivacyCard.svelte';
 	import SignOutEverywhereDialog from '#lib/components/profile/SignOutEverywhereDialog.svelte';
 	import { SUPPORTED_LOCALES, LOCALE_LABELS, type Locale } from '#lib/i18n/locale.ts';
 	import { currentLocale, setLocale, m } from '#lib/i18n/store.svelte.ts';
@@ -777,6 +778,9 @@
 				     (decisions §703, §714): an account-level panel, so it sits
 				     under Account rather than in a rail entry of its own. -->
 				<LeaveWorkspacePanel />
+				<!-- The account itself, in every workspace: the person's own data
+				     download and account deletion (decisions §NEW-C-2, §NEW-C-4). -->
+				<AccountPrivacyCard />
 			{/if}
 
 			{#if section === 'password'}

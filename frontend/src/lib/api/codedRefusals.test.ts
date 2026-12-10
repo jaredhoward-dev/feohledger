@@ -1905,7 +1905,21 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 			'ACCOUNT_PROOF_REQUIRED = "account_proof_required"'
 		);
 		expect(backendSource('api/auth.py')).toContain('WORKSPACE_REQUIRED = "workspace_required"');
-		for (const code of ['membership_ended', 'account_proof_required', 'workspace_required']) {
+		expect(backendSource('api/account_privacy.py')).toContain(
+			'ACCOUNT_ERASURE_BLOCKED = "account_erasure_blocked"'
+		);
+		expect(backendSource('api/account_privacy.py')).toContain(
+			'ACCOUNT_EXPORT_UNRECORDED = "account_export_unrecorded"'
+		);
+		expect(backendSource('api/privacy.py')).toContain('ERASURE_LAST_ADMIN = "erasure_last_admin"');
+		for (const code of [
+			'membership_ended',
+			'account_proof_required',
+			'workspace_required',
+			'account_erasure_blocked',
+			'account_export_unrecorded',
+			'erasure_last_admin'
+		]) {
 			for (const [locale, messages] of LOCALES) {
 				const out = localizeApiDetail(
 					detail(code),

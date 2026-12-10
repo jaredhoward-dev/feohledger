@@ -673,7 +673,7 @@ test.describe('an account told of one workspace', () => {
 		await dialog.getByTestId('sign-out-everywhere-confirm').click();
 		const error = dialog.getByTestId('sign-out-everywhere-error');
 		await expect(error).toContainText(
-			'Signing out everywhere needs a session you started with your own password'
+			'This needs a session you started with your own password'
 		);
 		await expect(error).not.toContainText('server English');
 		await expect(dialog).toBeVisible();

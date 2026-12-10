@@ -1085,8 +1085,17 @@ const BUILDERS: Record<string, Builder> = {
 	// from a session whose membership ended meanwhile (#614 Phase 5).
 	membership_ended: fixed('refusal.membershipEnded'),
 	// `api/auth.py::ACCOUNT_PROOF_REQUIRED` — "sign out everywhere" asked of a
-	// session the account's own password did not establish (decisions §NEW-A-5).
+	// session the account's own password did not establish (decisions
+	// §NEW-A-5); the person's own export and erasure answer it too.
 	account_proof_required: fixed('refusal.accountProofRequired'),
+	// `api/account_privacy.py` — the person's own export and erasure (#614
+	// Phase 5). The profile card lists an erasure's blockers itself
+	// (`params.blockers`); this is the sentence for anywhere else.
+	account_erasure_blocked: fixed('refusal.accountErasureBlocked'),
+	account_export_unrecorded: fixed('refusal.accountExportUnrecorded'),
+	// `api/privacy.py::ERASURE_LAST_ADMIN` — an admin's erasure of the
+	// workspace's last active admin.
+	erasure_last_admin: fixed('refusal.erasureLastAdmin'),
 	// `api/signup.py::_refuse_if_email_has_account` — a verified signup for an
 	// address that already has an account; the link is that account's own
 	// sign-in page (decisions §292).

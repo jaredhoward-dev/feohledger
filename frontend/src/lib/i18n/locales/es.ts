@@ -3729,6 +3729,7 @@ export const messages = {
 	'auth.login.signedOutIdle': "Se cerró su sesión tras un período de inactividad. Inicie sesión para continuar donde lo dejó.",
 	'auth.login.workspaceClosed': "Este espacio de trabajo se ha cerrado. Las cuentas que solo pertenecían a él se han eliminado, así que sus direcciones de correo se pueden volver a usar. Las cuentas que también pertenecen a otro espacio de trabajo siguen funcionando allí.",
 	'auth.login.leftWorkspace': "Ha salido de este espacio de trabajo. Su cuenta y sus otros espacios de trabajo no han cambiado: inicie sesión en uno de ellos en su propia dirección. El enlace de abajo le envía por correo las direcciones de sus espacios de trabajo.",
+	'auth.login.accountDeleted': "Su cuenta se ha eliminado.",
 	'auth.login.storageBlocked': "Su navegador impide que este sitio guarde datos, por lo que no puede mantener la sesión iniciada. Permita los datos de sitios (cookies y almacenamiento del sitio) para este sitio en la configuración del navegador y vuelva a cargar la página.",
 	'auth.login.goToOwnWorkspace': "Ir a la página de inicio de sesión de su espacio de trabajo",
 	'auth.login.devAccounts.heading': 'Cuentas de desarrollo',

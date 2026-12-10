@@ -444,6 +444,13 @@
 				)}
 			</p>
 		{/if}
+		{#if (dsarResult.data.profile as { former_member?: unknown } | undefined)?.former_member === true}
+			<!-- Someone who has left this workspace (found by account id): the
+			     bundle is what this workspace still holds, not their account. -->
+			<p class="former-member" data-testid="dsar-former-member">
+				{m('admin.privacy.export.formerMember')}
+			</p>
+		{/if}
 		{#if dsarResult.banking_disclosure === 'unmasked'}
 			<p class="unmask-refusal" data-testid="dsar-unmasked-notice">
 				{m('privacyDsar.unmaskedNotice')}
@@ -576,6 +583,12 @@
 </Modal>
 
 <style>
+	.former-member {
+		margin: 0 0 12px;
+		font-size: 0.85rem;
+		color: var(--text-muted);
+	}
+
 	.page-hint {
 		margin: 0;
 		color: var(--text-muted);

@@ -469,6 +469,11 @@ a definition as JSON). All wrap the shared `ui/Modal.svelte` and call the
   Use it for a new account-level card rather than copying the page's card
   CSS; `WorkspacesCard` and `LeaveWorkspacePanel` do.
 - `LeaveWorkspacePanel.svelte` — Leave this workspace (decisions §714).
+- `AccountPrivacyCard.svelte` — "Your data": Download my data and Delete my
+  account, the person's own requests on the account itself. Both confirm in
+  `ui/AccountStepUpDialog`; deleting first asks the server what still holds
+  the account and lists those blockers (a workspace still joined, owned, or
+  left without an admin) in the card before any password is asked for.
 - `SignOutEverywhereDialog.svelte` — the account-wide sign-out
   (`revoke-others {"scope":"account"}`): `<SignOutEverywhereDialog open
   onclose ondone={(revoked) => …} />`. A `ui/Modal` confirm; a refusal (403

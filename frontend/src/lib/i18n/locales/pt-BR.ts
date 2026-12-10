@@ -3732,6 +3732,7 @@ export const messages = {
 	'auth.login.signedOutIdle': "Você foi desconectado após um período de inatividade. Entre para continuar de onde parou.",
 	'auth.login.workspaceClosed': "Este espaço de trabalho foi encerrado. As contas que pertenciam somente a ele foram excluídas, então seus endereços de e-mail podem ser usados novamente. As contas que também pertencem a outro espaço de trabalho continuam funcionando nele.",
 	'auth.login.leftWorkspace': "Você saiu deste espaço de trabalho. Sua conta e seus outros espaços de trabalho não mudaram: entre em um deles pelo endereço dele. O link abaixo envia por e-mail os endereços dos seus espaços de trabalho.",
+	'auth.login.accountDeleted': "Sua conta foi excluída.",
 	'auth.login.storageBlocked': "Seu navegador está impedindo que este site armazene dados, por isso você não consegue permanecer conectado. Permita os dados de sites (cookies e armazenamento do site) para este site nas configurações do navegador e recarregue a página.",
 	'auth.login.goToOwnWorkspace': "Ir para a página de login do seu espaço de trabalho",
 	'auth.login.devAccounts.heading': 'Contas de desenvolvimento',

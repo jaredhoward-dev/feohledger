@@ -108,6 +108,10 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
+				text: 'Under {ui:workspaces.account.heading} on your profile, {ui:workspaces.account.export.button} gives you a copy of what FeohLedger holds about your account, and {ui:workspaces.account.erase.button} deletes the account for good. Both ask for your password, and deleting first tells you which workspaces you still have to leave, hand over or close. Records of your work stay with the workspace they were made in.'
+			},
+			{
+				type: 'p',
 				text: 'Under {ui:profile.notifications.heading} you choose which events reach you in the app and by email. Under {ui:profile.language.heading}, pick a {ui:profile.language.label}. The language choice is saved on that device, so set it on each computer you use.'
 			}
 		]

@@ -33,6 +33,7 @@ const REASON_OTHER_WORKSPACE = 'other_workspace';
 const REASON_WORKSPACE_CLOSED = 'workspace_closed';
 const REASON_LEFT_WORKSPACE = 'left_workspace';
 const REASON_IDLE = 'idle';
+const REASON_ACCOUNT_DELETED = 'account_deleted';
 
 /** Where an administrator lands after closing their workspace
  *  (`components/organization/CloseWorkspacePanel.svelte`): this host's sign-in
@@ -44,6 +45,11 @@ export const WORKSPACE_CLOSED_LOGIN_PATH = `/login?${LOGIN_REASON_PARAM}=${REASO
  *  this host's sign-in page, which says they left and that their account and
  *  other workspaces are unchanged. This workspace's sessions are already ended. */
 export const LEFT_WORKSPACE_LOGIN_PATH = `/login?${LOGIN_REASON_PARAM}=${REASON_LEFT_WORKSPACE}`;
+
+/** Where a person lands after deleting their own account (`POST
+ *  /api/auth/account/erasure`, `components/profile/AccountPrivacyCard.svelte`):
+ *  this host's sign-in page, which says it is gone. Every session is ended. */
+export const ACCOUNT_DELETED_LOGIN_PATH = `/login?${LOGIN_REASON_PARAM}=${REASON_ACCOUNT_DELETED}`;
 
 /** Whether a refused response ends the session, and why; `null` when it
  *  does not (any other 403, a 404, a 409…). */
@@ -120,6 +126,8 @@ export function loginNoticeKey(params: Pick<URLSearchParams, 'get'>): MessageKey
 			return 'auth.login.leftWorkspace';
 		case REASON_IDLE:
 			return 'auth.login.signedOutIdle';
+		case REASON_ACCOUNT_DELETED:
+			return 'auth.login.accountDeleted';
 		default:
 			return null;
 	}
