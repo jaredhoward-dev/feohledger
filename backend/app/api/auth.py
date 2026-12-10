@@ -2252,6 +2252,28 @@ async def disable_mfa(
 # ---------------------------------------------------------------------------
 
 
+async def _passkeys_shown_to(
+    db: AsyncSession,
+    user: User,
+    creds: list[WebAuthnCredential],
+    rp: webauthn_rp.RelyingParty,
+) -> list[WebAuthnCredential]:
+    """The passkeys of the account this session may be told about: all of
+    them for a session the account itself established, otherwise only those
+    this host's relying party can use (the ones the session could be asked to
+    present anyway). The list, a removal by id and the "registered on another
+    host" refusal all read this, so none of them says more exist.
+
+    Whether a second factor is DUE is decided on every passkey regardless
+    (`_require_mfa_step_up`, `require_account_step_up`): a session that is not
+    shown a passkey is still held to it.
+    """
+    usable = _usable_passkeys(creds, rp)
+    if len(usable) == len(creds) or await session_is_own_proof(db, user):
+        return creds
+    return usable
+
+
 def _credential_to_response(
     c: WebAuthnCredential, rp: webauthn_rp.RelyingParty
 ) -> WebAuthnCredentialResponse:
@@ -2378,15 +2400,21 @@ async def passkey_list(
 ):
     """List this account's registered passkeys (metadata only).
 
-    Every passkey is listed, including ones bound to a different host — each
+    To a session the account itself established (`session_is_own_proof`),
+    every passkey is listed, including ones bound to a different host — each
     carries its `rp_id` and a `usable_here` flag, so the security page can show
     "registered for ap.acmecorp.com" rather than a credential that mysteriously
-    never works. Deleting one is deliberately NOT host-scoped either: a user
-    must be able to remove a passkey from wherever they happen to be signed in.
+    never works, and the person can remove one from wherever they are signed
+    in.
+
+    Any other session gets the passkeys this host can use and no others, in
+    the same shape (`_passkeys_shown_to`): a passkey's host, its label and
+    when it was last used describe the person's sign-ins elsewhere, which may
+    be another workspace's own domain.
     """
     creds = await _user_passkeys(db, user.id)
     rp = await _relying_party(db, user.workspace_id, host)
-    return [_credential_to_response(c, rp) for c in creds]
+    return [_credential_to_response(c, rp) for c in await _passkeys_shown_to(db, user, creds, rp)]
 
 
 @router.delete("/mfa/passkey/{credential_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -2424,10 +2452,12 @@ async def passkey_delete(
         raise HTTPException(status_code=404, detail="Passkey not found")
 
     # Gated after the ownership lookup so an unknown id stays an opaque 404 and
-    # doesn't burn the account's step-up throttle. The credential is the
-    # caller's own either way — `GET /mfa/passkey` already lists it — so this
-    # ordering leaks nothing new.
+    # doesn't burn the account's step-up throttle. The credential is one
+    # `GET /mfa/passkey` lists to this session, so this ordering leaks nothing
+    # new; one it does not list (`_passkeys_shown_to`) is the same 404.
     rp = await _relying_party(db, user.workspace_id, host)
+    if not await _passkeys_shown_to(db, user, [cred], rp):
+        raise HTTPException(status_code=404, detail="Passkey not found")
     await _require_mfa_step_up(
         user, body, db=db, operation="passkey_delete", rp=rp, has_passkey=True
     )
@@ -2543,7 +2573,12 @@ async def passkey_step_up_start(
         # The account HAS a passkey, just not one this host can challenge. Say
         # so: the alternative is a caller stuck retrying a ceremony that can
         # never succeed, with the password / TOTP route not obviously open.
-        raise HTTPException(status_code=400, detail=_wrong_host_detail(creds, rp))
+        # Said only to a session that is shown those passkeys; any other gets
+        # the answer of an account with none.
+        shown = await _passkeys_shown_to(db, user, creds, rp)
+        raise HTTPException(
+            status_code=400, detail=_wrong_host_detail(shown, rp) if shown else NO_PASSKEY_DETAIL
+        )
     options_json = await webauthn.begin_authentication(
         user_id=user.id,
         credentials=[

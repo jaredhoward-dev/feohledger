@@ -421,8 +421,16 @@
 	// Fails CLOSED on an unknown list: if the fetch failed we cannot rule out a
 	// live factor, and the server will demand a proof regardless — so ask for
 	// one rather than submit without and collect an opaque 400.
+	// `stepUpDemanded`: the list holds only the passkeys this session is shown
+	// (the ones this host can use, unless the person signed in with their own
+	// password), so the server can ask for a proof this page did not foresee.
+	// Its refusal is then the cue to show the field.
+	let stepUpDemanded = $state(false);
 	const needsPasskeyStepUp = $derived(
-		Boolean(auth.user?.mfa_enabled) || (passkeys?.length ?? 0) > 0 || passkeysError,
+		Boolean(auth.user?.mfa_enabled) ||
+			(passkeys?.length ?? 0) > 0 ||
+			passkeysError ||
+			stepUpDemanded,
 	);
 	// A registered passkey is itself a step-up credential. That matters most for
 	// an SSO-only account: no password, no authenticator code, so without this
@@ -476,6 +484,7 @@
 			await loadPasskeys();
 			toast(m('profile.passkeys.added'), 'success');
 		} catch (err) {
+			if (err instanceof ApiError && err.code === 'step_up_failed') stepUpDemanded = true;
 			// A user cancelling the browser prompt throws too — show a soft message.
 			toast(authErrorMessage(err, m, 'profile.passkeys.addFailed'), 'error');
 		} finally {

@@ -435,7 +435,9 @@ class _DeleteDB:
 
 
 def _fake_cred(name: str = "My Key"):
-    return SimpleNamespace(id=uuid.uuid4(), name=name, credential_id=b"abc", user_id=None)
+    return SimpleNamespace(
+        id=uuid.uuid4(), name=name, credential_id=b"abc", user_id=None, rp_id=None
+    )
 
 
 @pytest.mark.asyncio
