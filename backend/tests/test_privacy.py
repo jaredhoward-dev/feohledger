@@ -217,7 +217,10 @@ async def test_dsar_user_bundle_includes_device_registrations_and_locale(realdb)
             )
         assert resp.status_code == 200, resp.text
         data = resp.json()["data"]
-        assert data["profile"]["locale"] == "fr"
+        # The email language is the ACCOUNT's, one for every workspace the
+        # person belongs to: it is in their own export, not a workspace's
+        # (decisions §NEW-C-1; `test_privacy_two_workspaces.py`).
+        assert "locale" not in data["profile"]
         devices = data["push_devices"]
         assert [d["platform"] for d in devices] == ["android"]
         assert devices[0]["registered_at"] == "2026-02-03T04:05:06"
@@ -981,7 +984,7 @@ async def test_dsar_user_bundle_returns_activity_content_not_only_counts(realdb)
     assert data["documents"]["total"] == 0
 
 
-async def test_dsar_user_bundle_lists_passkeys_without_the_credential_material(realdb):
+async def test_dsar_user_bundle_carries_no_passkey_of_the_account(realdb):
     from app.models.webauthn_credential import WebAuthnCredential
 
     ctrl_mk = realdb.control_sessionmaker()
@@ -1008,15 +1011,18 @@ async def test_dsar_user_bundle_lists_passkeys_without_the_credential_material(r
                 json={"subject_type": "user", "identifier": realdb.email("a")},
             )
         assert resp.status_code == 200, resp.text
-        passkeys = resp.json()["data"]["passkeys"]
-        assert len(passkeys) == 1
-        assert passkeys[0]["name"] == "MacBook Touch ID"
-        assert passkeys[0]["rp_id"] == "acme.localhost"
-        # Authenticator material is withheld — it identifies the subject's
-        # physical device and adds nothing they cannot see in the security UI.
-        assert "credential_id" not in passkeys[0]
-        assert "public_key" not in passkeys[0]
+        data = resp.json()["data"]
+        # How a person signs in belongs to their account, not to a workspace:
+        # the workspace's export carries no passkey, not its name, not its
+        # host and not a count (decisions §NEW-C-1). The person's own export
+        # lists them (`test_privacy_two_workspaces.py`).
+        assert "passkeys" not in data
+        assert "passkeys" not in resp.json()["record_counts"]
+        assert "MacBook Touch ID" not in resp.text
+        assert "acme.localhost" not in resp.text
         assert "PUBLIC-KEY-MATERIAL" not in resp.text
+        # Said in every export, so its presence says nothing about the account.
+        assert "Download my data" in data["account_level_data"]
     finally:
         async with ctrl_mk() as s:
             await s.execute(
@@ -1250,7 +1256,11 @@ async def test_erasure_user_deletes_passkeys_and_revokes_sessions(realdb, monkey
             )
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert body["passkeys_deleted"] == 1
+        # The passkey is deleted (below), and the workspace is not told how
+        # many the person had: that is a fact about their account
+        # (decisions §NEW-C-3).
+        assert body["passkeys_deleted"] == 0
+        assert "passkeys_deleted" not in body["record_counts"]
         assert body["sessions_revoked"] == 2
         assert revoked_for == [target_id]
 

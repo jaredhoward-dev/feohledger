@@ -1,7 +1,12 @@
 """GDPR / CCPA privacy endpoints (`/api/privacy`) — DSAR export + erasure.
 
 Two coupled data-subject rights, both **admin-only** (the privacy-officer
-privilege) and both audited into the tenant's append-only trail:
+privilege) and both audited into the tenant's append-only trail. This router
+is a WORKSPACE's surface: for an employee it exports and erases this
+workspace's records of the person, never another workspace's and never the
+person's sign-in account when other workspaces use it (decisions §NEW-C-1,
+§NEW-C-3). The person's own export and account deletion are
+``api/account_privacy`` (``/api/auth/account``).
 
 - ``POST /privacy/dsar`` — assemble everything held about a data subject into a
   portable JSON bundle (GDPR Art. 15 / CCPA right-to-know). Audited
@@ -15,8 +20,9 @@ privilege) and both audited into the tenant's append-only trail:
   right-to-delete). Legally-required retention wins for transactional rows: we
   redact PII text fields and keep the money trail. Audited ``privacy.erasure``.
   Idempotent — re-running on an already-erased subject is a safe no-op. It also
-  deletes the subject's sole-subject documents from object storage, their
-  passkey rows, and their live sessions; what is deleted vs retained is decided
+  deletes the subject's sole-subject documents from object storage and ends
+  their sessions here (and, when the account itself is erased, their passkey
+  rows and every session); what is deleted vs retained is decided
   in ``services/privacy_documents`` and published in ``backend/docs/privacy.md``.
 - ``GET /privacy/dsar/{request_id}/bundle`` — the COMPLETE bundle for an
   export already requested, every section uncapped, streamed as a JSON file.
@@ -51,6 +57,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.api.auth import require_sensitive_step_up
 from app.api.deps import ROLE_ADMIN, require_roles
 from app.api.permissions import PERM_VENDOR_BANK_CHANGE_APPROVE
+from app.api.refusals import coded_refusal
 from app.database import get_control_db
 from app.models.data_subject_request import (
     REQUEST_DSAR_EXPORT,
@@ -72,6 +79,8 @@ from app.schemas.privacy import (
     ErasureRequest,
     ErasureResponse,
 )
+from app.services import partner_staff
+from app.services.admin_lockout import LAST_ADMIN_MESSAGE, LastAdminLockout
 from app.services.audit_dispatch import dispatch_audit
 from app.services.privacy_erasure import erase_subject
 from app.services.privacy_export import (
@@ -87,6 +96,9 @@ from app.tenant import get_tenant, get_tenant_db
 from app.utils.spooled_export import drain_spool, spool_body
 
 router = APIRouter(prefix="/privacy", tags=["privacy"])
+
+#: An erasure would leave this workspace with no active admin.
+ERASURE_LAST_ADMIN = "erasure_last_admin"
 
 
 def _validate_subject_type(subject_type: str) -> None:
@@ -470,6 +482,16 @@ async def erasure(
     NEVER touches a money field or an ``audit_log`` row (it writes a NEW audit
     row instead). Idempotent — re-running on an already-erased subject returns a
     ``noop`` status with no further change.
+
+    For a ``user`` this is the WORKSPACE's act, and it reaches this workspace
+    only (decisions §NEW-C-3). A person whose account no other workspace uses
+    has the account erased with it; one whose account other workspaces use
+    has this workspace's membership and records erased, by the same rules, and
+    the account left as it is. The response and the audit row are the same in
+    both cases: neither says which happened. Refused (409) for this
+    workspace's owner, for a party to its open backed ownership claim, and
+    for its last active admin. Deleting the account itself is the person's
+    own request (``api/account_privacy``).
     """
     _validate_subject_type(body.subject_type)
     if not body.confirm:
@@ -494,10 +516,18 @@ async def erasure(
             control_db=control_db,
             tenant_db=db,
             now=now,
+            actor_id=user.id,
         )
     except SubjectNotFound as exc:
         raise HTTPException(
             status_code=status.HTTP_404_NOT_FOUND, detail="Subject not found"
+        ) from exc
+    except LastAdminLockout as exc:
+        # The same refusal every other removal of the last admin answers, and
+        # about this workspace alone.
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=coded_refusal(ERASURE_LAST_ADMIN, LAST_ADMIN_MESSAGE),
         ) from exc
 
     req_status = STATUS_NOOP if result.already_erased else STATUS_COMPLETED
@@ -539,7 +569,8 @@ async def erasure(
             "documents_retained": result.documents_retained,
             "documents_failed": result.documents_failed,
             "orphaned_objects_failed": result.orphaned_objects_failed,
-            "passkeys_deleted": result.passkeys_deleted,
+            # No passkey count: that is a fact about the person's account,
+            # which a workspace's trail is not told (decisions §NEW-C-3).
             "sessions_revoked": result.sessions_revoked,
         },
     )
@@ -576,6 +607,10 @@ async def erasure(
     # pending change, so its commit is a harmless no-op.
     await db.commit()
     await control_db.commit()
+    # A partner workspace's erasure of its own staffer ended that staffer's
+    # memberships in its clients too; their sessions there end now.
+    if result.ended_elsewhere:
+        await partner_staff.revoke_ended_sessions(result.ended_elsewhere)
 
     return ErasureResponse(
         request_id=str(request_row.id),
@@ -590,7 +625,8 @@ async def erasure(
         documents_retained=result.documents_retained,
         documents_failed=result.documents_failed,
         orphaned_objects_failed=result.orphaned_objects_failed,
-        passkeys_deleted=result.passkeys_deleted,
+        # Always 0 (see `ErasureResponse.passkeys_deleted`).
+        passkeys_deleted=0,
         sessions_revoked=result.sessions_revoked,
     )
 

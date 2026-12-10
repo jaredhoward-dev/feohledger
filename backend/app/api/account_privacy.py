@@ -1,0 +1,447 @@
+"""The person's own privacy requests (`/api/auth/account`): download what the
+platform holds about their account, and delete the account — #614 Phase 5,
+``docs/decisions.md`` §NEW-C-2, §NEW-C-4.
+
+`/api/privacy` is a WORKSPACE's surface: its admin exports and erases that
+workspace's records of a person, and nothing of any other workspace. These two
+routes are the other half: the account is the person's, across every
+workspace they belong to, so what the platform holds about it is theirs to
+download and theirs alone to delete (#614 hard design rule 5).
+
+- ``POST /api/auth/account/export`` — the account-level facts, as a JSON file:
+  profile and language, how the account signs in (never the secrets),
+  accepted Terms / Privacy versions, live sessions, every workspace with the
+  roles and settings held there, invitations waiting. Control plane only: no
+  workspace's business records, which each workspace's administrator exports
+  for it as controller, and the file says so.
+- ``POST /api/auth/account/erasure`` — delete the account. Refused (coded 409
+  listing what blocks) while the person is still an active member of another
+  workspace, owns the workspace they are signed in to, or is its last admin;
+  once nothing blocks, the account is erased by the same rules a workspace's
+  erasure of a sole member applies.
+
+**Who may call them.** Only a session the ACCOUNT itself established (its
+password, and its second factor where one is due:
+``api/auth.session_is_own_proof``), and then only with the account's step-up
+(``api/auth.require_account_step_up``). A session a workspace's identity
+provider established is refused 403 ``account_proof_required`` whatever the
+account is: that workspace's admin controls the IdP and can have it assert any
+address, so such a session speaks for one membership and never for the account
+(#614 Security items 1 and 4). The refusal depends only on how the session
+signed in, never on what other workspaces exist.
+
+**What the workspace's trail records.** That the person downloaded their
+account export, or that their account was erased at their own request, and
+which proofs authorized it. Never a count or a name of another workspace.
+"""
+
+from __future__ import annotations
+
+import uuid
+from datetime import UTC, datetime
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, HTTPException, status
+from fastapi.responses import StreamingResponse
+from sqlalchemy import select
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from app.api.auth import (
+    ACCOUNT_PROOF_REQUIRED,
+    require_account_step_up,
+    session_is_own_proof,
+    workspace_sign_in_url,
+)
+from app.api.deps import get_current_user
+from app.api.refusals import coded_refusal
+from app.database import get_control_db
+from app.models.data_subject_request import (
+    REQUEST_ERASURE,
+    STATUS_COMPLETED,
+    SUBJECT_USER,
+    DataSubjectRequest,
+)
+from app.models.membership import Membership
+from app.models.organization import Organization
+from app.models.user import User
+from app.schemas.auth import (
+    STEP_UP_OPERATION_ACCOUNT_ERASURE,
+    STEP_UP_OPERATION_ACCOUNT_EXPORT,
+)
+from app.schemas.privacy import (
+    AccountErasureRequest,
+    AccountErasureResponse,
+    AccountExportRequest,
+)
+from app.services.admin_lockout import (
+    LastAdminLockout,
+    org_has_active_admin_outside,
+    removes_active_admin,
+)
+from app.services.audit_dispatch import (
+    dispatch_audit,
+    dispatch_auth_audit,
+    record_auth_audit_or_raise,
+)
+from app.services.memberships import active_memberships
+from app.services.privacy_erasure import AccountStillInWorkspaces, erase_user
+from app.services.privacy_export import build_account_export, stream_account_export
+from app.services.rate_limit import check_rate_limit
+from app.services.session_management import list_sessions
+from app.services.workspace_owner import WorkspaceOwnerProtected
+from app.tenant import get_tenant, get_tenant_db
+from app.utils.spooled_export import drain_spool, spool_body
+
+router = APIRouter(prefix="/auth/account", tags=["auth"])
+
+#: Account exports per account per hour. A person downloads one now and then;
+#: this stops a loop holding a stolen session from polling the account.
+ACCOUNT_EXPORT_RATE_LIMIT_PER_HOUR = 5
+#: Account erasure requests per account per hour (refused ones included).
+ACCOUNT_ERASURE_RATE_LIMIT_PER_HOUR = 10
+
+#: The account cannot be erased yet; `params.blockers` lists what holds it.
+ACCOUNT_ERASURE_BLOCKED = "account_erasure_blocked"
+#: The audit row could not be written, so nothing was sent.
+ACCOUNT_EXPORT_UNRECORDED = "account_export_unrecorded"
+
+#: `params.blockers[].kind`.
+BLOCKER_WORKSPACE_MEMBER = "workspace_member"
+BLOCKER_WORKSPACE_OWNER = "workspace_owner"
+BLOCKER_LAST_ADMIN = "last_admin"
+
+
+async def _require_own_proof(db: AsyncSession, user: User, sentence: str) -> None:
+    """Refuse a session the account's own password did not establish."""
+    if not await session_is_own_proof(db, user):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=coded_refusal(ACCOUNT_PROOF_REQUIRED, sentence),
+        )
+
+
+@router.post("/export")
+async def export_my_account(
+    body: AccountExportRequest | None = None,
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
+) -> StreamingResponse:
+    """Download what the platform holds about the signed-in ACCOUNT.
+
+    Own-proof session, then the account's step-up, then the read; refusals in
+    that order, so a session that may not ask is never prompted for a
+    password. Rendered into an anonymous spool file
+    (``utils/spooled_export``, as the complete DSAR bundle is), the audit row
+    written, then the bytes: nothing leaves without its row, and a row that
+    cannot be written is a 503 with nothing sent. Never stored.
+    """
+    # Own-proof first, so a session an identity provider minted for this
+    # address is refused without spending the person's own hourly budget.
+    await _require_own_proof(
+        db, user, "Sign in with your own password to download your account data."
+    )
+    await check_rate_limit(
+        "account_export",
+        limit=ACCOUNT_EXPORT_RATE_LIMIT_PER_HOUR,
+        window_seconds=3600,
+        subject=str(user.id),
+    )
+    proofs = await require_account_step_up(
+        user,
+        body.step_up if body else None,
+        db=db,
+        operation=STEP_UP_OPERATION_ACCOUNT_EXPORT,
+        host=host,
+    )
+
+    now = datetime.now(UTC)
+    current_jti = getattr(user, "session_jti", None)
+    # Account-wide: every workspace's sessions. The session handle itself is
+    # left out; the list on the profile page is where one is ended.
+    sessions = [
+        {
+            "signed_in_at": s.created_at.isoformat(),
+            "expires_at": s.expires_at.isoformat(),
+            "ip": s.ip,
+            "device": s.device,
+            "method": s.method,
+            "last_renewed_at": s.last_renewed_at.isoformat() if s.last_renewed_at else None,
+            "last_ip": s.last_ip,
+            "last_device": s.last_device,
+            "current": current_jti is not None and s.jti == current_jti,
+        }
+        for s in await list_sessions(user.id)
+    ]
+    data = await build_account_export(user=user, control_db=db, sessions=sessions, now=now)
+    user_id, org_id = user.id, org.id
+    spool = await spool_body(
+        stream_account_export(
+            envelope={
+                "export": "account",
+                "account_id": str(user_id),
+                "generated_at": now.isoformat(),
+            },
+            data=data,
+        )
+    )
+    try:
+        # Only that it happened and what authorized it. No section counts:
+        # how many workspaces or sessions the account has is not this
+        # workspace's to know.
+        await record_auth_audit_or_raise(
+            organization_id=org_id,
+            actor_id=user_id,
+            action="auth.account.exported",
+            entity_id=user_id,
+            details={"step_up": proofs},
+        )
+        await db.close()
+    except Exception:
+        spool.close()
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=coded_refusal(
+                ACCOUNT_EXPORT_UNRECORDED,
+                "The download could not be recorded in the audit trail, so nothing was "
+                "sent. Try again.",
+            ),
+        ) from None
+    except BaseException:
+        spool.close()
+        raise
+
+    return StreamingResponse(
+        drain_spool(spool),
+        media_type="application/json",
+        headers={
+            "Content-Disposition": f'attachment; filename="account-{user_id}.json"',
+            # The person's own data: no shared or browser cache keeps it.
+            "Cache-Control": "no-store",
+        },
+    )
+
+
+async def _erasure_blockers(db: AsyncSession, user: User, org: Organization) -> list[dict]:
+    """What still holds the account, for the person themselves.
+
+    * every OTHER workspace they are an active member of (they leave each
+      with ``POST /api/auth/memberships/leave``, signed in there; an owner
+      transfers ownership or closes the workspace first);
+    * owning the workspace this session is in (transfer or close it);
+    * being its last active admin (make someone else an admin, or close it).
+
+    A membership another workspace has already ENDED does not block: the
+    person cannot leave it, and that workspace's records of them are its own
+    to erase.
+    """
+    blockers: list[dict] = []
+    current = user.membership
+    if org.owner_membership_id == current.id:
+        blockers.append({"kind": BLOCKER_WORKSPACE_OWNER, "name": org.name, "slug": org.slug})
+    elif removes_active_admin(
+        was_active=True,
+        previous_role_names=[r.name for r in current.roles],
+        new_is_active=False,
+        new_role_names=[],
+    ) and not await org_has_active_admin_outside(db, org.id, excluded_user_ids=[user.id]):
+        blockers.append({"kind": BLOCKER_LAST_ADMIN, "name": org.name, "slug": org.slug})
+
+    others = [m for m in await active_memberships(db, user.id) if m.id != current.id]
+    if others:
+        orgs = {
+            o.id: o
+            for o in (
+                await db.execute(
+                    select(Organization).where(
+                        Organization.id.in_([m.organization_id for m in others])
+                    )
+                )
+            ).scalars()
+        }
+        for membership in others:
+            other = orgs.get(membership.organization_id)
+            if other is None:
+                continue
+            blockers.append(
+                {
+                    "kind": BLOCKER_WORKSPACE_MEMBER,
+                    "name": other.name,
+                    "slug": other.slug,
+                    "is_owner": other.owner_membership_id == membership.id,
+                    "sign_in_url": workspace_sign_in_url(other, email=user.email),
+                }
+            )
+    return blockers
+
+
+def _blocked(blockers: list[dict]) -> HTTPException:
+    return HTTPException(
+        status_code=status.HTTP_409_CONFLICT,
+        detail=coded_refusal(
+            ACCOUNT_ERASURE_BLOCKED,
+            "Your account can't be deleted yet. Leave every other workspace you belong "
+            "to first; a workspace you own has to be transferred or closed, and a "
+            "workspace needs another admin before its last one can go.",
+            blockers=blockers,
+        ),
+    )
+
+
+@router.post("/erasure", response_model=AccountErasureResponse)
+async def erase_my_account(
+    body: AccountErasureRequest,
+    user: User = Depends(get_current_user),
+    org: Organization = Depends(get_tenant),
+    db: AsyncSession = Depends(get_tenant_db),
+    control_db: AsyncSession = Depends(get_control_db),
+    host: Annotated[str | None, Header()] = None,
+):
+    """Delete the signed-in ACCOUNT, at the person's own request.
+
+    No workspace admin and no identity provider reaches this: the session
+    must be the account's own (403 ``account_proof_required`` otherwise) and
+    the account's step-up is asked for after the blockers are stated, so
+    nobody types a password to be told they must leave a workspace first.
+
+    Each workspace is the controller of its own records of the person, so
+    the account is erased only once they are an active member of no other
+    workspace: 409 ``account_erasure_blocked`` lists what holds it
+    (``params.blockers``), to the person only. Once nothing does, the erasure
+    is the one a workspace's erasure of a sole member runs
+    (``privacy_erasure.erase_user``), in the workspace this session is in:
+    identity tombstoned, password, second factor and passkeys gone, every
+    session in every workspace ended, this workspace's records of the person
+    redacted and its money trail and audit trail kept, by the rules in
+    ``backend/docs/privacy.md``. The Terms / Privacy acceptance rows are kept
+    as that page says (decisions §495). Single use by construction: the
+    account and the session that asked are gone when it returns.
+
+    Recorded in this workspace's trail and request history like any erasure
+    (``privacy.erasure``), marked as the person's own request. Tenant commit
+    first, then the control plane, as on ``POST /api/privacy/erasure``.
+    """
+    if not body.confirm:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail="confirm must be true to delete your account",
+        )
+    # Own-proof before the limiter, as on the export.
+    await _require_own_proof(
+        control_db, user, "Sign in with your own password to delete your account."
+    )
+    await check_rate_limit(
+        "account_erasure",
+        limit=ACCOUNT_ERASURE_RATE_LIMIT_PER_HOUR,
+        window_seconds=3600,
+        subject=str(user.id),
+    )
+    blockers = await _erasure_blockers(control_db, user, org)
+    if blockers:
+        raise _blocked(blockers)
+    # Before any lock: a passkey proof commits this session (its counter).
+    proofs = await require_account_step_up(
+        user,
+        body.step_up,
+        db=control_db,
+        operation=STEP_UP_OPERATION_ACCOUNT_ERASURE,
+        host=host,
+    )
+
+    now = datetime.now(UTC)
+    user_id, org_id = user.id, org.id
+    try:
+        result = await erase_user(
+            subject_id=user_id,
+            organization_id=org_id,
+            control_db=control_db,
+            tenant_db=db,
+            now=now,
+            actor_id=user_id,
+            account_request=True,
+        )
+    except (AccountStillInWorkspaces, WorkspaceOwnerProtected, LastAdminLockout):
+        # Something changed between the check above and the account lock (an
+        # invitation accepted, ownership handed over, the other admin gone).
+        # Nothing was erased; asking again states what now holds the account.
+        await control_db.rollback()
+        await db.rollback()
+        raise _blocked([]) from None
+
+    # The workspaces that had already ended this person's membership keep the
+    # row, whose identity fields are now tombstoned with the account. Read
+    # before the commit, told after it.
+    ended_elsewhere = list(
+        (
+            await control_db.execute(
+                select(Membership.organization_id).where(
+                    Membership.user_id == user_id, Membership.organization_id != org_id
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+
+    request_row = DataSubjectRequest(
+        id=uuid.uuid4(),
+        organization_id=org_id,
+        request_type=REQUEST_ERASURE,
+        subject_type=SUBJECT_USER,
+        subject_id=user_id,
+        status=STATUS_COMPLETED,
+        requested_by=user_id,
+        completed_at=now,
+        record_counts=result.record_counts,
+        fields_redacted=result.fields_redacted,
+        note="Requested by the person themselves (account deleted).",
+    )
+    db.add(request_row)
+    await dispatch_audit(
+        db,
+        correlation_id=uuid.uuid4(),
+        organization_id=org_id,
+        actor_id=user_id,
+        action="privacy.erasure",
+        entity_type="data_subject_request",
+        entity_id=request_row.id,
+        details={
+            "subject_type": SUBJECT_USER,
+            "subject_id": str(user_id),
+            "status": STATUS_COMPLETED,
+            "fields_redacted": result.fields_redacted,
+            "documents_deleted": result.documents_deleted,
+            "documents_retained": result.documents_retained,
+            "documents_failed": result.documents_failed,
+            "orphaned_objects_failed": result.orphaned_objects_failed,
+            "sessions_revoked": result.sessions_revoked,
+            # The person's own request for their account, not this
+            # workspace's request about a member.
+            "requested_by_subject": True,
+            "step_up": proofs,
+        },
+    )
+    # Tenant first, then the control plane (`api/privacy.erasure` says why).
+    await db.commit()
+    await control_db.commit()
+
+    for other_org_id in ended_elsewhere:
+        # Best effort, after the fact: each such workspace learns only that
+        # the account behind its former member was erased at their request.
+        await dispatch_auth_audit(
+            organization_id=other_org_id,
+            actor_id=user_id,
+            action="auth.account.erased",
+            entity_id=user_id,
+            details={"requested_by_subject": True},
+        )
+
+    return AccountErasureResponse(
+        status=STATUS_COMPLETED,
+        completed_at=now.isoformat(),
+        passkeys_deleted=result.passkeys_deleted,
+        sessions_revoked=result.sessions_revoked,
+        documents_failed=result.documents_failed,
+        orphaned_objects_failed=result.orphaned_objects_failed,
+    )

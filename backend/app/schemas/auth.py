@@ -344,6 +344,11 @@ STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM = "workspace_owner_confirm"
 STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM = "admin_independence_confirm"
 STEP_UP_OPERATION_CONFIG_RECONFIRM = "config_reconfirm"
 STEP_UP_OPERATION_CONFIG_DISCARD = "config_discard"
+# The person's own account-level requests (`api/account_privacy`): downloading
+# what the platform holds about their account, and deleting the account
+# (decisions §NEW-C-2, §NEW-C-4). Both take the ACCOUNT step-up.
+STEP_UP_OPERATION_ACCOUNT_EXPORT = "account_export"
+STEP_UP_OPERATION_ACCOUNT_ERASURE = "account_erasure"
 STEP_UP_OPERATIONS = (
     "totp_enroll",
     "totp_disable",
@@ -373,6 +378,8 @@ STEP_UP_OPERATIONS = (
     STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
     STEP_UP_OPERATION_CONFIG_RECONFIRM,
     STEP_UP_OPERATION_CONFIG_DISCARD,
+    STEP_UP_OPERATION_ACCOUNT_EXPORT,
+    STEP_UP_OPERATION_ACCOUNT_ERASURE,
 )
 # The subset `require_sensitive_step_up` (and `require_account_step_up`)
 # gates. A passkey assertion for one of
@@ -407,6 +414,8 @@ SENSITIVE_STEP_UP_OPERATIONS = frozenset(
         STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
         STEP_UP_OPERATION_CONFIG_RECONFIRM,
         STEP_UP_OPERATION_CONFIG_DISCARD,
+        STEP_UP_OPERATION_ACCOUNT_EXPORT,
+        STEP_UP_OPERATION_ACCOUNT_ERASURE,
     }
 )
 
@@ -433,7 +442,8 @@ class WebAuthnStepUpStartRequest(BaseModel):
             "|workspace_owner_claim_cancel|workspace_owner_claim_back"
             "|workspace_owner_claim_cosign|ownership_dispute_file|ownership_dispute_decide"
             "|workspace_owner_account|workspace_owner_confirm"
-            "|admin_independence_confirm|config_reconfirm|config_discard)$"
+            "|admin_independence_confirm|config_reconfirm|config_discard"
+            "|account_export|account_erasure)$"
         ),
     )
 
