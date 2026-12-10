@@ -718,13 +718,21 @@ def workspace_sign_in_url(org: Organization, *, email: str) -> str | None:
 
 
 async def _workspace_choices(db: AsyncSession, memberships: list, *, email: str) -> list[dict]:
-    """The wrong-workspace picker: `{name, sign_in_url}` for each workspace the
-    account may enter WITH THE PASSWORD IT JUST PROVED, oldest membership first.
+    """The wrong-workspace picker: `{name, slug, sign_in_url}` for each
+    workspace the account may enter WITH THE PASSWORD IT JUST PROVED, oldest
+    membership first.
 
     A workspace that asks more than the password of its members (it requires a
     second factor, or has closed password sign-in for single sign-on) is left
     out: the password alone does not open it, so the password alone does not
     name it. Each link is `workspace_sign_in_url`'s, on the platform host.
+
+    The slug rides with the name and the link and under the same conditions,
+    never further: a client that names a workspace by slug (the phone app
+    sends `X-Tenant-Slug`) must not have to take a hostname apart to find it.
+    It tells the holder of the password nothing new. Every workspace listed
+    is one that password opens, and a session there reads the slug from
+    `GET /auth/memberships` (decisions §NEW-H-1).
     """
     listed = memberships[:WRONG_WORKSPACE_MAX_LISTED]
     orgs = {
@@ -744,8 +752,28 @@ async def _workspace_choices(db: AsyncSession, memberships: list, *, email: str)
             continue
         url = workspace_sign_in_url(org, email=email)
         if url is not None:
-            choices.append({"name": org.name, "sign_in_url": url})
+            choices.append({"name": org.name, "slug": org.slug, "sign_in_url": url})
     return choices
+
+
+def _single_workspace_slug(org: Organization, url: str, *, email: str) -> str | None:
+    """The slug that goes beside the single-workspace link, or None.
+
+    Given only when ``url`` is the platform's own page for the workspace AND
+    the slug is a label of that page's host, so it says nothing the link does
+    not already show. The single link is shown to anyone who proved the
+    password, whether or not the account has a second factor and whether or
+    not the workspace takes passwords at all (decisions §288), so unlike the
+    list it cannot lean on "this password opens it". On the workspace's own
+    custom domain, or an operator-set address with no slug in it, the slug
+    would be a second name for the workspace that the link does not show: it
+    is left out, and a client that needs a slug has the person type the
+    address (decisions §NEW-H-1).
+    """
+    if url != workspace_sign_in_url(org, email=email):
+        return None
+    labels = (urlsplit(url).hostname or "").split(".")
+    return org.slug if org.slug in labels else None
 
 
 async def _refuse_other_workspace(
@@ -773,7 +801,8 @@ async def _refuse_other_workspace(
     anything they could not already learn by signing in:
 
     * one membership: the refusal links to it (`params.sign_in_url`), as
-      before Phase 2;
+      before Phase 2, and names its slug (`params.slug`) when that link
+      already shows it (`_single_workspace_slug`);
     * several, and the account has NO second factor: `params.workspaces`
       lists the ones the password opens (`_workspace_choices`), the picker of
       #614 Phase 4 (decisions §NEW-A-2);
@@ -783,8 +812,8 @@ async def _refuse_other_workspace(
       stolen password should not buy. They sign in on a workspace's own page,
       or ask for their workspaces by email (`/api/workspace-lookup`).
 
-    `params.workspaces` is always present (empty when nothing is listed), so
-    a client reads one shape.
+    `params.workspaces` and `params.slug` are always present (an empty list
+    and null when nothing is named), so a client reads one shape.
     """
     # The account's event goes to the log of its OLDEST active workspace: with
     # one membership that is the account's own workspace, exactly as before.
@@ -824,6 +853,7 @@ async def _refuse_other_workspace(
         if org is not None and len(memberships) == 1
         else None
     )
+    slug = _single_workspace_slug(org, url, email=email) if url else None
     workspaces: list[dict] = []
     if len(memberships) > 1:
         has_second_factor = bool(user.mfa_enabled) or bool(await _user_passkeys(db, user.id))
@@ -843,7 +873,9 @@ async def _refuse_other_workspace(
         )
     raise HTTPException(
         status_code=status.HTTP_403_FORBIDDEN,
-        detail=coded_refusal(WRONG_WORKSPACE, message, sign_in_url=url, workspaces=workspaces),
+        detail=coded_refusal(
+            WRONG_WORKSPACE, message, sign_in_url=url, slug=slug, workspaces=workspaces
+        ),
     )
 
 

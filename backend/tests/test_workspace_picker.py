@@ -136,6 +136,15 @@ def _link(realdb, key: str, email: str) -> str:
     return f"https://{realdb.info(key).slug}.feohledger.test/login?email={quote(email)}"
 
 
+async def _choice(realdb, key: str, email: str) -> dict:
+    """One entry of the picker for harness workspace ``key``."""
+    return {
+        "name": (await _org(realdb, key)).name,
+        "slug": realdb.info(key).slug,
+        "sign_in_url": _link(realdb, key, email),
+    }
+
+
 # ---------------------------------------------------------------------------
 # The picker (decisions §NEW-A-2)
 # ---------------------------------------------------------------------------
@@ -154,11 +163,14 @@ async def test_a_correct_password_with_no_second_factor_lists_the_workspaces(
     # oldest membership first, each with its own sign-in page and nothing else.
     assert detail["params"]["sign_in_url"] is None
     assert detail["params"]["workspaces"] == [
-        {"name": (await _org(realdb, "a")).name, "sign_in_url": _link(realdb, "a", f["email"])},
-        {"name": (await _org(realdb, "b")).name, "sign_in_url": _link(realdb, "b", f["email"])},
+        await _choice(realdb, "a", f["email"]),
+        await _choice(realdb, "b", f["email"]),
     ]
-    # No role, id or slug field rides along.
-    assert all(set(w) == {"name", "sign_in_url"} for w in detail["params"]["workspaces"])
+    # The slug a client names the workspace by (decisions §NEW-H-1), and no
+    # role or id field beside it. No single link, so no single slug.
+    assert [w["slug"] for w in detail["params"]["workspaces"]] == [f["a"].slug, f["b"].slug]
+    assert all(set(w) == {"name", "slug", "sign_in_url"} for w in detail["params"]["workspaces"])
+    assert detail["params"]["slug"] is None
 
 
 @pytest.mark.parametrize("factor", ["totp", "passkey"])
@@ -180,7 +192,7 @@ async def test_an_account_with_a_second_factor_is_shown_no_workspace(
     assert r.status_code == 403
     detail = r.json()["detail"]
     assert detail["code"] == "wrong_workspace"
-    assert detail["params"] == {"sign_in_url": None, "workspaces": []}
+    assert detail["params"] == {"sign_in_url": None, "slug": None, "workspaces": []}
     for key in ("a", "b"):
         assert realdb.info(key).slug not in r.text
         assert (await _org(realdb, key)).name not in r.text
@@ -215,9 +227,9 @@ async def test_a_workspace_the_password_does_not_open_is_not_listed(
         r = await _login(realdb, third, f["email"])
 
     assert r.status_code == 403
-    assert r.json()["detail"]["params"]["workspaces"] == [
-        {"name": (await _org(realdb, "a")).name, "sign_in_url": _link(realdb, "a", f["email"])}
-    ]
+    assert r.json()["detail"]["params"]["workspaces"] == [await _choice(realdb, "a", f["email"])]
+    # The workspace the password does not open is not named by slug either.
+    assert realdb.info("b").slug not in r.text
 
 
 async def test_the_list_is_capped(realdb, two_workspace_clerk, links, third, monkeypatch):
@@ -240,7 +252,52 @@ async def test_one_workspace_keeps_its_single_link(realdb, links, third):
     assert r.status_code == 403
     detail = r.json()["detail"]
     assert detail["code"] == "wrong_workspace"
-    assert detail["params"] == {"sign_in_url": _link(realdb, "b", email), "workspaces": []}
+    assert detail["params"] == {
+        "sign_in_url": _link(realdb, "b", email),
+        "slug": realdb.info("b").slug,
+        "workspaces": [],
+    }
+
+
+async def test_one_workspace_on_its_own_domain_is_linked_but_not_named_by_slug(
+    realdb, links, third
+):
+    """The single link prefers the workspace's custom domain (decisions §288)
+    and is shown whatever the account's second factor. The slug is a second
+    name the link does not show there, so it is left out (§NEW-H-1)."""
+    email = realdb.email("b", "ap_manager")
+    host = f"ap.{uuid.uuid4().hex[:8]}.example"
+    async with _org_settings(realdb, "b", brand={"custom_domains": [host]}):
+        r = await _login(realdb, third, email)
+
+    assert r.status_code == 403
+    assert r.json()["detail"]["params"] == {
+        "sign_in_url": f"https://{host}/login?email={quote(email)}",
+        "slug": None,
+        "workspaces": [],
+    }
+
+
+async def test_one_workspace_on_an_address_without_its_slug_is_not_named_by_slug(
+    realdb, links, third
+):
+    """An operator-set address carries no slug. The single link is given to
+    anyone holding the password, second factor or not, so the slug the link
+    does not show is not added to it (§NEW-H-1)."""
+    email = realdb.email("b", "ap_manager")
+    brand = {
+        "tenant_url_template": "https://books.operator.example",
+        "tenant_url_template_operator_set": True,
+    }
+    async with _org_settings(realdb, "b", brand=brand):
+        r = await _login(realdb, third, email)
+
+    assert r.status_code == 403
+    assert r.json()["detail"]["params"] == {
+        "sign_in_url": f"https://books.operator.example/login?email={quote(email)}",
+        "slug": None,
+        "workspaces": [],
+    }
 
 
 async def test_a_workspace_with_no_sign_in_page_configured_is_not_offered(
@@ -256,13 +313,14 @@ async def test_a_workspace_with_no_sign_in_page_configured_is_not_offered(
     assert none_linked.status_code == 403
     detail = none_linked.json()["detail"]
     assert detail["code"] == "wrong_workspace"
-    assert detail["params"] == {"sign_in_url": None, "workspaces": []}
+    assert detail["params"] == {"sign_in_url": None, "slug": None, "workspaces": []}
 
     # One workspace, no template: no link either, and the same shape.
     sole = await _login(realdb, third, realdb.email("b", "ap_manager"))
     assert sole.status_code == 403
     assert sole.json()["detail"]["code"] == "wrong_workspace"
-    assert sole.json()["detail"]["params"] == {"sign_in_url": None, "workspaces": []}
+    # No link, so no slug: the two are given together or not at all.
+    assert sole.json()["detail"]["params"] == {"sign_in_url": None, "slug": None, "workspaces": []}
 
     # b alone has a template (operator-set): b alone is offered.
     brand = {
@@ -273,9 +331,13 @@ async def test_a_workspace_with_no_sign_in_page_configured_is_not_offered(
         r = await _login(realdb, third, f["email"])
     assert r.json()["detail"]["params"] == {
         "sign_in_url": None,
+        "slug": None,
         "workspaces": [
             {
                 "name": (await _org(realdb, "b")).name,
+                # The operator's host does not carry the slug, which is why
+                # the client is handed it instead of reading the hostname.
+                "slug": realdb.info("b").slug,
                 "sign_in_url": f"https://b.operator.example/login?email={quote(f['email'])}",
             }
         ],

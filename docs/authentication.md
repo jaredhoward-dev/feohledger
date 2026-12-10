@@ -308,8 +308,8 @@ rule. Reasoning: [decisions.md](decisions.md) §288. Test:
 
 **An account in several workspaces: the picker (#614 Phase 4, decisions
 §NEW-A-2).** The refusal always carries `params.workspaces`, a list of
-`{name, sign_in_url}`, and what it holds depends on the account, never on the
-page:
+`{name, slug, sign_in_url}`, and what it holds depends on the account, never on
+the page:
 
 | The account has | `params.sign_in_url` | `params.workspaces` |
 |---|---|---|
@@ -326,7 +326,16 @@ account, and the list of an accounting firm's clients is what a stolen password
 should not buy. They sign in on a workspace's own page, or ask for their
 workspaces by email (`POST /api/workspace-lookup`, which mails every one).
 Links in the list are on the platform host (`api/auth.workspace_sign_in_url`,
-see § Your workspaces). Nothing here is reachable without the correct
+see § Your workspaces). Each entry carries the workspace's `slug`, for a client
+that names a workspace by slug (the phone app) and must not take a hostname
+apart to find it; every workspace listed is one the password opens, where a
+session reads the same slug from `GET /api/auth/memberships`. `params.slug` is
+the slug beside the single `params.sign_in_url`, and is `null` when that link
+is `null`, is on the workspace's custom domain, or is an operator-set address
+with no slug in its host: the single link is shown whatever the account's
+second factor, and there the slug would be a second name for the workspace
+that the link does not show (decisions §NEW-H-1).
+Nothing here is reachable without the correct
 password: a wrong password, an unknown address and a deactivated account are
 the same `401` they were, by the same sequence of awaited steps. Tests:
 `backend/tests/test_workspace_picker.py`.
