@@ -1864,6 +1864,10 @@ async def delete_invoice_file(
     detached_file_key = invoice.file_key
     invoice.file_key = None
     invoice.file_url = None
+    # No document, no digest: a bill holding nothing can neither duplicate a
+    # file nor be the original another upload is flagged against.
+    invoice.file_sha256 = None
+    await refresh_document_duplicate(db, invoice, org_settings=org.settings)
     stamp_entry_editor(user, invoice)
     await dispatch_audit(
         db,

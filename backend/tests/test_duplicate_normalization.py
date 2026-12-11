@@ -665,6 +665,42 @@ async def test_the_same_bytes_twice_in_one_entity_is_a_duplicate_document(realdb
 
 
 @pytest.mark.asyncio
+async def test_a_detached_document_is_neither_a_duplicate_nor_an_original(realdb):
+    """Detaching a bill's file clears its digest and re-derives the finding
+    (`DELETE /invoices/{id}/file` does the same three steps): the detached bill
+    drops its document flag, and a later copy of the same bytes is flagged
+    against the bill that still holds the document, not the empty one."""
+    from app.services.invoice_warnings import refresh_document_duplicate
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    first_id, _ = await _add_document(mk, org_id, digest=_DIGEST_A)
+    second_id, warnings = await _add_document(mk, org_id, digest=_DIGEST_A, refresh=True)
+    assert [w["code"] for w in warnings] == ["duplicate_document_unnumbered"]
+
+    async with mk() as s:
+        second = await s.get(Invoice, second_id)
+        second.file_key = None
+        second.file_url = None
+        second.file_sha256 = None
+        flag = await refresh_document_duplicate(s, second)
+        await s.commit()
+        assert flag is None
+        assert not [
+            w for w in (second.warnings or []) if w.get("code", "").startswith("duplicate_document")
+        ]
+    # The row raised on the second bill no longer binds to anything it holds.
+    assert all(r.finding_fingerprint == "stale" for r in await _open_duplicate_rows(mk, second_id))
+
+    third_id, warnings = await _add_document(mk, org_id, digest=_DIGEST_A, refresh=True)
+    docs = [w for w in warnings if w["code"] == "duplicate_document_unnumbered"]
+    assert len(docs) == 1, warnings
+    assert [r["invoice_id"] for r in docs[0]["related_invoices"]] == [str(first_id)]
+    assert await _open_duplicate_rows(mk, first_id) == []
+    assert len(await _open_duplicate_rows(mk, third_id)) == 1
+
+
+@pytest.mark.asyncio
 async def test_a_read_original_is_named_by_its_number(realdb):
     org_id = realdb.info(TENANT).org_id
     mk = realdb.sessionmaker(TENANT)
