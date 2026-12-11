@@ -180,8 +180,8 @@ describe('invoice timeline labels', () => {
 	});
 
 	it('labels the ERP events it once showed raw', () => {
-		expect(invoiceTimelineActionLabel('invoice.erp_failed', t, hasEn)).toBe('ERP send failed');
-		expect(invoiceTimelineActionLabel('invoice.erp_retried', t, hasEn)).toBe('ERP send retried');
+		expect(invoiceTimelineActionLabel('invoice.erp_failed', t, hasEn)).toBe('Send to accounting system failed');
+		expect(invoiceTimelineActionLabel('invoice.erp_retried', t, hasEn)).toBe('Send to accounting system retried');
 		expect(invoiceTimelineActionLabel('invoice.erp_budget_resend_refused', t, hasEn)).not.toBe(
 			'invoice.erp_budget_resend_refused'
 		);
