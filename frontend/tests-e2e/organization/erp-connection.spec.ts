@@ -485,7 +485,7 @@ test.describe('/organization ERP connection', () => {
 		const card = panel(page);
 		const status = card.getByTestId('erp-status');
 		await expect(status).toHaveText(
-			'You declined access in your ERP. Connect again and approve access to finish.'
+			'You declined access in your accounting system. Connect again and approve access to finish.'
 		);
 		await expect(page).not.toHaveURL(/erp_error/);
 		await expect(page).toHaveURL(/section=erp/);
