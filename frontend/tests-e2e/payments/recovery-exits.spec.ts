@@ -83,7 +83,7 @@ function heldPayment(acceptRefusal: ActionRefusal = null) {
 
 function runRow(status = 'completed', syncRefusal: ActionRefusal = null) {
 	return {
-		// The server's verdict on Retry ERP sync for this reader
+		// The server's verdict on Retry recording in accounting system for this reader
 		// (`payment_controls.run_sync_erp_refusal`): `null` offers it.
 		actions: { sync_erp: syncRefusal },
 		id: RUN_ID,

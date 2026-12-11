@@ -200,7 +200,7 @@ describe('exceptionDescriptionText', () => {
 			},
 			translateDe
 		);
-		expect(out?.summary).toContain('ERP-Abgleich wiederholen');
+		expect(out?.summary).toContain('Verbuchung im Buchhaltungssystem wiederholen');
 		expect(out?.summary).not.toMatch(/\/api\//);
 	});
 
