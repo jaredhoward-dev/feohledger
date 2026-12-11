@@ -299,8 +299,11 @@ test.describe("reflow at 320px — /organization's panels (WCAG 1.4.10)", () => 
 			// `GET /api/organization` lands and every panel is behind that gate, so
 			// the <h1> alone would measure an empty column — the panel's own <h2>
 			// is the signal that there is something to measure. Exactly one panel
-			// renders at a time, hence exactly one <h2> in the stack.
-			await expect(page.locator('fieldset.sections h2')).toBeVisible();
+			// renders at a time, hence exactly one <h2> in the stack. The stack is
+			// the read-only <fieldset> for most sections and a plain `.sections`
+			// <div> for the panels a non-admin may act in (email intake; the
+			// custom-domain and residency error states), so match the class.
+			await expect(page.locator('.sections h2')).toBeVisible();
 			// …and it is the RIGHT panel: a typo'd slug falls back to
 			// Getting-started, which would measure a narrow card and pass while
 			// covering nothing. `aria-current` is an attribute, so this reads fine
