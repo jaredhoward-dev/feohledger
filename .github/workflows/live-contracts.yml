@@ -130,10 +130,14 @@ jobs:
             echo ""
             echo "Run: $RUN_URL"
             echo ""
-            echo "The smoke script's output (secrets scrubbed, UUIDs masked by the script):"
+            echo "The smoke script's own lines (it scrubs the key and masks UUIDs; the rest of the job output stays in the run):"
             echo ""
             echo '```text'
-            head -c 20000 smoke.log
+            # Only what the script itself prints: its 'extraction smoke' lines,
+            # the indented diagnosis under them and the marker line. A stray
+            # traceback or library warning on stderr is not scrubbed and this
+            # issue is public, so it stays in the run log, linked above.
+            { grep -E '^(extraction smoke|FEOH-EXTRACTION-SMOKE|  )' smoke.log || true; } | head -c 20000
             echo ""
             echo '```'
             echo ""

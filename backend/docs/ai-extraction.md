@@ -851,9 +851,11 @@ the script fails the job with an `::error::` naming the secret when it is not
 set (presence only; the value is never echoed).
 
 On failure the job opens, or updates, one issue labelled `live-contracts`
-titled `live contracts: real Claude extraction failed`, carrying the script's
-output (the key scrubbed and UUIDs masked by the script itself); the next
-passing run closes it. The same triage as § Extraction smoke in
+titled `live contracts: real Claude extraction failed`, carrying only the
+script's own lines (its `extraction smoke` lines, the indented diagnosis and
+the marker line; the key scrubbed and UUIDs masked by the script itself). A
+stray traceback or library warning on stderr is not scrubbed and the issue is
+public, so that stays in the linked run log. The next passing run closes it. The same triage as § Extraction smoke in
 `deploy/README.md`: a 400 is a request-shape change to fix forward; a 401 / 403
 or spend-limit message is the key or the workspace; a 429 / 529 is the
 provider, and the next night answers it.
