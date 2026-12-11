@@ -595,7 +595,7 @@ test('4f. the round-amount flag holds the push until someone else clears it', as
 	await expectUsable(sendToErp, 'Send to accounting system');
 	await expect(sendToErp).toBeDisabled();
 	await expect(modal).toContainText(
-		'This invoice has an open Fraud Flag exception. Resolve or dismiss it in Exceptions, then send it to the ERP.'
+		'This invoice has an open Fraud Flag exception. Resolve or dismiss it in Exceptions, then send it to the accounting system.'
 	);
 
 	// The second person at the firm checks the figure with the supplier and
