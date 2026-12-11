@@ -58,14 +58,19 @@ A UBL 2.1 or UN/CEFACT CII XML attachment is parsed deterministically by the
 `generic`. Security is HMAC on the body (header: `X-Signature`,
 `X-Webhook-Signature`, or provider-specific).
 
-### Admin (JWT + `admin` role)
+### Employee (JWT)
 
-- `GET /api/organization/email-intake` — `{address, enabled}`. `address` is
-  `null` whenever no address can be rendered — see "Two shapes of no address"
-  under "The UI" below.
-- `POST /api/organization/email-intake/rotate-token` — invalidates the
-  old address immediately and returns `{address}`. It is also the *only*
-  writer of the token, so it doubles as the first-time provisioning call.
+- `GET /api/organization/email-intake` — `{address, enabled,
+  domain_configured, paused}`, **every employee role** (`admin`,
+  `ap_manager`, `ap_clerk`, `cfo`). The bookkeeper who forwards a client's
+  bills is a clerk or manager, not an admin, and the address already reaches
+  every vendor the org hands it to, so the org's own staff reading it widens
+  nothing (#797, decisions §770). `address` is `null` whenever no address can
+  be rendered — see "Two shapes of no address" under "The UI" below.
+- `POST /api/organization/email-intake/rotate-token` — **admin only**:
+  invalidates the old address immediately and returns `{address}`, so it is
+  the one call that breaks every sender. It is also the *only* writer of the
+  token, so it doubles as the first-time provisioning call.
 
 Both are surfaced in the product — see "The UI".
 
@@ -175,8 +180,9 @@ part of the welcome flow would change that; until then, minting the
 first address is an admin action taken in the product (the panel labels
 it **Create intake address**, because creating one invalidates nothing).
 
-The tenant's admin reads the address off the **Email Intake** panel in
-Organization Settings and tells their vendors:
+Anyone on the tenant's staff reads the address off the **Email Intake**
+panel in Organization Settings, or off the line beside **Upload Invoices**
+on the Invoices page, and tells their vendors:
 > "Send invoices to `invoices+a1b2c3d4@ap.feohledger.com`."
 
 ### 6. Tell the tenant their address is sensitive
@@ -194,10 +200,11 @@ outside the approved recipient list).
 
 `/organization` → the **Email Intake** panel
 (`frontend/src/routes/organization/+page.svelte`, over
-`frontend/src/lib/api/emailIntake.ts`). It is the only place either admin
+`frontend/src/lib/api/emailIntake.ts`). It is the only place the rotate
 endpoint is called from; before it, the whole inbound channel was
 undiscoverable and a leaked token could not be rotated from the product
-at all.
+at all. The Invoices page also reads the address, for the people who
+actually forward bills (next section).
 
 The panel renders the address in a monospace block with a copy control,
 says plainly that it is a bearer secret, and offers **Rotate address**
@@ -216,9 +223,24 @@ one disabled `<fieldset>` under an explanatory banner. Every mutating
 endpoint behind that page is already `require_roles(ROLE_ADMIN)` and the
 server remains the authority; what was missing was any acknowledgement of
 it client-side, so a clerk got a fully editable form whose every Save
-403'd. `GET /api/organization/email-intake` is admin-only too, so the
-panel says so for a non-admin rather than firing a request that 403s and
-rendering the failure as if something were broken.
+403'd. `GET /api/organization/email-intake` is open to every employee
+role (#797), so a non-admin sees the address and its copy button in the
+panel too; what the panel withholds from them is the create / rotate
+control, with a line saying an admin does that.
+
+### The Invoices page shows the address where bills are captured
+
+The 2026-12-06 sandbox bookkeeper (an `ap_clerk` / `ap_manager`) could not
+find where to forward a client's bills: the address lived only in a
+settings panel they never open. `frontend/src/lib/components/invoices/EmailIntakeLine.svelte`
+now renders "Or email bills to `<address>`" with a copy button under the
+Invoices page header, for whoever may enter invoices
+(`INVOICE_ENTRY_ROLES`), over the same `getEmailIntake()` call. Its states:
+loading, a load error with retry, "no address yet — an admin creates one in
+Organization settings" when the deployment has a domain but the org has no
+token, and nothing at all when the deployment has no intake domain (a
+clerk can act on none of that). The address row itself is one component,
+`IntakeAddressRow.svelte`, shared with the settings panel.
 
 ### Two shapes of "no address", and why the UI asks before it tells
 
@@ -249,7 +271,8 @@ disabled-feature state would be knowable on the first read instead of
 costing a throwaway token to establish.
 
 E2E: `frontend/tests-e2e/organization/email-intake.spec.ts`. The
-disabled-feature and non-admin cases run against the real backend; the
+disabled-feature and non-admin cases run against the real backend (the
+clerk's view of the Invoices page line is `tests-e2e/invoices/email-intake-line.spec.ts`); the
 configured-deployment states are replayed through `page.route`, because
 the intake domain is a backend env var read at import time and no test
 can turn it on.
@@ -376,7 +399,7 @@ Email intake: recipient did not resolve to an enabled intake address (token_pres
 `token_present=False` means the address carried no `invoices+<token>@` part at
 all — a wrong address or a mis-pointed MX — which is the distinction an
 operator actually acts on. To check a specific tenant's token, read it from
-`GET /api/organization/email-intake` (admin-gated), not from the log.
+`GET /api/organization/email-intake` (any employee role), not from the log.
 
 ## Redelivery / duplicate handling
 

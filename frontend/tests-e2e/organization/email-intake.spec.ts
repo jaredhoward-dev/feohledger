@@ -24,7 +24,8 @@ import { API_BASE, authedTenantHeaders, expect, signInAndWait, test } from '../f
  *     assertion is that the panel renders whatever the backend said, which is
  *     the contract this spec exists to hold.
  *
- * The non-admin case is real end to end — it is about the page's own gate.
+ * The non-admin case's read-only page is real end to end — it is about the
+ * page's own gate; its address state is replayed like the admin's.
  *
  * `?section=email-intake` because the route shows one panel at a time now (the
  * slug is part of its URL contract), and this panel's read only fires once it
@@ -207,12 +208,16 @@ test.describe('/organization email intake', () => {
 		await page.goto('/organization?section=custom-domains');
 		await expect(page.getByLabel('New custom domain')).toBeDisabled();
 
+		// The read is open to every employee role (#797): a clerk sees the
+		// address, and the panel withholds only the create / rotate controls,
+		// saying an admin does those. Replayed as a configured deployment, since
+		// the dev backend has no intake domain and would show the unavailable
+		// state to every role alike.
+		await mockIntake(page, { address: CONFIGURED, enabled: true });
 		await page.goto('/organization?section=email-intake');
 		const card = panel(page);
-		// GET is admin-only; the panel says so instead of rendering a 403 as a
-		// load failure the reader cannot act on.
+		await expect(card.getByTestId('email-intake-address')).toHaveText(CONFIGURED);
 		await expect(card.getByTestId('email-intake-admin-only')).toBeVisible();
-		await expect(card.getByTestId('email-intake-address')).toHaveCount(0);
 		await expect(card.getByRole('button', { name: 'Rotate address for email intake' })).toHaveCount(
 			0
 		);

@@ -195,7 +195,7 @@ export const messages = {
 	'org.emailIntake.copied': 'Copié',
 	'org.emailIntake.copyAria': 'Copier l’adresse de réception par e-mail',
 	'org.emailIntake.adminOnly':
-		'Seul un administrateur peut voir ou faire tourner l’adresse de réception par e-mail.',
+		'Seul un administrateur peut créer ou faire tourner l’adresse de réception par e-mail.',
 	'org.emailIntake.notProvisioned':
 		'Aucune adresse de réception n’a encore été créée pour ce locataire. La créer prend effet immédiatement et n’invalide rien, puisqu’il n’y a encore rien à invalider.',
 	'org.emailIntake.generate': 'Créer l’adresse de réception',

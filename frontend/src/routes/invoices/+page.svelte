@@ -38,6 +38,7 @@
 	import { pruneSelection } from '#lib/utils/selection.ts';
 	import SearchBox from '#lib/components/ui/SearchBox.svelte';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
+	import EmailIntakeLine from '#lib/components/invoices/EmailIntakeLine.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
@@ -1663,6 +1664,13 @@
 		allKey="invoices.showingAll"
 	/>
 </PageHeader>
+
+{#if canEnterInvoices}
+	<!-- The other way in: the address a clerk or manager forwards a client's
+	     bills to, beside Upload (#797). Same gate as Upload, because it is the
+	     same capability — mail to it creates an invoice. -->
+	<EmailIntakeLine />
+{/if}
 
 {#if editing}
 	<!-- Keyed: "Approve and next" swaps the open invoice, and the modal holds a

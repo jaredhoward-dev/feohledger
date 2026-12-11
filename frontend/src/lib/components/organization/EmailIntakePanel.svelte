@@ -4,12 +4,15 @@
 	 * Its `+<token>` part is a BEARER SECRET, so rotating it is the only
 	 * containment for a leak.
 	 *
-	 * Pure view: no field state. The page owns the admin-gated load, copy,
-	 * generate and rotate, the one-time reveal of a rotated address, and the
-	 * armed rotate, which a click elsewhere disarms from its window handler on
-	 * `.intake-rotate`.
+	 * Pure view: no field state. The page owns the load (open to every
+	 * employee role, #797), copy, generate and rotate, the one-time reveal of a
+	 * rotated address, and the armed rotate, which a click elsewhere disarms
+	 * from its window handler on `.intake-rotate`. `readOnly` (a non-admin)
+	 * sees the address and copies it; only the create / rotate controls are
+	 * withheld, since rotation is the admin-only call.
 	 */
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
+	import IntakeAddressRow from '#lib/components/organization/IntakeAddressRow.svelte';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
@@ -59,12 +62,6 @@
 
 	{#if !userLoaded || loading}
 		<LoadingState label={m('org.emailIntake.loading')} />
-	{:else if readOnly}
-		<!-- GET is admin-only. Say that, rather than firing a request
-		     that 403s and rendering a load failure nobody can act on. -->
-		<p class="card-hint" data-testid="email-intake-admin-only">
-			{m('org.emailIntake.adminOnly')}
-		</p>
 	{:else if loadError}
 		<LoadError message={loadError} {onretry} testId="email-intake-error" />
 	{:else if unavailable}
@@ -79,58 +76,71 @@
 		<p class="card-hint" data-testid="email-intake-unprovisioned">
 			{m('org.emailIntake.notProvisioned')}
 		</p>
-		<button
-			type="button"
-			class="btn-save-section"
-			disabled={rotating}
-			onclick={ongenerate}
-		>
-			{rotating
-				? m('org.emailIntake.generating')
-				: m('org.emailIntake.generate')}
-		</button>
-	{:else}
-		<p class="intake-address-label">{m('org.emailIntake.addressLabel')}</p>
-		<div class="intake-address-row">
-			<code class="intake-address mono" data-testid="email-intake-address"
-				>{address}</code
-			>
+		{#if readOnly}
+			<!-- Minting is the admin's call; a clerk is told so, not shown a
+			     button that 403s. -->
+			<p class="card-hint" data-testid="email-intake-admin-only">
+				{m('org.emailIntake.adminOnly')}
+			</p>
+		{:else}
 			<button
 				type="button"
 				class="btn-save-section"
-				aria-label={copied ? undefined : m('org.emailIntake.copyAria')}
-				onclick={oncopy}
+				disabled={rotating}
+				onclick={ongenerate}
 			>
-				{copied ? m('org.emailIntake.copied') : m('org.emailIntake.copy')}
+				{rotating
+					? m('org.emailIntake.generating')
+					: m('org.emailIntake.generate')}
 			</button>
+		{/if}
+	{:else if address}
+		<p class="intake-address-label">{m('org.emailIntake.addressLabel')}</p>
+		<div class="intake-address-block">
+			<IntakeAddressRow
+				{address}
+				{copied}
+				{oncopy}
+				copyLabel={m('org.emailIntake.copy')}
+				copiedLabel={m('org.emailIntake.copied')}
+				copyAria={m('org.emailIntake.copyAria')}
+			/>
 		</div>
 		<p class="card-hint">{m('org.emailIntake.secretHint')}</p>
 
-		{#if confirmRotate}
-			<p class="intake-rotate-warning" role="alert" data-testid="email-intake-rotate-warning">
-				{m('org.emailIntake.rotateWarning')}
+		{#if readOnly}
+			<!-- Rotation invalidates the address every sender holds: admin only.
+			     The address itself is shown above — that part is theirs. -->
+			<p class="card-hint" data-testid="email-intake-admin-only">
+				{m('org.emailIntake.adminOnly')}
 			</p>
+		{:else}
+			{#if confirmRotate}
+				<p class="intake-rotate-warning" role="alert" data-testid="email-intake-rotate-warning">
+					{m('org.emailIntake.rotateWarning')}
+				</p>
+			{/if}
+			<span class="intake-rotate">
+				<button
+					type="button"
+					class="btn-remove-domain"
+					class:armed={confirmRotate}
+					disabled={rotating}
+					aria-label={rotating
+						? undefined
+						: confirmRotate
+							? m('org.emailIntake.rotateConfirmAria')
+							: m('org.emailIntake.rotateAria')}
+					onclick={onrotate}
+				>
+					{rotating
+						? m('org.emailIntake.rotating')
+						: confirmRotate
+							? m('org.emailIntake.rotateConfirm')
+							: m('org.emailIntake.rotate')}
+				</button>
+			</span>
 		{/if}
-		<span class="intake-rotate">
-			<button
-				type="button"
-				class="btn-remove-domain"
-				class:armed={confirmRotate}
-				disabled={rotating}
-				aria-label={rotating
-					? undefined
-					: confirmRotate
-						? m('org.emailIntake.rotateConfirmAria')
-						: m('org.emailIntake.rotateAria')}
-				onclick={onrotate}
-			>
-				{rotating
-					? m('org.emailIntake.rotating')
-					: confirmRotate
-						? m('org.emailIntake.rotateConfirm')
-						: m('org.emailIntake.rotate')}
-			</button>
-		</span>
 	{/if}
 </section>
 
@@ -143,24 +153,8 @@
 		margin: 0 0 6px;
 	}
 
-	.intake-address-row {
-		display: flex;
-		align-items: stretch;
-		gap: 8px;
+	.intake-address-block {
 		margin-bottom: 12px;
-	}
-
-	.intake-address {
-		flex: 1;
-		background: var(--bg);
-		border: 1px solid var(--border);
-		border-radius: 4px;
-		padding: 8px 12px;
-		font-size: 0.9rem;
-		word-break: break-all;
-		/* One click selects the whole address — it is copied by hand whenever
-		   the clipboard API is unavailable. */
-		user-select: all;
 	}
 
 	/* The armed rotate's explanation. Tinted-badge recipe: the -tint

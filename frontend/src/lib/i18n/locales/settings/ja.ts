@@ -194,7 +194,7 @@ export const messages = {
 	'org.emailIntake.copied': 'コピーしました',
 	'org.emailIntake.copyAria': 'メール受信アドレスをコピー',
 	'org.emailIntake.adminOnly':
-		'メール受信アドレスの表示とローテーションは管理者のみが行えます。',
+		'メール受信アドレスの作成とローテーションは管理者のみが行えます。',
 	'org.emailIntake.notProvisioned':
 		'このテナントの受信アドレスはまだ作成されていません。作成すると即座に有効になり、無効化されるものはありません（まだ何も存在しないためです）。',
 	'org.emailIntake.generate': '受信アドレスを作成',

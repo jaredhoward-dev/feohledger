@@ -749,7 +749,8 @@ def test_usable_attachments_drops_wrong_content_type():
 
 # ---------------------------------------------------------------------------
 # Real-DB e2e: the admin rotate-token endpoint actually changes the intake
-# address and the prior address stops resolving (role-gated to admin).
+# address and the prior address stops resolving (rotation is admin-only; the
+# read is open to every employee role, #797).
 # ---------------------------------------------------------------------------
 
 
@@ -813,9 +814,34 @@ async def test_admin_intake_read_distinguishes_no_domain_from_no_token(realdb, m
     assert body["domain_configured"] is True
 
 
-async def test_admin_intake_read_is_admin_only(realdb, monkeypatch):
+@pytest.mark.parametrize("role", ["ap_clerk", "ap_manager", "cfo"])
+async def test_intake_read_is_open_to_every_employee_role(realdb, monkeypatch, role):
+    """The bookkeeper who forwards bills is a clerk or manager, not an admin (#797).
+
+    The address is what they need to do their job, and it already reaches
+    every vendor the org hands it to, so the read is role-open. The payload is
+    the same shape an admin gets — the invoices page renders it for them.
+    """
     from app.config import settings as cfg
 
     monkeypatch.setattr(cfg, "email_intake_domain", "intake.test")
-    async with realdb.client(key="a", role="ap_manager") as c:
-        assert (await c.get("/api/organization/email-intake")).status_code == 403
+    async with realdb.client(key="a", role="admin") as c:
+        minted = (await c.post("/api/organization/email-intake/rotate-token")).json()["address"]
+
+    async with realdb.client(key="a", role=role) as c:
+        shown = await c.get("/api/organization/email-intake")
+    assert shown.status_code == 200
+    body = shown.json()
+    assert body["address"] == minted
+    assert body["enabled"] is True
+    assert body["domain_configured"] is True
+
+
+@pytest.mark.parametrize("role", ["ap_clerk", "ap_manager", "cfo"])
+async def test_intake_rotate_stays_admin_only(realdb, monkeypatch, role):
+    """Rotation invalidates the address every sender uses: an admin's call only."""
+    from app.config import settings as cfg
+
+    monkeypatch.setattr(cfg, "email_intake_domain", "intake.test")
+    async with realdb.client(key="a", role=role) as c:
+        assert (await c.post("/api/organization/email-intake/rotate-token")).status_code == 403

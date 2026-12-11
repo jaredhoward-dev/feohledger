@@ -198,7 +198,7 @@ export const enSettings = {
 	'org.emailIntake.copied': 'Copied',
 	'org.emailIntake.copyAria': 'Copy the email intake address',
 	'org.emailIntake.adminOnly':
-		'Only an administrator can see or rotate the email intake address.',
+		'Only an administrator can create or rotate the email intake address.',
 	'org.emailIntake.notProvisioned':
 		'No intake address has been created for this tenant yet. Creating one takes effect immediately and invalidates nothing, because there is nothing yet to invalidate.',
 	'org.emailIntake.generate': 'Create intake address',

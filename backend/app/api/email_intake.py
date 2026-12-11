@@ -23,7 +23,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.api.deps import ROLE_ADMIN, get_org_id, require_roles
+from app.api.deps import ALL_ROLES, ROLE_ADMIN, get_org_id, require_roles
 from app.config import settings
 from app.database import get_control_db
 from app.models.organization import Organization
@@ -170,16 +170,21 @@ async def inbound_webhook(
 
 
 # ---------------------------------------------------------------------------
-# Admin: show / rotate intake address
+# Show (every employee role) / rotate (admin) the intake address
 # ---------------------------------------------------------------------------
 
 
 @admin_router.get("", status_code=status.HTTP_200_OK)
 async def get_intake_address(
     ctrl_db: AsyncSession = Depends(get_control_db),
-    user: User = Depends(require_roles(ROLE_ADMIN)),
+    user: User = Depends(require_roles(*ALL_ROLES)),
     org_id: uuid.UUID = Depends(get_org_id),
 ):
+    # Every signed-in employee may READ the address: the clerk or manager who
+    # forwards a client's bills is the person who needs it, and the address
+    # already reaches every vendor the org hands it to, so showing it to the
+    # org's own staff widens nothing (#797, decisions §770). Only rotation
+    # stays admin-only — it invalidates the address every sender holds.
     org = await _get_org_or_404(ctrl_db, org_id)
     # `address` is None for TWO different reasons — the platform has no
     # `FEOH_EMAIL_INTAKE_DOMAIN` (the committed default), or this org has no
