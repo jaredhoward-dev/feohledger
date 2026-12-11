@@ -934,9 +934,28 @@ when each token arrived (`localStorage['auth_token_clock']`). Tests:
 `backend/tests/test_session_renewal.py`, `frontend/src/lib/utils/sessionClock.test.ts`,
 `frontend/tests-e2e/auth/session-renewal.spec.ts`.
 
+The **mobile app renews the same way, on requests rather than input**
+(decisions §779; `mobile/lib/api/api_client.dart`, pure timing in
+`mobile/lib/utils/session_clock.dart`, the web clock's twin). A request answered
+while the app is in the foreground (`AppLifecycleState` resumed or inactive, as
+`AuthGate`'s `WidgetsBindingObserver` reports it) counts as the user working;
+once the token is five minutes old (or a third of its life, if sooner, aged from
+`rat`) the client sends `POST /api/auth/session/renew` after that response has
+been handed back, so the request gains no latency, and stores the new token
+through `setToken`. One renewal is in flight at a time; a request answered in the
+background renews nothing, so a phone left on a desk locks one idle window after
+its last foreground request. A token at its `sxp` is not renewed. A 403
+`session_renewal_refused` leaves the token to run out its own `exp`: no retry,
+no sign-out. Another failure (the network, a 5xx) is tried again no sooner than
+30 seconds later, on the next foreground request. Back in the foreground, a token
+already past its `exp` ends the session at once, with no renewal attempt and no
+request, and the gate shows sign-in. Deadlines run on the phone's clock,
+corrected by the offset measured when each token arrived (secure storage
+`auth_token_clock`). There is no expiry warning on the phone yet. Tests:
+`mobile/test/utils/session_clock_test.dart`, `mobile/test/api/session_renewal_test.dart`.
+
 **Not renewed:** supplier-portal tokens (`typ=vendor`) keep their hard 30
-minutes, and the mobile app keeps signing in again on a 401 — both tracked in
-`docs/followups.md`. API keys are not sessions.
+minutes, tracked in `docs/followups.md`. API keys are not sessions.
 
 ## Brute-force protection — two axes, not one
 

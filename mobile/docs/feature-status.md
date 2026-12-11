@@ -297,6 +297,19 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   semantics node ("Help, Guides for your workspace, opened in your browser").
   Every role gets it (decisions §503)
 - JWT in secure storage (iOS Keychain / Android Keystore)
+- Session renewal (decisions §681, §779) — the session lasts while its user
+  works, not 30 minutes from sign-in. A request answered while the app is in
+  the foreground, once the token is five minutes old (a third of its life if
+  sooner), is followed by `POST /api/auth/session/renew`, sent after the
+  response so the request waits for nothing; the new token is stored through
+  `ApiClient.setToken`. One renewal at a time; a request answered in the
+  background renews nothing; a 403 `session_renewal_refused` leaves the token
+  to run out its own `exp` (no retry, no sign-out); another failure is retried
+  no sooner than 30 s later. Back from the background past `exp`, the session
+  ends at once and the gate shows sign-in, with no renewal attempt
+  (`AuthGate.didChangeAppLifecycleState` → `ApiClient.endExpiredSession`).
+  Timing is `lib/utils/session_clock.dart`, the web `sessionClock.ts`'s twin;
+  no expiry warning yet. See `docs/authentication.md` § Session renewal
 - MFA challenge login — when `POST /api/auth/login` returns an MFA challenge
   (instead of a `TokenResponse`), `AuthStore.login` reports `mfaRequired` and the
   login screen routes to `MfaScreen`. The user enters their TOTP code (or
