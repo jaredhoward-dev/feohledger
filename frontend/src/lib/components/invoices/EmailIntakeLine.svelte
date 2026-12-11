@@ -11,11 +11,17 @@
 	 * org has no token (an admin creates one; a clerk cannot), and NOTHING when
 	 * the deployment has no intake domain at all — there is nothing a clerk
 	 * can do about that, so no line is better than a line about it.
+	 *
+	 * Nothing is rendered WHILE loading either. This is a secondary affordance
+	 * under the header, and the committed dev default (no intake domain) ends
+	 * in nothing at all: a loading block here was a ~38 px row that vanished
+	 * on every visit, dropping the filters and the table beneath it
+	 * (`reactivity/layout-stability.spec.ts` holds this read). The read is not
+	 * announced because there is nothing the reader is waiting for.
 	 */
 	import { getEmailIntake } from '#lib/api/emailIntake.ts';
 	import IntakeAddressRow from '#lib/components/organization/IntakeAddressRow.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
-	import LoadingState from '#lib/components/ui/LoadingState.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { errorMessage } from '#lib/utils/apiError.ts';
@@ -66,9 +72,7 @@
 </script>
 
 {#if loading}
-	<div class="intake-line" data-testid="invoices-email-intake-loading">
-		<LoadingState label={m('invoices.emailIntake.loading')} />
-	</div>
+	<!-- Nothing: see the note above. -->
 {:else if loadError}
 	<div class="intake-line">
 		<LoadError message={loadError} onretry={load} testId="invoices-email-intake-error" />

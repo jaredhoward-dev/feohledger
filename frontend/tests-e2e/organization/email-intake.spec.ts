@@ -184,11 +184,11 @@ test.describe('/organization email intake', () => {
 		tenantClerk
 	}) => {
 		await signInAndWait(page, tenantClerk);
-		await page.goto('/organization?section=email-intake');
+		await page.goto('/organization?section=company');
 
 		await expect(page.getByTestId('org-readonly-banner')).toBeVisible();
 
-		// The whole settings stack is inside one disabled <fieldset>, so every
+		// The settings stack is inside one disabled <fieldset>, so every
 		// control below it is inert. Assert the mechanism, then spot-check
 		// fields from two unrelated panels — that is what proves the mode is
 		// page-level rather than this panel's own gate.
@@ -201,8 +201,6 @@ test.describe('/organization email intake', () => {
 		// since the fieldset has to still be disabled on arrival at a panel that
 		// was never on screen when the role resolved.
 		await expect(page.locator('fieldset.sections')).toHaveAttribute('disabled', '');
-
-		await page.goto('/organization?section=company');
 		await expect(page.getByLabel('Company Name')).toBeDisabled();
 
 		await page.goto('/organization?section=custom-domains');
@@ -215,11 +213,51 @@ test.describe('/organization email intake', () => {
 		// state to every role alike.
 		await mockIntake(page, { address: CONFIGURED, enabled: true });
 		await page.goto('/organization?section=email-intake');
+		await expect(page.getByTestId('org-readonly-banner')).toBeVisible();
 		const card = panel(page);
 		await expect(card.getByTestId('email-intake-address')).toHaveText(CONFIGURED);
 		await expect(card.getByTestId('email-intake-admin-only')).toBeVisible();
 		await expect(card.getByRole('button', { name: 'Rotate address for email intake' })).toHaveCount(
 			0
 		);
+		// The address is theirs to copy, so the panel renders OUTSIDE the
+		// disabled fieldset (which has no per-control opt-out): the copy button
+		// is live and in the tab order, not a control that looks live and is not.
+		await expect(page.locator('fieldset.sections')).toHaveCount(0);
+		const copy = card.getByRole('button', { name: 'Copy the email intake address' });
+		await expect(copy).toBeEnabled();
+		await copy.focus();
+		await expect(copy).toBeFocused();
+	});
+
+	test('a non-admin can press Retry on a failed intake read', async ({ page, tenantClerk }) => {
+		await signInAndWait(page, tenantClerk);
+		let failed = false;
+		await page.route('**/api/organization/email-intake', (route) => {
+			if (!failed) {
+				failed = true;
+				return route.fulfill({
+					status: 500,
+					contentType: 'application/json',
+					body: JSON.stringify({ detail: 'boom' })
+				});
+			}
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ domain_configured: true, address: CONFIGURED, enabled: true })
+			});
+		});
+		await page.goto('/organization?section=email-intake');
+		await expect(page.getByTestId('org-readonly-banner')).toBeVisible();
+
+		const error = page.getByTestId('email-intake-error');
+		await expect(error).toContainText('Failed to load the email intake address');
+		const retry = error.getByRole('button', { name: 'Retry' });
+		// Inside the read-only fieldset this was disabled: a Retry a clerk could
+		// see and not press.
+		await expect(retry).toBeEnabled();
+		await retry.click();
+		await expect(panel(page).getByTestId('email-intake-address')).toHaveText(CONFIGURED);
 	});
 });

@@ -587,10 +587,16 @@ a definition as JSON). All wrap the shared `ui/Modal.svelte` and call the
   (`tests-e2e/organization/section-nav.spec.ts`). Loads, saves, connection tests, armed
   confirms and their window-click disarm stay in the page and come down as values and callbacks
   (`saving` / `onsave`, `testing` / `testResult` / `ontest`, …). The page renders every one inside
-  its single `<fieldset disabled={readOnly}>`, the whole read-only mode. `EmailIntakePanel` renders
-  the address through `IntakeAddressRow` (address + copy button, labels passed in by the owner,
-  since the row is shared with `invoices/EmailIntakeLine` — the "Or email bills to" line under
-  the Invoices page header, which loads the role-open read itself and never loads the `settings`
+  its single `<fieldset disabled={readOnly}>`, the whole read-only mode — except `EmailIntakePanel`,
+  which renders OUTSIDE it beside the load-failure branches: every employee role loads the
+  address (#797) and its copy button is part of that read, while the panel withholds create /
+  rotate on `readOnly` itself (a disabled fieldset has no per-control opt-out, so inside it a
+  clerk saw a copy button and a Retry that looked live and were not;
+  `tests-e2e/organization/email-intake.spec.ts`). `EmailIntakePanel` renders
+  the address through `IntakeAddressRow` (address + the `.btn-secondary` copy button, labels passed
+  in by the owner, since the row is shared with `invoices/EmailIntakeLine` — the "Or email bills
+  to" line under the Invoices page header, which loads the role-open read itself, renders nothing
+  while it loads so the filters and table beneath never drop, and never loads the `settings`
   slice; #797). The form layout every
   panel shares — `.form-grid` with its ≤640px one-column rule, `.full-width`, `.section-footer` —
   is declared **once** in `src/app.css` under `.org-panel`, and a panel that uses any of them
