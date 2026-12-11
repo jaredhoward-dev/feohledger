@@ -41349,3 +41349,48 @@ A pre-release-only trigger (the deployed smoke already covers release day).
 Reusing the deployed `FEOH_ANTHROPIC_API_KEY` as the repository secret (the two
 should rotate independently; the owner step asks for a separate key in the same
 workspace).
+
+## 777. A run says what is recorded; the History date is the day the money went
+
+**Decision.** On the Payments Runs tab, a run with at least one settled payment
+says, beside its status, what has reached the books: **"Recorded in accounting
+system"** when every active settled payment's invoice has reached `paid` /
+`done`, otherwise **"n of m payments recorded"**. The number comes from a new
+read-derived field on `PaymentRunResponse`, `payments_recorded`, computed in one
+grouped query per page (`api/payments._run_recorded_counts`) over the same
+active-payment set as the other tallies — no stored column, no migration. A run
+with nothing settled claims nothing. The row action is renamed for the reader
+(§771): **"Retry recording in accounting system"**; its message keys
+(`payments.runs.erpSync*`) and the endpoint are unchanged, and the exception
+descriptions that send a reader to that button name it the new way.
+
+The retry's **visibility is unchanged**: it follows the server's
+`actions.sync_erp` verdict alone, so a fully recorded run still offers it.
+#797 asked for the button only where there is something to retry; §583 / §675
+and `payments/daily-journey.spec.ts` pin the reason it stays: an invoice's
+`paid` is committed *before* the write-back to the accounting system, so
+nothing stored proves that write for every leg, and a bill the accounting
+system still shows open is payable twice there. The retry is idempotent and
+moves no money, so offering it costs a no-op, while hiding it could strand a
+bill. What the issue actually lacked was the indicator: a healthy run read as
+a problem because the only thing on the row was a retry. Now the row says
+"Recorded…" and the retry reads as what it is. If a stored per-leg write-back
+confirmation ever exists, the verdict can read it and the button can follow.
+
+On the History tab the one **Date** column now shows the day a settled
+payment was **paid** (`completed_at`, the regulated settlement timestamp), and
+for a payment still in flight the day it was created, marked "Created, not yet
+paid" so the two are never confused. The header, the cell and the sort agree:
+the client's sort key is `date` and the backend's `PAYMENT_SORTABLE_COLUMNS
+["date"]` is `COALESCE(completed_at, created_at)`. The earlier shape — a
+"Created" column with a second "Paid {date}" line under completed rows — was
+rejected because a reader scanning payment history wants when the money went,
+and a column that sorts on creation while printing a paid date underneath
+sorts the page by a fact it does not lead with. `created_at` stays an accepted
+sort key for existing links; the page no longer sends it.
+
+**Where.** `backend/app/api/payments.py` (`PAYMENT_SORTABLE_COLUMNS["date"]`,
+`_run_recorded_counts`, the run list), `backend/app/schemas/payment.py`
+(`payments_recorded`), `frontend/src/routes/payments/+page.svelte`,
+`backend/tests/test_list_sorting.py`,
+`frontend/tests-e2e/payments/run-recorded.spec.ts`, `backend/docs/payments.md`.
