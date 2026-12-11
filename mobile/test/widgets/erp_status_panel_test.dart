@@ -85,7 +85,7 @@ void main() {
       await tester.pumpWidget(_host(
         ErpStatusPanel(invoice: _inv(InvoiceStatus.readyForReview), erpInfo: null),
       ));
-      expect(find.text('ERP Status'), findsNothing);
+      expect(find.text('Accounting system status'), findsNothing);
     });
 
     testWidgets('shows the panel for an ERP-bound status', (tester) async {
@@ -98,8 +98,8 @@ void main() {
           erpInfo: info,
         ),
       ));
-      expect(find.text('ERP Status'), findsOneWidget);
-      expect(find.text('ERP Reference'), findsOneWidget);
+      expect(find.text('Accounting system status'), findsOneWidget);
+      expect(find.text('Accounting system reference'), findsOneWidget);
       expect(find.text('ERP-555'), findsOneWidget);
     });
 
@@ -125,7 +125,7 @@ void main() {
           erpInfo: info,
         ),
       ));
-      expect(find.text('ERP Status'), findsOneWidget);
+      expect(find.text('Accounting system status'), findsOneWidget);
       expect(find.text('BILL-1'), findsOneWidget);
     });
 
@@ -133,7 +133,7 @@ void main() {
       await tester.pumpWidget(_host(
         ErpStatusPanel(invoice: _inv(InvoiceStatus.done), erpInfo: null),
       ));
-      expect(find.text('ERP Status'), findsNothing);
+      expect(find.text('Accounting system status'), findsNothing);
     });
 
     testWidgets('shows on a failed status when ERP context exists',
@@ -144,7 +144,7 @@ void main() {
       await tester.pumpWidget(_host(
         ErpStatusPanel(invoice: _inv(InvoiceStatus.failed), erpInfo: info),
       ));
-      expect(find.text('ERP Status'), findsOneWidget);
+      expect(find.text('Accounting system status'), findsOneWidget);
       expect(find.text('Error'), findsOneWidget);
       expect(find.text('Timeout'), findsOneWidget);
     });
@@ -154,8 +154,8 @@ void main() {
       await tester.pumpWidget(_host(
         ErpStatusPanel(invoice: _inv(InvoiceStatus.sendingToErp), erpInfo: null),
       ));
-      expect(find.text('ERP Status'), findsOneWidget);
-      expect(find.text('Sending to ERP'), findsOneWidget);
+      expect(find.text('Accounting system status'), findsOneWidget);
+      expect(find.text('Sending to accounting system'), findsOneWidget);
     });
 
     group('the bill link (decisions §354)', () {
@@ -218,7 +218,7 @@ void main() {
         expect(
           node,
           matchesSemantics(
-            label: '$bill, opens the bill in the ERP',
+            label: '$bill, opens the bill in the accounting system',
             isLink: true,
             hasTapAction: true,
           ),
@@ -247,7 +247,7 @@ void main() {
           ),
         ));
 
-        expect(find.bySemanticsLabel('ERP Status'), findsOneWidget);
+        expect(find.bySemanticsLabel('Accounting system status'), findsOneWidget);
         final details = tester.getSemantics(
           find.byKey(const ValueKey('erp-status-details')),
         );
@@ -255,7 +255,7 @@ void main() {
         expect(details.label, contains('by Demo User'));
 
         // Vertical order on screen is the reading order.
-        final title = tester.getTopLeft(find.text('ERP Status')).dy;
+        final title = tester.getTopLeft(find.text('Accounting system status')).dy;
         final link = tester
             .getTopLeft(find.byKey(const ValueKey('erp-reference-link')))
             .dy;
@@ -336,7 +336,7 @@ void main() {
       ));
       expect(
         find.bySemanticsLabel(
-          RegExp(r'^ERP Status, Error Timeout, Last update .* by Demo User'),
+          RegExp(r'^Accounting system status, Error Timeout, Last update .* by Demo User'),
         ),
         findsOneWidget,
       );

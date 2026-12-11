@@ -1208,7 +1208,7 @@ void main() {
 
     expect(
       find.text(
-        'Its bill is being voided in the ERP right now — wait for the void to finish',
+        'Its bill is being voided in the accounting system right now — wait for the void to finish',
       ),
       findsOneWidget,
     );
@@ -1488,7 +1488,7 @@ void main() {
       );
       expect(
         find.text('FeohLedger records payments but never sends them: pay '
-            "from your bank or ERP, then record each one here (a run's bank "
+            "from your bank or accounting system, then record each one here (a run's bank "
             'file is on the web app).'),
         findsOneWidget,
       );

@@ -833,11 +833,11 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get codedRefusalInvoiceNotRecallable =>
-      'Seule une facture approuvée, ou dont l\'envoi à l\'ERP a échoué après l\'approbation, peut voir son approbation retirée.';
+      'Seule une facture approuvée, ou dont l\'envoi au système comptable a échoué après l\'approbation, peut voir son approbation retirée.';
 
   @override
   String get codedRefusalInvoiceRecallInErp =>
-      'L\'ERP détient peut-être déjà une facture fournisseur pour cette facture, et elle peut y être payée. Annulez-la d\'abord, depuis cette facture ou dans l\'ERP ; son approbation pourra ensuite être retirée.';
+      'Le système comptable détient peut-être déjà une facture fournisseur pour cette facture, et elle peut y être payée. Annulez-la d\'abord, depuis cette facture ou dans le système comptable ; son approbation pourra ensuite être retirée.';
 
   @override
   String get codedRefusalPaymentBlocksRecall =>
@@ -865,7 +865,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get codedRefusalErpVoidInProgress =>
-      'Cette facture est en cours d\'annulation dans l\'ERP. Patientez quelques minutes, puis vérifiez de nouveau.';
+      'Cette facture est en cours d\'annulation dans le système comptable. Patientez quelques minutes, puis vérifiez de nouveau.';
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
@@ -940,7 +940,7 @@ class AppLocalizationsFr extends AppLocalizations {
       other: 'Supprimer définitivement $count factures sélectionnées ?',
       one: 'Supprimer définitivement $count facture sélectionnée ?',
     );
-    return '$_temp0 Les factures déjà payées ou envoyées à l\'ERP sont ignorées.';
+    return '$_temp0 Les factures déjà payées ou envoyées au système comptable sont ignorées.';
   }
 
   @override
@@ -1049,13 +1049,14 @@ class AppLocalizationsFr extends AppLocalizations {
   String get invoiceStatusRejected => 'Rejetée';
 
   @override
-  String get invoiceStatusSendingToErp => 'Envoi vers l\'ERP';
+  String get invoiceStatusSendingToErp => 'Envoi vers le système comptable';
 
   @override
-  String get invoiceStatusSentToErp => 'Envoyée à l\'ERP';
+  String get invoiceStatusSentToErp => 'Envoyée au système comptable';
 
   @override
-  String get invoiceStatusPostedInErp => 'Comptabilisée dans l\'ERP';
+  String get invoiceStatusPostedInErp =>
+      'Comptabilisée dans le système comptable';
 
   @override
   String get invoiceStatusPaymentScheduled => 'Paiement planifié';
@@ -1201,10 +1202,10 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String get erpStatusTitle => 'Statut ERP';
+  String get erpStatusTitle => 'Statut du système comptable';
 
   @override
-  String get erpStatusReference => 'Référence ERP';
+  String get erpStatusReference => 'Référence du système comptable';
 
   @override
   String get erpStatusDocumentId => 'ID du document';
@@ -1224,7 +1225,8 @@ class AppLocalizationsFr extends AppLocalizations {
   String get erpStatusStatus => 'Statut';
 
   @override
-  String get erpStatusOpensInErp => 'ouvre la facture dans l\'ERP';
+  String get erpStatusOpensInErp =>
+      'ouvre la facture dans le système comptable';
 
   @override
   String get externalLinkOpenFailed => 'Impossible d\'ouvrir le lien';
@@ -1355,7 +1357,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get payQueueBlockedErpVoidInProgress =>
-      'Sa facture est en cours d\'annulation dans l\'ERP — attendez la fin de l\'annulation';
+      'Sa facture est en cours d\'annulation dans le système comptable — attendez la fin de l\'annulation';
 
   @override
   String get payQueueBlockedGeneric =>
@@ -2305,11 +2307,11 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get erpRefusalNotConnected =>
-      'L\'ERP n\'est pas connecté, ou sa connexion a expiré. Un administrateur peut le reconnecter dans Organisation ; réessayez ensuite.';
+      'Le système comptable n\'est pas connecté, ou sa connexion a expiré. Un administrateur peut le reconnecter dans Organisation ; réessayez ensuite.';
 
   @override
   String get erpRefusalInvoiceDueBeforeDate =>
-      'Cette facture est échue avant sa date de facturation, ce que l\'ERP refuse. Corrigez les dates, puis réessayez.';
+      'Cette facture est échue avant sa date de facturation, ce que le système comptable refuse. Corrigez les dates, puis réessayez.';
 
   @override
   String erpRefusalAmountMismatch(String provider) {
@@ -2517,11 +2519,11 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get erpRefusalCredentialsUnavailable =>
-      'Les identifiants ERP n\'ont pas pu être ouverts pour le moment. Réessayez dans quelques minutes ; si l\'échec persiste, prévenez un administrateur.';
+      'Les identifiants avec le système comptable n\'ont pas pu être ouverts pour le moment. Réessayez dans quelques minutes ; si l\'échec persiste, prévenez un administrateur.';
 
   @override
   String get erpRefusalCredentialSuspended =>
-      'Les identifiants de l\'ERP sont en pause, car la personne qui les a définis en dernier ne peut plus en répondre : rien n\'a été envoyé. Le propriétaire ou un administrateur propre les confirme dans Paramètres suspendus, puis réessayez.';
+      'Les identifiants du système comptable sont en pause, car la personne qui les a définis en dernier ne peut plus en répondre : rien n\'a été envoyé. Le propriétaire ou un administrateur propre les confirme dans Paramètres suspendus, puis réessayez.';
 
   @override
   String erpRefusalPeriodClosed(String provider) {
@@ -2555,7 +2557,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String erpRefusalPaymentAccountNotMapped(String provider) {
-    return '$provider n\'a pas été informé de ce paiement : aucun compte d\'enregistrement n\'est défini. Choisissez le compte des paiements de factures sous Organisation → Intégration ERP, puis relancez la synchronisation des paiements.';
+    return '$provider n\'a pas été informé de ce paiement : aucun compte d\'enregistrement n\'est défini. Choisissez le compte des paiements de factures sous Organisation → Intégration avec le système comptable, puis relancez la synchronisation des paiements.';
   }
 
   @override
@@ -2585,49 +2587,49 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String erpRefusalExceptionBlocksExport(String type) {
-    return 'Cette facture a une exception ouverte ($type). Résolvez-la ou rejetez-la dans Exceptions, puis envoyez la facture à l\'ERP.';
+    return 'Cette facture a une exception ouverte ($type). Résolvez-la ou rejetez-la dans Exceptions, puis envoyez la facture au système comptable.';
   }
 
   @override
   String erpRefusalExceptionBlocksExportPossiblyPosted(String type) {
-    return 'Cette facture a une exception ouverte ($type), et une tentative précédente a peut-être déjà créé la facture dans l\'ERP. Vérifiez l\'ERP avant que quiconque la paie, puis résolvez ou rejetez l\'exception dans Exceptions.';
+    return 'Cette facture a une exception ouverte ($type), et une tentative précédente a peut-être déjà créé la facture dans le système comptable. Vérifiez le système comptable avant que quiconque la paie, puis résolvez ou rejetez l\'exception dans Exceptions.';
   }
 
   @override
   String get erpRefusalPaymentBlocksExport =>
-      'FeohLedger paie déjà cette facture : elle a un paiement actif. Annulez son lot de paiement ou annulez le paiement avant d\'envoyer la facture à l\'ERP.';
+      'FeohLedger paie déjà cette facture : elle a un paiement actif. Annulez son lot de paiement ou annulez le paiement avant d\'envoyer la facture au système comptable.';
 
   @override
   String get erpRefusalPaymentBlocksExportPossiblyPosted =>
-      'FeohLedger paie déjà cette facture, et une tentative précédente a peut-être déjà créé la facture dans l\'ERP. Vérifiez l\'ERP et assurez-vous que personne ne la paie aussi là-bas.';
+      'FeohLedger paie déjà cette facture, et une tentative précédente a peut-être déjà créé la facture dans le système comptable. Vérifiez le système comptable et assurez-vous que personne ne la paie aussi là-bas.';
 
   @override
   String get erpRefusalVendorBlocked =>
-      'Les paiements au fournisseur de cette facture sont bloqués. Débloquez le fournisseur avant d\'envoyer la facture à l\'ERP.';
+      'Les paiements au fournisseur de cette facture sont bloqués. Débloquez le fournisseur avant d\'envoyer la facture au système comptable.';
 
   @override
   String get erpRefusalVendorSanctionsMatch =>
-      'Le fournisseur de cette facture figure sur une liste de sanctions. Examinez le filtrage du fournisseur avant d\'envoyer la facture à l\'ERP.';
+      'Le fournisseur de cette facture figure sur une liste de sanctions. Examinez le filtrage du fournisseur avant d\'envoyer la facture au système comptable.';
 
   @override
   String get erpRefusalVendorSanctionsReview =>
-      'Le fournisseur de cette facture est en attente d\'examen de son filtrage des sanctions. Relancez le filtrage une fois l\'examen terminé, puis envoyez la facture à l\'ERP.';
+      'Le fournisseur de cette facture est en attente d\'examen de son filtrage des sanctions. Relancez le filtrage une fois l\'examen terminé, puis envoyez la facture au système comptable.';
 
   @override
   String get erpRefusalVendorRejected =>
-      'Le fournisseur de cette facture a été rejeté. Rattachez la facture au bon fournisseur avant de l\'envoyer à l\'ERP.';
+      'Le fournisseur de cette facture a été rejeté. Rattachez la facture au bon fournisseur avant de l\'envoyer au système comptable.';
 
   @override
   String get erpRefusalVendorStatusUnknown =>
-      'Le fournisseur de cette facture a un statut qui ne permet pas de l\'envoyer à l\'ERP. Passez le fournisseur à actif avant d\'envoyer la facture à l\'ERP.';
+      'Le fournisseur de cette facture a un statut qui ne permet pas de l\'envoyer au système comptable. Passez le fournisseur à actif avant d\'envoyer la facture au système comptable.';
 
   @override
   String get erpRefusalVendorHoldPossiblyPosted =>
-      'Une tentative précédente a peut-être déjà créé la facture dans l\'ERP ; vérifiez-y avant que quiconque la paie.';
+      'Une tentative précédente a peut-être déjà créé la facture dans le système comptable ; vérifiez-y avant que quiconque la paie.';
 
   @override
   String get erpRefusalCurrencyBlocksExport =>
-      'Cette facture n\'a pas de devise valide. Définissez sa devise avant de l\'envoyer à l\'ERP.';
+      'Cette facture n\'a pas de devise valide. Définissez sa devise avant de l\'envoyer au système comptable.';
 
   @override
   String get erpRefusalRetriesExhausted =>
@@ -2635,15 +2637,15 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get erpRefusalPushInterrupted =>
-      'Cet envoi a été interrompu et ne s\'est jamais terminé. Il est trop ancien (ou antérieur à la connexion ERP actuelle) pour être renvoyé sans vérification. Assurez-vous que la facture n\'est pas déjà dans l\'ERP, puis réessayez.';
+      'Cet envoi a été interrompu et ne s\'est jamais terminé. Il est trop ancien (ou antérieur à la connexion du système comptable actuelle) pour être renvoyé sans vérification. Assurez-vous que la facture n\'est pas déjà dans le système comptable, puis réessayez.';
 
   @override
   String get erpRefusalCardBlocksExport =>
-      'Une carte virtuelle a été émise pour payer cette facture. Annulez la carte avant d\'envoyer la facture à l\'ERP.';
+      'Une carte virtuelle a été émise pour payer cette facture. Annulez la carte avant d\'envoyer la facture au système comptable.';
 
   @override
   String get erpRefusalCardBlocksExportPossiblyPosted =>
-      'Une carte virtuelle a été émise pour payer cette facture, et une tentative précédente a peut-être déjà créé la facture dans l\'ERP. Vérifiez l\'ERP et assurez-vous que personne ne la paie aussi là-bas.';
+      'Une carte virtuelle a été émise pour payer cette facture, et une tentative précédente a peut-être déjà créé la facture dans le système comptable. Vérifiez le système comptable et assurez-vous que personne ne la paie aussi là-bas.';
 
   @override
   String get erpRefusalTypeDuplicate => 'Facture en doublon';
@@ -2680,7 +2682,7 @@ class AppLocalizationsFr extends AppLocalizations {
       'Enregistrez ce paiement depuis Exceptions dans l\'application web : cela résout l\'exception et marque la facture comme payée.';
 
   @override
-  String get exceptionDetailYourErp => 'votre ERP';
+  String get exceptionDetailYourErp => 'votre système comptable';
 
   @override
   String get exceptionDetailSectionInvoice => 'Facture';
@@ -3444,12 +3446,12 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String invoiceWarningPoNotIssued(String poNumber) {
-    return 'La commande $poNumber n’est pas encore approuvée dans l’ERP — la facture n’a pas été rapprochée avec elle';
+    return 'La commande $poNumber n’est pas encore approuvée dans le système comptable — la facture n’a pas été rapprochée avec elle';
   }
 
   @override
   String invoiceWarningPoTotalUnverifiable(String poNumber) {
-    return 'Le total de la commande $poNumber n’a pas pu être confirmé par l’ERP lors de la dernière synchronisation — les montants n’ont pas été comparés';
+    return 'Le total de la commande $poNumber n’a pas pu être confirmé par le système comptable lors de la dernière synchronisation — les montants n’ont pas été comparés';
   }
 
   @override
@@ -3715,11 +3717,11 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get invoicePoMatchIssuePoNotIssued =>
-      'Commande pas encore approuvée dans l’ERP — montants non comparés';
+      'Commande pas encore approuvée dans le système comptable — montants non comparés';
 
   @override
   String get invoicePoMatchIssuePoTotalUnverifiable =>
-      'Total de la commande non confirmé par l’ERP lors de la dernière synchronisation — montants non comparés';
+      'Total de la commande non confirmé par le système comptable lors de la dernière synchronisation — montants non comparés';
 
   @override
   String invoicePoMatchIssueAmountMismatch(
@@ -3816,97 +3818,97 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedBlockingExceptionUnnamed =>
-      'Votre ERP indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : une autre exception sur cette facture bloque le paiement. Résolvez cette exception et FeohLedger enregistrera le paiement automatiquement.';
+      'Votre système comptable indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : une autre exception sur cette facture bloque le paiement. Résolvez cette exception et FeohLedger enregistrera le paiement automatiquement.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedInRun(String erp) {
-    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : la facture figure aussi dans un cycle de paiement FeohLedger, le fournisseur pourrait donc être payé deux fois. Retirez-la du cycle ou annulez le cycle, puis enregistrez le paiement de l\'ERP depuis cette exception.';
+    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : la facture figure aussi dans un cycle de paiement FeohLedger, le fournisseur pourrait donc être payé deux fois. Retirez-la du cycle ou annulez le cycle, puis enregistrez le paiement du système comptable depuis cette exception.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedInRunUnnamed =>
-      'Votre ERP indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : la facture figure aussi dans un cycle de paiement FeohLedger, le fournisseur pourrait donc être payé deux fois. Retirez-la du cycle ou annulez le cycle, puis enregistrez le paiement de l\'ERP depuis cette exception.';
+      'Votre système comptable indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : la facture figure aussi dans un cycle de paiement FeohLedger, le fournisseur pourrait donc être payé deux fois. Retirez-la du cycle ou annulez le cycle, puis enregistrez le paiement du système comptable depuis cette exception.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedPaymentLive(String erp) {
-    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : FeohLedger a son propre paiement en cours pour cette facture, le fournisseur pourrait donc être payé deux fois. Annulez ce paiement si celui de l\'ERP est le vrai, puis enregistrez le paiement de l\'ERP depuis cette exception.';
+    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : FeohLedger a son propre paiement en cours pour cette facture, le fournisseur pourrait donc être payé deux fois. Annulez ce paiement si celui du système comptable est le vrai, puis enregistrez le paiement du système comptable depuis cette exception.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedPaymentLiveUnnamed =>
-      'Votre ERP indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : FeohLedger a son propre paiement en cours pour cette facture, le fournisseur pourrait donc être payé deux fois. Annulez ce paiement si celui de l\'ERP est le vrai, puis enregistrez le paiement de l\'ERP depuis cette exception.';
+      'Votre système comptable indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : FeohLedger a son propre paiement en cours pour cette facture, le fournisseur pourrait donc être payé deux fois. Annulez ce paiement si celui du système comptable est le vrai, puis enregistrez le paiement du système comptable depuis cette exception.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedCardLive(String erp) {
-    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : une carte virtuelle est encore active pour cette facture, le fournisseur pourrait donc être payé deux fois. Annulez la carte, puis enregistrez le paiement de l\'ERP depuis cette exception.';
+    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : une carte virtuelle est encore active pour cette facture, le fournisseur pourrait donc être payé deux fois. Annulez la carte, puis enregistrez le paiement du système comptable depuis cette exception.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedCardLiveUnnamed =>
-      'Votre ERP indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : une carte virtuelle est encore active pour cette facture, le fournisseur pourrait donc être payé deux fois. Annulez la carte, puis enregistrez le paiement de l\'ERP depuis cette exception.';
+      'Votre système comptable indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : une carte virtuelle est encore active pour cette facture, le fournisseur pourrait donc être payé deux fois. Annulez la carte, puis enregistrez le paiement du système comptable depuis cette exception.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedCreditConflict(String erp) {
-    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : un avoir appliqué ne correspond plus au fournisseur ou à la devise de cette facture, le montant dû ne peut donc pas être établi. Corrigez l\'avoir, puis enregistrez le paiement de l\'ERP depuis cette exception.';
+    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : un avoir appliqué ne correspond plus au fournisseur ou à la devise de cette facture, le montant dû ne peut donc pas être établi. Corrigez l\'avoir, puis enregistrez le paiement du système comptable depuis cette exception.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedCreditConflictUnnamed =>
-      'Votre ERP indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : un avoir appliqué ne correspond plus au fournisseur ou à la devise de cette facture, le montant dû ne peut donc pas être établi. Corrigez l\'avoir, puis enregistrez le paiement de l\'ERP depuis cette exception.';
+      'Votre système comptable indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : un avoir appliqué ne correspond plus au fournisseur ou à la devise de cette facture, le montant dû ne peut donc pas être établi. Corrigez l\'avoir, puis enregistrez le paiement du système comptable depuis cette exception.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedNothingToPay(String erp) {
-    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : des avoirs couvrent déjà la totalité de la facture, il n\'y a donc aucun paiement à enregistrer. Vérifiez la facture dans l\'ERP, puis résolvez cette exception.';
+    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : des avoirs couvrent déjà la totalité de la facture, il n\'y a donc aucun paiement à enregistrer. Vérifiez la facture dans le système comptable, puis résolvez cette exception.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedNothingToPayUnnamed =>
-      'Votre ERP indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : des avoirs couvrent déjà la totalité de la facture, il n\'y a donc aucun paiement à enregistrer. Vérifiez la facture dans l\'ERP, puis résolvez cette exception.';
+      'Votre système comptable indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : des avoirs couvrent déjà la totalité de la facture, il n\'y a donc aucun paiement à enregistrer. Vérifiez la facture dans le système comptable, puis résolvez cette exception.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedNotPayable(String erp) {
-    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : la facture n\'est pas à un statut qui permet de la marquer comme payée. Vérifiez la facture, puis enregistrez le paiement de l\'ERP depuis cette exception ou résolvez-la.';
+    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : la facture n\'est pas à un statut qui permet de la marquer comme payée. Vérifiez la facture, puis enregistrez le paiement du système comptable depuis cette exception ou résolvez-la.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedNotPayableUnnamed =>
-      'Votre ERP indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : la facture n\'est pas à un statut qui permet de la marquer comme payée. Vérifiez la facture, puis enregistrez le paiement de l\'ERP depuis cette exception ou résolvez-la.';
+      'Votre système comptable indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : la facture n\'est pas à un statut qui permet de la marquer comme payée. Vérifiez la facture, puis enregistrez le paiement du système comptable depuis cette exception ou résolvez-la.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedAmountMismatch(String erp) {
-    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : le montant indiqué comme payé ne correspond pas à ce que cette facture doit dans FeohLedger, après avoirs et éventuel escompte pour paiement anticipé. Vérifiez la facture dans l\'ERP et dans FeohLedger, corrigez celle qui est erronée, puis enregistrez le paiement de l\'ERP depuis cette exception ou résolvez-la.';
+    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : le montant indiqué comme payé ne correspond pas à ce que cette facture doit dans FeohLedger, après avoirs et éventuel escompte pour paiement anticipé. Vérifiez la facture dans le système comptable et dans FeohLedger, corrigez celle qui est erronée, puis enregistrez le paiement du système comptable depuis cette exception ou résolvez-la.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedAmountMismatchUnnamed =>
-      'Votre ERP indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : le montant indiqué comme payé ne correspond pas à ce que cette facture doit dans FeohLedger, après avoirs et éventuel escompte pour paiement anticipé. Vérifiez la facture dans l\'ERP et dans FeohLedger, corrigez celle qui est erronée, puis enregistrez le paiement de l\'ERP depuis cette exception ou résolvez-la.';
+      'Votre système comptable indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : le montant indiqué comme payé ne correspond pas à ce que cette facture doit dans FeohLedger, après avoirs et éventuel escompte pour paiement anticipé. Vérifiez la facture dans le système comptable et dans FeohLedger, corrigez celle qui est erronée, puis enregistrez le paiement du système comptable depuis cette exception ou résolvez-la.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedOther(String erp) {
-    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : FeohLedger a refusé de l\'enregistrer. Vérifiez la facture, puis enregistrez le paiement de l\'ERP depuis cette exception ou résolvez-la.';
+    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : FeohLedger a refusé de l\'enregistrer. Vérifiez la facture, puis enregistrez le paiement du système comptable depuis cette exception ou résolvez-la.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedOtherUnnamed =>
-      'Votre ERP indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : FeohLedger a refusé de l\'enregistrer. Vérifiez la facture, puis enregistrez le paiement de l\'ERP depuis cette exception ou résolvez-la.';
+      'Votre système comptable indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement : FeohLedger a refusé de l\'enregistrer. Vérifiez la facture, puis enregistrez le paiement du système comptable depuis cette exception ou résolvez-la.';
 
   @override
   String exceptionDescriptionErpPaidWithdrawn(String erp) {
-    return '$erp a indiqué que cette facture était payée, mais ne l\'affiche plus comme payée. FeohLedger n\'a pas enregistré ce paiement. Vérifiez la facture dans l\'ERP : si elle est toujours due, résolvez cette exception et payez-la comme d\'habitude.';
+    return '$erp a indiqué que cette facture était payée, mais ne l\'affiche plus comme payée. FeohLedger n\'a pas enregistré ce paiement. Vérifiez la facture dans le système comptable : si elle est toujours due, résolvez cette exception et payez-la comme d\'habitude.';
   }
 
   @override
   String get exceptionDescriptionErpPaidWithdrawnUnnamed =>
-      'Votre ERP a indiqué que cette facture était payée, mais ne l\'affiche plus comme payée. FeohLedger n\'a pas enregistré ce paiement. Vérifiez la facture dans l\'ERP : si elle est toujours due, résolvez cette exception et payez-la comme d\'habitude.';
+      'Votre système comptable a indiqué que cette facture était payée, mais ne l\'affiche plus comme payée. FeohLedger n\'a pas enregistré ce paiement. Vérifiez la facture dans le système comptable : si elle est toujours due, résolvez cette exception et payez-la comme d\'habitude.';
 
   @override
   String exceptionDescriptionErpPaidRetryFailed(String erp) {
-    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement automatiquement. Vérifiez les informations, puis enregistrez le paiement de l\'ERP depuis cette exception.';
+    return '$erp indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement automatiquement. Vérifiez les informations, puis enregistrez le paiement du système comptable depuis cette exception.';
   }
 
   @override
   String get exceptionDescriptionErpPaidRetryFailedUnnamed =>
-      'Votre ERP indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement automatiquement. Vérifiez les informations, puis enregistrez le paiement de l\'ERP depuis cette exception.';
+      'Votre système comptable indique que cette facture est payée, mais FeohLedger n\'a pas pu enregistrer ce paiement automatiquement. Vérifiez les informations, puis enregistrez le paiement du système comptable depuis cette exception.';
 
   @override
   String exceptionDescriptionErpSettledShort(String erp) {
@@ -3915,7 +3917,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpSettledShortUnnamed =>
-      'Votre ERP indique que cette facture est payée, mais le propre paiement de FeohLedger a été réglé pour un montant inférieur à celui autorisé par la comptabilité fournisseurs ; la facture reste donc au statut « Paiement planifié ». Ouvrez le paiement et acceptez le montant réglé ou annulez le paiement.';
+      'Votre système comptable indique que cette facture est payée, mais le propre paiement de FeohLedger a été réglé pour un montant inférieur à celui autorisé par la comptabilité fournisseurs ; la facture reste donc au statut « Paiement planifié ». Ouvrez le paiement et acceptez le montant réglé ou annulez le paiement.';
 
   @override
   String exceptionDescriptionErpVoidedAfterPost(String erp) {
@@ -3924,93 +3926,93 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpVoidedAfterPostUnnamed =>
-      'Votre ERP indique que cette facture est annulée, mais FeohLedger l\'avait déjà transmise pour paiement ; elle n\'a donc pas été annulée ici. Vérifiez si un paiement est en route vers le fournisseur, et arrêtez-le ou récupérez-le si la facture est réellement annulée.';
+      'Votre système comptable indique que cette facture est annulée, mais FeohLedger l\'avait déjà transmise pour paiement ; elle n\'a donc pas été annulée ici. Vérifiez si un paiement est en route vers le fournisseur, et arrêtez-le ou récupérez-le si la facture est réellement annulée.';
 
   @override
   String exceptionDescriptionErpVoidOutcomeUnknown(String erp) {
-    return '$erp a peut-être annulé cette facture : FeohLedger y a lancé une annulation, mais n\'en connaît pas l\'issue. Vérifiez la facture dans l\'ERP avant qu\'elle soit payée. Si elle est annulée, annulez-la de nouveau depuis cette facture pour terminer ici ; résolvez ensuite cette exception.';
+    return '$erp a peut-être annulé cette facture : FeohLedger y a lancé une annulation, mais n\'en connaît pas l\'issue. Vérifiez la facture dans le système comptable avant qu\'elle soit payée. Si elle est annulée, annulez-la de nouveau depuis cette facture pour terminer ici ; résolvez ensuite cette exception.';
   }
 
   @override
   String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed =>
-      'Votre ERP a peut-être annulé cette facture : FeohLedger y a lancé une annulation, mais n\'en connaît pas l\'issue. Vérifiez la facture dans l\'ERP avant qu\'elle soit payée. Si elle est annulée, annulez-la de nouveau depuis cette facture pour terminer ici ; résolvez ensuite cette exception.';
+      'Votre système comptable a peut-être annulé cette facture : FeohLedger y a lancé une annulation, mais n\'en connaît pas l\'issue. Vérifiez la facture dans le système comptable avant qu\'elle soit payée. Si elle est annulée, annulez-la de nouveau depuis cette facture pour terminer ici ; résolvez ensuite cette exception.';
 
   @override
   String exceptionDescriptionErpVoidOrphanedOutcomeUnknown(String erp) {
-    return '$erp a peut-être annulé cette facture : FeohLedger y a envoyé une annulation, mais n\'en connaît pas l\'issue, et la facture a évolué ici avant que l\'annulation puisse être enregistrée. Vérifiez la facture dans l\'ERP avant qu\'elle soit payée, puis résolvez cette exception une fois que vous savez si elle est toujours valable ou annulée.';
+    return '$erp a peut-être annulé cette facture : FeohLedger y a envoyé une annulation, mais n\'en connaît pas l\'issue, et la facture a évolué ici avant que l\'annulation puisse être enregistrée. Vérifiez la facture dans le système comptable avant qu\'elle soit payée, puis résolvez cette exception une fois que vous savez si elle est toujours valable ou annulée.';
   }
 
   @override
   String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
-      'Votre ERP a peut-être annulé cette facture : FeohLedger y a envoyé une annulation, mais n\'en connaît pas l\'issue, et la facture a évolué ici avant que l\'annulation puisse être enregistrée. Vérifiez la facture dans l\'ERP avant qu\'elle soit payée, puis résolvez cette exception une fois que vous savez si elle est toujours valable ou annulée.';
+      'Votre système comptable a peut-être annulé cette facture : FeohLedger y a envoyé une annulation, mais n\'en connaît pas l\'issue, et la facture a évolué ici avant que l\'annulation puisse être enregistrée. Vérifiez la facture dans le système comptable avant qu\'elle soit payée, puis résolvez cette exception une fois que vous savez si elle est toujours valable ou annulée.';
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>
-      'Selon l\'ERP, cette facture est réglée, au moins en partie, par un avoir fournisseur appliqué dans l\'ERP. FeohLedger ne la paiera pas tant que quelqu\'un n\'aura pas confirmé ce qui reste dû.';
+      'Selon le système comptable, cette facture est réglée, au moins en partie, par un avoir fournisseur appliqué dans le système comptable. FeohLedger ne la paiera pas tant que quelqu\'un n\'aura pas confirmé ce qui reste dû.';
 
   @override
   String get exceptionDescriptionErpSettledNoPayment =>
-      'Selon l\'ERP, plus rien n\'est dû sur cette facture, mais aucun paiement n\'y est rattaché : un avoir y a été appliqué ou le solde passé en perte. FeohLedger ne la paiera pas tant que quelqu\'un n\'aura pas confirmé ce qui reste dû.';
+      'Selon le système comptable, plus rien n\'est dû sur cette facture, mais aucun paiement n\'y est rattaché : un avoir y a été appliqué ou le solde passé en perte. FeohLedger ne la paiera pas tant que quelqu\'un n\'aura pas confirmé ce qui reste dû.';
 
   @override
   String get exceptionDescriptionErpPaidWhileScheduled =>
-      'Selon l\'ERP, cette facture a été payée par un paiement que FeohLedger n\'a pas effectué, alors qu\'un paiement FeohLedger est planifié pour elle. Arrêtez ou annulez l\'un des deux avant qu\'ils n\'atteignent tous deux le fournisseur.';
+      'Selon le système comptable, cette facture a été payée par un paiement que FeohLedger n\'a pas effectué, alors qu\'un paiement FeohLedger est planifié pour elle. Arrêtez ou annulez l\'un des deux avant qu\'ils n\'atteignent tous deux le fournisseur.';
 
   @override
   String get exceptionDescriptionErpPaidWhilePaymentInFlight =>
-      'Selon l\'ERP, cette facture est payée alors que le paiement FeohLedger correspondant n\'est pas encore terminé. Vérifiez si cette écriture est le paiement FeohLedger ou un second paiement avant d\'annuler quoi que ce soit.';
+      'Selon le système comptable, cette facture est payée alors que le paiement FeohLedger correspondant n\'est pas encore terminé. Vérifiez si cette écriture est le paiement FeohLedger ou un second paiement avant d\'annuler quoi que ce soit.';
 
   @override
   String get exceptionDescriptionErpPaidTwice =>
-      'FeohLedger a payé cette facture, et selon l\'ERP elle a aussi été payée par un paiement que FeohLedger n\'a pas effectué : le fournisseur a peut-être été payé deux fois. Récupérez l\'un des paiements.';
+      'FeohLedger a payé cette facture, et selon le système comptable elle a aussi été payée par un paiement que FeohLedger n\'a pas effectué : le fournisseur a peut-être été payé deux fois. Récupérez l\'un des paiements.';
 
   @override
   String get exceptionDescriptionErpPartlyPaidOutside =>
-      'Selon l\'ERP, une partie de cette facture a été payée ou créditée en dehors de FeohLedger ; un paiement FeohLedger du montant total la surpaierait. Rapprochez ce qui reste dû avant de payer.';
+      'Selon le système comptable, une partie de cette facture a été payée ou créditée en dehors de FeohLedger ; un paiement FeohLedger du montant total la surpaierait. Rapprochez ce qui reste dû avant de payer.';
 
   @override
   String get exceptionDescriptionErpRecordedPaymentWithdrawn =>
-      'L\'ERP a indiqué que cette facture était payée et FeohLedger a enregistré ce paiement, mais l\'ERP ne l\'affiche plus comme payée (le paiement y a été supprimé ou annulé). Confirmez si elle est toujours due.';
+      'Le système comptable a indiqué que cette facture était payée et FeohLedger a enregistré ce paiement, mais le système comptable ne l\'affiche plus comme payée (le paiement y a été supprimé ou annulé). Confirmez si elle est toujours due.';
 
   @override
   String get exceptionDescriptionErpBillDeletedBlocking =>
-      'La pièce sous laquelle cette facture a été comptabilisée a été supprimée ou annulée dans l\'ERP ; FeohLedger ne la paiera pas tant que quelqu\'un n\'aura pas confirmé qu\'elle est toujours due.';
+      'La pièce sous laquelle cette facture a été comptabilisée a été supprimée ou annulée dans le système comptable ; FeohLedger ne la paiera pas tant que quelqu\'un n\'aura pas confirmé qu\'elle est toujours due.';
 
   @override
   String get exceptionDescriptionErpBillDeleted =>
-      'La pièce sous laquelle cette facture a été comptabilisée a été supprimée ou annulée dans l\'ERP. Vérifiez que les comptes concordent toujours.';
+      'La pièce sous laquelle cette facture a été comptabilisée a été supprimée ou annulée dans le système comptable. Vérifiez que les comptes concordent toujours.';
 
   @override
   String get exceptionDescriptionErpBillUnlinkedNoDocument =>
-      'FeohLedger ne peut pas vérifier la pièce de cette facture dans l\'ERP, car l\'ERP n\'a pas indiqué quelle pièce il a créée lors de la comptabilisation ; elle ne sera donc pas payée. Vérifiez dans l\'ERP si elle est toujours due, puis enregistrez-la comme payée en dehors de FeohLedger ou comptabilisez-la à nouveau.';
+      'FeohLedger ne peut pas vérifier la pièce de cette facture dans le système comptable, car le système comptable n\'a pas indiqué quelle pièce il a créée lors de la comptabilisation ; elle ne sera donc pas payée. Vérifiez dans le système comptable si elle est toujours due, puis enregistrez-la comme payée en dehors de FeohLedger ou comptabilisez-la à nouveau.';
 
   @override
   String get exceptionDescriptionErpBillUnlinkedNoCompany =>
-      'FeohLedger ne peut pas vérifier la pièce de cette facture dans l\'ERP, car la comptabilisation n\'a pas enregistré la société de l\'ERP concernée ; elle ne sera donc pas payée. Vérifiez dans l\'ERP si elle est toujours due, puis enregistrez-la comme payée en dehors de FeohLedger ou comptabilisez-la à nouveau.';
+      'FeohLedger ne peut pas vérifier la pièce de cette facture dans le système comptable, car la comptabilisation n\'a pas enregistré la société du système comptable concernée ; elle ne sera donc pas payée. Vérifiez dans le système comptable si elle est toujours due, puis enregistrez-la comme payée en dehors de FeohLedger ou comptabilisez-la à nouveau.';
 
   @override
   String get exceptionDescriptionErpBillUnlinkedOtherCompany =>
-      'FeohLedger ne peut pas vérifier la pièce de cette facture dans l\'ERP, car elle a été comptabilisée dans une autre société de l\'ERP que celle connectée actuellement ; elle ne sera donc pas payée. Vérifiez dans l\'ERP si elle est toujours due, puis enregistrez-la comme payée en dehors de FeohLedger ou comptabilisez-la à nouveau.';
+      'FeohLedger ne peut pas vérifier la pièce de cette facture dans le système comptable, car elle a été comptabilisée dans une autre société du système comptable que celle connectée actuellement ; elle ne sera donc pas payée. Vérifiez dans le système comptable si elle est toujours due, puis enregistrez-la comme payée en dehors de FeohLedger ou comptabilisez-la à nouveau.';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedPaid =>
-      'FeohLedger s\'apprêtait à payer cette facture, mais selon l\'ERP sa pièce est déjà payée. Le paiement a été arrêté avant tout mouvement d\'argent. Confirmez ce qui reste dû avant de la payer ; si une carte virtuelle a déjà été émise pour cette facture, annulez-la.';
+      'FeohLedger s\'apprêtait à payer cette facture, mais selon le système comptable sa pièce est déjà payée. Le paiement a été arrêté avant tout mouvement d\'argent. Confirmez ce qui reste dû avant de la payer ; si une carte virtuelle a déjà été émise pour cette facture, annulez-la.';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedPartiallyPaid =>
-      'FeohLedger s\'apprêtait à payer cette facture, mais selon l\'ERP sa pièce est partiellement payée. Le paiement a été arrêté avant tout mouvement d\'argent. Confirmez ce qui reste dû avant de la payer ; si une carte virtuelle a déjà été émise pour cette facture, annulez-la.';
+      'FeohLedger s\'apprêtait à payer cette facture, mais selon le système comptable sa pièce est partiellement payée. Le paiement a été arrêté avant tout mouvement d\'argent. Confirmez ce qui reste dû avant de la payer ; si une carte virtuelle a déjà été émise pour cette facture, annulez-la.';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedDeleted =>
-      'FeohLedger s\'apprêtait à payer cette facture, mais selon l\'ERP sa pièce est supprimée ou annulée. Le paiement a été arrêté avant tout mouvement d\'argent. Confirmez ce qui reste dû avant de la payer ; si une carte virtuelle a déjà été émise pour cette facture, annulez-la.';
+      'FeohLedger s\'apprêtait à payer cette facture, mais selon le système comptable sa pièce est supprimée ou annulée. Le paiement a été arrêté avant tout mouvement d\'argent. Confirmez ce qui reste dû avant de la payer ; si une carte virtuelle a déjà été émise pour cette facture, annulez-la.';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedUnconfirmed =>
-      'FeohLedger s\'apprêtait à payer cette facture, mais l\'ERP n\'a pas pu confirmer que sa pièce est toujours ouverte et impayée. Le paiement a été arrêté avant tout mouvement d\'argent. Confirmez ce qui reste dû avant de la payer ; si une carte virtuelle a déjà été émise pour cette facture, annulez-la.';
+      'FeohLedger s\'apprêtait à payer cette facture, mais le système comptable n\'a pas pu confirmer que sa pièce est toujours ouverte et impayée. Le paiement a été arrêté avant tout mouvement d\'argent. Confirmez ce qui reste dû avant de la payer ; si une carte virtuelle a déjà été émise pour cette facture, annulez-la.';
 
   @override
   String get exceptionDescriptionErpReportedPaymentVoided =>
-      'Un paiement signalé par l\'ERP a été annulé dans FeohLedger, mais l\'ERP affiche peut-être encore la facture comme payée. FeohLedger ne la paiera plus tant que quelqu\'un n\'aura pas confirmé que le paiement de l\'ERP est annulé.';
+      'Un paiement signalé par le système comptable a été annulé dans FeohLedger, mais le système comptable affiche peut-être encore la facture comme payée. FeohLedger ne la paiera plus tant que quelqu\'un n\'aura pas confirmé que le paiement du système comptable est annulé.';
 
   @override
   String exceptionDescriptionErpPaymentWritebackFailed(String erp) {
@@ -4019,7 +4021,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpPaymentWritebackFailedUnnamed =>
-      'Votre ERP n\'a pas enregistré le paiement de cette facture : elle y apparaît donc toujours comme impayée alors que l\'argent a été versé. Corrigez ce qui l\'a empêché, puis utilisez « Relancer l’enregistrement dans le système comptable » sur le lot de paiement concerné, dans Paiements.';
+      'Votre système comptable n\'a pas enregistré le paiement de cette facture : elle y apparaît donc toujours comme impayée alors que l\'argent a été versé. Corrigez ce qui l\'a empêché, puis utilisez « Relancer l’enregistrement dans le système comptable » sur le lot de paiement concerné, dans Paiements.';
 
   @override
   String exceptionDescriptionErpPaymentWritebackUnconfirmed(
@@ -4033,7 +4035,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String exceptionDescriptionErpPaymentWritebackUnconfirmedUnnamed(
     String marker,
   ) {
-    return 'Votre ERP affiche peut-être déjà le paiement de cette facture : FeohLedger l\'a envoyé mais n\'a pas pu confirmer son enregistrement. Cherchez sur la facture un paiement portant la référence « $marker » avant d\'en enregistrer un.';
+    return 'Votre système comptable affiche peut-être déjà le paiement de cette facture : FeohLedger l\'a envoyé mais n\'a pas pu confirmer son enregistrement. Cherchez sur la facture un paiement portant la référence « $marker » avant d\'en enregistrer un.';
   }
 
   @override
@@ -4041,14 +4043,14 @@ class AppLocalizationsFr extends AppLocalizations {
     String erp,
     String amount,
   ) {
-    return '$erp a enregistré le paiement de cette facture, mais elle y affiche encore $amount restant dû (un escompte ou un avoir pris dans FeohLedger). Soldez l\'écart dans l\'ERP.';
+    return '$erp a enregistré le paiement de cette facture, mais elle y affiche encore $amount restant dû (un escompte ou un avoir pris dans FeohLedger). Soldez l\'écart dans le système comptable.';
   }
 
   @override
   String exceptionDescriptionErpPaymentWritebackBalanceOpenUnnamed(
     String amount,
   ) {
-    return 'Votre ERP a enregistré le paiement de cette facture, mais elle y affiche encore $amount restant dû (un escompte ou un avoir pris dans FeohLedger). Soldez l\'écart dans l\'ERP.';
+    return 'Votre système comptable a enregistré le paiement de cette facture, mais elle y affiche encore $amount restant dû (un escompte ou un avoir pris dans FeohLedger). Soldez l\'écart dans le système comptable.';
   }
 
   @override
@@ -4065,7 +4067,7 @@ class AppLocalizationsFr extends AppLocalizations {
     String amount,
     String credit,
   ) {
-    return 'Votre ERP a enregistré le paiement de cette facture, mais elle y affiche encore $amount restant dû. FeohLedger a comptabilisé l\'avoir $credit pour l\'escompte pour paiement anticipé et l\'imputera : n\'en comptabilisez pas un autre.';
+    return 'Votre système comptable a enregistré le paiement de cette facture, mais elle y affiche encore $amount restant dû. FeohLedger a comptabilisé l\'avoir $credit pour l\'escompte pour paiement anticipé et l\'imputera : n\'en comptabilisez pas un autre.';
   }
 
   @override
@@ -4082,7 +4084,7 @@ class AppLocalizationsFr extends AppLocalizations {
     String amount,
     String marker,
   ) {
-    return 'Votre ERP a enregistré le paiement de cette facture, mais elle y affiche encore $amount restant dû. FeohLedger a peut-être comptabilisé un avoir pour cet escompte : recherchez « $marker » avant d\'en comptabiliser un.';
+    return 'Votre système comptable a enregistré le paiement de cette facture, mais elle y affiche encore $amount restant dû. FeohLedger a peut-être comptabilisé un avoir pour cet escompte : recherchez « $marker » avant d\'en comptabiliser un.';
   }
 
   @override
@@ -4092,16 +4094,16 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed =>
-      'Votre ERP n\'a pas été informé des paiements effectués ici : ses identifiants sont suspendus jusqu\'à leur confirmation dans Paramètres suspendus. Ces factures y restent ouvertes, ne les payez donc pas là-bas ; FeohLedger enregistre les paiements dès que les identifiants sont confirmés.';
+      'Votre système comptable n\'a pas été informé des paiements effectués ici : ses identifiants sont suspendus jusqu\'à leur confirmation dans Paramètres suspendus. Ces factures y restent ouvertes, ne les payez donc pas là-bas ; FeohLedger enregistre les paiements dès que les identifiants sont confirmés.';
 
   @override
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp) {
-    return '$erp affiche toujours cette facture comme payée par un paiement annulé dans FeohLedger, car son annulation dans l\'ERP a échoué. Annulez ce paiement dans l\'ERP pour que les comptes concordent.';
+    return '$erp affiche toujours cette facture comme payée par un paiement annulé dans FeohLedger, car son annulation dans le système comptable a échoué. Annulez ce paiement dans le système comptable pour que les comptes concordent.';
   }
 
   @override
   String get exceptionDescriptionErpPaymentVoidWritebackFailedUnnamed =>
-      'Votre ERP affiche toujours cette facture comme payée par un paiement annulé dans FeohLedger, car son annulation dans l\'ERP a échoué. Annulez ce paiement dans l\'ERP pour que les comptes concordent.';
+      'Votre système comptable affiche toujours cette facture comme payée par un paiement annulé dans FeohLedger, car son annulation dans le système comptable a échoué. Annulez ce paiement dans le système comptable pour que les comptes concordent.';
 
   @override
   String exceptionDescriptionErpDiscountCreditStalled(String erp) {
@@ -4110,7 +4112,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpDiscountCreditStalledUnnamed =>
-      'Votre ERP contient peut-être un avoir d\'escompte pour paiement anticipé que FeohLedger a créé pour le paiement de cette facture sans pouvoir l\'imputer ni l\'annuler automatiquement. Recherchez-y l\'avoir marqué « FeohLedger discount » avec l\'identifiant de ce paiement, puis imputez-le ou supprimez-le pour que l\'escompte ne soit compté qu\'une fois.';
+      'Votre système comptable contient peut-être un avoir d\'escompte pour paiement anticipé que FeohLedger a créé pour le paiement de cette facture sans pouvoir l\'imputer ni l\'annuler automatiquement. Recherchez-y l\'avoir marqué « FeohLedger discount » avec l\'identifiant de ce paiement, puis imputez-le ou supprimez-le pour que l\'escompte ne soit compté qu\'une fois.';
 
   @override
   String get exceptionDescriptionErpSyncBackFailed =>
@@ -4393,7 +4395,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get payRecordOnlyBanner =>
-      'FeohLedger enregistre les paiements mais ne les envoie jamais : payez depuis votre banque ou votre ERP, puis enregistrez chaque paiement ici (le fichier bancaire d\'un lot est dans l\'application web).';
+      'FeohLedger enregistre les paiements mais ne les envoie jamais : payez depuis votre banque ou votre système comptable, puis enregistrez chaque paiement ici (le fichier bancaire d\'un lot est dans l\'application web).';
 
   @override
   String payRecordPrefilledFromErp(String erp) {
@@ -4442,7 +4444,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get payRecordIntro =>
-      'Utilisez cette option lorsque vous avez déjà payé le fournisseur depuis votre propre banque ou votre ERP. FeohLedger enregistre le paiement et marque la facture comme payée. Aucun argent n\'est envoyé.';
+      'Utilisez cette option lorsque vous avez déjà payé le fournisseur depuis votre propre banque ou votre système comptable. FeohLedger enregistre le paiement et marque la facture comme payée. Aucun argent n\'est envoyé.';
 
   @override
   String get payRecordAmountOwed => 'Montant dû';
@@ -4538,7 +4540,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get codedRefusalPaymentsRecordOnly =>
-      'FeohLedger n\'envoie pas de paiements pour cette organisation. Payez le fournisseur depuis votre banque ou votre ERP, puis enregistrez le paiement comme payé en dehors de FeohLedger.';
+      'FeohLedger n\'envoie pas de paiements pour cette organisation. Payez le fournisseur depuis votre banque ou votre système comptable, puis enregistrez le paiement comme payé en dehors de FeohLedger.';
 
   @override
   String codedRefusalExternalPaymentForInvoice(String invoice, String reason) {
@@ -4591,11 +4593,11 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get codedRefusalExternalPaymentErpSplit =>
-      'D\'après l\'ERP, cette facture a été payée avec plusieurs moyens de paiement. Enregistrez-la depuis son exception, qui conserve la répartition du paiement.';
+      'D\'après le système comptable, cette facture a été payée avec plusieurs moyens de paiement. Enregistrez-la depuis son exception, qui conserve la répartition du paiement.';
 
   @override
   String codedRefusalExternalPaymentErpSplitInRun(String run) {
-    return 'Cette facture fait partie du lot de paiement $run, et d\'après l\'ERP elle a été payée avec plusieurs moyens de paiement, ce que seule son exception peut enregistrer. Annulez d\'abord le lot, puis enregistrez la facture depuis son exception.';
+    return 'Cette facture fait partie du lot de paiement $run, et d\'après le système comptable elle a été payée avec plusieurs moyens de paiement, ce que seule son exception peut enregistrer. Annulez d\'abord le lot, puis enregistrez la facture depuis son exception.';
   }
 
   @override
@@ -5176,7 +5178,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get notificationEventErpBillFlagged =>
-      'Signalement d\'une facture déjà dans l\'ERP';
+      'Signalement d\'une facture déjà dans le système comptable';
 
   @override
   String get notificationEventOther => 'Notification';
@@ -5356,14 +5358,16 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
-  String get invoiceDetailVoidErp => 'Annuler la facture dans l\'ERP';
+  String get invoiceDetailVoidErp =>
+      'Annuler la facture dans le système comptable';
 
   @override
-  String get invoiceDetailVoidErpTitle => 'Annuler cette facture dans l\'ERP ?';
+  String get invoiceDetailVoidErpTitle =>
+      'Annuler cette facture dans le système comptable ?';
 
   @override
   String get invoiceDetailVoidErpBody =>
-      'FeohLedger annule la facture dans l\'ERP et remet la facture à l\'état Approuvée, pour que l\'approbation puisse être retirée et la facture corrigée, renvoyée ou payée ici. Une facture que l\'ERP indique comme payée ou partiellement payée n\'est pas annulée. L\'annulation est consignée dans la piste d\'audit.';
+      'FeohLedger annule la facture dans le système comptable et remet la facture à l\'état Approuvée, pour que l\'approbation puisse être retirée et la facture corrigée, renvoyée ou payée ici. Une facture que le système comptable indique comme payée ou partiellement payée n\'est pas annulée. L\'annulation est consignée dans la piste d\'audit.';
 
   @override
   String get invoiceDetailVoidErpReason => 'Pourquoi l\'annulez-vous ?';
@@ -5373,15 +5377,15 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get invoiceDetailErpBillVoided =>
-      'Facture annulée dans l\'ERP. La facture est de nouveau Approuvée.';
+      'Facture annulée dans le système comptable. La facture est de nouveau Approuvée.';
 
   @override
   String get invoiceDetailErpBillVoidFailed =>
-      'Échec de l\'annulation de la facture dans l\'ERP — veuillez réessayer';
+      'Échec de l\'annulation de la facture dans le système comptable — veuillez réessayer';
 
   @override
   String get codedRefusalErpVoidNoBill =>
-      'FeohLedger ne connaît aucune facture fournisseur dans l\'ERP à annuler pour cette facture.';
+      'FeohLedger ne connaît aucune facture fournisseur dans le système comptable à annuler pour cette facture.';
 
   @override
   String get codedRefusalErpVoidClaimed =>
@@ -5389,35 +5393,35 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get codedRefusalErpVoidBillPaid =>
-      'L\'ERP indique cette facture comme payée ou partiellement payée ; l\'annuler ne l\'effacerait pas. Annulez d\'abord le paiement dans l\'ERP.';
+      'Le système comptable indique cette facture comme payée ou partiellement payée ; l\'annuler ne l\'effacerait pas. Annulez d\'abord le paiement dans le système comptable.';
 
   @override
   String get codedRefusalErpVoidUnsupported =>
-      'L\'ERP connecté ne peut pas annuler une facture depuis FeohLedger. Annulez-la dans l\'ERP.';
+      'Le système comptable connecté ne peut pas annuler une facture depuis FeohLedger. Annulez-la dans le système comptable.';
 
   @override
   String get codedRefusalErpVoidRejected =>
-      'L\'ERP n\'a pas annulé la facture. Vérifiez-la dans l\'ERP.';
+      'Le système comptable n\'a pas annulé la facture. Vérifiez-la dans le système comptable.';
 
   @override
   String get codedRefusalErpVoidFailed =>
-      'L\'ERP est injoignable ou n\'a pas indiqué l\'état de la facture. Rien n\'a été modifié ; réessayez.';
+      'Le système comptable est injoignable ou n\'a pas indiqué l\'état de la facture. Rien n\'a été modifié ; réessayez.';
 
   @override
   String get codedRefusalErpVoidUnconfirmed =>
-      'L\'ERP n\'a pas confirmé l\'annulation. Vérifiez la facture dans l\'ERP avant de réessayer.';
+      'Le système comptable n\'a pas confirmé l\'annulation. Vérifiez la facture dans le système comptable avant de réessayer.';
 
   @override
   String get codedRefusalErpVoidBillSettled =>
-      'L\'ERP n\'indique plus rien de dû sur cette facture, mais aucun paiement (un avoir ou une passation en perte). Vérifiez-la dans l\'ERP.';
+      'Le système comptable n\'indique plus rien de dû sur cette facture, mais aucun paiement (un avoir ou une passation en perte). Vérifiez-la dans le système comptable.';
 
   @override
   String get codedRefusalErpVoidDraftOnly =>
-      'L\'ERP connecté ne peut annuler une facture depuis FeohLedger que tant qu\'elle est un brouillon ou en attente d\'approbation. Contrepassez celle-ci dans l\'ERP.';
+      'Le système comptable connecté ne peut annuler une facture depuis FeohLedger que tant qu\'elle est un brouillon ou en attente d\'approbation. Contrepassez celle-ci dans le système comptable.';
 
   @override
   String get codedRefusalErpVoidBillChanged =>
-      'La facture ERP de cette facture a changé depuis son ouverture. Rouvrez la facture et vérifiez de nouveau sa facture ERP.';
+      'La facture du système comptable de cette facture a changé depuis son ouverture. Rouvrez la facture et vérifiez de nouveau sa facture du système comptable.';
 
   @override
   String codedRefusalApprovalChainConflict(String level) {

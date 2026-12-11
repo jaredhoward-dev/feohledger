@@ -107,7 +107,7 @@ const Map<String, String> _actionLabels = {
   'invoice.rejected': 'Rejected',
   'invoice.resubmitted': 'Resubmitted for review',
   'invoice.assigned_for_review': 'Assigned for review',
-  'invoice.erp_submitted': 'Sent to ERP',
+  'invoice.erp_submitted': 'Sent to accounting system',
   'invoice.erp_auto_send_refused': 'Not sent to ERP automatically',
   'invoice.erp_budget_resend_refused': 'Not re-sent to ERP after the call allowance reset',
   'invoice.extraction_dispatched': 'Extraction started',

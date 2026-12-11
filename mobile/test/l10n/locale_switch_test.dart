@@ -279,7 +279,7 @@ void main() {
     await tester.pump();
     expect(find.text('Rechnungsdetails'), findsOneWidget); // invoiceDetailTitle
     expect(find.text('Fehler: boom'), findsOneWidget); // placeholder
-    expect(find.text('ERP-Status'), findsOneWidget); // erpStatusTitle
+    expect(find.text('Buchhaltungssystem-Status'), findsOneWidget); // erpStatusTitle
     expect(
       find.text('Nach der Genehmigung gesperrt'),
       findsOneWidget,

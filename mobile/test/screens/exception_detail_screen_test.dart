@@ -268,7 +268,7 @@ void main() {
 
       final note = find.byKey(const Key('exception-erp-refusal'));
       expect(tester.widget<Text>(note).data,
-          lookupAppLocalizations(const Locale('en')).erpRefusalUnknown('your ERP'));
+          lookupAppLocalizations(const Locale('en')).erpRefusalUnknown('your accounting system'));
       expect(find.textContaining('some_newer_code'), findsNothing);
     });
 
