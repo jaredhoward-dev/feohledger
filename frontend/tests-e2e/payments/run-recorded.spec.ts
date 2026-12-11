@@ -1,4 +1,7 @@
-import { expect, test, type Page, type Route } from '@playwright/test';
+import type { Page, Route } from '@playwright/test';
+import { expect, signInAndWait, test } from '../fixtures/helpers';
+
+type TenantCreds = Parameters<typeof signInAndWait>[1];
 
 /**
  * /payments — what a run says about its settled payments reaching the books,
@@ -50,7 +53,8 @@ async function json(route: Route, body: unknown, status = 200) {
 	await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
 }
 
-async function openRuns(page: Page) {
+async function openRuns(page: Page, who: TenantCreds) {
+	await signInAndWait(page, who);
 	await page.route(
 		(url) => url.pathname === '/api/payments/execution-mode',
 		(route) => json(route, { mode: 'processor', reason: 'configured' })
@@ -73,8 +77,8 @@ const rowFor = (page: Page, id: string) =>
 	page.locator('table tbody tr', { hasText: id.slice(0, 8) }).first();
 
 test.describe('/payments Runs — the recorded state of a run', () => {
-	test('a fully recorded run says so and keeps the idempotent retry', async ({ page }) => {
-		await openRuns(page);
+	test('a fully recorded run says so and keeps the idempotent retry', async ({ page, tenantAdmin }) => {
+		await openRuns(page, tenantAdmin);
 		const row = rowFor(page, RUN_A);
 		const recorded = row.getByTestId('run-recorded');
 		await expect(recorded).toHaveText('Recorded in accounting system');
@@ -87,8 +91,8 @@ test.describe('/payments Runs — the recorded state of a run', () => {
 		).toBeVisible();
 	});
 
-	test('a partly recorded run counts what reached the books', async ({ page }) => {
-		await openRuns(page);
+	test('a partly recorded run counts what reached the books', async ({ page, tenantAdmin }) => {
+		await openRuns(page, tenantAdmin);
 		const row = rowFor(page, RUN_B);
 		await expect(row.getByTestId('run-recorded')).toHaveText('1 of 3 payments recorded');
 		await expect(
@@ -98,18 +102,21 @@ test.describe('/payments Runs — the recorded state of a run', () => {
 		).toBeVisible();
 	});
 
-	test('a run with nothing settled claims nothing and offers no retry', async ({ page }) => {
-		await openRuns(page);
+	test('a run with nothing settled claims nothing and offers no retry', async ({ page, tenantAdmin }) => {
+		await openRuns(page, tenantAdmin);
 		const row = rowFor(page, RUN_C);
 		await expect(row).toBeVisible();
 		await expect(row.getByTestId('run-recorded')).toHaveCount(0);
 		await expect(row.getByRole('button', { name: /Retry recording/ })).toHaveCount(0);
 	});
 
-	test('a tenant with no accounting system is told nothing about one', async ({ page }) => {
+	test('a tenant with no accounting system is told nothing about one', async ({
+		page,
+		tenantAdmin
+	}) => {
 		// `payments_recorded: null` — the sync-back marked the invoices paid with
 		// no adapter, so "Recorded in accounting system" would be a false claim.
-		await openRuns(page);
+		await openRuns(page, tenantAdmin);
 		const row = rowFor(page, RUN_D);
 		await expect(row).toBeVisible();
 		await expect(row.getByTestId('run-recorded')).toHaveCount(0);

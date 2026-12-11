@@ -41229,6 +41229,15 @@ matter). Asserting the cap at the default 1280×720 only (the window height is
 not what wraps a badge, but §773's figures are stated for 1280×800 and one
 window is easier to reason about than two).
 
+**Amended on the first CI run (2026-12-11).** The cap found one badge no eye
+had: `/admin/webhooks`' rotation-overlap pill ("Previous secret until Dec 31,
+11:00 PM", a date inside a badge) took three lines in the 170px secret column
+in all six locales. The column is 230px (the subs table 1200 → 1260px), where
+the pill takes two; the text was left as it is, since the time is the pill's
+point. The payments Runs actions column went 370 → 410px for the same reason:
+fr "Relancer l’enregistrement dans le système comptable" measured 383px in
+CI's font against 346px locally.
+
 ## 775. The 14 Playwright shards are weighted by measured duration, and the frontend is not built once for them (#800 Q5, 2026-12-11)
 
 **Decided** on #800 Q5 · `.github/workflows/ci.yml` (the `e2e` job's Run step) ·

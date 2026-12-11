@@ -4623,7 +4623,7 @@
 	   paid"; the column is the longer of the two. */
 	.pay-queue :global(th.actions-col) { width: 240px; }
 	.pay-history :global(th.actions-col) { width: 280px; }
-	.pay-runs :global(th.actions-col) { width: 370px; } /* fr "Relancer l’enregistrement dans le système comptable" is 346px, nowrap */
+	.pay-runs :global(th.actions-col) { width: 410px; } /* fr "Relancer l’enregistrement dans le système comptable" is 383px in CI's font (346px locally), nowrap */
 	.pay-rebates :global(th.actions-col) { width: 250px; }
 	.pay-cards :global(th.actions-col) { width: 130px; }
 	.pay-table :global(.badge.method-badge),
@@ -4640,7 +4640,7 @@
 	   (110px in CI's font, the round-35 run that found a 100px column). */
 	.pay-queue :global(table) { min-width: 1380px; }
 	.pay-history :global(table) { min-width: 1370px; }
-	.pay-runs :global(table) { min-width: 1230px; } /* +70px with the actions column; the free Run column keeps its ~110px */
+	.pay-runs :global(table) { min-width: 1270px; } /* +70px with the actions column; the free Run column keeps its ~110px */
 	.pay-rebates :global(table) { min-width: 940px; }
 	.pay-cards :global(table) { min-width: 1160px; }
 

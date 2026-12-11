@@ -819,7 +819,8 @@ const CARD_PER_STATUS = CARD_STATUSES.map((status, i) => ({
 
 /** /admin/webhooks' widest rows: a paused subscription (es "INACTIVO") whose
  *  rotation overlap is live, so the secret cell holds its pill (fr "Secret
- *  précédent jusqu’à …", which wraps in its column), and one delivery per
+ *  précédent jusqu’à …", which wraps onto two lines in its 230px column;
+ *  at 170px it took three, decisions §774), and one delivery per
  *  status (de "FEHLGESCHLAGEN"), the failed and dead ones carrying the
  *  Redeliver button. The e2e seed holds no webhook, so both lists are
  *  answered with these rows. */
