@@ -2468,7 +2468,7 @@ Two things changed:
   the type `api/erp_webhook` already raises for "the ERP and our ledger disagree
   and a human must reconcile" — the same situation, so no new taxonomy entry.
   Its description is the catalogue sentence `exception.erp_sync_back_failed`
-  (what happened, and to use **Retry ERP sync** on the run in Payments); the
+  (what happened, and to use **Retry recording in accounting system** on the run in Payments); the
   payment and run ids, the failure's exception *class* and the invoice's status
   ride `erp_report` (`kind: payment_sync_back_failed`) — never the raw error
   message, which can embed partial account data
@@ -2491,7 +2491,7 @@ money — it only reports money that already moved. 409 when the run has no
 settled payment to sync.
 
 **It is reachable in the app**, not only over the API: `/payments` → Runs
-carries a **Retry ERP sync** row action offered exactly when the row's
+carries a **Retry recording in accounting system** row action offered exactly when the row's
 `actions.sync_erp` is `null` — `payment.execute` then
 `payment_controls.run_sync_erp_refusal`, the gate the endpoint raises from (409
 `payment_run_nothing_settled` when the run has no settled ACTIVE payment; the

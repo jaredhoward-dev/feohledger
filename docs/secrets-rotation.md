@@ -15,6 +15,7 @@ This is a SOC 2 prerequisite (`docs/soc2-readiness.md` § Secrets management).
 | RDS master password | sops — `infra-secrets` (`feohledger/terraform.sops.yaml`); **not** on the VM | **90 days**, and once right after the IAM cutover | Full DB read/write — but only from inside the VPC (the instance is private), and break-glass only: the app signs in as `feoh_app` with IAM tokens (`docs/decisions.md` §310) |
 | `feoh_app` IAM auth tokens | minted per connection, never stored | **15 minutes (automatic)** | One new connection as the app role while it lasts; nothing to rotate — revoke `rds-db:connect` on the VM role to stop all of them |
 | `FEOH_ANTHROPIC_API_KEY` (platform Claude Vision) | sops — `infra-secrets` (`feohledger/`) | **180 days** | Anthropic billing fraud, prompt extraction abuse |
+| `LIVE_CONTRACTS_ANTHROPIC_API_KEY` (the nightly live contract check, a second key in the same Anthropic workspace) | GitHub repository secret (`.github/workflows/live-contracts.yml`, decisions §776) | **180 days**, with the platform key | Anthropic billing on the platform workspace; nothing else, the key reaches one step and no tenant |
 | `FEOH_LITHIC_API_KEY` (virtual cards — platform) | sops — `infra-secrets` (`feohledger/`) | **180 days** | Issue cards on our account |
 | `FEOH_NIUM_CLIENT_*` (virtual cards — platform) | sops — `infra-secrets` (`feohledger/`) | **180 days** | Issue cards on our account |
 | `FEOH_HCAPTCHA_SECRET` (signup) | sops — `infra-secrets` (`feohledger/`) | **365 days** (or on suspected leak) | Bypass signup captcha |
