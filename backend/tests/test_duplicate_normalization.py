@@ -961,7 +961,7 @@ def test_the_document_fingerprint_follows_the_file_and_no_other_stamp_moves():
     number is keyed in."""
     from app.services.invoice_warnings import finding_fingerprint
 
-    shared = Invoice(invoice_number="", vendor_name="", file_sha256="c" * 64)
+    shared = Invoice(invoice_number="", vendor_name="", currency=None, file_sha256="c" * 64)
     assert finding_fingerprint(shared, "duplicate_document_unnumbered") == finding_fingerprint(
         shared, "duplicate_document"
     )

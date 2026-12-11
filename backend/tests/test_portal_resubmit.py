@@ -381,7 +381,7 @@ async def test_concurrent_resubmits_apply_once(realdb):
         return f"{org}/{invoice_id}/{uuid.uuid4()}-fix.pdf", "/unused", "0" * 64
 
     async def _resubmit():
-        async with mk() as db:
+        async with mk() as db, realdb.control_sessionmaker()() as ctrl_db:
             vu = (await db.execute(select(VendorUser).where(VendorUser.id == vu_id))).scalar_one()
             upload = UploadFile(
                 file=io.BytesIO(PDF[1]),
@@ -389,7 +389,12 @@ async def test_concurrent_resubmits_apply_once(realdb):
                 headers=Headers({"content-type": PDF[2]}),
             )
             try:
-                return ("ok", await portal_api.resubmit_invoice(inv_id, upload, db=db, vu=vu))
+                return (
+                    "ok",
+                    await portal_api.resubmit_invoice(
+                        inv_id, upload, db=db, ctrl_db=ctrl_db, vu=vu
+                    ),
+                )
             except HTTPException as exc:
                 await db.rollback()
                 return ("http", exc.status_code, exc.detail)
