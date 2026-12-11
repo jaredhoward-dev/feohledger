@@ -676,7 +676,6 @@ export const en = {
 	'invoices.bulkRecode.applyPriors': '{n, plural, one {Apply # change} other {Apply # changes}}',
 	'invoices.action.create': '+ Create Invoice',
 	'invoices.emailIntake.lead': 'Or email bills to',
-	'invoices.emailIntake.loading': 'Looking up the address for emailed bills…',
 	'invoices.emailIntake.loadFailed': 'The address for emailed bills could not be loaded.',
 	'invoices.emailIntake.notProvisioned':
 		'No address for emailed bills yet. An administrator creates one in Organization settings.',

@@ -607,7 +607,6 @@ export const messages = {
 	'invoices.bulkRecode.applyPriors': '{n, plural, one {Appliquer # modification} other {Appliquer # modifications}}',
 	'invoices.action.create': '+ Créer une facture',
 	'invoices.emailIntake.lead': 'Ou envoyez les factures par e-mail à',
-	'invoices.emailIntake.loading': 'Recherche de l’adresse pour les factures par e-mail…',
 	'invoices.emailIntake.loadFailed': 'L’adresse pour les factures par e-mail n’a pas pu être chargée.',
 	'invoices.emailIntake.notProvisioned':
 		'Pas encore d’adresse pour les factures par e-mail. Un administrateur la crée dans les paramètres de l’organisation.',

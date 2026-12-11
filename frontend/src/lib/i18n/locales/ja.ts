@@ -599,7 +599,6 @@ export const messages = {
 	'invoices.bulkRecode.applyPriors': '{n, plural, other {# 件の変更を適用}}',
 	'invoices.action.create': '+ 請求書を作成',
 	'invoices.emailIntake.lead': 'または請求書をメールで送信:',
-	'invoices.emailIntake.loading': 'メール受信アドレスを確認しています…',
 	'invoices.emailIntake.loadFailed': 'メール受信アドレスを読み込めませんでした。',
 	'invoices.emailIntake.notProvisioned':
 		'メール受信アドレスはまだありません。管理者が組織設定で作成します。',

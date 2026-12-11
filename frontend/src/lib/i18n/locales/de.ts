@@ -604,7 +604,6 @@ export const messages = {
 	'invoices.bulkRecode.applyPriors': '{n, plural, one {# Änderung anwenden} other {# Änderungen anwenden}}',
 	'invoices.action.create': '+ Rechnung erstellen',
 	'invoices.emailIntake.lead': 'Oder Rechnungen per E-Mail senden an',
-	'invoices.emailIntake.loading': 'Adresse für Rechnungen per E-Mail wird gesucht…',
 	'invoices.emailIntake.loadFailed': 'Die Adresse für Rechnungen per E-Mail konnte nicht geladen werden.',
 	'invoices.emailIntake.notProvisioned':
 		'Noch keine Adresse für Rechnungen per E-Mail. Ein Administrator erstellt sie in den Organisationseinstellungen.',
