@@ -182,7 +182,9 @@ async def test_a_custom_role_only_erased_people_held_can_be_deleted(
             )
             assert r.status_code == 200, r.text
         held = await c.delete(f"/api/admin/roles/{role_id}")
-        assert held.status_code == 409 and "2 user(s)" in held.json()["detail"]
+        assert held.status_code == 409
+        assert held.json()["detail"]["code"] == "role_in_use"
+        assert held.json()["detail"]["params"] == {"count": 2}
 
     erasures = [await _erase_in(realdb, "a", f["email"]) for f in (bookkeeper, sole_twin)]
     assert [r.status_code for r in erasures] == [200, 200]
