@@ -860,10 +860,10 @@ class _FakeTenantDB:
             if getattr(obj, "id", None) is None:
                 obj.id = uuid.uuid4()
 
-    async def execute(self, _stmt):
-        # The one read this door makes after storing: the document gate's
-        # look-up of earlier bills with the same digest (decisions §772). An
-        # empty tenant has none.
+    async def execute(self, _stmt, _params=None):
+        # What this door runs after storing: the document gate's advisory lock
+        # and its look-up of earlier bills with the same digest (decisions
+        # §772). An empty tenant has none.
         return _NoRows()
 
 
