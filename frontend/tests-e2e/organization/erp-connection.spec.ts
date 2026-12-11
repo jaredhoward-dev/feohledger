@@ -700,7 +700,7 @@ test.describe('/organization ERP connection', () => {
 		await page.goto('/organization?section=erp');
 		const card = panel(page);
 		const failed = card.getByTestId('erp-load-failed');
-		await expect(failed).toContainText("Couldn't load the ERP list.");
+		await expect(failed).toContainText("Couldn't load the list of accounting systems.");
 		await failed.getByRole('button', { name: 'Retry', exact: true }).click();
 		await expect(card.getByTestId('erp-provider-select')).toBeVisible();
 		await expect(failed).toHaveCount(0);
