@@ -271,6 +271,106 @@ test.describe('/admin/privacy (admin)', () => {
 	});
 });
 
+/**
+ * An erasure waiting on open records (decisions §754). The history row says
+ * what holds it, with counts from the stored record, how each kind is
+ * cleared, and offers to ask again; a deferral the erasure was later carried
+ * out for no longer reads as waiting. The list is mocked: what the server
+ * stores is pinned in `backend/tests/test_erasure_open_records.py`.
+ */
+test.describe('/admin/privacy (a deferred erasure)', () => {
+	const SUBJECT = '0b9f7c1e-5a52-4c8e-9f0a-3d1c2b4a5e6f';
+	const OTHER = '7e1d2c3b-4a59-4f6e-8d7c-9b0a1f2e3d4c';
+	const THIRD = '3c2b1a09-8f7e-4d6c-a5b4-c3d2e1f0a9b8';
+	const row = (over: Record<string, unknown>) => ({
+		request_type: 'erasure',
+		subject_type: 'user',
+		subject_id: SUBJECT,
+		requested_by: null,
+		fields_redacted: 0,
+		record_counts: null,
+		note: null,
+		created_at: '2026-12-01T10:00:00Z',
+		completed_at: null,
+		...over
+	});
+
+	test.beforeEach(async ({ page }) => {
+		await page.route('**/api/privacy/requests', async (route) => {
+			await route.fulfill({
+				json: {
+					total: 4,
+					requests: [
+						row({
+							id: 'r3',
+							status: 'deferred',
+							record_counts: { held_by: { open_invoices: 2, open_payment_runs: 1 } }
+						}),
+						row({ id: 'r4', status: 'deferred', subject_id: THIRD, record_counts: null }),
+						row({
+							id: 'r2',
+							status: 'completed',
+							subject_id: OTHER,
+							fields_redacted: 4,
+							completed_at: '2026-11-20T10:00:00Z'
+						}),
+						row({
+							id: 'r1',
+							status: 'superseded',
+							subject_id: OTHER,
+							record_counts: { held_by: { open_invoices: 1 } },
+							completed_at: '2026-11-20T10:00:00Z'
+						})
+					]
+				}
+			});
+		});
+		await page.goto('/admin/privacy');
+	});
+
+	test('says what it waits on, how each is cleared, and which hold has no way out', async ({
+		page
+	}) => {
+		const notes = page.getByTestId('erasure-deferred');
+		await expect(notes).toHaveCount(2);
+		// A waiting row with no counts on record promises no list: the retry alone.
+		const bare = page.locator('tbody tr', { hasText: THIRD }).getByTestId('erasure-deferred');
+		await expect(bare.getByRole('button', { name: `Try again for ${THIRD}` })).toBeVisible();
+		await expect(bare).not.toContainText('Nothing has been erased.');
+		const note = page.locator('tbody tr', { hasText: SUBJECT }).getByTestId('erasure-deferred');
+		await expect(note).toContainText('Nothing has been erased.');
+		await expect(note).toContainText('2 unpaid invoices they entered, changed or approved.');
+		await expect(note).toContainText('Pay or close them');
+		await expect(note).toContainText('1 unfinished payment run they created.');
+		await expect(note).toContainText('cannot be cancelled today');
+		// The deferral the erasure was later carried out for is closed.
+		const closed = page.locator('tbody tr', { hasText: 'Carried out later' });
+		await expect(closed).toHaveCount(1);
+		await expect(closed.getByTestId('erasure-deferred')).toHaveCount(0);
+		await expect(page.getByText('Waiting on open records')).toHaveCount(2);
+	});
+
+	test('Try again opens the erasure for that account id; the id can be copied', async ({
+		page,
+		context
+	}) => {
+		await context.grantPermissions(['clipboard-read', 'clipboard-write']);
+		const waiting = page.locator('tbody tr', { hasText: SUBJECT });
+		await expect(waiting.getByTestId('privacy-subject-id')).toHaveText(SUBJECT);
+		await waiting.getByRole('button', { name: `Copy id for ${SUBJECT}` }).click();
+		await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(SUBJECT);
+
+		await waiting.getByRole('button', { name: `Try again for ${SUBJECT}` }).click();
+		const dialog = page.getByRole('dialog', { name: 'Erase subject data' });
+		await expect(dialog).toBeVisible();
+		await expect(dialog.getByText(SUBJECT)).toBeVisible();
+		await expect(dialog.getByText('AP-team user')).toBeVisible();
+		// Cancelled, the form is as it was before the retry borrowed it.
+		await dialog.getByRole('button', { name: 'Cancel' }).click();
+		await expect(page.locator('#privacy-identifier')).toHaveValue('');
+	});
+});
+
 test.describe('/admin/privacy (clerk — not authorized)', () => {
 	test.use({ storageState: { cookies: [], origins: [] } });
 

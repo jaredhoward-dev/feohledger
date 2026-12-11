@@ -393,7 +393,7 @@ it (`approval_chain.approver_ids`, read by the receiving, inspection and
 exception segregation checks), so a GL recode then resets nothing
 (`review.reset_signed_chain_on_change`, decisions §621).
 
-**Named-approver enforcement**: a non-empty `approver_ids` on the current level is a hard allow-list, enforced by `approval_chain.check_level_approver` before the approval is recorded — the endpoint's role-based RBAC gate (`require_permission(PERM_INVOICE_APPROVE)`, held by any `ap_manager`/`cfo`/`admin`) only confirms the actor holds an approving role, not that they are one of the named approvers, so this is a separate, additional check. An empty `approver_ids` list is unrestricted (any actor who cleared RBAC may approve, matching legacy behaviour). A named approver's active delegate (`User.delegate_to_id` / `delegate_until`) is also authorized, while the delegate passes `services/delegation.is_eligible_delegate`. A non-authorized actor gets a 403 and the approval is not recorded.
+**Named-approver enforcement**: a non-empty `approver_ids` on the current level is a hard allow-list, enforced by `approval_chain.check_level_approver` before the approval is recorded — the endpoint's role-based RBAC gate (`require_permission(PERM_INVOICE_APPROVE)`, held by any `ap_manager`/`cfo`/`admin`) only confirms the actor holds an approving role, not that they are one of the named approvers, so this is a separate, additional check. An empty `approver_ids` list is unrestricted (any actor who cleared RBAC may approve, matching legacy behaviour). A named approver's active delegate (their membership's `delegate_to_id` / `delegate_until` in this workspace, decisions §727) is also authorized, while the delegate passes `services/delegation.is_eligible_delegate`. A non-authorized actor gets a 403 and the approval is not recorded.
 
 The single-level strategy `"specific"` applies the same named-approver check (`approver_ids`, or the deprecated single `approver_id`) without the multi-level chain machinery — useful when a step needs exactly one or a small fixed set of eligible people but no sequential levels.
 
@@ -527,8 +527,9 @@ Full rule, and why NULL is permissive rather than fail-closed: root `CLAUDE.md`
 
 Users can designate a delegate who receives their approval assignments while they are away.
 
-- `User.delegate_to_id` — FK to the delegate user (control plane).
-- `User.delegate_until` — datetime after which delegation expires.
+- `memberships.delegate_to_id` — the delegate's account id, stored on the delegator's **membership** (control plane; migration 0178, decisions §727). A delegation belongs to one workspace: one set in workspace A never routes workspace B, and the delegate is read as an active member of that same workspace at write and at every use.
+- `memberships.delegate_until` — datetime after which delegation expires.
+- Ending either membership ends the delegation: the delegator's goes with their membership, and one naming a member who is removed or deactivated is cleared and audited (`auth.delegation.cleared`, reason `delegate_membership_ended`).
 - `assign_reviewer()` checks delegation and reassigns to the delegate when active — on every assignment path (manual `POST /api/invoices/{id}/assign` and smart routing's apply both pass `control_db`). It follows the delegation only when the delegate passes `services/delegation.is_eligible_delegate` today (active, same org, holds `invoice.approve`) and `review.delegate_refusal` finds no approval gate that would refuse them on this invoice (segregation, money gates, named approvers); otherwise the original reviewer keeps it and the audit row has no `delegated_from` (decisions §511).
 - `parallel_mode: "all"` levels: a delegate's approval is recorded under the delegate's id and never fills the delegator's slot, so delegation does not help there (`docs/known-issues.md`).
 - `WorkflowStep.original_assigned_to` records the intended user so the audit trail shows both the original assignee and the delegate.

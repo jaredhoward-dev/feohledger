@@ -103,6 +103,10 @@ class _WorkflowTile extends StatelessWidget {
     return Semantics(
       label: semanticsLabel,
       button: true,
+      // The row's tap rides on the labelled node itself: excludeSemantics
+      // drops the ListTile's own action, so without it the row would be a
+      // named "button" that does nothing for TalkBack (#846).
+      onTap: onTap,
       excludeSemantics: true,
       child: ListTile(
         leading: const Icon(Icons.account_tree_outlined),

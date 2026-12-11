@@ -186,6 +186,9 @@ _EN: dict[str, str] = {
         "Your account is in the {workspace} workspace. Sign in on its own page:"
     ),
     "workspace_lookup.cta": "Go to your sign-in page",
+    "workspace_lookup.body_many": (
+        "Your account is in more than one workspace. Each has its own sign-in page:"
+    ),
     "workspace_lookup.ignore": (
         "Someone asked us to email the workspace address for this email address. If it "
         "wasn't you, you can ignore this email: nothing about your account has changed."
@@ -302,6 +305,9 @@ _DE: dict[str, str] = {
         "eigener Seite an:"
     ),
     "workspace_lookup.cta": "Zur Anmeldeseite",
+    "workspace_lookup.body_many": (
+        "Ihr Konto gehört zu mehreren Arbeitsbereichen. Jeder hat seine eigene Anmeldeseite:"
+    ),
     "workspace_lookup.ignore": (
         "Jemand hat uns gebeten, die Adresse des Arbeitsbereichs an diese E-Mail-Adresse "
         "zu senden. Wenn Sie das nicht waren, können Sie diese E-Mail ignorieren: An "
@@ -424,6 +430,10 @@ _FR: dict[str, str] = {
         "sa propre page :"
     ),
     "workspace_lookup.cta": "Aller à votre page de connexion",
+    "workspace_lookup.body_many": (
+        "Votre compte se trouve dans plusieurs espaces de travail. Chacun a sa propre "
+        "page de connexion :"
+    ),
     "workspace_lookup.ignore": (
         "Quelqu'un nous a demandé d'envoyer l'adresse de l'espace de travail à cette "
         "adresse e-mail. Si ce n'était pas vous, vous pouvez ignorer cet e-mail : rien "
@@ -540,6 +550,10 @@ _ES: dict[str, str] = {
         "Su cuenta está en el espacio de trabajo {workspace}. Inicie sesión en su propia página:"
     ),
     "workspace_lookup.cta": "Ir a su página de inicio de sesión",
+    "workspace_lookup.body_many": (
+        "Su cuenta está en más de un espacio de trabajo. Cada uno tiene su propia página "
+        "de inicio de sesión:"
+    ),
     "workspace_lookup.ignore": (
         "Alguien nos pidió que enviáramos la dirección del espacio de trabajo a esta "
         "dirección de correo. Si no fue usted, puede ignorar este correo: no ha cambiado "
@@ -654,6 +668,9 @@ _PT_BR: dict[str, str] = {
         "Sua conta está no espaço de trabalho {workspace}. Entre pela página dele:"
     ),
     "workspace_lookup.cta": "Ir para sua página de login",
+    "workspace_lookup.body_many": (
+        "Sua conta está em mais de um espaço de trabalho. Cada um tem sua própria página de login:"
+    ),
     "workspace_lookup.ignore": (
         "Alguém nos pediu para enviar o endereço do espaço de trabalho para este "
         "endereço de e-mail. Se não foi você, pode ignorar este e-mail: nada mudou na "
@@ -766,6 +783,10 @@ _JA: dict[str, str] = {
         "そのワークスペース専用のページからサインインしてください："
     ),
     "workspace_lookup.cta": "サインインページへ移動",
+    "workspace_lookup.body_many": (
+        "お使いのアカウントは複数のワークスペースに属しています。"
+        "ワークスペースごとに専用のサインインページがあります："
+    ),
     "workspace_lookup.ignore": (
         "このメールアドレス宛てにワークスペースのアドレスを送信するよう依頼が"
         "ありました。お心当たりがない場合は、このメールを無視してください。ア"

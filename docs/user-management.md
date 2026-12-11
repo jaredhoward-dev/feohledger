@@ -460,8 +460,20 @@ SCIM deprovisioning) ends their membership here only: their account, their
 other workspaces and their sessions there are untouched, and only this
 workspace's sessions end. If this was the workspace the account was created
 in, the account is re-homed to its oldest other workspace. Their address,
-name and password are theirs: changing them, or an admin password reset, is
-refused `409 account_shared_with_other_workspaces` (they use Forgot password).
+name and password are theirs, and a workspace admin's change is refused
+`409 account_shared_with_other_workspaces` under one of two rules
+(decisions §762):
+
+- **Name** (`PATCH /api/admin/users/{id}`, `full_name`): refused while
+  another workspace has the person as a member **in force**. A workspace that
+  has ended the person does not hold this one to it, so the rename goes
+  through once this is the only membership in force.
+- **Address** (the same route, `email`) and **admin password reset**
+  (`POST /api/admin/users/{id}/reset-password`): refused while the account
+  has **any** other membership, an ended one included. Both change how the
+  person signs in, and a workspace that ended the person can reinstate them
+  under the address it knows; the person changes these themselves (Forgot
+  password for the password).
 
 ### Independent admins and suspended settings
 
@@ -661,7 +673,13 @@ Invited (active) --> Deactivated --> Reactivated --> ...
 - **Deactivated**: Cannot log in. Account preserved for audit trail. Can be reactivated.
 - **Deleted**: Permanently removed. Use for users who were created by mistake. Prefer deactivation for users who have activity in the system.
 
-**Forced logout is not a lifecycle state.** A role change, a password reset and deactivation each drop the target's live sessions as a side effect. When you want *only* that — a stolen laptop, a shared credential you've just rotated — use **Sign out everywhere** on the user's row in `/admin` (click, then **Confirm**; a toast reports how many sessions ended), which calls `POST /api/admin/users/:id/revoke-sessions` (`user.manage`, and the same out-rank guard as every other mutation). The action is not offered on your own row or on an inactive account, whose sessions deactivation already ended. Deactivating and reactivating to achieve it locks the user out for the duration and leaves a suspension in the audit trail that never happened. See [`authentication.md`](authentication.md) § Session management.
+**A delete waits for open records.** `DELETE /api/admin/users/:id` and the bulk delete are refused (`409 user_delete_open_records`, `params.holds` = counts per kind) while a record still open names the person in a set a second person has to act against: an unpaid invoice they entered, changed or approved, a delivery or inspection they recorded for one, a payment hold their action raised, a payment run they created that is not finished, an expense report, requisition or vendor change of theirs awaiting a decision, a working supplier-portal login they provisioned (`services/segregation_holds`, decisions §754; the kinds are listed in `backend/docs/privacy.md`). Segregation of duties compares account ids, and deleting a person whose account only this workspace uses deletes the id: adding the same address again would make a new account, free to approve what the old one prepared. **Deactivate instead**: it ends their access and sessions at once and keeps the id and the history; delete them once those records are settled (paid, closed, decided or cancelled). The refusal is the same for an account other workspaces share, so it does not say which kind of account it is. The older refusal still applies as well: invoices or approval steps assigned to the person, or an active workflow that names them, are reassigned first (`references` in the same `409`). A privacy erasure of the person waits for the same records (`409 erasure_open_records`), and so does the person leaving the workspace themselves (`409 membership_leave_open_records`). **The owner and last-admin refusals are checked before this one**, on the single delete and per row on the bulk delete: the open-records refusal advises deactivating, and the owner and the last active admin cannot be deactivated either, so they are told what does apply (transfer ownership; make someone else an admin). The web shows the refusal in a dialog that stays open, lists every cause for each person (assignments and open records together), and offers **Deactivate instead** for anyone still active (decisions §766).
+
+**What a workspace's records show of someone who has gone.** A workspace's rows name people by account id. The name and address shown beside a row are resolved only for an account that holds a membership in that workspace, in any state (`services/member_names`, decisions §734): a deactivated member is still named; a deleted member, and a person removed or erased from this workspace whose account other workspaces still use, are not, and their rows show the id alone. An erased account is also left off the member list, its total, every people picker, the access review and SCIM's user list (§738). Its role grants go with the erasure, whether the account or only the membership is what goes, so a custom role nobody on the roster holds can be deleted: `DELETE /api/admin/roles/:id` counts holders as the roster does, and a grant left on a tombstone by an erasure from before this takes nothing and is removed with the role (§766).
+
+**One account, several workspaces: nothing combines.** The roster and the access review of a workspace list the roles granted there. The last-admin rule counts admins by membership in that workspace, so an account that administers another workspace neither keeps this one administered nor can be removed as its last admin. Segregation of duties compares the acting account's id with rows in this workspace's own database (`uploaded_by_id`, `segregation_actor_ids`, the receipt and inspection recorders, an exception's raiser), so what the account did in another workspace neither refuses nor permits anything here, and leaving and re-joining a workspace does not shed what the account did in it (§736). Deleting a person whose account only this workspace uses deletes the account, so adding the same address again creates a new account with no history; that is why a delete or an erasure is refused while a record still open rests on the old id (above, §754). What that refusal does not reach is in `docs/known-issues.md`. Prefer deactivation for anyone with activity.
+
+**Forced logout is not a lifecycle state.** A role change, a password reset and deactivation each drop the target's live sessions as a side effect. When you want *only* that — a stolen laptop, a shared credential you've just rotated — use **Sign out of this workspace** on the user's row in `/admin` (click, then **Confirm**; a toast reports how many sessions ended), which calls `POST /api/admin/users/:id/revoke-sessions` and ends the person's sessions in this workspace only: sessions the same account holds in another workspace are not this workspace's to end (decisions §698, §743) (`user.manage`, and the same out-rank guard as every other mutation). The action is not offered on your own row or on an inactive account, whose sessions deactivation already ended. Deactivating and reactivating to achieve it locks the user out for the duration and leaves a suspension in the audit trail that never happened. See [`authentication.md`](authentication.md) § Session management.
 
 ## Self-Service
 
@@ -685,8 +703,8 @@ Users cannot change their own email or roles.
 | PATCH | `/api/admin/users/:id` | Update user name, email, roles or active status (`user.manage`). A field resent at its current value is not a change: it is not applied and not named in the `user.updated` audit row, which records each changed role list, active flag and address before and after. A `password` field is refused (`422 admin_password_field_removed`). Removing the org's last active admin (demote or deactivate, self or not) is `409`, serialized on the organization row so two admins demoting each other cannot both pass |
 | POST | `/api/admin/users/:id/reset-password` | Clear the password (the old one dies at once), revoke the user's sessions and email them a set-password link; returns `set_password_link_expires_at` and `sessions_revoked`, never a credential (`user.manage`, org-scoped, out-rank guarded, not self, audited `user.password_reset` with `delivery: set_password_link`; a failed email is a `502` that changes nothing) |
 | POST | `/api/admin/users/:id/revoke-sessions` | Force-log-out a user without changing their account (`user.manage`, org-scoped, idempotent, audited) |
-| DELETE | `/api/admin/users/:id` | Permanently delete a user (cannot delete yourself; never the last active admin — `409`) (`user.manage`). Audited `user.deleted` with the account's `email`, `role_names` and `was_active`, written before the delete commits: if the record cannot be written the delete is refused (`503`) |
-| POST | `/api/admin/users/bulk-delete` | The same delete per id, best-effort (`user.manage`). Each row's delete and its `user.deleted` record stand or fall together (a savepoint per row); per-row failure reasons: `not_found`, `self`, `forbidden`, `blocked` (still referenced), `last_admin`, `audit_unavailable` |
+| DELETE | `/api/admin/users/:id` | Permanently delete a user (cannot delete yourself; never the last active admin — `409`; not while in-flight work is assigned to them or open records still name them — `409` with `references`, coded `user_delete_open_records` for the latter, §754) (`user.manage`). Audited `user.deleted` with the account's `email`, `role_names` and `was_active`, written before the delete commits: if the record cannot be written the delete is refused (`503`) |
+| POST | `/api/admin/users/bulk-delete` | The same delete per id, best-effort (`user.manage`). Each row's delete and its `user.deleted` record stand or fall together (a savepoint per row); per-row failure reasons: `not_found`, `self`, `forbidden`, `blocked` (still referenced; `references.open_records` when open records name them), `last_admin`, `audit_unavailable` |
 
 **Pending invitations share these endpoints** (#614 Phase 3, decisions §703).
 `GET /api/admin/users` lists them as rows in the same shape as members; `id`
@@ -737,7 +755,7 @@ invitation_invalid`. Rate-limited per IP.
 | POST | `/api/auth/legal-acceptance` | Accept the Terms / Privacy versions in force (`/me`'s `legal_acceptance_required`). Called by the web app's accept step and the mobile app's accept screen (decisions §497, §498) |
 | GET | `/api/auth/sessions` | List your own live sessions (device / IP / method, current one marked) |
 | DELETE | `/api/auth/sessions/:jti` | End one of your own sessions |
-| POST | `/api/auth/sessions/revoke-others` | Sign out everywhere except the current session |
+| POST | `/api/auth/sessions/revoke-others` | Sign out the caller's other sessions in this workspace; with `{"scope": "account"}`, in every workspace, for a session the account itself established (`403 account_proof_required` otherwise, decisions §721) |
 
 ### Request/Response Examples
 

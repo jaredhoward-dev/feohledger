@@ -14,8 +14,11 @@ test.use({ storageState: { cookies: [], origins: [] } });
  * is covered by pytest; this is the UI panel end-to-end.
  *
  * The contract under test is the one that actually protects a user: "Sign out
- * everywhere else", clicked on the device you trust, makes the OTHER device's
- * token stop working — not merely disappear from a list.
+ * other sessions in this workspace", clicked on the device you trust, makes
+ * the OTHER device's token stop working — not merely disappear from a list.
+ * The list and that button stop at this workspace (sessions belong to a
+ * membership, #614); the account-wide "Sign out everywhere" is covered in
+ * `workspace-switcher.spec.ts`.
  */
 
 /** The `<section class="card">` holding the sessions panel. */
@@ -67,7 +70,7 @@ test.describe('signed-in devices', () => {
 			await expect(page).toHaveURL(/\/invoices$/);
 
 			// --- Revoke everything except B. Armed two-click, per the panel. ---
-			const revokeOthers = panel.getByRole('button', { name: 'Sign out everywhere else' });
+			const revokeOthers = panel.getByRole('button', { name: 'Sign out other sessions in this workspace' });
 			await expect(revokeOthers).toBeVisible();
 			await revokeOthers.click();
 			await panel.getByRole('button', { name: /^Confirm — sign out 1 other session$/ }).click();
@@ -77,7 +80,7 @@ test.describe('signed-in devices', () => {
 			await expect(panel.locator('li')).toHaveCount(1);
 			await expect(panel.locator('li', { hasText: 'This device' })).toHaveCount(1);
 			await expect(
-				panel.getByRole('button', { name: 'Sign out everywhere else' })
+				panel.getByRole('button', { name: 'Sign out other sessions in this workspace' })
 			).toHaveCount(0);
 
 			// --- The point of the whole feature: A's token is now dead. ---

@@ -424,8 +424,6 @@ export const messages = {
 	'authRefusal.delegationDelegateCannotApprove': "Ce collègue ne peut pas approuver de factures : les approbations qui lui seraient envoyées ne pourraient jamais être traitées. Choisissez quelqu'un d'habilité.",
 
 	'profile.sessions.heading': 'Appareils connectés',
-	'profile.sessions.hint':
-		'Tous les navigateurs et applications actuellement connectés à votre compte. Si vous n’en reconnaissez pas un — ou si vous vous êtes connecté sur un appareil que vous n’avez plus — déconnectez-le ici. Il cesse de fonctionner immédiatement.',
 	'profile.sessions.loadFailed':
 		'Impossible de charger vos sessions : nous ne pouvons donc pas dire ce qui est connecté en ce moment.',
 	'profile.sessions.unknownDevice': 'Appareil non reconnu',
@@ -434,10 +432,9 @@ export const messages = {
 	'profile.sessions.lastRenewed': "Dernière prolongation {date}",
 	'profile.sessions.signOut': 'Déconnecter',
 	'profile.sessions.confirmSignOut': 'Confirmer la déconnexion',
-	'profile.sessions.signOutOthers': 'Déconnecter partout ailleurs',
+	'profile.sessions.signOutOthers': "Déconnecter les autres sessions de cet espace de travail",
 	'profile.sessions.confirmSignOutOthers':
 		'Confirmer — déconnecter {n, plural, one {# autre session} other {# autres sessions}}',
-	'profile.sessions.none': 'Aucune autre session n’est connectée.',
 	'profile.sessions.revoked': 'Appareil déconnecté',
 	'profile.sessions.revokeFailed': 'Impossible de déconnecter cet appareil',
 	'profile.sessions.revokedOthers':
@@ -3736,6 +3733,7 @@ export const messages = {
 	'auth.login.signedOutIdle': "Vous avez été déconnecté après une période d'inactivité. Connectez-vous pour reprendre là où vous en étiez.",
 	'auth.login.workspaceClosed': "Cet espace de travail a été fermé. Les comptes qui n’appartenaient qu’à lui ont été supprimés, leurs adresses e-mail peuvent donc être réutilisées. Les comptes qui appartiennent aussi à un autre espace de travail y fonctionnent toujours.",
 	'auth.login.leftWorkspace': "Vous avez quitté cet espace de travail. Votre compte et vos autres espaces de travail sont inchangés : connectez-vous à l’un d’eux à sa propre adresse. Le lien ci-dessous vous envoie par e-mail les adresses de vos espaces de travail.",
+	'auth.login.accountDeleted': "Votre compte a été supprimé.",
 	'auth.login.storageBlocked': "Votre navigateur empêche ce site d'enregistrer des données, vous ne pouvez donc pas rester connecté. Autorisez les données de site (cookies et stockage du site) pour ce site dans les paramètres de votre navigateur, puis rechargez la page.",
 	'auth.login.goToOwnWorkspace': "Aller à la page de connexion de votre espace de travail",
 	'auth.login.devAccounts.heading': 'Comptes de développement',
@@ -5758,4 +5756,5 @@ export const messages = {
 	'supplierChat.error.reopen': "Impossible de rouvrir la conversation",
 	'supplierChat.error.download': "Échec du téléchargement",
 	'stepUpPrompt.hint.configDiscard': "Supprimer un paramètre suspendu demande un second facteur. Saisissez un code actuel de votre application d'authentification ou utilisez une clé d'accès enregistrée.",
+	'payments.cards.generateLoadFailed': "Le formulaire de cartes n’a pas pu être chargé. Vérifiez votre connexion et réessayez.",
 } satisfies Messages;

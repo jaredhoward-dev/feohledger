@@ -403,7 +403,17 @@
 							>
 						{/if}
 					</td>
-					<td>{entry.entity_type ?? ''}{entry.entity_id ? ` · ${entry.entity_id.slice(0, 8)}` : ''}</td>
+					<td title={entry.entity_id ?? undefined}>
+						{entry.entity_type ?? ''}{#if entry.entity_id}
+							{#if entry.action === 'user.deleted' || entry.action === 'user.left_workspace'}
+								<!-- The departed person's account id, whole and selectable:
+								     it is how /admin/privacy addresses a former member. -->
+								· <code class="entity-id" data-testid="audit-former-member-id">{entry.entity_id}</code>
+							{:else}
+								{` · ${entry.entity_id.slice(0, 8)}`}
+							{/if}
+						{/if}
+					</td>
 					<td>{entry.actor_name ?? entry.actor_email ?? '—'}</td>
 					<td>
 						{#if changesOf(entry).length > 0}
@@ -631,6 +641,12 @@
 </PageHeader>
 
 <style>
+	.entity-id {
+		font-size: 0.78rem;
+		overflow-wrap: anywhere;
+		user-select: all;
+	}
+
 	.audit-controls {
 		display: flex;
 		align-items: flex-end;

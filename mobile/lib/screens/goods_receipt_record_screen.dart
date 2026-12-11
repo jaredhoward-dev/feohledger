@@ -9,6 +9,7 @@ import 'package:feohledger_mobile/stores/goods_receipt_store.dart';
 import 'package:feohledger_mobile/utils/dates.dart';
 import 'package:feohledger_mobile/utils/debouncer.dart';
 import 'package:feohledger_mobile/utils/numbers.dart';
+import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 
 /// A quantity is kept as the RAW TEXT typed and validated by shape, never
 /// parsed into a `double`: the column is `Numeric(12, 4)` and the API takes the
@@ -494,8 +495,8 @@ class _GoodsReceiptRecordScreenState extends State<GoodsReceiptRecordScreen> {
             ),
           ),
           if (_freeLines.length > 1)
-            IconButton(
-              tooltip: l.grRecordRemoveLine(i + 1),
+            LabelledIconButton(
+              label: l.grRecordRemoveLine(i + 1),
               icon: const Icon(Icons.close),
               onPressed: () => setState(() {
                 _freeLines.removeAt(i).dispose();

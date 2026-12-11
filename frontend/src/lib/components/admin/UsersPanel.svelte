@@ -30,6 +30,8 @@
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import { isStepUpCancelled } from '#lib/utils/sensitiveStepUp.ts';
 	import { apiErrorMessage } from '#lib/utils/apiError.ts';
+	import { ApiError } from '#lib/api.ts';
+	import { openRecordParts } from '#lib/api/codedRefusals.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 
@@ -64,6 +66,38 @@
 	// third click cannot send a second DELETE (which would 404 and toast a
 	// failure over the success).
 	let deletingId = $state<string | null>(null);
+
+	// People a delete or a bulk delete left on the roster, each with why. The
+	// way out for one open records still name is to deactivate (decisions
+	// §754), so the dialog offers that beside the reason instead of leaving
+	// it to a toast that is gone before it is read.
+	// The reason is rendered from `failure` when the row is drawn, not stored
+	// as text: the sentences live in a catalogue slice that may still be
+	// arriving when the answer does. `message` is a refusal the API layer has
+	// already put into words.
+	type NotRemoved = {
+		id: string;
+		name: string;
+		canDeactivate: boolean;
+		failure: BulkFailure | null;
+		message: string;
+	};
+	let notRemoved = $state<NotRemoved[]>([]);
+	let deactivatingId = $state<string | null>(null);
+
+	async function deactivateInstead(row: NotRemoved) {
+		if (deactivatingId) return;
+		deactivatingId = row.id;
+		try {
+			await adminStore.updateUser(row.id, { is_active: false });
+			toast(m('admin.users.toast.deactivated'), 'success');
+			notRemoved = notRemoved.filter((r) => r.id !== row.id);
+		} catch (err) {
+			toast(err instanceof Error ? err.message : m('admin.users.toast.updateFailed'), 'error');
+		} finally {
+			deactivatingId = null;
+		}
+	}
 
 	// Bulk-select state
 	let selectedIds = $state<Set<string>>(new Set());
@@ -329,6 +363,8 @@
 			// A pending row (not joined yet) is an invitation withdrawn, not a
 			// person removed (admin review U2): read before the rows go.
 			const pendingIds = new Set(adminStore.users.filter((u) => u.pending).map((u) => u.id));
+			// Read before the rows go: who each failure is about.
+			const before = new Map(adminStore.users.map((u) => [u.id, u]));
 			const result = await adminStore.bulkDeleteUsers([...selectedIds]);
 			selectedIds = new Set();
 			const withdrawn = result.deleted.filter((id) => pendingIds.has(id)).length;
@@ -337,14 +373,19 @@
 				...(removed ? [m('admin.users.toast.deleted', { n: removed })] : []),
 				...(withdrawn ? [m('admin.users.toast.invitationsWithdrawn', { n: withdrawn })] : []),
 			].join('; ');
-			if (result.failed.length === 0) {
-				toast(done, 'success');
-			} else if (result.deleted.length === 0) {
-				const reason = describeBulkFailure(result.failed[0]);
-				toast(m('admin.users.toast.noneDeleted', { reason }), 'error');
-			} else {
-				toast(m('admin.users.toast.partialDeleted', { done, blocked: result.failed.length }), 'success');
-			}
+			if (done) toast(done, 'success');
+			// Every row left behind, each with every cause the server gave.
+			notRemoved = result.failed.map((f) => {
+				const u = before.get(f.user_id);
+				const canDeactivate = heldByOpenRecords(f) && !!u?.is_active && !u.is_owner;
+				return {
+					id: f.user_id,
+					name: u?.full_name || u?.email || f.user_id,
+					canDeactivate,
+					failure: f,
+					message: '',
+				};
+			});
 		} catch (err) {
 			toast(err instanceof Error ? err.message : m('admin.users.toast.bulkFailed'), 'error');
 		} finally {
@@ -352,7 +393,15 @@
 		}
 	}
 
-	function describeBulkFailure(f: { reason: string; references: { open_invoice_assignments: number; pending_approval_steps: number; active_workflow_approver_in: number } | null }): string {
+	type BulkFailure = Awaited<ReturnType<typeof adminStore.bulkDeleteUsers>>['failed'][number];
+
+	function heldByOpenRecords(f: BulkFailure): boolean {
+		return f.reason === 'blocked' && Object.keys(f.references?.open_records ?? {}).length > 0;
+	}
+
+	/** `offerDeactivate`: the advice to deactivate is given only where the
+	    dialog offers it (not for someone already deactivated). */
+	function describeBulkFailure(f: BulkFailure, offerDeactivate: boolean): string {
 		if (f.reason === 'self') return m('admin.users.fail.self');
 		if (f.reason === 'not_found') return m('admin.users.fail.notFound');
 		if (f.reason === 'last_admin') return m('admin.users.fail.lastAdmin');
@@ -362,7 +411,17 @@
 			if (f.references.open_invoice_assignments) parts.push(m('admin.users.fail.openInvoices', { n: f.references.open_invoice_assignments }));
 			if (f.references.pending_approval_steps) parts.push(m('admin.users.fail.pendingApprovals', { n: f.references.pending_approval_steps }));
 			if (f.references.active_workflow_approver_in) parts.push(m('admin.users.fail.activeWorkflows', { n: f.references.active_workflow_approver_in }));
-			return m('admin.users.fail.referenced', { parts: formatList(parts) });
+			// Open records that still name the person are listed beside the
+			// assignments, not instead of them: clearing one cause must not
+			// reveal another the first answer left out.
+			const held = openRecordParts(f.references.open_records, m);
+			if (held.length) {
+				const all = [...parts, ...held].join('; ');
+				return m(offerDeactivate ? 'admin.users.fail.openRecords' : 'admin.users.fail.referenced', {
+					parts: all,
+				});
+			}
+			if (parts.length) return m('admin.users.fail.referenced', { parts: formatList(parts) });
 		}
 		return m('admin.users.fail.blocked');
 	}
@@ -486,7 +545,32 @@
 			toast(m(wasPending ? 'admin.users.toast.singleWithdrawn' : 'admin.users.toast.singleDeleted'), 'success');
 			confirmDeleteId = null;
 		} catch (err) {
-			toast(err instanceof Error ? err.message : m('admin.users.toast.deleteFailed'), 'error');
+			if (err instanceof ApiError && err.code === 'user_delete_open_records') {
+				// Refused while open records still name them: say why where it
+				// stays on screen, with the way out one click away.
+				const u = adminStore.users.find((x) => x.id === id);
+				const canDeactivate = !!u?.is_active && !u.is_owner;
+				// The refusal's sentence advises deactivating. For someone
+				// already deactivated the causes are listed without it, from
+				// the counts the refusal carries.
+				const references = (err.detail as { references?: BulkFailure['references'] } | null)
+					?.references;
+				confirmDeleteId = null;
+				notRemoved = [
+					{
+						id,
+						name: u?.full_name || u?.email || id,
+						canDeactivate,
+						failure:
+							!canDeactivate && references
+								? { user_id: id, reason: 'blocked', references }
+								: null,
+						message: err.message,
+					},
+				];
+			} else {
+				toast(err instanceof Error ? err.message : m('admin.users.toast.deleteFailed'), 'error');
+			}
 		} finally {
 			deletingId = null;
 		}
@@ -780,7 +864,8 @@
 							<!-- True whatever the row is (a member, an account other
 							     workspaces share, an invitation): §703. -->
 							<span class="sub-note remove-consequence" role="status" data-testid="remove-consequence"
-								>{m('admin.users.removeConsequence')}</span
+								>{m('admin.users.removeConsequence')}{#if auth.user?.is_partner && !user.pending}
+									{' '}{m('admin.users.removeConsequencePartner')}{/if}</span
 							>
 						{/if}
 					{/if}
@@ -991,6 +1076,44 @@
 	</p>
 </AccountStepUpDialog>
 
+<!-- Not removed: why, and "Deactivate instead" where that is the way out -->
+<Modal
+	open={notRemoved.length > 0}
+	ariaLabel={m('admin.users.notRemoved.title')}
+	title={m('admin.users.notRemoved.title')}
+	width="sm"
+	onclose={() => (notRemoved = [])}
+>
+	<ul class="not-removed" data-testid="users-not-removed">
+		{#each notRemoved as row (row.id)}
+			<li>
+				<p>
+					<strong>{row.name}</strong>: {row.failure
+						? describeBulkFailure(row.failure, row.canDeactivate)
+						: row.message}
+				</p>
+				{#if row.canDeactivate}
+					<RowAction
+						busy={deactivatingId === row.id}
+						disabled={deactivatingId !== null && deactivatingId !== row.id}
+						ariaLabel={m('common.rowActionAria', {
+							action: m('admin.users.notRemoved.deactivate'),
+							name: row.name,
+						})}
+						onclick={() => deactivateInstead(row)}
+					>
+						{m('admin.users.notRemoved.deactivate')}
+					</RowAction>
+				{/if}
+			</li>
+		{/each}
+	</ul>
+	<div class="modal-footer">
+		<!-- The safe default takes focus, not the first row's action. -->
+		<button type="button" class="btn-cancel" data-autofocus onclick={() => (notRemoved = [])}>{m('admin.apiKeys.usage.close')}</button>
+	</div>
+</Modal>
+
 <!-- The owner's own new address: their account step-up -->
 <AccountStepUpDialog
 	open={ownerEmailChange !== null}
@@ -1027,6 +1150,21 @@
 </AccountStepUpDialog>
 
 <style>
+	.not-removed {
+		list-style: none;
+		margin: 0 0 1rem;
+		padding: 0;
+		display: flex;
+		flex-direction: column;
+		gap: 0.75rem;
+	}
+
+	.not-removed p {
+		margin: 0 0 0.35rem;
+		font-size: 0.9rem;
+		overflow-wrap: anywhere;
+	}
+
 	/* Panel-specific styling; shared design-system CSS lives in app.css. */
 
 	/* --- Bulk-row checkbox column (BulkBar / BulkDeleteButton come from #lib/components) --- */

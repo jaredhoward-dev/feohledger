@@ -52,9 +52,16 @@ class RequestSequence {
   /// starts, but must not itself supersede the one it extends.
   int get current => _seq;
 
-  /// Test seam: reset the counter so tests aren't coupled to prior state.
+  /// Supersede every request issued so far: a response still in flight is
+  /// discarded when it lands. Called from a store's `reset()` when the
+  /// session ends (sign-out, a workspace switch, a forced logout).
+  ///
+  /// It moves the counter ON and never rewinds it. Rewinding to zero would
+  /// hand the next session's first request the same token a request of the
+  /// ended session still holds, and that late response would then pass
+  /// [isCurrent] and write one workspace's data into the next one's store.
   void reset() {
-    _seq = 0;
+    _seq++;
   }
 }
 
@@ -75,8 +82,10 @@ mixin SequencedFetch {
   /// rather than applied to store state.
   bool isCurrentRequest(int token) => _requestSeq.isCurrent(token);
 
-  /// Test seam: reset the sequence counter. Stores' own `debugReset()` should
-  /// call this so tests aren't coupled to prior singleton state.
+  /// Supersede every request this store has in flight ([RequestSequence.reset]):
+  /// a store's `reset()` calls it, so nothing started under the session that
+  /// just ended can write into the store afterwards. Every store with a
+  /// second sequence resets that one too.
   void debugResetSequence() {
     _requestSeq.reset();
   }

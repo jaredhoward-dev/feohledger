@@ -100,7 +100,15 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: '{ui:profile.sessions.heading} lists every browser or app currently signed in to your account. If you see one you do not recognize, or you left yourself signed in on a device you no longer have, click {ui:profile.sessions.signOut} next to it. {ui:profile.sessions.signOutOthers} ends every session except the one you are using. A signed-out device stops working immediately.'
+				text: '{ui:profile.sessions.heading} lists every browser or app signed in to this workspace with your account. If you see one you do not recognize, or you left yourself signed in on a device you no longer have, click {ui:profile.sessions.signOut} next to it. {ui:profile.sessions.signOutOthers} ends every session in this workspace except the one you are using. A signed-out device stops working immediately.'
+			},
+			{
+				type: 'p',
+				text: 'If your account belongs to several workspaces, each one lists its own sessions. {ui:workspaces.sessions.everywhere} ends every other session in all of them at once. It works only from a session you signed in to with your own password, not through your company’s single sign-on.'
+			},
+			{
+				type: 'p',
+				text: 'Under {ui:workspaces.account.heading} on your profile, {ui:workspaces.account.export.button} gives you a copy of what FeohLedger holds about your account, and {ui:workspaces.account.erase.button} deletes the account for good. Both ask for your password, and deleting first tells you which workspaces you still have to leave, hand over or close. Records of your work stay with the workspace they were made in.'
 			},
 			{
 				type: 'p',

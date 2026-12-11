@@ -995,6 +995,18 @@ Per-tenant theming so resellers, banks, and ERP partners can offer the platform 
 
 **Competitors:** AvidXchange + several bank-channel AP products ship white-label; a distribution lever more than a feature
 
+### Multi-workspace membership (one person, several workspaces)
+**Status:** ✅ Complete (#614, phases 1–5) — built for the accounting firm, outsourced bookkeeper or fractional CFO who runs accounts payable for several client workspaces with one sign-in. The decisions log holds the reasoning: §682 (storage), §698 (sessions), §703 (joining), §717–§752 (the switcher, the picker and the per-account vs per-membership audit). What each phase left open is in `docs/followups.md` and `docs/known-issues.md`.
+
+- [x] Identity split from membership — a `memberships` table (migration 0169); roles are granted to a membership, never to an account (§682, §698)
+- [x] A session belongs to one membership — the token names the workspace and the membership, `get_tenant` checks both, and entering another workspace is a sign-in on that workspace's own page under its own sign-in policy (§698, §722)
+- [x] A second workspace is joined only by the account's own act — an invitation accepted while signed in, or a workspace created while signed in; SCIM and SSO act on their own workspace's membership only (§703)
+- [x] Workspace switcher (web sidebar, phone title sheet), "Your workspaces" on the profile, and a picker on the wrong-workspace sign-in refusal — the list is told only to a session the account itself established, and the lookup mail lists every workspace of the address (§717–§719, §739–§742, §746–§750)
+- [x] Per membership: session cap, list and revocation, notification preferences, push devices, out-of-office delegation. Per account: password, second factor, passkeys (one per host), display language (§721, §723–§727)
+- [x] Privacy — a workspace exports and erases its own view of a person; the person downloads their own account data and deletes their own account, once they have left every other workspace (§730–§733)
+- [x] Audit and controls — names beside records come from the workspace's own members, an audit row says nothing of another workspace, and the last-admin guard and segregation-of-duties sets are per workspace (§734–§738)
+- [x] Cross-workspace acceptance tests — every employee route and every generated output read with one account in two workspaces, API keys pinned to their workspace (§728, §729)
+
 ---
 
 ## Priority 14: Receiving, ERP depth & commerce sync

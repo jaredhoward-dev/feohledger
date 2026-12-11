@@ -151,7 +151,8 @@ async def get_dashboard(
         "monthly_trend": monthly_trend,
         # `upcoming_payments` and its three totals.
         **upcoming,
-        # `overdue_count` / `overdue_total` / `due_soon_count` / `due_soon_total`.
+        # `overdue_count` / `overdue_total` / `overdue_oldest_days` /
+        # `due_soon_count` / `due_soon_total`.
         **due,
         "processing_time": processing_time,
         "approval_bottleneck": approval_bottleneck,

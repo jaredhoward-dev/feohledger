@@ -409,7 +409,21 @@ amount — would have been addressed outside the tenant it belongs to.
 
 ## Preferences
 
-User-global, stored on the control-plane `users.notification_prefs` JSONB:
+**Per membership** (#614 Phase 5, decisions §724): stored on the
+control-plane `memberships.notification_prefs` JSONB, one map for each
+workspace the person belongs to. The routes below read and write the
+membership the session is signed in to, and `notify_event` reads the
+preferences of the recipient's membership in the workspace the event happened
+in (`notification_dispatch.membership_settings`), so a bookkeeper who mutes
+approvals in one client's workspace still gets them in the next. Migration
+0178 copied each account's old value (`users.notification_prefs`) onto every
+membership it had, so nobody's delivery changed on deploy; the `users` column
+is no longer read and is dropped by a later migration (mapped as
+`User.legacy_notification_prefs` until then, so a stale read fails loudly).
+The **email language** is the one notification setting that stays on the
+account (`users.locale`, decisions §726): see § Localized email.
+
+Shape:
 
 ```json
 {
@@ -529,6 +543,17 @@ UI.
 - `VendorUser.locale` — tenant-scoped (supplier-portal users). Set via
   `PATCH /api/portal/auth/me`, same validation. Surfaced on the portal me-route.
 
+**`User.locale` is per ACCOUNT, deliberately, while the preferences and push
+devices around it are per membership** (#614 Phase 5, decisions §726). It
+is the person's own reading language, not a fact about a workspace; mail sent
+before any workspace is chosen (password reset, the workspace-lookup email, an
+invitation to a second workspace) has no membership to read it from; and a
+per-workspace language would make one person's inbox change language by
+sender. Being an account-level field, only the person sets it: the admin user
+editor, SCIM and SSO provisioning have no `locale` to write
+(`tests/test_membership_preferences.py` holds `app/` to the writers: the
+caller's own `PATCH /api/auth/me`, and erasure).
+
 Both added by migration **`0059_email_locale_pref`** — a single, existence-guarded
 revision that runs on BOTH the control DB (adds `users.locale`) and every tenant
 DB (adds `vendor_users.locale`); each `ADD COLUMN IF NOT EXISTS` is gated on its
@@ -613,7 +638,13 @@ user's row returns the same 404 as a missing row — no enumeration.
 | POST | `/api/notifications/read-all` | `{updated}` |
 | GET | `/api/notifications/preferences` | current prefs (defaults if unset) |
 | PATCH | `/api/notifications/preferences` | partial update; unspecified events unchanged |
-| POST | `/api/notifications/device-token` | register/re-register this device's push token — see § Push device tokens |
+| POST | `/api/notifications/device-token` | register/re-register this device's push token for the membership the session is signed in to, removing it from every other membership — see § Push device tokens |
+| DELETE | `/api/notifications/device-token?platform=ios\|android` | unregister this device in the current membership (204, idempotent) — see § Push device tokens |
+
+Preferences and device tokens are the caller's **own, in the workspace the
+session is signed in to**: no route takes a user or membership id, so neither
+another member's nor the caller's own settings in another workspace can be
+named.
 
 ## Push device tokens
 
@@ -621,21 +652,116 @@ user's row returns the same 404 as a missing row — no enumeration.
 lets the mobile app register its current Firebase identifier. The backend
 sends to it — see [§ Mobile push](#mobile-push) below.
 
-Stored on the control-plane `User.device_tokens` JSONB column (migration
-`0078_user_device_tokens`) — deliberately a **separate column** from
-`notification_prefs`: a device token is per-device registration state that
-rotates and gets replaced, not a per-event delivery preference, and the two
-have unrelated shapes. Device tokens are per-employee-user, not tenant
-business data, so — like `notification_prefs` — they live on the
-control-plane `users` table, never fanned out to tenant DBs. Shape:
+**Per membership** (#614 Phase 5, decisions §725). Stored on the
+control-plane `memberships.device_tokens` JSONB column (migration
+`0178_membership_preferences`; it was `users.device_tokens`, migration 0078,
+until then): a phone registers for the membership it is signed in to, and a
+push for workspace A goes only to devices registered for the recipient's A
+membership. Before this, one account-level registration received every
+workspace's pushes whichever workspace the phone was signed in to. Still a
+**separate column** from `notification_prefs`: a device token is per-device
+registration state that rotates and gets replaced, not a per-event delivery
+preference, and the two have unrelated shapes. Shape:
 `{"ios": {"token": "...", "updated_at": "<iso8601>"}, "android": {...}}`.
+
+**Unregistering**: `DELETE /api/notifications/device-token?platform=…` removes
+the caller's registration for that platform from the current membership. The
+app calls it **before signing out and before switching workspace**, then
+registers again (`POST`) in the workspace it signs in to. The platform is the
+whole key and travels in the query string; the token never does (a device
+token must not reach an access log). Removing a registration that is not
+there is a 204 too.
+
+**Signing out unregisters too** (decisions §751). That `DELETE` is best
+effort, and when it was lost the workspace kept pushing notification text to
+a phone nobody was signed in on. So `POST /api/auth/logout` takes an optional
+body `{"device": {"token": "...", "platform": "ios"|"android"}}`, the
+registration of the device signing out, and removes it from the membership
+the session's own token names (`mid`), after the session is ended. It is a
+compare-and-swap on the device id (`drop_stale_device_token`): a membership
+holds one device per platform and does not record which session registered
+it, so the id is what tells this phone from another phone of the same person
+that registered since, and the other phone keeps its registration. A platform
+with no id removes nothing. The body can never refuse a sign-out: missing,
+malformed or oversized, it is a sign-out that names no device. The id travels
+in the body, as it does on `POST`, never in the URL.
+
+What still leaves a registration behind: a session that **expires**, and one
+that is **revoked** from elsewhere (the session list, an admin force-logout,
+a password change). Nothing links a registration to the session that made
+it, so ending a session by any path other than its own sign-out cannot find
+its device. The phone's own sign-out on a refused token covers the revoked
+case when it sends `device` (the route accepts a revoked token for this).
+Such a leftover lasts only until the phone registers again, anywhere (next
+paragraph); what remains open is a phone that never registers again, tracked
+in `docs/followups.md`.
+
+**One device, one membership at a time** (decisions §755). A
+registration removes the same `(platform, token)` from every OTHER
+membership, on any account, in the same transaction. A phone that moved to
+another of the person's workspaces, or to another person, without a clean
+sign-out therefore stops receiving the previous workspace's notices the
+moment it registers anywhere. Only that exact pair moves: a colleague's
+different phone, the same person's other platform, and an id that matches
+only on the other platform all stay. A re-registration where the device
+already is changes nothing else.
+
+- **Nobody is told.** The response is the same `{platform, updated_at}`
+  whether or not the device was registered elsewhere, and the removal writes
+  no audit row and no log line: which workspace or account held the device
+  before is not the caller's to learn, and a registration in another
+  workspace is not the first workspace's to be told.
+- **Concurrency.** Registrations of one device are serialised by a
+  transaction-scoped advisory lock on `(platform, token)`, taken before any
+  row lock, so two of them racing in two workspaces leave the device in
+  exactly one. The caller's row and the rows holding the device are then
+  locked together in id order, so two phones trading workspaces at the same
+  instant do not deadlock. An ended membership is refused (409
+  `membership_ended`) before anything is removed.
+  One lock-order cycle is left to the database: a request ending several
+  memberships that hold the device, at the instant that device registers,
+  can be aborted as a deadlock. Nothing is left half-written and the phone
+  registers again on its next launch.
+- **Holding the id is the authority.** Any signed-in member who presents a
+  device id moves that device to their own membership. The id is known only
+  to the device and the server, the pushes that follow go to the device
+  that owns the id and never to the caller, and the most a wrong caller
+  costs the device's real user is a registration their app makes again.
+- **Lookup.** The holders are found by a sequential pass over `memberships`
+  on the stored value, with no index: the table has one row per person per
+  workspace, and a phone registers when it signs in or its id rotates. The
+  pass measured about 20 ms at 100,000 rows. An expression index on the two
+  platform keys is the next step if the table outgrows that.
+- **One profile per phone.** The same device cannot receive two workspaces'
+  pushes at once. The app signs in to one workspace at a time, so this is
+  what it already does; an app that kept two workspaces signed in side by
+  side would need a registration model that names the session.
+
+**Ending a membership drops its devices** (and its out-of-office): the
+`Membership.is_active` validator empties `device_tokens` when the workspace
+deactivates the membership by any path (admin, SCIM, partner staff), a
+membership that is deleted takes its row with it (leaving, removal, workspace
+closure), and erasure empties them explicitly. A reactivated member's phone
+registers again at its next sign-in.
+
+**Deploy**: 0178 copied an account's registration onto its membership only
+when it had exactly one (and that one was active). An account several
+workspaces share was given none: the old column never said which workspace
+the phone was signed in to, and a copy in each would have kept every
+workspace pushing to it, with no session able to remove the copy in a
+workspace the person does not open again. Such a phone registers again, for
+the membership it is signed in to, the next time the app is opened (it
+registers on every sign-in). The mobile app must call the `DELETE` on
+sign-out and before switching workspace.
 
 **Data-subject rights**: a push token is an identifier of the employee's own
 phone, so a `user` DSAR export lists each registration (`push_devices`:
-platform + registration time, token withheld) and erasure empties the column
+platform + registration time, token withheld; the registrations of the
+membership in the exporting workspace) and erasure empties the column on the
+account's membership, and the stale pre-0178 copy on `users`
 (`backend/docs/privacy.md`).
 
-**Upsert semantics**: at most one token per platform per account. A fresh
+**Upsert semantics**: at most one token per platform per membership. A fresh
 registration for a platform replaces whatever was stored — FCM tokens rotate
 (reinstall, OS-level refresh), and a stale, unregistered token should be
 overwritten rather than accumulated.
@@ -665,7 +791,8 @@ overwrites it.
 
 `notify_event` has a third outbound leg beside email and chat (decisions §700).
 For every recipient whose **in-app** channel is on for the event, it sends one
-push to each phone in `User.device_tokens`, after the caller commits, through
+push to each phone registered for the recipient's membership in the event's
+workspace (`memberships.device_tokens`), after the caller commits, through
 `services/push_adapters/`. Push follows the in-app switch rather than adding a
 third per-event switch: a push is the bell's notice shown on the lock screen.
 
@@ -835,8 +962,21 @@ event: see `docs/sub-processors.md` § Maintenance for how to add one.
   transition + audit row survive), kill switch (real DB).
 - `tests/test_notifications.py` — router: per-user scoping, cross-user/tenant
   isolation, mark-read 404, read-all, pagination shape, prefs round-trip, and
-  the device-token register/upsert-per-platform round-trip + platform
+  the device-token register/upsert-per-platform round-trip, its `DELETE`
+  (own registration only, idempotent, platform validated) + platform
   validation (real DB).
+- `tests/test_membership_preferences.py` — the two-workspace account:
+  preferences set and read per workspace and honoured per workspace by the
+  dispatcher, a push only to the device registered for that membership, one
+  phone registered in both getting each event once, unregistering in one
+  workspace, a stale device dropped from the membership it was sent for, and
+  ending a membership dropping its devices (real DB).
+  `tests/test_logout_push_device.py` — sign-out naming its device: that
+  workspace stops pushing to it and the other does not, another phone
+  registered since keeps its registration, no body can stop the sign-out, a
+  second-factor challenge token removes nothing (real DB).
+  `tests/test_migration_0178_membership_preferences.py` — the backfill, the
+  no-op re-run and the downgrade's refusal.
 - `tests/test_chat_notification_adapters.py` — chat fan-out: mock default +
   unknown-key fallback, per-org provider override, Slack vs Teams body shaping
   (httpx mocked, no network), fail-closed when no webhook URL, PII absent from

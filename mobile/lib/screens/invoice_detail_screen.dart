@@ -20,6 +20,7 @@ import 'package:feohledger_mobile/widgets/erp_status_panel.dart';
 import 'package:feohledger_mobile/widgets/invoice_edit_sheet.dart';
 import 'package:feohledger_mobile/widgets/invoice_file_viewer.dart';
 import 'package:feohledger_mobile/widgets/invoice_warnings_panel.dart';
+import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 import 'package:feohledger_mobile/widgets/load_error_state.dart';
 import 'package:feohledger_mobile/widgets/reject_reason_dialog.dart';
 import 'package:feohledger_mobile/widgets/status_badge.dart';
@@ -384,14 +385,11 @@ class _InvoiceDetailScreenState extends State<InvoiceDetailScreen> {
         title: Text(l.invoiceDetailTitle),
         actions: [
           if (_canEdit)
-            Semantics(
+            LabelledIconButton(
               label: l.invoiceDetailEditLabel,
-              button: true,
-              child: IconButton(
-                tooltip: l.invoiceDetailEdit,
-                icon: const Icon(Icons.edit),
-                onPressed: _submitting ? null : _edit,
-              ),
+              tooltip: l.invoiceDetailEdit,
+              icon: const Icon(Icons.edit),
+              onPressed: _submitting ? null : _edit,
             ),
         ],
       ),

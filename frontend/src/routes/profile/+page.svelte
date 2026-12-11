@@ -13,7 +13,11 @@
 	import ThemePicker from '#lib/components/ui/ThemePicker.svelte';
 	import DelegationPanel from '#lib/components/profile/DelegationPanel.svelte';
 	import LeaveWorkspacePanel from '#lib/components/profile/LeaveWorkspacePanel.svelte';
+	import WorkspacesCard from '#lib/components/profile/WorkspacesCard.svelte';
+	import AccountPrivacyCard from '#lib/components/profile/AccountPrivacyCard.svelte';
+	import SignOutEverywhereDialog from '#lib/components/profile/SignOutEverywhereDialog.svelte';
 	import { SUPPORTED_LOCALES, LOCALE_LABELS, type Locale } from '#lib/i18n/locale.ts';
+	import { PROFILE_NAME_LOCK_KEYS, profileNameLock } from '#lib/utils/accountProfile.ts';
 	import { currentLocale, setLocale, m } from '#lib/i18n/store.svelte.ts';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
@@ -222,8 +226,13 @@
 		}
 	});
 
+	// A session a workspace's sign-in provider opened cannot change the
+	// account's name (decisions §757): it is shown with the other read-only
+	// facts, with who can change it, and no field or Save to be refused.
+	const nameLock = $derived(profileNameLock(auth.user));
+
 	async function saveProfile() {
-		if (!fullName.trim() || fullName === auth.user?.full_name) return;
+		if (nameLock || !fullName.trim() || fullName === auth.user?.full_name) return;
 		savingProfile = true;
 		try {
 			await api.patch('/api/auth/me', { full_name: fullName.trim() });
@@ -418,8 +427,16 @@
 	// Fails CLOSED on an unknown list: if the fetch failed we cannot rule out a
 	// live factor, and the server will demand a proof regardless — so ask for
 	// one rather than submit without and collect an opaque 400.
+	// `stepUpDemanded`: the list holds only the passkeys this session is shown
+	// (the ones this host can use, unless the person signed in with their own
+	// password), so the server can ask for a proof this page did not foresee.
+	// Its refusal is then the cue to show the field.
+	let stepUpDemanded = $state(false);
 	const needsPasskeyStepUp = $derived(
-		Boolean(auth.user?.mfa_enabled) || (passkeys?.length ?? 0) > 0 || passkeysError,
+		Boolean(auth.user?.mfa_enabled) ||
+			(passkeys?.length ?? 0) > 0 ||
+			passkeysError ||
+			stepUpDemanded,
 	);
 	// A registered passkey is itself a step-up credential. That matters most for
 	// an SSO-only account: no password, no authenticator code, so without this
@@ -473,6 +490,7 @@
 			await loadPasskeys();
 			toast(m('profile.passkeys.added'), 'success');
 		} catch (err) {
+			if (err instanceof ApiError && err.code === 'step_up_failed') stepUpDemanded = true;
 			// A user cancelling the browser prompt throws too — show a soft message.
 			toast(authErrorMessage(err, m, 'profile.passkeys.addFailed'), 'error');
 		} finally {
@@ -500,6 +518,12 @@
 	}
 
 	// --- Active sessions ----------------------------------------------------
+	// This workspace's sessions only: a session belongs to one membership, so
+	// the list, the single sign-out and "sign out other sessions" all stop at
+	// this workspace (decisions §721). "Sign out everywhere" is the one
+	// account-wide action, behind its own dialog
+	// (`profile/SignOutEverywhereDialog`).
+	//
 	// The recovery path for a session you don't recognise. Revocation is armed
 	// two-click (the same pattern as the API-key row action) rather than a
 	// confirm dialog — signing a device out is reversible by signing back in,
@@ -513,6 +537,7 @@
 	let sessionsError = $state(false);
 	let armedSessionId = $state<string | null>(null);
 	let armedRevokeOthers = $state(false);
+	let everywhereOpen = $state(false);
 	let sessionBusy = $state(false);
 
 	$effect(() => {
@@ -573,6 +598,12 @@
 		} finally {
 			sessionBusy = false;
 		}
+	}
+
+	async function signedOutEverywhere(revoked: number) {
+		armedRevokeOthers = false;
+		toast(m('workspaces.sessions.everywhereDone', { n: revoked }), 'success');
+		await loadSessions();
 	}
 
 	/**
@@ -725,10 +756,12 @@
 							saveProfile();
 						}}
 					>
-						<label>
-							<span>{m('profile.account.fullName')}</span>
-							<input type="text" bind:value={fullName} required autocomplete="name" />
-						</label>
+						{#if !nameLock}
+							<label>
+								<span>{m('profile.account.fullName')}</span>
+								<input type="text" bind:value={fullName} required autocomplete="name" />
+							</label>
+						{/if}
 						<!-- Each term/definition pair is its own wrapping row (a <div> inside
 						     a <dl> is valid and keeps the dt→dd association intact). A
 						     two-column grid could not collapse at a 320px viewport: an
@@ -736,6 +769,12 @@
 						     token, so the value column's min-content pushed the whole
 						     document sideways — WCAG 1.4.10. -->
 						<dl class="readonly">
+							{#if nameLock}
+								<div class="pair">
+									<dt>{m('profile.account.fullName')}</dt>
+									<dd data-testid="profile-name-readonly">{auth.user?.full_name ?? '—'}</dd>
+								</div>
+							{/if}
 							<div class="pair">
 								<dt>{m('profile.account.email')}</dt>
 								<dd>{auth.user?.email ?? '—'}</dd>
@@ -745,20 +784,30 @@
 								<dd data-testid="profile-roles">{roleLabels(auth.user?.roles) || '—'}</dd>
 							</div>
 						</dl>
-						<div class="actions">
-							<button
-								type="submit"
-								disabled={savingProfile || !fullName.trim() || fullName === auth.user?.full_name}
-							>
-								{savingProfile ? m('common.saving') : m('common.save')}
-							</button>
-						</div>
+						{#if nameLock}
+							<p class="hint" data-testid="profile-name-locked">{m(PROFILE_NAME_LOCK_KEYS[nameLock])}</p>
+						{:else}
+							<div class="actions">
+								<button
+									type="submit"
+									disabled={savingProfile || !fullName.trim() || fullName === auth.user?.full_name}
+								>
+									{savingProfile ? m('common.saving') : m('common.save')}
+								</button>
+							</div>
+						{/if}
 					</form>
 				</section>
+				<!-- Every workspace the account belongs to, then leaving THIS one
+				     beneath it. Further account-level cards go after these two. -->
+				<WorkspacesCard />
 				<!-- Ending this workspace's membership, the account's own act
 				     (decisions §703, §714): an account-level panel, so it sits
 				     under Account rather than in a rail entry of its own. -->
 				<LeaveWorkspacePanel />
+				<!-- The account itself, in every workspace: the person's own data
+				     download and account deletion (decisions §731, §733). -->
+				<AccountPrivacyCard />
 			{/if}
 
 			{#if section === 'password'}
@@ -1052,7 +1101,7 @@
 			{#if section === 'sessions'}
 				<section class="card">
 					<h2>{m('profile.sessions.heading')}</h2>
-					<p class="hint">{m('profile.sessions.hint')}</p>
+					<p class="hint">{m('workspaces.sessions.hint')}</p>
 
 					{#if !sessionsLoaded}
 						<LoadingState />
@@ -1099,8 +1148,16 @@
 							{/each}
 						</ul>
 
-						{#if otherSessionCount > 0}
-							<div class="actions">
+					{:else}
+						<div class="status disabled">{m('workspaces.sessions.none')}</div>
+					{/if}
+
+					{#if sessionsLoaded && !sessionsError}
+						<!-- "Other sessions" stops at this workspace; "everywhere" is the
+						     account, so it is offered even when this workspace has no
+						     other session: another workspace may. -->
+						<div class="actions session-actions">
+							{#if otherSessionCount > 0}
 								<button
 									type="button"
 									class="danger"
@@ -1117,12 +1174,24 @@
 										? m('profile.sessions.confirmSignOutOthers', { n: otherSessionCount })
 										: m('profile.sessions.signOutOthers')}
 								</button>
-							</div>
-						{/if}
-					{:else}
-						<div class="status disabled">{m('profile.sessions.none')}</div>
+							{/if}
+							<button
+								type="button"
+								class="secondary"
+								disabled={sessionBusy}
+								data-testid="sign-out-everywhere-open"
+								onclick={() => (everywhereOpen = true)}
+							>
+								{m('workspaces.sessions.everywhere')}
+							</button>
+						</div>
 					{/if}
 				</section>
+				<SignOutEverywhereDialog
+					open={everywhereOpen}
+					onclose={() => (everywhereOpen = false)}
+					ondone={signedOutEverywhere}
+				/>
 			{/if}
 
 			{#if section === 'delegation'}
@@ -1428,6 +1497,11 @@
 	.actions {
 		display: flex;
 		gap: 8px;
+	}
+
+	/* Two buttons with long labels in some locales: they wrap at 320px. */
+	.session-actions {
+		flex-wrap: wrap;
 	}
 
 	button {

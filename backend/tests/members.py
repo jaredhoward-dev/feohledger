@@ -19,6 +19,10 @@ def _as_role(role: Role | str) -> Role:
     return role if isinstance(role, Role) else Role(id=uuid.uuid4(), name=role)
 
 
+#: Settings that belong to the membership, not the account (migration 0178).
+_MEMBERSHIP_SETTINGS = ("notification_prefs", "device_tokens", "delegate_to_id", "delegate_until")
+
+
 def fake_member(
     *,
     roles: list[Role | str] | tuple = (),
@@ -28,9 +32,12 @@ def fake_member(
 ) -> User:
     """An in-memory account bound to a membership with ``roles`` — for unit
     tests that never flush. ``organization_id`` is the workspace (and, as
-    before Phase 2, the account's home)."""
+    before Phase 2, the account's home). The per-membership settings
+    (``_MEMBERSHIP_SETTINGS``, #614 Phase 5) land on the membership, where
+    they live."""
     org_id = organization_id or user_kwargs.pop("organization_id", None) or uuid.uuid4()
     user_kwargs.setdefault("id", uuid.uuid4())
+    settings = {k: user_kwargs.pop(k) for k in _MEMBERSHIP_SETTINGS if k in user_kwargs}
     user = User(organization_id=org_id, **user_kwargs)
     membership = Membership(
         id=uuid.uuid4(),
@@ -38,6 +45,10 @@ def fake_member(
         organization_id=org_id,
         is_active=membership_active,
     )
+    # After `is_active`: ending a membership clears its devices and
+    # delegation, and a test may want an ended one that still holds some.
+    for key, value in settings.items():
+        setattr(membership, key, value)
     membership.roles = [_as_role(r) for r in roles]
     user.membership = membership
     return user
@@ -66,15 +77,22 @@ async def add_member(
     organization_id: uuid.UUID | None = None,
     role_ids: list[uuid.UUID] | tuple = (),
     is_active: bool = True,
+    **settings,
 ) -> Membership:
     """Insert ``user``'s membership in ``organization_id`` (default: its home)
-    with ``role_ids`` granted, flush, and bind it. ``user`` must be flushed."""
+    with ``role_ids`` granted, flush, and bind it. ``user`` must be flushed.
+    ``settings`` are the per-membership settings (``_MEMBERSHIP_SETTINGS``)."""
+    unknown = set(settings) - set(_MEMBERSHIP_SETTINGS)
+    if unknown:
+        raise TypeError(f"not a membership setting: {sorted(unknown)}")
     membership = Membership(
         id=uuid.uuid4(),
         user_id=user.id,
         organization_id=organization_id or user.organization_id,
         is_active=is_active,
     )
+    for key, value in settings.items():
+        setattr(membership, key, value)
     session.add(membership)
     await session.flush()
     for role_id in role_ids:

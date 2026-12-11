@@ -23,6 +23,7 @@ import { messages as jaRefusal } from '../i18n/locales/refusal/ja';
 import { interpolate } from '../i18n/interpolate';
 import { setActiveFormatLocale } from '../i18n/formatLocale';
 import type { MessageKey } from '../i18n/messages';
+import { OPEN_RECORD_KINDS } from '#lib/utils/accountPrivacy.ts';
 import {
 	CODED_REFUSAL_CODES,
 	INVOICE_REQUIRED_FIELDS_MISSING,
@@ -302,6 +303,42 @@ describe('codedRefusalText', () => {
 			noLink
 		);
 		expect(codedRefusalText('wrong_workspace', { sign_in_url: 'not a url' }, enT)).toBe(noLink);
+	});
+
+	it('introduces the list when a wrong-workspace refusal names workspaces to choose from', () => {
+		const choose =
+			"Your account isn't in this workspace. It belongs to the workspaces below. Choose one to sign in there.";
+		const workspaces = [
+			{ name: 'Acme Corp', sign_in_url: 'https://acme.feohledger.com/login' },
+			{ name: 'Globex', sign_in_url: 'https://globex.feohledger.com/login' }
+		];
+		const text = codedRefusalText('wrong_workspace', { sign_in_url: null, workspaces }, enT);
+		expect(text).toBe(choose);
+		// The names and links are the page's list, never the sentence's.
+		expect(text).not.toContain('Acme');
+		expect(text).not.toContain('https://');
+		// An empty list, or one with nothing that can be linked, is today's notice.
+		const noLink =
+			"This account belongs to a different workspace. Sign in on that workspace's own page.";
+		expect(codedRefusalText('wrong_workspace', { sign_in_url: null, workspaces: [] }, enT)).toBe(
+			noLink
+		);
+		expect(
+			codedRefusalText(
+				'wrong_workspace',
+				{ sign_in_url: null, workspaces: [{ name: 'X', sign_in_url: 'javascript:alert(1)' }] },
+				enT
+			)
+		).toBe(noLink);
+		// One membership keeps the single link (decisions §288): `workspaces` is
+		// always present, and empty there.
+		expect(
+			codedRefusalText(
+				'wrong_workspace',
+				{ sign_in_url: 'https://acme.feohledger.com/login', workspaces: [] },
+				enT
+			)
+		).toBe('This account belongs to another workspace, acme.feohledger.com. Sign in there instead.');
 	});
 
 	it('points a signup for an address that has an account at that workspace', () => {
@@ -1856,6 +1893,141 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 				);
 				expect(out, `${locale} ${code}`).toBeTruthy();
 				expect(out).not.toBe('server English');
+			}
+		}
+	});
+
+	it('states the membership and account-proof refusals in every shipped locale', () => {
+		// The backend's literals: a rename on either side fails here.
+		expect(backendSource('services/memberships.py')).toContain(
+			'MEMBERSHIP_ENDED = "membership_ended"'
+		);
+		expect(backendSource('api/auth.py')).toContain(
+			'ACCOUNT_PROOF_REQUIRED = "account_proof_required"'
+		);
+		expect(backendSource('api/auth.py')).toContain('WORKSPACE_REQUIRED = "workspace_required"');
+		expect(backendSource('api/auth.py')).toContain(
+			'MFA_ENROLL_SIGN_IN_AGAIN = "mfa_enroll_sign_in_again"'
+		);
+		expect(backendSource('api/account_privacy.py')).toContain(
+			'ACCOUNT_ERASURE_BLOCKED = "account_erasure_blocked"'
+		);
+		expect(backendSource('api/account_privacy.py')).toContain(
+			'ACCOUNT_EXPORT_UNRECORDED = "account_export_unrecorded"'
+		);
+		expect(backendSource('api/privacy.py')).toContain('ERASURE_LAST_ADMIN = "erasure_last_admin"');
+		for (const code of [
+			'membership_ended',
+			'account_proof_required',
+			'mfa_enroll_sign_in_again',
+			'workspace_required',
+			'account_erasure_blocked',
+			'account_export_unrecorded',
+			'erasure_last_admin'
+		]) {
+			for (const [locale, messages] of LOCALES) {
+				const out = localizeApiDetail(
+					detail(code),
+					translator(messages as Record<string, string>, locale)
+				);
+				expect(out, `${locale} ${code}`).toBeTruthy();
+				expect(out, `${locale} ${code}`).not.toBe('server English');
+			}
+		}
+		for (const [locale, messages] of LOCALES) {
+			const out = localizeApiDetail(
+				{
+					code: 'wrong_workspace',
+					message: 'server English',
+					params: {
+						sign_in_url: null,
+						workspaces: [{ name: 'Globex', sign_in_url: 'https://globex.feohledger.com/login' }]
+					}
+				},
+				translator(messages as Record<string, string>, locale)
+			);
+			expect(out, locale).toBeTruthy();
+			expect(out, locale).not.toBe('server English');
+			expect(out, locale).not.toContain('Globex');
+		}
+	});
+
+	it('states a role delete refused while members hold the role, in every locale', () => {
+		expect(backendSource('api/refusals.py')).toContain('ROLE_IN_USE = "role_in_use"');
+		for (const [locale, messages] of LOCALES) {
+			const t = translator(messages as Record<string, string>, locale);
+			const out = localizeApiDetail(
+				{ code: 'role_in_use', message: 'server English', params: { count: 3 } },
+				t
+			);
+			expect(out, locale).not.toBe('server English');
+			expect(out, locale).toContain('3');
+			// A count it cannot read states nothing, so the caller shows the server's sentence.
+			expect(
+				localizeApiDetail({ code: 'role_in_use', message: 'server English', params: {} }, t),
+				locale
+			).toBeNull();
+		}
+	});
+
+	it('lists what holds an erasure or a delete, and always says the way out', () => {
+		expect(backendSource('api/refusals.py')).toContain(
+			'ERASURE_OPEN_RECORDS = "erasure_open_records"'
+		);
+		expect(backendSource('api/refusals.py')).toContain(
+			'USER_DELETE_OPEN_RECORDS = "user_delete_open_records"'
+		);
+		// The kinds are the server's, in its order: a kind added there fails here.
+		const kinds = [
+			...backendSource('services/segregation_holds.py')
+				.split('KINDS: tuple[str, ...] = (')[1]
+				.split(')')[0]
+				.matchAll(/KIND_([A-Z_]+)/g)
+		].map((match) => match[1].toLowerCase());
+		expect(kinds).toEqual([...OPEN_RECORD_KINDS]);
+
+		const en = translator(LOCALES[0][1] as Record<string, string>, LOCALES[0][0]);
+		expect(
+			localizeApiDetail(
+				{
+					code: 'erasure_open_records',
+					message: 'server English',
+					params: { holds: { open_invoices: 2, open_payment_runs: 1, not_a_kind: 5 } }
+				},
+				en
+			)
+		).toBe(
+			"This person can't be erased yet. Open records still name them: 2 unpaid invoices they " +
+				'entered, changed or approved; 1 unfinished payment run they created. Deactivate ' +
+				'them now, which ends their access, and erase them once those records are settled.'
+		);
+		expect(backendSource('api/refusals.py')).toContain(
+			'MEMBERSHIP_LEAVE_OPEN_RECORDS = "membership_leave_open_records"'
+		);
+		for (const [locale, messages] of LOCALES) {
+			const left = localizeApiDetail(
+				{ code: 'membership_leave_open_records', message: 'server English', params: {} },
+				translator(messages as Record<string, string>, locale)
+			);
+			expect(left, locale).toBeTruthy();
+			expect(left, locale).not.toBe('server English');
+		}
+		for (const code of ['erasure_open_records', 'user_delete_open_records']) {
+			for (const [locale, messages] of LOCALES) {
+				const t = translator(messages as Record<string, string>, locale);
+				const every = Object.fromEntries(OPEN_RECORD_KINDS.map((kind, i) => [kind, i + 1]));
+				const listed = localizeApiDetail(
+					{ code, message: 'server English', params: { holds: every } },
+					t
+				);
+				expect(listed, `${locale} ${code}`).toBeTruthy();
+				expect(listed, `${locale} ${code}`).not.toContain('{');
+				expect(listed, `${locale} ${code}`).not.toContain('refusal.');
+				// A count the page cannot read still gets the way out, not server English.
+				const bare = localizeApiDetail({ code, message: 'server English', params: {} }, t);
+				expect(bare, `${locale} ${code}`).toBeTruthy();
+				expect(bare, `${locale} ${code}`).not.toBe('server English');
+				expect(bare, `${locale} ${code}`).not.toBe(listed);
 			}
 		}
 	});

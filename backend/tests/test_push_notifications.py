@@ -46,13 +46,16 @@ def _clean(monkeypatch):
 
 def _user(*, prefs=None, tokens=None, locale=None, email="u@x.test"):
     uid = uuid.uuid4()
+    # The preferences and the devices are the MEMBERSHIP's in the workspace
+    # the event happened in (#614 Phase 5), which is how recipients arrive.
     return SimpleNamespace(
         id=uid,
         email=email,
         is_active=True,
-        notification_prefs=prefs,
         locale=locale,
-        device_tokens=tokens or {},
+        membership=SimpleNamespace(
+            id=uuid.uuid4(), notification_prefs=prefs, device_tokens=tokens or {}
+        ),
     )
 
 
@@ -164,7 +167,8 @@ async def test_a_stale_device_is_dropped_and_a_failing_adapter_is_swallowed(monk
     monkeypatch.setattr("app.services.push_adapters.get_push_adapter", lambda: _Stale())
     u = _user(tokens={"ios": {"token": FID}})
     await _notify(monkeypatch, {u.id: u})
-    dropped.assert_awaited_once_with(u.id, "ios", FID)
+    # From the membership the push was sent for, not the account.
+    dropped.assert_awaited_once_with(u.membership.id, "ios", FID)
 
     class _Boom:
         async def send(self, message):
@@ -179,23 +183,27 @@ async def test_a_stale_device_is_dropped_and_a_failing_adapter_is_swallowed(monk
 
 async def test_drop_stale_device_token_only_removes_the_id_it_was_told_about(realdb, monkeypatch):
     """Compare-and-swap: a phone that re-registered a new id keeps it."""
-    from app.models.user import User
+    from app.models.membership import Membership
 
     ctrl_mk = realdb.control_sessionmaker()
     monkeypatch.setattr("app.database.control_session_factory", ctrl_mk)
     uid = realdb.info("a").users["ap_manager"]
+    own = select(Membership).where(
+        Membership.user_id == uid, Membership.organization_id == realdb.info("a").org_id
+    )
     async with ctrl_mk() as s:
-        u = (await s.execute(select(User).where(User.id == uid))).scalar_one()
-        u.device_tokens = {"ios": {"token": "fid-new"}, "android": {"token": "fid-old"}}
+        m = (await s.execute(own)).scalar_one()
+        m.device_tokens = {"ios": {"token": "fid-new"}, "android": {"token": "fid-old"}}
+        mid = m.id
         await s.commit()
 
-    await nd.drop_stale_device_token(uid, "ios", "fid-old")  # ios moved on: kept
-    await nd.drop_stale_device_token(uid, "android", "fid-old")  # still stale: dropped
+    await nd.drop_stale_device_token(mid, "ios", "fid-old")  # ios moved on: kept
+    await nd.drop_stale_device_token(mid, "android", "fid-old")  # still stale: dropped
 
     async with ctrl_mk() as s:
-        u = (await s.execute(select(User).where(User.id == uid))).scalar_one()
-        assert u.device_tokens == {"ios": {"token": "fid-new"}}
-        u.device_tokens = {}
+        m = (await s.execute(own)).scalar_one()
+        assert m.device_tokens == {"ios": {"token": "fid-new"}}
+        m.device_tokens = {}
         await s.commit()
 
 

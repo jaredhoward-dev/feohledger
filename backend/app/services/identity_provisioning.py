@@ -28,7 +28,7 @@ from app.services import admin_independence, config_suspension
 from app.services.memberships import (
     add_home_membership,
     bind_membership,
-    membership_count,
+    membership_count_any_state,
 )
 from app.utils.emails import (
     email_matches,
@@ -366,7 +366,7 @@ async def jit_provision(
             # person is matched everywhere (#614 Security item 1, decisions
             # §703). The sign-in itself only ever enters this workspace.
             if user.sso_provider_id != sub or user.sso_provider != provider:
-                if await membership_count(db, user.id) > 1:
+                if await membership_count_any_state(db, user.id) > 1:
                     logger.info(
                         "SSO (%s) signed in a shared account by email without relinking it: "
                         "org=%s user=%s",

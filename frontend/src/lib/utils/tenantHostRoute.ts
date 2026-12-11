@@ -17,7 +17,12 @@
  * Pure — no `$app/*`, no store — so the node vitest config reaches it.
  */
 
-import { withNext } from '#lib/utils/postLoginRedirect.ts';
+import {
+	nextFromParams,
+	postLoginTarget,
+	wantsResume,
+	withNext
+} from '#lib/utils/postLoginRedirect.ts';
 import {
 	QBO_CONNECT_PATH,
 	erpReconnectSettingsPath,
@@ -68,6 +73,24 @@ export function tenantHostRoute(s: TenantHostState): TenantHostAction {
 
 	if (s.loggedIn && s.mustChangePassword && s.path !== '/change-password') {
 		return { kind: 'goto', to: withNext('/change-password', asked) };
+	}
+
+	// The workspace switcher's link into a workspace this browser is already
+	// signed in to (`/login?resume=1`, decisions §741): no form, straight
+	// in. Nothing crosses from the workspace the visitor came from: a session
+	// is stored per origin, so the one used here is this host's own. That
+	// the account has loaded (`userLoaded`) does not show the session is for
+	// this workspace, because the profile call does not read the workspace;
+	// every workspace-scoped call does, and refuses a session issued for
+	// another one, so a mismatched session opens nothing. The destination is
+	// the validated same-origin `next`, else the dashboard. A bare `/login`
+	// keeps showing the form: a signed-in visitor may be there to sign in as
+	// someone else.
+	if (s.loggedIn && s.path === '/login' && wantsResume(s.search)) {
+		return {
+			kind: 'goto',
+			to: postLoginTarget(nextFromParams(new URLSearchParams(s.search)))
+		};
 	}
 
 	// QuickBooks' Connect/Reconnect URL, signed in at last: the ERP settings,

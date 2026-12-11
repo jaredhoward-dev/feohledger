@@ -45,8 +45,8 @@ an account-enumeration oracle, the same disclosure the forgot-password flow is
 written to avoid. For a visitor who has forgotten the address, the page's
 second form, **Forgot your workspace address?** (`id="email"`,
 `WorkspaceLookupForm.svelte`), posts to `POST /api/workspace-lookup`, which
-answers every address the same way and emails the account's own sign-in page
-to that address only — forgot-password's design (decisions §518,
+answers every address the same way and emails that address the sign-in page
+of every workspace it is an active member of — forgot-password's design (decisions §518, §719,
 [self-service-signup.md](self-service-signup.md) § Forgot your workspace). The
 landing footer and a failed sign-in on a workspace host link to it.
 
@@ -229,9 +229,23 @@ does not move: a session still acts in ONE workspace, the one its token's
 refuses another workspace's slug (`token_tenant_mismatch`). A second
 membership is created only by the account itself, signed in: accepting an
 invitation, or creating a workspace through signup. The person then signs in on
-each workspace's own page and lands in that membership (a workspace switcher is
-#614 Phase 4). Removing them from one workspace ends that membership and that
-workspace's sessions only.
+each workspace's own page and lands in that membership. Removing them from one
+workspace ends that membership and that workspace's sessions only.
+
+The workspace switcher (web sidebar, the phone's title sheet) and "Your
+workspaces" on the profile are lists of links to those sign-in pages, read
+from `GET /api/auth/memberships`; there is no endpoint that moves a session
+from one workspace to another (§717, §739–§740, §746). The employee routes
+that resolve no tenant at all (`GET /api/auth/me`, the session, MFA and admin
+roster routes, about fifty) do not read `X-Tenant-Slug`: they answer for the
+membership the token names whatever slug is sent, which
+`tests/test_membership_route_matrix.py` case 1b pins (§729). What is kept per
+membership and what per account (sessions, notification preferences, push
+devices and out-of-office per membership; password, second factor, passkeys
+and language per account) is [authentication.md](authentication.md) and
+decisions §721–§727; each workspace's export and erasure of a person covers
+its own records only ([`backend/docs/privacy.md`](../backend/docs/privacy.md),
+§730–§733).
 
 ## Migrations
 

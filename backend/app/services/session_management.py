@@ -60,6 +60,22 @@ def is_sso_method(method: str | None) -> bool:
     return bool(method) and method.startswith(SSO_METHOD_PREFIXES)
 
 
+def is_own_proof_method(method: str | None) -> bool:
+    """Whether a session recorded with ``method`` was established by the
+    ACCOUNT's own proof: its password, with or without a second factor
+    (`password`, `password+mfa:<factor>`).
+
+    Everything else is not: a session a workspace's identity provider
+    established (`SSO_METHOD_PREFIXES`) proves only what that workspace's IdP
+    asserted, and an unrecorded method proves nothing, so both read as not the
+    account's own (the fail-closed direction, #614 Security items 1 and 4,
+    ``docs/decisions.md`` §717).
+    """
+    # Exactly the two shapes password sign-in records, not a prefix test: a
+    # method added later must opt in here rather than match by its name.
+    return method == "password" or bool(method and method.startswith("password+mfa:"))
+
+
 def absolute_session_seconds(method: str | None = None) -> int:
     """The absolute limit on one sign-in, never shorter than one token
     lifetime: an absolute limit below the idle timeout would only mean the
@@ -295,8 +311,12 @@ async def register_session(
 
     `organization_id` is the workspace (membership) the session acts in
     (#614 Phase 2), so a workspace that ends a membership revokes only its own
-    sessions (`revoke_membership_sessions`). The cap stays per ACCOUNT: it
-    bounds how many live tokens one credential can hold, wherever they act.
+    sessions (`revoke_membership_sessions`). The cap counts per MEMBERSHIP
+    (``docs/decisions.md`` §721): only sessions recorded for the same
+    workspace as this one compete for its slots, so signing in to one
+    workspace never evicts a session in another. A session recorded with no
+    workspace (the supplier portal's, or an employee's from before the
+    workspace was stored) competes only with other such sessions.
 
     Evicted JTIs are added to the blocklist so the evicted sessions stop
     authenticating on the next request. Returns the evicted JTIs (empty
@@ -308,11 +328,13 @@ async def register_session(
     """
     ttl = _access_token_ttl_seconds()
     now = int(time.time())
-    evicted = await track_session(
+    await track_session(
         user_id=user_id,
         jti=jti,
         ttl_seconds=ttl,
-        max_sessions=settings.max_concurrent_sessions,
+        # Uncapped here: the store's own cap counts the whole account, and the
+        # cap is per membership (`_evict_over_cap` below).
+        max_sessions=0,
         meta=_encode_meta(
             ip=_clip(ip),
             device=_clip(describe_user_agent(user_agent)),
@@ -327,6 +349,7 @@ async def register_session(
             organization_id=organization_id,
         ),
     )
+    evicted = await _evict_over_cap(user_id, jti, organization_id)
     # An evicted session may have been renewed, and a renewal reuses the JTI,
     # so its blocklist entry must last as long as any token of it could: the
     # absolute limit, not one token lifetime (over-blocking costs a key).
@@ -339,6 +362,62 @@ async def register_session(
             user_id,
         )
     return evicted
+
+
+async def _evict_over_cap(
+    user_id: uuid.UUID, new_jti: str, organization_id: uuid.UUID | None
+) -> list[str]:
+    """Forget the oldest sessions past `FEOH_MAX_CONCURRENT_SESSIONS` among
+    those recorded for the SAME workspace as ``new_jti`` (exactly the same
+    tag, so an untagged session never takes a workspace's slot nor loses its
+    own to one). The session just registered is never the one evicted. The
+    caller blocklists what this returns."""
+    cap = settings.max_concurrent_sessions
+    if not cap or cap <= 0:
+        return []
+    wanted = str(organization_id) if organization_id is not None else None
+    meta = await get_session_meta(user_id)
+    # Oldest first, as the store returns them.
+    peers = [
+        tracked_jti
+        for tracked_jti, _ in await get_active_sessions_with_scores(user_id)
+        if tracked_jti != new_jti and _decode_meta(meta.get(tracked_jti)).get("org") == wanted
+    ]
+    overflow = len(peers) + 1 - cap
+    if overflow <= 0:
+        return []
+    evicted = peers[:overflow]
+    await drop_sessions(user_id, evicted)
+    return evicted
+
+
+def _in_workspace(detail: dict[str, str], organization_id: uuid.UUID | None) -> bool:
+    """Whether a session record belongs to ``organization_id``'s view of the
+    account. ``None`` asks for the whole account. A record with no workspace
+    stored (signed in before it was recorded) cannot be told apart, so every
+    workspace sees and may end it, the rule `revoke_membership_sessions`
+    already applies: a live session nobody can see or revoke is the failure
+    the session list exists to prevent.
+
+    Every sign-in has stored its workspace since sessions became per
+    membership, and a session lives at most `absolute_session_seconds`, so
+    such a record cannot outlive that release by more than one absolute
+    limit. This branch is for that window only; its removal is tracked in
+    `docs/followups.md`."""
+    if organization_id is None:
+        return True
+    org = detail.get("org")
+    return org is None or org == str(organization_id)
+
+
+async def session_method(user_id: uuid.UUID, jti: str | None) -> str | None:
+    """The sign-in method recorded for a TRACKED session of this account, or
+    ``None`` when the session is not tracked or recorded none. The record is
+    written by the server at sign-in and never by the client, so it is what
+    `is_own_proof_method` may be asked about."""
+    if not jti or await get_session_issued_at(user_id, jti) is None:
+        return None
+    return _decode_meta((await get_session_meta(user_id)).get(jti)).get("method")
 
 
 @dataclass(frozen=True)
@@ -426,8 +505,15 @@ async def end_session(user_id: uuid.UUID, jti: str, expires_in: int) -> None:
     await untrack_session(user_id, jti)
 
 
-async def list_sessions(user_id: uuid.UUID) -> list[SessionInfo]:
+async def list_sessions(
+    user_id: uuid.UUID, organization_id: uuid.UUID | None = None
+) -> list[SessionInfo]:
     """Return the user's live sessions, newest first.
+
+    With ``organization_id``, only the sessions that act in that workspace
+    (`_in_workspace`): what a session of one membership may see of the account
+    (``docs/decisions.md`` §721). Expired entries are pruned whichever
+    workspace they were recorded for.
 
     Entries whose access token has already expired on its own are pruned in
     passing rather than listed. They accumulate because the tracking set's TTL
@@ -455,6 +541,8 @@ async def list_sessions(user_id: uuid.UUID) -> list[SessionInfo]:
         expires_at = datetime.fromtimestamp(_expires_at(detail, issued_at, default_ttl), tz=UTC)
         if expires_at <= now:
             stale.append(jti)
+            continue
+        if not _in_workspace(detail, organization_id):
             continue
         live.append(
             SessionInfo(
@@ -513,8 +601,16 @@ async def blocklist_ttl_for(user_id: uuid.UUID) -> int:
     return longest
 
 
-async def revoke_one_session(user_id: uuid.UUID, jti: str) -> bool:
-    """Blocklist a single session of this user. False when it isn't tracked."""
+async def revoke_one_session(
+    user_id: uuid.UUID, jti: str, organization_id: uuid.UUID | None = None
+) -> bool:
+    """Blocklist a single session of this user. False when it isn't tracked,
+    or, with ``organization_id``, when it acts in another workspace: the same
+    answer, so a handle from one workspace says nothing in another."""
+    if organization_id is not None:
+        raw = (await get_session_meta(user_id)).get(jti)
+        if not _in_workspace(_decode_meta(raw), organization_id):
+            return False
     ttl = await blocklist_ttl_for(user_id)
     revoked = await revoke_session(user_id, jti, ttl)
     if revoked:
@@ -522,18 +618,75 @@ async def revoke_one_session(user_id: uuid.UUID, jti: str) -> bool:
     return revoked
 
 
-async def revoke_other_sessions(user_id: uuid.UUID, keep_jti: str | None) -> list[str]:
+async def revoke_other_sessions(
+    user_id: uuid.UUID, keep_jti: str | None, organization_id: uuid.UUID | None = None
+) -> list[str]:
     """Blocklist every session for the user EXCEPT `keep_jti`.
 
     The "sign out everywhere else" action. `keep_jti` is the caller's own
     session; passing ``None`` degrades to signing out everywhere including the
     caller, which is the safe direction if the current JTI can't be resolved.
+
+    With ``organization_id``, only the sessions that act in that workspace
+    (`_in_workspace`) are ended: the account's sessions in its other
+    workspaces are not this membership's to end (``docs/decisions.md``
+    §721). Without it, the whole account's (the supplier portal's use;
+    an employee account's account-wide sign-out is
+    `revoke_other_account_sessions`, which also says which workspace each
+    ended session acted in).
     """
     ttl = await blocklist_ttl_for(user_id)
+    if organization_id is not None:
+        revoked = []
+        for jti, raw in (await get_session_meta(user_id)).items():
+            if jti == keep_jti or not _in_workspace(_decode_meta(raw), organization_id):
+                continue
+            if await revoke_session(user_id, jti, ttl):
+                revoked.append(jti)
+        if revoked:
+            logger.info(
+                "Revoked %d other session(s) for user %s in organization %s",
+                len(revoked),
+                user_id,
+                organization_id,
+            )
+        return revoked
     revoked = await revoke_all_sessions(user_id, ttl, except_jti=keep_jti)
     if revoked:
         logger.info("Revoked %d other session(s) for user %s", len(revoked), user_id)
     return revoked
+
+
+async def revoke_other_account_sessions(
+    user_id: uuid.UUID, keep_jti: str | None
+) -> dict[str, str | None]:
+    """End every session of the ACCOUNT except ``keep_jti``, in every
+    workspace; returns ``{jti: workspace id}`` for the ones ended (``None``
+    where the session recorded no workspace).
+
+    The account-level "sign out everywhere else": a credential change, or the
+    account-wide sign-out an own-proof session asks for. The workspace of each
+    ended session is read in the same pass that ends it, so the caller can
+    tell each workspace's audit trail how many of ITS sessions ended and
+    nothing about any other's (``docs/decisions.md`` §721). It runs again
+    until nothing but ``keep_jti`` is tracked, so a sign-in that lands while
+    it works is ended too rather than surviving the sign-out.
+    """
+    ended: dict[str, str | None] = {}
+    for _ in range(3):
+        pending = [
+            jti for jti, _ in await get_active_sessions_with_scores(user_id) if jti != keep_jti
+        ]
+        if not pending:
+            break
+        ttl = await blocklist_ttl_for(user_id)
+        meta = await get_session_meta(user_id)
+        for jti in pending:
+            if await revoke_session(user_id, jti, ttl):
+                ended[jti] = _decode_meta(meta.get(jti)).get("org")
+    if ended:
+        logger.info("Revoked %d other session(s) for user %s", len(ended), user_id)
+    return ended
 
 
 async def revoke_user_sessions(user_id: uuid.UUID) -> list[str]:

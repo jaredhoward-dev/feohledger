@@ -148,6 +148,8 @@ async def _add_routed(
     assigned_to_id=None,
     uploaded_by_id=None,
     state_data=None,
+    amount="100.00",
+    currency="USD",
 ) -> str:
     """An invoice whose workflow snapshot's approval step is ``config``."""
     from app.models.workflow import WorkflowDefinition, WorkflowInstance
@@ -166,8 +168,8 @@ async def _add_routed(
             organization_id=org_id,
             invoice_number=number,
             vendor_name="Queue Vendor",
-            amount=Decimal("100.00"),
-            currency="USD",
+            amount=Decimal(amount),
+            currency=currency,
             status=status,
             assigned_to_id=assigned_to_id,
             uploaded_by_id=uploaded_by_id,
@@ -201,13 +203,19 @@ async def test_awaiting_my_decision_is_whose_turn_it_is_not_who_was_assigned(rea
     # In: assigned to me and in review; a `specific` step naming me; a chain
     # whose current level names me.
     assigned = await _add_routed(
-        mk, org_id, number="Q-ASSIGNED", config=manual, assigned_to_id=info.users["ap_manager"]
+        mk,
+        org_id,
+        number="Q-ASSIGNED",
+        config=manual,
+        assigned_to_id=info.users["ap_manager"],
+        amount="4000.10",
     )
     specific = await _add_routed(
         mk,
         org_id,
         number="Q-SPECIFIC",
         config={"approver_strategy": "specific", "approver_ids": [me]},
+        amount="309.90",
     )
     chain_cfg = {
         "approver_strategy": "chain",
@@ -216,7 +224,9 @@ async def test_awaiting_my_decision_is_whose_turn_it_is_not_who_was_assigned(rea
             {"name": "L1", "approver_ids": [cfo]},
         ],
     }
-    chain_mine = await _add_routed(mk, org_id, number="Q-CHAIN-MINE", config=chain_cfg)
+    chain_mine = await _add_routed(
+        mk, org_id, number="Q-CHAIN-MINE", config=chain_cfg, amount="75.00", currency="EUR"
+    )
     # Out: assigned to me but already approved (history); a chain whose
     # current level names the CFO (I signed L0 already); my own upload
     # assigned to me (segregation: the door refuses me); someone else's seat.
@@ -283,6 +293,18 @@ async def test_awaiting_my_decision_is_whose_turn_it_is_not_who_was_assigned(rea
     # The chips and "select all" describe the same set as the table.
     assert counts.json()["counts"] == {"ready_for_review": 3}
     assert set(ids.json()["ids"]) == expected
+    # What the queue is worth: the money of exactly those three rows, per
+    # currency, and none of the four the queue leaves out (100.00 USD each).
+    assert counts.json()["total"] == listed.json()["total"] == 3
+    assert counts.json()["totals"] == [
+        {"currency": "EUR", "amount": 75.0, "count": 1},
+        {"currency": "USD", "amount": 4310.0, "count": 2},
+    ]
+    # Each approver's own queue: the CFO's holds the two rows that name them.
+    async with realdb.client(key="a", role="cfo") as c:
+        theirs = (await c.get("/api/invoices/counts", params=params)).json()
+    assert theirs["total"] == 2
+    assert theirs["totals"] == [{"currency": "USD", "amount": 200.0, "count": 2}]
 
 
 @pytest.mark.asyncio
@@ -300,3 +322,7 @@ async def test_awaiting_my_decision_is_empty_for_a_user_who_cannot_approve(reald
         resp = await c.get("/api/invoices", params={"awaiting_my_decision": "true"})
     assert resp.status_code == 200, resp.text
     assert resp.json()["total"] == 0
+    # No queue, so nothing to total: a well-formed zero, not the tenant's book.
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        counts = await c.get("/api/invoices/counts", params={"awaiting_my_decision": "true"})
+    assert counts.json() == {"counts": {}, "total": 0, "totals": []}

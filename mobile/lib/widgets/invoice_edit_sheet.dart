@@ -6,6 +6,7 @@ import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/models/action_verdict.dart';
 import 'package:feohledger_mobile/models/invoice.dart';
 import 'package:feohledger_mobile/utils/dates.dart';
+import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 
 /// The partial PATCH body the edit sheet hands back on Save. Keys match the
 /// backend `InvoiceUpdate` schema (`vendor` maps to `vendor_name` server-side).
@@ -187,14 +188,11 @@ class _InvoiceEditSheetState extends State<InvoiceEditSheet> {
                         ),
                       ),
                     ),
-                    Semantics(
+                    LabelledIconButton(
                       label: l.invoiceEditClose,
-                      button: true,
-                      child: IconButton(
-                        tooltip: l.commonClose,
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
+                      tooltip: l.commonClose,
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.of(context).pop(),
                     ),
                   ],
                 ),
@@ -366,14 +364,11 @@ class _InvoiceEditSheetState extends State<InvoiceEditSheet> {
             children: [
               Expanded(child: Text(label)),
               if (_dueDate != null)
-                Semantics(
+                LabelledIconButton(
                   label: l.invoiceEditClearDueDate,
-                  button: true,
-                  child: IconButton(
-                    tooltip: l.commonClear,
-                    icon: const Icon(Icons.clear, size: 18),
-                    onPressed: () => setState(() => _dueDate = null),
-                  ),
+                  tooltip: l.commonClear,
+                  icon: const Icon(Icons.clear, size: 18),
+                  onPressed: () => setState(() => _dueDate = null),
                 ),
               const Icon(Icons.calendar_today, size: 18),
             ],

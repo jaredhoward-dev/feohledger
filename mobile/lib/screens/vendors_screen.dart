@@ -13,6 +13,7 @@ import 'package:feohledger_mobile/utils/a11y.dart';
 import 'package:feohledger_mobile/utils/debouncer.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/filter_chip_bar.dart';
+import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 import 'package:feohledger_mobile/widgets/vendor_list_tile.dart';
 
 /// Vendor management — list with status filters + search, verify / reject a
@@ -59,20 +60,17 @@ class _VendorsScreenState extends State<VendorsScreen> {
         title: Text(l.vendorsTitle),
         actions: [
           if (_canManage)
-            Semantics(
+            LabelledIconButton(
               label: l.vendorsSyncErpLabel,
-              button: true,
-              child: IconButton(
-                tooltip: l.vendorsSyncErp,
-                icon: _syncing
-                    ? const SizedBox(
-                        width: 20,
-                        height: 20,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      )
-                    : const Icon(Icons.sync),
-                onPressed: _syncing ? null : _syncErp,
-              ),
+              tooltip: l.vendorsSyncErp,
+              icon: _syncing
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    )
+                  : const Icon(Icons.sync),
+              onPressed: _syncing ? null : _syncErp,
             ),
         ],
         bottom: PreferredSize(

@@ -2,10 +2,14 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 
-/// Bottom action bar shown while the invoice list is in multi-select mode.
-/// Surfaces the selected-count plus the bulk actions (export / status-change /
-/// delete). Pure presentation — the parent owns the store, the selection and
-/// the confirmations; this just renders enabled/disabled buttons and forwards
+/// Bottom action bar shown while a list is in multi-select mode. Surfaces the
+/// bulk actions (export / status-change / delete) and nothing else: the
+/// selected count is the selection app bar's title on every surface that uses
+/// this bar, so [selectedCount] only decides whether the actions are enabled.
+/// A new surface must state the count in its own selection app bar.
+///
+/// Pure presentation — the parent owns the store, the selection and the
+/// confirmations; this just renders enabled/disabled buttons and forwards
 /// taps. Reused shape so any future bulk surface (e.g. vendors) can adopt it.
 /// An action whose callback is null is omitted, so a surface can opt in to only
 /// the actions it supports.
@@ -44,56 +48,55 @@ class BulkActionBar extends StatelessWidget {
         top: false,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-          child: Row(
-            children: [
-              // The count yields the row's spare width to the actions: a
-              // translated count ("3 éléments sélectionnés") is several times
-              // the English one, and a fixed-width Text beside three buttons
-              // overflowed the bar. Ellipsized, it still announces in full.
-              Expanded(
-                child: Text(
-                  l.bulkSelectedCount(selectedCount),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                  style: const TextStyle(fontWeight: FontWeight.w600),
-                ),
-              ),
-              if (busy)
-                const Padding(
-                  padding: EdgeInsets.only(right: 12),
-                  child: SizedBox(
-                    width: 18,
-                    height: 18,
-                    child: CircularProgressIndicator(strokeWidth: 2),
+          // No count here: every surface's selection app bar already states
+          // "N selected" in full, and a screen reader hears it there. Beside
+          // three buttons a 360dp row cut the count to "2 sel…", and the
+          // buttons alone still overflow it in German (and in Spanish and
+          // French at a larger text size), so the actions wrap onto a second
+          // run rather than overflowing or truncating a label.
+          child: SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.end,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              spacing: 4,
+              children: [
+                if (busy)
+                  const Padding(
+                    padding: EdgeInsetsDirectional.only(end: 8),
+                    child: SizedBox(
+                      width: 18,
+                      height: 18,
+                      child: CircularProgressIndicator(strokeWidth: 2),
+                    ),
                   ),
-                ),
-              if (onExport != null) ...[
-                TextButton.icon(
-                  onPressed: hasSelection ? onExport : null,
-                  icon: const Icon(Icons.ios_share),
-                  label: Text(l.bulkActionExport),
-                ),
-                const SizedBox(width: 4),
-              ],
-              if (onStatusChange != null) ...[
-                TextButton.icon(
-                  onPressed: hasSelection ? onStatusChange : null,
-                  icon: const Icon(Icons.swap_horiz),
-                  label: Text(statusLabel ?? l.bulkActionStatus),
-                ),
-                const SizedBox(width: 4),
-              ],
-              if (onDelete != null)
-                TextButton.icon(
-                  onPressed: hasSelection ? onDelete : null,
-                  icon: Icon(Icons.delete_outline, color: Colors.red.shade700),
-                  label: Text(
-                    deleteLabel ?? l.commonDelete,
-                    // shade700 keeps the destructive label at AA contrast.
-                    style: TextStyle(color: Colors.red.shade700),
+                if (onExport != null)
+                  TextButton.icon(
+                    onPressed: hasSelection ? onExport : null,
+                    icon: const Icon(Icons.ios_share),
+                    label: Text(l.bulkActionExport),
                   ),
-                ),
-            ],
+                if (onStatusChange != null)
+                  TextButton.icon(
+                    onPressed: hasSelection ? onStatusChange : null,
+                    icon: const Icon(Icons.swap_horiz),
+                    label: Text(statusLabel ?? l.bulkActionStatus),
+                  ),
+                if (onDelete != null)
+                  TextButton.icon(
+                    onPressed: hasSelection ? onDelete : null,
+                    icon: Icon(
+                      Icons.delete_outline,
+                      color: Colors.red.shade700,
+                    ),
+                    label: Text(
+                      deleteLabel ?? l.commonDelete,
+                      // shade700 keeps the destructive label at AA contrast.
+                      style: TextStyle(color: Colors.red.shade700),
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),

@@ -378,16 +378,38 @@ class AssignReviewerResponse(InvoiceResponse):
         return cls(**InvoiceResponse.from_db(inv).model_dump(), reviewer_notified=notified)
 
 
+class InvoiceTotalByCurrency(BaseModel):
+    """One currency's share of `InvoiceCountsResponse.totals`.
+
+    `amount` is the FACE sum of those invoices' header amounts in `currency`,
+    never converted and never added to another currency's. `currency` is null
+    for invoices that record no code: a client renders that figure without a
+    symbol rather than substituting one. The shape of the dashboard's
+    `overdue_total` rows.
+    """
+
+    currency: str | None
+    amount: MoneyAmount
+    count: int
+
+
 class InvoiceCountsResponse(BaseModel):
     """Per-status invoice tallies for the list-page filter chips.
 
     `counts` maps each status that has at least one invoice to its count;
     `total` is the sum across every status. Computed with a single
     GROUP BY so the chips stay accurate past the page-1 result window.
+
+    `totals` is the money of that same set, one row per currency, folded from
+    the same GROUP BY: its `count`s add up to `total`. With
+    `awaiting_my_decision=true` it is what the caller's approval queue is
+    worth.
     """
 
     counts: dict[str, int]
     total: int
+    #: The money of the rows `total` counts, per currency at FACE value.
+    totals: list[InvoiceTotalByCurrency] = []
 
 
 class BulkDeleteRequest(BaseModel):

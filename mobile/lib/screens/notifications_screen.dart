@@ -12,6 +12,7 @@ import 'package:feohledger_mobile/stores/notification_store.dart';
 import 'package:feohledger_mobile/utils/a11y.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/filter_chip_bar.dart';
+import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 import 'package:feohledger_mobile/widgets/notification_list_tile.dart';
 
 /// In-app notification center — lists the current user's notifications
@@ -87,14 +88,11 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               final store = NotificationStore.instance;
               // Only offer mark-all-read when there's something to clear.
               if (store.unread == 0) return const SizedBox.shrink();
-              return Semantics(
+              return LabelledIconButton(
                 label: l.notificationsMarkAllReadLabel,
-                button: true,
-                child: IconButton(
-                  tooltip: l.notificationsMarkAllRead,
-                  icon: const Icon(Icons.done_all),
-                  onPressed: _markAllRead,
-                ),
+                tooltip: l.notificationsMarkAllRead,
+                icon: const Icon(Icons.done_all),
+                onPressed: _markAllRead,
               );
             },
           ),

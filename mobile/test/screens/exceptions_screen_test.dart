@@ -401,7 +401,7 @@ void main() {
     await _pumpUntil(tester, find.byType(ExceptionListTile));
 
     // The checklist app-bar action enters selection mode (admin/ap_manager).
-    await tester.tap(find.byTooltip('Select exceptions'));
+    await tester.tap(find.bySemanticsLabel('Select exceptions'));
     await tester.pump(const Duration(milliseconds: 50));
     expect(store.selectionMode, isTrue);
     expect(find.byType(BulkActionBar), findsOneWidget);

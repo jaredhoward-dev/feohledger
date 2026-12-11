@@ -70,6 +70,18 @@ const sections: GuideSection[] = [
 					'{ui:admin.privacy.action.export} gathers everything held about that person into one bundle. Bank details are masked unless you tick {ui:privacyDsar.includeBanking}, which needs a written reason, permission to approve vendor bank changes, and an authenticator code or passkey. The on-screen result lists at most a thousand of any one kind of record; when it had to cut a list it says so, and {ui:admin.privacy.export.download} saves the whole bundle, every record included, as a file to send the person.',
 					'{ui:admin.privacy.action.erase} permanently redacts the person’s personal details. Invoice and payment amounts and the audit trail are kept, so your financial records stay complete. Erasure cannot be undone.'
 				]
+			},
+			{
+				type: 'p',
+				text: 'An erasure of someone on your team waits while open records still rest on their account: unpaid invoices they entered or approved, approvals waiting on them, an unfinished payment run they created. Nothing is erased; the request appears in the history as {ui:admin.privacy.status.deferred}, with what is open, how many, and how each kind is cleared. Deactivate the person meanwhile, which ends their access, settle the records, then use {ui:common.tryAgain} on that row. You still owe the person an answer inside the legal deadline, so tell them the request is waiting and why. One hold has no way out you control today: a payment run that failed or was only partly paid cannot be cancelled, and has to be retried by someone else until it completes.'
+			},
+			{
+				type: 'list',
+				items: [
+					'The workspace’s last active admin cannot be erased until someone else is an admin, and its owner cannot be erased until ownership is transferred.',
+					'For someone who has already left the workspace, enter their account id instead of their email address. {ui:admin.privacy.copyId} in the request history copies it; it is also shown in full on the audit trail row that removed them.',
+					'In the audit export, a person who was removed or who left is shown by the email address they had here. A person you have erased is shown by account id only.'
+				]
 			}
 		]
 	}

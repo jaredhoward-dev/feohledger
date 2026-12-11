@@ -56,8 +56,15 @@ export const CATALOGUE_LOADERS: Record<Locale, () => Promise<Messages>> = {
 //              /audit's `+layout.ts`, and by InvoiceModal itself for its
 //              Activity timeline, which opens on several routes (§522). The console's own chrome (`audit.col.*`,
 //              `audit.verify.*`, …) stays in the main catalogue.
+//   workspaces — the sidebar's workspace switcher, the profile's "Your
+//              workspaces" card and the per-workspace notes on its sessions
+//              and out-of-office panels (#614 Phase 4, §739). Loaded by
+//              /profile's `+layout.ts`, and by `layout/WorkspaceSwitcher`
+//              itself, which the sidebar mounts only for an account with
+//              somewhere to switch to and which draws nothing until the
+//              slice lands.
 //
-// A route-scoped slice (settings, portal, marketing, audit) is lazy in EVERY locale, English
+// A route-scoped slice (settings, portal, marketing, audit, workspaces) is lazy in EVERY locale, English
 // included: the route's `+layout.ts` awaits it before rendering, so nothing
 // ever reads it unloaded, and keeping English out of the entry chunk is half
 // of what the split buys. The help slice keeps a static English copy
@@ -116,6 +123,14 @@ export const SLICE_LOADERS: { [S in SliceName]: Record<Locale, () => Promise<Sli
 		'pt-BR': () => import('./locales/audit/pt-BR').then((m) => m.messages),
 		ja: () => import('./locales/audit/ja').then((m) => m.messages),
 	},
+	workspaces: {
+		en: () => import('./locales/workspaces/en').then((m) => m.enWorkspaces),
+		de: () => import('./locales/workspaces/de').then((m) => m.messages),
+		fr: () => import('./locales/workspaces/fr').then((m) => m.messages),
+		es: () => import('./locales/workspaces/es').then((m) => m.messages),
+		'pt-BR': () => import('./locales/workspaces/pt-BR').then((m) => m.messages),
+		ja: () => import('./locales/workspaces/ja').then((m) => m.messages),
+	},
 };
 
 /**
@@ -133,6 +148,7 @@ export const SLICE_PREFIXES: Record<SliceName, readonly string[]> = {
 	marketing: ['marketing.'],
 	refusal: ['refusal.', 'erpRefusal.'],
 	audit: ['audit.action.', 'audit.actionPattern.', 'audit.extractionReason.', 'audit.via'],
+	workspaces: ['workspaces.'],
 };
 
 /** The static English copy a slice shows until its chunk lands — help only (see above). */

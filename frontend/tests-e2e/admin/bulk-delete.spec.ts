@@ -188,6 +188,186 @@ test.describe('/admin bulk delete', () => {
 		await expect(page.getByText(/Removed \d+ (person|people) from this workspace/)).toHaveCount(0);
 	});
 
+	test('a row left behind lists every cause, and offers to deactivate instead', async ({
+		page
+	}) => {
+		// The server's answer is mocked (what it answers is pinned in
+		// `backend/tests/test_user_delete_open_records.py`): one person held by
+		// an assignment AND by open records. Both are stated, so clearing one
+		// does not reveal the other, and the way out is one click away.
+		const ts = Date.now();
+		const id = await createUser(page, `held-${ts}`);
+		markMembershipJoined(id);
+		try {
+			await page.reload();
+			const tableRow = page.locator('table tbody tr', { hasText: `e2e-bulk-held-${ts}` });
+			await page.route('**/api/admin/users/bulk-delete', async (route) => {
+				await route.fulfill({
+					json: {
+						deleted: [],
+						failed: [
+							{
+								user_id: id,
+								reason: 'blocked',
+								references: {
+									open_invoice_assignments: 1,
+									pending_approval_steps: 0,
+									active_workflow_approver_in: 0,
+									open_records: { open_invoices: 3 }
+								}
+							}
+						]
+					}
+				});
+			});
+			await tableRow.locator('td.checkbox-col input[type="checkbox"]').check();
+			const bar = page.locator('.bulk-bar');
+			await bar.getByRole('button', { name: /^Delete 1$/ }).click();
+			await bar.getByRole('button', { name: /^Confirm Delete 1$/ }).click();
+
+			const dialog = page.getByRole('dialog', { name: 'Not removed' });
+			await expect(dialog).toBeVisible();
+			await expect(dialog).toContainText('Bulk Delete Test');
+			await expect(dialog).toContainText(
+				'still named by 1 open invoice; 3 unpaid invoices they entered, changed or approved. Deactivate them instead'
+			);
+			const patched = page.waitForResponse(
+				(r) => r.url().endsWith(`/api/admin/users/${id}`) && r.request().method() === 'PATCH'
+			);
+			await dialog.getByRole('button', { name: /^Deactivate instead for / }).click();
+			expect((await patched).status()).toBe(200);
+			await expect(dialog).toBeHidden();
+			await expect(tableRow.locator('.status-dot.deactivated')).toBeVisible();
+		} finally {
+			await page.unroute('**/api/admin/users/bulk-delete');
+			await page.request.delete(`${API_BASE}/api/admin/users/${id}`, {
+				headers: await authedTenantHeaders(page)
+			});
+		}
+	});
+
+	test('a single delete refused for open records offers the same way out', async ({ page }) => {
+		const ts = Date.now();
+		const id = await createUser(page, `one-${ts}`);
+		markMembershipJoined(id);
+		try {
+			await page.reload();
+			const tableRow = page.locator('table tbody tr', { hasText: `e2e-bulk-one-${ts}` });
+			await page.route(`**/api/admin/users/${id}`, async (route) => {
+				if (route.request().method() !== 'DELETE') {
+					await route.continue();
+					return;
+				}
+				await route.fulfill({
+					status: 409,
+					json: {
+						detail: {
+							code: 'user_delete_open_records',
+							message: 'Open records still name this person.',
+							params: { holds: { open_payment_runs: 1 } }
+						}
+					}
+				});
+			});
+			await tableRow.getByRole('button', { name: 'Remove from workspace' }).click();
+			await tableRow.getByRole('button', { name: 'Confirm' }).click();
+
+			const dialog = page.getByRole('dialog', { name: 'Not removed' });
+			await expect(dialog).toContainText(
+				"This person can't be deleted yet. Open records still name them: 1 unfinished payment run they created."
+			);
+			await dialog.getByRole('button', { name: /^Deactivate instead for / }).click();
+			await expect(dialog).toBeHidden();
+			await expect(tableRow.locator('.status-dot.deactivated')).toBeVisible();
+		} finally {
+			await page.unroute(`**/api/admin/users/${id}`);
+			await page.request.delete(`${API_BASE}/api/admin/users/${id}`, {
+				headers: await authedTenantHeaders(page)
+			});
+		}
+	});
+
+	test('a partner workspace is told a removal also ends client access', async ({ page }) => {
+		const ts = Date.now();
+		const id = await createUser(page, `firm-${ts}`);
+		markMembershipJoined(id);
+		try {
+			await page.route('**/api/auth/me', async (route) => {
+				if (route.request().method() !== 'GET') {
+					await route.continue();
+					return;
+				}
+				const response = await route.fetch();
+				await route.fulfill({ response, json: { ...(await response.json()), is_partner: true } });
+			});
+			await page.reload();
+			const tableRow = page.locator('table tbody tr', { hasText: `e2e-bulk-firm-${ts}` });
+			await tableRow.getByRole('button', { name: 'Remove from workspace' }).click();
+			await expect(tableRow.getByTestId('remove-consequence')).toContainText(
+				'It also ends their access to the client workspaces they joined through yours.'
+			);
+		} finally {
+			await page.unroute('**/api/auth/me');
+			await page.request.delete(`${API_BASE}/api/admin/users/${id}`, {
+				headers: await authedTenantHeaders(page)
+			});
+		}
+	});
+
+	test('someone already deactivated is not advised to deactivate', async ({ page }) => {
+		const ts = Date.now();
+		const id = await createUser(page, `off-${ts}`);
+		markMembershipJoined(id);
+		try {
+			const off = await page.request.patch(`${API_BASE}/api/admin/users/${id}`, {
+				headers: await authedTenantHeaders(page),
+				data: { is_active: false }
+			});
+			expect(off.ok()).toBeTruthy();
+			await page.reload();
+			const tableRow = page.locator('table tbody tr', { hasText: `e2e-bulk-off-${ts}` });
+			await expect(tableRow.locator('.status-dot.deactivated')).toBeVisible();
+			await page.route(`**/api/admin/users/${id}`, async (route) => {
+				if (route.request().method() !== 'DELETE') {
+					await route.continue();
+					return;
+				}
+				await route.fulfill({
+					status: 409,
+					json: {
+						detail: {
+							code: 'user_delete_open_records',
+							message: 'Open records still name this person.',
+							params: { holds: { open_payment_runs: 1 } },
+							references: {
+								open_invoice_assignments: 0,
+								pending_approval_steps: 0,
+								active_workflow_approver_in: 0,
+								open_records: { open_payment_runs: 1 }
+							}
+						}
+					}
+				});
+			});
+			await tableRow.getByRole('button', { name: 'Remove from workspace' }).click();
+			await tableRow.getByRole('button', { name: 'Confirm' }).click();
+
+			// The causes, without advice that has no button; Close has the focus.
+			const dialog = page.getByRole('dialog', { name: 'Not removed' });
+			await expect(dialog).toContainText(
+				'still referenced by 1 unfinished payment run they created'
+			);
+			await expect(dialog).not.toContainText('instead');
+			await expect(dialog.getByRole('button', { name: /Deactivate instead/ })).toHaveCount(0);
+			await expect(dialog.getByRole('button', { name: 'Close' })).toBeFocused();
+		} finally {
+			await page.unroute(`**/api/admin/users/${id}`);
+			await page.request.delete(`${API_BASE}/api/admin/users/${id}`, {
+				headers: await authedTenantHeaders(page)
+			});
+		}
+	});
+
 	test('partial: blocked users stay; deletable users go through', async ({ page }) => {
 		const ts = Date.now();
 		const blocked = await createUser(page, `mix-${ts}-blocked`);

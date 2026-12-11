@@ -58,6 +58,7 @@ import { nachaFieldLabelKey } from '#lib/types/paymentExecution.ts';
 import { localizeGlChartRefusal, parseGlChartRefusal } from '#lib/api/glChartRefusal.ts';
 import { authRefusalText } from '#lib/api/authRefusals.ts';
 import { ownWorkspaceSignInUrl } from '#lib/api/sessionRejection.ts';
+import { pickerWorkspaces } from '#lib/utils/workspaces.ts';
 import {
 	CURRENCY_BLOCKS_ERP_EXPORT,
 	ERP_CALL_BUDGET_EXHAUSTED,
@@ -69,6 +70,7 @@ import {
 import { apiErrorCode } from '#lib/utils/apiError.ts';
 import { resolvedOnly } from '#lib/api/resolvedOnly.ts';
 import { formatList } from '#lib/utils/list.ts';
+import { openRecordCounts, type OpenRecordKind } from '#lib/utils/accountPrivacy.ts';
 import { isPlanFeature, planFeatureLabelKey, planTierLabelKey } from '#lib/types/planFeatures.ts';
 import { refusalBlockers } from '#lib/types/workspaceClosureRefusal.ts';
 import { vendorStatusLabelKey } from '#lib/types/vendor.ts';
@@ -390,6 +392,34 @@ const fixed =
 	(key: MessageKey): Builder =>
 	(_params, t) =>
 		t(key);
+
+const OPEN_RECORD_KEYS: Record<OpenRecordKind, MessageKey> = {
+	open_invoices: 'refusal.openRecords.openInvoices',
+	open_receiving: 'refusal.openRecords.openReceiving',
+	open_exceptions: 'refusal.openRecords.openExceptions',
+	open_approvals: 'refusal.openRecords.openApprovals',
+	workflow_approver: 'refusal.openRecords.workflowApprover',
+	open_payment_runs: 'refusal.openRecords.openPaymentRuns',
+	open_expenses: 'refusal.openRecords.openExpenses',
+	open_requisitions: 'refusal.openRecords.openRequisitions',
+	open_vendor_reviews: 'refusal.openRecords.openVendorReviews',
+	recurring_templates: 'refusal.openRecords.recurringTemplates',
+	open_intake_requests: 'refusal.openRecords.openIntakeRequests'
+};
+
+/** The kinds of open record that still name a person, each with its count. */
+export function openRecordParts(holds: unknown, t: Translate): string[] {
+	return openRecordCounts(holds).map(({ kind, count }) => t(OPEN_RECORD_KEYS[kind], { n: count }));
+}
+
+/** A refusal that lists `params.holds`; `bare` when it holds no kind this client knows. */
+const openRecords =
+	(listed: MessageKey, bare: MessageKey): Builder =>
+	(params, t) => {
+		const parts = openRecordParts(params.holds, t);
+		// Joined with semicolons: several kinds carry commas of their own.
+		return parts.length ? t(listed, { parts: parts.join('; ') }) : t(bare);
+	};
 
 /** A workspace-address refusal that names the address (`params.slug`). */
 const slugNamed =
@@ -824,6 +854,14 @@ const BUILDERS: Record<string, Builder> = {
 	// exact mask of the TIN on file (decisions §655): the vendor create / PATCH
 	// and the tax router's W-9 PATCH and TIN-verify override.
 	tax_id_masked: fixed('refusal.taxIdMasked'),
+	// `api/refusals.py::ROLE_IN_USE` — a role delete refused while members of
+	// this workspace (deactivated ones included) still hold the role.
+	role_in_use: (p, t) => {
+		const count = p.count;
+		return typeof count === 'number' && Number.isInteger(count) && count > 0
+			? t('refusal.roleInUse', { count })
+			: null;
+	},
 	// `api/tax.py` — a 1099 understated by payments with no US-dollar figure
 	// on record. Counts only, never an amount in another currency.
 	tax_1099_vendor_unconverted: (p, t) => {
@@ -1062,7 +1100,11 @@ const BUILDERS: Record<string, Builder> = {
 	// string (`?email=`) included; the sentence names only its host, which is
 	// readable, and leaves the link itself to a button (the login page renders
 	// one under the text). A URL that is not a plain http(s) one names nothing.
+	// With several workspaces the password opens (`params.workspaces`, #614
+	// Phase 4, decisions §718) the sentence introduces the list the login
+	// page renders under it, each a link to that workspace's own sign-in page.
 	wrong_workspace: (p, t) => {
+		if (pickerWorkspaces(p).length > 0) return t('refusal.wrongWorkspaceChoose');
 		const url = ownWorkspaceSignInUrl(p);
 		return url
 			? t('refusal.wrongWorkspace', { workspace: new URL(url).host })
@@ -1075,6 +1117,38 @@ const BUILDERS: Record<string, Builder> = {
 	// password reset, delete, erasure, SSO re-link) on an account other
 	// workspaces share (#614, decisions §698).
 	account_shared_with_other_workspaces: fixed('refusal.accountSharedWithOtherWorkspaces'),
+	// `services/memberships.py::MEMBERSHIP_ENDED` — a write to the membership's
+	// own settings (notification preferences, push devices, out of office)
+	// from a session whose membership ended meanwhile (#614 Phase 5).
+	membership_ended: fixed('refusal.membershipEnded'),
+	// `api/auth.py::ACCOUNT_PROOF_REQUIRED` — "sign out everywhere" asked of a
+	// session the account's own password did not establish (decisions
+	// §721); the person's own export and erasure answer it too.
+	account_proof_required: fixed('refusal.accountProofRequired'),
+	// `api/auth.py::MFA_ENROLL_SIGN_IN_AGAIN` — a first second factor asked
+	// for by a session that has not answered the mailed sign-in code, on an
+	// account a second factor is required of.
+	mfa_enroll_sign_in_again: fixed('refusal.mfaEnrollSignInAgain'),
+	// `api/account_privacy.py` — the person's own export and erasure (#614
+	// Phase 5). The profile card lists an erasure's blockers itself
+	// (`params.blockers`); this is the sentence for anywhere else.
+	account_erasure_blocked: fixed('refusal.accountErasureBlocked'),
+	account_export_unrecorded: fixed('refusal.accountExportUnrecorded'),
+	// `api/privacy.py::ERASURE_LAST_ADMIN` — an admin's erasure of the
+	// workspace's last active admin.
+	erasure_last_admin: fixed('refusal.erasureLastAdmin'),
+	// `api/refusals.py::ERASURE_OPEN_RECORDS` / `USER_DELETE_OPEN_RECORDS` — an
+	// erasure or a delete of someone open records still name (decisions §754).
+	// `params.holds` is `{kind: count}`; the sentence lists what it can state
+	// and always says the way out (deactivate now, remove once settled).
+	// `api/refusals.py::MEMBERSHIP_LEAVE_OPEN_RECORDS` — leaving a workspace
+	// whose open records still name the person.
+	membership_leave_open_records: fixed('refusal.membershipLeaveOpenRecords'),
+	erasure_open_records: openRecords('refusal.erasureOpenRecords', 'refusal.erasureOpenRecordsNoList'),
+	user_delete_open_records: openRecords(
+		'refusal.userDeleteOpenRecords',
+		'refusal.userDeleteOpenRecordsNoList'
+	),
 	// `api/signup.py::_refuse_if_email_has_account` — a verified signup for an
 	// address that already has an account; the link is that account's own
 	// sign-in page (decisions §292).

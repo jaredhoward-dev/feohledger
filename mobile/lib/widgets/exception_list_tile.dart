@@ -60,6 +60,11 @@ class ExceptionListTile extends StatelessWidget {
       label: _semanticLabel(l),
       button: onTap != null,
       selected: selected,
+      // The row's tap rides on the labelled node itself: excludeSemantics
+      // drops the ListTile's own action, so without it the row would be a
+      // named "button" that does nothing for TalkBack (#846).
+      onTap: onTap,
+      onLongPress: onLongPress,
       excludeSemantics: true,
       child: ListTile(
         contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),

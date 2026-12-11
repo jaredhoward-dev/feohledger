@@ -1,0 +1,734 @@
+"""Open records that still need a person's account id to stay what it is
+(``docs/decisions.md`` §754).
+
+Every segregation-of-duties rule in a workspace compares the ACTING account's
+id with an id an earlier act left on a row: who uploaded an invoice, who
+counted a delivery in, who raised a flag, who created a payment run. That only
+works while one person keeps one id. Two acts break it:
+
+* deleting a member whose account only this workspace uses deletes the account
+  row (``api/admin._delete_member``);
+* erasing such a member, or the person deleting their own account, tombstones
+  it for good (``services/privacy_erasure.erase_user``).
+
+Either way, adding the same address again creates a NEW account id, which
+appears in none of those sets, so the person could approve the invoice they
+uploaded. This module answers the one question both acts ask first: **does any
+record still open name this person in a set a second person must act
+against?** While one does, the delete and the erasure are refused; the
+workspace deactivates the member instead (which keeps the id and ends access
+at once) and the erasure goes through when the records are settled.
+
+**Every set is read through the function that owns it**, never by restating
+its columns, so a member added to a set is covered here the day it is added:
+``approval_chain.implicated_actors`` / ``approver_ids`` /
+``receipt_recorders_by_invoice`` / ``inspection_recorders_by_invoice`` for an
+invoice, ``exception_lifecycle.segregation_refusal`` for a flag,
+``payment_controls.run_segregation_violated`` for a payment run, and so on
+(:data:`CONSULTED`). ``tests/test_segregation_holds_guard.py`` fails when a
+segregation refusal code or a person-naming tenant column exists that this
+module has not been told about.
+
+**"Open" is derived from each record's own state machine**, not listed: an
+invoice is open in every status that is not settled
+(:data:`LIVE_INVOICE_STATUSES`), a requisition in every status its approval is
+still reachable from, a payment run while any segregated action on it is.
+
+**Opt-outs are not read.** A workspace can switch a segregation rule off
+(``require_segregation: false`` on an approval step,
+``settings.exceptions.require_segregation``,
+``settings.payments.require_run_segregation``) and switch it back on the next
+day; the id has to be there when it does.
+
+The same pass counts the in-flight work that would be stranded rather than
+freed (an invoice or approval step assigned to the person, a named-approver
+seat on an invoice still awaiting approval, an active workflow that names
+them), which ``DELETE /api/admin/users/{id}`` always refused and erasure did
+not.
+
+**A standing reference holds while its owning row is live.** Some ids are
+not yet on any open record but will be stamped onto the next one a live row
+produces: a recurring template stamps its author and material editors onto
+every invoice it generates, and an intake request carries its requester and
+editors onto the requisition it is converted to. Those hold for as long as
+the template can still generate (it has not been ended) and the intake can
+still be converted, and not a day longer: ending or deleting the template, or
+converting, cancelling or deleting the intake, releases the person
+(``docs/decisions.md`` §767).
+
+Reads only, on its own short session on the workspace's database: it is
+called before a destructive act and must neither see nor disturb the caller's
+open transaction. The invoice pass is batched; the other passes read only
+rows in a pending state (open flags, unfinished runs, undecided requests),
+which a workspace holds few of. An erasure calls it while it holds the
+account's row lock, so the lock is held for the length of the scan.
+"""
+
+from __future__ import annotations
+
+import uuid
+from collections import Counter
+from collections.abc import Collection, Iterable, Mapping
+from types import SimpleNamespace
+
+from sqlalchemy import select, text
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import selectinload
+
+from app.database import get_tenant_engine
+from app.models.invoice_status import OPEN_AP_STATUSES, SETTLED_STATUSES, InvoiceStatus
+
+#: An invoice a decision or a payment can still be made on: every status that
+#: is not settled. ``paid`` is settled though not terminal (a void takes it
+#: back to ``approved``); that edge is the one way back in, pinned by the
+#: guard test and recorded in ``docs/known-issues.md``. ``rejected`` is open:
+#: it is resubmitted from there, and nothing marks a rejection as final, so
+#: the way out for a rejected invoice nobody wants is to delete it.
+LIVE_INVOICE_STATUSES: frozenset[InvoiceStatus] = frozenset(InvoiceStatus) - frozenset(
+    SETTLED_STATUSES
+)
+
+#: Where a named-approver seat can still strand the invoice: before an
+#: approval has been given and stuck (a recalled approval is back in
+#: ``ready_for_review``). Once approved, the seat has been used.
+AWAITING_APPROVAL_STATUSES: frozenset[InvoiceStatus] = LIVE_INVOICE_STATUSES - frozenset(
+    OPEN_AP_STATUSES
+)
+
+# The kinds a refusal reports, each with a count. Names a client can state in
+# the reader's language; never an id, a number or another person.
+#: Unpaid invoices the person entered, changed, approved or cleared a hold on.
+KIND_OPEN_INVOICES = "open_invoices"
+#: Unpaid invoices whose delivery or quality inspection they recorded, and
+#: deliveries or inspections they recorded on an order not yet invoiced.
+KIND_OPEN_RECEIVING = "open_receiving"
+#: Open payment holds their own action raised.
+KIND_OPEN_EXCEPTIONS = "open_exceptions"
+#: Invoices or approval steps waiting on them (assigned, or a named seat).
+KIND_OPEN_APPROVALS = "open_approvals"
+#: Active approval workflows that name them.
+KIND_WORKFLOW_APPROVER = "workflow_approver"
+#: Payment runs they created that are not finished.
+KIND_OPEN_PAYMENT_RUNS = "open_payment_runs"
+#: Their expense reports and pre-approval requests awaiting a decision.
+KIND_OPEN_EXPENSES = "open_expenses"
+#: Purchase requisitions they requested or edited, not yet approved.
+KIND_OPEN_REQUISITIONS = "open_requisitions"
+#: Vendor bank or tax changes and sanctions reviews awaiting a second person,
+#: and working supplier-portal logins they provisioned.
+KIND_OPEN_VENDOR_REVIEWS = "open_vendor_reviews"
+#: Recurring invoice templates they created or materially edited that can
+#: still generate an invoice (not ended).
+KIND_RECURRING_TEMPLATES = "recurring_templates"
+#: Intake requests they raised or edited that can still become a requisition.
+KIND_OPEN_INTAKE_REQUESTS = "open_intake_requests"
+
+#: Reporting order.
+KINDS: tuple[str, ...] = (
+    KIND_OPEN_INVOICES,
+    KIND_OPEN_RECEIVING,
+    KIND_OPEN_EXCEPTIONS,
+    KIND_OPEN_APPROVALS,
+    KIND_WORKFLOW_APPROVER,
+    KIND_OPEN_PAYMENT_RUNS,
+    KIND_OPEN_EXPENSES,
+    KIND_OPEN_REQUISITIONS,
+    KIND_OPEN_VENDOR_REVIEWS,
+    KIND_RECURRING_TEMPLATES,
+    KIND_OPEN_INTAKE_REQUESTS,
+)
+
+#: The owner of each set this module reads, as ``module:attribute`` under
+#: ``app``. The guard test resolves every entry (a rename fails there) and
+#: checks this module's source really calls it.
+CONSULTED: tuple[str, ...] = (
+    "services.approval_chain:implicated_actors",
+    "services.approval_chain:approver_ids",
+    "services.approval_chain:receipt_recorders_by_invoice",
+    "services.approval_chain:inspection_recorders_by_invoice",
+    "services.approval_chain:_invoice_po_ids",
+    "services.exception_lifecycle:segregation_refusal",
+    "services.exception_lifecycle:segregation_applies",
+    "services.payment_controls:run_segregation_violated",
+    "services.expense_controls:report_segregation_refusal",
+    "services.approval_chain:violates_segregation",
+    "services.procurement_controls:requisition_approve_refusal",
+    "services.vendor_change_controls:change_request_approve_refusal",
+    "services.sanctions_adjudication:segregation_actors",
+    "services.sanctions_adjudication:unblock_refusal",
+    "services.recurring_invoices:implicated_actor_ids",
+)
+
+#: Rows per batch of the invoice pass.
+_BATCH = 500
+
+#: A payment run nothing more can be done on. Every other status is open:
+#: never dispatched (approve, execute, record outside, export), mid-flight
+#: (resume), `submitted` with a leg still in flight (a leg that then fails makes
+#: the run `partial`, where its creator is refused the retry), `partial` and
+#: `failed` (retry), `exported` (record outside, regenerate).
+FINISHED_RUN_STATUSES: frozenset[str] = frozenset({"completed", "cancelled"})
+
+
+def _reaching(graph: Mapping, target) -> frozenset:
+    """Every state of ``graph`` (state -> successors) ``target`` is reachable
+    from, ``target`` itself excluded."""
+    found: set = set()
+    grew = True
+    while grew:
+        grew = False
+        for state, successors in graph.items():
+            if state in found or state == target:
+                continue
+            if target in successors or found & set(successors):
+                found.add(state)
+                grew = True
+    return frozenset(found)
+
+
+def _mentions(node: object, wanted: Collection[str], *, skip: Collection[str] = ()) -> set[str]:
+    """The ids of ``wanted`` that appear as a string anywhere inside a JSON
+    value, ignoring the keys in ``skip``."""
+    found: set[str] = set()
+    if isinstance(node, str):
+        if node in wanted:
+            found.add(node)
+    elif isinstance(node, Mapping):
+        for key, value in node.items():
+            if key not in skip:
+                found |= _mentions(value, wanted, skip=skip)
+    elif isinstance(node, (list, tuple)):
+        for value in node:
+            found |= _mentions(value, wanted, skip=skip)
+    return found
+
+
+class _Tally:
+    """Counts per person, per kind."""
+
+    def __init__(self, user_ids: Iterable[uuid.UUID]) -> None:
+        self.ids: dict[str, uuid.UUID] = {str(u): u for u in user_ids}
+        self.counts: dict[uuid.UUID, Counter[str]] = {u: Counter() for u in self.ids.values()}
+
+    def add(self, user_id: object, kind: str) -> None:
+        person = self.ids.get(str(user_id))
+        if person is not None:
+            self.counts[person][kind] += 1
+
+    def result(self) -> dict[uuid.UUID, dict[str, int]]:
+        return {
+            person: {kind: counts[kind] for kind in KINDS if counts[kind]}
+            for person, counts in self.counts.items()
+        }
+
+
+async def _invoices(session: AsyncSession, tally: _Tally) -> set[uuid.UUID]:
+    """Every open invoice, in batches: who shaped or approved it, who cleared
+    a hold on it, who recorded the goods it is billed against, who it is
+    assigned to and who holds a named seat on it. Returns the purchase orders
+    those invoices are billed against, which :func:`_goods_not_yet_invoiced`
+    leaves alone so nothing is counted twice."""
+    from app.models.exception import Exception as APException
+    from app.models.invoice import Invoice
+    from app.models.workflow import WorkflowInstance
+    from app.services.approval_chain import (
+        _invoice_po_ids,
+        approver_ids,
+        chain_state_of,
+        implicated_actors,
+        inspection_recorders_by_invoice,
+        receipt_recorders_by_invoice,
+    )
+    from app.services.exception_lifecycle import CLEARING_ACTIONS, RESOLUTION_STATUSES
+    from app.services.payment_gates import PAYMENT_BLOCKING_EXCEPTION_TYPES
+
+    wanted = set(tally.ids)
+    cleared = [RESOLUTION_STATUSES[verb] for verb in CLEARING_ACTIONS]
+    billed_pos: set[uuid.UUID] = set()
+    after: uuid.UUID | None = None
+    while True:
+        stmt = (
+            select(Invoice)
+            .where(Invoice.status.in_(LIVE_INVOICE_STATUSES))
+            .order_by(Invoice.id)
+            .limit(_BATCH)
+        )
+        if after is not None:
+            stmt = stmt.where(Invoice.id > after)
+        invoices = (await session.execute(stmt)).scalars().all()
+        if not invoices:
+            return billed_pos
+        ids = [inv.id for inv in invoices]
+        # The approval door's own lookup of which orders an invoice names.
+        for po_ids in (await _invoice_po_ids(session, invoices)).values():
+            billed_pos |= po_ids
+        instances = {
+            row.invoice_id: row
+            for row in (
+                await session.execute(
+                    select(WorkflowInstance).where(WorkflowInstance.invoice_id.in_(ids))
+                )
+            ).scalars()
+        }
+        receivers = await receipt_recorders_by_invoice(session, invoices)
+        inspectors = await inspection_recorders_by_invoice(session, invoices)
+        # A hold someone cleared stays cleared only while its decider is
+        # independent of the invoice (`exception_lifecycle.clearance_stands`
+        # re-asks with `decided_by_user_id`), so the decider's id is part of
+        # what the invoice's payment rests on.
+        deciders: dict[uuid.UUID, set[str]] = {}
+        for invoice_id, decider in (
+            await session.execute(
+                select(APException.invoice_id, APException.decided_by_user_id).where(
+                    APException.invoice_id.in_(ids),
+                    APException.status.in_(cleared),
+                    APException.exception_type.in_(PAYMENT_BLOCKING_EXCEPTION_TYPES),
+                    APException.decided_by_user_id.in_(list(tally.ids.values())),
+                )
+            )
+        ).all():
+            deciders.setdefault(invoice_id, set()).add(str(decider))
+
+        for inv in invoices:
+            instance = instances.get(inv.id)
+            shaped = (
+                implicated_actors(inv) | approver_ids(inv, instance) | deciders.get(inv.id, set())
+            )
+            for person in wanted & shaped:
+                tally.add(person, KIND_OPEN_INVOICES)
+            for person in (wanted & (receivers[inv.id] | inspectors[inv.id])) - shaped:
+                tally.add(person, KIND_OPEN_RECEIVING)
+
+            waiting: set[str] = set()
+            if inv.assigned_to_id is not None and str(inv.assigned_to_id) in wanted:
+                waiting.add(str(inv.assigned_to_id))
+            if instance is not None and inv.status in AWAITING_APPROVAL_STATUSES:
+                # A seat: named on the frozen approval step, or on a level of
+                # the chain built from it. The approvals already given are the
+                # approver set above, not a seat.
+                waiting |= _mentions(instance.steps_config_snapshot, wanted)
+                waiting |= _mentions(
+                    chain_state_of(instance.state_data), wanted, skip=("approvals", "escalations")
+                )
+            for person in waiting:
+                tally.add(person, KIND_OPEN_APPROVALS)
+        after = ids[-1]
+        session.expunge_all()
+
+
+async def _goods_not_yet_invoiced(
+    session: AsyncSession, tally: _Tally, billed_pos: set[uuid.UUID]
+) -> None:
+    """A delivery counted in, or an inspection typed in, on an order whose
+    invoice has not arrived yet. Receiving comes before invoicing in the
+    ordinary three-way order, and the invoice that follows is refused to
+    whoever recorded the goods (``approval_chain.receipt_recorders_by_invoice``
+    / ``inspection_recorders_by_invoice``), so the recorder's id is waited on
+    from the receipt, not only from the invoice.
+
+    The same rows those two functions read (hand-entered, a named recorder, a
+    receipt not cancelled), on an order that can still be billed: not
+    cancelled, voided or closed. An order an open invoice already names was
+    counted with that invoice."""
+    from sqlalchemy import func, or_
+
+    from app.models.procurement import (
+        DEAD_PO_STATUSES,
+        GR_SOURCE_MANUAL,
+        UNISSUED_PO_STATUS,
+        GoodsReceipt,
+        PurchaseOrder,
+    )
+    from app.models.quality_inspection import INSPECTION_SOURCE_MANUAL, QualityInspection
+    from app.services.po_matching import CANCELLED_GR_STATUSES
+
+    people = list(tally.ids.values())
+    # An order the ERP has not issued yet can still be issued and billed.
+    over = set(DEAD_PO_STATUSES) - {UNISSUED_PO_STATUS}
+    billable = select(PurchaseOrder.id).where(PurchaseOrder.status.notin_(over))
+    live_receipt = func.lower(func.coalesce(GoodsReceipt.status, "")).notin_(CANCELLED_GR_STATUSES)
+
+    receipts = (
+        await session.execute(
+            select(GoodsReceipt.po_id, GoodsReceipt.recorded_by_user_id).where(
+                GoodsReceipt.source == GR_SOURCE_MANUAL,
+                GoodsReceipt.recorded_by_user_id.in_(people),
+                live_receipt,
+                GoodsReceipt.po_id.in_(billable),
+            )
+        )
+    ).all()
+    on_live_receipt = select(GoodsReceipt.id).where(live_receipt, GoodsReceipt.po_id.in_(billable))
+    inspections = (
+        await session.execute(
+            select(
+                func.coalesce(QualityInspection.po_id, GoodsReceipt.po_id),
+                QualityInspection.recorded_by_user_id,
+            )
+            .outerjoin(GoodsReceipt, GoodsReceipt.id == QualityInspection.gr_id)
+            .where(
+                QualityInspection.source == INSPECTION_SOURCE_MANUAL,
+                QualityInspection.recorded_by_user_id.in_(people),
+                or_(
+                    QualityInspection.gr_id.in_(on_live_receipt),
+                    QualityInspection.gr_id.is_(None) & QualityInspection.po_id.in_(billable),
+                ),
+            )
+        )
+    ).all()
+    for po_id, recorder in (*receipts, *inspections):
+        if po_id not in billed_pos:
+            tally.add(recorder, KIND_OPEN_RECEIVING)
+
+
+async def _in_flight(session: AsyncSession, tally: _Tally) -> None:
+    """Work that would be stranded: approval steps not yet completed that are
+    (or were, before an escalation) assigned to the person, and active
+    workflow definitions that name them. Invoice assignments and seats are
+    counted in the invoice pass."""
+    for person in tally.ids.values():
+        steps = await session.execute(
+            text(
+                "SELECT COUNT(*) FROM workflow_steps "
+                "WHERE (assigned_to = :uid OR original_assigned_to = :uid) "
+                "AND completed_at IS NULL"
+            ),
+            {"uid": person},
+        )
+        for _ in range(int(steps.scalar() or 0)):
+            tally.add(person, KIND_OPEN_APPROVALS)
+        # The id can sit at step.config.approver_ids or inside
+        # step.config.approval_chain[].approver_ids; a text match covers both,
+        # and a UUID does not occur by accident.
+        definitions = await session.execute(
+            text(
+                "SELECT COUNT(*) FROM workflow_definitions "
+                "WHERE is_active = true AND steps_config::text LIKE :pattern"
+            ),
+            {"pattern": f"%{person}%"},
+        )
+        for _ in range(int(definitions.scalar() or 0)):
+            tally.add(person, KIND_WORKFLOW_APPROVER)
+
+
+async def _exceptions(session: AsyncSession, tally: _Tally) -> None:
+    """Open or escalated payment-blocking flags the person may not clear for a
+    reason of the flag's own (its raiser). A flag they are barred from through
+    its invoice is already held by that invoice."""
+    from app.models.exception import Exception as APException
+    from app.services.exception_lifecycle import (
+        ACTIONABLE_STATUSES,
+        segregation_applies,
+        segregation_refusal,
+    )
+
+    rows = (
+        (
+            await session.execute(
+                select(APException).where(APException.status.in_(ACTIONABLE_STATUSES))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for row in rows:
+        if not segregation_applies(row, action="resolve", org_settings=None):
+            continue
+        for person in tally.ids.values():
+            if segregation_refusal(row, None, person, action="resolve", org_settings=None):
+                tally.add(person, KIND_OPEN_EXCEPTIONS)
+    session.expunge_all()
+
+
+async def _payment_runs(session: AsyncSession, tally: _Tally) -> None:
+    """Payment runs that are not finished, by creator."""
+    from app.models.payment import PaymentRun
+    from app.services.payment_controls import run_segregation_violated
+
+    runs = (
+        (
+            await session.execute(
+                select(PaymentRun).where(PaymentRun.status.notin_(FINISHED_RUN_STATUSES))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for run in runs:
+        for person in tally.ids.values():
+            if run_segregation_violated(run.initiated_by, person, None):
+                tally.add(person, KIND_OPEN_PAYMENT_RUNS)
+    session.expunge_all()
+
+
+async def _expenses(session: AsyncSession, tally: _Tally) -> None:
+    """Submitted expense reports (owner and line authors) and pending
+    pre-approval requests (requester)."""
+    from app.models.expense import (
+        ExpensePreapproval,
+        ExpenseReport,
+        ExpenseReportStatus,
+        PreapprovalStatus,
+    )
+    from app.services.approval_chain import violates_segregation
+    from app.services.expense_controls import report_segregation_refusal
+
+    reports = (
+        (
+            await session.execute(
+                select(ExpenseReport)
+                .where(ExpenseReport.status == ExpenseReportStatus.submitted)
+                .options(selectinload(ExpenseReport.expenses))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for report in reports:
+        for person in tally.ids.values():
+            if report_segregation_refusal(report, person) is not None:
+                tally.add(person, KIND_OPEN_EXPENSES)
+    requests = (
+        (
+            await session.execute(
+                select(ExpensePreapproval).where(
+                    ExpensePreapproval.status == PreapprovalStatus.pending
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for request in requests:
+        # The shape `api/expense_preapprovals._decide` hands the shared rule.
+        subject = SimpleNamespace(
+            uploaded_by_id=request.requester_user_id, segregation_actor_ids=None
+        )
+        for person in tally.ids.values():
+            if violates_segregation(subject, person, {}):
+                tally.add(person, KIND_OPEN_EXPENSES)
+    session.expunge_all()
+
+
+async def _requisitions(session: AsyncSession, tally: _Tally) -> None:
+    """Requisitions an approval is still reachable for, by requester and
+    material editors: the approval door's own refusal, asked as if the row had
+    reached it."""
+    from app.models.procurement import PurchaseRequisition, RequisitionStatus
+    from app.services import requisition_service
+    from app.services.procurement_controls import (
+        REQUISITION_APPROVAL_SEGREGATION,
+        requisition_approve_refusal,
+    )
+
+    live = _reaching(requisition_service.VALID_TRANSITIONS, RequisitionStatus.approved)
+    rows = (
+        (
+            await session.execute(
+                select(PurchaseRequisition).where(PurchaseRequisition.status.in_(live))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for row in rows:
+        at_the_door = SimpleNamespace(
+            status=RequisitionStatus.pending_approval,
+            requester_user_id=row.requester_user_id,
+            material_editor_ids=row.material_editor_ids,
+        )
+        for person in tally.ids.values():
+            refusal = requisition_approve_refusal(at_the_door, person)
+            if refusal is not None and refusal.code == REQUISITION_APPROVAL_SEGREGATION:
+                tally.add(person, KIND_OPEN_REQUISITIONS)
+    session.expunge_all()
+
+
+async def _recurring_templates(session: AsyncSession, tally: _Tally) -> None:
+    """Recurring templates that can still generate an invoice, by author and
+    material editors: the ids the generator stamps onto each invoice
+    (``recurring_invoices.implicated_actor_ids``, with nobody generating by
+    hand, which is the set the scheduled sweep writes).
+
+    A template can generate in every status but ``ended``: an active one on
+    its schedule, a paused one once resumed or by hand ("generate now").
+    Ending or deleting it is the way out, and anyone who can manage templates
+    can then set it up again under their own name."""
+    from app.models.recurring_invoice import STATUS_ENDED, RecurringInvoiceTemplate
+    from app.services.recurring_invoices import implicated_actor_ids
+
+    templates = (
+        (
+            await session.execute(
+                select(RecurringInvoiceTemplate).where(
+                    RecurringInvoiceTemplate.status != STATUS_ENDED
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for template in templates:
+        for person in implicated_actor_ids(template, uploader_id=None) or ():
+            tally.add(person, KIND_RECURRING_TEMPLATES)
+    session.expunge_all()
+
+
+async def _intake_requests(session: AsyncSession, tally: _Tally) -> None:
+    """Intake requests that can still be converted, by requester and material
+    editors. The requisition a conversion creates takes both from the intake
+    (``intake_service.convert_intake_to_requisition``), so the question is the
+    requisition approval door's own, asked of the intake as if it had already
+    become one."""
+    from app.models.procurement import IntakeRequest, IntakeStatus, RequisitionStatus
+    from app.services import intake_service
+    from app.services.procurement_controls import (
+        REQUISITION_APPROVAL_SEGREGATION,
+        requisition_approve_refusal,
+    )
+
+    live = _reaching(intake_service.VALID_TRANSITIONS, IntakeStatus.converted)
+    rows = (
+        (await session.execute(select(IntakeRequest).where(IntakeRequest.status.in_(live))))
+        .scalars()
+        .all()
+    )
+    for row in rows:
+        once_converted = SimpleNamespace(
+            status=RequisitionStatus.pending_approval,
+            requester_user_id=row.requester_user_id,
+            material_editor_ids=row.material_editor_ids,
+        )
+        for person in tally.ids.values():
+            refusal = requisition_approve_refusal(once_converted, person)
+            if refusal is not None and refusal.code == REQUISITION_APPROVAL_SEGREGATION:
+                tally.add(person, KIND_OPEN_INTAKE_REQUESTS)
+    session.expunge_all()
+
+
+async def _vendor_reviews(session: AsyncSession, tally: _Tally) -> None:
+    """Vendor decisions that take a second person: a pending bank or tax
+    change the person staged (themselves, or through a portal login they
+    provisioned), a sanctions screen awaiting adjudication on a vendor they
+    onboarded or whose bank details they put in place, and a blocked vendor
+    whose match they adjudicated."""
+    from fastapi import status as http_status
+
+    from app.models.vendor import Vendor
+    from app.models.vendor_change_request import VendorChangeRequest
+    from app.services.sanctions_adjudication import (
+        ADJUDICABLE_SCREENING_STATUSES,
+        load_contexts,
+        segregation_actors,
+        unblock_refusal,
+    )
+    from app.services.vendor_change_controls import change_request_approve_refusal
+
+    requests = (
+        (
+            await session.execute(
+                select(VendorChangeRequest).where(VendorChangeRequest.status == "pending")
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for request in requests:
+        for person in tally.ids.values():
+            refusal = change_request_approve_refusal(request, person)
+            # Pending, so the only refusals left are the two segregation ones.
+            if refusal is not None and refusal.http_status == http_status.HTTP_403_FORBIDDEN:
+                tally.add(person, KIND_OPEN_VENDOR_REVIEWS)
+
+    flagged = (
+        (
+            await session.execute(
+                select(Vendor).where(Vendor.screening_status.in_(ADJUDICABLE_SCREENING_STATUSES))
+            )
+        )
+        .scalars()
+        .all()
+    )
+    # A working supplier-portal login the person provisioned (invited, or
+    # reset the password of): every bank or tax change it stages from now on
+    # carries their id as the one who may not approve it
+    # (`requester_provisioned_by_user_id`). Ended in one act by anyone else:
+    # deactivate the login, or reset its password, which re-stamps it.
+    from app.models.vendor_user import VendorUser
+
+    for provisioner in (
+        await session.execute(
+            select(VendorUser.provisioned_by_user_id).where(
+                VendorUser.is_active.is_(True),
+                VendorUser.provisioned_by_user_id.in_(list(tally.ids.values())),
+            )
+        )
+    ).scalars():
+        tally.add(provisioner, KIND_OPEN_VENDOR_REVIEWS)
+
+    contexts = await load_contexts(session, flagged)
+    for vendor in flagged:
+        # Awaiting adjudication: no false-positive stamp covers the stored
+        # screen yet. Asked of the set itself, not of `adjudicate_refusal`,
+        # whose earlier answers (no screen stored, a newer screen) describe
+        # this moment only: the next screen reopens the decision.
+        barred = (
+            await segregation_actors(session, vendor)
+            if contexts[vendor.id].pointer is None
+            else set()
+        )
+        for person in tally.ids.values():
+            if person in barred:
+                tally.add(person, KIND_OPEN_VENDOR_REVIEWS)
+            elif vendor.payments_blocked and await unblock_refusal(session, vendor, person):
+                tally.add(person, KIND_OPEN_VENDOR_REVIEWS)
+    session.expunge_all()
+
+
+async def open_records(
+    db_name: str, user_ids: Collection[uuid.UUID]
+) -> dict[uuid.UUID, dict[str, int]]:
+    """What still holds each of ``user_ids`` in the workspace whose database
+    is ``db_name``: ``{user_id: {kind: count}}``, kinds in :data:`KINDS` order,
+    zero counts left out, so an empty mapping means nothing holds the person.
+    """
+    tally = _Tally(user_ids)
+    if not tally.ids:
+        return {}
+    factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
+    async with factory() as session:
+        billed_pos = await _invoices(session, tally)
+        await _goods_not_yet_invoiced(session, tally, billed_pos)
+        await _in_flight(session, tally)
+        await _exceptions(session, tally)
+        await _payment_runs(session, tally)
+        await _expenses(session, tally)
+        await _requisitions(session, tally)
+        await _vendor_reviews(session, tally)
+        await _recurring_templates(session, tally)
+        await _intake_requests(session, tally)
+    return tally.result()
+
+
+async def open_records_for(db_name: str, user_id: uuid.UUID) -> dict[str, int]:
+    """:func:`open_records` for one person."""
+    return (await open_records(db_name, [user_id]))[user_id]
+
+
+class HeldByOpenRecords(Exception):
+    """The delete or erasure would retire an account id that open records
+    still rest on. ``holds`` is ``{kind: count}`` for the workspace acting.
+    ``elsewhere`` lists the same for other workspaces whose records rest on
+    the id, as ``(organization_id, name, slug, db_name, holds)``: only the
+    person's own request reads it, and only the person is told. The routes
+    turn it into their coded 409 (``api/refusals``)."""
+
+    def __init__(
+        self,
+        holds: dict[str, int],
+        *,
+        elsewhere: list[tuple[uuid.UUID, str, str, str, dict[str, int]]] | None = None,
+    ) -> None:
+        self.holds = dict(holds)
+        self.elsewhere = list(elsewhere or [])
+        super().__init__("open records still rest on this account id")

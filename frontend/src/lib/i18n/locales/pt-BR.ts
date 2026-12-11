@@ -425,8 +425,6 @@ export const messages = {
 	'authRefusal.delegationDelegateCannotApprove': "Esse colega não pode aprovar faturas, então as aprovações enviadas a ele nunca poderiam ser tratadas. Escolha alguém que possa.",
 
 	'profile.sessions.heading': 'Dispositivos conectados',
-	'profile.sessions.hint':
-		'Todos os navegadores e aplicativos conectados à sua conta neste momento. Se você não reconhecer algum — ou entrou em um dispositivo que não tem mais — desconecte-o aqui. Ele para de funcionar imediatamente.',
 	'profile.sessions.loadFailed':
 		'Não foi possível carregar suas sessões, então não podemos dizer o que está conectado agora.',
 	'profile.sessions.unknownDevice': 'Dispositivo não reconhecido',
@@ -435,10 +433,9 @@ export const messages = {
 	'profile.sessions.lastRenewed': "Última renovação em {date}",
 	'profile.sessions.signOut': 'Desconectar',
 	'profile.sessions.confirmSignOut': 'Confirmar a desconexão',
-	'profile.sessions.signOutOthers': 'Desconectar em todos os outros lugares',
+	'profile.sessions.signOutOthers': "Desconectar as outras sessões deste espaço de trabalho",
 	'profile.sessions.confirmSignOutOthers':
 		'Confirmar — desconectar {n, plural, one {# outra sessão} other {# outras sessões}}',
-	'profile.sessions.none': 'Nenhuma outra sessão está conectada.',
 	'profile.sessions.revoked': 'Dispositivo desconectado',
 	'profile.sessions.revokeFailed': 'Não foi possível desconectar esse dispositivo',
 	'profile.sessions.revokedOthers':
@@ -3735,6 +3732,7 @@ export const messages = {
 	'auth.login.signedOutIdle': "Você foi desconectado após um período de inatividade. Entre para continuar de onde parou.",
 	'auth.login.workspaceClosed': "Este espaço de trabalho foi encerrado. As contas que pertenciam somente a ele foram excluídas, então seus endereços de e-mail podem ser usados novamente. As contas que também pertencem a outro espaço de trabalho continuam funcionando nele.",
 	'auth.login.leftWorkspace': "Você saiu deste espaço de trabalho. Sua conta e seus outros espaços de trabalho não mudaram: entre em um deles pelo endereço dele. O link abaixo envia por e-mail os endereços dos seus espaços de trabalho.",
+	'auth.login.accountDeleted': "Sua conta foi excluída.",
 	'auth.login.storageBlocked': "Seu navegador está impedindo que este site armazene dados, por isso você não consegue permanecer conectado. Permita os dados de sites (cookies e armazenamento do site) para este site nas configurações do navegador e recarregue a página.",
 	'auth.login.goToOwnWorkspace': "Ir para a página de login do seu espaço de trabalho",
 	'auth.login.devAccounts.heading': 'Contas de desenvolvimento',
@@ -5752,4 +5750,5 @@ export const messages = {
 	'supplierChat.error.reopen': "Não foi possível reabrir a conversa",
 	'supplierChat.error.download': "Falha no download",
 	'stepUpPrompt.hint.configDiscard': "Descartar uma configuração suspensa exige um segundo fator. Digite um código atual do seu aplicativo autenticador ou use uma chave de acesso registrada.",
+	'payments.cards.generateLoadFailed': "Não foi possível carregar o formulário de cartões. Verifique sua conexão e tente novamente.",
 } satisfies Messages;

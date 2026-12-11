@@ -477,7 +477,6 @@ async def test_enroll_and_disable_mfa_write_audit_actions():
         read_pending_totp_secret=AsyncMock(return_value=secret),
         verify_totp=AsyncMock(return_value=True),
         clear_pending_totp_secret=AsyncMock(),
-        org_requires_mfa=lambda _s: False,
         SEED_USER=real_mfa.SEED_USER,
         seal_totp_seed=real_mfa.seal_totp_seed,
     )
@@ -492,6 +491,8 @@ async def test_enroll_and_disable_mfa_write_audit_actions():
         _patch.object(auth_mod, "_relying_party", AsyncMock(return_value=None)),
         _patch.object(auth_mod, "_throttle_step_up", AsyncMock()),
         _patch.object(auth_mod, "_step_up_satisfied", AsyncMock(return_value=True)),
+        # No workspace of the account requires a second factor.
+        _patch.object(auth_mod, "account_requires_second_factor", AsyncMock(return_value=False)),
         _patch.object(auth_mod.settings, "mfa_enabled", True),
     ):
         await auth_mod.enroll_mfa_verify(MFAEnrollVerifyRequest(code="123456"), user, db)

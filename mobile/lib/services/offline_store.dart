@@ -234,12 +234,18 @@ class OfflineStore {
     required T Function(dynamic json) fromCache,
     required dynamic Function(T data) toCache,
   }) async {
+    // The session the request was made under. A response that lands after
+    // that session ended (sign-out, a workspace switch) is not the next
+    // session's: writing it would file one workspace's rows under another's
+    // namespace, and falling back to the cache would read the wrong one.
+    final scope = _scopePrefix;
     try {
       final data = await fetch();
-      await put(key, toCache(data));
+      if (_scopePrefix == scope) await put(key, toCache(data));
       return (data: data, fromCache: false);
     } catch (e) {
-      debugPrint('[offline] Fetch failed, trying cache: $e');
+      if (_scopePrefix != scope) rethrow;
+      debugPrint('[offline] Fetch failed, trying cache: ${e.runtimeType}');
       final cached = await get(key);
       if (cached != null) {
         debugPrint('[offline] Serving cached copy');

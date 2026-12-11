@@ -8,8 +8,23 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
 
 
 **Done:**
-- Login with tenant selection
-- Dashboard (KPIs, aging buckets, top vendors). The upcoming-payments total
+- Login with tenant selection (and a workspace switcher for an account in several: see the navigation shell below)
+- Home tab (`dashboard_screen.dart`): a **"Needs you" list that jumps to the
+  work** — invoices to approve (the approvals queue's `pendingTotal`, for
+  `invoice.approve`) → the Approvals tab on To approve; open exceptions (the
+  `/exceptions/summary` tally, admin / AP manager) → Approvals on Exceptions;
+  invoices overdue (`overdue_count`) → the Invoices tab on its Overdue view.
+  Each row is left out when the role cannot open its page or its count is
+  zero; with no rows it says "Nothing needs you right now" only when every
+  count was read. Then **totals as full-width rows** (due in the next 7 days,
+  overdue — one figure per currency), owed by age as a bar + legend over the
+  API's five bands (61–90 days was previously dropped), the cash-flow forecast
+  row (CFO / admin), the book total and top vendors. Gaps, for want of a
+  backend figure: the approvals row has no money total (no aggregate over the
+  `awaiting_my_decision` queue), the overdue row no "oldest is N days late"
+  (no oldest-overdue figure on `/api/dashboard`), and the exceptions row does
+  not say how many hold a payment (`/exceptions/summary` has no
+  payment-blocking count). The upcoming-payments total
   (`DashboardData.upcoming.totalAmount`) reads the backend's server-computed
   `upcoming_total_amount` field directly — it is never folded from the
   `upcoming_payments` list on-device, mirroring the payment-queue and
@@ -17,27 +32,27 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   **Every reporting-currency rollup it renders discloses its
   `unconverted_count`** — invoices with no rate into the reporting currency,
   added at FACE value rather than dropped — beside the figure it touches, via
-  the shared `PartialConversionNote`: one line per money KPI
-  (`reporting.unconverted_count` for Total Invoices,
-  `upcoming_unconverted_count` for Upcoming), one for the aging band set
+  the shared `PartialConversionNote`: one line per money total
+  (`reporting.unconverted_count` for All invoices,
+  `upcoming_unconverted_count` for the legacy Upcoming row), one for the aging band set
   (`aging_reporting.unconverted_count`, a single count by the API's design),
   and one for the top-five vendor ranking (the sum over the rows it renders)
   with each affected row's subtitle naming its own count. Nothing renders at
   zero. The monthly trend's per-bar count is not read, because mobile draws no
-  trend. **Overdue and Upcoming are whole-book counts, never read off the
+  trend. **Overdue and due soon are whole-book counts, never read off the
   `upcoming_payments` list** (the server caps it at ten rows, overdue first):
-  the Overdue card reads `overdue_count` / `overdue_total`, the Upcoming card
-  `due_soon_count` / `due_soon_total` (due today through seven days out), each
-  money line one compact figure per currency in the invoices' own code
-  (`€1K · $2.1K`, `DueRollup`), summed on the server and converting nothing. A
-  payload (or offline cache) predating those fields shows no Overdue card and
-  the legacy Upcoming figure, never a `0` nobody reported. **Tapping the Overdue
-  card opens the Invoices tab on its Overdue quick view** (`HomeScreen` passes
-  `DashboardScreen.onShowOverdue` → `InvoiceStore.showOverdue`), which reads
-  `GET /api/invoices?overdue=true`, the same `services/open_ap_due` set the
-  count reads, with every other filter cleared so the list holds exactly the
-  invoices counted. The card is a button to a screen reader, with a hint
-  (`dashboardOverdueOpen`); the other KPI cards stay plain figures
+  the Overdue row reads `overdue_count` / `overdue_total`, the "Due in the
+  next 7 days" row `due_soon_count` / `due_soon_total` (due today through
+  seven days out), each one full figure per currency in the invoices' own
+  code, stacked (`DueRollup`), summed on the server and converting nothing. A
+  payload (or offline cache) predating those fields shows no Overdue row and
+  the legacy Upcoming figure, never a `0` nobody reported. **Tapping the
+  overdue "Needs you" row opens the Invoices tab on its Overdue quick view**
+  (`HomeScreen` passes `DashboardScreen.onShowOverdue` →
+  `InvoiceStore.showOverdue`), which reads `GET /api/invoices?overdue=true`,
+  the same `services/open_ap_due` set the count reads, with every other filter
+  cleared so the list holds exactly the invoices counted. Each jump row is one
+  button to a screen reader; the total rows stay plain figures
 - Invoice list with search + status filter chips, plus an **Overdue** quick-view chip (`InvoiceStore.setOverdueOnly`, `overdue=true`): owed and past due across statuses, so it and a status chip are mutually exclusive; search and advanced filters still narrow it, and it caches under its own offline key
 - Advanced search — `AdvancedSearchSheet` (app-bar `tune` action; a dot badge marks an active advanced filter) filters the list by vendor, PO number, amount range and due-date range via `InvoiceStore.setFilters` → `GET /api/invoices` (`vendor` / `po_number` / `amount_min` / `amount_max` / `due_date_from` / `due_date_to`). Seeded from the live filters; validates min ≤ max + plain-decimal amounts; Apply / Clear / dismiss. The advanced filters compose with the quick status chips + search box (all carried into the same request + offline cache key)
 - Invoice detail with approve/reject
@@ -64,7 +79,7 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   error states. The web-only remainder is document upload + the file
   repository, renewal, and contract-based PO creation
 - Payment history list — a payment held for compliance review reads "Compliance Hold", not Pending, and a failed or held payment states why from its coded `failure_code` (`paymentFailureLabel`, an unknown code reads as "Failed (no further detail)"); the free-text `failure_reason` is never parsed (it can name a person, decisions §669). The Runs tab labels a submitted run whose only undecided payments are held "Held for review" and appends "N held for compliance review" to any run with holds (`payments_held`); releasing or dismissing a hold stays on the web
-- Predictive cash-flow forecast (CFO/admin) — `CashFlowScreen` + `CashFlowStore` combine `GET /api/analytics/cashflow_forecast` + `GET /api/analytics/cash_position` (same `horizon_days` + `granularity` so the two legs line up). A KPI summary (opening balance + its source, projected end balance — red when a breach is projected, total committed vs pending outflow over the horizon), a low-balance alert banner when the cash position breaches the org's persisted threshold (names the worst period + shortfall), a per-period forecast list (scheduled / committed / pending + invoice count) and a running cash-position list (period closing balance, breached rows flagged red). 30 / 60 / 90-day horizon chips (`CashFlowStore.setHorizon`), pull-to-refresh, loading / error (Retry) / empty states. Reached from the `CashFlowButton` Dashboard app-bar action (CFO/admin only). **Money is rendered from server-supplied display strings — the device never does float arithmetic on currency** (every total, opening/closing balance and shortfall is server-computed; mirrors the payment-queue invariant). Both legs' `unconverted_count` — commitments projected at FACE value for want of a rate into the reporting currency — is disclosed in its own section: `totals.unconverted_count` above the forecast rows (naming the committed / pending KPI totals it also touches), `cash_position.unconverted_count` above the running balance (naming the projected-end KPI, which is its last period); nothing renders at zero. Not offline-cached (privileged, fast-moving CFO read)
+- Predictive cash-flow forecast (CFO/admin) — `CashFlowScreen` + `CashFlowStore` combine `GET /api/analytics/cashflow_forecast` + `GET /api/analytics/cash_position` (same `horizon_days` + `granularity` so the two legs line up). A KPI summary (opening balance + its source, projected end balance — red when a breach is projected, total committed vs pending outflow over the horizon), a low-balance alert banner when the cash position breaches the org's persisted threshold (names the worst period + shortfall), a per-period forecast list (scheduled / committed / pending + invoice count) and a running cash-position list (period closing balance, breached rows flagged red). 30 / 60 / 90-day horizon chips (`CashFlowStore.setHorizon`), pull-to-refresh, loading / error (Retry) / empty states. Reached from the Home tab's "Cash flow forecast" row (CFO/admin only). **Money is rendered from server-supplied display strings — the device never does float arithmetic on currency** (every total, opening/closing balance and shortfall is server-computed; mirrors the payment-queue invariant). Both legs' `unconverted_count` — commitments projected at FACE value for want of a rate into the reporting currency — is disclosed in its own section: `totals.unconverted_count` above the forecast rows (naming the committed / pending KPI totals it also touches), `cash_position.unconverted_count` above the running balance (naming the projected-end KPI, which is its last period); nothing renders at zero. Not offline-cached (privileged, fast-moving CFO read)
 - Vendor management — `VendorsScreen` + `VendorStore` over `GET /api/vendors` with status filters + search; verify / reject a vendor via swipe (verify ⟶ / reject ⟵) or the action sheet, and an ERP-sync app-bar action (`POST /api/vendors/sync-erp`). Verify / Reject are offered from each row's `status_actions` (`vendor_status_actions`: `vendor.manage`, then the one status table the endpoints refuse from), never a role or status check in the app — so an active vendor offers Reject, as the server accepts. `role_not_permitted` or `vendor_status_not_allowed` hides an action, any other refusal shows it disabled in the sheet with its reason, a row with no verdict offers nothing, and a swipe goes only in an accepted direction; the verdicts ride the offline cache. Read is admin/ap_manager/cfo; the ERP sync stays gated to admin/ap_manager (mirrors `require_roles`). Offline-cached list
 - Payment queue + runs — `PaymentQueueScreen` + `PaymentQueueStore`. Queue tab lists approved invoices (`GET /api/payments/queue`), each row a checkbox + per-row method picker; the selection creates a draft run (`POST /api/payments/runs`). A row the backend marks `blocked` (an unresolved payment-blocking exception, a vendor that is not verified and active, fully covered by applied credit memos, or its ERP bill being voided right now — `erp_void_in_progress`, its own sentence rather than the generic "unresolved exception" one) is rendered but **unselectable** — its checkbox is disabled, and the localized reason is both shown on the row and carried in its merged screen-reader announcement — because one such invoice 409s the whole draft run, taking every other invoice in it down with no way to bisect. A row carrying `required_method` (a live virtual card already claims it, and `virtual_card` converges onto that card rather than opening a second outflow) is NOT blocked: it stays selectable but is **pinned** to that rail — no method picker, and the pin wins over any stored operator pick at send time. `PaymentQueueItem.isSelectable` is the single predicate; the guard is enforced in `PaymentQueueStore.toggleSelection` / `setMethod` and re-applied by `_reconcileSelection` on every fetch (live and offline-cache), not just on the checkbox. `blocked_reason` is a stable PII-free CODE, never the exception's description, so it renders only through the screen's own label map. A pin naming a rail this build cannot resolve makes the row unselectable rather than defaulting to ACH — the same fail-closed direction the backend takes when it can no longer name one converging rail. Runs tab lists runs (`GET /api/payments/runs/`) and executes / cancels drafts — each offered from the run detail's `actions.execute` / `actions.cancel` (`run_action_refusals`), never `canManagePayments` and the run's status: `role_not_permitted` or `payment_run_not_draft` hides the item, any other refusal (maker-checker, the CFO wait `payment_run_awaiting_cfo`) shows it disabled with the localized reason, and Execute additionally needs the server's execution mode to be `processor`. There is no client-side CFO pre-flight any more: the CFO wait is the execute verdict. A KPI summary bar (total paid / pending / queue / card rebates) sits above both (`GET /api/payments/summary`). CFO-approval-required runs show Execute disabled with that reason — **and a CFO can now clear it from the phone**: the run popup carries an "Approve as CFO" item A row's due date is the **effective** one (`due_date`: the payment schedule's, else the invoice's own — what `is_overdue` and the queue order read); when a schedule moved it, the row adds "rescheduled from *date*" from `own_due_date` (`PaymentQueueItem.rescheduledFrom`, date-only comparison), in its semantics label too (backend decisions §565; `test/screens/payment_queue_screen_test.dart` § a rescheduled row).
   (`POST /api/payments/runs/{id}/approve`) for a draft that still needs
@@ -205,8 +220,23 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   name. Never empty, never a spinner; a long name ellipsizes on screen and is
   read in full by a screen reader. The initial follows whichever is shown,
   and the name is cleared with the session (`SessionManager.resetStores`).
-  There is no workspace switcher yet (it needs multi-workspace sign-in), so
-  the title is not a control. Pushed screens keep their own title and a back
+  For an account in more than one workspace the title is a button (a dropdown
+  arrow, "<name>, switch workspace") that opens the **workspace switcher**:
+  a sheet listing `GET /api/auth/memberships`, the current workspace marked
+  with its roles, an Owner badge, each other workspace a row. Choosing one
+  asks for confirmation, then signs this workspace out on the phone exactly
+  as Sign Out does (the device's push registration is removed first, the
+  sign-out itself then names the device so the server removes it when that
+  first call was lost, every cached store and the offline cache are
+  cleared) and opens the sign-in
+  screen with that workspace and the person's e-mail address filled in; the
+  password, and that workspace's own second factor, are entered again. There
+  is no in-place switch and the phone holds one session. With one workspace
+  the title is plain text. The list is read once per session and again when
+  the sheet opens. The sheet and the sign-in screen always offer "Email me my
+  workspaces", which opens the website's find-my-workspace page (the app
+  itself sends no lookup). A sign-in refused as `wrong_workspace` lists the
+  workspaces the server names, with their sign-in address. Pushed screens keep their own title and a back
   arrow. The shell tracks the selected tab by identity and listens to
   `AuthStore`: a profile refresh that adds a tab leaves the user where they
   were, one that removes the selected tab returns them to Home, and every
@@ -296,7 +326,7 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
 - Camera OCR — snap photo or pick from gallery → upload → trigger AI extraction
 - File upload via file picker — pick a PDF / PNG / JPG / TIFF document on the device (`CameraCapture.pickDocument` → `file_picker`) and upload it through the same `/api/invoices/upload` extraction pipeline as the camera path. The capture screen offers Camera / Gallery / Choose file; PDFs preview as a document card (no inline bitmap), images preview inline
 - File viewer — the invoice detail screen previews the uploaded file (image thumbnail or a PDF card) and opens it full-screen via `InvoiceFileViewer`: images via `Image.network` (auth headers), PDFs fetched as bytes (`ApiClient.getBytes`, so the JWT + tenant headers are attached) and rendered with `pdfx`; loading / error / Retry states
-- Push notifications — Firebase Cloud Messaging (foreground + background), no-op if Firebase not configured. The device's FCM registration — since firebase_messaging 17 its Firebase Installation ID (FID), from `register()` + `onRegistered`, which replaced the deprecated `getToken()` / `onTokenRefresh` — is registered with the backend (`POST /api/notifications/device-token`, best-effort — a failure is logged and swallowed) whenever `onRegistered` fires and again on every sign-in (`PushService.registerWithBackend`, called by the auth gate, because push init runs before session restore and `onRegistered` fires only when the identifier changes) — or, when the sign-in meets the Terms / Privacy accept step, which the server's gate refuses the registration behind, when that step clears (decisions §505) — see `backend/docs/notifications.md` § Push device tokens; the backend now sends to it (`backend/docs/notifications.md` § Mobile push, decisions §700) once an operator switches its `fcm` adapter on, and until then sends nothing — so Settings carries a "Push notifications — Not live yet" row (`settings-push-not-live`) pointing at the bell and email instead of implying alerts will arrive. Until push is live the app also asks the OS for no notification permission and registers nothing: `PushService.live` (`AppConfig.pushLive`, `--dart-define=FEOH_PUSH_LIVE=true`, off by default) gates `PushService.init`'s permission prompt and FCM registration, `registerWithBackend`, and the settings row, so turning push on is that one flag once the backend's `fcm` adapter is configured (`test/services/push_service_test.dart` § while push is not live). Tapping a background notification (`onMessageOpenedApp`) or one that launched the app from terminated (`getInitialMessage`) deep-links to `InvoiceDetailScreen` for `message.data['invoice_id']` — but `PushService` never pushes a route itself: it holds the id in `PushService.pendingInvoiceLink`, and the root `AuthGate` opens it only once the app shell is reachable (booted, signed in, not biometric-locked, and no Terms / Privacy acceptance required, decisions §498). A link that arrives behind any of those waits there and opens when the gate clears; signing out drops it; a missing id holds nothing. Before this, a tap pushed the detail straight onto the root navigator, over the accept step
+- Push notifications — Firebase Cloud Messaging (foreground + background), no-op if Firebase not configured. The device's FCM registration — since firebase_messaging 17 its Firebase Installation ID (FID), from `register()` + `onRegistered`, which replaced the deprecated `getToken()` / `onTokenRefresh` — is registered with the backend (`POST /api/notifications/device-token`, best-effort — a failure is logged and swallowed) whenever `onRegistered` fires and again on every sign-in (`PushService.registerWithBackend`, called by the auth gate, because push init runs before session restore and `onRegistered` fires only when the identifier changes; the registration is kept in secure storage as `push_registration_id` and read back by `PushService.init`, so a relaunched app still has one to send, and to name at sign-out) — or, when the sign-in meets the Terms / Privacy accept step, which the server's gate refuses the registration behind, when that step clears (decisions §505) — see `backend/docs/notifications.md` § Push device tokens; the backend now sends to it (`backend/docs/notifications.md` § Mobile push, decisions §700) once an operator switches its `fcm` adapter on, and until then sends nothing — so Settings carries a "Push notifications — Not live yet" row (`settings-push-not-live`) pointing at the bell and email instead of implying alerts will arrive. Signing out, switching workspace, and a session the server refuses with a 401 each name the device in `POST /api/auth/logout`'s body (`{device: {token, platform}}`, backend decisions §751) so the workspace being left stops pushing to it; the id travels in request bodies only. A session whose token has expired cannot do this, and its registration stays until the next one replaces it. Until push is live the app also asks the OS for no notification permission and registers nothing: `PushService.live` (`AppConfig.pushLive`, `--dart-define=FEOH_PUSH_LIVE=true`, off by default) gates `PushService.init`'s permission prompt and FCM registration, `registerWithBackend`, and the settings row, so turning push on is that one flag once the backend's `fcm` adapter is configured (`test/services/push_service_test.dart` § while push is not live). Tapping a background notification (`onMessageOpenedApp`) or one that launched the app from terminated (`getInitialMessage`) deep-links to `InvoiceDetailScreen` for `message.data['invoice_id']` — but `PushService` never pushes a route itself: it holds the id in `PushService.pendingInvoiceLink`, and the root `AuthGate` opens it only once the app shell is reachable (booted, signed in, not biometric-locked, and no Terms / Privacy acceptance required, decisions §498). A link that arrives behind any of those waits there and opens when the gate clears; signing out drops it; a missing id holds nothing. Before this, a tap pushed the detail straight onto the root navigator, over the accept step
 - Offline mode — SQLite cache for dashboard and invoice list, serves cached data on network failure; **scoped to the signed-in `(tenant, user)`** and torn down on logout (see Session lifetime + offline-cache scoping)
 - Biometric login — Face ID / fingerprint / device PIN, toggle in settings, checked on app launch
 

@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -11,17 +12,23 @@ import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/dashboard_screen.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
+import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/dashboard_store.dart';
+import 'package:feohledger_mobile/stores/exception_store.dart';
+import 'package:feohledger_mobile/stores/invoice_store.dart';
 import 'package:feohledger_mobile/utils/money.dart';
-import 'package:feohledger_mobile/widgets/kpi_card.dart';
+import 'package:feohledger_mobile/widgets/action_row.dart';
 import 'package:feohledger_mobile/widgets/load_error_state.dart';
 import 'package:feohledger_mobile/widgets/partial_conversion_note.dart';
+import 'package:feohledger_mobile/widgets/total_row.dart';
 
 import '../support/layout_guard.dart';
+import '../support/role_permissions.dart';
 
 // Wraps a screen with the localization delegates it now needs. No explicit
 // `locale` → defaults to `en`, so the English assertions below still hold.
-Widget _localized(Widget home) => MaterialApp(
+Widget _localized(Widget home, {Locale? locale}) => MaterialApp(
+  locale: locale,
   localizationsDelegates: appLocalizationsDelegates,
   supportedLocales: AppLocalizations.supportedLocales,
   home: home,
@@ -78,6 +85,7 @@ Map<String, dynamic> _dashboardJson({
             'current': 10000,
             'days_30': 8000,
             'days_60': 5000,
+            'days_90': 700,
             'days_90_plus': 2000,
           }),
       'unconverted_count': agingUnconverted,
@@ -99,6 +107,7 @@ Map<String, dynamic> _dashboardJson({
         'current': 10000,
         'days_30': 8000,
         'days_60': 5000,
+        'days_90': 700,
         'days_90_plus': 2000,
       },
   'monthly_trend': <Map<String, dynamic>>[],
@@ -112,6 +121,59 @@ Map<String, dynamic> _dashboardJson({
   // never folds upcoming_payments' amounts itself.
   'upcoming_total_amount': upcomingTotalAmount,
 };
+
+/// Answers an admin's session: sign-in, the approvals queue (list and its
+/// `/invoices/counts`), the exception tally and the dashboard. [counts] /
+/// [summary] `null` answer 404, a backend or route that is not there.
+MockClient _adminClient({
+  required Map<String, dynamic> dashboard,
+  Map<String, dynamic>? counts,
+  Map<String, dynamic>? summary,
+  int listTotal = 3,
+}) => MockClient((req) async {
+  final path = req.url.path;
+  if (path == '/api/auth/login') return _json({'access_token': 'tok'});
+  if (path == '/api/auth/me') {
+    return _json({
+      'id': 'u1',
+      'email': 'a@acme.com',
+      'full_name': 'A',
+      'organization_id': 'o1',
+      'roles': ['admin'],
+      'permissions': systemRolePermissions(['admin']),
+    });
+  }
+  if (path == '/api/exceptions/summary' && summary != null) {
+    return _json(summary);
+  }
+  if (path == '/api/invoices/counts' && counts != null) {
+    // The queue's own read: only the caller's turn.
+    expect(req.url.queryParameters['awaiting_my_decision'], 'true');
+    return _json(counts);
+  }
+  if (path == '/api/invoices') {
+    return _json({'items': <Object>[], 'total': listTotal});
+  }
+  if (path == '/api/dashboard') return _json(dashboard);
+  return http.Response('not found', 404);
+});
+
+/// Signs in as admin over [client] and reads the two "Needs you" counts the
+/// home shell reads at start, so the Home tab finds them in the stores.
+Future<void> _signInAdmin(MockClient client) async {
+  FlutterSecureStorage.setMockInitialValues({});
+  ApiClient().debugConfigure(client: client);
+  expect(
+    (await AuthStore.instance.login('a@acme.com', 'pw', 'acme')).isSuccess,
+    isTrue,
+  );
+  addTearDown(AuthStore.instance.reset);
+  await InvoiceStore.instance.fetchPending();
+  await ExceptionStore.instance.refreshUnresolvedTotal();
+}
+
+/// The "All invoices" total row: on screen once the dashboard has loaded.
+final _loaded = find.text('All invoices');
 
 /// Pumps bounded fixed frames until [finder] appears or we run out of
 /// budget — never pumpAndSettle on a screen that may hold a spinner/ticker.
@@ -134,18 +196,11 @@ void main() {
 
   setUp(() async {
     DashboardStore.instance.reset();
+    InvoiceStore.instance.reset();
+    ExceptionStore.instance.reset();
     await OfflineStore.instance.clear();
     ApiClient().debugConfigure();
   });
-
-  // NOTE on ordering: DashboardStore is a leaky singleton with no reset seam,
-  // and its loading/error UI branches are guarded by `store.data == null`.
-  // Once any test populates `_data`, that field is never nulled again within
-  // the isolate. So the three `data == null`-dependent tests (spinner, error,
-  // retry) run FIRST, and the spinner test resolves to an error so it leaves
-  // `_data` null for the error test that follows. The retry test is last of
-  // this group because it transitions the store null -> populated on success.
-  // See `notTestable` for the durable fix (a @visibleForTesting reset).
 
   testWidgets('shows a spinner while the dashboard is loading', (tester) async {
     // Hold the response open so the screen stays in its loading state.
@@ -159,8 +214,7 @@ void main() {
 
     expect(find.byType(CircularProgressIndicator), findsOneWidget);
 
-    // Resolve to an error so the in-flight request settles (no leaked Timer)
-    // while leaving `_data` null for the error-state test that follows.
+    // Resolve to an error so the in-flight request settles (no leaked Timer).
     gate.completeError(Exception('offline'));
     await _pumpUntil(tester, find.text('Retry'));
   });
@@ -186,7 +240,7 @@ void main() {
     expect(find.textContaining('offline'), findsNothing);
     expect(find.textContaining('Exception'), findsNothing);
     expect(find.widgetWithText(FilledButton, 'Retry'), findsOneWidget);
-    expect(find.byType(KpiCard), findsNothing);
+    expect(find.byType(TotalRow), findsNothing);
   });
 
   testWidgets(
@@ -209,16 +263,17 @@ void main() {
       // Next fetch will succeed.
       failNext = false;
       await tester.tap(find.widgetWithText(FilledButton, 'Retry'));
-      await _pumpUntil(tester, find.byType(KpiCard));
+      await _pumpUntil(tester, _loaded);
 
-      expect(find.byType(KpiCard), findsNWidgets(4));
+      expect(_loaded, findsOneWidget);
       expect(find.text('Retry'), findsNothing);
     },
   );
 
-  testWidgets('renders KPI cards, aging buckets and top vendors once loaded', (
+  testWidgets('renders the totals, the five aging bands and top vendors', (
     tester,
   ) async {
+    final semantics = tester.ensureSemantics();
     ApiClient().debugConfigure(
       client: MockClient((req) async {
         if (req.url.path == '/api/dashboard') {
@@ -229,69 +284,78 @@ void main() {
     );
 
     await tester.pumpWidget(_localized(const DashboardScreen()));
-    await _pumpUntil(tester, find.byType(KpiCard));
+    await _pumpUntil(tester, find.byType(TotalRow));
 
-    // Four KPI cards: Total Invoices, Upcoming, For Review, Approved.
-    expect(find.byType(KpiCard), findsNWidgets(4));
-    expect(find.text('Total Invoices'), findsOneWidget);
-    expect(find.text('Upcoming'), findsOneWidget);
-    expect(find.text('For Review'), findsOneWidget);
-    expect(find.text('Approved'), findsOneWidget);
+    // A payload without the whole-book counts: the legacy Upcoming total
+    // (2 rows, the server's reporting total) stands in for due soon, and
+    // the figures wear the code the payload named.
+    expect(
+      find.bySemanticsLabel(r'Upcoming, 2 invoices, $3,000.00'),
+      findsOneWidget,
+    );
 
-    // KPI values come straight from the payload.
-    expect(find.text('12'), findsOneWidget); // total invoices
-    expect(find.text('3'), findsOneWidget); // ready_for_review
-    expect(find.text('5'), findsOneWidget); // approved
+    // The aging bands, all five: 61 to 90 days used to be dropped.
+    await tester.scrollUntilVisible(find.text('Over 90 days late'), 200);
+    for (final (label, amount) in [
+      ('Not yet due', r'$10,000.00'),
+      ('1 to 30 days late', r'$8,000.00'),
+      ('31 to 60 days late', r'$5,000.00'),
+      ('61 to 90 days late', r'$700.00'),
+      ('Over 90 days late', r'$2,000.00'),
+    ]) {
+      expect(
+        find.bySemanticsLabel('$label: $amount'),
+        findsOneWidget,
+        reason: label,
+      );
+    }
+    // The bar has a label of its own, naming every band.
+    expect(
+      tester.getSemantics(find.byKey(const ValueKey('home-aging-bar'))),
+      isSemantics(
+        label:
+            r'What you owe, by age: Not yet due $10,000.00, 1 to 30 days '
+            r'late $8,000.00, 31 to 60 days late $5,000.00, 61 to 90 days '
+            r'late $700.00, Over 90 days late $2,000.00',
+      ),
+    );
 
-    // And the money figures wear the code the payload named — a US tenant's
-    // `$`, from `reporting.reporting_currency`, not from a hardcoded symbol.
-    expect(find.text(r'$45K'), findsOneWidget); // whole-book rollup
-    expect(find.text(r'$3K'), findsOneWidget); // upcoming total
-    expect(find.text(r'$10K'), findsOneWidget); // current aging band
-    expect(find.text('2'), findsOneWidget); // upcoming count (2 entries)
-
-    // Section headers + aging bucket labels.
-    expect(find.text('Invoice Aging'), findsOneWidget);
-    expect(find.text('Current'), findsOneWidget);
-    expect(find.text('30 Days'), findsOneWidget);
-    expect(find.text('60 Days'), findsOneWidget);
-    expect(find.text('90+'), findsOneWidget);
-
-    // Top vendors section — last on the screen since "Needs your attention"
-    // leads, so below the fold of the test viewport; the lazy list builds
-    // its rows only once they are scrolled into view.
+    // The book as a whole, then the top vendors.
+    await tester.scrollUntilVisible(_loaded, 200);
+    expect(
+      find.bySemanticsLabel(r'All invoices, 12 invoices, $45,000.00'),
+      findsOneWidget,
+    );
     await tester.scrollUntilVisible(find.text('Globex'), 200);
-    expect(find.text('Top Vendors'), findsOneWidget);
+    expect(find.text('TOP VENDORS'), findsOneWidget);
     expect(find.text('Acme Corp'), findsOneWidget);
-    expect(find.text('Globex'), findsOneWidget);
     expect(find.text('4 invoices'), findsOneWidget);
+    semantics.dispose();
   });
 
-  testWidgets('missing pipeline keys fall back to 0 for For Review/Approved', (
-    tester,
-  ) async {
+  testWidgets('nothing owed says so instead of an empty bar', (tester) async {
     ApiClient().debugConfigure(
       client: MockClient(
         (req) async => _json(
           _dashboardJson(
-            pipeline: {},
-            vendorSpend: [
-              {'vendor': 'PipelineMarker', 'amount': 1, 'invoice_count': 1},
-            ],
+            aging: {
+              'current': 0,
+              'days_30': 0,
+              'days_60': 0,
+              'days_90': 0,
+              'days_90_plus': 0,
+            },
           ),
         ),
       ),
     );
 
     await tester.pumpWidget(_localized(const DashboardScreen()));
-    // Wait for THIS fetch to land (a leaky prior `_data` could otherwise show
-    // stale cards first) by keying on a vendor unique to this payload.
-    await _pumpUntil(tester, find.text('PipelineMarker'));
+    await _pumpUntil(tester, find.byType(TotalRow));
+    await tester.scrollUntilVisible(find.text('Nothing owed right now.'), 200);
 
-    expect(find.text('For Review'), findsOneWidget);
-    expect(find.text('Approved'), findsOneWidget);
-    // Both pipeline KPIs render '0' when their key is absent.
-    expect(find.text('0'), findsNWidgets(2));
+    expect(find.text('Nothing owed right now.'), findsOneWidget);
+    expect(find.byKey(const ValueKey('home-aging-bar')), findsNothing);
   });
 
   testWidgets('caps top vendors at five rows', (tester) async {
@@ -310,15 +374,12 @@ void main() {
     );
 
     await tester.pumpWidget(_localized(const DashboardScreen()));
-    await _pumpUntil(tester, find.byType(KpiCard));
-    // Key on a vendor unique to this payload so we assert against the fresh
-    // fetch, not a leaky prior `_data`. Top vendors is the last section, below
-    // the fold, so it has to be scrolled to before its rows are built.
+    await _pumpUntil(tester, find.byType(TotalRow));
+    // Top vendors is the last section, below the fold, so it has to be
+    // scrolled to before its rows are built.
     await tester.scrollUntilVisible(find.text('Vendor 0'), 200);
 
     expect(find.text('Vendor 0'), findsOneWidget);
-    // Vendors render at the bottom of a lazy ListView, so the 5th capped row
-    // ('Vendor 4') must be scrolled into view before it is built.
     await tester.scrollUntilVisible(find.text('Vendor 4'), 200);
     expect(find.text('Vendor 4'), findsOneWidget);
     // The 6th vendor (index 5) and beyond are dropped by .take(5) — they are
@@ -343,24 +404,22 @@ void main() {
 
     await tester.pumpWidget(_localized(const DashboardScreen()));
     // Wait for the in-screen refetch to fail over to cache (which flips
-    // fromCache and surfaces the banner) — not just for the KPI cards, which
-    // the primed live data already rendered.
+    // fromCache and surfaces the banner).
     await _pumpUntil(tester, find.textContaining('Showing cached data'));
 
-    expect(find.byType(KpiCard), findsNWidgets(4));
-    // No error surface — cached data satisfies the screen.
+    // No error surface — cached data satisfies the screen...
     expect(find.byType(LoadErrorState), findsNothing);
     // ...but the user is told the data is stale.
     expect(find.textContaining('Showing cached data'), findsOneWidget);
     // The cached copy keeps what the live one showed: the Upcoming count and
-    // total (2, $3K) and the reporting currency. The cache used to drop the
-    // upcoming list and the `reporting` block, so offline read 0 / bare 3K.
-    // Asserted top-down, in screen order: the list is lazy, so a row above
-    // the fold is disposed once the vendors scroll in.
-    expect(find.text('2'), findsOneWidget);
-    expect(find.text(r'$3K'), findsOneWidget);
-    await tester.scrollUntilVisible(find.text(r'$45K'), 200);
-    expect(find.text(r'$45K'), findsOneWidget);
+    // total and the reporting currency, and every aging band, 61 to 90 days
+    // included. Asserted top-down, in screen order: the list is lazy.
+    expect(find.text('2 invoices'), findsOneWidget);
+    expect(find.text(r'$3,000.00'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text(r'$700.00'), 200);
+    expect(find.text(r'$700.00'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text(r'$45,000.00'), 200);
+    expect(find.text(r'$45,000.00'), findsOneWidget);
     await tester.scrollUntilVisible(find.text('Acme Corp'), 200);
     expect(find.text('Acme Corp'), findsOneWidget);
   });
@@ -373,7 +432,7 @@ void main() {
     );
 
     await tester.pumpWidget(_localized(const DashboardScreen()));
-    await _pumpUntil(tester, find.byType(KpiCard));
+    await _pumpUntil(tester, find.byType(TotalRow));
 
     expect(find.textContaining('Showing cached data'), findsNothing);
   });
@@ -395,10 +454,12 @@ void main() {
     );
 
     await tester.pumpWidget(_localized(const DashboardScreen()));
-    await _pumpUntil(tester, find.byType(KpiCard));
+    await _pumpUntil(tester, find.byType(TotalRow));
 
-    expect(find.text('R45K'), findsOneWidget);
-    expect(find.text('R3K'), findsOneWidget);
+    expect(find.text(formatMoney(3000, currency: 'ZAR')), findsOneWidget);
+    expect(find.textContaining(r'$'), findsNothing);
+    await tester.scrollUntilVisible(_loaded, 200);
+    expect(find.text(formatMoney(45000, currency: 'ZAR')), findsOneWidget);
     expect(find.textContaining(r'$'), findsNothing);
   });
 
@@ -418,45 +479,47 @@ void main() {
     );
 
     await tester.pumpWidget(_localized(const DashboardScreen()));
-    await _pumpUntil(tester, find.byType(KpiCard));
+    await _pumpUntil(tester, find.byType(TotalRow));
 
-    expect(find.text('45K'), findsOneWidget);
+    expect(find.text('3,000.00'), findsOneWidget);
     expect(find.textContaining(r'$'), findsNothing);
   });
 
   group('hierarchy, empty state and accessibility', () {
-    testWidgets('what needs the user leads; the book overview follows', (
-      tester,
-    ) async {
+    testWidgets('what needs the user leads, then what is due, then age, then '
+        'the book; section titles are headings', (tester) async {
       final semantics = tester.ensureSemantics();
       ApiClient().debugConfigure(
         client: MockClient((req) async => _json(_dashboardJson())),
       );
+      tester.view.physicalSize = const Size(400, 2400);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
 
       await tester.pumpWidget(_localized(const DashboardScreen()));
-      await _pumpUntil(tester, find.byType(KpiCard));
+      await _pumpUntil(tester, _loaded);
 
-      final review = tester.getTopLeft(find.text('For Review')).dy;
-      final upcoming = tester.getTopLeft(find.text('Upcoming')).dy;
-      final aging = tester.getTopLeft(find.text('Invoice Aging')).dy;
-      final total = tester.getTopLeft(find.text('Total Invoices')).dy;
-      expect(review, upcoming); // same row
-      expect(review, lessThan(aging));
-      expect(aging, lessThan(total));
-
-      // Section titles are headings a screen reader can jump between.
-      for (final title in [
-        'Needs your attention',
-        'Invoice Aging',
-        'Overview',
-      ]) {
+      final order = [
+        ('NEEDS YOU', 'Needs you'),
+        ('COMING DUE', 'Coming due'),
+        ('WHAT YOU OWE, BY AGE', 'What you owe, by age'),
+        ('OVERVIEW', 'Overview'),
+        ('TOP VENDORS', 'Top Vendors'),
+      ];
+      double? previous;
+      for (final (shown, spoken) in order) {
+        final title = find.text(shown);
+        expect(title, findsOneWidget, reason: shown);
+        final top = tester.getTopLeft(title).dy;
+        if (previous != null) expect(top, greaterThan(previous));
+        previous = top;
+        // Announced as written, not spelled out as capitals.
         expect(
-          tester.getSemantics(find.text(title)),
-          isSemantics(label: title, isHeader: true),
+          tester.getSemantics(title),
+          isSemantics(label: spoken, isHeader: true),
         );
       }
       // A vendor row announces once, not as three fragments.
-      await tester.scrollUntilVisible(find.text('Acme Corp'), 200);
       expect(
         find.bySemanticsLabel(r'Acme Corp, $20K, 4 invoices'),
         findsOneWidget,
@@ -483,6 +546,7 @@ void main() {
                 'current': 0,
                 'days_30': 0,
                 'days_60': 0,
+                'days_90': 0,
                 'days_90_plus': 0,
               },
             ),
@@ -521,6 +585,7 @@ void main() {
                 'current': 45300,
                 'days_30': 1234567,
                 'days_60': 98765,
+                'days_90': 5555,
                 'days_90_plus': 4321,
               },
             ),
@@ -540,15 +605,15 @@ void main() {
           home: const DashboardScreen(),
         ),
       );
-      await _pumpUntil(tester, find.byType(KpiCard));
+      await _pumpUntil(tester, find.byType(TotalRow));
       expect(tester.takeException(), isNull);
 
-      // At this scale the aging bands go two across, so "Current" and
-      // "60 Days" start a row each rather than sharing one with "30 Days".
-      await tester.scrollUntilVisible(find.text('60 Days'), 200);
+      // At this scale the legend goes one band to a row, so "1 to 30 days
+      // late" starts below "Not yet due" rather than beside it.
+      await tester.scrollUntilVisible(find.text('1 to 30 days late'), 200);
       expect(
-        tester.getTopLeft(find.text('60 Days')).dy,
-        greaterThan(tester.getTopLeft(find.text('30 Days')).dy),
+        tester.getTopLeft(find.text('1 to 30 days late')).dy,
+        greaterThan(tester.getTopLeft(find.text('Not yet due')).dy),
       );
       await tester.scrollUntilVisible(find.text('Acme Corp'), 200);
       expect(tester.takeException(), isNull);
@@ -590,19 +655,18 @@ void main() {
       );
 
       await tester.pumpWidget(_localized(const DashboardScreen()));
-      await _pumpUntil(tester, find.byType(KpiCard));
+      await _pumpUntil(tester, find.byType(TotalRow));
 
       // In screen order (Upcoming, aging, the book, vendors), scrolling to
       // each: the list is lazy, so a note is only built once it is near the
       // viewport and disposed once it scrolls well past.
-      expect(
-        find.text(
-          'Upcoming: partial — 1 invoice with no exchange rate into '
-          'EUR, counted at face value, so the total mixes currencies by '
-          'that much.',
-        ),
-        findsOneWidget,
+      final upcomingNote = find.text(
+        'Upcoming: partial — 1 invoice with no exchange rate into '
+        'EUR, counted at face value, so the total mixes currencies by '
+        'that much.',
       );
+      await tester.scrollUntilVisible(upcomingNote, 200);
+      expect(upcomingNote, findsOneWidget);
       final agingNote = find.text(
         'Partial: 2 invoices with no exchange rate into EUR, counted '
         'at face value — the bands below mix currencies by that much.',
@@ -610,7 +674,7 @@ void main() {
       await tester.scrollUntilVisible(agingNote, 200);
       expect(agingNote, findsOneWidget);
       final bookNote = find.text(
-        'Total Invoices: partial — 3 invoices with no exchange rate '
+        'All invoices: partial — 3 invoices with no exchange rate '
         'into EUR, counted at face value, so the total mixes currencies '
         'by that much.',
       );
@@ -628,9 +692,6 @@ void main() {
       await tester.scrollUntilVisible(find.text('CleanCo'), 200);
       expect(find.text('4 invoices · 1 at face value'), findsOneWidget);
       expect(find.text('3 invoices'), findsOneWidget);
-      // No count of `PartialConversionNote`s here: the list is lazy, so the
-      // KPI notes are disposed once the vendors scroll in. Each note is
-      // pinned by its exact sentence above instead.
     });
 
     testWidgets('a fully converted book says nothing', (tester) async {
@@ -652,7 +713,7 @@ void main() {
       );
 
       await tester.pumpWidget(_localized(const DashboardScreen()));
-      await _pumpUntil(tester, find.byType(KpiCard));
+      await _pumpUntil(tester, find.byType(TotalRow));
 
       // Checked at the top of the list and again at the bottom: the list is
       // lazy, so one look covers only the rows built near the viewport.
@@ -692,7 +753,7 @@ void main() {
       );
 
       await tester.pumpWidget(_localized(const DashboardScreen()));
-      await _pumpUntil(tester, find.byType(KpiCard));
+      await _pumpUntil(tester, find.byType(TotalRow));
       await tester.scrollUntilVisible(find.text('Shown 4'), 200);
 
       expect(find.byType(PartialConversionNote), findsNothing);
@@ -719,8 +780,8 @@ void main() {
       ],
     };
 
-    testWidgets('Overdue reads the whole-book count per currency, and '
-        'Upcoming means due soon, not the capped list', (tester) async {
+    testWidgets('Overdue reads the whole-book count per currency, and due '
+        'soon is its own count, not the capped list', (tester) async {
       final semantics = tester.ensureSemantics();
       ApiClient().debugConfigure(
         client: MockClient(
@@ -730,31 +791,39 @@ void main() {
       );
 
       await tester.pumpWidget(_localized(const DashboardScreen()));
-      await _pumpUntil(tester, find.byType(KpiCard));
+      await _pumpUntil(tester, find.byType(TotalRow));
 
-      final overdueMoney =
-          '${formatMoneyCompact(1000, currency: 'EUR')} · '
-          '${formatMoneyCompact(2120, currency: 'USD')}';
-      expect(find.text('Overdue'), findsOneWidget);
-      expect(find.text('15'), findsOneWidget);
-      expect(find.text(overdueMoney), findsOneWidget);
+      // Each currency its own figure, never summed across them.
+      final eur = formatMoney(1000, currency: 'EUR');
+      final usd = formatMoney(2120, currency: 'USD');
+      expect(find.text(eur), findsOneWidget);
+      expect(find.text(usd), findsOneWidget);
       expect(
-        find.bySemanticsLabel('Overdue: 15, $overdueMoney'),
+        find.bySemanticsLabel('Overdue, 15 invoices, $eur, $usd'),
+        findsOneWidget,
+      );
+      // The "Needs you" row says how many, and jumps to them.
+      expect(
+        find.bySemanticsLabel('15 invoices overdue, Past due and not yet paid'),
         findsOneWidget,
       );
 
-      // Upcoming: the two due this week, in their own currency — not the ten
+      // Due soon: the two due this week, in their own currency — not the ten
       // capped rows, and not the reporting rollup of them.
-      // Each card in the row is its own announcement (KpiCard is a semantics
-      // container; the two used to merge into one node).
-      final soonMoney = formatMoneyCompact(2000, currency: 'USD');
-      expect(find.bySemanticsLabel('Upcoming: 2, $soonMoney'), findsOneWidget);
-      expect(find.bySemanticsLabel('For Review: 3'), findsOneWidget);
-      expect(find.text('10'), findsNothing);
+      final soon = formatMoney(2000, currency: 'USD');
+      expect(
+        find.bySemanticsLabel('Due in the next 7 days, 2 invoices, $soon'),
+        findsOneWidget,
+      );
+      expect(find.text('Upcoming'), findsNothing);
+      expect(find.text('10 invoices'), findsNothing);
       semantics.dispose();
     });
 
-    testWidgets('nothing overdue reads 0 with no money line', (tester) async {
+    testWidgets('nothing overdue: a zero total, and no row needs the user', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
       ApiClient().debugConfigure(
         client: MockClient(
           (req) async => _json(
@@ -771,31 +840,41 @@ void main() {
       );
 
       await tester.pumpWidget(_localized(const DashboardScreen()));
-      await _pumpUntil(tester, find.byType(KpiCard));
+      await _pumpUntil(tester, find.byType(TotalRow));
 
-      final card = find.widgetWithText(KpiCard, 'Overdue');
-      expect(card, findsOneWidget);
-      expect(tester.widget<KpiCard>(card).value, '0');
-      expect(tester.widget<KpiCard>(card).subtitle, isNull);
+      final zero = formatMoney(0, currency: 'USD');
+      expect(
+        find.bySemanticsLabel('Overdue, 0 invoices, $zero'),
+        findsOneWidget,
+      );
+      expect(find.byType(ActionRow), findsNothing);
+      // Every count this reader gets was read, and each is zero: calm.
+      expect(find.text('Nothing needs you right now.'), findsOneWidget);
+      semantics.dispose();
     });
 
-    testWidgets('a payload without the counts shows no Overdue figure', (
-      tester,
-    ) async {
+    testWidgets('a payload without the counts shows no Overdue figure, and '
+        'does not claim nothing needs the user', (tester) async {
       ApiClient().debugConfigure(
         client: MockClient((req) async => _json(_dashboardJson())),
       );
 
       await tester.pumpWidget(_localized(const DashboardScreen()));
-      await _pumpUntil(tester, find.byType(KpiCard));
+      await _pumpUntil(tester, find.byType(TotalRow));
 
       // Absent, never a `0` nobody reported.
       expect(find.text('Overdue'), findsNothing);
-      expect(find.byType(KpiCard), findsNWidgets(4));
+      expect(find.text('Nothing needs you right now.'), findsNothing);
+      expect(
+        find.text(
+          "Some of your work couldn't be checked. Pull down to refresh.",
+        ),
+        findsOneWidget,
+      );
     });
 
-    testWidgets('tapping Overdue opens the overdue invoices, and says so to '
-        'a screen reader', (tester) async {
+    testWidgets('tapping the overdue row opens the overdue invoices, and it '
+        'is one button to a screen reader', (tester) async {
       final semantics = tester.ensureSemantics();
       ApiClient().debugConfigure(
         client: MockClient((req) async => _json(_dashboardJson(due: due))),
@@ -805,32 +884,33 @@ void main() {
       await tester.pumpWidget(
         _localized(DashboardScreen(onShowOverdue: () => opened++)),
       );
-      await _pumpUntil(tester, find.byType(KpiCard));
+      await _pumpUntil(tester, find.byType(TotalRow));
 
-      final card = find.widgetWithText(KpiCard, 'Overdue');
-      expect(card, findsOneWidget);
+      final row = find.byKey(const ValueKey('home-needs-overdue'));
+      expect(row, findsOneWidget);
       expect(
-        tester.getSemantics(card),
+        tester.getSemantics(row),
         isSemantics(
           isButton: true,
           hasTapAction: true,
-          hint: 'Shows the overdue invoices',
+          label: '15 invoices overdue, Past due and not yet paid',
         ),
       );
+      expect(tester.getSize(row).height, greaterThanOrEqualTo(64));
 
-      await tester.tap(card);
+      await tester.tap(row);
       await tester.pump();
       expect(opened, 1);
 
-      // The other cards are figures, not buttons.
+      // The totals are figures, not buttons.
       expect(
-        tester.getSemantics(find.widgetWithText(KpiCard, 'For Review')),
+        tester.getSemantics(find.widgetWithText(TotalRow, 'Overdue')),
         isSemantics(isButton: false, hasTapAction: false),
       );
       semantics.dispose();
     });
 
-    testWidgets('without a tap-through the Overdue card is not a button', (
+    testWidgets('without a tap-through the overdue row is not a button', (
       tester,
     ) async {
       final semantics = tester.ensureSemantics();
@@ -839,12 +919,13 @@ void main() {
       );
 
       await tester.pumpWidget(_localized(const DashboardScreen()));
-      await _pumpUntil(tester, find.byType(KpiCard));
+      await _pumpUntil(tester, find.byType(TotalRow));
 
       expect(
-        tester.getSemantics(find.widgetWithText(KpiCard, 'Overdue')),
-        isSemantics(isButton: false, hasTapAction: false, hint: ''),
+        tester.getSemantics(find.byKey(const ValueKey('home-needs-overdue'))),
+        isSemantics(isButton: false, hasTapAction: false),
       );
+      expect(find.byIcon(Icons.chevron_right), findsNothing);
       semantics.dispose();
     });
 
@@ -869,6 +950,7 @@ void main() {
         [('EUR', 1000.0), ('USD', 2120.0)],
       );
       expect(store.data!.dueSoon!.count, 2);
+      expect(store.data!.aging.ninetyDays, 700.0);
     });
 
     testWidgets('a currency-less group renders without a symbol', (
@@ -892,59 +974,420 @@ void main() {
       );
 
       await tester.pumpWidget(_localized(const DashboardScreen()));
-      await _pumpUntil(tester, find.byType(KpiCard));
+      await _pumpUntil(tester, find.byType(TotalRow));
 
-      final card = find.widgetWithText(KpiCard, 'Overdue');
-      expect(tester.widget<KpiCard>(card).subtitle, formatMoneyCompact(500));
+      final row = tester.widget<TotalRow>(
+        find.widgetWithText(TotalRow, 'Overdue'),
+      );
+      expect(row.amounts, [formatMoney(500)]);
+    });
+
+    testWidgets('the overdue row says how late the oldest invoice is', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async =>
+              _json(_dashboardJson(due: {...due, 'overdue_oldest_days': 12})),
+        ),
+      );
+
+      await tester.pumpWidget(_localized(const DashboardScreen()));
+      await _pumpUntil(tester, find.byType(TotalRow));
+
+      expect(
+        find.bySemanticsLabel(
+          '15 invoices overdue, The oldest is 12 days late',
+        ),
+        findsOneWidget,
+      );
+      expect(find.text('The oldest is 12 days late'), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('one overdue invoice, one day late: singular words', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => _json(
+            _dashboardJson(
+              due: {
+                'overdue_count': 1,
+                'overdue_total': [
+                  {'currency': 'USD', 'amount': 90, 'count': 1},
+                ],
+                'overdue_oldest_days': 1,
+                'due_soon_count': 0,
+                'due_soon_total': <Object>[],
+              },
+            ),
+          ),
+        ),
+      );
+
+      await tester.pumpWidget(_localized(const DashboardScreen()));
+      await _pumpUntil(tester, find.byType(TotalRow));
+
+      expect(
+        find.bySemanticsLabel('1 invoice overdue, It is 1 day late'),
+        findsOneWidget,
+      );
+      semantics.dispose();
+    });
+
+    for (final (name, days) in [
+      ('absent', const <String, dynamic>{}),
+      ('null', const <String, dynamic>{'overdue_oldest_days': null}),
+      ('not a count', const <String, dynamic>{'overdue_oldest_days': 'x'}),
+    ]) {
+      testWidgets('an oldest age that is $name keeps the generic line', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        ApiClient().debugConfigure(
+          client: MockClient(
+            (req) async => _json(_dashboardJson(due: {...due, ...days})),
+          ),
+        );
+
+        await tester.pumpWidget(_localized(const DashboardScreen()));
+        await _pumpUntil(tester, find.byType(TotalRow));
+
+        expect(
+          find.bySemanticsLabel(
+            '15 invoices overdue, Past due and not yet paid',
+          ),
+          findsOneWidget,
+        );
+        expect(find.textContaining('null'), findsNothing);
+        semantics.dispose();
+      });
+    }
+
+    testWidgets('the offline cache keeps the oldest age', (tester) async {
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async =>
+              _json(_dashboardJson(due: {...due, 'overdue_oldest_days': 40})),
+        ),
+      );
+      await store.fetch();
+      ApiClient().debugConfigure(
+        client: MockClient((req) async => throw Exception('offline')),
+      );
+      await store.fetch();
+
+      expect(store.fromCache, isTrue);
+      expect(store.data!.overdueOldestDays, 40);
     });
   });
+
+  _secondLines();
 
   _phoneLayoutGuard();
 }
 
-/// The KPI cards were cut in half on a 360dp phone at the default text size
-/// (the Pay tab's grid; this screen shares the card). Every figure here, at
-/// every text size the guard runs, has to be whole: test/support/
-/// layout_guard.dart.
+/// The "Needs you" rows' second lines, from the figures the server sends
+/// beside each count — and the generic line when it sends none.
+void _secondLines() {
+  group('Needs you second lines', () {
+    final dashboard = _dashboardJson(
+      due: {
+        'overdue_count': 0,
+        'overdue_total': <Object>[],
+        'due_soon_count': 0,
+        'due_soon_total': <Object>[],
+      },
+    );
+    const toApprove = ValueKey('home-needs-to-approve');
+    const exceptions = ValueKey('home-needs-exceptions');
+
+    Future<String> labelOf(WidgetTester tester, Key key) async {
+      await tester.pumpWidget(_localized(const DashboardScreen()));
+      await _pumpUntil(tester, find.byKey(key));
+      return tester.getSemantics(find.byKey(key)).label;
+    }
+
+    Map<String, dynamic> countsOf(List<Map<String, dynamic>> totals) => {
+      'counts': {
+        'ready_for_review': totals.fold<int>(
+          0,
+          (n, t) => n + (t['count'] as int),
+        ),
+      },
+      'total': totals.fold<int>(0, (n, t) => n + (t['count'] as int)),
+      'totals': totals,
+    };
+
+    testWidgets('one currency: what the queue is worth', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _signInAdmin(
+        _adminClient(
+          dashboard: dashboard,
+          counts: countsOf([
+            {'currency': 'USD', 'amount': 4310, 'count': 3},
+          ]),
+        ),
+      );
+
+      final usd = formatMoneyString('4310.00', currency: 'USD');
+      expect(
+        await labelOf(tester, toApprove),
+        '3 invoices to approve, $usd in total',
+      );
+      expect(find.text('$usd in total'), findsOneWidget);
+      semantics.dispose();
+    });
+
+    testWidgets('the count comes from the same response as the money, and '
+        'the Approvals badge reads that count too', (tester) async {
+      final semantics = tester.ensureSemantics();
+      // The list request resolved the queue to 5, the counts request to 3:
+      // the row's number and its money must describe one set.
+      await _signInAdmin(
+        _adminClient(
+          dashboard: dashboard,
+          listTotal: 5,
+          counts: countsOf([
+            {'currency': 'USD', 'amount': 4310, 'count': 3},
+          ]),
+        ),
+      );
+
+      expect(InvoiceStore.instance.pendingTotal, 5);
+      expect(InvoiceStore.instance.awaitingDecisionCount, 3);
+      expect(
+        await labelOf(tester, toApprove),
+        startsWith('3 invoices to approve, '),
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('two currencies: each its own figure, never a sum', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _signInAdmin(
+        _adminClient(
+          dashboard: dashboard,
+          counts: countsOf([
+            {'currency': 'EUR', 'amount': 410.25, 'count': 1},
+            {'currency': 'USD', 'amount': 4310, 'count': 2},
+          ]),
+        ),
+      );
+
+      final eur = formatMoneyString('410.25', currency: 'EUR');
+      final usd = formatMoneyString('4310.00', currency: 'USD');
+      expect(
+        await labelOf(tester, toApprove),
+        '3 invoices to approve, $eur + $usd in total',
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('more than two currencies: the first two, then a count', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _signInAdmin(
+        _adminClient(
+          dashboard: dashboard,
+          counts: countsOf([
+            {'currency': 'EUR', 'amount': 410.25, 'count': 1},
+            {'currency': 'GBP', 'amount': 99, 'count': 1},
+            {'currency': 'USD', 'amount': 4310, 'count': 2},
+            {'currency': null, 'amount': 500, 'count': 1},
+          ]),
+        ),
+      );
+
+      final eur = formatMoneyString('410.25', currency: 'EUR');
+      final gbp = formatMoneyString('99.00', currency: 'GBP');
+      expect(
+        await labelOf(tester, toApprove),
+        '5 invoices to approve, $eur + $gbp + 2 more currencies in total',
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('a currency-less group shows its figure with no symbol', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      await _signInAdmin(
+        _adminClient(
+          dashboard: dashboard,
+          counts: countsOf([
+            {'currency': null, 'amount': 500, 'count': 1},
+          ]),
+        ),
+      );
+
+      expect(
+        await labelOf(tester, toApprove),
+        '1 invoice to approve, ${formatMoneyString('500.00')} in total',
+      );
+      expect(
+        tester.widget<ActionRow>(find.byKey(toApprove)).subtitle,
+        isNot(contains(r'$')),
+      );
+      semantics.dispose();
+    });
+
+    for (final (name, counts) in [
+      ('a backend without `totals`', <String, dynamic>{'total': 3}),
+      ('no counts route', null),
+    ]) {
+      testWidgets('$name keeps the generic line and the list\'s count', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        await _signInAdmin(_adminClient(dashboard: dashboard, counts: counts));
+
+        expect(
+          await labelOf(tester, toApprove),
+          '3 invoices to approve, Waiting for your decision',
+        );
+        semantics.dispose();
+      });
+    }
+
+    Map<String, dynamic> summary(int open, Object? blocking) => {
+      'open': open,
+      'escalated': 0,
+      'resolved': 0,
+      'dismissed': 0,
+      'payment_blocking': ?blocking,
+    };
+
+    for (final (open, blocking, expected) in [
+      (2, 2, '2 open exceptions, Each one is holding a payment'),
+      (1, 1, '1 open exception, It is holding a payment'),
+      (5, 2, '5 open exceptions, 2 are holding a payment'),
+      (5, 1, '5 open exceptions, 1 is holding a payment'),
+      (5, 0, '5 open exceptions, Waiting to be resolved'),
+      (5, null, '5 open exceptions, Waiting to be resolved'),
+    ]) {
+      testWidgets('exceptions: $open open, $blocking holding a payment', (
+        tester,
+      ) async {
+        final semantics = tester.ensureSemantics();
+        await _signInAdmin(
+          _adminClient(dashboard: dashboard, summary: summary(open, blocking)),
+        );
+
+        expect(await labelOf(tester, exceptions), expected);
+        semantics.dispose();
+      });
+    }
+  });
+}
+
+/// Every shipped catalogue, `pt_BR` included.
+const _locales = [
+  Locale('en'),
+  Locale('de'),
+  Locale('es'),
+  Locale('fr'),
+  Locale('ja'),
+  Locale('pt'),
+  Locale('pt', 'BR'),
+];
+
+/// Nothing on the Home tab may be cut off on a 360dp phone, at any text size
+/// the guard runs or in any language: test/support/layout_guard.dart. An
+/// admin, so every row is drawn — all three "Needs you" rows and the
+/// cash-flow link — with counts and figures as wide as they get.
 void _phoneLayoutGuard() {
   group('on a 360dp phone', () {
     setUpAll(loadRoboto);
 
-    for (final scale in phoneTextScales) {
-      testWidgets('no text is cut off at text scale $scale', (tester) async {
-        usePhone(tester, textScale: scale);
-        DashboardStore.instance.reset();
-        ApiClient().debugConfigure(
-          client: MockClient((req) async {
-            if (req.url.path == '/api/dashboard') {
-              return _json(
-                _dashboardJson(
-                  totalInvoices: 1284,
-                  totalAmount: 2020864.12,
-                  pipeline: {'ready_for_review': 128, 'approved': 3045},
-                  due: {
-                    'overdue_count': 17,
-                    'overdue_total': [
-                      {'currency': 'USD', 'amount': 2020.86, 'count': 12},
-                      {'currency': 'EUR', 'amount': 12345.5, 'count': 5},
-                    ],
-                    'due_soon_count': 9,
-                    'due_soon_total': [
-                      {'currency': 'USD', 'amount': 98765.43, 'count': 9},
-                    ],
-                  },
-                ),
-              );
-            }
-            return http.Response('not found', 404);
-          }),
-        );
+    for (final locale in _locales) {
+      for (final scale in phoneTextScales) {
+        testWidgets('no text is cut off, $locale, text scale $scale', (
+          tester,
+        ) async {
+          usePhone(tester, textScale: scale);
+          // The widest second lines: four currencies of large figures (two
+          // named, the rest counted), some exceptions holding a payment, and
+          // a four-digit age.
+          await _signInAdmin(
+            _adminClient(
+              counts: {
+                'counts': {'ready_for_review': 128},
+                'total': 128,
+                'totals': [
+                  {'currency': 'EUR', 'amount': 1234567.89, 'count': 40},
+                  {'currency': 'GBP', 'amount': 98765.43, 'count': 30},
+                  {'currency': 'USD', 'amount': 2020864.12, 'count': 50},
+                  {'currency': null, 'amount': 45678.9, 'count': 8},
+                ],
+              },
+              summary: {
+                'open': 1200,
+                'escalated': 34,
+                'resolved': 0,
+                'dismissed': 0,
+                'payment_blocking': 1199,
+              },
+              listTotal: 128,
+              dashboard: _dashboardJson(
+                totalInvoices: 1284,
+                totalAmount: 2020864.12,
+                aging: {
+                  'current': 1234567.89,
+                  'days_30': 98765.43,
+                  'days_60': 45678.9,
+                  'days_90': 12345.67,
+                  'days_90_plus': 2020864.12,
+                },
+                due: {
+                  'overdue_count': 1717,
+                  'overdue_total': [
+                    {'currency': 'USD', 'amount': 2020864.12, 'count': 12},
+                    {'currency': 'EUR', 'amount': 12345.5, 'count': 5},
+                  ],
+                  'overdue_oldest_days': 1234,
+                  'due_soon_count': 9,
+                  'due_soon_total': [
+                    {'currency': 'USD', 'amount': 98765.43, 'count': 9},
+                  ],
+                },
+              ),
+            ),
+          );
 
-        await tester.pumpWidget(_localized(const DashboardScreen()));
-        await _pumpUntil(tester, find.byType(KpiCard));
+          await tester.pumpWidget(
+            _localized(const DashboardScreen(), locale: locale),
+          );
+          await _pumpUntil(tester, find.byType(TotalRow));
+          // Every "Needs you" row is drawn (the cash-flow link further down
+          // is reached by the scroll below).
+          for (final key in [
+            'home-needs-to-approve',
+            'home-needs-exceptions',
+            'home-needs-overdue',
+          ]) {
+            expect(find.byKey(ValueKey(key)), findsOneWidget, reason: key);
+          }
+          // ...each with its figure, not the generic line.
+          final l = lookupAppLocalizations(locale);
+          for (final (key, generic) in [
+            ('home-needs-to-approve', l.homeToApproveDetail),
+            ('home-needs-exceptions', l.homeExceptionsDetail),
+            ('home-needs-overdue', l.homeOverdueDetail),
+          ]) {
+            final row = tester.widget<ActionRow>(find.byKey(ValueKey(key)));
+            expect(row.subtitle, isNot(generic), reason: key);
+          }
 
-        await expectNoClippedTextWhileScrolling(tester);
-      });
+          await expectNoClippedTextWhileScrolling(tester);
+        });
+      }
     }
   });
 }

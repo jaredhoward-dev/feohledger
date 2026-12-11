@@ -62,7 +62,6 @@
 		PERM_PAYMENT_RUN_APPROVE,
 		PERM_PAYMENT_VOID
 	} from '#lib/types/admin.ts';
-	import GenerateCardsModal from '#lib/components/payments/GenerateCardsModal.svelte';
 
 	// The run detail dialog is opened per run and is the heaviest thing this
 	// page carries, so it is its own chunk rather than part of the route's
@@ -70,6 +69,21 @@
 	// the invoice dialog is on /invoices. The fetch starts as the page loads,
 	// so it has normally landed before a run opens.
 	const runDetailModal = import('#lib/components/modals/RunDetailModal.svelte');
+	// The generate-cards dialog, opened from one button on the Cards tab, is a
+	// chunk of its own for the same reason. The fetch starts when the Cards
+	// tab first loads (`loadCards`), so the click normally finds it there.
+	// A chunk that does not arrive says so and closes the dialog's state, so
+	// the button is not left dead; a browser may keep answering a failed
+	// import the same way until the page is reloaded.
+	const generateCardsModal = () =>
+		import('#lib/components/payments/GenerateCardsModal.svelte').then(
+			(mod) => mod.default,
+			() => {
+				generateOpen = false;
+				toast(m('payments.cards.generateLoadFailed'), 'error');
+				return null;
+			}
+		);
 	import { isAllowed, type ActionRefusal } from '#lib/api/actionVerdicts.ts';
 	import {
 		acceptPaymentSettlement,
@@ -1907,6 +1921,8 @@
 		// the payments store documents: a Load-More that resolves after a fresh
 		// reload must not append a stale page onto the new list.
 		const token = cardsSequence.start();
+		// Warm the generate-cards dialog's chunk; a failure is reported on click.
+		void import('#lib/components/payments/GenerateCardsModal.svelte').catch(() => {});
 		if (opts.append) loadingMoreCards = true;
 		else {
 			loadingCards = true;
@@ -3534,12 +3550,16 @@
 </PageHeader>
 
 {#if generateOpen}
-	<GenerateCardsModal
-		onclose={() => (generateOpen = false)}
-		ongenerated={() => {
-			void loadCards();
-		}}
-	/>
+	{#await generateCardsModal() then GenerateCardsModal}
+		{#if GenerateCardsModal}
+			<GenerateCardsModal
+				onclose={() => (generateOpen = false)}
+				ongenerated={() => {
+					void loadCards();
+				}}
+			/>
+		{/if}
+	{/await}
 {/if}
 
 {#if activeRunId}

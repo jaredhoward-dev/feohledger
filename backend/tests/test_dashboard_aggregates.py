@@ -1054,6 +1054,9 @@ async def test_overdue_counts_the_whole_book_and_matches_the_cfo_card(realdb):
     # Due soon: due today, and the past-dated invoice rescheduled three days out.
     assert body["due_soon_count"] == 2
     assert body["due_soon_total"] == [{"currency": "USD", "amount": 2000.0, "count": 2}]
+    # Every overdue row here fell due seven days ago, by its own date or by
+    # its schedule's; the rescheduled one is no longer late and does not count.
+    assert body["overdue_oldest_days"] == 7
 
 
 @pytest.mark.asyncio
@@ -1113,8 +1116,70 @@ async def test_overdue_with_nothing_owed_is_zero_and_empty(realdb):
         body = (await c.get("/api/dashboard")).json()
     assert body["overdue_count"] == 0
     assert body["overdue_total"] == []
+    assert body["overdue_oldest_days"] is None
     assert body["due_soon_count"] == 0
     assert body["due_soon_total"] == []
+
+
+@pytest.mark.asyncio
+async def test_overdue_oldest_days_is_the_oldest_row_the_overdue_count_counts(realdb):
+    """`overdue_oldest_days` is read off the rows `overdue_count` counts, by
+    the date that makes them overdue (the current schedule's, else the
+    invoice's own), across currencies.
+
+    An older date on a row that is NOT counted must not set it: a paid
+    invoice, a rejected one, and one whose schedule moved it back into the
+    future. A row counted only because its schedule slipped is aged by the
+    schedule, not by its own later date. One day late is 1; due today is not
+    late at all.
+    """
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    today = utc_today()
+    async with mk() as s:
+        ent = await _default_entity_id(s)
+
+        def owed(days_late: int, **kw) -> Invoice:
+            kw.setdefault("status", InvoiceStatus.approved)
+            return _inv(org_id, ent, due_date=today - timedelta(days=days_late), **kw)
+
+        s.add_all([owed(0), owed(1)])
+        await s.commit()
+    async with realdb.client(key=TENANT, role="admin") as c:
+        body = (await c.get("/api/dashboard")).json()
+    assert body["overdue_count"] == 1
+    assert body["overdue_oldest_days"] == 1
+
+    async with mk() as s:
+        # Not owed, so not overdue, however old.
+        s.add_all([owed(400, status=InvoiceStatus.paid), owed(300, status=InvoiceStatus.rejected)])
+        rescheduled = owed(200)
+        slipped = _inv(org_id, ent, status=InvoiceStatus.approved, due_date=today)
+        # In review and in another currency: counted, and the oldest.
+        s.add_all([rescheduled, slipped, owed(12, status=InvoiceStatus.ready_for_review)])
+        s.add(owed(9, currency="EUR"))
+        await s.flush()
+        s.add(PaymentSchedule(invoice_id=rescheduled.id, due_date=today + timedelta(days=5)))
+        s.add(PaymentSchedule(invoice_id=slipped.id, due_date=today - timedelta(days=4)))
+        await s.commit()
+    async with realdb.client(key=TENANT, role="admin") as c:
+        body = (await c.get("/api/dashboard")).json()
+        listed = (await c.get("/api/invoices", params={"overdue": "true"})).json()
+    # 1, 4 (slipped), 9 (EUR) and 12 days late.
+    assert body["overdue_count"] == listed["total"] == 4
+    assert body["overdue_oldest_days"] == 12
+
+    # The oldest one is paid off: the figure moves to the next oldest.
+    async with mk() as s:
+        oldest = (
+            await s.execute(select(Invoice).where(Invoice.status == InvoiceStatus.ready_for_review))
+        ).scalar_one()
+        oldest.status = InvoiceStatus.paid
+        await s.commit()
+    async with realdb.client(key=TENANT, role="ap_clerk") as c:
+        body = (await c.get("/api/dashboard")).json()
+    assert body["overdue_count"] == 3
+    assert body["overdue_oldest_days"] == 9
 
 
 # Creates a second entity: multi-entity is plan-gated (docs/decisions.md §258).
@@ -1136,7 +1201,7 @@ async def test_overdue_is_scoped_to_the_selected_entity(realdb):
                 org_id,
                 uuid.UUID(default_id),
                 status=InvoiceStatus.approved,
-                due_date=today - timedelta(days=2),
+                due_date=today - timedelta(days=20),
             )
         )
         for _ in range(2):
@@ -1157,6 +1222,9 @@ async def test_overdue_is_scoped_to_the_selected_entity(realdb):
     assert consolidated["overdue_count"] == 3
     assert scoped["overdue_count"] == 2
     assert scoped["overdue_total"] == [{"currency": "USD", "amount": 2000.0, "count": 2}]
+    # The oldest overdue row is the default entity's: out of the sub's scope.
+    assert consolidated["overdue_oldest_days"] == 20
+    assert scoped["overdue_oldest_days"] == 2
 
 
 # ---------------------------------------------------------------------------
@@ -1191,6 +1259,9 @@ async def test_overdue_list_filter_returns_exactly_the_rows_the_dashboard_counts
     assert {row["status"] for row in body["items"]} == {"approved", "ready_for_review"}
     assert sorted(row["currency"] for row in body["items"]).count("EUR") == 1
     assert counts["total"] == 15
+    # `/counts` prices the rows it counts, so over the overdue set its money
+    # is the dashboard's `overdue_total`, row for row.
+    assert counts["totals"] == dash["overdue_total"]
     assert counts["counts"] == {"approved": 14, "ready_for_review": 1}
     assert ids["total"] == 15
     assert set(ids["ids"]) == {row["id"] for row in body["items"]}

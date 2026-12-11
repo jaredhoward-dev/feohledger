@@ -16,6 +16,7 @@ import 'package:feohledger_mobile/utils/money.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
 import 'package:feohledger_mobile/widgets/kpi_card.dart';
 import 'package:feohledger_mobile/widgets/kpi_grid.dart';
+import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 import 'package:feohledger_mobile/widgets/record_payment_dialog.dart';
 import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
@@ -428,7 +429,17 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
         l.payQueueDiscount(_money(item.discountAmountDisplay!, item.currency)),
     ];
 
+    final canToggle = _canManage && selectable;
+    // ONE node for the row, and it is the selection control: excludeSemantics
+    // drops the Checkbox (and the ListTile's tap) with the rest, so the row's
+    // own node carries the checked state and the toggle, as InvoiceListTile
+    // does. Without them a screen-reader user heard the row as text and could
+    // not select a payment.
     final row = Semantics(
+      container: true,
+      checked: _canManage ? selected : null,
+      enabled: _canManage ? selectable : null,
+      onTap: canToggle ? () => store.toggleSelection(item) : null,
       label:
           '${item.vendorName}, '
           '${_money(item.amountDisplay, item.currency)}, '
@@ -500,9 +511,7 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
                   // picker — offering four options where the backend accepts
                   // one is offering a choice that doesn't exist.
                   if (_canManage && selectable && pinnedMethod != null)
-                    _pinnedMethodChip(pinnedMethod)
-                  else if (_canManage && selectable && selected)
-                    _methodDropdown(item),
+                    _pinnedMethodChip(pinnedMethod),
                 ],
               ),
               if (rescheduledText != null)
@@ -527,17 +536,31 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
         ),
         // Blocked rows stay visible and readable — an operator has to see WHAT
         // is blocked to go and clear it — they just aren't selectable.
-        onTap: _canManage && selectable
-            ? () => store.toggleSelection(item)
-            : null,
+        onTap: canToggle ? () => store.toggleSelection(item) : null,
       ),
     );
-    // The record action sits OUTSIDE the row's merged announcement: inside an
-    // `excludeSemantics` it would be unreachable to a screen reader.
-    if (!AuthStore.instance.canRecordExternalPayment) return row;
+    // The rail picker and the record action sit OUTSIDE the row's merged
+    // announcement: inside an `excludeSemantics` a screen reader can't reach
+    // them (the picker used to sit in the row's subtitle, unreachable).
+    final picker = canToggle && pinnedMethod == null && selected;
+    final record = AuthStore.instance.canRecordExternalPayment;
+    if (!picker && !record) return row;
     return Column(
       mainAxisSize: MainAxisSize.min,
-      children: [row, _recordAction(item)],
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        row,
+        if (picker)
+          Padding(
+            // Under the row's text, past the checkbox column.
+            padding: const EdgeInsets.fromLTRB(72, 0, 16, 4),
+            child: Align(
+              alignment: AlignmentDirectional.centerStart,
+              child: _methodDropdown(item),
+            ),
+          ),
+        if (record) _recordAction(item),
+      ],
     );
   }
 
@@ -654,7 +677,6 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
       label: l.payMethodLabel(item.invoiceNumber),
       child: DropdownButton<PaymentMethod>(
         value: store.methodFor(item),
-        isDense: true,
         underline: const SizedBox.shrink(),
         items: PaymentMethod.values
             .map(
@@ -835,18 +857,21 @@ class _PaymentQueueScreenState extends State<PaymentQueueScreen>
         PopupMenuItem(value: 'record', child: Text(l.payRunActionRecord)),
     ];
     if (items.isEmpty) return null;
-    // MergeSemantics makes the label and the menu button ONE node. A bare
-    // `Semantics(label:)` is not a semantics boundary, so its label bubbled
-    // up into the ListTile's own node (the row read "… Run actions") while
-    // the tappable button underneath was announced only as "Show menu".
-    return MergeSemantics(
-      child: Semantics(
-        label: l.payRunActions,
-        button: true,
-        child: PopupMenuButton<String>(
-          onSelected: (v) => _runMenuAction(run, v),
-          itemBuilder: (_) => items,
+    // The name rides on the icon, so it lands on the menu button's own node
+    // with its tap action (the LabelledIconButton shape). The button's own
+    // "Show menu" tooltip is turned off (an empty tooltip builds none) and a
+    // sighted one is kept out of semantics, so VoiceOver says the name once.
+    return Tooltip(
+      message: l.payRunActions,
+      excludeFromSemantics: true,
+      child: PopupMenuButton<String>(
+        tooltip: '',
+        icon: LabelledIconButton.labelledGlyph(
+          l.payRunActions,
+          Icon(Icons.adaptive.more),
         ),
+        onSelected: (v) => _runMenuAction(run, v),
+        itemBuilder: (_) => items,
       ),
     );
   }

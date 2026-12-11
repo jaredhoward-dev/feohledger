@@ -6,6 +6,12 @@ address the same way ("if that address has an account, we've emailed it"), and
 the ONLY party it ever tells which workspace an address belongs to is the
 mailbox itself, by email.
 
+**Every workspace the account may act in is listed** (#614 Phase 4, decisions
+§719): one account can belong to several, and the mailbox is the one
+channel that may say which before anyone has signed in. Each link is built on
+the platform host (decisions §703). The HTTP answer stays the same for an
+address with none, one or many.
+
 **No existence oracle.** The route never reads the ``users`` table. It applies
 the abuse controls every address shares — the per-IP budget, the address-shape
 check, the captcha, the per-address budget — then hands the address to a
@@ -41,6 +47,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from urllib.parse import urlsplit
 
 from fastapi import APIRouter, HTTPException, Request
 from sqlalchemy import select
@@ -66,7 +73,8 @@ from app.services.email_adapters.layout import (
     email_note,
     email_paragraph,
 )
-from app.services.memberships import membership_in
+from app.services.email_text import name_for_email
+from app.services.memberships import active_memberships
 from app.services.rate_limit import auth_identity_key, check_rate_limit, resolve_client_ip
 from app.utils.detached_tasks import spawn_detached
 from app.utils.emails import email_matches, exact_email_first, looks_like_email
@@ -77,10 +85,14 @@ logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/workspace-lookup", tags=["signup"])
 
-#: The audit action written to the account's own tenant when its workspace
-#: address is emailed — who asked (the IP) is the only detail; the address is
-#: the account's own.
+#: The audit action written to the trail of EACH workspace whose address was
+#: emailed to its member — who asked (the IP) is the only detail, so a row
+#: says nothing about any other workspace the same mail listed.
 AUDIT_ACTION = "auth.workspace_lookup.emailed"
+
+#: The most workspaces one mail lists (oldest membership first). Far above
+#: what a bookkeeper at an accounting firm holds; it only bounds the mail.
+MAX_WORKSPACES_LISTED = 50
 
 
 @router.post("", response_model=WorkspaceLookupResponse)
@@ -134,11 +146,12 @@ async def workspace_lookup(body: WorkspaceLookupRequest, request: Request):
 
 
 async def _email_workspace_address(address: str, locale: str | None, ip: str | None) -> None:
-    """Find the address's account and email it its workspace's sign-in page.
+    """Find the address's account and email it the sign-in page of every
+    workspace it may act in.
 
     Detached: its own control-plane session (the request's is gone), and
-    nothing it does reaches the response. No account, a deactivated one, or a
-    workspace with no sign-in URL configured all end silently.
+    nothing it does reaches the response. No account, a deactivated one, one
+    every workspace has removed, or no sign-in URL configured all end silently.
     """
     async with control_session_factory() as db:
         user = (
@@ -151,75 +164,117 @@ async def _email_workspace_address(address: str, locale: str | None, ip: str | N
         ).scalar_one_or_none()
         if user is None or not user.is_active:
             return
-        # The account's HOME workspace (pre-auth: no session names one, #614
-        # Phase 2), and only while its membership there is in force: a member
-        # the workspace removed is told nothing, as a deactivated account was.
-        # Phase 4's picker lists every workspace instead.
-        home_id = user.organization_id
-        if await membership_in(db, user.id, home_id) is None:
+        # Every workspace whose membership is in force, oldest first: a member
+        # a workspace removed is told nothing about it, as a deactivated
+        # account is told nothing at all.
+        memberships = (await active_memberships(db, user.id))[:MAX_WORKSPACES_LISTED]
+        if not memberships:
             return
-        org = await db.get(Organization, home_id)
-        if org is None:
-            return
+        orgs = {
+            org.id: org
+            for org in (
+                await db.execute(
+                    select(Organization).where(
+                        Organization.id.in_([m.organization_id for m in memberships])
+                    )
+                )
+            ).scalars()
+        }
         user_id: uuid.UUID = user.id
         to = user.email
         full_name = user.full_name
         email_locale = normalize_locale(user.locale or locale)
-        workspace_name = org.name
-        # A mailed link is built on the platform host or the operator-set
-        # template, never on a registered custom domain an admin entered
-        # (decisions §703); the on-screen wrong-workspace link still prefers
-        # the custom domain (§288).
-        url = sign_in_url(org.slug, org.settings, email=to)
-        org_id = org.id
+        workspaces: list[tuple[uuid.UUID, str, str]] = []
+        unlinked: list[uuid.UUID] = []
+        for membership in memberships:
+            org = orgs.get(membership.organization_id)
+            if org is None:
+                continue
+            # A mailed link is built on the platform host or the operator-set
+            # template, never on a registered custom domain an admin entered
+            # (decisions §703); the on-screen wrong-workspace link still
+            # prefers the custom domain (§288).
+            url = sign_in_url(org.slug, org.settings, email=to)
+            if url is None:
+                unlinked.append(org.id)
+            else:
+                workspaces.append((org.id, org.name, url))
 
-    if url is None:
+    for org_id in unlinked:
         logger.warning(
             "Workspace lookup matched an account but no sign-in URL is configured "
-            "(org=%s) — no email sent",
+            "(org=%s) — not listed",
             org_id,
         )
+    if not workspaces:
         return
     try:
         await get_email_adapter().send(
             workspace_address_message(
-                to=to, full_name=full_name, workspace=workspace_name, url=url, locale=email_locale
+                to=to,
+                full_name=full_name,
+                workspaces=[(name, url) for _, name, url in workspaces],
+                locale=email_locale,
             )
         )
     except Exception as exc:  # noqa: BLE001
         # The class only: an SMTP refusal's message can quote the recipient.
         logger.error("Workspace lookup email failed (user=%s): %s", user_id, type(exc).__name__)
         return
-    await dispatch_auth_audit(
-        organization_id=org_id,
-        actor_id=None,
-        action=AUDIT_ACTION,
-        entity_id=user_id,
-        details={"ip": ip},
-    )
+    for org_id, _, _ in workspaces:
+        await dispatch_auth_audit(
+            organization_id=org_id,
+            actor_id=None,
+            action=AUDIT_ACTION,
+            entity_id=user_id,
+            details={"ip": ip},
+        )
 
 
 def workspace_address_message(
-    *, to: str, full_name: str, workspace: str, url: str, locale: str
+    *, to: str, full_name: str, workspaces: list[tuple[str, str]], locale: str
 ) -> EmailMessage:
-    """The email: whose workspace, its sign-in link, and an "ignore if not you"."""
+    """The email: whose workspace(s), each one's sign-in link, and an "ignore
+    if not you". ``workspaces`` is ``(name, sign-in URL)`` per workspace, at
+    least one. One workspace reads as it always has; several get, each, its
+    name on a line of its own and the same button under it, and the
+    plain-text part a name and link per line pair.
+
+    The person's name and the workspace names are text their owners typed,
+    in a mail sent from the platform's own address. Each goes through
+    ``name_for_email`` (one line, no control or direction characters, no
+    link, a bounded length), as in the invitation and set-password mails, and a
+    workspace's name is only ever a label: the words on a button are the
+    platform's own, the same for every workspace.
+    """
+    full_name = name_for_email(full_name)
+    workspaces = [
+        (name_for_email(name, fallback=urlsplit(url).hostname or ""), url)
+        for name, url in workspaces
+    ]
     greeting = translate("workspace_lookup.greeting", locale, name=full_name)
-    lead = translate("workspace_lookup.body", locale, workspace=workspace)
     note = translate("workspace_lookup.ignore", locale)
-    # Every layout block escapes what it is given: the name and workspace name
-    # are stored user input.
-    html = (
-        email_paragraph(greeting)
-        + email_paragraph(lead)
-        + email_button(url, translate("workspace_lookup.cta", locale), get_brand_context(None))
-        + email_note(note)
-        + email_fallback_link(translate("email.layout.fallback_link", locale), url)
-    )
+    brand = get_brand_context(None)
+    cta = translate("workspace_lookup.cta", locale)
+    if len(workspaces) == 1:
+        ((workspace, url),) = workspaces
+        lead = translate("workspace_lookup.body", locale, workspace=workspace)
+        links_html = email_button(url, cta, brand) + email_note(note)
+        links_html += email_fallback_link(translate("email.layout.fallback_link", locale), url)
+        links_text = url
+    else:
+        lead = translate("workspace_lookup.body_many", locale)
+        links_html = "".join(
+            email_paragraph(workspace) + email_button(url, cta, brand)
+            for workspace, url in workspaces
+        ) + email_note(note)
+        links_html += "".join(email_fallback_link(workspace, url) for workspace, url in workspaces)
+        links_text = "\n\n".join(f"{workspace}\n{url}" for workspace, url in workspaces)
     return EmailMessage(
         to=to,
         subject=translate("workspace_lookup.subject", locale),
-        body_text=f"{greeting}\n\n{lead}\n\n{url}\n\n{note}\n",
-        body_html=html,
+        body_text=f"{greeting}\n\n{lead}\n\n{links_text}\n\n{note}\n",
+        body_html=email_paragraph(greeting) + email_paragraph(lead) + links_html,
         locale=locale,
         preheader=lead,
     )

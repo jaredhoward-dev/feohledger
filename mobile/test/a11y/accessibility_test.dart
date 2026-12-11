@@ -1,5 +1,5 @@
 import 'dart:convert';
-import 'dart:ui' show Tristate;
+import 'dart:ui' show CheckedState, Tristate;
 
 import 'package:flutter/semantics.dart' show SemanticsAction;
 import 'package:material_ui/material_ui.dart';
@@ -51,6 +51,8 @@ import 'package:feohledger_mobile/stores/inspection_store.dart';
 import 'package:feohledger_mobile/stores/invoice_store.dart';
 import 'package:feohledger_mobile/stores/notification_store.dart';
 import 'package:feohledger_mobile/stores/workflow_store.dart';
+import 'package:feohledger_mobile/stores/workspace_store.dart';
+import 'package:feohledger_mobile/widgets/action_row.dart';
 import 'package:feohledger_mobile/widgets/activity_timeline.dart';
 import 'package:feohledger_mobile/widgets/advanced_search_sheet.dart';
 import 'package:feohledger_mobile/widgets/bulk_action_bar.dart';
@@ -65,13 +67,18 @@ import 'package:feohledger_mobile/widgets/invoice_warnings_panel.dart';
 import 'package:feohledger_mobile/widgets/kpi_card.dart';
 import 'package:feohledger_mobile/widgets/notification_bell.dart';
 import 'package:feohledger_mobile/widgets/notification_list_tile.dart';
+import 'package:feohledger_mobile/widgets/outlined_list_card.dart';
 import 'package:feohledger_mobile/widgets/partial_conversion_note.dart';
 import 'package:feohledger_mobile/widgets/record_payment_dialog.dart';
 import 'package:feohledger_mobile/widgets/status_badge.dart';
+import 'package:feohledger_mobile/widgets/total_row.dart';
 import 'package:feohledger_mobile/widgets/update_available_banner.dart';
 import 'package:feohledger_mobile/widgets/vendor_list_tile.dart';
 import 'package:feohledger_mobile/widgets/vendor_status_badge.dart';
+import 'package:feohledger_mobile/widgets/workspace_switcher_sheet.dart';
 import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
+
+import '../support/named_tap_targets.dart';
 
 final _en = lookupAppLocalizations(const Locale('en'));
 
@@ -208,6 +215,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -250,7 +258,7 @@ void main() {
   });
 
   group('BulkActionBar', () {
-    testWidgets('labels the count + actions and clears contrast',
+    testWidgets('labels the actions and clears contrast',
         (tester) async {
       final handle = tester.ensureSemantics();
       await tester.pumpWidget(_host(
@@ -264,8 +272,12 @@ void main() {
 
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
-      expect(find.bySemanticsLabel('3 selected'), findsOneWidget);
+      // The count is the selection app bar's title, announced there; the
+      // bar itself carries only the actions (issue: "2 sel…" at 360dp).
+      expect(find.bySemanticsLabel('3 selected'), findsNothing);
+      expect(find.bySemanticsLabel(RegExp('Export')), findsOneWidget);
       handle.dispose();
     });
   });
@@ -348,6 +360,80 @@ void main() {
     });
   });
 
+  group('Home rows (ActionRow, TotalRow)', () {
+    testWidgets('a jump row is one labelled button with a full-size target; '
+        'a total row is one announcement; both clear contrast', (tester) async {
+      final handle = tester.ensureSemantics();
+      var taps = 0;
+      await tester.pumpWidget(
+        _host(
+          ListView(
+            padding: const EdgeInsets.all(16),
+            children: [
+              OutlinedListCard(
+                children: [
+                  ActionRow(
+                    icon: Icons.check_circle_outline,
+                    iconColor: Colors.blue.shade800,
+                    tint: Colors.blue.shade50,
+                    title: '3 invoices to approve',
+                    subtitle: 'Waiting for your decision',
+                    onTap: () => taps++,
+                  ),
+                  ActionRow(
+                    icon: Icons.schedule,
+                    iconColor: Colors.red.shade800,
+                    tint: Colors.red.shade50,
+                    title: '4 invoices overdue',
+                    subtitle: 'Past due and not yet paid',
+                    onTap: () => taps++,
+                  ),
+                ],
+              ),
+              const SizedBox(height: 16),
+              const OutlinedListCard(
+                children: [
+                  TotalRow(
+                    label: 'Overdue',
+                    detail: '4 invoices',
+                    amounts: [r'$1,480.00', '€200.00'],
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      );
+
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+
+      final row = find.bySemanticsLabel(
+        '3 invoices to approve, Waiting for your decision',
+      );
+      expect(row, findsOneWidget);
+      expect(
+        tester.getSemantics(row),
+        isSemantics(isButton: true, hasTapAction: true),
+      );
+      expect(find.bySemanticsLabel('Waiting for your decision'), findsNothing);
+      expect(
+        find.bySemanticsLabel(r'Overdue, 4 invoices, $1,480.00, €200.00'),
+        findsOneWidget,
+      );
+      expect(
+        tester.getSemantics(
+          find.bySemanticsLabel(r'Overdue, 4 invoices, $1,480.00, €200.00'),
+        ),
+        isSemantics(isButton: false, hasTapAction: false),
+      );
+      handle.dispose();
+    });
+  });
+
   group('StatusBadge', () {
     testWidgets('exposes its status as a label and clears contrast',
         (tester) async {
@@ -399,6 +485,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // One merged announcement leads with the vendor name + status.
       expect(
@@ -488,6 +575,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // The icon-only close + date-clear controls announce their purpose.
       expect(find.bySemanticsLabel('Close edit form'), findsOneWidget);
@@ -514,6 +602,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // The lock notice + the per-field helper text must clear AA over the
       // secondary-container tint they sit on.
       await expectLater(tester, meetsGuideline(textContrastGuideline));
@@ -668,6 +757,7 @@ void main() {
         await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
         await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
         await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
         await expectLater(tester, meetsGuideline(textContrastGuideline));
         handle.dispose();
       });
@@ -750,6 +840,7 @@ void main() {
         await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
         await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
         await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
         await expectLater(tester, meetsGuideline(textContrastGuideline));
         // The boundary a screen reader lands on states the button's own
         // state, so a refused Approve is announced (and contrast-exempt) as
@@ -779,6 +870,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // The icon-only close control announces its purpose.
       expect(find.bySemanticsLabel('Close advanced search'), findsOneWidget);
@@ -801,6 +893,83 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+      handle.dispose();
+    });
+
+    testWidgets('a sign-in refused for the workspace: the listed workspaces '
+        'and the lookup link are labelled, full-size and legible',
+        (tester) async {
+      AuthStore.instance.reset();
+      addTearDown(AuthStore.instance.reset);
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => http.Response(
+            jsonEncode({
+              'detail': {
+                'code': 'wrong_workspace',
+                'message': 'x',
+                'params': {
+                  'sign_in_url': null,
+                  'slug': null,
+                  'workspaces': [
+                    {
+                      'name': 'Acme Corp',
+                      'slug': null,
+                      'sign_in_url': 'https://acme.example.test/login',
+                    },
+                    {
+                      'name': 'Globex',
+                      'slug': 'globex',
+                      'sign_in_url': 'https://globex.example.test/login',
+                    },
+                  ],
+                },
+              },
+            }),
+            403,
+            headers: {'content-type': 'application/json'},
+          ),
+        ),
+      );
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_host(const LoginScreen()));
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Workspace'),
+        'wrong',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Email'),
+        'pat@example.test',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Password'),
+        'pw',
+      );
+      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Sign In'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Sign In'));
+      await tester.pumpAndSettle();
+
+      // One node per workspace: a statement, or a named button with its tap.
+      expect(
+        find.bySemanticsLabel('Acme Corp, acme.example.test'),
+        findsOneWidget,
+      );
+      expect(
+        tester.getSemantics(
+          find.bySemanticsLabel('Use Globex, globex.example.test'),
+        ),
+        isSemantics(isButton: true, hasTapAction: true),
+      );
+      expect(
+        find.bySemanticsLabel('Email me my workspaces, opens the website'),
+        findsOneWidget,
+      );
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -814,9 +983,96 @@ void main() {
       // The icon-only visibility toggle must announce its purpose (WCAG 4.1.2).
       expect(find.bySemanticsLabel('Show password'), findsOneWidget);
       // Toggling flips the label so its state is conveyed too.
-      await tester.tap(find.byTooltip('Show password'));
+      // The label is on the tappable node itself, so tapping it toggles.
+      await tester.tap(find.bySemanticsLabel('Show password'));
       await tester.pump();
       expect(find.bySemanticsLabel('Hide password'), findsOneWidget);
+      handle.dispose();
+    });
+  });
+
+  group('WorkspaceSwitcherSheet', () {
+    setUp(() {
+      FlutterSecureStorage.setMockInitialValues({});
+      WorkspaceStore.instance.reset();
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => http.Response(
+            jsonEncode([
+              {
+                'name': 'Acme Corp',
+                'slug': 'acme',
+                'sign_in_url': 'https://acme.example.test/login',
+                'current': true,
+                'is_owner': true,
+                'role_names': ['admin'],
+              },
+              {
+                'name': 'Globex',
+                'slug': 'globex',
+                'sign_in_url': 'https://globex.example.test/login',
+                'current': false,
+                'is_owner': false,
+                'role_names': <String>[],
+              },
+              {
+                'name': 'Initech',
+                'slug': 'initech',
+                'sign_in_url': null,
+                'current': false,
+                'is_owner': false,
+                'role_names': <String>[],
+              },
+            ]),
+            200,
+            headers: {'content-type': 'application/json'},
+          ),
+        ),
+      );
+    });
+
+    tearDown(WorkspaceStore.instance.reset);
+
+    testWidgets('each workspace is one node with its name, state and tap; '
+        'the sheet meets tap-target, label and contrast guidelines',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_host(const WorkspaceSwitcherSheet()));
+      await tester.pumpAndSettle();
+
+      expect(
+        tester.getSemantics(
+          find.bySemanticsLabel('Acme Corp, Current workspace, admin, Owner'),
+        ),
+        isSemantics(isSelected: true, hasSelectedState: true),
+      );
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Switch to Globex')),
+        isSemantics(
+          isButton: true,
+          hasTapAction: true,
+          hasEnabledState: true,
+          isEnabled: true,
+        ),
+      );
+      // Shown, with the reason, and not offered.
+      expect(
+        tester
+            .getSemantics(find.bySemanticsLabel(RegExp('^Initech, Can’t be')))
+            .getSemanticsData()
+            .hasAction(SemanticsAction.tap),
+        isFalse,
+      );
+      expect(
+        tester.getSemantics(find.bySemanticsLabel('Your workspaces')),
+        isSemantics(isHeader: true),
+      );
+
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
   });
@@ -877,10 +1133,18 @@ void main() {
       // Advanced search: an icon-only button inside the search box, labelled
       // for a screen reader and still a 48dp target there.
       final advanced = find.byKey(const ValueKey('invoices-advanced-search'));
-      // One node: the name, the tap action and the tooltip together.
+      // One node: the name, the tap action and the button role together,
+      // and the label is that node's own (the finder lands on it).
       expect(
-        tester.getSemantics(advanced),
-        isSemantics(label: 'Advanced Search', hasTapAction: true),
+        tester.getSemantics(find.bySemanticsLabel('Advanced Search')),
+        isSemantics(
+          label: 'Advanced Search',
+          isButton: true,
+          hasTapAction: true,
+          hasEnabledState: true,
+          isEnabled: true,
+          isFocusable: true,
+        ),
       );
       expect(tester.getSize(advanced).width, greaterThanOrEqualTo(48));
       expect(tester.getSize(advanced).height, greaterThanOrEqualTo(48));
@@ -888,6 +1152,7 @@ void main() {
       // field is a framework control exempt from the tap-target sweep, as
       // noted for the other in-bar SearchBars).
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -937,6 +1202,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -955,6 +1221,7 @@ void main() {
           findsOneWidget);
 
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -971,6 +1238,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -1035,6 +1303,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -1097,6 +1366,7 @@ void main() {
 
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -1163,6 +1433,7 @@ void main() {
 
         await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
         await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+        await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
         await expectLater(tester, meetsGuideline(textContrastGuideline));
         handle.dispose();
       });
@@ -1180,6 +1451,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -1237,6 +1509,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       expect(find.bySemanticsLabel('Notifications, 3 unread'), findsOneWidget);
       handle.dispose();
     });
@@ -1269,6 +1542,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // The mark-all-read action announces its purpose (WCAG 4.1.2).
       expect(find.bySemanticsLabel('Mark all notifications read'),
@@ -1353,6 +1627,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // Catches sub-AA red/grey money + alert text (textContrastGuideline is
       // strict — it caught earlier muted-grey defects in this suite).
       await expectLater(tester, meetsGuideline(textContrastGuideline));
@@ -1360,6 +1635,78 @@ void main() {
       expect(find.bySemanticsLabel(RegExp('^Low balance alert')),
           findsOneWidget);
       expect(find.byType(PartialConversionNote), findsWidgets);
+      handle.dispose();
+    });
+  });
+
+  group('namedTapTargetGuideline: a dropped selection control', () {
+    Widget row({bool? checked, VoidCallback? onTap, bool enabled = true}) =>
+        _host(ListView(children: [
+          Semantics(
+            container: true,
+            label: 'Acme Supplies, \$1,500.00, INV-1',
+            checked: checked,
+            onTap: onTap,
+            excludeSemantics: true,
+            child: ListTile(
+              leading: Checkbox(
+                value: false,
+                onChanged: enabled ? (_) {} : null,
+              ),
+              title: const Text('Acme Supplies'),
+            ),
+          ),
+        ]));
+
+    testWidgets('fails a row that hides its checkbox and stands in for none',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(row());
+      final result = await namedTapTargetGuideline.evaluate(tester);
+      expect(result.passed, isFalse);
+      expect(result.reason, contains('Checkbox'));
+      handle.dispose();
+    });
+
+    testWidgets('fails a row that states the selection but cannot toggle it',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(row(checked: false));
+      final result = await namedTapTargetGuideline.evaluate(tester);
+      expect(result.passed, isFalse);
+      expect(result.reason, contains('no tap action'));
+      handle.dispose();
+    });
+
+    testWidgets('passes a row carrying checked and the toggle', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(row(checked: false, onTap: () {}));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
+      handle.dispose();
+    });
+
+    testWidgets('passes a disabled checkbox whose row states it',
+        (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(row(checked: false, enabled: false));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
+      handle.dispose();
+    });
+
+    testWidgets('fails a picker inside a merged row', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.pumpWidget(_host(Semantics(
+        label: 'row',
+        excludeSemantics: true,
+        child: DropdownButton<int>(
+          value: 1,
+          items: const [DropdownMenuItem(value: 1, child: Text('One'))],
+          onChanged: (_) {},
+        ),
+      )));
+      final result = await namedTapTargetGuideline.evaluate(tester);
+      expect(result.passed, isFalse);
+      expect(result.reason, contains('DropdownButton'));
       handle.dispose();
     });
   });
@@ -1460,6 +1807,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // The two new chips render darkened text over a pale tint; this is what
       // proves they clear AA rather than shipping a colour-only cue.
       await expectLater(tester, meetsGuideline(textContrastGuideline));
@@ -1550,6 +1898,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
 
       // The action names its invoice, so two "Record as paid" buttons are
@@ -1560,6 +1909,91 @@ void main() {
           findsOneWidget);
       handle.dispose();
     });
+    testWidgets(
+        'a selectable row is ONE node that states and toggles its selection, '
+        'and the rail picker it reveals is reachable', (tester) async {
+      final handle = tester.ensureSemantics();
+      await tester.binding.setSurfaceSize(const Size(800, 1400));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      http.Response j(Object body) => http.Response(jsonEncode(body), 200,
+          headers: {'content-type': 'application/json'});
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          final path = req.url.path;
+          if (path == '/api/auth/login') return j({'access_token': 'tok'});
+          if (path.endsWith('/auth/me')) {
+            return j({
+              'id': 'u1',
+              'email': 'demo@acme.com',
+              'full_name': 'Demo User',
+              'organization_id': 'org1',
+              'roles': ['ap_manager'],
+            });
+          }
+          if (path.endsWith('/payments/queue')) {
+            return j({
+              'items': [
+                {
+                  'id': '1',
+                  'invoice_number': 'INV-1',
+                  'vendor_name': 'Acme Supplies',
+                  'amount': 1500.0,
+                  'currency': 'USD',
+                  'due_date': '2026-02-01',
+                  'status': 'approved',
+                  'is_overdue': false,
+                  'discount_eligible': false,
+                  'blocked': false,
+                  'blocked_reason': null,
+                  'required_method': null,
+                },
+              ],
+              'total': 1,
+            });
+          }
+          if (path.endsWith('/payments/summary')) {
+            return j({
+              'total_paid': 0.0,
+              'total_pending': 0.0,
+              'payment_count': 0,
+              'total_rebates': 0.0,
+              'queue_count': 1,
+            });
+          }
+          return j({'items': [], 'total': 0});
+        }),
+      );
+      await AuthStore.instance.login('demo@acme.com', 'demo', 'acme');
+
+      await tester.pumpWidget(_screenHost(const PaymentQueueScreen()));
+      await _pumpUntil(tester, find.text('Acme Supplies'));
+
+      // What is being selected, in the row's one announcement.
+      final row = find.bySemanticsLabel(RegExp(r'^Acme Supplies, .*INV-1'));
+      expect(row, findsOneWidget);
+      var data = tester.getSemantics(row).getSemanticsData();
+      expect(data.flagsCollection.isChecked, CheckedState.isFalse);
+      expect(data.hasAction(SemanticsAction.tap), isTrue);
+      expect(tester.getSize(row).height, greaterThanOrEqualTo(48));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
+
+      // The screen reader's tap is the row's own: it selects the payment.
+      tester.semantics
+          .tap(find.semantics.byLabel(RegExp(r'^Acme Supplies, .*INV-1')));
+      await tester.pump();
+      expect(PaymentQueueStore.instance.isSelected('1'), isTrue);
+      data = tester.getSemantics(row).getSemanticsData();
+      expect(data.flagsCollection.isChecked, CheckedState.isTrue);
+
+      // The rail picker it reveals is its own node, outside the row's.
+      expect(find.bySemanticsLabel(RegExp('INV-1')), findsNWidgets(2));
+      await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(textContrastGuideline));
+      handle.dispose();
+    });
+
     testWidgets(
         'a run row keeps its "Run actions" menu reachable beside its merged '
         'announcement', (tester) async {
@@ -1653,6 +2087,7 @@ void main() {
       expect(menuData.hasAction(SemanticsAction.tap), isTrue);
       expect(menuData.flagsCollection.isButton, isTrue);
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       handle.dispose();
     });
   });
@@ -1839,6 +2274,7 @@ void main() {
       // tap-target, label and contrast guidelines.
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       expect(find.text('New user'), findsOneWidget);
       handle.dispose();
@@ -1878,6 +2314,7 @@ void main() {
 
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -1936,6 +2373,7 @@ void main() {
 
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // Covers the Active/Inactive + Default badges (darkened-accent text).
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // The inactive row merges into one announcement carrying "Inactive" so
@@ -2051,6 +2489,7 @@ void main() {
 
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // Covers the outcome badges (darkened accent over a pale tint) and the
       // muted row subtitles.
       await expectLater(tester, meetsGuideline(textContrastGuideline));
@@ -2109,6 +2548,7 @@ void main() {
 
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // The consequence note and the amber "no match will read this" callout
       // both render tinted text — brown.shade800 over a pale orange, which is
       // what clears AA where a true orange does not.
@@ -2241,6 +2681,7 @@ void main() {
 
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // Covers the status badge (darkened accent over a pale tint) and the
       // muted rationale / confidence text.
       await expectLater(tester, meetsGuideline(textContrastGuideline));
@@ -2266,6 +2707,7 @@ void main() {
       await tester.tap(find.widgetWithText(Tab, 'Approval patterns'));
       await tester.pumpAndSettle();
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // The unconverted-approvals disclosure renders in the amber-reading
       // brown.shade800; a true orange would fail here.
       await expectLater(tester, meetsGuideline(textContrastGuideline));
@@ -2273,6 +2715,7 @@ void main() {
       await tester.tap(find.widgetWithText(Tab, 'Anomalies'));
       await tester.pumpAndSettle();
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       // Covers both severity tints (error red.shade900, warning brown.shade800).
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
@@ -2348,6 +2791,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // Each tab announces its label (and its place in the bar).
       for (final label in [
@@ -2381,6 +2825,7 @@ void main() {
       expect(find.bySemanticsLabel('A'), findsNothing);
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -2403,6 +2848,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       handle.dispose();
     });
@@ -2420,6 +2866,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       // Section headers are headings a screen reader can jump between.
       expect(
@@ -2462,6 +2909,7 @@ void main() {
       await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
       await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
       await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+      await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
       await expectLater(tester, meetsGuideline(textContrastGuideline));
       expect(
         find.bySemanticsLabel(_en.updateAvailableDownloadLabel('1.2.0')),

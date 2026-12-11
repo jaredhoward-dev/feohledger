@@ -423,8 +423,6 @@ export const messages = {
 	'authRefusal.delegationDelegateCannotApprove': "Ese compañero no puede aprobar facturas, así que las aprobaciones que se le envíen nunca podrían resolverse. Elige a alguien que pueda.",
 
 	'profile.sessions.heading': 'Dispositivos con sesión abierta',
-	'profile.sessions.hint':
-		'Todos los navegadores y apps con sesión abierta en su cuenta ahora mismo. Si no reconoce alguno — o inició sesión en un dispositivo que ya no tiene — ciérrelo aquí. Deja de funcionar de inmediato.',
 	'profile.sessions.loadFailed':
 		'No se pudieron cargar sus sesiones, así que no podemos decir qué hay conectado ahora mismo.',
 	'profile.sessions.unknownDevice': 'Dispositivo no reconocido',
@@ -433,10 +431,9 @@ export const messages = {
 	'profile.sessions.lastRenewed': "Última renovación {date}",
 	'profile.sessions.signOut': 'Cerrar sesión',
 	'profile.sessions.confirmSignOut': 'Confirmar el cierre de sesión',
-	'profile.sessions.signOutOthers': 'Cerrar sesión en todo lo demás',
+	'profile.sessions.signOutOthers': "Cerrar las demás sesiones en este espacio de trabajo",
 	'profile.sessions.confirmSignOutOthers':
 		'Confirmar: cerrar {n, plural, one {# sesión más} other {# sesiones más}}',
-	'profile.sessions.none': 'No hay ninguna otra sesión abierta.',
 	'profile.sessions.revoked': 'Se cerró la sesión de ese dispositivo',
 	'profile.sessions.revokeFailed': 'No se pudo cerrar la sesión de ese dispositivo',
 	'profile.sessions.revokedOthers':
@@ -3732,6 +3729,7 @@ export const messages = {
 	'auth.login.signedOutIdle': "Se cerró su sesión tras un período de inactividad. Inicie sesión para continuar donde lo dejó.",
 	'auth.login.workspaceClosed': "Este espacio de trabajo se ha cerrado. Las cuentas que solo pertenecían a él se han eliminado, así que sus direcciones de correo se pueden volver a usar. Las cuentas que también pertenecen a otro espacio de trabajo siguen funcionando allí.",
 	'auth.login.leftWorkspace': "Ha salido de este espacio de trabajo. Su cuenta y sus otros espacios de trabajo no han cambiado: inicie sesión en uno de ellos en su propia dirección. El enlace de abajo le envía por correo las direcciones de sus espacios de trabajo.",
+	'auth.login.accountDeleted': "Su cuenta se ha eliminado.",
 	'auth.login.storageBlocked': "Su navegador impide que este sitio guarde datos, por lo que no puede mantener la sesión iniciada. Permita los datos de sitios (cookies y almacenamiento del sitio) para este sitio en la configuración del navegador y vuelva a cargar la página.",
 	'auth.login.goToOwnWorkspace': "Ir a la página de inicio de sesión de su espacio de trabajo",
 	'auth.login.devAccounts.heading': 'Cuentas de desarrollo',
@@ -5751,4 +5749,5 @@ export const messages = {
 	'supplierChat.error.reopen': "No se pudo reabrir la conversación",
 	'supplierChat.error.download': "Error en la descarga",
 	'stepUpPrompt.hint.configDiscard': "Descartar un ajuste suspendido requiere un segundo factor. Introduzca un código actual de su aplicación de autenticación o use una llave de acceso registrada.",
+	'payments.cards.generateLoadFailed': "No se pudo cargar el formulario de tarjetas. Compruebe su conexión e inténtelo de nuevo.",
 } satisfies Messages;

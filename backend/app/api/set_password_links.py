@@ -72,15 +72,23 @@ async def mint_employee_link(
     org_settings: Mapping[str, Any] | None,
     user_id: uuid.UUID,
     *,
+    organization_id: uuid.UUID,
     set_password: bool,
 ) -> str:
     """A set-password link for a control-plane ``User``, redeemed by the same
     ``/login/reset-password`` page and ``POST /api/auth/reset-password`` as
     forgot-password. ``set_password`` (an invite) changes the page's copy only.
+
+    ``organization_id`` is the workspace sending the link (``slug``'s). It is
+    stored with the token so the redemption is audited in that workspace's
+    trail, not in whichever workspace the account joined first (decisions
+    §753). Required: an account can belong to several.
     """
     try:
         token = await password_reset.issue_reset_token(
-            user_id, ttl_seconds=password_reset.set_password_link_ttl_seconds()
+            user_id,
+            organization_id=organization_id,
+            ttl_seconds=password_reset.set_password_link_ttl_seconds(),
         )
     except Exception as exc:  # noqa: BLE001
         logger.exception("Could not mint a set-password token (slug=%s)", slug)

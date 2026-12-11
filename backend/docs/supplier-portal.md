@@ -477,7 +477,7 @@ login could re-point the next card credential and clear that flag with nobody
 at the customer involved — the bank-redirect risk class. It is approved under
 the bank change's own rules: same endpoint, same `vendor.bank_change.approve`
 permission, same refusal of the AP proposer and of the AP user who provisioned
-the submitting login (`change_request_approve_refusal`).
+the submitting login (`services/vendor_change_controls.change_request_approve_refusal`).
 
 **The address being replaced is told.** Staging queues one email, after the
 commit, to the vendor's *current* contact address: a change to the contact email was

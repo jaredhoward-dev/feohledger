@@ -564,10 +564,16 @@ void main() {
   // The whole queue's unresolved count behind the Approvals tab badge and the
   // Exceptions segment: `GET /api/exceptions/summary`, open + escalated.
   group('unresolvedTotal', () {
-    http.Response summary({int open = 3, int escalated = 2}) => http.Response(
+    http.Response summary({
+      int open = 3,
+      int escalated = 2,
+      Object? paymentBlocking,
+    }) =>
+        http.Response(
           jsonEncode({
             'open': open,
             'escalated': escalated,
+            'payment_blocking': ?paymentBlocking,
             'resolved': 40,
             'dismissed': 7,
             'by_type': <String, int>{},
@@ -631,6 +637,25 @@ void main() {
       expect(asked!.path, '/api/exceptions/summary');
       expect(asked!.queryParameters, isEmpty, reason: 'no filter: whole queue');
       expect(store.unresolvedTotal, 5, reason: 'resolved / dismissed excluded');
+    });
+
+    test('reads payment_blocking from the same response, and none from a '
+        'backend that does not send it', () async {
+      await signIn(['ap_manager'], (req) async => summary(paymentBlocking: 4));
+      await store.refreshUnresolvedTotal();
+      expect(store.unresolvedTotal, 5);
+      expect(store.unresolvedPaymentBlocking, 4);
+
+      ApiClient().debugConfigure(client: MockClient((req) async => summary()));
+      await store.refreshUnresolvedTotal();
+      expect(store.unresolvedTotal, 5);
+      expect(store.unresolvedPaymentBlocking, isNull, reason: 'absent, not 0');
+
+      ApiClient().debugConfigure(
+        client: MockClient((req) async => http.Response('boom', 500)),
+      );
+      await store.refreshUnresolvedTotal();
+      expect(store.unresolvedPaymentBlocking, isNull);
     });
 
     test('a failed read leaves no number, and no list error', () async {

@@ -2195,6 +2195,8 @@ _EXC_VENDORS = ("Acme Supplies", "Globex Corp", "Initech 50%_Ltd", None)
 _EXC_TYPES = ("duplicate", "po_mismatch", "fraud_flag", "missing_data")
 _EXC_STATUSES = ("open", "open", "escalated", "resolved", "dismissed")
 _EXC_SEVERITIES = ("error", "warning", "info")
+#: The members of `_EXC_TYPES` that hold a payment while unresolved.
+_EXC_SEEDED_BLOCKING = frozenset({"duplicate", "po_mismatch", "fraud_flag"})
 
 
 async def _seed_exceptions(realdb, key="a") -> list[dict]:
@@ -2317,6 +2319,16 @@ async def test_exceptions_summary_tallies_follow_every_filter_but_their_own(real
     assert body["by_severity"] == _tally(
         _exc_expect(spec, **_without(filters, "severity")), "severity"
     )
+    # `payment_blocking` rides the status tally's statement, so it follows the
+    # filters that tally follows (everything but `status`) and counts the
+    # unresolved rows of a payment-blocking type. Recomputed from the spec
+    # against a literal of the seeded types that block, not the app's tuple.
+    assert body["payment_blocking"] == sum(
+        1
+        for r in _exc_expect(spec, **_without(filters, "status"))
+        if r["status"] in ("open", "escalated") and r["exception_type"] in _EXC_SEEDED_BLOCKING
+    ), filters
+    assert body["payment_blocking"] <= body["open"] + body["escalated"], filters
 
 
 @pytest.mark.parametrize("filters", _EXC_FILTER_CASES, ids=repr)
@@ -2389,6 +2401,75 @@ async def test_exceptions_summary_is_entity_scoped(realdb):
     }
     assert scoped["by_type"] == {}
     assert scoped["by_severity"] == {}
+    assert scoped["payment_blocking"] == 0
+
+
+async def test_exceptions_summary_counts_every_payment_blocking_type_while_unresolved(realdb):
+    """`payment_blocking` is the unresolved (open or escalated) exceptions of a
+    type in `PAYMENT_BLOCKING_EXCEPTION_TYPES`: every member counts, a type
+    outside it does not, and a resolved or dismissed one no longer holds
+    anything. It is narrowed by `X-Entity-ID` like the counts beside it."""
+    from app.services.payment_gates import PAYMENT_BLOCKING_EXCEPTION_TYPES
+
+    sub = await _extra_entity(realdb, slug="exc-blocking-sub")
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    async with mk() as s:
+        default = await _default_entity_id(s)
+
+        def exc(exception_type, status, entity=default):
+            return APException(
+                organization_id=org_id,
+                entity_id=entity,
+                exception_type=exception_type,
+                severity="warning",
+                status=status,
+            )
+
+        # One open exception of every blocking type, in the default entity.
+        s.add_all([exc(kind, "open") for kind in PAYMENT_BLOCKING_EXCEPTION_TYPES])
+        s.add_all(
+            [
+                exc("duplicate", "escalated"),  # still holds the payment
+                exc("duplicate", "resolved"),  # cleared
+                exc("fraud_flag", "dismissed"),  # cleared
+                exc("missing_data", "open"),  # open, but holds nothing
+                exc("missing_data", "escalated"),
+                exc("quality_hold", "open", sub),
+                exc("missing_data", "open", sub),
+            ]
+        )
+        await s.commit()
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        whole = (await c.get("/api/exceptions/summary")).json()
+        scoped = (await c.get("/api/exceptions/summary", headers={"X-Entity-ID": str(sub)})).json()
+        # A status filter narrows the table, never the status row or this.
+        resolved_view = (await c.get("/api/exceptions/summary?status=resolved")).json()
+        by_type = (await c.get("/api/exceptions/summary?type=missing_data")).json()
+
+    blocking_types = len(PAYMENT_BLOCKING_EXCEPTION_TYPES)
+    assert whole["payment_blocking"] == blocking_types + 2  # + escalated + the sub's
+    assert whole["open"] + whole["escalated"] == blocking_types + 5
+    assert scoped["payment_blocking"] == 1
+    assert scoped["open"] == 2
+    assert resolved_view["payment_blocking"] == whole["payment_blocking"]
+    # Narrowed to a type that blocks nothing: unresolved rows, none holding.
+    assert by_type["payment_blocking"] == 0
+    assert by_type["open"] + by_type["escalated"] == 3
+
+
+@pytest.mark.parametrize("role, expected", [("admin", 200), ("cfo", 403), ("ap_clerk", 403)])
+async def test_exceptions_summary_payment_blocking_keeps_the_summary_role_gate(
+    realdb, role, expected
+):
+    """The new figure is served by the summary route and nowhere else, so it
+    is readable by exactly who reads the other tallies."""
+    async with realdb.client(key="a", role=role) as c:
+        resp = await c.get("/api/exceptions/summary")
+    assert resp.status_code == expected
+    if expected == 200:
+        assert resp.json()["payment_blocking"] == 0
 
 
 # ===========================================================================

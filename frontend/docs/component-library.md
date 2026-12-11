@@ -402,7 +402,9 @@ a definition as JSON). All wrap the shared `ui/Modal.svelte` and call the
   in its titled shape with Log out as its `actions`; this component owns only the
   brand frame, the loading line and keeping the panel up through a retry. `<AccountLoadState status={auth.userStatus} onretry onlogout />`.
   `docs/authentication.md` § When the account cannot be loaded.
-- `LegalAcceptStep.svelte` — the blocking Terms / Privacy re-prompt the root
+- `LegalAcceptStep.svelte` — (a lazy chunk of the root layout since
+  2026-12-10: it shows once per document version, so the shell no longer
+  carries it) the blocking Terms / Privacy re-prompt the root
   layout draws in the shell's place while `auth.user.legal_acceptance_required`
   (decisions §497): `auth/LegalAcceptCheckbox`, *Accept and continue*, *Log
   out*, focus on its `<h1>`. A full page, not a modal, so nothing behind it
@@ -432,6 +434,55 @@ a definition as JSON). All wrap the shared `ui/Modal.svelte` and call the
   Every string is a `notifications.*` key (`tests-e2e/notifications/bell.spec.ts`).
 - `EntitySwitcher.svelte` — multi-entity (subsidiary) selector; hidden for
   single-entity tenants.
+- `WorkspaceSwitcher.svelte` — the account's workspaces, above the entity
+  switcher (#614 Phase 4). `<WorkspaceSwitcher {collapsed} />`, mounted by
+  `Sidebar` only when `stores/workspaces` says the account has several
+  (`workspaces.several`), as a lazy chunk; it loads the `workspaces` catalogue
+  slice itself and draws nothing until it lands. **A disclosure of links, not
+  a menu and not a picker**: the trigger (`aria-expanded`, the current
+  workspace's name over a "Workspace" caption; in the icon rail its name is
+  `Workspace: <name>`) opens a panel listing the current workspace (marked
+  `aria-current`), each other one as an `<a href>` to that workspace's own
+  sign-in page, and "Email me my workspaces". Following a link is a full
+  navigation: a session never changes workspace. Escape, a click outside or
+  focus leaving closes it; it marks its trigger `data-popup-trigger` so the
+  narrow-screen overlay's Escape closes the panel first. Not the entity
+  switcher: an entity is a subsidiary INSIDE this workspace and choosing one
+  filters in place. Guard: `tests-e2e/auth/workspace-switcher.spec.ts`
+  (keyboard, axe open, 320px, what the links are).
+
+### `profile/`
+
+- `WorkspacesCard.svelte` — Profile → Account → "Your workspaces", from
+  `stores/workspaces` (the switcher's store; read once per sign-in). The
+  current workspace states the caller's roles there and the owner badge; each
+  other one has an Open link (`aria-label` "Open <name>") to its own sign-in
+  page, or "No sign-in link" when the server gave none. `ui/LoadingState`
+  while the list is unknown, `ui/LoadError` with Retry (`workspaces.reload()`)
+  when the read failed: never an empty list. The lookup mail is offered under
+  the list to everyone in the same words, because a session a workspace's
+  identity provider issued is told only that workspace and the page must not
+  be able to tell. `LeaveWorkspacePanel` follows it on the page.
+- `ProfileCard.svelte` — the card a profile panel in its own component
+  renders in: `<ProfileCard heading headingId hint? testId?>…</ProfileCard>`
+  (surface, `<h2>`, hint; a child `p.hint` and `.actions` take its styles).
+  Use it for a new account-level card rather than copying the page's card
+  CSS; `WorkspacesCard` and `LeaveWorkspacePanel` do.
+- `LeaveWorkspacePanel.svelte` — Leave this workspace (decisions §714).
+- `AccountPrivacyCard.svelte` — "Your data": Download my data and Delete my
+  account, the person's own requests on the account itself. Both confirm in
+  `ui/AccountStepUpDialog`; deleting first asks the server what still holds
+  the account and lists those blockers (a workspace still joined, owned, or
+  left without an admin) in the card before any password is asked for.
+- `SignOutEverywhereDialog.svelte` — the account-wide sign-out
+  (`revoke-others {"scope":"account"}`): `<SignOutEverywhereDialog open
+  onclose ondone={(revoked) => …} />`. A `ui/Modal` confirm; a refusal (403
+  `account_proof_required`, a 429) is stated inside it and it stays open.
+- (`auth/WorkspacePicker.svelte` — the sign-in page's list of workspaces a
+  `wrong_workspace` refusal named, with the lookup mail under it; rendered
+  only from that refusal, never before a correct password.)
+- `DelegationPanel.svelte` — Out of office, for an approver; says it applies
+  to this workspace only.
 
 ### `payments/`
 

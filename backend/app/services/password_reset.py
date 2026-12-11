@@ -17,6 +17,15 @@ prefixes:
 Separate prefixes so neither redemption endpoint can ever accept the other
 family's token, whatever the ids happen to be.
 
+**The issuing workspace.** An employee token's stored value is
+``<organization_id>:<user_id>`` when its minter names the workspace the link
+was issued for, and the bare ``<user_id>`` otherwise (a value written before
+the workspace was recorded reads the same way). The account is one, its
+workspaces can be several, and the redemption is audited in the workspace
+that issued the link: this record, written by the server at mint time, is the
+only thing that says which. The redeeming request never does — its host and
+headers are the caller's to choose (``docs/decisions.md`` §753).
+
 **Superseding.** Each stored value also carries the subject's *generation*
 (``<subject>#<n>``), and a per-subject counter (``…gen:<subject>``) holds the
 current one. :func:`revoke_outstanding` / :func:`revoke_outstanding_portal`
@@ -46,6 +55,7 @@ from __future__ import annotations
 import hashlib
 import secrets
 import uuid
+from typing import NamedTuple
 
 from app.config import settings
 from app.redis import get_redis
@@ -119,13 +129,14 @@ def _split_gen(raw: bytes | str | None) -> tuple[str, str] | None:
 
 
 def stored_owner(raw: bytes | str | None) -> str | None:
-    """The subject an employee token's stored value names (``<user_id>``),
-    whatever its generation — for :mod:`services.credential_cleanup`, which
-    deletes a deleted account's links outright rather than asking whether they
-    are still live. Comparing the raw value would never match: it carries
-    ``#<generation>``."""
+    """The account an employee token's stored value names (``<user_id>``),
+    whatever its generation and issuing workspace — for
+    :mod:`services.credential_cleanup`, which deletes a deleted account's links
+    outright rather than asking whether they are still live. Comparing the raw
+    value would never match: it carries ``#<generation>`` and may carry
+    ``<organization_id>:``."""
     parts = _split_gen(raw)
-    return parts[0] if parts else None
+    return parts[0].rpartition(":")[2] if parts else None
 
 
 def generation_key(user_id: uuid.UUID) -> str:
@@ -171,7 +182,8 @@ async def _live_subject(r, prefix: str, raw: bytes | str | None) -> str | None:
     if parts is None:
         return None
     subject, gen = parts
-    owner = subject.rpartition(":")[2]  # a portal subject is "<slug>:<id>"
+    # A portal subject is "<slug>:<id>", an employee one "[<org_id>:]<id>".
+    owner = subject.rpartition(":")[2]
     if gen != await _current_gen(r, prefix, owner):
         return None
     return subject
@@ -201,12 +213,31 @@ async def _store(key: str, value: str, ttl: int) -> None:
     await r.setex(key, ttl, value)
 
 
-async def issue_reset_token(user_id: uuid.UUID, *, ttl_seconds: int | None = None) -> str:
+class RedeemedReset(NamedTuple):
+    """What a redeemed employee token names: the account, and the workspace the
+    link was issued for (``None`` when its minter recorded none)."""
+
+    user_id: uuid.UUID
+    organization_id: uuid.UUID | None
+
+
+async def issue_reset_token(
+    user_id: uuid.UUID,
+    *,
+    organization_id: uuid.UUID | None = None,
+    ttl_seconds: int | None = None,
+) -> str:
     """Mint a fresh single-use reset token for ``user_id``, store its digest
     in Redis mapped to the user id, and return the plaintext for the caller
     to email. A previously issued, still-outstanding token for this user (if
     any) is left alone unless the caller first calls :func:`revoke_outstanding`
     (an admin reset does); every one of them dies when any is redeemed.
+
+    ``organization_id`` is the workspace the link is issued for — the one
+    whose page asked for a reset, or whose admin sent the invite. It is stored
+    with the token and handed back by :func:`consume_reset_token`, so the
+    redemption can be audited there. Every minter under ``app/`` passes it
+    (pinned in ``tests/test_forgot_reset_password.py``).
 
     ``ttl_seconds`` defaults to the forgot-password lifetime
     (``FEOH_PASSWORD_RESET_TTL_MINUTES``). The other callers are the
@@ -220,7 +251,8 @@ async def issue_reset_token(user_id: uuid.UUID, *, ttl_seconds: int | None = Non
     ttl = ttl_seconds if ttl_seconds is not None else settings.password_reset_ttl_minutes * 60
     r = await get_redis()
     gen = await _current_gen(r, PASSWORD_RESET_PREFIX, str(user_id))
-    await _store(_reset_key(token), f"{user_id}#{gen}", ttl)
+    subject = f"{organization_id}:{user_id}" if organization_id is not None else str(user_id)
+    await _store(_reset_key(token), f"{subject}#{gen}", ttl)
     return token
 
 
@@ -237,26 +269,47 @@ async def peek_reset_token(token: str) -> uuid.UUID | None:
         return None
     r = await get_redis()
     raw = await r.get(_reset_key(token))
-    return _as_user_id(await _live_subject(r, PASSWORD_RESET_PREFIX, raw))
+    redeemed = _as_redeemed(await _live_subject(r, PASSWORD_RESET_PREFIX, raw))
+    return redeemed.user_id if redeemed is not None else None
 
 
-async def consume_reset_token(token: str) -> uuid.UUID | None:
+async def consume_reset_token(token: str) -> RedeemedReset | None:
     """Atomically read + delete the token's mapping.
 
-    Returns the user id for a still-valid, not-yet-used token; ``None`` for
-    anything else (unknown, already consumed, or expired) — deliberately
-    indistinguishable, so a reused or forged token reveals no more than an
-    expired one.
+    Returns the account, and the workspace the link was issued for, of a
+    still-valid, not-yet-used token; ``None`` for anything else (unknown,
+    already consumed, or expired) — deliberately indistinguishable, so a
+    reused or forged token reveals no more than an expired one. Both come out
+    of the one ``GETDEL``: the workspace is what the server stored at mint
+    time, never something the redeeming request supplies.
     """
     if not token:
         return None
     r = await get_redis()
     raw = await r.getdel(_reset_key(token))
-    user_id = _as_user_id(await _live_subject(r, PASSWORD_RESET_PREFIX, raw))
-    if user_id is not None:
+    redeemed = _as_redeemed(await _live_subject(r, PASSWORD_RESET_PREFIX, raw))
+    if redeemed is not None:
         # Redeemed: every sibling link for the account is now stale.
-        await revoke_outstanding(user_id)
-    return user_id
+        await revoke_outstanding(redeemed.user_id)
+    return redeemed
+
+
+def _as_redeemed(subject: str | None) -> RedeemedReset | None:
+    """An employee subject (``[<organization_id>:]<user_id>``) parsed. A
+    workspace part that is not an id voids the whole value rather than being
+    dropped: a record this module did not write is not half-trusted."""
+    if not subject:
+        return None
+    org_part, sep, user_part = subject.rpartition(":")
+    user_id = _as_user_id(user_part)
+    if user_id is None:
+        return None
+    if not sep:
+        return RedeemedReset(user_id, None)
+    organization_id = _as_user_id(org_part)
+    if organization_id is None:
+        return None
+    return RedeemedReset(user_id, organization_id)
 
 
 def _as_user_id(raw: bytes | str | None) -> uuid.UUID | None:

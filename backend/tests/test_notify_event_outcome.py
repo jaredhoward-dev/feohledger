@@ -39,8 +39,13 @@ def _rendered() -> RenderedNotification:
 
 
 def _user(uid, *, email="a@b.test", active=True, prefs=None):
+    # Preferences are the membership's in the event's workspace (#614 Phase 5).
     return SimpleNamespace(
-        id=uid, email=email, is_active=active, notification_prefs=prefs, locale=None
+        id=uid,
+        email=email,
+        is_active=active,
+        locale=None,
+        membership=SimpleNamespace(id=uuid.uuid4(), notification_prefs=prefs, device_tokens={}),
     )
 
 

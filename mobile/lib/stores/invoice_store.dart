@@ -4,6 +4,7 @@ import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/api/endpoints.dart';
 import 'package:feohledger_mobile/models/audit_entry.dart';
 import 'package:feohledger_mobile/models/invoice.dart';
+import 'package:feohledger_mobile/models/invoice_counts.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/stores/exception_store.dart';
 import 'package:feohledger_mobile/utils/paged_fetch.dart';
@@ -98,6 +99,11 @@ class InvoiceStore extends ChangeNotifier
   Object? _pendingLoadError;
   bool _pendingFromCache = false;
   bool _pendingLoaded = false;
+
+  /// `GET /api/invoices/counts?awaiting_my_decision=true`, read beside the
+  /// queue's first page: how many invoices wait on the reader and what they
+  /// are worth, from ONE response. `null` until read, or when the read failed.
+  InvoiceCounts? _pendingCounts;
   String? _statusFilter;
   String? _searchQuery;
   InvoiceSearchFilters _filters = InvoiceSearchFilters.empty;
@@ -167,9 +173,26 @@ class InvoiceStore extends ChangeNotifier
   Object? get pendingLoadError => _pendingLoadError;
   bool get pendingFromCache => _pendingFromCache;
 
+  /// The approvals queue has been read at least once this session (live or
+  /// from the offline cache), so [pendingTotal] is a count, not the `0` it
+  /// starts at. The Home tab's "Needs you" list reads a count only then.
+  bool get pendingLoaded => _pendingLoaded;
+
   /// Every invoice awaiting review, per the server — the queue's count. Not
   /// `pending.length`, which is only the pages loaded so far.
   int get pendingTotal => _pendingPages.total;
+
+  /// The queue's count and money from `/invoices/counts` ([_pendingCounts]),
+  /// or `null` when that read has not landed. Its `totals` is `null` against
+  /// a backend that does not send them.
+  InvoiceCounts? get pendingCounts => _pendingCounts;
+
+  /// How many invoices await the reader's decision — the number the Approvals
+  /// badge, the To approve segment and the Home row all show, so they can
+  /// never disagree. The counts response's own `total` when it was read, so
+  /// the Home row's count and its money describe one set; the list's total
+  /// otherwise.
+  int get awaitingDecisionCount => _pendingCounts?.total ?? pendingTotal;
   bool get pendingHasMore => _pendingPages.hasMore;
   bool get pendingLoadingMore => _pendingPages.loadingMore;
   Object? get pendingLoadMoreError => _pendingPages.loadMoreError;
@@ -192,6 +215,7 @@ class InvoiceStore extends ChangeNotifier
     _pendingLoadError = null;
     _pendingFromCache = false;
     _pendingLoaded = false;
+    _pendingCounts = null;
     _pendingSeq.reset();
     _statusFilter = null;
     _searchQuery = null;
@@ -395,10 +419,18 @@ class InvoiceStore extends ChangeNotifier
     notifyListeners();
 
     const cacheKey = 'invoices_pending_approval';
+    const countsCacheKey = 'invoices_pending_approval_counts';
+    // Beside the page, never instead of it: a failed count read leaves the
+    // queue working and the count on the list's total. The page is asked
+    // first.
+    final pageRead = _fetchPendingPage(1);
+    final countsRead = _readPendingCounts();
     try {
-      final result = await _fetchPendingPage(1);
+      final result = await pageRead;
+      final counts = await countsRead;
       if (!_pendingSeq.isCurrent(token)) return; // superseded — discard
       _pendingPages.setFirstPage(result);
+      _pendingCounts = counts;
       _pendingFromCache = false;
       _pendingLoading = false;
       _pendingLoaded = true;
@@ -407,20 +439,27 @@ class InvoiceStore extends ChangeNotifier
         cacheKey,
         pending.map(_invoiceToJson).toList(),
       );
+      // `null` too, so a stale count never outlives the queue it came with.
+      await OfflineStore.instance.put(countsCacheKey, counts?.toJson());
 
       notifyListeners();
     } catch (e) {
+      await countsRead;
       if (!_pendingSeq.isCurrent(token)) return;
       // Same offline posture as [fetch]: a cached queue beats an error screen.
       try {
         final cached = await OfflineStore.instance.get(cacheKey);
         if (cached != null) {
+          final cachedCounts = await OfflineStore.instance.get(countsCacheKey);
           if (!_pendingSeq.isCurrent(token)) return;
           _pendingPages.setCached(
             (cached as List)
                 .map((j) => Invoice.fromJson(j as Map<String, dynamic>))
                 .toList(),
           );
+          _pendingCounts = cachedCounts is Map<String, dynamic>
+              ? _countsOrNull(cachedCounts)
+              : null;
           _pendingFromCache = true;
           _pendingLoading = false;
           _pendingLoaded = true;
@@ -436,6 +475,24 @@ class InvoiceStore extends ChangeNotifier
       // indistinguishable from having nothing to approve.
       _pendingLoadError = e;
       notifyListeners();
+    }
+  }
+
+  /// The approvals queue's count and money, or `null` when the read fails
+  /// (offline, a refusal, a response without a `total`). Never throws.
+  Future<InvoiceCounts?> _readPendingCounts() async {
+    try {
+      return await InvoiceApi.counts(awaitingMyDecision: true);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static InvoiceCounts? _countsOrNull(Map<String, dynamic> json) {
+    try {
+      return InvoiceCounts.fromJson(json);
+    } on FormatException {
+      return null;
     }
   }
 

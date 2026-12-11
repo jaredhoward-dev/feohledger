@@ -302,6 +302,8 @@ function createAdminStore() {
 			open_invoice_assignments: number;
 			pending_approval_steps: number;
 			active_workflow_approver_in: number;
+			/** Open records that still name the person, `{kind: count}` (decisions §754). */
+			open_records?: Record<string, number>;
 		} | null;
 	}
 	interface BulkDeleteResult {

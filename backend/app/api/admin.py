@@ -6,7 +6,7 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, status
 from pydantic import BaseModel
-from sqlalchemy import func, literal, select, text, union_all
+from sqlalchemy import delete, func, literal, select, text, union_all
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
@@ -34,6 +34,8 @@ from app.api.refusals import (
     EMAIL_IN_OTHER_WORKSPACE_DETAIL,
     EMAIL_IN_THIS_WORKSPACE_DETAIL,
     coded_refusal,
+    role_in_use_detail,
+    user_delete_open_records_detail,
 )
 from app.api.set_password_links import (
     expiry_sentence,
@@ -84,14 +86,16 @@ from app.services.admin_lockout import (
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.email_adapters import EmailMessage
 from app.services.identity_provisioning import HELD_HERE, email_holder
+from app.services.member_names import not_erased
 from app.services.memberships import (
     add_home_membership,
+    assert_no_membership_in_force_elsewhere,
     assert_sole_membership,
     bind_membership,
     bound_members,
-    load_member,
+    load_listed_member,
     members_query,
-    membership_count,
+    membership_count_any_state,
     remove_membership,
 )
 from app.services.rate_limit import (
@@ -328,7 +332,10 @@ async def list_users(
         )
         .select_from(Membership)
         .join(User, User.id == Membership.user_id)
-        .where(Membership.organization_id == org_id, *member_filters),
+        # An erased account is not listed (decisions §738): the same
+        # predicate `members_query` applies, here so the total and the pages
+        # agree with the rows loaded below.
+        .where(Membership.organization_id == org_id, not_erased(), *member_filters),
         select(
             MembershipInvitation.id.label("id"),
             MembershipInvitation.created_at.label("created_at"),
@@ -614,18 +621,42 @@ async def delete_role(
     if role.organization_id != org_id:
         raise HTTPException(status_code=404, detail="Role not found")
 
+    # Counted as the roster counts people: a grant on an erased account's
+    # tombstone is held by nobody an admin can see or edit (decisions §738),
+    # so it does not hold the role. The erasure removes such grants itself;
+    # one left by an erasure from before it did goes with the role below,
+    # and only such a one: a grant made to a member between the count and
+    # the delete still fails the role's foreign key, as it always did.
     in_use = (
         await db.execute(
-            select(func.count()).select_from(UserRole).where(UserRole.role_id == role_id)
+            select(func.count())
+            .select_from(UserRole)
+            .join(Membership, Membership.id == UserRole.membership_id)
+            .join(User, User.id == Membership.user_id)
+            .where(
+                UserRole.role_id == role_id,
+                Membership.organization_id == org_id,
+                not_erased(),
+            )
         )
     ).scalar() or 0
     if in_use:
         raise HTTPException(
             status_code=409,
-            detail=f"Role is assigned to {in_use} user(s); detach it first",
+            detail=role_in_use_detail(in_use),
         )
 
     role_name = role.name
+    await db.execute(
+        delete(UserRole).where(
+            UserRole.role_id == role_id,
+            UserRole.membership_id.in_(
+                select(Membership.id)
+                .join(User, User.id == Membership.user_id)
+                .where(Membership.organization_id == org_id, ~not_erased())
+            ),
+        )
+    )
     await db.delete(role)
     await db.commit()
 
@@ -1242,7 +1273,13 @@ async def _create_new_account(
     # and the request's transaction unwinds — no account whose link never
     # arrived. (A token minted for a user the rollback discards resolves to
     # no account, so redeeming it is the same 400 as any dead link.)
-    link = await mint_employee_link(org_row.slug, org_row.settings, new_user.id, set_password=True)
+    link = await mint_employee_link(
+        org_row.slug,
+        org_row.settings,
+        new_user.id,
+        organization_id=org_row.id,
+        set_password=True,
+    )
     await _send_set_password_email(
         org_row,
         new_user,
@@ -1361,7 +1398,7 @@ async def update_user(
             ),
         )
 
-    target = await load_member(db, user_id, org_id, active_only=False)
+    target = await load_listed_member(db, user_id, org_id, active_only=False)
     if target is None:
         # A pending invitation is a roster row too (decisions §703).
         invitation = await _pending_invitation(db, org_id, user_id)
@@ -1495,8 +1532,10 @@ async def update_user(
     # untouched).
     changed_fields = []
     if body.full_name is not None and body.full_name != target.full_name:
-        # The name is the account's, shown in every workspace's audit trail.
-        await assert_sole_membership(db, user_id)
+        # The name is the account's, shown wherever the person works: not
+        # this workspace's to change while another has them as a member in
+        # force. One that ended them does not hold it (decisions §762).
+        await assert_no_membership_in_force_elsewhere(db, user_id, org_id)
         target.full_name = body.full_name
         changed_fields.append("full_name")
     target_email_new: str | None = None
@@ -1505,7 +1544,9 @@ async def update_user(
         if new_email != normalize_email(target.email):
             target_email_new = new_email
             # The address is the ACCOUNT's sign-in name: never one workspace's
-            # to change when others share the account (#614, decisions §698).
+            # to change when the account has any other membership, an ended
+            # one included, since that workspace can reinstate the person
+            # under the address it knows (#614, decisions §698, §762).
             await assert_sole_membership(db, user_id)
             await _refuse_taken_email(db, org_id, new_email, exclude_user_id=user_id)
             # Assigned inside the savepoint below, not here: any query in
@@ -1765,7 +1806,13 @@ async def _invitation_to_account(
     await db.flush()
     await db.refresh(membership, attribute_names=["roles"])
     new_user = bind_membership(new_user, membership)
-    link = await mint_employee_link(org_row.slug, org_row.settings, new_user.id, set_password=True)
+    link = await mint_employee_link(
+        org_row.slug,
+        org_row.settings,
+        new_user.id,
+        organization_id=org_row.id,
+        set_password=True,
+    )
     await _send_set_password_email(
         org_row,
         new_user,
@@ -1934,11 +1981,12 @@ async def reset_user_password(
     # ACCOUNT-level action (#614 Security item 5): the password is the
     # account's, so a reset here would also lock the person out of every other
     # workspace they belong to, and the revoke below is account-wide. Refused
-    # when other workspaces share the account (`assert_sole_membership`, coded
-    # 409): the person resets their own password with Forgot password, and
-    # this workspace can still end its own sessions or remove them
-    # (decisions §703).
-    target = await load_member(db, user_id, org_id, active_only=False)
+    # when the account has any other membership, an ended one included
+    # (`assert_sole_membership`, coded 409; stricter than the rename's rule,
+    # decisions §762, because this replaces the credential): the person
+    # resets their own password with Forgot password, and this workspace can
+    # still end its own sessions or remove them (decisions §703).
+    target = await load_listed_member(db, user_id, org_id, active_only=False)
     if target is None:
         # A pending invitation's "reset" re-sends it (decisions §703).
         invitation = await _pending_invitation(db, org_id, user_id)
@@ -1988,7 +2036,13 @@ async def reset_user_password(
 
     # Mint and mail before the commit, so a failure of either leaves the old
     # password working rather than an account nobody can sign in to.
-    link = await mint_employee_link(org_row.slug, org_row.settings, target.id, set_password=False)
+    link = await mint_employee_link(
+        org_row.slug,
+        org_row.settings,
+        target.id,
+        organization_id=org_row.id,
+        set_password=False,
+    )
     await _send_set_password_email(
         org_row,
         target,
@@ -2063,15 +2117,60 @@ class UserDeleteConflict(BaseModel):
     open_invoice_assignments: int  # invoices.assigned_to_id, status not in (done, rejected, paid)
     pending_approval_steps: int  # workflow_steps.assigned_to (incomplete)
     active_workflow_approver_in: int  # workflow_definitions.steps_config approver_ids contains user
+    # Open records that still rest on the person's account id, as
+    # `{kind: count}` (`services/segregation_holds`, decisions §754). Deleting
+    # the member would retire the id a segregation-of-duties set holds.
+    open_records: dict[str, int] = {}
+
+    def blocks(self) -> bool:
+        return bool(
+            self.open_invoice_assignments
+            or self.pending_approval_steps
+            or self.active_workflow_approver_in
+            or self.open_records
+        )
+
+    def detail(self) -> dict:
+        """The 409 detail. With open records it is the coded
+        ``user_delete_open_records`` refusal, which says to deactivate
+        instead; ``references`` rides both shapes."""
+        if self.open_records:
+            return {
+                **user_delete_open_records_detail(self.open_records),
+                "references": self.model_dump(),
+            }
+        return {
+            "message": (
+                "Cannot delete user — they are still referenced by "
+                "in-flight work. Reassign these first, then retry."
+            ),
+            "references": self.model_dump(),
+        }
 
 
-async def _user_reference_counts(db_name: str, user_id: uuid.UUID) -> UserDeleteConflict:
+async def _user_reference_counts(
+    db_name: str, user_id: uuid.UUID, *, open_records: dict[str, int] | None = None
+) -> UserDeleteConflict:
     """Count tenant-DB rows that reference this user and would be orphaned by delete.
 
-    All three fields must be zero for a delete to proceed. Audit-log /
-    payment-initiator / invoice-uploader references are intentionally
-    excluded — those are historical and must survive the user.
+    All three counts must be zero for a delete to proceed, and
+    ``open_records`` empty. The audit log is never a reference: it is history
+    and survives the user. An uploader, recorder, raiser or run-creator
+    reference is history too once its record is settled, but while the record
+    is still OPEN it is half of a segregation-of-duties rule, and deleting a
+    sole member retires the account id that rule compares (adding the address
+    again makes a new one). ``services/segregation_holds`` counts those; the
+    admin deactivates the member instead, which keeps the id (decisions §754).
+    Asked the same way for a member other workspaces share, so the answer does
+    not say which kind of account it is.
+
+    ``open_records`` is this person's slice of a scan the caller already ran
+    for a whole batch (the bulk delete); left out, it is read here.
     """
+    from app.services.segregation_holds import open_records_for
+
+    if open_records is None:
+        open_records = await open_records_for(db_name, user_id)
     engine = get_tenant_engine(db_name)
     factory = async_sessionmaker(engine, expire_on_commit=False)
     async with factory() as session:
@@ -2119,6 +2218,7 @@ async def _user_reference_counts(db_name: str, user_id: uuid.UUID) -> UserDelete
             open_invoice_assignments=open_invoices,
             pending_approval_steps=pending_steps,
             active_workflow_approver_in=active_defs,
+            open_records=open_records,
         )
 
 
@@ -2150,7 +2250,7 @@ async def confirm_independent_admin(
     caller_mid = caller_membership.id if caller_membership is not None else None
     if not await admin_independence.is_owner_or_independent_admin(db, org_id, caller_mid):
         raise HTTPException(status_code=403, detail=_independent_required())
-    target = await load_member(db, user_id, org_id, active_only=True)
+    target = await load_listed_member(db, user_id, org_id, active_only=True)
     if target is None:
         raise HTTPException(status_code=404, detail="User not found")
     await _refuse_unconfirmable(db, org_id, target)
@@ -2168,7 +2268,7 @@ async def confirm_independent_admin(
     # Re-read under the org row lock, which a transfer and a role change take.
     if not await admin_independence.is_owner_or_independent_admin(db, org_id, caller_mid):
         raise HTTPException(status_code=403, detail=_independent_required())
-    target = await load_member(db, user_id, org_id, active_only=True)
+    target = await load_listed_member(db, user_id, org_id, active_only=True)
     if target is None:
         raise HTTPException(status_code=404, detail="User not found")
     await _refuse_unconfirmable(db, org_id, target)
@@ -2191,7 +2291,7 @@ async def confirm_independent_admin(
             detail="The change could not be recorded in the audit trail, so it was not made.",
         ) from None
     await db.commit()
-    target = await load_member(db, user_id, org_id, active_only=False)
+    target = await load_listed_member(db, user_id, org_id, active_only=False)
     return await _member_response(db, org_id, target)
 
 
@@ -2257,7 +2357,7 @@ async def revoke_user_sessions_endpoint(
     6): the person's sessions in their other workspaces are not this
     workspace's to end.
     """
-    target = await load_member(db, user_id, org_id, active_only=False)
+    target = await load_listed_member(db, user_id, org_id, active_only=False)
     if target is None:
         # A pending invitation has signed nothing in: nothing to end, answered
         # as for a member with no session (decisions §703).
@@ -2300,7 +2400,7 @@ async def delete_user(
     # workspaces share keeps existing: only its membership here is deleted,
     # and only this workspace's sessions end, since the person's other
     # workspaces are not this admin's (#614 Security item 5, decisions §703).
-    target = await load_member(db, user_id, org_id, active_only=False)
+    target = await load_listed_member(db, user_id, org_id, active_only=False)
     if target is None:
         # A pending invitation is withdrawn (decisions §703).
         invitation = await _pending_invitation(db, org_id, user_id)
@@ -2327,28 +2427,17 @@ async def delete_user(
     # workspaces removing the same person at once (or an acceptance adding a
     # membership) serialize: the second sees what the first left.
     await _lock_account(db, target.id)
-    shared = await membership_count(db, target.id) > 1
+    shared = await membership_count_any_state(db, target.id) > 1
 
     # Pre-flight safety: refuse if the user is referenced by anything that
     # would be silently orphaned. The admin must reassign references first.
+    # Read here, before the guards below take the workspace's locks, and
+    # answered after them: its refusal says to deactivate instead, which is
+    # itself refused for the owner and for the last admin, so they are told
+    # what does apply (transfer ownership; make someone else an admin) first.
     org_q = await db.execute(select(Organization).where(Organization.id == org_id))
     org = org_q.scalar_one()
     conflict = await _user_reference_counts(org.db_name, user_id)
-    if (
-        conflict.open_invoice_assignments
-        or conflict.pending_approval_steps
-        or conflict.active_workflow_approver_in
-    ):
-        raise HTTPException(
-            status_code=409,
-            detail={
-                "message": (
-                    "Cannot delete user — they are still referenced by "
-                    "in-flight work. Reassign these first, then retry."
-                ),
-                "references": conflict.model_dump(),
-            },
-        )
 
     await _guard_owner(
         db,
@@ -2371,6 +2460,9 @@ async def delete_user(
         new_is_active=False,
         new_role_names=[],
     )
+    if conflict.blocks():
+        raise HTTPException(status_code=409, detail=conflict.detail())
+
     details = user_deleted_details(
         email=target.email, role_names=role_names, was_active=_member_active(target)
     )
@@ -2382,7 +2474,10 @@ async def delete_user(
         raise HTTPException(status_code=503, detail=_LEAVING_UNRECORDED) from None
     await _delete_member(db, target, shared=shared)
     if shared:
-        details["scope"] = "membership"
+        # Operator-only (`user_audit.restricted`): this workspace's readers of
+        # its own trail are not told the account lives on elsewhere
+        # (decisions §735).
+        details.update(restricted(account=ACCOUNT_EXISTING))
 
     # The record is written before the delete commits, and a failed write
     # refuses the delete: once the row is gone this audit row is the only place
@@ -2532,6 +2627,12 @@ async def bulk_delete_users(
         if invitation is not None:
             await _refuse_owner_invitation(db, invitation, current_user)
 
+    # One scan of the workspace's open records for the whole batch, not one
+    # per row (`services/segregation_holds`, decisions §754).
+    from app.services.segregation_holds import open_records as scan_open_records
+
+    held = await scan_open_records(org.db_name, member_ids)
+
     deleted: list[str] = []
     failed: list[BulkDeleteFailure] = []
     shared_ids: set[str] = set()
@@ -2552,7 +2653,7 @@ async def bulk_delete_users(
         # A member of this workspace, active or not: a sole member's account
         # is deleted, a shared account loses only its membership here (as on
         # the single delete above). A pending invitation is withdrawn.
-        target = await load_member(db, user_uuid, org_id, active_only=False)
+        target = await load_listed_member(db, user_uuid, org_id, active_only=False)
         if not target:
             invitation = await _pending_invitation(db, org_id, user_uuid)
             if invitation is None:
@@ -2581,17 +2682,14 @@ async def bulk_delete_users(
             failed.append(BulkDeleteFailure(user_id=raw_id, reason="forbidden"))
             continue
         await _lock_account(db, target.id)
-        shared = await membership_count(db, target.id) > 1
+        shared = await membership_count_any_state(db, target.id) > 1
 
-        conflict = await _user_reference_counts(org.db_name, user_uuid)
-        if (
-            conflict.open_invoice_assignments
-            or conflict.pending_approval_steps
-            or conflict.active_workflow_approver_in
-        ):
-            failed.append(BulkDeleteFailure(user_id=raw_id, reason="blocked", references=conflict))
-            continue
-
+        # Read before the last-admin guard takes its lock, answered after
+        # it, as on the single delete: a "blocked" row is advised to
+        # deactivate, which the last admin cannot.
+        conflict = await _user_reference_counts(
+            org.db_name, user_uuid, open_records=held.get(user_uuid)
+        )
         role_names = [r.name for r in _granted_roles(target)]
         try:
             await _guard_against_last_admin_lockout(
@@ -2606,6 +2704,10 @@ async def bulk_delete_users(
         except HTTPException:
             failed.append(BulkDeleteFailure(user_id=raw_id, reason="last_admin"))
             continue
+        if conflict.blocks():
+            failed.append(BulkDeleteFailure(user_id=raw_id, reason="blocked", references=conflict))
+            continue
+
         details = user_deleted_details(
             email=target.email, role_names=role_names, was_active=_member_active(target)
         )
@@ -2617,7 +2719,7 @@ async def bulk_delete_users(
         # after the commit, so a failed write lost the record while the delete
         # stood.
         if shared:
-            details["scope"] = "membership"
+            details.update(restricted(account=ACCOUNT_EXISTING))
         savepoint = await db.begin_nested()
         try:
             ended_rows = await _members_leaving(db, org_id, [user_uuid], current_user.id)

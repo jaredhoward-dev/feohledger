@@ -357,6 +357,27 @@ env:
   # route 76 /payments, then /organization 72; marketing 9), largest chunk
   # 98 (the main catalogue). Next trims: /payments (GenerateCardsModal and
   # the record-payment fields are static imports), then the shell.
+  # 2026-12-10 — no ceiling change. PR #864's workspace switcher (#614)
+  # measured 481 KB before trimming, 153 bytes over. The membership store
+  # and the switcher became lazy chunks, and LegalAcceptStep left the shell
+  # for a chunk of its own (decisions §739, §745): shell 212,443 → 209,373
+  # bytes. Measured locally with #865 merged in: gated 478 KB of 480
+  # (489,106 bytes; shell 205, heaviest route 76 /payments, then
+  # /organization 72; the new workspaces slice 2), largest chunk 98 (the
+  # main catalogue, 99,707 bytes). Next trims: unchanged.
+  # 2026-12-10 — no ceiling change. Later work on #864 left 388 bytes
+  # (491,132 of 491,520), and the copy added since goes into three
+  # catalogues (what a deferred erasure waits on and how each kind is
+  # cleared, the profile's managed-name sentences, the not-removed dialog,
+  # two more kinds of open record): settings 45,192 → 45,780 bytes, refusal
+  # 22,697 → 22,967, workspaces 2,190 → 2,504. Taken from /payments, the
+  # trim the last entries named: GenerateCardsModal is no longer a static
+  # import of the page but a chunk fetched as the Cards tab loads. Measured
+  # locally: gated 476 KB of 480 (487,157 bytes; shell 205, heaviest route
+  # 72 /organization, then /payments 71, /admin 58), largest chunk 98 (the
+  # main catalogue, 99,737 bytes). Next trims: /organization and /payments
+  # are level, so the shell and the main catalogue (a route's copy into a
+  # slice) come first.
   MAX_TOTAL_KB: 480
   MAX_LARGEST_CHUNK_KB: 100
 

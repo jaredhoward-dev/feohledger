@@ -37,7 +37,10 @@ const sections: GuideSection[] = [
 				type: 'list',
 				items: [
 					'Sign in on the page of the workspace you want to work in. Bookmark each workspace’s address.',
-					'A signed-in session works in one workspace only, with your roles there. There is no switcher inside the app: to work in another workspace, open its address and sign in there.',
+					'A signed-in session works in one workspace only, with your roles there. To work in another workspace you sign in to it, on its own page.',
+					'When your account belongs to more than one workspace, the sidebar names the one you are in, above the word {ui:workspaces.hint}. Select it to see {ui:workspaces.heading} and follow a link to another. The link opens that workspace’s own sign-in page; if that browser is already signed in there, you go straight in.',
+					'The same list is on your profile, under {ui:shell.profileAndSecurity}, with your roles in the workspace you are in and {ui:workspaces.card.open} beside each of the others.',
+					'The list can leave a workspace out. If you signed in through your company’s single sign-on, it shows only that workspace. {ui:workspaces.lookup} sends every workspace your address belongs to, to your mailbox.',
 					'Because each workspace has its own address, you can keep several open side by side in separate browser tabs. Signing out of one does not sign you out of the others.',
 					'Signing in on the page of a workspace you do not belong to is refused, with a link to a workspace you do belong to.'
 				]

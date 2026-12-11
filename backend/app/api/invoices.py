@@ -103,6 +103,7 @@ from app.schemas.invoice import (
     InvoiceListItem,
     InvoiceListResponse,
     InvoiceResponse,
+    InvoiceTotalByCurrency,
     InvoiceUpdate,
     RouteIntercompanyRequest,
 )
@@ -528,11 +529,25 @@ async def invoice_counts(
     being tallied, so applying it would zero every other chip (the sibling
     `purchase_orders.py::purchase_order_status_counts` states the same rule).
     Scoped to the selected entity so the chips match the entity-scoped list.
+
+    `totals` is the money of the same rows, per currency at face value (never
+    summed across currencies; a row with no code groups under `null`). It is
+    folded from the SAME statement as the counts, grouped by status and
+    currency, so the two cannot describe different sets: every `totals`
+    `count` adds up to `total`. `?awaiting_my_decision=true` therefore answers
+    both "how many invoices await my decision" and "what are they worth".
     """
     only_ids = await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id)
+    # The dashboard's grouping key (`dashboard_metrics.overdue_and_due_soon`):
+    # one code per currency however it was typed, blank as unknown.
+    ccy = func.nullif(func.upper(func.trim(Invoice.currency)), "")
     counts_q = _invoice_list_filters(
         apply_entity_scope(
-            select(Invoice.status, func.count()).select_from(Invoice), Invoice, entity_id
+            select(
+                Invoice.status, ccy, func.count(), func.coalesce(func.sum(Invoice.amount), 0)
+            ).select_from(Invoice),
+            Invoice,
+            entity_id,
         ),
         status=None,
         vendor=vendor,
@@ -548,13 +563,24 @@ async def invoice_counts(
         vendor_id=vendor_id,
         overdue=overdue,
         only_ids=only_ids,
-    ).group_by(Invoice.status)
+    ).group_by(Invoice.status, ccy)
     result = await db.execute(counts_q)
     counts: dict[str, int] = {}
-    for db_status, count in result.all():
+    by_currency: dict[str | None, list] = {}
+    for db_status, currency, count, amount in result.all():
         key = db_status.value if hasattr(db_status, "value") else str(db_status)
-        counts[key] = count
-    return InvoiceCountsResponse(counts=counts, total=sum(counts.values()))
+        counts[key] = counts.get(key, 0) + count
+        fold = by_currency.setdefault(currency, [Decimal("0"), 0])
+        fold[0] += Decimal(str(amount))
+        fold[1] += count
+    totals = [
+        InvoiceTotalByCurrency(currency=currency, amount=amount, count=n)
+        # Coded currencies in order, the unknown-currency group last.
+        for currency, (amount, n) in sorted(
+            by_currency.items(), key=lambda kv: (kv[0] is None, kv[0] or "")
+        )
+    ]
+    return InvoiceCountsResponse(counts=counts, total=sum(counts.values()), totals=totals)
 
 
 # Registered BEFORE the parametric `/{invoice_id}` route — same reason

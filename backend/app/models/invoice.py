@@ -199,11 +199,13 @@ class Invoice(Base, EntityMixin, TimestampMixin):
     # Free-form per-invoice metadata bag. Currently holds the cached
     # audit-log summary under `meta["audit_summary"]`:
     #   {"text": str, "confidence_context": str|None,
-    #    "source_fingerprint": {"count": int, "last_at": str|None},
+    #    "source_fingerprint": {"count": int, "last_at": str|None, "actors": str},
     #    "generated_at": str, "model": str}
     # The summary is regenerated lazily (services.audit_summary) whenever the
-    # audit-log fingerprint for this invoice's correlation_id changes — see
-    # backend/docs/audit-summary.md. No PII / banking data is stored here.
+    # audit-log fingerprint for this invoice's correlation_id changes, or the
+    # names it prints do (`actors` is a digest of them, decisions §734) — see
+    # backend/docs/audit-summary.md. No banking data is stored here; the text
+    # names the people who acted on the invoice, as the audit trail does.
     meta: Mapped[dict | None] = mapped_column(JSONB)
 
     organization_id: Mapped[uuid.UUID] = mapped_column(

@@ -56,6 +56,7 @@ from app.services.exception_lifecycle import (
     workflow_instances_for,
 )
 from app.services.memberships import load_member
+from app.services.payment_gates import PAYMENT_BLOCKING_EXCEPTION_TYPES
 from app.tenant import apply_entity_scope, get_entity_id, get_tenant, get_tenant_db
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.search import ilike_contains
@@ -623,6 +624,13 @@ async def exception_summary(
     a bare call described a different set from a bare list call; the queue, its
     only client, always sends the status it is showing, so nothing observed
     that default.
+
+    `payment_blocking` is how many of the `open` + `escalated` exceptions are
+    of a type that holds a payment (`payment_gates.PAYMENT_BLOCKING_EXCEPTION_TYPES`,
+    which stops a run while the exception is open or escalated). It is counted
+    in the status tally's own statement, so it honours the filters that tally
+    honours (type, severity, assignee, search; not status) and is never more
+    than `open + escalated`.
     """
     filters = {
         "status_filter": status_filter,
@@ -641,7 +649,28 @@ async def exception_summary(
         # row with no value on the axis is counted by no chip in that row.
         return {row[0]: row[1] for row in (await db.execute(query)).all() if row[0] is not None}
 
-    by_status = await tally(APException.status, status_filter=None)
+    # The status tally and `payment_blocking` in ONE statement: the second
+    # count is a subset of the first's rows, so the response can never report
+    # more payment-blocking exceptions than unresolved ones.
+    blocking = APException.exception_type.in_(PAYMENT_BLOCKING_EXCEPTION_TYPES)
+    status_rows = (
+        await db.execute(
+            _exception_list_filters(
+                apply_entity_scope(
+                    select(
+                        APException.status,
+                        func.count(APException.id),
+                        func.count(case((blocking, APException.id))),
+                    ),
+                    APException,
+                    entity_id,
+                ),
+                **{**filters, "status_filter": None},
+            ).group_by(APException.status)
+        )
+    ).all()
+    by_status = {row[0]: row[1] for row in status_rows if row[0] is not None}
+    payment_blocking = sum(row[2] for row in status_rows if row[0] in ACTIONABLE_STATUSES)
     by_type = await tally(APException.exception_type, exception_type=None)
     by_severity = await tally(APException.severity, severity=None)
 
@@ -652,6 +681,7 @@ async def exception_summary(
         "dismissed": by_status.get("dismissed", 0),
         "by_type": by_type,
         "by_severity": by_severity,
+        "payment_blocking": payment_blocking,
     }
 
 

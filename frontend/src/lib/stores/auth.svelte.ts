@@ -39,6 +39,8 @@ export type StepUpOperation =
 	| 'workspace_owner_transfer'
 	| 'workspace_admin_recovery'
 	| 'membership_leave'
+	| 'account_export'
+	| 'account_erasure'
 	| 'workspace_owner_claim'
 	| 'workspace_owner_claim_cancel'
 	| 'workspace_owner_claim_back'
@@ -97,6 +99,12 @@ interface User {
 	// `/profile` reads it to replace the Change-password form, which such an
 	// account could never submit, with a sentence.
 	has_password: boolean;
+	// Whether THIS session may change the account's name and email language:
+	// the predicate `PATCH /api/auth/me` refuses on (a session a workspace's
+	// sign-in provider opened may not, decisions §757). `/profile` reads it to
+	// show a sentence in place of a Save that would be refused
+	// (`utils/accountProfile.ts`). Absent on an older response: editable.
+	account_profile_editable?: boolean;
 	// The org has closed password sign-in (`sso_only`), so the server refuses
 	// the password as a step-up proof too. The server's own predicate — the
 	// one login and the step-up call — so `/profile` can stop offering a
@@ -328,9 +336,10 @@ function createAuthStore() {
 
 	// --- Active sessions ("where you're signed in") -----------------------
 	//
-	// The remedy for a token you believe is compromised. All three are scoped
-	// server-side to the calling account, so there is nothing to pass but the
-	// session handle.
+	// The remedy for a token you believe is compromised. The list and the
+	// single revoke act on the caller's sessions in THIS workspace (sessions
+	// belong to a membership, decisions §721), scoped server-side, so
+	// there is nothing to pass but the session handle.
 
 	async function listSessions(): Promise<ActiveSession[]> {
 		return api.get<ActiveSession[]>('/api/auth/sessions');
@@ -340,9 +349,15 @@ function createAuthStore() {
 		await api.delete(`/api/auth/sessions/${id}`);
 	}
 
-	/** Sign out everywhere except this device. Returns how many ended. */
-	async function revokeOtherSessions(): Promise<number> {
-		const res = await api.post<{ revoked: number }>('/api/auth/sessions/revoke-others', {});
+	/**
+	 * End every other session and return how many ended. `workspace` (the
+	 * default) ends this workspace's; `account` ends the account's in every
+	 * workspace it belongs to, which the server allows only from a session
+	 * signed in with the account's own password or passkey (403
+	 * `account_proof_required` otherwise; decisions §721).
+	 */
+	async function revokeOtherSessions(scope: 'workspace' | 'account' = 'workspace'): Promise<number> {
+		const res = await api.post<{ revoked: number }>('/api/auth/sessions/revoke-others', { scope });
 		return res.revoked;
 	}
 

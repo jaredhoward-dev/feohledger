@@ -586,6 +586,13 @@ async def overdue_and_due_soon(s: DashboardScope) -> dict:
     rate lock, and a client shows `€1.2K · $3.4K` rather than a converted
     figure that may be part face value. A row with no code groups under
     `null`, which a client renders without a symbol rather than guessing one.
+
+    `overdue_oldest_days` is how many days past due the OLDEST overdue invoice
+    is: `today` less the smallest effective due date among the rows
+    `overdue_count` counts, read off the same statement (a `MIN` beside the
+    count, under the same `is_overdue` case), so the two cannot describe
+    different sets. `None` when nothing is overdue; otherwise at least 1,
+    since overdue is strictly before today.
     """
     today = s.today
     population = open_ap_due_population()
@@ -601,6 +608,7 @@ async def overdue_and_due_soon(s: DashboardScope) -> dict:
                 func.coalesce(func.sum(case((overdue, Invoice.amount))), 0),
                 func.count(case((due_soon, Invoice.id))),
                 func.coalesce(func.sum(case((due_soon, Invoice.amount))), 0),
+                func.min(case((overdue, due))),
             )
             .join(population, population.c.invoice_id == Invoice.id)
             # Both windows end at the due-soon edge; bounding the join there
@@ -612,7 +620,10 @@ async def overdue_and_due_soon(s: DashboardScope) -> dict:
     )
     overdue_total: list[dict] = []
     due_soon_total: list[dict] = []
-    for ccy, n_overdue, overdue_sum, n_soon, soon_sum in due_rows.all():
+    oldest_due: date | None = None
+    for ccy, n_overdue, overdue_sum, n_soon, soon_sum, oldest in due_rows.all():
+        if oldest is not None and (oldest_due is None or oldest < oldest_due):
+            oldest_due = oldest
         if n_overdue:
             overdue_total.append(
                 {"currency": ccy, "amount": Decimal(str(overdue_sum)), "count": int(n_overdue)}
@@ -624,6 +635,7 @@ async def overdue_and_due_soon(s: DashboardScope) -> dict:
     return {
         "overdue_count": sum(r["count"] for r in overdue_total),
         "overdue_total": overdue_total,
+        "overdue_oldest_days": (today - oldest_due).days if oldest_due is not None else None,
         "due_soon_count": sum(r["count"] for r in due_soon_total),
         "due_soon_total": due_soon_total,
     }

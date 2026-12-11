@@ -269,7 +269,7 @@ void main() {
       );
       // Select multiple and the bell; the moved controls are not in the bar.
       expect(toolbarActions(tester), hasLength(2));
-      expect(find.byTooltip('Select multiple'), findsOneWidget);
+      expect(find.bySemanticsLabel('Select multiple'), findsOneWidget);
     });
 
     for (final scale in [1.0, 1.3]) {

@@ -165,6 +165,12 @@ class DashboardData {
   /// than a `0` nobody reported.
   final DueRollup? overdue;
 
+  /// Days past due of the OLDEST invoice [overdue] counts
+  /// (`overdue_oldest_days`, from the same statement as the count): at least
+  /// 1. `null` when nothing is overdue, and against a backend (or cache)
+  /// that does not send it, where the screen keeps its generic wording.
+  final int? overdueOldestDays;
+
   /// The same population, due today through seven days out (`due_soon_count`
   /// / `due_soon_total`) — what the Upcoming card means. `null` as above, in
   /// which case Upcoming falls back to the capped list it used to read.
@@ -193,6 +199,7 @@ class DashboardData {
     required this.trends,
     required this.upcoming,
     this.overdue,
+    this.overdueOldestDays,
     this.dueSoon,
     this.reportingCurrency,
     this.unconvertedCount = 0,
@@ -248,6 +255,10 @@ class DashboardData {
         json['overdue_count'],
         json['overdue_total'],
       ),
+      overdueOldestDays: switch (json['overdue_oldest_days']) {
+        final int days when days >= 1 => days,
+        _ => null,
+      },
       dueSoon: DueRollup.fromJsonOrNull(
         json['due_soon_count'],
         json['due_soon_total'],
@@ -286,10 +297,23 @@ class VendorSpend {
   }
 }
 
+/// Open AP by days past its effective due date — the API's five bands
+/// (`services/open_ap_due.AGING_BANDS`): not yet due, 1–30, 31–60, 61–90 and
+/// over 90 days late.
 class AgingReport {
   final double current;
+
+  /// 1 to 30 days late (`days_30`).
   final double thirtyDays;
+
+  /// 31 to 60 days late (`days_60`).
   final double sixtyDays;
+
+  /// 61 to 90 days late (`days_90`). The app used to read only the other
+  /// four keys, so every invoice in this band was missing from the screen.
+  final double ninetyDays;
+
+  /// Over 90 days late (`days_90_plus`).
   final double ninetyPlus;
 
   /// ONE count for the whole band set (`aging_reporting.unconverted_count`):
@@ -304,6 +328,7 @@ class AgingReport {
     required this.current,
     required this.thirtyDays,
     required this.sixtyDays,
+    this.ninetyDays = 0,
     required this.ninetyPlus,
     this.unconvertedCount = 0,
   });
@@ -313,6 +338,7 @@ class AgingReport {
       current: (json['current'] as num?)?.toDouble() ?? 0,
       thirtyDays: ((json['days_30'] ?? json['30_days']) as num?)?.toDouble() ?? 0,
       sixtyDays: ((json['days_60'] ?? json['60_days']) as num?)?.toDouble() ?? 0,
+      ninetyDays: ((json['days_90'] ?? json['90_days']) as num?)?.toDouble() ?? 0,
       ninetyPlus: ((json['days_90_plus'] ?? json['90_plus']) as num?)?.toDouble() ?? 0,
       unconvertedCount: unconvertedCountOf(json['unconverted_count']),
     );

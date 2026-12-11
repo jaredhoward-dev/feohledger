@@ -14,7 +14,10 @@ out-of-process. So instead of trying to bump a counter on every write, we
 `source_fingerprint = (count of audit rows for this correlation_id,
 max(created_at))`. On modal open the endpoint cheaply recomputes that
 fingerprint (one `SELECT count(*), max(created_at)`); if it matches the
-cached value we serve the cached text, otherwise we regenerate. This needs
+cached value we serve the cached text, otherwise we regenerate. The
+fingerprint also carries `actors`, a digest of the names the summary prints
+(members of this workspace, `services/member_names`), so the cached text
+does not outlive a name when a person is erased, removed or renamed. This needs
 **zero changes to any audit write path** and works identically in `local`
 and `lambda` audit modes — every status transition, correction, exception
 resolution, and ERP-sync event already writes an audit row, so the
@@ -41,6 +44,7 @@ along. The service logs only counts / ids — never invoice content.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import uuid
@@ -48,16 +52,16 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 
 import anthropic
-from sqlalchemy import func, select, update
+from sqlalchemy import distinct, func, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models.invoice import Invoice, InvoiceExtractionResult
-from app.models.user import User
 from app.models.workflow import AuditLog
 from app.services import claude_client, provider_credentials
 from app.services.exception_lifecycle import EXCEPTION_TYPE_LABELS
 from app.services.llm_prompt_safety import UNTRUSTED_DATA_RULE, data_block
+from app.services.member_names import member_name_maps
 
 logger = logging.getLogger(__name__)
 
@@ -609,20 +613,44 @@ async def summarize(
 # ---------- Fingerprint + orchestration ------------------------------------
 
 
-async def compute_fingerprint(db: AsyncSession, correlation_id) -> dict:
+async def compute_fingerprint(
+    db: AsyncSession,
+    correlation_id,
+    *,
+    control_db: AsyncSession | None = None,
+    organization_id: uuid.UUID | None = None,
+) -> dict:
     """Cheap freshness probe: (count, max(created_at)) of audit rows for this
-    correlation_id. Uses the existing index on `audit_log.correlation_id`."""
+    correlation_id. Uses the existing index on `audit_log.correlation_id`.
+
+    With ``control_db`` and ``organization_id`` it also carries ``actors``, a
+    digest of the names the summary would print (decisions §734). The
+    cached text names the people in the trail, so it must not outlive a name:
+    when this workspace removes or erases one of them, or they are renamed,
+    the digest moves and the next read regenerates without the old name. A
+    cache written before the digest existed lacks the key and regenerates
+    once.
+    """
     result = await db.execute(
-        select(func.count(AuditLog.id), func.max(AuditLog.created_at)).where(
-            AuditLog.correlation_id == correlation_id
-        )
+        select(
+            func.count(AuditLog.id),
+            func.max(AuditLog.created_at),
+            func.array_agg(distinct(AuditLog.actor_id)).filter(AuditLog.actor_id.is_not(None)),
+        ).where(AuditLog.correlation_id == correlation_id)
     )
-    count, last_at = result.one()
-    return {"count": int(count or 0), "last_at": last_at.isoformat() if last_at else None}
+    count, last_at, actor_ids = result.one()
+    fingerprint = {"count": int(count or 0), "last_at": last_at.isoformat() if last_at else None}
+    if control_db is not None and organization_id is not None:
+        names, _emails = await member_name_maps(control_db, organization_id, actor_ids or ())
+        digest = hashlib.sha256()
+        for actor_id in sorted(names):
+            digest.update(f"{actor_id}\x1f{names[actor_id]}\x1e".encode())
+        fingerprint["actors"] = digest.hexdigest()
+    return fingerprint
 
 
 async def _load_events(
-    db: AsyncSession, control_db: AsyncSession, correlation_id
+    db: AsyncSession, control_db: AsyncSession, correlation_id, *, organization_id: uuid.UUID
 ) -> list[AuditEvent]:
     result = await db.execute(
         select(AuditLog)
@@ -631,12 +659,12 @@ async def _load_events(
     )
     rows = result.scalars().all()
 
-    actor_ids = {r.actor_id for r in rows if r.actor_id}
-    actor_names: dict[str, str] = {}
-    if actor_ids:
-        res = await control_db.execute(select(User).where(User.id.in_(actor_ids)))
-        for u in res.scalars().all():
-            actor_names[str(u.id)] = u.full_name
+    # Members of this workspace only (decisions §734): the summary, and
+    # the model it may be sent to, never get the name of an account this
+    # workspace no longer has.
+    actor_names, _emails = await member_name_maps(
+        control_db, organization_id, {r.actor_id for r in rows if r.actor_id}
+    )
 
     return [
         AuditEvent(
@@ -698,7 +726,12 @@ async def get_or_build_summary(
     invoice is now.
     """
     current_status = _status_value(invoice)
-    current_fp = await compute_fingerprint(db, invoice.correlation_id)
+    current_fp = await compute_fingerprint(
+        db,
+        invoice.correlation_id,
+        control_db=control_db,
+        organization_id=invoice.organization_id,
+    )
     cached = (invoice.meta or {}).get("audit_summary") if invoice.meta else None
 
     if (
@@ -716,7 +749,9 @@ async def get_or_build_summary(
             "current_status": current_status,
         }
 
-    events = await _load_events(db, control_db, invoice.correlation_id)
+    events = await _load_events(
+        db, control_db, invoice.correlation_id, organization_id=invoice.organization_id
+    )
     extraction_meta = await _load_extraction_meta(db, invoice)
     config = await _resolve_summary_config(org_settings, organization_id=invoice.organization_id)
     result = await summarize(invoice, events, extraction_meta, config=config)
