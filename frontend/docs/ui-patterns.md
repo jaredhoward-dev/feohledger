@@ -328,8 +328,18 @@ grid page instead of hand-rolling `<div class="grid-container"><table>`:
   columns without a width share what the `min-width` leaves, so give a
   second fluid column a width of its own when that share is narrower than its
   longest header word (/requisitions' "Departamento", 127px in a 120px
-  share). A `<Badge>` never wraps, so a status column
-  is sized to its longest badge label in any locale, plus the cell padding.
+  share). **A `<Badge>` wraps inside a fixed table's cell too** (`table.fixed
+  td .badge` is `white-space: normal` in DataTable; decisions §773), onto a
+  second line inside its one pill, so a status column is sized to the longest
+  single *word* of a badge label in any locale, plus the badge's 20px and the
+  cell's padding — /invoices' Status went from 270px (the whole of fr
+  "COMPTABILISÉE DANS L'ERP") to 210px (de "FEHLGESCHLAGEN", ≈156px in CI's
+  font), which is what brought its Assigned To column into a 1280px window.
+  A label may take two lines and never a third: check the longest labels at
+  the width you choose (`layout-stability.spec.ts`'s `badgeLines` caps it).
+  Outside a fixed table a `<Badge>` is still `nowrap` — a KPI card, a modal
+  header or an inline badge is never width-constrained this way, and the
+  primitive's own metrics do not change.
   **Action columns wrap too:** in a `fixed` table `td.actions` is
   `white-space: normal`, so when a row's buttons don't fit — another locale, or
   the widest status's button set — they flow onto a second line rather than
@@ -346,7 +356,11 @@ grid page instead of hand-rolling `<div class="grid-container"><table>`:
   a header, a badge's cell or an action cell has `scrollWidth > clientWidth`;
   a new fixed table joins that set. A page whose widest badge needs a row the
   tenant may not hold (an escalated exception, a partially received PO) gets
-  a `WIDEST_ROW` entry there, which patches the first real row into it. A `SortableHeader` needs 14px more than its
+  a `WIDEST_ROW` entry there, which patches the first real row into it. The
+  same spec holds /invoices' first seven columns (through Assigned To) inside
+  the scroll region at a 1280×800 viewport in all six locales, read from each
+  header cell's `getBoundingClientRect` against the region's — the check that
+  catches a column sum creeping past the ~1004px a laptop window gives. A `SortableHeader` needs 14px more than its
   word (the arrow and its gap), a `HelpTip` about 22px. **Measure, don't
   guess:** render each candidate string in a browser with the cell's own font
   metrics (`th`: 0.72rem/600, uppercase, 0.06em; `<Badge>`: 0.75rem/600,
