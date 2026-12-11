@@ -675,7 +675,7 @@ own browser context for the whole run.
 | Step | What the customer sees |
 |---|---|
 | 1 | The bookkeeper signs in; the dashboard loads |
-| setup | QuickBooks Online is connected through Organization → ERP (fake-erp), and its vendors and chart are pulled |
+| setup | QuickBooks Online is connected through Organization → Accounting system (fake-erp), and its vendors and chart are pulled |
 | 2a | A bill emailed to the intake address shown on Organization → Email Intake is read and waits for review |
 | 2b | A scanned bill uploaded from the invoice list is read and waits for review |
 | 3a | A bill the reader cannot read lands in Failed, with its exception |
