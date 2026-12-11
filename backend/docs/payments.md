@@ -175,7 +175,7 @@ All payments across all methods in one table.
 | Amount | Payment amount |
 | Status | pending / processing / completed / failed / cancelled |
 | Reference | Check number, wire ref, ACH trace, or card last-4 |
-| Date | Payment date |
+| Date | The day the payment was **paid** (`completed_at`) once settled; for one still in flight, the day it was created, marked "Created, not yet paid". Sorts on the same fact: `sort=date` is `COALESCE(completed_at, created_at)` in `PAYMENT_SORTABLE_COLUMNS` (decisions §777) |
 
 Search and status filter chips available on this tab.
 
@@ -185,7 +185,15 @@ Payment batch history — each run shows status, total (under the run's own
 currency — see *A payment states what its money is denominated in*), payment
 count, and execution date.
 
-"Retry ERP sync" (`POST /runs/{id}/sync-erp`) is offered on every run with at
+Beside its status, a run with a settled payment says what reached the books:
+**"Recorded in accounting system"** when every settled (`completed`, active)
+payment's invoice has reached `paid` / `done`, else **"n of m payments
+recorded"** — `payments_recorded` against `payments_completed` on
+`PaymentRunResponse`, both derived on read (`_run_recorded_counts`, one grouped
+query per page; decisions §777). A run with nothing settled claims nothing.
+
+"Retry recording in accounting system" (the `payments.runs.erpSync` action,
+`POST /runs/{id}/sync-erp`) is offered on every run with at
 least one settled (`completed`, active) payment; `run_sync_erp_refusal`
 answers `payment_run_nothing_settled` otherwise, on the list verdict and the
 endpoint alike. It is never refused because the run's invoices read `paid`:

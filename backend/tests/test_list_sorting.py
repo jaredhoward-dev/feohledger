@@ -158,6 +158,57 @@ async def test_payments_sort_by_amount_ascending(realdb):
     assert amounts == sorted(amounts, key=Decimal)
 
 
+async def test_payments_sort_by_date_reads_paid_day_then_created(realdb):
+    """`sort=date` orders by `COALESCE(completed_at, created_at)` — a settled
+    payment by the day it was PAID, an in-flight one by the day it was created
+    (decisions §777). A payment created first but paid last sorts last."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    base = datetime(2026, 3, 1, tzinfo=UTC)
+    # (reference, created offset days, completed offset days or None)
+    rows = [
+        ("DATE-A", 0, 10),  # created first, paid last -> last
+        ("DATE-B", 1, None),  # in flight: its created day is its date -> first
+        ("DATE-C", 2, 5),  # paid in between
+    ]
+    async with mk() as s:
+        for ref, c_off, p_off in rows:
+            inv = Invoice(
+                organization_id=org_id,
+                invoice_number=f"INV-{ref}",
+                vendor_name="Date Co",
+                amount=Decimal("10.00"),
+                currency="USD",
+                status=InvoiceStatus.paid if p_off is not None else InvoiceStatus.payment_scheduled,
+            )
+            s.add(inv)
+            await s.flush()
+            s.add(
+                Payment(
+                    id=uuid.uuid4(),
+                    invoice_id=inv.id,
+                    amount=Decimal("10.00"),
+                    method="ach",
+                    reference=ref,
+                    status="completed" if p_off is not None else "processing",
+                    correlation_id=uuid.uuid4(),
+                    created_at=base + timedelta(days=c_off),
+                    completed_at=(base + timedelta(days=p_off)) if p_off is not None else None,
+                )
+            )
+        await s.commit()
+
+    async with realdb.client(key="a") as c:
+        resp = await c.get("/api/payments", params={"sort": "date", "order": "asc"})
+    assert resp.status_code == 200, resp.text
+    refs = [
+        item["reference"]
+        for item in resp.json()["items"]
+        if item["reference"] in {r[0] for r in rows}
+    ]
+    assert refs == ["DATE-B", "DATE-C", "DATE-A"]
+
+
 async def test_payments_sort_unknown_field_422(realdb):
     async with realdb.client(key="a") as c:
         resp = await c.get("/api/payments", params={"sort": "invoice_id"})

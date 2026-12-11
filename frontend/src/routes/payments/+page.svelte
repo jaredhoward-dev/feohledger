@@ -205,7 +205,10 @@
 	);
 
 	// Only the history table's headers are read back (`sortFromUrl`).
-	const SORTABLE_FIELDS = ['method', 'amount', 'status', 'created_at'] as const;
+	// `date` is the History tab's one date column: the day a settled payment
+	// was PAID (`completed_at`), else the day it was created — the backend's
+	// `PAYMENT_SORTABLE_COLUMNS['date']` is the same COALESCE (decisions §777).
+	const SORTABLE_FIELDS = ['method', 'amount', 'status', 'date'] as const;
 	const initialSort = sortFromUrl(page.url.searchParams, SORTABLE_FIELDS, 'desc');
 	let sortField = $state<string | null>(initialSort.field);
 	let sortOrder = $state<SortOrder>(initialSort.order);
@@ -1518,6 +1521,22 @@
 		return isAllowed(run.actions?.sync_erp);
 	}
 
+	/** The retry stays offered wherever the server would accept it, a fully
+	 *  recorded run included: an invoice's `paid` lands BEFORE the write-back
+	 *  to the accounting system, so nothing stored proves that write for every
+	 *  leg, and the retry is idempotent (§583, §675, §777). The row beside it
+	 *  now says what IS recorded, so a healthy run no longer reads as a
+	 *  problem — that, not the button, was the gap (#797).
+	 */
+	/** What the row says about its settled payments reaching the books. */
+	function runRecordedLabel(run: RunItem): string | null {
+		const completed = run.payments_completed ?? 0;
+		if (completed === 0) return null;
+		const recorded = Math.min(completed, run.payments_recorded ?? 0);
+		if (recorded === completed) return m('payments.runs.recorded.all');
+		return m('payments.runs.recorded.some', { recorded, total: completed });
+	}
+
 	function openErpSync(run: RunItem) {
 		erpSyncTarget = run;
 		erpSyncResult = null;
@@ -1589,6 +1608,11 @@
 		requires_cfo_approval?: boolean;
 		cfo_approved_at?: string | null;
 		payments_completed?: number;
+		/** Settled payments whose invoice reached `paid` / `done` — what the
+		 *  sync-back records (`PaymentRunResponse.payments_recorded`).
+		 *  `payments_completed - payments_recorded` is the stranded count the
+		 *  row offers "Retry recording" for (decisions §777). */
+		payments_recorded?: number;
 		/** The CALLER's verdict on the row action, from
 		 *  `schemas/payment.py::PaymentRunListItem`: `actions.sync_erp` is
 		 *  `null` when `POST /runs/{id}/sync-erp` would accept, else the coded
@@ -3099,7 +3123,7 @@
 					<SortableHeader field="amount" label={m('payments.col.amount')} class="right col-amount" active={sortField === 'amount'} order={sortOrder} onsort={handleHistorySort} onclear={handleClearSort} />
 					<SortableHeader field="status" label={m('payments.col.status')} class="col-status" active={sortField === 'status'} order={sortOrder} onsort={handleHistorySort} onclear={handleClearSort} />
 					<th scope="col">{m('payments.col.reference')}</th>
-					<SortableHeader field="created_at" label={m('payments.col.date')} class="col-date" active={sortField === 'created_at'} order={sortOrder} onsort={handleHistorySort} onclear={handleClearSort} />
+					<SortableHeader field="date" label={m('payments.col.date')} class="col-date" active={sortField === 'date'} order={sortOrder} onsort={handleHistorySort} onclear={handleClearSort} />
 					<th class="actions-col"></th>
 				</tr>
 			{/snippet}
@@ -3169,14 +3193,17 @@
 							{/if}
 						</td>
 						<td class="mono muted">{p.reference ?? '—'}</td>
-						<td class="muted">
-							{formatDate(p.created_at)}
-							{#if p.status === 'completed' && p.completed_at}
-								<!-- The column sorts on when the payment was created; the
-								     day it was PAID is a different fact, so it is its own
-								     line rather than a silent swap under that sort. -->
-								<span class="settled-line" data-testid="payment-paid-on">
-									{m('payments.history.paidOn', { date: formatDate(p.completed_at) })}
+						<td class="muted" data-testid="payment-date">
+							<!-- One date per row, the one the sort reads (decisions §777):
+							     a settled payment's PAID day, else its created day. The
+							     settled-line says which it is, so an in-flight row's
+							     created day is never mistaken for a payment day. -->
+							{#if p.completed_at}
+								{formatDate(p.completed_at)}
+							{:else}
+								{formatDate(p.created_at)}
+								<span class="settled-line" data-testid="payment-created-on">
+									{m('payments.history.createdOn')}
 								</span>
 							{/if}
 						</td>
@@ -3284,6 +3311,16 @@
 							<Badge tone={runStatusTone(run.status)} variant={run.status}>{runRowLabel(run)}</Badge>
 							{#if run.status === 'draft' && run.requires_cfo_approval && !run.cfo_approved_at}
 								<Badge tone="warning" variant="needs-cfo">{m('payments.runs.needsCfo')}</Badge>
+							{/if}
+							{#if runRecordedLabel(run)}
+								<span
+									class="settled-line"
+									data-testid="run-recorded"
+									data-recorded={Math.min(run.payments_completed ?? 0, run.payments_recorded ?? 0)}
+									data-settled={run.payments_completed ?? 0}
+								>
+									{runRecordedLabel(run)}
+								</span>
 							{/if}
 						</td>
 						<td class="right mono">

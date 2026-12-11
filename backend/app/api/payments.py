@@ -466,6 +466,11 @@ async def _get_scoped_run(
 # picked (mirrors the pre-existing `created_at, id` default order below).
 PAYMENT_SORTABLE_COLUMNS: dict[str, object] = {
     "created_at": Payment.created_at,
+    # The History tab's one date column (decisions §777): the day a payment
+    # was PAID once it settled (`completed_at`, the regulated settlement
+    # timestamp), else the day it was created — the only date an in-flight
+    # payment has. One expression, so the header, the cell and the sort agree.
+    "date": func.coalesce(Payment.completed_at, Payment.created_at),
     "amount": Payment.amount,
     "status": Payment.status,
     "method": Payment.method,
@@ -4074,6 +4079,41 @@ async def _active_run_payment_statuses(
     return per_run
 
 
+async def _run_recorded_counts(db: AsyncSession, run_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
+    """How many of each run's ACTIVE settled payments are RECORDED — their
+    invoice has reached `paid` (or `done`), the transition
+    ``services/payment_erp_sync`` exists to make — in ONE grouped query.
+
+    `completed - recorded` is the run's stranded count: settled money whose
+    bill still reads `payment_scheduled`, which is exactly what the manual
+    sync-back retry releases. The Runs tab reads the two to say "n of m
+    payments recorded" and to offer the retry only while that difference is
+    positive (decisions §777). Same superseded-attempt exclusion as
+    ``_active_run_payment_statuses``.
+    """
+    recorded: dict[uuid.UUID, int] = {rid: 0 for rid in run_ids}
+    if not run_ids:
+        return recorded
+    superseded_q = select(Payment.retry_of_payment_id).where(
+        Payment.payment_run_id.in_(run_ids),
+        Payment.retry_of_payment_id.isnot(None),
+    )
+    rows = await db.execute(
+        select(Payment.payment_run_id, func.count())
+        .join(Invoice, Payment.invoice_id == Invoice.id)
+        .where(
+            Payment.payment_run_id.in_(run_ids),
+            Payment.id.notin_(superseded_q),
+            Payment.status == PaymentStatus.completed.value,
+            Invoice.status.in_([InvoiceStatus.paid.value, InvoiceStatus.done.value]),
+        )
+        .group_by(Payment.payment_run_id)
+    )
+    for pay_run_id, n in rows.all():
+        recorded[pay_run_id] = int(n)
+    return recorded
+
+
 @router.get("/runs/", response_model=PaymentRunListResponse)
 async def list_payment_runs(
     pagination: PaginationParams = Depends(pagination_params),
@@ -4118,6 +4158,7 @@ async def list_payment_runs(
     # list — "3 of 12 failed" instead of a bare status word.
     run_ids = [run.id for run in runs]
     per_run = await _active_run_payment_statuses(db, run_ids)
+    recorded = await _run_recorded_counts(db, run_ids)
 
     # The currency each `total_amount` is denominated in, resolved in one more
     # grouped query rather than folded into the rollup above — the rollup
@@ -4145,6 +4186,7 @@ async def list_payment_runs(
                     in_flight=rollup.in_flight,
                     pending=rollup.pending,
                     held=rollup.held,
+                    recorded=recorded.get(run.id, 0),
                     currency=currencies.get(run.id),
                 ).model_dump(),
                 # What `POST /runs/{id}/sync-erp` would answer the caller: its

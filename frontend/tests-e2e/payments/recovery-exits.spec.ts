@@ -163,7 +163,7 @@ const acceptAction = (page: import('@playwright/test').Page) =>
 	page.getByRole('button', { name: 'Accept settlement' });
 
 const syncAction = (page: import('@playwright/test').Page) =>
-	page.getByRole('button', { name: 'Retry ERP sync' });
+	page.getByRole('button', { name: 'Retry recording in accounting system' });
 
 test.describe('/payments — settlement acceptance (the under-settlement hold exit)', () => {
 	test('the settled figure renders beside the authorized one, and the exit is offered', async ({

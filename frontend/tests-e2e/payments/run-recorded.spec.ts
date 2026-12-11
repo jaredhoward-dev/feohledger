@@ -1,0 +1,166 @@
+import { expect, test, type Page, type Route } from '@playwright/test';
+
+/**
+ * /payments — what a run says about its settled payments reaching the books,
+ * and what the History tab's one date column means (#797, decisions §777).
+ *
+ * Runs tab: `payments_recorded` (settled payments whose invoice reached
+ * `paid` / `done`) beside `payments_completed` renders "Recorded in accounting
+ * system" when they match, "n of m payments recorded" while some are stranded,
+ * and nothing on a run with no settled payment. The retry row action follows
+ * the SERVER's `actions.sync_erp` verdict alone — a fully recorded run keeps
+ * it (§583: an invoice's `paid` lands before the accounting-system write-back,
+ * so nothing stored proves that write).
+ *
+ * History tab: the Date column is the PAID day for a settled payment
+ * (`completed_at`), the created day — marked as such — for one still in
+ * flight, and the header sorts on that same `date` key.
+ */
+
+const RUNS_LIST_PATH = '/api/payments/runs/';
+const RUN_A = 'f777ed00-0000-4000-8000-0000000000a1';
+const RUN_B = 'f777ed00-0000-4000-8000-0000000000b2';
+const RUN_C = 'f777ed00-0000-4000-8000-0000000000c3';
+
+function run(id: string, completed: number, recorded: number) {
+	return {
+		id,
+		status: completed > 0 ? 'completed' : 'draft',
+		total_amount: '300.00',
+		currency: 'USD',
+		executed_at: completed > 0 ? '2026-09-01T10:05:00Z' : null,
+		created_at: '2026-09-01T10:00:00Z',
+		payment_count: Math.max(completed, 1),
+		payments_completed: completed,
+		payments_recorded: recorded,
+		actions: {
+			sync_erp:
+				completed > 0
+					? null
+					: { code: 'payment_run_nothing_settled', message: 'Nothing settled' }
+		}
+	};
+}
+
+async function json(route: Route, body: unknown, status = 200) {
+	await route.fulfill({ status, contentType: 'application/json', body: JSON.stringify(body) });
+}
+
+async function openRuns(page: Page) {
+	await page.route(
+		(url) => url.pathname === '/api/payments/execution-mode',
+		(route) => json(route, { mode: 'processor', reason: 'configured' })
+	);
+	await page.route(
+		(url) => url.pathname === RUNS_LIST_PATH,
+		(route) =>
+			json(route, {
+				items: [run(RUN_A, 2, 2), run(RUN_B, 3, 1), run(RUN_C, 0, 0)],
+				total: 3,
+				page: 1,
+				page_size: 100
+			})
+	);
+	await page.goto('/payments');
+	await page.getByRole('tab', { name: 'Runs', exact: true }).click();
+}
+
+const rowFor = (page: Page, id: string) =>
+	page.locator('table tbody tr', { hasText: id.slice(0, 8) }).first();
+
+test.describe('/payments Runs — the recorded state of a run', () => {
+	test('a fully recorded run says so and keeps the idempotent retry', async ({ page }) => {
+		await openRuns(page);
+		const row = rowFor(page, RUN_A);
+		const recorded = row.getByTestId('run-recorded');
+		await expect(recorded).toHaveText('Recorded in accounting system');
+		await expect(recorded).toHaveAttribute('data-recorded', '2');
+		await expect(recorded).toHaveAttribute('data-settled', '2');
+		await expect(
+			row.getByRole('button', {
+				name: `Retry recording in accounting system — payment run ${RUN_A.slice(0, 8)}`
+			})
+		).toBeVisible();
+	});
+
+	test('a partly recorded run counts what reached the books', async ({ page }) => {
+		await openRuns(page);
+		const row = rowFor(page, RUN_B);
+		await expect(row.getByTestId('run-recorded')).toHaveText('1 of 3 payments recorded');
+		await expect(
+			row.getByRole('button', {
+				name: `Retry recording in accounting system — payment run ${RUN_B.slice(0, 8)}`
+			})
+		).toBeVisible();
+	});
+
+	test('a run with nothing settled claims nothing and offers no retry', async ({ page }) => {
+		await openRuns(page);
+		const row = rowFor(page, RUN_C);
+		await expect(row).toBeVisible();
+		await expect(row.getByTestId('run-recorded')).toHaveCount(0);
+		await expect(row.getByRole('button', { name: /Retry recording/ })).toHaveCount(0);
+	});
+});
+
+function payment(suffix: string, status: string, completedAt: string | null) {
+	return {
+		id: `00000000-0000-0000-0000-0000000007${suffix}`,
+		invoice_id: null,
+		amount: '10.00',
+		currency: 'USD',
+		method: 'ach',
+		status,
+		reference: `DATE-${suffix}`,
+		created_at: '2026-06-01T00:00:00Z',
+		completed_at: completedAt
+	};
+}
+
+test.describe('/payments History — the Date column is the paid day', () => {
+	test('a settled payment shows when it was paid; an in-flight one its created day, marked', async ({
+		page
+	}) => {
+		let sortSeen: string | null = null;
+		await page.route(
+			(url) => url.pathname === '/api/payments' || url.pathname === '/api/payments/',
+			(route) => {
+				sortSeen = new URL(route.request().url()).searchParams.get('sort');
+				return json(route, {
+					items: [payment('a1', 'completed', '2026-06-15T00:00:00Z'), payment('b2', 'processing', null)],
+					total: 2,
+					page: 1,
+					page_size: 20
+				});
+			}
+		);
+		await page.route(
+			(url) => url.pathname === '/api/payments/counts',
+			(route) => json(route, { total: 2, by_status: { completed: 1, processing: 1 } })
+		);
+		await page.goto('/payments');
+		await page.getByRole('tab', { name: 'History', exact: true }).click();
+
+		const paidRow = page.locator('table tbody tr', { hasText: 'DATE-a1' });
+		const paidCell = paidRow.getByTestId('payment-date');
+		await expect(paidCell).toContainText('15');
+		await expect(paidCell.getByTestId('payment-created-on')).toHaveCount(0);
+
+		const inFlightRow = page.locator('table tbody tr', { hasText: 'DATE-b2' });
+		await expect(inFlightRow.getByTestId('payment-created-on')).toHaveText(
+			'Created, not yet paid'
+		);
+
+		// The header names the fact it sorts on, and the sort key it sends is
+		// the backend's `date` (COALESCE(completed_at, created_at)).
+		const header = page.getByRole('columnheader', { name: /^Date/ });
+		await expect(header).toBeVisible();
+		const sorted = page.waitForResponse(
+			(r) => r.url().includes('/api/payments') && r.url().includes('sort=date')
+		);
+		await header.getByRole('button').click();
+		await sorted;
+		expect(sortSeen).toBe('date');
+		await expect(page).toHaveURL(/sort=date/);
+	});
+});
