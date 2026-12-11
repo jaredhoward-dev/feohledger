@@ -289,7 +289,7 @@ test.describe('/erp quickbooks_online adapter against fake-erp', () => {
 			await expect(error).toHaveText(
 				"This vendor isn't in QuickBooks Online yet. Sync vendors from QuickBooks Online, or add the vendor there, then retry."
 			);
-			await expect(page.getByRole('button', { name: 'Retry ERP Send' })).toBeVisible();
+			await expect(page.getByRole('button', { name: 'Retry send to accounting system' })).toBeVisible();
 
 			// ...in the reader's language.
 			await page.evaluate(() => localStorage.setItem('feoh_locale', 'de'));

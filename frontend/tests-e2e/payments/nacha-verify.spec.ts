@@ -75,7 +75,7 @@ test.describe('run dialog — verify the bank file before upload', () => {
 				expect((await verified).status()).toBe(200);
 				await expect(result).toHaveAttribute('data-result', 'verified');
 				await expect(result.getByRole('status')).toHaveText(
-					/^(Every bill in this file is still open in your ERP\. You can upload it\.|Your ERP doesn't report bill payments back to FeohLedger, so there were no bills to re-check\.)$/
+					/^(Every bill in this file is still open in your accounting system\. You can upload it\.|Your accounting system doesn't report bill payments back to FeohLedger, so there were no bills to re-check\.)$/
 				);
 				await expect(modal.getByTestId('nacha-verify-error')).toHaveCount(0);
 				// The run is untouched: still exported, still verifiable.
@@ -102,7 +102,7 @@ test.describe('run dialog — verify the bank file before upload', () => {
 				await verify.click();
 				await expect(result).toHaveAttribute('data-result', 'superseded');
 				await expect(result.getByRole('alert')).toHaveText(
-					"Don't upload the file you downloaded. These payments were taken out of the run because their bills are no longer open in your ERP:"
+					"Don't upload the file you downloaded. These payments were taken out of the run because their bills are no longer open in your accounting system:"
 				);
 				await expect(result.locator('.verify-list li')).toHaveText([run.invoiceNumber]);
 				await expect(result).toContainText('Regenerate the file and upload the new one instead.');

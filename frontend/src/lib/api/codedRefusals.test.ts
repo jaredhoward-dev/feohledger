@@ -1150,7 +1150,7 @@ describe('the ERP send refused because FeohLedger is already paying the invoice'
 				{ claim: 'payment', possibly_posted: true },
 				enT
 			)
-		).toContain('an earlier attempt may already have created the bill in the ERP');
+		).toContain('an earlier attempt may already have created the bill in the accounting system');
 	});
 
 	it('falls back to the server sentence when the claim is missing', () => {
@@ -1401,7 +1401,7 @@ describe('the ERP send refused for an open duplicate or fraud exception (§286)'
 				enT
 			)
 		).toBe(
-			`This invoice has an open ${EN_ALL['exceptions.type.duplicate']} exception. Resolve or dismiss it in Exceptions, then send it to the ERP.`
+			`This invoice has an open ${EN_ALL['exceptions.type.duplicate']} exception. Resolve or dismiss it in Exceptions, then send it to the accounting system.`
 		);
 		expect(
 			codedRefusalText('exception_blocks_erp_export', { exception_type: 'fraud_flag' }, deT)
@@ -1412,14 +1412,14 @@ describe('the ERP send refused for an open duplicate or fraud exception (§286)'
 		expect(codedRefusalText('exception_blocks_erp_export', {}, enT)).toBeNull();
 	});
 
-	it('says the bill may already be in the ERP on a retry after a timed-out push', () => {
+	it('says the bill may already be in the accounting system on a retry after a timed-out push', () => {
 		expect(
 			codedRefusalText(
 				'exception_blocks_erp_export',
 				{ exception_type: 'duplicate', possibly_posted: true },
 				enT
 			)
-		).toContain('an earlier attempt may already have created the bill in the ERP');
+		).toContain('an earlier attempt may already have created the bill in the accounting system');
 	});
 });
 

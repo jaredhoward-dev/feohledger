@@ -591,8 +591,8 @@ test('4f. the round-amount flag holds the push until someone else clears it', as
 	// approved, but it does not go to QuickBooks while the flag is open. The
 	// bookkeeper is told why, and cannot clear a flag on their own bill.
 	const modal = await openInvoice(bookkeeper, billId);
-	const sendToErp = modal.getByRole('button', { name: 'Send to ERP' });
-	await expectUsable(sendToErp, 'Send to ERP');
+	const sendToErp = modal.getByRole('button', { name: 'Send to accounting system' });
+	await expectUsable(sendToErp, 'Send to accounting system');
 	await expect(sendToErp).toBeDisabled();
 	await expect(modal).toContainText(
 		'This invoice has an open Fraud Flag exception. Resolve or dismiss it in Exceptions, then send it to the ERP.'
@@ -616,7 +616,7 @@ test('4g. a resolved flag stays resolved through the next save (J01)', async () 
 	await refreshBill();
 	await expect(await openFraudFlags()).toHaveCount(0);
 	const modal = await openInvoice(bookkeeper, billId);
-	await expect(modal.getByRole('button', { name: 'Send to ERP' })).toBeEnabled();
+	await expect(modal.getByRole('button', { name: 'Send to accounting system' })).toBeEnabled();
 });
 
 test('5a. Send to ERP posts the bill to QuickBooks', async () => {
@@ -624,7 +624,7 @@ test('5a. Send to ERP posts the bill to QuickBooks', async () => {
 	const sent = bookkeeper.waitForResponse(
 		(r) => r.url().endsWith(`/api/invoices/${billId}/complete`) && r.request().method() === 'POST'
 	);
-	await modal.getByRole('button', { name: 'Send to ERP' }).click();
+	await modal.getByRole('button', { name: 'Send to accounting system' }).click();
 	expect((await sent).status()).toBe(200);
 	// Status sync is on, so a confirmed push leaves the bill payable in QuickBooks.
 	await expect

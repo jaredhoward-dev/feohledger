@@ -58,7 +58,7 @@ test.describe('invoice modal — void a pushed bill in the ERP', () => {
 		await expect(open).toBeEnabled();
 		await open.click();
 
-		const dialog = page.getByRole('dialog', { name: 'Void this bill in the ERP?' });
+		const dialog = page.getByRole('dialog', { name: 'Void this bill in the accounting system?' });
 		await expect(dialog).toBeVisible();
 		await expect(dialog).toContainText('E2E-VOID-BILL');
 		const confirm = dialog.getByTestId('void-erp-confirm');
@@ -92,7 +92,7 @@ test.describe('invoice modal — void a pushed bill in the ERP', () => {
 		const modal = await openWithVerdict(page, id, number);
 
 		await modal.getByTestId('void-erp').click();
-		const dialog = page.getByRole('dialog', { name: 'Void this bill in the ERP?' });
+		const dialog = page.getByRole('dialog', { name: 'Void this bill in the accounting system?' });
 		await dialog.getByRole('button', { name: 'Cancel' }).click();
 		await expect(dialog).toHaveCount(0);
 		await expect(modal).toBeVisible();
