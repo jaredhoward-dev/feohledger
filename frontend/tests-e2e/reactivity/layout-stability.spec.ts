@@ -680,7 +680,16 @@ const WIDEST_ROW: Record<string, { pathname: string; patch: (row: Row) => Row; b
 	},
 	'/payments?tab=runs': {
 		pathname: '/api/payments/runs/',
-		patch: (row) => ({ ...row, status: 'executing' }),
+		// The widest row action ("Retry recording in accounting system", fr
+		// 346px) and the recorded line ("11 of 12 payments recorded") are what
+		// the Runs table has to fit in every locale (decisions §777).
+		patch: (row) => ({
+			...row,
+			status: 'executing',
+			actions: { ...(row.actions as Record<string, unknown> | undefined), sync_erp: null },
+			payments_recordable: 12,
+			payments_recorded: 11
+		}),
 		badge: '.badge.executing'
 	},
 	'/exceptions': {
