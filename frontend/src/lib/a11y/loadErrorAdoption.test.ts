@@ -53,7 +53,10 @@ const ALLOWED = new Set([
  */
 const TRY_AGAIN_ALLOWED = new Set([
 	// Re-sends the one-time verification-link POST after a transient failure.
-	'/src/routes/verify/+page.svelte'
+	'/src/routes/verify/+page.svelte',
+	// Re-asks a deferred erasure once what held it is cleared: an action, not a
+	// load (decisions §765).
+	'/src/routes/admin/privacy/+page.svelte'
 ]);
 
 function usesTryAgain(source: string): boolean {

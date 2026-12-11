@@ -632,7 +632,11 @@ async def delete_role(
             .select_from(UserRole)
             .join(Membership, Membership.id == UserRole.membership_id)
             .join(User, User.id == Membership.user_id)
-            .where(UserRole.role_id == role_id, not_erased())
+            .where(
+                UserRole.role_id == role_id,
+                Membership.organization_id == org_id,
+                not_erased(),
+            )
         )
     ).scalar() or 0
     if in_use:
@@ -646,7 +650,9 @@ async def delete_role(
         delete(UserRole).where(
             UserRole.role_id == role_id,
             UserRole.membership_id.in_(
-                select(Membership.id).join(User, User.id == Membership.user_id).where(~not_erased())
+                select(Membership.id)
+                .join(User, User.id == Membership.user_id)
+                .where(Membership.organization_id == org_id, ~not_erased())
             ),
         )
     )

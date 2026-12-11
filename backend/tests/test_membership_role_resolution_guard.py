@@ -50,7 +50,10 @@ PINNED: dict[str, dict[str, tuple[str, str]]] = {
         "_eligible_approver_ids": (WORKSPACE, "who may approve in this workspace"),
     },
     "app/api/admin.py": {
-        "delete_role": (ROLE, "holders of a custom role of the caller's workspace, before delete"),
+        "delete_role": (
+            WORKSPACE,
+            "holders of a custom role in the caller's workspace, and an erased account's grant",
+        ),
         "_create_new_account": (MEMBERSHIP, "grants the new member's roles to its membership"),
         "update_user": (MEMBERSHIP, "replaces one membership's grants"),
         "_invitation_to_account": (MEMBERSHIP, "grants a re-activated membership its roles"),
@@ -89,6 +92,9 @@ PINNED: dict[str, dict[str, tuple[str, str]]] = {
         "_active_admins": (WORKSPACE, "a client workspace's admins"),
         "_user_managers": (WORKSPACE, "a workspace's user managers (role or permission)"),
     },
+    "app/services/privacy_erasure.py": {
+        "erase_user": (MEMBERSHIP, "an erased account's own memberships hold no grant (§766)"),
+    },
     "app/services/scim_groups.py": {
         "reconcile_user_roles": (MEMBERSHIP, "SCIM groups set one membership's grants"),
         "admins_losing_admin": (WORKSPACE, "the last-admin guard for a group change"),
@@ -111,7 +117,7 @@ REFERENCES: dict[tuple[str, str], int] = {
     ("app/api/admin.py", "_create_new_account"): 1,
     ("app/api/admin.py", "_delete_member"): 2,
     ("app/api/admin.py", "_invitation_to_account"): 1,
-    ("app/api/admin.py", "delete_role"): 2,
+    ("app/api/admin.py", "delete_role"): 6,
     ("app/api/admin.py", "update_user"): 3,
     ("app/api/partner.py", "name_child_owner"): 1,
     ("app/api/workspace_owner.py", "confirm_admin_recovery"): 1,
@@ -126,6 +132,7 @@ REFERENCES: dict[tuple[str, str], int] = {
     ("app/services/partner_staff.py", "_active_admins"): 3,
     ("app/services/partner_staff.py", "_admin_membership_ids"): 3,
     ("app/services/partner_staff.py", "_user_managers"): 6,
+    ("app/services/privacy_erasure.py", "erase_user"): 2,
     ("app/services/scim_groups.py", "admins_losing_admin"): 3,
     ("app/services/scim_groups.py", "reconcile_user_roles"): 7,
     ("app/services/subprocessor_notices.py", "_admins"): 3,
