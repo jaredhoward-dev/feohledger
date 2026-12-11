@@ -210,7 +210,8 @@ test.describe('/payments History — the Date column is the paid day', () => {
 		const sorted = page.waitForResponse(
 			(r) => r.url().includes('/api/payments') && r.url().includes('order=asc')
 		);
-		await header.getByRole('button').click();
+		// The header holds the sort button and, with the default sort active, the clear button.
+		await header.getByRole('button', { name: 'Date', exact: true }).click();
 		await sorted;
 		expect(sortSeen).toBe('date');
 		await expect(page).toHaveURL(/sort=date&order=asc/);

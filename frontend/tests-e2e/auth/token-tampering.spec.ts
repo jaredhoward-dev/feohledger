@@ -74,7 +74,10 @@ test.describe('token tampering', () => {
 
 		// Force a fresh API request — invoices page boot calls
 		// /api/invoices. api.ts catches the 401 and reroutes.
-		await page.goto('/invoices');
+		// `commit`, not `load`: the page's first API call 401s and api.ts hard-navigates
+		// to /login (`window.location.href`), which aborts this document's load when
+		// it wins the race; the bounce itself is what the next line asserts.
+		await page.goto('/invoices', { waitUntil: 'commit' });
 		await page.waitForURL(/\/login/, { timeout: 10_000 });
 
 		// auth.ts.clearToken() runs on 401, so the tampered token must
@@ -87,7 +90,10 @@ test.describe('token tampering', () => {
 		await signInAndWait(page);
 		await page.evaluate(() => localStorage.setItem('auth_token', 'not-a-jwt-at-all'));
 
-		await page.goto('/invoices');
+		// `commit`, not `load`: the page's first API call 401s and api.ts hard-navigates
+		// to /login (`window.location.href`), which aborts this document's load when
+		// it wins the race; the bounce itself is what the next line asserts.
+		await page.goto('/invoices', { waitUntil: 'commit' });
 		await page.waitForURL(/\/login/, { timeout: 10_000 });
 	});
 
@@ -95,7 +101,10 @@ test.describe('token tampering', () => {
 		await signInAndWait(page);
 		await page.evaluate(() => localStorage.setItem('auth_token', ''));
 
-		await page.goto('/invoices');
+		// `commit`, not `load`: the page's first API call 401s and api.ts hard-navigates
+		// to /login (`window.location.href`), which aborts this document's load when
+		// it wins the race; the bounce itself is what the next line asserts.
+		await page.goto('/invoices', { waitUntil: 'commit' });
 		await page.waitForURL(/\/login/, { timeout: 10_000 });
 	});
 

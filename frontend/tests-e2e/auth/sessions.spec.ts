@@ -87,7 +87,9 @@ test.describe('signed-in devices', () => {
 			// Its next authenticated request 401s, which clears the token and
 			// bounces it to /login, carrying the page it was on as `next` so a
 			// fresh sign-in returns there (`api.ts::endSessionIfRejected`).
-			await page.goto('/invoices');
+			// `commit`, not `load`: the 401 makes api.ts hard-navigate to /login, which
+			// aborts this document's load when it wins the race against the load event.
+			await page.goto('/invoices', { waitUntil: 'commit' });
 			await page.waitForURL(
 				(url) => url.pathname === '/login' && url.searchParams.get('next') === '/invoices',
 				{ timeout: 15_000 }
