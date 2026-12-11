@@ -41350,66 +41350,62 @@ Reusing the deployed `FEOH_ANTHROPIC_API_KEY` as the repository secret (the two
 should rotate independently; the owner step asks for a separate key in the same
 workspace).
 
-## 777. A run says what is recorded; the History date is the day the money went
+## 777. A run says what is recorded, on the write-back's own evidence (amends §675); the History date is a paid day only for a completed payment
 
-**Decision.** On the Payments Runs tab, a run says, beside its status, what
-has reached the customer's books: **"Recorded in accounting system"** when
-every *recordable* payment's invoice has reached `paid` / `done`, otherwise
-**"n of m payments recorded"**. Two read-derived fields on
-`PaymentRunResponse` carry it, computed in one grouped query per page
-(`api/payments._run_recorded_counts`) over the same active-payment set as the
-other tallies — no stored column, no migration. `payments_recordable` is the
-run's settled payments that FeohLedger itself made: a payment recorded as paid
-*outside* FeohLedger (`provider == "external"`) is in neither count, because
-the sync-back never pushes it (the customer's books already hold it) and its
-invoice is `paid` by construction, so counting it would claim a write that
-never happened. `payments_recorded` is how many recordable payments have their
-invoice at `paid` / `done` — and it is **`null` for a tenant with no
-`settings.erp` block** (the same block `payment_erp_sync` resolves its adapter
-from, read by its public part so no credential is opened to answer a list).
-Without an accounting system the sync-back moves the invoice to `paid` with no
-adapter, so "recorded in accounting system" would be a false statement about
-books the tenant does not keep here; the row then makes no claim at all. A run
-with nothing recordable claims nothing either. The row action is renamed for
-the reader (§771): **"Retry recording in accounting system"**; its message
-keys (`payments.runs.erpSync*`) and the endpoint are unchanged.
-The exception descriptions that send a reader to that button name it the
-new way, on the web, on mobile and in the API text (the backend catalogue is
-their one source).
+**Decision (amending §675).** Round 65 (§675) removed a "synced n/m" count
+from the Runs tab because the first cut read `paid` / `done` as "synced", and
+nothing stored confirms a write-back per leg: the invoice's `paid` is committed
+*before* the write-back to the accounting system is attempted. §777 restores a
+count on a different footing and keeps §675's premise: **`paid` alone is not
+evidence; the write-back's own failure flag is the stored signal.** On
+`PaymentRunResponse`, both figures derive on read, in one grouped query per
+page (`api/payments._run_recorded_counts`), no new column:
 
-The retry's **visibility is unchanged**: it follows the server's
-`actions.sync_erp` verdict alone, so a fully recorded run still offers it.
-#797 asked for the button only where there is something to retry; §583 / §675
-and `payments/daily-journey.spec.ts` pin the reason it stays: an invoice's
-`paid` is committed *before* the write-back to the accounting system, so
-nothing stored proves that write for every leg, and a bill the accounting
-system still shows open is payable twice there. The retry is idempotent and
-moves no money, so offering it costs a no-op, while hiding it could strand a
-bill. What the issue actually lacked was the indicator: a healthy run read as
-a problem because the only thing on the row was a retry. Now the row says
-"Recorded…" and the retry reads as what it is. If a stored per-leg write-back
-confirmation ever exists, the verdict can read it and the button can follow.
+- `payments_recordable` — the run's settled (`completed`, active) payments
+  FeohLedger itself made whose invoice has a bill in the connected company to
+  attach the payment to (the `erp_payment_writeback.bill_for_writeback` test: a
+  non-`UNKNOWN` `erp_reference` posted in the connection's realm). A payment
+  recorded as paid *outside* FeohLedger (`provider == "external"`) is excluded
+  — the sync-back never pushes it — and so is a direct-schedule invoice with no
+  bill: there is nothing in the books for the payment to reach.
+- `payments_recorded` — those whose invoice is `paid` / `done` **and** carries
+  no open or escalated `erp_reconciliation` flag of the kinds the write-back
+  leaves behind when it did not reach the books: `erp_payment_writeback_failed`
+  (refused or failed, §583), `erp_sync_back_failed` (the sync leg itself
+  failed) and `erp_payment_writeback_deferred` (suspended credential, §703),
+  each with its `_unnamed` twin (`NOT_IN_BOOKS_FLAG_CODES`). Resolving the flag
+  — which the retry or the sweep does once the write lands — is what moves a
+  leg into the count.
+- `payments_recorded` is **`null`**, and the row makes no claim, whenever
+  "recorded in accounting system" can be true of nothing here
+  (`_accounting_system_realm`): no `settings.erp` block; an adapter that does
+  not write payments back (`reports_status_back` false — mock, Merge.dev,
+  Business Central…); no connected company; or a suspended credential. The
+  adapter is built from the *public* configuration, as the sync-back's own
+  suspended path does, so answering a list opens no secret.
 
-On the History tab the one **Date** column now shows the day a settled
-payment was **paid** (`completed_at`, the regulated settlement timestamp), and
-for a payment still in flight the day it was created, marked "Created, not yet
-paid" so the two are never confused. The header, the cell and the sort agree:
-the client's sort key is `date` and the backend's `PAYMENT_SORTABLE_COLUMNS
-["date"]` is `COALESCE(completed_at, created_at)`. The earlier shape — a
-"Created" column with a second "Paid {date}" line under completed rows — was
-rejected because a reader scanning payment history wants when the money went,
-and a column that sorts on creation while printing a paid date underneath
-sorts the page by a fact it does not lead with. `created_at` stays an accepted
-sort key for existing links; the page no longer sends it.
+The row says **"Recorded in accounting system"** when every recordable payment
+is recorded, else **"n of m payments recorded"**, and nothing when the count is
+`null` or nothing is recordable. The retry action's visibility is unchanged
+(the server's `actions.sync_erp` verdict; a fully recorded run keeps the
+idempotent retry, §583). What §675 rejected — a stored `erp_synced_at` per
+payment with a backfill — stays rejected; the flags already exist and are
+already what the exception queue works.
 
-**History default order (addendum).** The History tab's default request is
-`sort=date&order=desc` — the Date column it leads with, newest first — and the
-× on the header returns to that default, never to an unsorted request that the
-backend would order by `created_at`. `created_at` remains an accepted sort key
-so an old bookmark still loads; no header renders it as active.
+**History Date column (amended).** The column shows a `completed` payment's
+paid day (`completed_at`) and every other payment's created day. It is keyed on
+the status, not on `completed_at` being set: failed, refused, voided and
+card-minted legs carry a `completed_at` too (`models/payment.py`), and a
+failure day is not a paid day. The created day's qualifier distinguishes
+"Created, not yet paid" (in flight: `pending`, `submitted`, `processing`,
+`pending_compliance`) from a bare "Created" (terminal and unpaid: failed,
+cancelled, voided). The backend's `sort=date` is `CASE WHEN status =
+'completed' THEN completed_at ELSE created_at END`; the tab's default request
+is `sort=date&order=desc` and the header's × returns to it; `created_at` stays
+an accepted key for an old bookmark.
 
 **Where.** `backend/app/api/payments.py` (`PAYMENT_SORTABLE_COLUMNS["date"]`,
-`_run_recorded_counts`, the run list), `backend/app/schemas/payment.py`
+`_run_recorded_counts`, `_accounting_system_realm`, `NOT_IN_BOOKS_FLAG_CODES`, the run list), `backend/app/schemas/payment.py`
 (`payments_recordable`, `payments_recorded`),
 `frontend/src/routes/payments/+page.svelte`,
 `backend/tests/test_list_sorting.py`, `backend/tests/test_payment_run_recorded.py`,
