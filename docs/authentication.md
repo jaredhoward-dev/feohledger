@@ -934,9 +934,38 @@ when each token arrived (`localStorage['auth_token_clock']`). Tests:
 `backend/tests/test_session_renewal.py`, `frontend/src/lib/utils/sessionClock.test.ts`,
 `frontend/tests-e2e/auth/session-renewal.spec.ts`.
 
-**Not renewed:** supplier-portal tokens (`typ=vendor`) keep their hard 30
-minutes, and the mobile app keeps signing in again on a 401 — both tracked in
-`docs/followups.md`. API keys are not sessions.
+**The supplier portal renews on the same rules** (decisions §780).
+`POST /api/portal/auth/session/renew` is the portal twin of the employee route,
+built on the same `session_management` helpers (`renewable_session`,
+`record_renewal`): a vendor token carries `rat` / `sxp` from sign-in, a renewal
+re-mints the same `jti` with the same `sub`, `ven` and `typ=vendor` for one
+more idle window (`FEOH_ACCESS_TOKEN_EXPIRE_MINUTES`) and never past `sxp`
+(`FEOH_SESSION_ABSOLUTE_MAX_MINUTES`; the portal has no SSO, so always the
+general limit). The tenant is resolved as on every other portal route
+(`get_current_vendor_user` → `get_tenant`, `X-Tenant-Slug`, the vendor user's
+`organization_id` must match), and the route is behind the Privacy
+acknowledgement gate. `401` for a token with no `jti` / `sxp`, a `ven` that is
+not the supplier's vendor, an untracked session or one past its deadline;
+`403 session_renewal_refused` from another client (`client_changed` /
+`client_unverifiable`) or, the one sign-in rule the portal has, when the
+session signed in with a password alone and the supplier now has a second
+factor under `FEOH_MFA_ENABLED` (`second_factor_required`; any recorded method
+other than `mfa` reads as password-only). Audited `portal.session.renewed` /
+`portal.session.renewal_refused`; same budgets as the employee route, the
+account budget scoped by tenant. An employee token is refused there (`typ`),
+and a vendor token on every employee route, the employee renew included. The
+portal logout blocklists to the session's `sxp` too
+(`session_management.logout_blocklist_ttl`, shared with `POST
+/api/auth/logout`), since a renewed portal token shares the `jti`. On the web
+the portal layout runs the same keeper (`portalSessionKeeper`, over
+`portalApi.ts` and `localStorage['portal_auth_token_clock']`) and the same
+`SessionExpiryDialog`; an ended session goes to `/portal/login?next=…`. Tests:
+`backend/tests/test_portal_session_renewal.py`,
+`frontend/src/lib/stores/sessionKeeper.svelte.test.ts`,
+`frontend/src/lib/stores/portalSessionKeeper.svelte.test.ts`.
+
+**Not renewed:** the mobile app keeps signing in again on a 401 (tracked in
+`docs/followups.md`). API keys are not sessions.
 
 ## Brute-force protection — two axes, not one
 
@@ -1861,7 +1890,7 @@ and a pick is single-use (decisions §355). Full reference:
 - Tenant slug is extracted by `src/lib/tenant.ts` from the subdomain
 - API client (`src/lib/api.ts`) automatically attaches both the Bearer token and the `X-Tenant-Slug` header to every request
 - The root `+layout.svelte` guards all routes — unauthenticated users are redirected to `/login?next=<the page>`
-- The root layout also runs the session keeper while an employee is signed in: renewal on activity, the idle warning, and the sign-out at expiry (§ Session renewal)
+- The root layout also runs the session keeper while an employee is signed in: renewal on activity, the idle warning, and the sign-out at expiry (§ Session renewal); the portal layout runs its twin for a signed-in supplier (decisions §780)
 
 ### Sign-in returns to the page asked for
 
