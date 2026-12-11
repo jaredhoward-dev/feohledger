@@ -102,9 +102,30 @@ let totalBeforeDuplicate = '';
 test.describe.configure({ mode: 'serial' });
 
 async function person(browser: Browser) {
-	const context = await browser.newContext({ baseURL: tenantBase(slug) });
+	// A context built by hand gets NOTHING from the project's `use` block: the
+	// `page` fixture applies it, `browser.newContext` does not. The journey
+	// shares contexts across its serial steps, so the phone and laptop profiles
+	// (viewport, touch, user agent, locale) are passed through here by hand.
+	// Without this both projects ran the whole story at Playwright's default
+	// 1280×720 desktop context and `expectUsable` never saw a phone.
+	const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, locale, timezoneId } =
+		test.info().project.use;
+	const context = await browser.newContext({
+		baseURL: tenantBase(slug),
+		viewport,
+		userAgent,
+		deviceScaleFactor,
+		isMobile,
+		hasTouch,
+		locale,
+		timezoneId
+	});
 	contexts.push(context);
-	return context.newPage();
+	const page = await context.newPage();
+	expect(page.viewportSize(), `the journey runs at the ${test.info().project.name} width`).toEqual(
+		viewport
+	);
+	return page;
 }
 
 async function headers(page: Page): Promise<Record<string, string>> {
