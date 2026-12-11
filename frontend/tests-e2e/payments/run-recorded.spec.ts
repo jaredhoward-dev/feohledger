@@ -21,8 +21,11 @@ const RUNS_LIST_PATH = '/api/payments/runs/';
 const RUN_A = 'f777ed00-0000-4000-8000-0000000000a1';
 const RUN_B = 'f777ed00-0000-4000-8000-0000000000b2';
 const RUN_C = 'f777ed00-0000-4000-8000-0000000000c3';
+const RUN_D = 'f777ed00-0000-4000-8000-0000000000d4';
 
-function run(id: string, completed: number, recorded: number) {
+/** `recorded` is `null` for a tenant with no accounting system configured;
+ *  `recordable` is the settled payments FeohLedger itself made. */
+function run(id: string, completed: number, recorded: number | null, recordable = completed) {
 	return {
 		id,
 		status: completed > 0 ? 'completed' : 'draft',
@@ -32,6 +35,7 @@ function run(id: string, completed: number, recorded: number) {
 		created_at: '2026-09-01T10:00:00Z',
 		payment_count: Math.max(completed, 1),
 		payments_completed: completed,
+		payments_recordable: recordable,
 		payments_recorded: recorded,
 		actions: {
 			sync_erp:
@@ -55,8 +59,8 @@ async function openRuns(page: Page) {
 		(url) => url.pathname === RUNS_LIST_PATH,
 		(route) =>
 			json(route, {
-				items: [run(RUN_A, 2, 2), run(RUN_B, 3, 1), run(RUN_C, 0, 0)],
-				total: 3,
+				items: [run(RUN_A, 2, 2), run(RUN_B, 3, 1), run(RUN_C, 0, 0), run(RUN_D, 2, null, 2)],
+				total: 4,
 				page: 1,
 				page_size: 100
 			})
@@ -101,6 +105,15 @@ test.describe('/payments Runs — the recorded state of a run', () => {
 		await expect(row.getByTestId('run-recorded')).toHaveCount(0);
 		await expect(row.getByRole('button', { name: /Retry recording/ })).toHaveCount(0);
 	});
+
+	test('a tenant with no accounting system is told nothing about one', async ({ page }) => {
+		// `payments_recorded: null` — the sync-back marked the invoices paid with
+		// no adapter, so "Recorded in accounting system" would be a false claim.
+		await openRuns(page);
+		const row = rowFor(page, RUN_D);
+		await expect(row).toBeVisible();
+		await expect(row.getByTestId('run-recorded')).toHaveCount(0);
+	});
 });
 
 function payment(suffix: string, status: string, completedAt: string | null) {
@@ -122,10 +135,13 @@ test.describe('/payments History — the Date column is the paid day', () => {
 		page
 	}) => {
 		let sortSeen: string | null = null;
+		const sortsSent: Array<string | null> = [];
 		await page.route(
 			(url) => url.pathname === '/api/payments' || url.pathname === '/api/payments/',
 			(route) => {
-				sortSeen = new URL(route.request().url()).searchParams.get('sort');
+				const q = new URL(route.request().url()).searchParams;
+				sortSeen = q.get('sort');
+				sortsSent.push(`${q.get('sort')}:${q.get('order')}`);
 				return json(route, {
 					items: [payment('a1', 'completed', '2026-06-15T00:00:00Z'), payment('b2', 'processing', null)],
 					total: 2,
@@ -141,6 +157,13 @@ test.describe('/payments History — the Date column is the paid day', () => {
 		await page.goto('/payments');
 		await page.getByRole('tab', { name: 'History', exact: true }).click();
 
+		// The tab's default order IS the Date column, newest first: the very
+		// first history request already carries it, so the page is never
+		// ordered by a fact it does not show.
+		await expect.poll(() => sortsSent.length).toBeGreaterThan(0);
+		expect(sortsSent[0]).toBe('date:desc');
+		await expect(page).toHaveURL(/sort=date/);
+
 		const paidRow = page.locator('table tbody tr', { hasText: 'DATE-a1' });
 		const paidCell = paidRow.getByTestId('payment-date');
 		await expect(paidCell).toContainText('15');
@@ -155,12 +178,13 @@ test.describe('/payments History — the Date column is the paid day', () => {
 		// the backend's `date` (COALESCE(completed_at, created_at)).
 		const header = page.getByRole('columnheader', { name: /^Date/ });
 		await expect(header).toBeVisible();
+		// Clicking the already-descending header flips it ascending — still `date`.
 		const sorted = page.waitForResponse(
-			(r) => r.url().includes('/api/payments') && r.url().includes('sort=date')
+			(r) => r.url().includes('/api/payments') && r.url().includes('order=asc')
 		);
 		await header.getByRole('button').click();
 		await sorted;
 		expect(sortSeen).toBe('date');
-		await expect(page).toHaveURL(/sort=date/);
+		await expect(page).toHaveURL(/sort=date&order=asc/);
 	});
 });

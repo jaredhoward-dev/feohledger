@@ -185,12 +185,18 @@ Payment batch history — each run shows status, total (under the run's own
 currency — see *A payment states what its money is denominated in*), payment
 count, and execution date.
 
-Beside its status, a run with a settled payment says what reached the books:
-**"Recorded in accounting system"** when every settled (`completed`, active)
-payment's invoice has reached `paid` / `done`, else **"n of m payments
-recorded"** — `payments_recorded` against `payments_completed` on
-`PaymentRunResponse`, both derived on read (`_run_recorded_counts`, one grouped
-query per page; decisions §777). A run with nothing settled claims nothing.
+Beside its status, a run says what reached the customer's books:
+**"Recorded in accounting system"** when every *recordable* payment's invoice
+has reached `paid` / `done`, else **"n of m payments recorded"**. On
+`PaymentRunResponse`, `payments_recordable` is the run's settled (`completed`,
+active) payments FeohLedger itself made — one recorded as paid *outside*
+FeohLedger (`provider == "external"`) is excluded, since the sync-back never
+pushes it — and `payments_recorded` is how many of those have their invoice
+at `paid` / `done`. Both derive on read (`_run_recorded_counts`, one grouped
+query per page). `payments_recorded` is **`null` for a tenant with no
+`settings.erp` block**: the sync-back then marks invoices paid with no adapter,
+so the row makes no claim about an accounting system it does not have. A run
+with nothing recordable claims nothing either (decisions §777).
 
 "Retry recording in accounting system" (the `payments.runs.erpSync` action,
 `POST /runs/{id}/sync-erp`) is offered on every run with at

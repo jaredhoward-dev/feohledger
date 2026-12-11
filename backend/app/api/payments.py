@@ -184,6 +184,7 @@ from app.services.payment_settlement_record import (
     record_completion,
 )
 from app.services.provider_credentials import (
+    block_settings,
     org_adapter_config,
     provider_config,
     settings_with_secrets,
@@ -4079,39 +4080,52 @@ async def _active_run_payment_statuses(
     return per_run
 
 
-async def _run_recorded_counts(db: AsyncSession, run_ids: list[uuid.UUID]) -> dict[uuid.UUID, int]:
-    """How many of each run's ACTIVE settled payments are RECORDED — their
-    invoice has reached `paid` (or `done`), the transition
-    ``services/payment_erp_sync`` exists to make — in ONE grouped query.
+async def _run_recorded_counts(
+    db: AsyncSession, run_ids: list[uuid.UUID]
+) -> dict[uuid.UUID, tuple[int, int]]:
+    """Per run, ``(recorded, recordable)`` over its ACTIVE settled payments
+    that FeohLedger itself made — in ONE grouped query.
 
-    `completed - recorded` is the run's stranded count: settled money whose
-    bill still reads `payment_scheduled`, which is exactly what the manual
-    sync-back retry releases. The Runs tab reads the two to say "n of m
-    payments recorded" and to offer the retry only while that difference is
-    positive (decisions §777). Same superseded-attempt exclusion as
-    ``_active_run_payment_statuses``.
+    ``recordable`` is the settled (`completed`) payments the ERP sync-back
+    writes to the accounting system; ``recorded`` is how many of those have
+    their invoice at `paid` / `done`, the transition that sync-back makes.
+    A payment recorded as made OUTSIDE FeohLedger (`provider ==
+    EXTERNAL_PAYMENT_PROVIDER`) is in neither count: the sync-back never pushes
+    it (the customer's books already hold it) and its invoice is `paid` by
+    construction, so counting it would claim a write that never happened.
+    Same superseded-attempt exclusion as ``_active_run_payment_statuses``.
+
+    The caller decides whether the pair means anything: for a tenant with no
+    accounting system the sync-back moves the invoice to `paid` with no
+    adapter, so the Runs list reports `payments_recorded` as ``None`` there
+    rather than "recorded in accounting system" (decisions §777).
     """
-    recorded: dict[uuid.UUID, int] = {rid: 0 for rid in run_ids}
+    from app.services.external_payment import EXTERNAL_PAYMENT_PROVIDER
+
+    counts: dict[uuid.UUID, tuple[int, int]] = {rid: (0, 0) for rid in run_ids}
     if not run_ids:
-        return recorded
+        return counts
     superseded_q = select(Payment.retry_of_payment_id).where(
         Payment.payment_run_id.in_(run_ids),
         Payment.retry_of_payment_id.isnot(None),
     )
+    recorded_count = func.count().filter(
+        Invoice.status.in_([InvoiceStatus.paid.value, InvoiceStatus.done.value])
+    )
     rows = await db.execute(
-        select(Payment.payment_run_id, func.count())
+        select(Payment.payment_run_id, recorded_count, func.count())
         .join(Invoice, Payment.invoice_id == Invoice.id)
         .where(
             Payment.payment_run_id.in_(run_ids),
             Payment.id.notin_(superseded_q),
             Payment.status == PaymentStatus.completed.value,
-            Invoice.status.in_([InvoiceStatus.paid.value, InvoiceStatus.done.value]),
+            or_(Payment.provider.is_(None), Payment.provider != EXTERNAL_PAYMENT_PROVIDER),
         )
         .group_by(Payment.payment_run_id)
     )
-    for pay_run_id, n in rows.all():
-        recorded[pay_run_id] = int(n)
-    return recorded
+    for pay_run_id, recorded, recordable in rows.all():
+        counts[pay_run_id] = (int(recorded), int(recordable))
+    return counts
 
 
 @router.get("/runs/", response_model=PaymentRunListResponse)
@@ -4128,6 +4142,7 @@ async def list_payment_runs(
     # granted, AP_CLERK excluded either way.
     user: User = Depends(require_permission(PERM_PAYMENT_EXECUTE, PERM_PAYMENT_RECORD_EXTERNAL)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
+    org: Organization = Depends(get_tenant),
 ):
     query = apply_entity_scope(select(PaymentRun), PaymentRun, entity_id)
 
@@ -4159,6 +4174,11 @@ async def list_payment_runs(
     run_ids = [run.id for run in runs]
     per_run = await _active_run_payment_statuses(db, run_ids)
     recorded = await _run_recorded_counts(db, run_ids)
+    # Whether "recorded in accounting system" can be true at all: the same
+    # `settings.erp` block `payment_erp_sync` resolves its adapter from (its
+    # public part — no credential is opened to answer a list). Without one the
+    # sync-back still marks invoices `paid`, which says nothing about any books.
+    erp_configured = bool(block_settings(org.settings, "erp"))
 
     # The currency each `total_amount` is denominated in, resolved in one more
     # grouped query rather than folded into the rollup above — the rollup
@@ -4186,7 +4206,8 @@ async def list_payment_runs(
                     in_flight=rollup.in_flight,
                     pending=rollup.pending,
                     held=rollup.held,
-                    recorded=recorded.get(run.id, 0),
+                    recorded=recorded.get(run.id, (0, 0))[0] if erp_configured else None,
+                    recordable=recorded.get(run.id, (0, 0))[1],
                     currency=currencies.get(run.id),
                 ).model_dump(),
                 # What `POST /runs/{id}/sync-erp` would answer the caller: its

@@ -209,8 +209,14 @@
 	// was PAID (`completed_at`), else the day it was created — the backend's
 	// `PAYMENT_SORTABLE_COLUMNS['date']` is the same COALESCE (decisions §777).
 	const SORTABLE_FIELDS = ['method', 'amount', 'status', 'date'] as const;
-	const initialSort = sortFromUrl(page.url.searchParams, SORTABLE_FIELDS, 'desc');
-	let sortField = $state<string | null>(initialSort.field);
+	// The History tab's default order is the Date column it leads with, newest
+	// first — so the very first request already sends `sort=date&order=desc`
+	// and the page is never ordered by a fact it does not show. `created_at`
+	// stays an accepted key for an old bookmark (§777); no header renders it.
+	const DEFAULT_HISTORY_SORT = { field: 'date', order: 'desc' as SortOrder };
+	const ACCEPTED_SORT_FIELDS = [...SORTABLE_FIELDS, 'created_at'] as const;
+	const initialSort = sortFromUrl(page.url.searchParams, ACCEPTED_SORT_FIELDS, 'desc');
+	let sortField = $state<string | null>(initialSort.field ?? DEFAULT_HISTORY_SORT.field);
 	let sortOrder = $state<SortOrder>(initialSort.order);
 
 	// WRITER — every read untracked, `page.url` included (issue #168 / the
@@ -267,11 +273,12 @@
 		paymentStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method; routes through api.get
 	}
 
-	// The × on the sorted column: back to the backend's default order.
+	// The × on the sorted column: back to the tab's default order (the Date
+	// column, newest first), never to an unsorted request.
 	function handleClearSort() {
-		const next = clearSort({ field: sortField, order: sortOrder });
-		sortField = next.field;
-		sortOrder = next.order;
+		clearSort({ field: sortField, order: sortOrder });
+		sortField = DEFAULT_HISTORY_SORT.field;
+		sortOrder = DEFAULT_HISTORY_SORT.order;
 		syncUrl();
 		paymentStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method; routes through api.get
 	}
@@ -1528,13 +1535,22 @@
 	 *  now says what IS recorded, so a healthy run no longer reads as a
 	 *  problem — that, not the button, was the gap (#797).
 	 */
-	/** What the row says about its settled payments reaching the books. */
+	/** How many of the run's recordable payments reached the books, clamped. */
+	function runRecordedCount(run: RunItem): number {
+		return Math.min(run.payments_recordable ?? 0, run.payments_recorded ?? 0);
+	}
+
+	/** What the row says about its settled payments reaching the books —
+	 *  nothing when the tenant has no accounting system (`payments_recorded`
+	 *  is `null`: there is nothing to have recorded into) or when no settled
+	 *  payment is FeohLedger's to record (`payments_recordable` is 0). */
 	function runRecordedLabel(run: RunItem): string | null {
-		const completed = run.payments_completed ?? 0;
-		if (completed === 0) return null;
-		const recorded = Math.min(completed, run.payments_recorded ?? 0);
-		if (recorded === completed) return m('payments.runs.recorded.all');
-		return m('payments.runs.recorded.some', { recorded, total: completed });
+		if (run.payments_recorded == null) return null;
+		const recordable = run.payments_recordable ?? 0;
+		if (recordable === 0) return null;
+		const recorded = runRecordedCount(run);
+		if (recorded === recordable) return m('payments.runs.recorded.all');
+		return m('payments.runs.recorded.some', { recorded, total: recordable });
 	}
 
 	function openErpSync(run: RunItem) {
@@ -1608,11 +1624,13 @@
 		requires_cfo_approval?: boolean;
 		cfo_approved_at?: string | null;
 		payments_completed?: number;
-		/** Settled payments whose invoice reached `paid` / `done` — what the
-		 *  sync-back records (`PaymentRunResponse.payments_recorded`).
-		 *  `payments_completed - payments_recorded` is the stranded count the
-		 *  row offers "Retry recording" for (decisions §777). */
-		payments_recorded?: number;
+		/** `PaymentRunResponse` (decisions §777): `payments_recordable` is the
+		 *  settled payments FeohLedger itself made (one recorded as paid outside
+		 *  it is excluded); `payments_recorded` is how many of those have their
+		 *  invoice at `paid` / `done`, `null` when the tenant has no accounting
+		 *  system configured — then the row makes no claim. */
+		payments_recordable?: number;
+		payments_recorded?: number | null;
 		/** The CALLER's verdict on the row action, from
 		 *  `schemas/payment.py::PaymentRunListItem`: `actions.sync_erp` is
 		 *  `null` when `POST /runs/{id}/sync-erp` would accept, else the coded
@@ -3316,8 +3334,8 @@
 								<span
 									class="settled-line"
 									data-testid="run-recorded"
-									data-recorded={Math.min(run.payments_completed ?? 0, run.payments_recorded ?? 0)}
-									data-settled={run.payments_completed ?? 0}
+									data-recorded={runRecordedCount(run)}
+									data-settled={run.payments_recordable ?? 0}
 								>
 									{runRecordedLabel(run)}
 								</span>

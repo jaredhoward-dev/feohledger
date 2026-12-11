@@ -401,11 +401,15 @@ class PaymentRunResponse(BaseModel):
     # Payments held `pending_compliance` — waiting on a person, not on a
     # processor, so never folded into `payments_in_flight`.
     payments_held: int = 0
-    # Settled payments whose invoice has reached `paid` / `done` — what the
-    # ERP sync-back exists to do. `payments_completed - payments_recorded` is
-    # the stranded count the Runs tab offers "Retry recording" for
-    # (decisions §777). Derived on read, like the tallies above.
-    payments_recorded: int = 0
+    # What reached the customer's accounting system (decisions §777), derived
+    # on read like the tallies above. `payments_recordable` = settled payments
+    # FeohLedger itself made (one recorded as paid outside it is excluded: the
+    # sync-back never pushes it). `payments_recorded` = how many of those have
+    # their invoice at `paid` / `done`; `None` when the org has no accounting
+    # system configured — then the sync-back marks invoices paid with no
+    # adapter, and "recorded in accounting system" would be a false claim.
+    payments_recordable: int = 0
+    payments_recorded: int | None = None
 
     # The CFO sign-off gate, on the LIST shape. These columns have always
     # existed on the row and `GET /runs/{id}` (a raw dict) has always returned
@@ -447,7 +451,8 @@ class PaymentRunResponse(BaseModel):
         in_flight: int = 0,
         pending: int = 0,
         held: int = 0,
-        recorded: int = 0,
+        recorded: int | None = None,
+        recordable: int = 0,
         currency: str | None = None,
     ) -> "PaymentRunResponse":
         return cls(
@@ -464,6 +469,7 @@ class PaymentRunResponse(BaseModel):
             payments_pending=pending,
             payments_held=held,
             payments_recorded=recorded,
+            payments_recordable=recordable,
             currency=currency,
             requires_cfo_approval=bool(getattr(pr, "requires_cfo_approval", False)),
             cfo_approved_at=(
