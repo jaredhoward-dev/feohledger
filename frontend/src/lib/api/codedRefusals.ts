@@ -854,6 +854,14 @@ const BUILDERS: Record<string, Builder> = {
 	// exact mask of the TIN on file (decisions §655): the vendor create / PATCH
 	// and the tax router's W-9 PATCH and TIN-verify override.
 	tax_id_masked: fixed('refusal.taxIdMasked'),
+	// `api/refusals.py::ROLE_IN_USE` — a role delete refused while members of
+	// this workspace (deactivated ones included) still hold the role.
+	role_in_use: (p, t) => {
+		const count = p.count;
+		return typeof count === 'number' && Number.isInteger(count) && count > 0
+			? t('refusal.roleInUse', { count })
+			: null;
+	},
 	// `api/tax.py` — a 1099 understated by payments with no US-dollar figure
 	// on record. Counts only, never an amount in another currency.
 	tax_1099_vendor_unconverted: (p, t) => {

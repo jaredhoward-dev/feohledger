@@ -1952,6 +1952,24 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 	});
 
+	it('states a role delete refused while members hold the role, in every locale', () => {
+		expect(backendSource('api/refusals.py')).toContain('ROLE_IN_USE = "role_in_use"');
+		for (const [locale, messages] of LOCALES) {
+			const t = translator(messages as Record<string, string>, locale);
+			const out = localizeApiDetail(
+				{ code: 'role_in_use', message: 'server English', params: { count: 3 } },
+				t
+			);
+			expect(out, locale).not.toBe('server English');
+			expect(out, locale).toContain('3');
+			// A count it cannot read states nothing, so the caller shows the server's sentence.
+			expect(
+				localizeApiDetail({ code: 'role_in_use', message: 'server English', params: {} }, t),
+				locale
+			).toBeNull();
+		}
+	});
+
 	it('lists what holds an erasure or a delete, and always says the way out', () => {
 		expect(backendSource('api/refusals.py')).toContain(
 			'ERASURE_OPEN_RECORDS = "erasure_open_records"'

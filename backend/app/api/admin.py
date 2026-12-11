@@ -34,6 +34,7 @@ from app.api.refusals import (
     EMAIL_IN_OTHER_WORKSPACE_DETAIL,
     EMAIL_IN_THIS_WORKSPACE_DETAIL,
     coded_refusal,
+    role_in_use_detail,
     user_delete_open_records_detail,
 )
 from app.api.set_password_links import (
@@ -642,7 +643,7 @@ async def delete_role(
     if in_use:
         raise HTTPException(
             status_code=409,
-            detail=f"Role is assigned to {in_use} user(s); detach it first",
+            detail=role_in_use_detail(in_use),
         )
 
     role_name = role.name

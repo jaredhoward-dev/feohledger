@@ -277,7 +277,9 @@ async def test_delete_role_409_when_assigned_to_users():
     with pytest.raises(HTTPException) as exc:
         await delete_role(custom_role.id, db=db, user=user, org_id=org_id)
     assert exc.value.status_code == 409
-    assert "3" in exc.value.detail
+    assert exc.value.detail["code"] == "role_in_use"
+    assert exc.value.detail["params"] == {"count": 3}
+    assert "3" in exc.value.detail["message"]
 
 
 @pytest.mark.asyncio

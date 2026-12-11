@@ -711,6 +711,21 @@ def erasure_open_records_detail(holds: dict[str, int]) -> dict:
     return coded_refusal(ERASURE_OPEN_RECORDS, ERASURE_OPEN_RECORDS_MESSAGE, holds=dict(holds))
 
 
+#: `DELETE /api/admin/roles/{id}`: members of this workspace still hold the role.
+ROLE_IN_USE = "role_in_use"
+
+
+def role_in_use_detail(count: int) -> dict:
+    """The 409 detail of a role delete refused while members hold the role.
+    Deactivated members count: their grant is still on the roster's row."""
+    return coded_refusal(
+        ROLE_IN_USE,
+        f"This role is still given to {count} member(s) of this workspace, deactivated "
+        "ones included. Take it off them first, then delete it.",
+        count=count,
+    )
+
+
 def user_delete_open_records_detail(holds: dict[str, int]) -> dict:
     """The 409 detail of a delete refused by open records."""
     return coded_refusal(

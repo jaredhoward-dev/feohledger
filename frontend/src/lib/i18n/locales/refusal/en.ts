@@ -557,5 +557,6 @@ export const enRefusal = {
 	'refusal.erasureOpenRecordsNoList': "This person can't be erased yet: open records still name them. Deactivate them now, which ends their access, and erase them once those records are settled.",
 	'refusal.userDeleteOpenRecords': "This person can't be deleted yet. Open records still name them: {parts}. Deactivate them instead, which ends their access and keeps their history, and delete them once those records are settled.",
 	'refusal.userDeleteOpenRecordsNoList': "This person can't be deleted yet: open records still name them. Deactivate them instead, which ends their access and keeps their history, and delete them once those records are settled.",
+	'refusal.roleInUse': "{count, plural, one {This role is still given to # member of this workspace} other {This role is still given to # members of this workspace}}, deactivated ones included. Take it off them first, then delete it.",
 	'refusal.membershipLeaveOpenRecords': "You can't leave this workspace yet: open records here still name you (unpaid invoices, approvals, payment runs or reviews waiting for a second person). An admin can deactivate you now, which ends your access; leave once those records are settled.",
 };
