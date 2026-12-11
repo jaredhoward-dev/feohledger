@@ -1,0 +1,36 @@
+/**
+ * The supplier portal's session keeper (decisions §780): the employee keeper
+ * (`sessionKeeper.svelte.ts`, §681) built over the portal's own client — the
+ * `portal_auth_token`, `POST /api/portal/auth/session/renew` through
+ * `portalApi` (tenant header, 401 → `/portal/login`), and `/portal/login` with
+ * `?next=` naming the page an ended session was on. Same timing, same
+ * warnings, same `session_renewal_refused` handling; only the surface differs.
+ * The portal layout starts it while a supplier is signed in.
+ */
+import {
+	clearPortalToken,
+	getPortalToken,
+	getPortalTokenClockOffset,
+	PORTAL_TOKEN_KEY,
+	portalApi,
+	setPortalToken
+} from '#lib/portalApi.ts';
+import { withPortalNext } from '#lib/utils/postLoginRedirect.ts';
+import { createSessionKeeper } from '#lib/stores/sessionKeeper.svelte.ts';
+
+/** `/portal/login`, returning to `next` when it is a portal page. The portal's
+ *  sign-in page shows no idle notice, so both reasons land on the same page. */
+export function portalLoginPath(next: string): string {
+	return withPortalNext('/portal/login', next);
+}
+
+export const portalSessionKeeper = createSessionKeeper({
+	renewPath: '/api/portal/auth/session/renew',
+	tokenStorageKey: PORTAL_TOKEN_KEY,
+	getToken: getPortalToken,
+	setToken: setPortalToken,
+	clearToken: clearPortalToken,
+	getClockOffset: getPortalTokenClockOffset,
+	post: (path, body) => portalApi.post(path, body),
+	loginPath: (_reason, next) => portalLoginPath(next)
+});

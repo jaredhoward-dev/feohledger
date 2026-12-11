@@ -13,18 +13,31 @@
 	 *   limit, or the workspace's sign-in rules changed). Nothing to extend, so
 	 *   the warning says when it ends and that signing in again returns here.
 	 *
+	 * The employee app mounts it with its defaults; the supplier portal passes
+	 * its own keeper and sign-out (`portalSessionKeeper`, decisions §780).
+	 *
 	 * The countdown is drawn every second but hidden from assistive technology:
 	 * a live region ticking each second would talk over the user. The sentence
 	 * read out names the time remaining when the dialog opens.
 	 */
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import { auth } from '#lib/stores/auth.svelte.ts';
-	import { sessionKeeper } from '#lib/stores/sessionKeeper.svelte.ts';
+	import { sessionKeeper, type SessionKeeper } from '#lib/stores/sessionKeeper.svelte.ts';
 	import { formatCountdown } from '#lib/utils/sessionClock.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 
+	let {
+		keeper = sessionKeeper,
+		onSignOut = () => auth.logout()
+	}: {
+		/** The keeper driving the warning; the employee app's by default. */
+		keeper?: SessionKeeper;
+		/** "Sign out" on the idle warning; the employee logout by default. */
+		onSignOut?: () => unknown;
+	} = $props();
+
 	let now = $state(Date.now());
-	const warning = $derived(sessionKeeper.warning);
+	const warning = $derived(keeper.warning);
 
 	$effect(() => {
 		if (!warning) return;
@@ -46,25 +59,25 @@
 	ariaLabel={m('common.session.idleTitle')}
 	title={m('common.session.idleTitle')}
 	width="sm"
-	onclose={() => sessionKeeper.staySignedIn()}
+	onclose={() => keeper.staySignedIn()}
 >
 	<p class="modal-hint" data-testid="session-expiry-body">
 		{m('common.session.idleBody', { minutes: minutesLeft })}
 	</p>
 	<p class="countdown" aria-hidden="true" data-testid="session-expiry-countdown">{countdown}</p>
-	{#if sessionKeeper.renewError}
+	{#if keeper.renewError}
 		<p class="renew-error" role="alert">{m('common.session.renewFailed')}</p>
 	{/if}
 	<div class="modal-footer">
-		<button type="button" class="btn-cancel" onclick={() => auth.logout()}>
+		<button type="button" class="btn-cancel" onclick={() => onSignOut()}>
 			{m('common.session.signOut')}
 		</button>
 		<button
 			type="button"
 			class="btn-primary"
 			data-autofocus
-			disabled={sessionKeeper.renewing}
-			onclick={() => sessionKeeper.staySignedIn()}
+			disabled={keeper.renewing}
+			onclick={() => keeper.staySignedIn()}
 		>
 			{m('common.session.stay')}
 		</button>
@@ -76,7 +89,7 @@
 	ariaLabel={m('common.session.finalTitle')}
 	title={m('common.session.finalTitle')}
 	width="sm"
-	onclose={() => sessionKeeper.acknowledgeFinal()}
+	onclose={() => keeper.acknowledgeFinal()}
 >
 	<p class="modal-hint" data-testid="session-expiry-body">
 		{m('common.session.finalBody', { minutes: minutesLeft })}
@@ -87,7 +100,7 @@
 			type="button"
 			class="btn-primary"
 			data-autofocus
-			onclick={() => sessionKeeper.acknowledgeFinal()}
+			onclick={() => keeper.acknowledgeFinal()}
 		>
 			{m('common.session.ok')}
 		</button>
