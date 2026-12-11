@@ -2529,6 +2529,11 @@ def finding_fingerprint(invoice: Invoice, code: str, params: dict | None = None)
         # new finding, and a verdict on the old file must not cover it. Added
         # for these two codes only, so no stamp written before them moves.
         payload["file_sha256"] = invoice.file_sha256
+        # Which of the two codes was used depends on the OTHER bill (has the
+        # original been read yet?), not on this one, so a verdict given while
+        # the original was unread must hold once its number is keyed in. One
+        # stamp for both codes.
+        payload["code"] = "duplicate_document"
     for name in _EXTERNAL_FINDING_PARAMS.get(code, ()):
         payload[f"param:{name}"] = (params or {}).get(name)
     return _digest(payload)
