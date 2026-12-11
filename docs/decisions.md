@@ -39086,3 +39086,306 @@ sitemap and the canonical URLs for no reader who exists yet).
 Tests: `landingPages.test.ts`, `messages_parity.test.ts`, `slices.test.ts`,
 `tests-e2e/marketing/public-pages.spec.ts` (English without JavaScript; German
 after hydration, head included, with nothing left marked `lang="en"`).
+
+## 769. The customer journey runs at a phone and a laptop width, and asserts each step's control is uncovered
+
+**Decision.** `frontend/tests-e2e/playwright.config.ts` gains two projects that
+`testMatch` only `journeys/**`: `phone`, a mobile Chrome profile
+(`devices['Pixel 7']` — user agent, touch, device scale factor and `isMobile`,
+so the viewport meta tag applies) at 390×844, and `laptop`, Desktop Chrome at
+1280×800. The default `chromium` project `testIgnore`s `journeys/**` and is
+otherwise unchanged, so every other spec runs exactly as before. CI's erp-e2e
+job runs the journey with `--project=phone --project=laptop`; `pnpm
+test:journey` runs both, `test:journey:phone` / `test:journey:laptop` one.
+A new fixture, `fixtures/usable.ts::expectUsable(locator, name)`, asserts a
+control is visible, in the viewport once scrolled to (as a click would scroll),
+and not covered — `document.elementFromPoint` at its centre is the control or a
+descendant — and the journey calls it on the key control of each step before
+pressing it: Upload Invoices, Save and Submit for Review on the hand-keyed
+bill, Save and the disabled Approve with its refusal text, the assign-for-review
+picker and button, the owner's Approve and Confirm approve, the dashboard "To
+do today" list and its first item, the disabled Send to ERP, Create Invoice and
+Create, the bank-details Save, the second approver's Approve and Confirm, and
+the portal's W-9 Upload. #835 item 3.
+
+**Why.** The 2026-12-06 production run as the target customer found three
+width defects — the PDF preview covering the invoice form on a 390 px phone so
+Save and Approve could not be reached (F10), the invoice table losing Status
+and Assigned-to at a laptop width (F15), an empty search's message off-screen
+(F16) — and the suite, at one desktop viewport checking presence, caught none.
+#828 fixed the symptoms. Playwright's click already refuses a covered element,
+but as a timeout at the end of the action window with the overlapping element
+deep in the log; `expectUsable` fails at once and reads "Save is covered at
+390×844 (phone): expected '' received 'div.pdf-preview'", on the step where
+the customer meets it.
+
+**Rejected.**
+
+- *Keeping the journey in `chromium` too (three widths).* The third width is
+  one no finding came from, and the shards never ran the journey for real: it
+  skips in `beforeAll` without Mailpit and fake-erp, which only the erp-e2e
+  job starts. Two real-customer widths are the whole point; a third is a
+  slower copy of the laptop answer. (A shard names no project, so it now
+  lists the journey twice and skips it twice — the cost is the reachability
+  probe, not the walk; filtering the shards to `--project=chromium` was left
+  alone because that step is outside this change.)
+- *An iPhone device profile.* `devices['iPhone 14']` is WebKit, and the job
+  installs only Chromium; the width is what the findings were about, and
+  Pixel 7 is the nearest Chromium phone. The viewport is pinned to 390×844
+  explicitly so the profile's own size never drifts the assertion.
+- *Relying on the click's own actionability check.* It is the check that let
+  F10 ship: a covered control fails as a timeout, which reads as a flake, and
+  the suite ran at a width where nothing was covered.
+- *Asserting `toBeInViewport` alone.* F10's Save was in the viewport; it was
+  under the preview. The uncovered check is the one the finding needed.
+- *Two tenants, one per project.* CI's erp-e2e job seeds one tenant and the
+  journey's teardown already resets what a rerun on the same tenant needs
+  (it disconnects the ERP, deletes its invoices and the portal user, clears
+  the W-9); with one worker the two runs follow each other. A second tenant
+  would be a change to the fixtures and the seed for a case the suite had
+  already designed for.
+
+Tests: `tests-e2e/journeys/bookkeeper-owner.spec.ts` at both projects;
+`pnpm exec playwright test --config=tests-e2e/playwright.config.ts --list
+--project=chromium journeys/` lists nothing, `--project=phone --project=laptop
+journeys/` lists the 23 steps twice; `pnpm test:scripts` for the root scripts.
+
+## 770. Every employee role reads the email-intake address; only an admin rotates it
+
+**Decision.** `GET /api/organization/email-intake` is open to every signed-in
+employee role (`admin`, `ap_manager`, `ap_clerk`, `cfo`:
+`require_roles(*ALL_ROLES)`, the shape the other role-open reads use, so the
+RBAC drift guard classifies it as gated). `POST /rotate-token` stays
+`require_roles(ROLE_ADMIN)`. The Invoices page shows the address under its
+header, beside Upload — "Or email bills to `<address>`" with a copy button
+(`EmailIntakeLine.svelte`) — for whoever may enter invoices
+(`INVOICE_ENTRY_ROLES`), with the settings panel's four states: loading, a
+load error with retry, "no address yet — an administrator creates one", and
+nothing when the deployment has no intake domain. The settings panel shows a
+non-admin the same address and copy row (`IntakeAddressRow.svelte`, shared
+with the Invoices line) and withholds only create / rotate, saying an admin
+does those (#797).
+
+**Why.** The address is the way a bookkeeper forwards a client's bills in,
+and the 2026-12-06 sandbox run's bookkeeper — an `ap_clerk` / `ap_manager` —
+could not find where to send them: the read was admin-only and rendered only
+in a settings panel clerks and managers never open. The `+<token>` part is a
+bearer secret, but it is a secret the org already hands to every vendor it
+wants mail from; the org's own staff reading it widens nothing. Rotation is
+different in kind: one call invalidates the address every sender holds, with
+no overlap window, so it stays the admin's — and the clerk's surface offers
+no path to it.
+
+**Rejected.** Opening the read to `INVOICE_ENTRY_ROLES` only (no CFO): the
+address is not an entry capability but a fact about the workspace, every
+other role-open organization read (`/organization/partner`, branding,
+residency) uses `ALL_ROLES`, and a CFO asking "where do bills go" deserves
+the answer. Also rejected: keeping the read admin-only and having an admin
+paste the address into a shared note — that is what the sandbox bookkeeper
+was reduced to, and it rots the moment the token is rotated.
+
+## 771. The customer's books are an "accounting system"; "ERP" survives only where the reader is technical
+
+**Decision.** In customer-facing UI the system FeohLedger posts bills to is
+called the **accounting system**, in every locale (German
+*Buchhaltungssystem*, Spanish *sistema contable*, French *système comptable*,
+Japanese 会計システム, Brazilian Portuguese *sistema contábil*). The setup step
+that connects it has one name wherever it appears: **"Connect your accounting
+system (QuickBooks, Xero…)"** (`dashboard.setup.step.erp`,
+`org.gettingStarted.erp`, the help centre's start-admin guide). "ERP" is kept
+where the audience is technical and the word is the precise one: the public
+developer API and its docs, adapter identifiers (`erp_adapters`,
+`settings.erp`, `FEOH_ERP_MODE`), the `org.erp.*` / `*.erp.*` message KEYS, and
+once, in parentheses, in the workflow builder's export-step hint for admins
+("The accounting system (ERP) connection is set up in Organization Settings").
+The glossary keeps its *ERP sync* entry as the definition of the jargon
+("your accounting system (what the app sometimes calls your ERP)") with the
+aliases `ERP integration` / `ERP export`, so a search for the term still lands.
+
+**Why.** The target customer is a small bookkeeping firm on QuickBooks Online
+and each client's owner (#797). "ERP" means nothing to them, and the audit
+found the connect-your-books step named three ways: the dashboard checklist
+and the organization getting-started strip said "Connect your accounting
+system (QuickBooks, Xero…)", the section it opened was headed "Accounting
+system", and the panel inside that section said "Choose your ERP", "Your ERP",
+"Other ERPs", "Save ERP Settings", while the OAuth error page sent an admin to
+"Organization → ERP", a section that no longer exists under that name. The
+vendors empty state offered "Connect an ERP" for the same step.
+
+**Inventory renamed (values only, all six locales).**
+Settings slice (`locales/settings/*.ts`): `org.erp.save`, `org.erp.loading`,
+`org.erp.loadFailed`, `org.erp.choose`, `org.erp.group.other`,
+`org.erp.provider.mergeDev`, `org.erp.comingSoonHint`, `org.erp.mergeErp`,
+`org.erp.mergeHint`, `org.erp.oauth.yourErp`,
+`org.erp.oauth.error.notAuthorized`, `org.erp.oauth.error.planRequired`,
+`org.erp.oauth.connectFromPlatformLink` (now names the section as it is
+headed), `org.erp.test.unknownAdapter`, `org.payments.modeRecordOnly`.
+Main catalogue: `vendors.action.connectErp` ("Connect an accounting system"),
+`vendors.onboarding.descriptionErp`, `glAccounts.onboarding.description`,
+`workflows.builder.erp.credentialsHintPre`. Backend:
+`erp_adapters/catalog.py` `MERGE_DEV_PROVIDER["label"]`, the fallback the
+panel overrides but mobile would show raw. Help centre (English prose):
+the `connect-erp` guide title, start-admin, configure-organization,
+add-vendor, the vendors and concepts guide summaries, the lifecycle page,
+`pages.ts` summaries for purchase orders and GL accounts, and the glossary
+entries for GL coding, purchase order, vendor, organization, workflow,
+record-only and ERP sync. UI names in help prose stay `{ui:key}` so they
+track the catalogue.
+
+**Left as "ERP" on purpose, this round.** The invoice status chips
+(`Sending to ERP` / `Sent to ERP` / `Posted in ERP`), the invoice modal's
+"Send to ERP" action and "ERP Status" panel, the exceptions catalogue's
+sixty-odd `erp*` descriptions and the mobile app's matching strings form one
+vocabulary shared by web, mobile, the help centre's lifecycle diagram and the
+Playwright journeys. Renaming it is a separate item: it is the same word in a
+hundred places, and half a rename would name the step a fourth way.
+
+**Rejected: renaming the keys.** `org.erp.*`, `dashboard.setup.step.erp` and
+friends are referenced by every caller, by the help centre's `{ui:key}`
+references and by the section slug `?section=erp` that bookmarks and docs
+outside this repo carry. A key is an identifier, not copy; the value is what
+the customer reads, so only the values changed. Refs: #797.
+
+## 772. The same document uploaded twice is recognised by its digest, before anything has read it
+
+**Context.** Duplicate detection keyed on vendor + invoice number, both of which
+an upload carries only once extraction has read the document. In the 2026-12-06
+production sandbox journey (F05), a second copy of the identical PDF whose read
+had failed raised nothing until someone keyed the fields; the follow-up
+(`docs/followups.md`, "The same file uploaded twice is not recognised until it
+is read") named the durable fix, and this is it.
+
+**Decision.**
+
+- **One digest, taken at the one put.** `services/storage._put_object` returns
+  the SHA-256 of the bytes it already holds for the S3 write, on the same worker
+  thread; `upload_invoice_file` passes it on as a third value. Every door that
+  stores an invoice document — upload, attach, replace, the supplier portal's
+  submit and resubmit, email intake, inbound PEPPOL — records it on
+  `Invoice.file_sha256` (tenant migration 0179, nullable, indexed). No call site
+  hashes on its own and none reads a body twice.
+- **Same entity only.** `invoice_warnings._document_duplicate_finding` matches
+  another bill in the invoice's own entity with the same digest; an unstamped
+  bill (no entity) matches nothing. Another entity's identical document is that
+  entity's own payable (§40), so it is not named — the same line the number
+  gate and `duplicate_similar` already draw. Status is not filtered, as the
+  number gate's query is not: a copy of a paid bill is the one most worth
+  stopping.
+- **The existing `duplicate` exception, not a new type.** The finding —
+  `duplicate_document` with the original's number, or
+  `duplicate_document_unnumbered` when the original has not been read either,
+  which is exactly the F05 shape — is type `duplicate` and opens the
+  payment-blocking (and ERP-export-blocking) `duplicate` row through
+  `_ensure_exception`, deduped per type as today. A bill both gates flag carries
+  two warnings and one row; `PAYMENT_BLOCKING_EXCEPTION_TYPES` and
+  `ERP_EXPORT_BLOCKING_EXCEPTION_TYPES` are unchanged.
+- **The fingerprint follows the file.** `finding_fingerprint` hashes
+  `file_sha256` for the two document codes only, so a replaced document is a
+  new finding a person must judge again, and no stamp written before this entry
+  is judged stale by it (§366, §705).
+- **No backfill.** The stored objects would have to be re-read to hash them. A
+  NULL digest is simply never matched, in either direction.
+- **The pending doors derive only this finding.** `refresh_document_duplicate`
+  runs where a document is stored before a read; a full `refresh_warnings`
+  there would write `missing_field` errors onto a bill the AI is still reading
+  and run the vendor and fraud rules on blank fields. The read's own refresh
+  rebuilds the whole set afterwards, the document finding included.
+
+**Rejected.**
+
+- *Hashing at each call site.* Seven sites, seven chances to hash different
+  bytes (pre- or post-cap, a re-read body) or to forget; the storage helper
+  already holds the bytes.
+- *A new `duplicate_document` exception type.* It would have to join both
+  blocking sets, the SoD gate's list, the queue's filters and the mobile labels
+  for no behavioural difference: the person resolving it does what they do for
+  a number duplicate.
+- *Matching across entities, or naming the other entity's bill.* §40 settled
+  this for every other duplicate finding; a document shared between
+  subsidiaries is each one's own payable.
+- *Backfilling from the stored objects.* A sweep reading every document in
+  every tenant bucket to accuse bills already approved and paid, with no one
+  asking; the column starts honest and fills with use.
+- *A full `refresh_warnings` at upload with extraction on.* It is what the
+  extraction-disabled branch does, but on a `pending` bill it leaves "Missing
+  vendor name" errors on a document the AI is still reading.
+
+## 773. A status badge wraps inside a fixed table, so the invoice Status column is sized to its longest word and Assigned To is in view at 1280px (sandbox finding F15, 2026-12-11)
+
+**Decided** on the `docs/followups.md` (c) entry §702 left behind ·
+`frontend/src/lib/components/ui/DataTable.svelte` ·
+`frontend/src/routes/invoices/+page.svelte` ·
+`frontend/tests-e2e/reactivity/layout-stability.spec.ts` ·
+`frontend/docs/ui-patterns.md` § Data tables
+
+**The problem.** §702 put Status and Assigned To fifth and sixth in the invoice
+table so a reader needs no scroll for them, but at a 1280px window Assigned To
+still ended past the scroll region: the region there is ~1004px and the
+columns through Assigned To summed to ~1026px, so it was about 80% in view and
+ellipsised. The sum was driven by the Status column, 270px because a `<Badge>`
+never wrapped and the column had to hold fr "COMPTABILISÉE DANS L'ERP" on one
+line (254px in CI's font, badge padding included).
+
+**Measured, not guessed.** The twelve status labels in each of the six
+catalogues, uppercase, at the badge's own metrics (0.75rem/600, +0.03em),
+rendered with Liberation Sans Bold locally; CI's fallback font is wider, and
+the ratio the existing fr figures give (≈191px locally, ≈234px of text in CI)
+puts CI at about ×1.29 of these numbers:
+
+| locale | widest whole label | local | CI (est.) | widest single word | local | CI (est.) |
+|---|---|---|---|---|---|---|
+| en | PAYMENT SCHEDULED | 141 | 182 | EXTRACTING | 82 | 106 |
+| de | WIRD AN ERP GESENDET | 157 | 203 | FEHLGESCHLAGEN | 121 | 156 |
+| es | CONTABILIZADA EN EL ERP | 172 | 222 | CONTABILIZADA | 102 | 132 |
+| fr | COMPTABILISÉE DANS L'ERP | 182 | 235 | COMPTABILISÉE | 102 | 132 |
+| pt-BR | PAGAMENTO AGENDADO | 156 | 201 | PAGAMENTO | 80 | 103 |
+| ja | ERPへ送信済み | 84 | 108 | (breaks between characters) | 84 | 108 |
+
+Headers in the same columns, at `th` metrics (0.72rem/600, +0.06em), longest
+single word: de "FÄLLIGKEITSDATUM" 127px local (≈164 CI) in the 170px Due
+date column, with the sort arrow's 14px wrapping is what the fixed header
+already does; "ZUGEWIESEN AN" / "ASIGNADO A" / "ATRIBUÍDO A" / "ASSIGNÉ À" /
+"担当者" all fit the 140px Assigned To column on one line.
+
+**What changed.** In a `fixed` DataTable a badge now wraps
+(`table.fixed :global(td .badge) { white-space: normal }`), the same rule the
+fixed header and the actions cell already had, so a status column is sized to
+the longest single word of any badge label plus the badge's 20px and the
+cell's 20px of padding. The invoice Status column is 210px: de
+"FEHLGESCHLAGEN" at ≈156px in CI plus 40px of padding, with 14px to spare
+(200px, the follow-up's estimate, left 4px). The longest labels (fr, es, de
+"WIRD AN ERP GESENDET") wrap onto two lines inside one pill; at 210px none
+needs a third (checked label by label at CI's estimated widths, the available
+text width being 170px). The columns through Assigned To now sum to ~961px
+(Vendor's share of the 1380px floor included), inside the ~1004px region.
+Outside a fixed table `<Badge>` stays `nowrap`: a dashboard KPI card, a modal
+header or an inline badge is never width-constrained by a column, and the
+primitive's metrics do not change (its sizing-is-fixed rule stands).
+
+**Guard.** `layout-stability.spec.ts` gains a six-locale check (en too) at a
+1280×800 viewport: each of the first seven header cells' `getBoundingClientRect`
+ends inside the scroll region's own rectangle (not merely the viewport), with
+the first row patched to `posted_in_erp` so the widest badge is on screen; no
+cell overflows; and `badgeLines` reads each badge's height against the
+shortest badge on the page (always a one-word status) and fails a pill on a
+third line. The per-locale overflow check keeps working unchanged: a wrapped
+badge is exactly as wide as the longest word it could not break, so a word too
+wide for its column still shows as `scrollWidth > clientWidth` on the `<td>`.
+
+**Other callers.** The rule reaches every fixed table's badges (28 list pages
+and the /payments tabs). Each is already sized to its longest whole label in
+any locale (the overflow guard enforces it), so none wraps today and nothing
+moves; a future label that outgrows its column wraps instead of overprinting
+the next column. Non-fixed tables and badges outside a table are untouched.
+/exceptions' Assignee column (130px, ellipsised with the full value in
+`title`) and the payment tables are unchanged.
+
+**Rejected.** Hiding Description or PO # below some width (every column is
+kept, §590). Shortening the translations (the strings are right; the layout
+was wrong, and two other lanes are in the catalogues). Widening the page or
+the scroll region, or hiding the sidebar at 1280px (the region is what a
+laptop gives). Lowering the table's 1380px floor (it would squeeze Vendor and
+Description, which already wrap long names). A smaller badge font in tables
+(a second metric set is the thing the primitive refuses). Hyphenating
+"FEHLGESCHLAGEN" (`hyphens: auto` is language- and font-dependent and would
+break the badge's e2e text matches).
