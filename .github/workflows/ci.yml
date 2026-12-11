@@ -1602,7 +1602,14 @@ jobs:
 
       # After the ERP specs, which reset fake-erp and leave the tenant with no
       # ERP configured: the journey connects QuickBooks itself.
-      - name: Run the customer journey (bookkeeper and owner, end to end)
+      #
+      # Twice, at the two widths the customer uses: the `phone` (390×844, mobile
+      # Chrome) and `laptop` (1280×800) projects in tests-e2e/playwright.config.ts
+      # (#835 item 3; the 2026-12-06 findings F10 / F15 / F16 were all width
+      # defects one desktop viewport never showed). One worker, so the runs are
+      # one after the other on the job's single tenant; the journey's teardown
+      # resets what a rerun on the same tenant needs.
+      - name: Run the customer journey (bookkeeper and owner, end to end) at phone and laptop widths
         working-directory: frontend
         env:
           PUBLIC_API_URL: http://localhost:8000
@@ -1610,7 +1617,7 @@ jobs:
           # Every service it needs is started above, so a skip would be lost
           # coverage on a green job. Fail instead.
           FEOH_REQUIRE_INTEGRATION: "1"
-        run: pnpm exec playwright test --config=tests-e2e/playwright.config.ts journeys/
+        run: pnpm exec playwright test --config=tests-e2e/playwright.config.ts --project=phone --project=laptop journeys/
 
       - name: Upload Playwright report on failure
         if: failure()
