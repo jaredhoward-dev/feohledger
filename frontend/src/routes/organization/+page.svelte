@@ -1664,13 +1664,9 @@
 		// Deliberately its own effect rather than a line in the page's main
 		// loader: this one depends on the auth store, and folding it in would
 		// make every other panel re-fetch the moment `/me` resolves.
-		// The non-admin branch clears `loadingIntake` for the same reason the
-		// chat one does — otherwise the panel never leaves its loading hint.
+		// Every employee role may read the address (#797): a non-admin loads it
+		// too, and the panel withholds only the create / rotate controls.
 		if (section !== 'email-intake' || !userLoaded) return;
-		if (!auth.isAdmin) {
-			loadingIntake = false;
-			return;
-		}
 		once('email-intake', loadEmailIntake);
 	});
 
