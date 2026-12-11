@@ -9,12 +9,13 @@ name: Live provider contracts
 # invoices (an invented vendor, no person) read through the path an upload
 # takes, nothing written, a few cents on the platform's Anthropic workspace.
 #
-# It fails CLOSED: `--require-real` makes a `mock` resolution a failure even in
-# the `development` environment the script runs in here (no database, no Redis;
-# a `production` environment refuses to boot without its deployed secrets), and
-# the secret-presence step fails the job before the script runs when the
-# repository secret is missing, so a misconfigured workflow can never pass on
-# the fixture reader. On failure it opens or updates one tracking issue with
+# It fails CLOSED three ways: the secret-presence step fails the job before the
+# script runs when the repository secret is missing; the pinned provider makes
+# a missing key a `ClaudeNotConfigured` failure; and `--require-real` makes a
+# `mock` resolution a failure even in the `development` environment the script
+# runs in here (no database, no Redis; a `production` environment refuses to
+# boot without its deployed secrets), so a later edit that drops the pin still
+# cannot pass on the fixture reader. On failure it opens or updates one tracking issue with
 # the script's diagnosis (already scrubbed: no key, UUIDs masked).
 #
 # The QuickBooks half of #835 item 4 (`pnpm test:erp:qbo-live`,
