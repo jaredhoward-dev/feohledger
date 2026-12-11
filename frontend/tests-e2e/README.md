@@ -77,6 +77,7 @@ Start the local e2e backend with both set (CI uses these exact values):
 | `auth/tenant-isolation.spec.ts` | Asserts `acme` cannot read `techflow` data — needs both fixed slugs. |
 | `auth/cross-tenant-writes.spec.ts` | Asserts mutation requests with mismatched JWT + header are 403'd. Needs `acme` + `techflow`. |
 | `auth/signup.spec.ts` | Uses the no-tenant landing (`http://localhost:7777`). |
+| `auth/workspace-switcher.spec.ts` | One account in two workspaces: the worker's own (admin) and `acme` (AP clerk, by an invitation it accepts over the API), with `techflow` as the workspace it does not belong to. Skips on a worker whose tenant is `acme`. Its sign-in links come from the backend's `FEOH_TENANT_URL_TEMPLATE`, so a run on a non-default web origin must set that to match (see "Running from a worktree"). |
 
 ## Layout
 

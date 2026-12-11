@@ -45,6 +45,14 @@ Future<void> _loginAs(
           'dismissed': 0,
         });
       }
+      if (path == '/api/invoices/counts') {
+        // The queue's count beside its page: the number the segment shows.
+        return _json({
+          'counts': {'ready_for_review': pendingTotal},
+          'total': pendingTotal,
+          'totals': <Object>[],
+        });
+      }
       if (path == '/api/invoices') {
         // The approvals queue's page: the count is the server's total.
         return _json({'items': <Object>[], 'total': pendingTotal});
@@ -217,7 +225,7 @@ void main() {
     expect(find.widgetWithText(AppBar, '0 selected'), findsOneWidget);
 
     // Cancelling the selection brings the control back.
-    await tester.tap(find.byTooltip('Cancel selection'));
+    await tester.tap(find.bySemanticsLabel('Cancel selection'));
     await tester.pump();
     expect(segments(), findsOneWidget);
   });

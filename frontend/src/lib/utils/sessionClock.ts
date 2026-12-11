@@ -55,6 +55,21 @@ function payloadOf(token: string): Record<string, unknown> | null {
 	}
 }
 
+/**
+ * What stays the same about a session while its token is renewed: the account
+ * (`sub`) and the session handle (`jti`), which `POST /api/auth/session/renew`
+ * carries over to the token it issues. For remembering something "for this
+ * sign-in" (the workspaces store) without forgetting it at every renewal. A
+ * cache key only — nothing is verified here and nothing is granted by it. A
+ * token that names neither is its own handle, so two such tokens never match.
+ */
+export function sessionHandleOf(token: string): string {
+	const p = payloadOf(token);
+	const sub = typeof p?.sub === 'string' ? p.sub : '';
+	const jti = typeof p?.jti === 'string' ? p.jti : '';
+	return sub && jti ? `${sub}:${jti}` : token;
+}
+
 const num = (v: unknown): number | null =>
 	typeof v === 'number' && Number.isFinite(v) ? v : null;
 

@@ -726,9 +726,9 @@ async def test_welcome_email_expiry_follows_the_configured_ttl(realdb, monkeypat
     ttls: list[int] = []
     real_issue = password_reset.issue_reset_token
 
-    async def _spy(user_id, *, ttl_seconds=None):
+    async def _spy(user_id, *, organization_id=None, ttl_seconds=None):
         ttls.append(ttl_seconds)
-        return await real_issue(user_id, ttl_seconds=ttl_seconds)
+        return await real_issue(user_id, organization_id=organization_id, ttl_seconds=ttl_seconds)
 
     monkeypatch.setattr(password_reset, "issue_reset_token", _spy)
     _, msg, _ = await _complete_capturing(realdb, monkeypatch, cleanup_signup)

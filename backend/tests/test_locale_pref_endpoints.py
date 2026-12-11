@@ -18,6 +18,7 @@ from app.api.deps import create_vendor_access_token
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.models.vendor_user import VendorUser
+from tests._session_records import client_with, install_session_store, password_session
 
 pytestmark = pytest.mark.asyncio
 
@@ -45,9 +46,24 @@ async def _reset_admin_locale(realdb) -> uuid.UUID:
 # --------------------------------------------------------------------------
 
 
-async def test_employee_set_locale_persists(realdb):
+@pytest.fixture
+def session_redis(monkeypatch):
+    return install_session_store(monkeypatch)
+
+
+async def _signed_in_admin(realdb):
+    """The admin on a session they signed in to with their password: the name
+    and the language are changed only from a session the person opened
+    themselves (`tests/test_account_profile_proof.py`), which the harness's
+    untracked token is not."""
+    return client_with(
+        realdb, TENANT, await password_session(realdb, TENANT, realdb.email(TENANT, "admin"))
+    )
+
+
+async def test_employee_set_locale_persists(realdb, session_redis):
     await _reset_admin_locale(realdb)
-    async with realdb.client(key=TENANT, role="admin") as client:
+    async with await _signed_in_admin(realdb) as client:
         # Default: no locale set yet.
         me = (await client.get("/api/auth/me")).json()
         assert me["locale"] is None
@@ -64,9 +80,9 @@ async def test_employee_set_locale_persists(realdb):
         assert user.locale == "de"
 
 
-async def test_employee_reject_unknown_locale(realdb):
+async def test_employee_reject_unknown_locale(realdb, session_redis):
     await _reset_admin_locale(realdb)
-    async with realdb.client(key=TENANT, role="admin") as client:
+    async with await _signed_in_admin(realdb) as client:
         resp = await client.patch("/api/auth/me", json={"locale": "zz-ZZ"})
         assert resp.status_code == 422
 
@@ -78,16 +94,16 @@ async def test_employee_reject_unknown_locale(realdb):
         assert user.locale != "zz-ZZ"
 
 
-async def test_employee_clear_locale_with_empty_string(realdb):
-    async with realdb.client(key=TENANT, role="admin") as client:
+async def test_employee_clear_locale_with_empty_string(realdb, session_redis):
+    async with await _signed_in_admin(realdb) as client:
         await client.patch("/api/auth/me", json={"locale": "fr"})
         cleared = await client.patch("/api/auth/me", json={"locale": ""})
         assert cleared.status_code == 200
         assert cleared.json()["locale"] is None
 
 
-async def test_employee_omitting_locale_leaves_it_untouched(realdb):
-    async with realdb.client(key=TENANT, role="admin") as client:
+async def test_employee_omitting_locale_leaves_it_untouched(realdb, session_redis):
+    async with await _signed_in_admin(realdb) as client:
         original_name = (await client.get("/api/auth/me")).json()["full_name"]
         try:
             await client.patch("/api/auth/me", json={"locale": "es"})

@@ -43,10 +43,15 @@ from tests.test_webauthn import RP_ID, SoftAuthenticator, _challenge_from_option
 def _sole_workspace_account(monkeypatch):
     """These accounts belong to one workspace. The fake session cannot count
     memberships, and a first factor on a shared account asks for the
-    password first (#614 Phase 3, decisions §703), so answer the count."""
+    password first (#614 Phase 3, decisions §703), so answer the count. Nor
+    can it say what the account's workspaces require: none of them requires
+    a second factor (decisions §768)."""
     from unittest.mock import AsyncMock
 
-    monkeypatch.setattr("app.api.auth.membership_count", AsyncMock(return_value=1))
+    monkeypatch.setattr("app.api.auth.membership_count_any_state", AsyncMock(return_value=1))
+    monkeypatch.setattr(
+        "app.api.auth.account_requires_second_factor", AsyncMock(return_value=False)
+    )
 
 
 PLATFORM_ORIGIN = "http://localhost:7777"
@@ -452,7 +457,10 @@ async def test_every_ceremony_reads_the_workspaces_suspended_domains():
     rp = await auth_mod._relying_party(suspended_db, org.id, VANITY_HOST)
     assert rp.rp_id == RP_ID
     assert (await auth_mod._relying_party_for_org(suspended_db, org, VANITY_HOST)).rp_id == RP_ID
-    rows = await auth_mod.passkey_list(user=user, db=suspended_db, host=VANITY_HOST)
+    # A session the account itself established is shown a passkey this host
+    # cannot use (any other session is not: `tests/test_passkey_list_scope.py`).
+    with patch("app.api.auth.session_is_own_proof", new=AsyncMock(return_value=True)):
+        rows = await auth_mod.passkey_list(user=user, db=suspended_db, host=VANITY_HOST)
     assert [r.usable_here for r in rows] == [False]
 
     live_db = _AccountDB(org=org, user=user, creds=[vanity_cred])
@@ -676,6 +684,9 @@ async def test_step_up_on_a_vanity_host_names_the_host_too():
     with (
         patch("app.api.auth.settings.mfa_enabled", True),
         patch("app.api.auth.check_rate_limit", new=AsyncMock()),
+        # The session the account itself established: the only one told where
+        # the account's other passkeys live.
+        patch("app.api.auth.session_is_own_proof", new=AsyncMock(return_value=True)),
     ):
         with pytest.raises(HTTPException) as exc:
             await auth_mod.passkey_step_up_start(
@@ -733,12 +744,46 @@ async def test_passkey_list_reports_where_each_credential_belongs():
     legacy_cred.rp_id = None  # pre-migration row
 
     db = _AccountDB(org=org, user=user, creds=[platform_cred, vanity_cred, legacy_cred])
-    rows = await auth_mod.passkey_list(user=user, db=db, host=VANITY_HOST)
+    with patch("app.api.auth.session_is_own_proof", new=AsyncMock(return_value=True)):
+        rows = await auth_mod.passkey_list(user=user, db=db, host=VANITY_HOST)
 
     by_rp = {r.rp_id: r.usable_here for r in rows}
     assert by_rp == {RP_ID: False, VANITY_HOST: True}
-    # All three are listed — deleting one must be possible from anywhere.
+    # All three are listed to the account's own session — deleting one must be
+    # possible from anywhere.
     assert len(rows) == 3
+
+    # Any other session is shown the one this host can use, in the same shape.
+    with patch("app.api.auth.session_is_own_proof", new=AsyncMock(return_value=False)):
+        rows = await auth_mod.passkey_list(user=user, db=db, host=VANITY_HOST)
+    assert [(r.rp_id, r.usable_here) for r in rows] == [(VANITY_HOST, True)]
+
+
+@pytest.mark.asyncio
+async def test_step_up_on_a_vanity_host_names_no_host_to_another_session():
+    """A session the account did not establish itself is not told the account
+    has passkeys on another host: the answer of an account with none."""
+    from app.api import auth as auth_mod
+    from app.schemas.auth import WebAuthnStepUpStartRequest
+
+    org = _org([VANITY_HOST])
+    user = _user(org.id)
+    db = _AccountDB(org=org, user=user, creds=[_platform_cred(user.id)])
+
+    with (
+        patch("app.api.auth.settings.mfa_enabled", True),
+        patch("app.api.auth.check_rate_limit", new=AsyncMock()),
+        patch("app.api.auth.session_is_own_proof", new=AsyncMock(return_value=False)),
+    ):
+        with pytest.raises(HTTPException) as exc:
+            await auth_mod.passkey_step_up_start(
+                body=WebAuthnStepUpStartRequest(operation="passkey_register"),
+                user=user,
+                db=db,
+                host=VANITY_HOST,
+            )
+    assert exc.value.status_code == 400
+    assert exc.value.detail == auth_mod.NO_PASSKEY_DETAIL
 
 
 @pytest.mark.asyncio

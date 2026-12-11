@@ -1,11 +1,27 @@
 from datetime import datetime
+from typing import Literal
 
 from pydantic import BaseModel, Field
+
+from app.schemas.notification import DeviceTokenRegister
 
 
 class LoginRequest(BaseModel):
     email: str = Field(..., max_length=320)
     password: str = Field(..., min_length=1)
+
+
+class LogoutRequest(BaseModel):
+    """`POST /api/auth/logout` body. Optional, and so is everything in it: a
+    sign-out is never refused for what it carries.
+
+    ``device`` is the push registration of the device signing out, the same
+    `{token, platform}` it registered with. The server removes it from the
+    session's membership only if it is still the one stored there, so a
+    second phone that registered since keeps its own (decisions §751).
+    """
+
+    device: DeviceTokenRegister | None = None
 
 
 class ForgotPasswordRequest(BaseModel):
@@ -100,6 +116,14 @@ class UserResponse(BaseModel):
     # to stop offering a password field for a factor change (docs/decisions.md
     # §201, §204).
     password_sign_in_closed: bool = False
+    # Whether THIS session may change the account's name and email language:
+    # the verdict `PATCH /auth/me` itself refuses on
+    # (`api/auth._may_change_account_profile`), never a copy of it. A session a
+    # workspace's sign-in provider opened always reads False, whatever the
+    # account, so the answer tells such a session nothing about the account's
+    # other workspaces (decisions §757). The profile page reads it to show who
+    # can change the name in place of a Save that would be refused.
+    account_profile_editable: bool = True
     roles: list[str] = []
     # The user's effective granular permissions — the union over their roles
     # (system roles via the static default map, custom roles via their stored
@@ -343,6 +367,11 @@ STEP_UP_OPERATION_WORKSPACE_OWNER_CONFIRM = "workspace_owner_confirm"
 STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM = "admin_independence_confirm"
 STEP_UP_OPERATION_CONFIG_RECONFIRM = "config_reconfirm"
 STEP_UP_OPERATION_CONFIG_DISCARD = "config_discard"
+# The person's own account-level requests (`api/account_privacy`): downloading
+# what the platform holds about their account, and deleting the account
+# (decisions §731, §733). Both take the ACCOUNT step-up.
+STEP_UP_OPERATION_ACCOUNT_EXPORT = "account_export"
+STEP_UP_OPERATION_ACCOUNT_ERASURE = "account_erasure"
 STEP_UP_OPERATIONS = (
     "totp_enroll",
     "totp_disable",
@@ -372,6 +401,8 @@ STEP_UP_OPERATIONS = (
     STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
     STEP_UP_OPERATION_CONFIG_RECONFIRM,
     STEP_UP_OPERATION_CONFIG_DISCARD,
+    STEP_UP_OPERATION_ACCOUNT_EXPORT,
+    STEP_UP_OPERATION_ACCOUNT_ERASURE,
 )
 # The subset `require_sensitive_step_up` (and `require_account_step_up`)
 # gates. A passkey assertion for one of
@@ -406,6 +437,8 @@ SENSITIVE_STEP_UP_OPERATIONS = frozenset(
         STEP_UP_OPERATION_ADMIN_INDEPENDENCE_CONFIRM,
         STEP_UP_OPERATION_CONFIG_RECONFIRM,
         STEP_UP_OPERATION_CONFIG_DISCARD,
+        STEP_UP_OPERATION_ACCOUNT_EXPORT,
+        STEP_UP_OPERATION_ACCOUNT_ERASURE,
     }
 )
 
@@ -432,7 +465,8 @@ class WebAuthnStepUpStartRequest(BaseModel):
             "|workspace_owner_claim_cancel|workspace_owner_claim_back"
             "|workspace_owner_claim_cosign|ownership_dispute_file|ownership_dispute_decide"
             "|workspace_owner_account|workspace_owner_confirm"
-            "|admin_independence_confirm|config_reconfirm|config_discard)$"
+            "|admin_independence_confirm|config_reconfirm|config_discard"
+            "|account_export|account_erasure)$"
         ),
     )
 
@@ -501,6 +535,21 @@ class SessionRenewResponse(BaseModel):
     token_type: str = "bearer"
     expires_at: datetime
     session_expires_at: datetime
+
+
+#: `POST /auth/sessions/revoke-others` scopes (decisions §721).
+SESSION_SCOPE_WORKSPACE = "workspace"
+SESSION_SCOPE_ACCOUNT = "account"
+
+
+class SessionRevokeOthersRequest(BaseModel):
+    """Which other sessions to end. `workspace` (the default, and what a
+    request with no body means): the caller's other sessions in the workspace
+    this session acts in. `account`: every other session of the account, in
+    every workspace, which only a session signed in with the account's own
+    password may ask for (403 `account_proof_required` otherwise)."""
+
+    scope: Literal["workspace", "account"] = SESSION_SCOPE_WORKSPACE
 
 
 class SessionRevokeResponse(BaseModel):

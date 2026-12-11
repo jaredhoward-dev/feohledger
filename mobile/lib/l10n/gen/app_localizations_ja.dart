@@ -97,40 +97,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get settingsLanguageSystem => 'システムの既定値';
 
   @override
-  String get dashboardTotalInvoices => '請求書合計';
-
-  @override
   String get dashboardUpcoming => '予定';
-
-  @override
-  String get dashboardForReview => '確認待ち';
 
   @override
   String get dashboardOverdue => '期限超過';
 
   @override
-  String get dashboardOverdueOpen => '期限超過の請求書を表示します';
-
-  @override
-  String get dashboardApproved => '承認済み';
-
-  @override
-  String get dashboardAging => '請求書の経過日数';
-
-  @override
   String get dashboardTopVendors => '上位の取引先';
-
-  @override
-  String get dashboardAgingCurrent => '期限内';
-
-  @override
-  String get dashboardAgingDays30 => '30日';
-
-  @override
-  String get dashboardAgingDays60 => '60日';
-
-  @override
-  String get dashboardAgingDays90plus => '90日以上';
 
   @override
   String get dashboardCachedBanner => 'キャッシュデータを表示中 — サーバーに接続できませんでした';
@@ -141,9 +114,6 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String get dashboardRefreshFailed =>
       '更新できませんでした。最後に読み込んだ数値を表示しています。「再試行」をタップしてください。';
-
-  @override
-  String get dashboardNeedsAttention => '対応が必要';
 
   @override
   String get dashboardOverview => '概要';
@@ -5393,5 +5363,224 @@ class AppLocalizationsJa extends AppLocalizations {
   @override
   String approvalsBadgePair(String first, String second) {
     return '$first、$second';
+  }
+
+  @override
+  String get homeSectionNeedsYou => '対応が必要';
+
+  @override
+  String homeOverdueInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '期限超過の請求書 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeToApproveDetail => 'あなたの判断を待っています';
+
+  @override
+  String get homeExceptionsDetail => '解決を待っています';
+
+  @override
+  String get homeOverdueDetail => '支払期日を過ぎ、未払いです';
+
+  @override
+  String homeToApproveTotal(String amount) {
+    return '合計 $amount';
+  }
+
+  @override
+  String homeToApproveTotalTwo(String first, String second) {
+    return '合計 $first + $second';
+  }
+
+  @override
+  String homeToApproveTotalMore(int count, String first, String second) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '合計 $first + $second + 他 $count 通貨',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeExceptionsAllBlocking(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'いずれも支払いを止めています',
+      one: '支払いを止めています',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeExceptionsSomeBlocking(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'うち $count 件が支払いを止めています',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeOverdueOldestDays(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '最も古いもので $days 日の遅れ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeOverdueOnlyDays(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: '$days 日の遅れ',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeNothingNeedsYou => '今、対応が必要なものはありません。';
+
+  @override
+  String get homeNeedsYouUnchecked => '一部を確認できませんでした。下に引いて更新してください。';
+
+  @override
+  String get homeSectionComingDue => 'まもなく期日';
+
+  @override
+  String get homeDueSoon => '7日以内に期日';
+
+  @override
+  String get homeSectionAging => '未払い額（経過日数別）';
+
+  @override
+  String get homeAgingNotDue => '期日前';
+
+  @override
+  String get homeAgingDays1to30 => '1～30日超過';
+
+  @override
+  String get homeAgingDays31to60 => '31～60日超過';
+
+  @override
+  String get homeAgingDays61to90 => '61～90日超過';
+
+  @override
+  String get homeAgingOver90 => '90日超過';
+
+  @override
+  String homeAgingBarLabel(String bands) {
+    return '未払い額（経過日数別）: $bands';
+  }
+
+  @override
+  String get homeAgingNothingOwed => '現在、未払いはありません。';
+
+  @override
+  String get homeAllInvoices => 'すべての請求書';
+
+  @override
+  String actionRowLabel(String title, String detail) {
+    return '$title、$detail';
+  }
+
+  @override
+  String totalRowLabel(String label, String count, String amount) {
+    return '$label、$count、$amount';
+  }
+
+  @override
+  String workspaceSwitchLabel(String name) {
+    return '$name、ワークスペースを切り替え';
+  }
+
+  @override
+  String get workspaceSheetTitle => 'ワークスペース';
+
+  @override
+  String get workspaceCurrentLabel => '現在のワークスペース';
+
+  @override
+  String get workspaceOwnerBadge => 'オーナー';
+
+  @override
+  String get workspaceLoadFailed => 'ワークスペースを読み込めませんでした。';
+
+  @override
+  String get workspaceEmpty => '表示できるワークスペースはありません。';
+
+  @override
+  String get workspaceNoSignIn => 'ここからは開けません。このワークスペースにはサインイン用のアドレスがありません。';
+
+  @override
+  String workspaceSwitchRowLabel(String name) {
+    return '$name に切り替え';
+  }
+
+  @override
+  String workspaceSwitchConfirmTitle(String name) {
+    return '$name に切り替えますか？';
+  }
+
+  @override
+  String workspaceSwitchConfirmBody(String current) {
+    return 'この端末で $current からサインアウトし、もう一方のワークスペースにサインインします。';
+  }
+
+  @override
+  String get workspaceSwitchConfirmAction => 'サインアウトして切り替え';
+
+  @override
+  String get workspaceLookupNote =>
+      'ワークスペースが見つからない、または名前がわからない場合は、すべての一覧をメールでお送りします。';
+
+  @override
+  String get workspaceLookupLink => 'ワークスペースの一覧をメールで受け取る';
+
+  @override
+  String get workspaceLookupHint => 'ウェブサイトが開きます';
+
+  @override
+  String get workspaceLookupFailed => 'ウェブサイトを開けませんでした。';
+
+  @override
+  String loginWrongWorkspace(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'このサインインは次のワークスペースのものです：',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get loginWrongWorkspaceHow =>
+      'サインイン用アドレスの最初の部分を上の「ワークスペース」欄に入力して、もう一度サインインしてください。';
+
+  @override
+  String loginUseWorkspace(String name) {
+    return '$name を使う';
+  }
+
+  @override
+  String get sessionMembershipEnded => 'このワークスペースのメンバーではなくなりました。';
+
+  @override
+  String get sessionAccountProofRequired =>
+      'この操作には、ご自身のパスワードでのサインインが必要です。会社のシングルサインオンによるセッションでは行えません。';
+
+  @override
+  String loginWorkspaceFilled(String slug) {
+    return 'ワークスペースを $slug に設定しました';
   }
 }

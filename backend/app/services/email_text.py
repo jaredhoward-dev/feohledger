@@ -15,6 +15,12 @@ client makes it a link), whitespace collapsed, and a bounded length. A
 (the ideographic and fullwidth full stops among them), and a domain is any
 script's: an internationalised name, or its ``xn--`` form, is defanged like
 an ASCII one.
+
+:func:`name_on_one_line` is the lighter filter for a name shown as plain text
+on one of the app's own screens before the reader is inside the workspace
+(the list a sign-in on the wrong page answers with): one line, no control or
+format characters, a bounded length. It leaves dots and brackets alone,
+since the screen prints text and makes nothing a link.
 """
 
 from __future__ import annotations
@@ -55,10 +61,23 @@ def name_for_email(value: object, *, fallback: str = "", max_length: int = MAX_N
     text = _WWW.sub(" ", text)
     text = _DOMAIN.sub(lambda m: m.group(0).replace(".", "[.]"), text)
     text = _MARKUP.sub("", text)
+    return _one_bounded_line(text, max_length) or fallback
+
+
+def name_on_one_line(
+    value: object, *, fallback: str = "", max_length: int = MAX_NAME_LENGTH
+) -> str:
+    """``value`` as one bounded line of visible text: control and format
+    characters (line breaks, bidi overrides, zero-width) become spaces,
+    whitespace is collapsed, and a long name is cut with an ellipsis."""
+    return _one_bounded_line(_printable(str(value or "")), max_length) or fallback
+
+
+def _one_bounded_line(text: str, max_length: int) -> str:
     text = _SPACE.sub(" ", text).strip()
     if len(text) > max_length:
         text = text[: max_length - 1].rstrip() + "…"
-    return text or fallback
+    return text
 
 
 def address_for_email(value: object) -> str:

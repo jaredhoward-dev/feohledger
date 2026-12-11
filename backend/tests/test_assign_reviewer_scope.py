@@ -215,8 +215,6 @@ async def ooo_users(realdb):
                     is_active=True,
                     organization_id=org_id,
                     must_change_password=False,
-                    delegate_to_id=delegate_to,
-                    delegate_until=(datetime.now(UTC) + timedelta(days=2)) if delegate_to else None,
                 )
             )
             await s.flush()
@@ -230,7 +228,14 @@ async def ooo_users(realdb):
                 .first()
             )
             assert system_role is not None, role
-            await add_member(s, await s.get(User, uid), role_ids=[system_role.id])
+            # The out-of-office is the membership's, in this workspace.
+            await add_member(
+                s,
+                await s.get(User, uid),
+                role_ids=[system_role.id],
+                delegate_to_id=delegate_to,
+                delegate_until=(datetime.now(UTC) + timedelta(days=2)) if delegate_to else None,
+            )
             await s.commit()
         created.append(uid)
         return uid

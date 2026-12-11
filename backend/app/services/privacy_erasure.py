@@ -8,7 +8,13 @@ keep the money trail (amounts, statuses, dates) and the append-only
 
 What is redacted vs. preserved, per subject type:
 
-  * ``user`` (control plane) — redact ``email`` / ``full_name`` / ``sso_*``,
+  * ``user`` (control plane) — the ACCOUNT is erased when this workspace is
+    the only one it belongs to, or at the person's own request; when a
+    workspace asks and other workspaces share the account, only this
+    workspace's membership and records go (:func:`_erase_membership`,
+    decisions §732, §733), and someone no longer a member has what
+    the workspace still holds erased (:func:`_erase_former_member`). For the
+    account: redact ``email`` / ``full_name`` / ``sso_*``,
     null the MFA secret + password + ``locale``, empty ``device_tokens`` (the
     push registrations of the subject's phone), deactivate, **delete every
     ``WebAuthnCredential`` row** and **revoke every live session**. **Preserve**
@@ -16,8 +22,9 @@ What is redacted vs. preserved, per subject type:
     row the user authored (the actor_id link stays — non-repudiation). Empty
     ``notification_prefs``; in the tenant, DELETE the subject's in-app
     notifications and clear ``author_name`` on the chat messages they wrote.
-    ``delegate_to_id`` / ``delegate_until`` are kept: in-flight approvals route
-    through them (see ``erase_user``).
+    The membership's ``delegate_to_id`` / ``delegate_until`` are cleared, and
+    so is every delegation in the workspace that names the person (audited
+    ``auth.delegation.cleared``), whichever of the two is erased.
   * ``vendor_user`` (tenant) — redact ``email`` / ``full_name``, null
     ``hashed_password`` + MFA secret + ``locale`` + ``last_login_at``, empty
     ``notification_prefs``, deactivate, revoke live portal sessions; redact the
@@ -92,7 +99,7 @@ import uuid
 from datetime import UTC, datetime
 
 from sqlalchemy import delete as sa_delete
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -115,7 +122,7 @@ from app.models.vendor_change_request import VendorChangeRequest
 from app.models.vendor_user import VendorUser
 from app.models.webauthn_credential import WebAuthnCredential
 from app.services import invoice_objects
-from app.services.memberships import assert_sole_membership
+from app.services.memberships import membership_count_any_state, membership_in, remove_membership
 from app.services.privacy_documents import (
     DELETE,
     KIND_CHAT_ATTACHMENT,
@@ -126,7 +133,7 @@ from app.services.privacy_documents import (
 )
 from app.services.sanctions_adjudication import SCREENED_INPUTS_KEY
 from app.services.sanctions_categories import RAW_RESPONSE_CATEGORIES_KEY
-from app.services.session_management import revoke_user_sessions
+from app.services.session_management import revoke_membership_sessions, revoke_user_sessions
 from app.utils.emails import email_matches
 
 # Redaction tombstones. Distinct, recognisable, and PII-free. The id suffix
@@ -175,6 +182,11 @@ class ErasureResult:
         # same action an AP rejection writes — so each closure is on the
         # request's own trail, not only a count on the erasure's row.
         self.closed_change_requests: list[tuple[uuid.UUID, uuid.UUID, str]] = []
+        # A partner workspace's erasure of its own staffer also ended the
+        # memberships that staffer held in its clients through it
+        # (`partner_staff.offboard_partner_staff`). The route revokes those
+        # sessions after it commits. Never part of a response or an audit row.
+        self.ended_elsewhere: list = []
 
 
 #: The keys of a stored screen's ``raw_response`` that erasure KEEPS. Each is
@@ -518,6 +530,503 @@ async def _erase_auth_material(
     return int(deleted)
 
 
+async def _forget_credential_state(subject_id: uuid.UUID) -> None:
+    """Drop what the session store still holds for an erased account beyond
+    its sessions: a TOTP enrolment in flight, an emailed code, passkey
+    challenges, unspent reset links (``credential_cleanup.forget_users``, the
+    path a workspace closure uses). Best-effort, as the session revoke is:
+    every one of them expires on its own within minutes."""
+    from app.services.credential_cleanup import forget_users
+
+    try:
+        await forget_users([subject_id])
+    except Exception as exc:  # noqa: BLE001 — Redis must not fail the erasure
+        logger.warning(
+            "[privacy] erasure could not clear an account's pending credential state: %s",
+            exc.__class__.__name__,
+        )
+
+
+async def open_records_holding(
+    control_db: AsyncSession, organization_id: uuid.UUID, subject_id: uuid.UUID
+) -> dict[str, int]:
+    """What in this workspace still rests on ``subject_id``'s account id, as
+    ``{kind: count}`` (``services/segregation_holds``); empty when nothing
+    does. The workspace's own database is read on a session of its own, so
+    this needs no tenant session from the caller and never fails open for
+    want of one."""
+    from app.models.organization import Organization
+    from app.services.segregation_holds import open_records_for
+
+    db_name = (
+        await control_db.execute(
+            select(Organization.db_name).where(Organization.id == organization_id)
+        )
+    ).scalar_one()
+    return await open_records_for(db_name, subject_id)
+
+
+async def open_records_holding_elsewhere(
+    control_db: AsyncSession, organization_id: uuid.UUID, subject_id: uuid.UUID
+) -> list[tuple[uuid.UUID, str, str, str, dict[str, int]]]:
+    """Open records that rest on the account id in every OTHER workspace the
+    account has a membership in, in any state, as ``(organization_id, name,
+    slug, db_name, holds)`` for those that hold something.
+
+    Read only when the ACCOUNT is about to go at the person's own request.
+    The id is the account's, not one workspace's: a workspace that deactivated
+    the person to wait for their open invoice (what the refusal tells it to
+    do) still relies on the id, and an ended membership does not stop the
+    person asking from another workspace. A workspace's own request never
+    reads this: it reaches the account only when no other workspace holds a
+    membership row at all, and what another workspace holds is not its to be
+    told."""
+    from app.models.organization import Organization
+    from app.services.segregation_holds import open_records_for
+
+    others = (
+        await control_db.execute(
+            select(Organization.id, Organization.name, Organization.slug, Organization.db_name)
+            .join(Membership, Membership.organization_id == Organization.id)
+            .where(Membership.user_id == subject_id, Organization.id != organization_id)
+            .order_by(Organization.slug)
+        )
+    ).all()
+    held = []
+    for org_id, name, slug, db_name in others:
+        holds = await open_records_for(db_name, subject_id)
+        if holds:
+            held.append((org_id, name, slug, db_name, holds))
+    return held
+
+
+async def record_deferred_erasure_in(db_name: str, **record) -> None:
+    """:func:`record_deferred_erasure` in the workspace whose database is
+    ``db_name``, on a session of its own, committed. For a workspace other
+    than the one the request is made in."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.database import get_tenant_engine
+
+    factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
+    async with factory() as session:
+        await record_deferred_erasure(session, **record)
+        await session.commit()
+
+
+async def refuse_while_open_records_hold(
+    control_db: AsyncSession, organization_id: uuid.UUID, subject_id: uuid.UUID
+) -> None:
+    """Raise ``segregation_holds.HeldByOpenRecords`` while any does."""
+    from app.services.segregation_holds import HeldByOpenRecords
+
+    holds = await open_records_holding(control_db, organization_id, subject_id)
+    if holds:
+        raise HeldByOpenRecords(holds)
+
+
+async def settle_deferred_erasures(
+    tenant_db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    subject_id: uuid.UUID,
+    now: datetime,
+) -> int:
+    """Close every ``deferred`` erasure request of the person in this
+    workspace, because the erasure has now been carried out: status
+    ``superseded``, ``completed_at`` the moment it was. Returns how many.
+
+    Called in the transaction that writes the completed request row and its
+    audit row, so the history never shows a request as waiting beside the
+    erasure that answered it (decisions §765). What had held each
+    one stays in its ``record_counts``. The caller commits, and names the
+    count on the erasure's own audit row; a closed request gets no row of
+    its own, since the erasure's row is the event.
+    """
+    from sqlalchemy import update
+
+    from app.models.data_subject_request import (
+        REQUEST_ERASURE,
+        STATUS_DEFERRED,
+        STATUS_SUPERSEDED,
+        DataSubjectRequest,
+    )
+
+    result = await tenant_db.execute(
+        update(DataSubjectRequest)
+        .where(
+            DataSubjectRequest.organization_id == organization_id,
+            DataSubjectRequest.request_type == REQUEST_ERASURE,
+            DataSubjectRequest.subject_type == SUBJECT_USER,
+            DataSubjectRequest.subject_id == subject_id,
+            DataSubjectRequest.status == STATUS_DEFERRED,
+        )
+        .values(status=STATUS_SUPERSEDED, completed_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    return result.rowcount or 0
+
+
+async def settle_deferred_erasures_in(db_name: str, **settle) -> int:
+    """:func:`settle_deferred_erasures` in the workspace whose database is
+    ``db_name``, on a session of its own, committed. For a workspace other
+    than the one the erasure ran in (the person's own account deletion)."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker
+
+    from app.database import get_tenant_engine
+
+    factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
+    async with factory() as session:
+        closed = await settle_deferred_erasures(session, **settle)
+        await session.commit()
+        return closed
+
+
+#: The ``reason`` a deferred erasure's audit row carries: the refusal code of
+#: ``api/refusals.ERASURE_OPEN_RECORDS``, restated here so the service does
+#: not import the API layer (the web's refusal test pins the two together).
+DEFERRED_BY_OPEN_RECORDS = "erasure_open_records"
+
+
+async def record_deferred_erasure(
+    tenant_db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    subject_id: uuid.UUID,
+    requested_by: uuid.UUID,
+    holds: dict[str, int],
+    note: str | None,
+    requested_by_subject: bool = False,
+) -> None:
+    """Record an erasure that was asked for and is waiting on open records: a
+    ``deferred`` row in the request history and a ``privacy.erasure.deferred``
+    audit row, both PII-free (the subject's id and counts per kind). Asked
+    again by the same person with the same things holding it, nothing more is
+    written. The caller commits. Shared by the workspace's erasure and the person's own
+    request, so the two leave the same record."""
+    from app.models.data_subject_request import (
+        REQUEST_ERASURE,
+        STATUS_DEFERRED,
+        DataSubjectRequest,
+    )
+    from app.services.audit_dispatch import dispatch_audit
+
+    counts = {"held_by": dict(holds)}
+    latest = (
+        await tenant_db.execute(
+            select(DataSubjectRequest)
+            .where(
+                DataSubjectRequest.organization_id == organization_id,
+                DataSubjectRequest.request_type == REQUEST_ERASURE,
+                DataSubjectRequest.subject_id == subject_id,
+            )
+            .order_by(DataSubjectRequest.created_at.desc())
+            .limit(1)
+        )
+    ).scalar_one_or_none()
+    if (
+        latest is not None
+        and latest.status == STATUS_DEFERRED
+        and latest.record_counts == counts
+        and latest.requested_by == requested_by
+    ):
+        # Asked again with nothing changed: the standing row already says it.
+        return
+    request_row = DataSubjectRequest(
+        id=uuid.uuid4(),
+        organization_id=organization_id,
+        request_type=REQUEST_ERASURE,
+        subject_type=SUBJECT_USER,
+        subject_id=subject_id,
+        status=STATUS_DEFERRED,
+        requested_by=requested_by,
+        completed_at=None,
+        record_counts=counts,
+        fields_redacted=0,
+        note=note,
+    )
+    tenant_db.add(request_row)
+    details: dict = {
+        "subject_type": SUBJECT_USER,
+        "subject_id": str(subject_id),
+        "status": STATUS_DEFERRED,
+        "reason": DEFERRED_BY_OPEN_RECORDS,
+        "held_by": dict(holds),
+    }
+    if requested_by_subject:
+        details["requested_by_subject"] = True
+    await dispatch_audit(
+        tenant_db,
+        correlation_id=uuid.uuid4(),
+        organization_id=organization_id,
+        actor_id=requested_by,
+        action="privacy.erasure.deferred",
+        entity_type="data_subject_request",
+        entity_id=request_row.id,
+        details=details,
+    )
+
+
+class AccountStillInWorkspaces(Exception):
+    """The person asked for their account to be erased while still an active
+    member of another workspace (decisions §733)."""
+
+
+async def _revoke_workspace_sessions(
+    subject_id: uuid.UUID, organization_id: uuid.UUID, result: ErasureResult
+) -> None:
+    """Revoke the subject's sessions that act in ONE workspace, through the
+    existing per-membership path (``revoke_membership_sessions``, what a
+    workspace's removal of a member uses). Best-effort for the reason
+    :func:`_revoke_sessions` is: the membership is gone, so its tokens are
+    refused on their next request regardless."""
+    try:
+        revoked = await revoke_membership_sessions(subject_id, organization_id)
+        result.sessions_revoked += len(revoked)
+    except Exception as exc:  # noqa: BLE001 — Redis must not fail the erasure
+        logger.warning(
+            "[privacy] erasure could not revoke a workspace's sessions for a subject: %s",
+            exc.__class__.__name__,
+        )
+
+
+async def _erase_user_tenant_content(
+    *,
+    subject_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    tenant_db: AsyncSession,
+    result: ErasureResult,
+) -> None:
+    """ONE workspace's tenant-side content about an employee that is not a
+    financial record. Shared by the account's erasure and a membership's, so
+    the two apply the same rules to the workspace they run in.
+
+    Their in-app notifications are deleted outright (a copy of events the
+    audit trail already holds, addressed to a person who can no longer read
+    them), and the display name stamped on the chat messages they wrote is
+    cleared. The message bodies stay — they are the AP team's correspondence
+    with a supplier about an invoice, which the supplier is also party to —
+    and `author_user_id` stays, as `audit_log.actor_id` does.
+    """
+    result.notifications_deleted = int(
+        (
+            await tenant_db.execute(
+                sa_delete(Notification).where(
+                    Notification.recipient_user_id == subject_id,
+                    Notification.organization_id == organization_id,
+                )
+            )
+        ).rowcount
+        or 0
+    )
+    msgs = (
+        (
+            await tenant_db.execute(
+                select(SupplierChatMessage).where(
+                    SupplierChatMessage.author_role == ChatAuthorRole.ap_team,
+                    SupplierChatMessage.author_user_id == subject_id,
+                    SupplierChatMessage.author_name.is_not(None),
+                )
+            )
+        )
+        .scalars()
+        .all()
+    )
+    for m in msgs:
+        m.author_name = None
+    result.chat_names_cleared = len(msgs)
+
+
+async def _erase_former_member(
+    *,
+    subject_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    control_db: AsyncSession,
+    tenant_db: AsyncSession | None,
+    result: ErasureResult,
+    now: datetime,
+) -> ErasureResult:
+    """What ONE workspace still holds about an employee who is no longer a
+    member of it (decisions §732): someone who left
+    (``POST /api/auth/memberships/leave``), or whom an admin removed while
+    other workspaces used the account. Either ended the membership and its
+    settings and left this workspace's records of the person in place; this
+    erases them by the same rules a member's erasure applies here.
+
+    The storage leg, the notifications and the chat author name in this
+    tenant, and this workspace's own control-plane rows keyed by the id: its
+    invitations of the person and its rows of the per-user assistant meter.
+    The account row is neither read nor written: whoever the id is now, their
+    identity is not this workspace's. A no-op when nothing is left.
+    """
+    if tenant_db is not None:
+        await _erase_documents(
+            subject_type=SUBJECT_USER,
+            subject_id=subject_id,
+            organization_id=organization_id,
+            tenant_db=tenant_db,
+            result=result,
+            now=now,
+        )
+        await _erase_user_tenant_content(
+            subject_id=subject_id,
+            organization_id=organization_id,
+            tenant_db=tenant_db,
+            result=result,
+        )
+    result.assistant_usage_rows_deleted += int(
+        (
+            await control_db.execute(
+                sa_delete(AssistantUserUsage).where(
+                    AssistantUserUsage.user_id == subject_id,
+                    AssistantUserUsage.organization_id == organization_id,
+                )
+            )
+        ).rowcount
+        or 0
+    )
+    invitations = int(
+        (
+            await control_db.execute(
+                sa_delete(MembershipInvitation).where(
+                    MembershipInvitation.organization_id == organization_id,
+                    or_(
+                        MembershipInvitation.accepted_user_id == subject_id,
+                        MembershipInvitation.invited_user_id == subject_id,
+                    ),
+                )
+            )
+        ).rowcount
+        or 0
+    )
+    result.fields_redacted = invitations
+    result.already_erased = not (
+        result.documents_deleted
+        or result.notifications_deleted
+        or result.chat_names_cleared
+        or result.assistant_usage_rows_deleted
+        or invitations
+    )
+    if not result.already_erased:
+        result.record_counts = _user_record_counts(result, users=0)
+    return result
+
+
+async def _erase_membership(
+    *,
+    user: User,
+    membership: Membership,
+    organization_id: uuid.UUID,
+    control_db: AsyncSession,
+    tenant_db: AsyncSession | None,
+    result: ErasureResult,
+    now: datetime,
+    actor_id: uuid.UUID | None,
+) -> ErasureResult:
+    """A WORKSPACE's erasure of a person whose account other workspaces also
+    use (decisions §732): this workspace's membership and this
+    workspace's records of the person go, by exactly the rules the account's
+    erasure applies to the workspace it runs in; the account, its credentials
+    and every other workspace are untouched.
+
+    What it does here: the storage leg, the notifications and the chat author
+    name in this tenant; this workspace's rows of the per-user assistant meter
+    and its invitations of the person; the membership itself, and with it its
+    roles, notification preferences, push devices and out-of-office (they are
+    columns on the row; ``memberships.remove_membership`` also clears every
+    delegation in this workspace that names the person, and re-homes the
+    account when this was its home); and this workspace's sessions. A partner
+    workspace's removal of its own staffer also ends the memberships that
+    staffer held in its clients through it, as every other removal does.
+
+    What it deliberately does not do: touch ``users`` (the address, name,
+    password, second factor, passkeys, language and identity-provider link
+    are the person's, #614 hard design rule 5), another workspace's
+    invitations, another workspace's meter rows, or a session that acts in
+    another workspace.
+
+    What it reports is what the account's erasure reports, so that neither
+    the response nor the audit row says whether the account is used
+    elsewhere: for an employee, ``fields_redacted`` is six (the identity
+    and credential fields the workspace no longer holds about the person)
+    plus the settings of this membership and this workspace's invitations
+    that went, counted by one formula in both branches.
+    """
+    subject_id = user.id
+    if tenant_db is not None:
+        await _erase_documents(
+            subject_type=SUBJECT_USER,
+            subject_id=subject_id,
+            organization_id=organization_id,
+            tenant_db=tenant_db,
+            result=result,
+            now=now,
+        )
+        await _erase_user_tenant_content(
+            subject_id=subject_id,
+            organization_id=organization_id,
+            tenant_db=tenant_db,
+            result=result,
+        )
+
+    meter_rows = (
+        await control_db.execute(
+            sa_delete(AssistantUserUsage).where(
+                AssistantUserUsage.user_id == subject_id,
+                AssistantUserUsage.organization_id == organization_id,
+            )
+        )
+    ).rowcount or 0
+    result.assistant_usage_rows_deleted += int(meter_rows)
+
+    # Counted by the account erasure's own formula, so the number is the
+    # same for the same person whichever branch ran: the settings THIS
+    # membership held and this workspace's invitations. Nothing of the
+    # account enters it (whether a language or a second factor was set is
+    # not this workspace's to be told, any more than a passkey count is).
+    dropped = int(bool(membership.device_tokens)) + int(bool(membership.notification_prefs))
+    # This workspace's own invitations of the person, pending or settled.
+    # Another workspace's invitation still waiting for the account is that
+    # workspace's and the person's, and stays.
+    dropped += int(
+        (
+            await control_db.execute(
+                sa_delete(MembershipInvitation).where(
+                    MembershipInvitation.organization_id == organization_id,
+                    or_(
+                        MembershipInvitation.accepted_user_id == subject_id,
+                        MembershipInvitation.invited_user_id == subject_id,
+                        email_matches(MembershipInvitation.email, user.email),
+                    ),
+                )
+            )
+        ).rowcount
+        or 0
+    )
+
+    # The same two steps every removal of a member takes (`api/admin`,
+    # `api/memberships`): a partner invitation that brought them in no longer
+    # lets the partner bring them back, and when this workspace is a partner
+    # its leaver keeps nothing in its clients. Each client's own trail gets
+    # its row before the caller commits; the caller revokes those sessions
+    # after (`ErasureResult.ended_elsewhere`).
+    from app.services import partner_staff
+
+    await partner_staff.mark_ended_by_workspace(
+        control_db, organization_id=organization_id, user_ids=[subject_id]
+    )
+    result.ended_elsewhere = await partner_staff.offboard_partner_staff(
+        control_db, partner_id=organization_id, user_ids=[subject_id], actor_id=actor_id
+    )
+
+    await remove_membership(control_db, user, membership)
+    await _revoke_workspace_sessions(subject_id, organization_id, result)
+
+    result.fields_redacted = 6 + dropped
+    result.record_counts = _user_record_counts(result, users=1)
+    return result
+
+
 async def erase_user(
     *,
     subject_id: uuid.UUID,
@@ -525,15 +1034,39 @@ async def erase_user(
     control_db: AsyncSession,
     tenant_db: AsyncSession | None = None,
     now: datetime | None = None,
+    actor_id: uuid.UUID | None = None,
+    account_request: bool = False,
 ) -> ErasureResult:
+    """Erase an employee from ``organization_id``.
+
+    Two outcomes, chosen by who is asking and what the account is
+    (decisions §732, §733):
+
+    * **The account** is erased (identity tombstoned, credentials and
+      passkeys gone, every session ended) when this workspace is the only one
+      it belongs to, or when the PERSON asked (``account_request``, set only
+      by the self-service route, which has already refused while they are
+      still an active member of any other workspace).
+    * **The membership** is erased (:func:`_erase_membership`) when a
+      workspace asks and other workspaces share the account: no workspace's
+      request reaches an account another workspace relies on.
+
+    Either way this workspace's records of the person follow the same rules,
+    and the same refusals apply first, each about THIS workspace only so
+    that none of them says anything of another: its owner is not erased out of
+    it (``WorkspaceOwnerProtected``), nor a party to its open backed ownership
+    claim by anyone else (``ClaimPartyProtected``), nor its last active admin
+    (``LastAdminLockout``), nor anyone open records still rest on
+    (``segregation_holds.HeldByOpenRecords``, decisions §754): the erasure is
+    deferred until those records are settled, and the workspace deactivates
+    the member meanwhile. Someone already erased, or no longer a member, is
+    never held: nothing about their id changes.
+    """
     now = now or datetime.now(UTC)
     result = ErasureResult()
-    # The subject must be a MEMBER of this workspace (#614 Phase 2), current or
-    # removed. The erasure itself is ACCOUNT-level (the person's identity,
-    # credentials and account switch below, and an account-wide session
-    # revoke), which is right while every account has one membership; once an
-    # account can belong to several, a workspace's DSAR erasing it reaches
-    # the other workspaces too (#614 Security item 5, decided in Phase 3/5).
+    # The subject must be a MEMBER of this workspace (#614 Phase 2), current
+    # or removed: an account whose only tie is another workspace's never
+    # resolves here.
     user = (
         await control_db.execute(
             select(User)
@@ -542,24 +1075,153 @@ async def erase_user(
         )
     ).scalar_one_or_none()
     if user is None:
-        # Already gone — treat as a completed no-op (idempotent).
-        result.already_erased = True
-        return result
-    # Refused while other workspaces share the account: one workspace's DSAR
-    # must not erase a person another workspace still employs (#614, §698).
-    await assert_sole_membership(control_db, user.id)
-    # Nor the account that owns a workspace: ownership is transferred first
-    # (decisions §703, Owner model). Raises WorkspaceOwnerProtected (409).
-    from app.services.workspace_owner import ClaimPartyProtected, refuse_if_owns_any
+        # Not a member. A former member's records in THIS workspace are still
+        # erased (`_erase_former_member`); with nothing left it is the
+        # idempotent no-op.
+        return await _erase_former_member(
+            subject_id=subject_id,
+            organization_id=organization_id,
+            control_db=control_db,
+            tenant_db=tenant_db,
+            result=result,
+            now=now,
+        )
+    # The account row is locked before its memberships are counted, the lock
+    # every write that changes how many workspaces an account is in takes
+    # first (`api/admin._lock_account`, `membership_invitations.accept`): an
+    # invitation accepted at the same moment either lands first and is seen,
+    # or waits for this erasure.
+    await control_db.execute(select(User.id).where(User.id == subject_id).with_for_update())
+    membership = await membership_in(control_db, subject_id, organization_id, active_only=False)
+    if membership is None:
+        # It ended between the read above and the lock (they left, or another
+        # request removed them).
+        return await _erase_former_member(
+            subject_id=subject_id,
+            organization_id=organization_id,
+            control_db=control_db,
+            tenant_db=tenant_db,
+            result=result,
+            now=now,
+        )
+    shared = await membership_count_any_state(control_db, subject_id) > 1
 
+    # Not the owner of THIS workspace: ownership is transferred first
+    # (decisions §703, Owner model). Nor, by anyone else's act, the claimant
+    # or a co-signer of its open backed ownership claim (decisions §709):
+    # erasing them would undo the evidence against the owner, who may be the
+    # admin asking. Asked of this workspace alone: "owns some workspace" would
+    # tell this one's admin about another.
+    from app.services.admin_lockout import guard_against_last_admin_lockout
+    from app.services.workspace_owner import guard_owner, refuse_if_owns_any
+
+    await guard_owner(
+        control_db,
+        organization_id,
+        target_user_id=subject_id,
+        actor_user_id=actor_id,
+        ends_membership=True,
+        drops_admin=True,
+    )
+    # Nor its last active admin: a workspace with none cannot recover on its
+    # own (decisions §293). An account already tombstoned is not active, so a
+    # re-run is never refused here.
+    await guard_against_last_admin_lockout(
+        control_db,
+        org_id=organization_id,
+        target_id=subject_id,
+        was_active=bool(user.is_active and membership.is_active),
+        previous_role_names=[r.name for r in membership.roles],
+        new_is_active=False,
+        new_role_names=[],
+    )
+
+    # An account already erased (tombstone address) has nothing of its own
+    # left to protect, whatever memberships other workspaces had ended: a
+    # workspace asking again takes the account branch below, whose legs reach
+    # that workspace's records and whose answer is the idempotent no-op.
+    #
+    # Erased means the tombstone address AND switched off
+    # (`member_names.is_erased_member`), never the address alone: a live
+    # member whose address merely has that shape still has an account of
+    # their own, which other workspaces may use.
+    from app.services.member_names import is_erased_member
+
+    tombstoned = is_erased_member(user)
+    if not tombstoned:
+        # Not while open records still rest on this account id (decisions
+        # §754). Asked identically whether the account or only the membership
+        # would go, so the answer says nothing of which: the account branch
+        # would retire the id the segregation-of-duties sets hold (adding the
+        # address again makes a new one, free to approve its own invoice), and
+        # either branch would strand what is assigned to the person. Before
+        # any leg has changed or deleted anything.
+        await refuse_while_open_records_hold(control_db, organization_id, subject_id)
+    if shared and not account_request and not tombstoned:
+        return await _erase_membership(
+            user=user,
+            membership=membership,
+            organization_id=organization_id,
+            control_db=control_db,
+            tenant_db=tenant_db,
+            result=result,
+            now=now,
+            actor_id=actor_id,
+        )
+
+    # From here on the ACCOUNT is erased.
+    if account_request:
+        # The person's own request. Each workspace is the controller of its
+        # own records of them, so the account goes only once they are an
+        # active member of no OTHER workspace (they leave each one first,
+        # `POST /api/auth/memberships/leave`). Re-read here, under the account
+        # lock: the route's own check ran before it.
+        elsewhere = (
+            await control_db.execute(
+                select(func.count())
+                .select_from(Membership)
+                .where(
+                    Membership.user_id == subject_id,
+                    Membership.organization_id != organization_id,
+                    Membership.is_active.is_(True),
+                )
+            )
+        ).scalar_one()
+        if elsewhere:
+            raise AccountStillInWorkspaces()
+        # Nor while another workspace's open records rest on the id, whatever
+        # the state of the membership there (decisions §754).
+        held_elsewhere = await open_records_holding_elsewhere(
+            control_db, organization_id, subject_id
+        )
+        if held_elsewhere:
+            from app.services.segregation_holds import HeldByOpenRecords
+
+            raise HeldByOpenRecords({}, elsewhere=held_elsewhere)
+    # The backstop that keeps a workspace from ever being left without its
+    # owner's account: this workspace's owner was refused above, and an owner
+    # is an active member, so nothing should reach this line owning one.
     await refuse_if_owns_any(control_db, user.id)
-    # Nor the claimant or a co-signer of an open backed ownership claim
-    # (decisions §709): erasing them would undo the evidence against the
-    # owner, who may be the admin asking. Raises ClaimPartyProtected (409).
-    from app.services.owner_claims import backed_claim_party_ids
 
-    if user.id in await backed_claim_party_ids(control_db, organization_id):
-        raise ClaimPartyProtected()
+    # An out-of-office another member of this workspace set naming this person
+    # is cleared and audited (`auth.delegation.cleared`, after the commit),
+    # exactly as `memberships.remove_membership` does when the membership is
+    # what goes: a delegation to an erased account covers nothing, and the
+    # workspace's trail must read the same whichever branch ran. A re-run
+    # finds none and writes nothing.
+    from app.services.delegation import (
+        clear_delegations_naming_stmt,
+        lock_workspace_delegations,
+        queue_delegate_ended_audits,
+    )
+
+    await lock_workspace_delegations(control_db, organization_id)
+    delegators = (
+        (await control_db.execute(clear_delegations_naming_stmt(organization_id, subject_id)))
+        .scalars()
+        .all()
+    )
+    queue_delegate_ended_audits(control_db, organization_id, subject_id, delegators)
 
     # The storage + auth legs run before the tombstone check, so they reach a
     # subject erased before those legs existed (see `_erase_documents`).
@@ -574,69 +1236,90 @@ async def erase_user(
         )
     await _erase_auth_material(subject_id=subject_id, control_db=control_db, result=result)
 
+    await _forget_credential_state(subject_id)
+
     # The push registrations are a persistent identifier of the subject's own
     # phone, not a financial record — dropped outright, like passkeys. Locale is
     # a preference of a person who no longer has an account. Both run before
     # the tombstone check for the same reason the legs above do: a subject
     # erased before these columns were covered still holds them.
+    #
+    # `device_fields` is what the WORKSPACE is told went (with the six
+    # identity fields, `fields_redacted`): this membership's settings and
+    # this workspace's invitations, the same formula `_erase_membership`
+    # reports. `account_fields` is what was cleared of the account itself;
+    # it makes a re-run real work but is never reported, because whether a
+    # person had set a language or enrolled a second factor is a fact about
+    # their account, not this workspace's (decisions §732).
     device_fields = 0
-    if user.device_tokens:
-        user.device_tokens = {}
-        device_fields += 1
+    account_fields = 0
+    # Per membership since migration 0178 (#614 Phase 5); the account-level
+    # columns they were copied from are blanked too until they are dropped.
+    # Every membership the account still has: this workspace's, and, on the
+    # person's own request, any that another workspace had already ended.
+    own_memberships = (
+        (await control_db.execute(select(Membership).where(Membership.user_id == user.id)))
+        .scalars()
+        .all()
+    )
+    device_fields += int(bool(membership.device_tokens))
+    if user.legacy_device_tokens or any(m.device_tokens for m in own_memberships):
+        user.legacy_device_tokens = {}
+        for m in own_memberships:
+            m.device_tokens = {}
+        account_fields += 1
     if user.locale is not None:
         user.locale = None
-        device_fields += 1
+        account_fields += 1
+    # When a second factor was enrolled is a fact about a credential that no
+    # longer exists.
+    if user.mfa_enrolled_at is not None:
+        user.mfa_enrolled_at = None
+        account_fields += 1
     # Notification preferences are a setting of a person who no longer has an
     # account; nothing reads them for an inactive user.
-    if user.notification_prefs:
-        user.notification_prefs = {}
-        device_fields += 1
-    # `delegate_to_id` / `delegate_until` are deliberately KEPT: approvals
-    # assigned to this user route to the delegate while the window is open
-    # (`services/delegation.eligible_delegate_of` does not ask whether the
-    # delegator is active), so clearing them would strand in-flight approvals
-    # on a deactivated account. They name a colleague and a date, and lapse on
-    # their own (backend/docs/privacy.md).
+    device_fields += int(bool(membership.notification_prefs))
+    if user.legacy_notification_prefs or any(m.notification_prefs for m in own_memberships):
+        user.legacy_notification_prefs = {}
+        for m in own_memberships:
+            m.notification_prefs = {}
+        account_fields += 1
+    # The stale account-level copy of the out-of-office (read by nothing
+    # since migration 0178) goes with the other legacy columns.
+    if user.legacy_delegate_to_id is not None or user.legacy_delegate_until is not None:
+        user.legacy_delegate_to_id = None
+        user.legacy_delegate_until = None
+        account_fields += 1
+    # The person's own out-of-office in this workspace ends with them, as it
+    # does when the membership is what goes. Nothing in flight needs it: an
+    # approval still assigned to this person, or a seat that names them, held
+    # the erasure above until it was settled (decisions §754). Not counted,
+    # so a re-run answers as the other branch's does.
+    membership.delegate_to_id = None
+    membership.delegate_until = None
+    # The role grants go too, as they do when the membership is what goes
+    # (`remove_membership`). The tombstone keeps its membership so the trail
+    # can still resolve the id, but it is on no roster and cannot be edited
+    # by id (decisions §738), so a grant left on it would hold a custom role
+    # ("assigned to 1 user") with nobody to detach it from. Not counted, so
+    # the answer reads the same as the other branch's; a re-run finds none.
+    from app.models.user import UserRole
 
-    # Tenant-side content about the subject that is not a financial record:
-    # their in-app notifications are deleted outright (a copy of events the
-    # audit trail already holds, addressed to a person who can no longer read
-    # them), and the display name stamped on the chat messages they wrote is
-    # cleared. The message bodies stay — they are the AP team's correspondence
-    # with a supplier about an invoice, which the supplier is also party to —
-    # and `author_user_id` stays, as `audit_log.actor_id` does.
-    notifications_deleted = 0
-    chat_names_cleared = 0
+    await control_db.execute(
+        sa_delete(UserRole).where(UserRole.membership_id.in_([m.id for m in own_memberships]))
+    )
+
+    # Tenant-side content about the subject that is not a financial record
+    # (`_erase_user_tenant_content`).
     if tenant_db is not None:
-        notifications_deleted = int(
-            (
-                await tenant_db.execute(
-                    sa_delete(Notification).where(
-                        Notification.recipient_user_id == subject_id,
-                        Notification.organization_id == organization_id,
-                    )
-                )
-            ).rowcount
-            or 0
+        await _erase_user_tenant_content(
+            subject_id=subject_id,
+            organization_id=organization_id,
+            tenant_db=tenant_db,
+            result=result,
         )
-        msgs = (
-            (
-                await tenant_db.execute(
-                    select(SupplierChatMessage).where(
-                        SupplierChatMessage.author_role == ChatAuthorRole.ap_team,
-                        SupplierChatMessage.author_user_id == subject_id,
-                        SupplierChatMessage.author_name.is_not(None),
-                    )
-                )
-            )
-            .scalars()
-            .all()
-        )
-        for m in msgs:
-            m.author_name = None
-        chat_names_cleared = len(msgs)
-    result.notifications_deleted = notifications_deleted
-    result.chat_names_cleared = chat_names_cleared
+    notifications_deleted = result.notifications_deleted
+    chat_names_cleared = result.chat_names_cleared
 
     # The workspace's invitations of this person (#614 Phase 3, decisions
     # §703): each holds their address and the name the inviter typed, and none
@@ -646,33 +1329,33 @@ async def erase_user(
         (
             await control_db.execute(
                 sa_delete(MembershipInvitation).where(
+                    MembershipInvitation.organization_id == organization_id,
                     or_(
-                        # This workspace's record of inviting them.
-                        (MembershipInvitation.organization_id == organization_id)
-                        & or_(
-                            MembershipInvitation.accepted_user_id == subject_id,
-                            email_matches(MembershipInvitation.email, user.email),
-                        ),
-                        # Any workspace's invitation still waiting for this
-                        # account: it can never be accepted by a person who no
-                        # longer has one (security review L2).
-                        (MembershipInvitation.invited_user_id == subject_id)
-                        & MembershipInvitation.accepted_at.is_(None),
+                        MembershipInvitation.accepted_user_id == subject_id,
+                        MembershipInvitation.invited_user_id == subject_id,
+                        email_matches(MembershipInvitation.email, user.email),
                     ),
                 )
             )
         ).rowcount
         or 0
     )
+    # Any OTHER workspace's invitation still waiting for this account: it can
+    # never be accepted by a person who no longer has one (security review
+    # L2). Deleted, and deliberately not counted: the number this workspace
+    # is told must not say that another workspace had invited the person.
+    await control_db.execute(
+        sa_delete(MembershipInvitation).where(
+            MembershipInvitation.invited_user_id == subject_id,
+            MembershipInvitation.accepted_at.is_(None),
+        )
+    )
 
     # Idempotency: the User model has no `meta` column, so we detect a prior
     # erasure by the tombstone email we wrote last time. Deleting a leftover
     # passkey, revoking a live session or dropping a device registration is
     # real work, so a re-run that found any of them is NOT a no-op.
-    already_tombstoned = user.email.startswith("erased+") and user.email.endswith(
-        "@redacted.invalid"
-    )
-    if already_tombstoned:
+    if tombstoned:
         result.fields_redacted = device_fields
         result.already_erased = not (
             result.passkeys_deleted
@@ -680,6 +1363,7 @@ async def erase_user(
             or result.sessions_revoked
             or result.documents_deleted
             or device_fields
+            or account_fields
             or notifications_deleted
             or chat_names_cleared
         )
@@ -702,9 +1386,9 @@ async def erase_user(
 
 def _user_record_counts(result: ErasureResult, *, users: int) -> dict[str, int]:
     """PII-free breakdown for the `user` leg — counts only, never identifiers."""
+    # No passkey count: how many passkeys a person had is a fact about their
+    # account, which a workspace is not told (decisions §730, §732).
     counts = {"users": users}
-    if result.passkeys_deleted:
-        counts["passkeys_deleted"] = result.passkeys_deleted
     if result.assistant_usage_rows_deleted:
         counts["assistant_usage_rows_deleted"] = result.assistant_usage_rows_deleted
     if result.sessions_revoked:
@@ -943,8 +1627,12 @@ async def erase_subject(
     control_db: AsyncSession,
     tenant_db: AsyncSession,
     now: datetime | None = None,
+    actor_id: uuid.UUID | None = None,
 ) -> ErasureResult:
     """Dispatch erasure to the per-subject-type redactor.
+
+    ``actor_id`` is the admin asking; the ``user`` leg's guards read it (an
+    owner or a claim party is protected from everyone but themselves).
 
     Never commits and never touches a money field or an ``audit_log`` row. It
     DOES delete storage objects (irreversibly, before the caller commits) and,
@@ -958,6 +1646,7 @@ async def erase_subject(
             control_db=control_db,
             tenant_db=tenant_db,
             now=now,
+            actor_id=actor_id,
         )
     if subject_type == SUBJECT_VENDOR_USER:
         return await erase_vendor_user(

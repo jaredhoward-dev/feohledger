@@ -117,6 +117,39 @@ to the session that produced them. `services/session.dart` is the chokepoint;
   tearing down on one would wipe the cache at exactly the moment offline mode
   exists to serve it — so credentials and cache are left intact and the same
   scope is re-installed over the same rows on the next successful load.
+- **Leaving for another workspace is a sign-out** (#614): there is no
+  in-place switch, the phone holds one session, and a token for one workspace
+  is never sent with another's name. `AuthStore.switchWorkspace` leaves the
+  sign-in screen the workspace and the e-mail address (`SignInPrefill`, in
+  memory, taken once, never a password) and calls `AuthStore.logout()`,
+  the one way out: it removes the device's push registration
+  (`PushService.unregisterFromBackend`, while the token still works), ends
+  the server session, then `clearSession()`. Never add a second exit path.
+  The unregistration gets 3 seconds (`PushService.unregisterTimeout`) so an
+  offline sign-out is not held up by it, and a second `logout()` while one is
+  under way joins the first.
+- **The sign-out names this phone** (backend decisions §751): while push
+  is live and the phone holds its registration, `POST /api/auth/logout`
+  carries `{"device": {"token", "platform"}}` (`PushService.signOutDevice`),
+  and the server removes that registration if it is still the one stored,
+  which covers a lost unregistration. A session ended by a 401 sends the
+  same body with the refused token (`ApiClient._nameDeviceOfRefusedSession`,
+  never awaited, outside the 401 handling): sign-out is the one route that
+  still acts for a session revoked from elsewhere, and nobody ran
+  `logout()` for it. With no device to name, a forced sign-out sends
+  nothing. **The device id is secret-like: request bodies only**, never a
+  URL, a log line, an error message or a `toString` (`PushDevice`). It is
+  kept in secure storage between launches (`push_registration_id`, a device
+  fact that `clearSession()` leaves alone), because `onRegistered` is not
+  relied on to fire every launch.
+- **Nothing started under a session may write after it ends.** A store that
+  reads the API holds a request sequence and its `reset()` supersedes it
+  (`debugResetSequence()` / `RequestSequence.reset()`, which move the counter
+  on and never rewind it: a rewound counter hands the next session's first
+  request the token a late response still holds). `OfflineStore.cachedFetch`
+  writes only under the scope it started with. Both are pinned in
+  `test/services/workspace_switch_test.dart`, whose source guard fails on a
+  store that reads the API with no sequence.
 - **Adding a store?** Add it to `SessionManager.resetStores()`. A store that
   isn't reset keeps one account's data in memory for the next one;
   `test/services/session_test.dart` fails if a new file under `lib/stores/`
@@ -157,7 +190,10 @@ The mobile app talks to the same FastAPI backend as the web frontend:
   banner pointing them to the web app). Mirrors the web `/login/mfa` flow.
 - Tenant: entered on login screen → sent as `X-Tenant-Slug` header
 - 401 responses auto-clear session and return to login — on **every** verb,
-  but **only when a credential was actually presented** (`_token != null`).
+  but **only when a credential was actually presented** (`_token != null`)
+  **and it is the one the refused request carried**: each verb captures the
+  token it sends, so a 401 answering a request of a session that has since
+  ended (sign-out, a workspace switch) cannot end the session that followed.
   `/auth/login`, `/auth/mfa/verify` and `/auth/mfa/challenge/email` return 401
   for a wrong password or mistyped code while no token exists yet; tearing the
   session down there deleted the `tenant_slug` the half-finished login still
@@ -182,10 +218,11 @@ The mobile app talks to the same FastAPI backend as the web frontend:
 
 | Screen | API calls |
 |--------|-----------|
-| Login | `POST /api/auth/login`, `GET /api/auth/me` |
+| Login | `POST /api/auth/login`, `GET /api/auth/me`. A 403 `wrong_workspace` lists `params.workspaces` (or the single `params.sign_in_url`) by name and sign-in host; an entry is a button only when it carries a `slug`: every listed workspace does, and the single link does unless it is on a custom domain or an address without the slug (`params.slug` null), where it is stated and the person types the workspace. One that names nothing, and a 400 `workspace_required`, keep the wrong-password sentence. "Email me my workspaces" opens the website's `/find-workspace` (no request from the app) |
+| Workspace switcher (sheet behind the workspace title) | `GET /api/auth/memberships` (once per session from `HomeScreen`, again on each open). Switching and Sign Out: `DELETE /api/notifications/device-token?platform=ios\|android` (only while push is live), then `POST /api/auth/logout` (body `{device: {token, platform}}` while push is live and the phone holds its registration, else none). A 401 that ends the session (the refused token is the one still held, and the refused request was not the sign-out itself) sends that same `POST` once, only when there is a device to name |
 | Terms / Privacy accept (blocking, decisions §498) | `GET /api/auth/me` (`legal_acceptance_required`; re-read on app resume), `POST /api/auth/legal-acceptance` (`accepted_terms_version` / `accepted_privacy_version` from `lib/legal_versions.generated.dart`; coded 422 → "update the app", 429 → standard error) |
 | MFA (second factor) | `POST /api/auth/mfa/verify` (totp/email → JWT), `POST /api/auth/mfa/challenge/email` (request email OTP) |
-| Dashboard | `GET /api/dashboard` |
+| Dashboard | `GET /api/dashboard` (`overdue_oldest_days` → the overdue row's second line), plus the Home "Needs you" reads: `GET /api/invoices/counts?awaiting_my_decision=true` (`total` + per-currency `totals`, read beside the Approvals queue's first page; its `total` is the badge's and the row's number), `GET /api/exceptions/summary` (`payment_blocking`) |
 | Cash Flow | `GET /api/analytics/cashflow_forecast` + `GET /api/analytics/cash_position` (both `horizon_days` + `granularity`; CFO/admin) |
 | Invoices | `GET /api/invoices` (advanced search adds `vendor` / `po_number` / `amount_min` / `amount_max` / `due_date_from` / `due_date_to`); bulk ops `POST /api/invoices/bulk/delete` + `POST /api/invoices/bulk/status` + `POST /api/invoices/bulk/export` (CSV/XML → share sheet; admin/ap_manager/cfo) |
 | Admin — User Management | `GET /api/admin/users` (`search`/paginated), `GET /api/admin/roles`, `POST /api/admin/users` (`email` / `full_name` / `role_names`, at least one — `user_roles_required` otherwise → the user is emailed a set-password link; the response carries `set_password_link_expires_at`, never a credential), `PATCH /api/admin/users/{id}` (`role_names` / `is_active`), `DELETE /api/admin/users/{id}` — admin only. Granting `admin` / `ap_manager` / `cfo` on create or update is resent with `step_up: {code}` after `sensitive_step_up_required` (the code prompt, `lib/utils/sensitive_step_up.dart`; decisions §678) |
@@ -220,7 +257,7 @@ tab after it from scratch:
 
 | Tab | Visible to |
 |-----|-----------|
-| Home (dashboard) | All roles |
+| Home (dashboard) | All roles. Its "Needs you" rows (count, then a second line from the server's figures, generic when a field is absent) follow the gate of the page each opens (invoices to approve on `canApproveInvoice`, open exceptions on `canApprove`, overdue for everyone) and switch the shell's tab — and, for Approvals, its segment, which the shell owns — never push a copy of the screen |
 | Invoices | All roles |
 | Approvals | `canApproveInvoice \|\| canApprove`. Its two segments carry their own gates: **To approve** on `canApproveInvoice` — anyone holding `invoice.approve` (Admin, AP Manager, CFO by default, or a custom role, read from `/auth/me`'s `permissions`); **Exceptions** on `canApprove` (Admin, AP Manager). One permitted segment shows alone, with no control. The control is one widget in the tab's own bar, outside the `IndexedStack` of pages (a control inside a page loses focus when its page is hidden). The gate is for the tab only: Approve / Reject on an invoice come from the server's verdict, never this gate — the detail bar from `GET /api/invoices/{id}/review-actions` (a placeholder while it loads, "couldn't check" when the read fails), the queue swipe from the list's `review_actions` |
 | Pay (Queue · Runs · History) | Admin, AP Manager, CFO (`canViewPayments`) |
@@ -230,7 +267,10 @@ tab after it from scratch:
 workspace name as the title — the organization's display name
 (`OrgCurrencyStore.name`, read once per session by `HomeScreen`), the tenant
 slug until it loads or when it can't, the app's name with neither — no page
-title, the screen's own actions, then the `NotificationBell`. A screen
+title, the screen's own actions, then the `NotificationBell`. The title is a
+button that opens the workspace switcher only when `WorkspaceStore.canSwitch`
+(the account's list has loaded and holds more than one); otherwise plain text
+with no arrow. A screen
 **pushed** as a route keeps a plain `AppBar` with its own title and back
 arrow; a screen used both ways says which with a constructor flag
 (`PaymentQueueScreen.tabRoot`; `ApprovalsScreen` / `ExceptionsScreen`
@@ -280,12 +320,12 @@ tab root's `WorkspaceAppBar`, so it's available to **all roles** (notifications 
 role-gated; the backend scopes the list to the caller via `require_roles(*ALL_ROLES)`).
 
 The **cash-flow forecast** is likewise not a bottom tab — it's reached from
-the `CashFlowButton` app-bar action (chart icon) in the Home tab's app bar,
-visible only to **CFO + admin** (`AuthStore.canViewCashFlow`, mirroring the
-backend `_CFO_ROLES = (admin, cfo)` gate on `/api/analytics/cashflow_forecast`
-+ `/cash_position`). `ap_manager` is deliberately excluded — it's a privileged
-CFO surface, not the operational dashboard. The button renders nothing for
-everyone else.
+the Home tab's full-width "Cash flow forecast" row, visible only to **CFO +
+admin** (`AuthStore.canViewCashFlow`, mirroring the backend `_CFO_ROLES =
+(admin, cfo)` gate on `/api/analytics/cashflow_forecast` + `/cash_position`).
+`ap_manager` is deliberately excluded — it's a privileged CFO surface, not the
+operational dashboard. There is no top-bar chart icon: it duplicated the row
+for exactly the same roles and crowded the workspace name (#846).
 
 ## Feature status
 
@@ -300,15 +340,28 @@ on the approve-on-the-go path rather than mirroring every web page.
 The app targets WCAG 2.2 AA / EU EAA / ADA via Flutter's accessibility APIs.
 Follow these conventions on every new screen/widget:
 
-- **Label every icon-only / custom tappable.** A bare tooltip is *not* reliably
-  exposed as a screen-reader label on all platforms (verified — `IconButton`'s
-  `tooltip` shows up via `find.byTooltip` but not `find.bySemanticsLabel`). Wrap
-  icon-only buttons in `Semantics(label: ..., button: true, child: IconButton(...))`
-  and keep the `tooltip` for sighted hover (e.g. the login password show/hide
-  toggle, the invoices advanced-search button in the search box). A control
-  with visible words (the invoices capture button, an extended FAB) is named
-  by those words. Swipe-action affordances carry a visible
-  text label beside the icon (see `approvals_screen._swipeBackground`).
+- **Every icon-only button is a `LabelledIconButton`**
+  (`lib/widgets/labelled_icon_button.dart`), never a bare `IconButton`. It
+  gives a screen reader ONE node carrying the name, the tap action, the
+  button role and the enabled / selected state: the label rides on the icon
+  inside the button, and the sighted tooltip (`tooltip:`, default the label)
+  is kept out of semantics. A tooltip alone is not a name (Android 9+ hands it
+  to TalkBack as tooltip text), and the old `Semantics(label:, button: true,
+  child: IconButton(...))` wrapper was wrong because it built two nodes: a
+  named "button" that does nothing, then the real button named only by its
+  tooltip. Carrying label and tooltip together is wrong too: iOS reads them
+  as one string, so VoiceOver says the name twice. Put live state in the
+  label ("Show password" / "Hide password", "Notifications, 3 unread"). An
+  icon `PopupMenuButton` takes `icon: LabelledIconButton.labelledGlyph(...)`,
+  `tooltip: ''`, inside `Tooltip(excludeFromSemantics: true)` (the Pay tab's
+  run menu). A control with visible words (the invoices capture button, an
+  extended FAB) is named by those words. Swipe-action affordances carry a
+  visible text label beside the icon (see `approvals_screen._swipeBackground`).
+- **A custom tappable that excludes its children's semantics carries the tap
+  itself.** `Semantics(label:, button: true, excludeSemantics: true, child:
+  ListTile(onTap: ...))` drops the `ListTile`'s action with the rest, leaving a
+  named button that does nothing; pass `onTap:` (and `onLongPress:`) to the
+  `Semantics` too, as the list tiles, `KpiCard` and `ActionRow` do.
 - **Compose one announcement per row/card.** List tiles, KPI cards and status
   badges wrap their inner spans in `Semantics(label: '...', excludeSemantics: true)`
   so assistive tech reads one sensible phrase ("Acme Supplies, $1,500, invoice
@@ -334,7 +387,7 @@ Follow these conventions on every new screen/widget:
   `amber.shade50` was 2.6:1; it is `brown.shade700` (8.8:1).
 - **Decorative icons** (the `BrandMark` widget, placeholder camera glyph, aging dots) are
   wrapped in `ExcludeSemantics` so they aren't announced.
-- **Tap targets ≥48dp** — use `IconButton` defaults; don't shrink hit areas.
+- **Tap targets ≥48dp** — `LabelledIconButton` keeps `IconButton`'s 48dp default; don't shrink hit areas.
 - **Don't disable text scaling / reduce-motion.** The app uses default Material
   transitions only, which already honour the platform settings; no custom
   animation caps scaling or ignores `MediaQuery.disableAnimations`.
@@ -351,8 +404,9 @@ Follow these conventions on every new screen/widget:
   not the test font's squares), and `expectNoClippedText` /
   `expectNoClippedTextWhileScrolling`, which fail on an overflow, a `Text`
   shorter than its lines, or a `Text` cut by a clipping ancestor. The
-  screens with KPI cards (dashboard, Pay, cash flow, contract detail) and
-  the invoices list run it; a new screen with cards or a chip row adds a
+  screens with KPI cards (Pay, cash flow, contract detail), the Home tab
+  (in every catalogue), the invoices list, the workspace switcher sheet and
+  the refused sign-in (both in every catalogue) run it; a new screen with cards or a chip row adds a
   `group('on a 360dp phone', …)` the same way.
 
 **Regression guard** (mirrors the web axe pass) — `test/a11y/accessibility_test.dart`.
@@ -362,10 +416,28 @@ In a `testWidgets`, call `tester.ensureSemantics()`, pump the widget/screen, the
 await expectLater(tester, meetsGuideline(androidTapTargetGuideline));
 await expectLater(tester, meetsGuideline(iOSTapTargetGuideline));
 await expectLater(tester, meetsGuideline(labeledTapTargetGuideline));
+await expectLater(tester, meetsGuideline(namedTapTargetGuideline));
 await expectLater(tester, meetsGuideline(textContrastGuideline));
 ```
 
-plus `find.bySemanticsLabel(...)` to confirm icon buttons expose labels. Covers
+`namedTapTargetGuideline` (`test/support/named_tap_targets.dart`) is ours:
+Flutter's `labeledTapTargetGuideline` accepts a node named only by its
+tooltip and the old two-node wrapper, so ours fails a tappable node with no
+label, a labelled button node with no tap action, and a node whose label
+equals its tooltip. It also fails a `Checkbox` / `Switch` / `Radio` whose
+semantics an ancestor drops (`excludeSemantics`, `ExcludeSemantics`) when the
+node read in its place exposes no `checked` / `toggled` state or, while the
+control is enabled, no tap — the payment queue's rows hid their selection
+checkbox that way — and any `DropdownButton` so dropped. The fix is
+`InvoiceListTile`'s: the row's own `Semantics` carries `checked:` and `onTap:`;
+a picker goes outside the merged node. `test/a11y/icon_button_source_test.dart` fails on a bare
+`IconButton(` outside `LabelledIconButton`, an icon-only FAB, and an icon
+`PopupMenuButton` without `labelledGlyph`, including on screens this test never
+pumps. Find an icon button by its name, which is now on the tappable node
+itself: `tester.tap(find.bySemanticsLabel('Show password'))` and
+`tester.getSemantics(find.bySemanticsLabel('Advanced Search'))` reach the
+button, with its tap action. `find.byTooltip` does not find a
+`LabelledIconButton`, since its tooltip is kept out of semantics. Covers
 the invoice list tile, KPI card (alone, and two side by side in a list `Row`,
 which must stay two announcements: a label-only `Semantics` is not a node
 boundary, so `KpiCard` is `container: true`), status badge, login screen, the invoices capture button and in-field advanced search,
@@ -395,8 +467,9 @@ and the cash-flow forecast (the `CashFlowScreen` with a breached period — the
 low-balance alert exposes one merged "Low balance alert …" announcement, and the
 red projected-end / breached-closing money + alert copy all clear contrast at
 AA via `.shade900`), the invoice list tile in **selection mode** (exposes a
-`checked` state + keeps its tap target) and the `BulkActionBar` (labelled count +
-the export / status / delete actions, contrast), the read-only `WorkflowsScreen`
+`checked` state + keeps its tap target) and the `BulkActionBar` (the labelled
+export / status / delete actions, contrast; the count is the selection app
+bar's title, not repeated in the bar), the read-only `WorkflowsScreen`
 (loaded list meets tap-target + label + contrast; the inactive row merges into
 one announcement carrying "Inactive" so the status badge isn't an unlabelled
 colour cue), the quality-inspection surface (every `InspectionResultBadge` tint — pass /
@@ -414,9 +487,14 @@ deactivated row merges into one announcement carrying "inactive" so the Inactive
 badge isn't an unlabelled colour cue; the in-app-bar Material `SearchBar` is a
 24px framework field exempt from the whole-screen tap-target sweep, same as the
 invoices/vendors screens) and `OrgSettingsScreen` (form fields meet tap-target +
-label + contrast), and the navigation shell (the five-tab bar, the workspace
+label + contrast), the Home tab's rows (`ActionRow` — one labelled button per jump with a full-size
+target; `TotalRow` — one "label, count, amounts" announcement, not a button),
+and the navigation shell (the five-tab bar, the workspace
 bar whose initial is not announced, the Approvals segments, and the More list,
-whose section headers are headings).
+whose section headers are headings), the workspace switcher sheet (one node
+per workspace: the current one `selected` with its roles, another a named
+button, one with no sign-in address stated and not offered), and a sign-in
+refused for the workspace (the listed workspaces and the lookup link).
 `textContrastGuideline` is strict
 (it caught the 4.38:1 and 2.55:1 muted-grey defects during this pass), so add a
 contrast check when introducing new coloured text.

@@ -4,8 +4,9 @@ import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/api/endpoints.dart';
 import 'package:feohledger_mobile/models/payment.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
+import 'package:feohledger_mobile/utils/sequenced_fetch.dart';
 
-class DashboardStore extends ChangeNotifier {
+class DashboardStore extends ChangeNotifier with SequencedFetch {
   static final DashboardStore instance = DashboardStore._();
   DashboardStore._();
 
@@ -28,9 +29,12 @@ class DashboardStore extends ChangeNotifier {
     _loading = false;
     _error = null;
     _fromCache = false;
+    // A read still in flight belongs to the session that just ended.
+    debugResetSequence();
   }
 
   Future<void> fetch() async {
+    final token = nextRequestToken();
     _loading = true;
     _error = null;
     notifyListeners();
@@ -65,6 +69,7 @@ class DashboardStore extends ChangeNotifier {
             'current': d.aging.current,
             'days_30': d.aging.thirtyDays,
             'days_60': d.aging.sixtyDays,
+            'days_90': d.aging.ninetyDays,
             'days_90_plus': d.aging.ninetyPlus,
             'unconverted_count': d.aging.unconvertedCount,
           },
@@ -85,6 +90,8 @@ class DashboardStore extends ChangeNotifier {
             'overdue_count': d.overdue!.count,
             'overdue_total': d.overdue!.totalsToJson(),
           },
+          if (d.overdueOldestDays != null)
+            'overdue_oldest_days': d.overdueOldestDays,
           if (d.dueSoon != null) ...{
             'due_soon_count': d.dueSoon!.count,
             'due_soon_total': d.dueSoon!.totalsToJson(),
@@ -93,14 +100,17 @@ class DashboardStore extends ChangeNotifier {
         fromCache: (json) =>
             DashboardData.fromJson(json as Map<String, dynamic>),
       );
+      if (!isCurrentRequest(token)) return;
       _data = result.data;
       _fromCache = result.fromCache;
       _loading = false;
       notifyListeners();
     } catch (e) {
+      if (!isCurrentRequest(token)) return;
       // Try loading from cache on failure
       try {
         final cached = await OfflineStore.instance.get('dashboard');
+        if (!isCurrentRequest(token)) return;
         if (cached != null) {
           _data = DashboardData.fromJson(cached as Map<String, dynamic>);
           _fromCache = true;

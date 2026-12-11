@@ -5,6 +5,7 @@
 
 import 'dart:convert';
 
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -19,6 +20,7 @@ void main() {
     // These pin the registration as it runs once push is live; the dormant
     // build (the default) is pinned at the bottom.
     PushService.debugPushLiveOverride = true;
+    FlutterSecureStorage.setMockInitialValues({});
     requests = [];
     ApiClient().debugConfigure(
       client: MockClient((req) async {
@@ -66,6 +68,55 @@ void main() {
     await expectLater(PushService.instance.registerWithBackend(), completes);
   });
 
+  group('the registration between launches', () {
+    // `onRegistered` is the only source of the id and is not relied on to
+    // fire on every launch; a relaunched app that held none could neither
+    // register on sign-in nor name itself on sign-out.
+    test('an issued registration is kept on the device', () async {
+      PushService.instance.debugEmitRegistration('fid-123');
+      await Future<void>.delayed(Duration.zero);
+
+      expect(
+        await const FlutterSecureStorage().read(key: 'push_registration_id'),
+        'fid-123',
+      );
+    });
+
+    test('init reads it back, for sign-in and for sign-out', () async {
+      FlutterSecureStorage.setMockInitialValues({
+        'push_registration_id': 'fid-earlier',
+      });
+
+      // No Firebase app in a unit test: init stops at the permission call,
+      // after the stored registration is read.
+      await PushService.instance.init();
+
+      final device = PushService.instance.signOutDevice;
+      expect(device?.token, 'fid-earlier');
+      expect(device?.platform, 'android');
+      expect(device?.toJson(), {'token': 'fid-earlier', 'platform': 'android'});
+      expect(device.toString(), isNot(contains('fid-earlier')));
+      await PushService.instance.registerWithBackend();
+      expect(jsonDecode(requests.single.body)['token'], 'fid-earlier');
+    });
+
+    test('a registration issued this launch is not replaced by the stored one',
+        () async {
+      FlutterSecureStorage.setMockInitialValues({
+        'push_registration_id': 'fid-earlier',
+      });
+      PushService.instance.debugSetRegistration('fid-now');
+
+      await PushService.instance.init();
+
+      expect(PushService.instance.signOutDevice?.token, 'fid-now');
+    });
+
+    test('nothing is named without a registration', () {
+      expect(PushService.instance.signOutDevice, isNull);
+    });
+  });
+
   group('while push is not live', () {
     setUp(() => PushService.debugPushLiveOverride = null);
 
@@ -77,6 +128,22 @@ void main() {
       await PushService.instance.init();
 
       expect(PushService.instance.debugPermissionRequests, 0);
+    });
+
+    test('a held registration is not named at sign-out', () {
+      PushService.instance.debugSetRegistration('fid-123');
+
+      expect(PushService.instance.signOutDevice, isNull);
+    });
+
+    test('init reads no stored registration', () async {
+      FlutterSecureStorage.setMockInitialValues({
+        'push_registration_id': 'fid-earlier',
+      });
+
+      await PushService.instance.init();
+
+      expect(PushService.instance.fcmToken, isNull);
     });
 
     test('a held registration is not sent to the backend', () async {

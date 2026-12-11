@@ -99,40 +99,13 @@ class AppLocalizationsPt extends AppLocalizations {
   String get settingsLanguageSystem => 'Padrão do sistema';
 
   @override
-  String get dashboardTotalInvoices => 'Total de faturas';
-
-  @override
   String get dashboardUpcoming => 'A vencer';
-
-  @override
-  String get dashboardForReview => 'Para revisão';
 
   @override
   String get dashboardOverdue => 'Vencidas';
 
   @override
-  String get dashboardOverdueOpen => 'Mostra as faturas vencidas';
-
-  @override
-  String get dashboardApproved => 'Aprovadas';
-
-  @override
-  String get dashboardAging => 'Idade das faturas';
-
-  @override
   String get dashboardTopVendors => 'Principais fornecedores';
-
-  @override
-  String get dashboardAgingCurrent => 'Em dia';
-
-  @override
-  String get dashboardAgingDays30 => '30 dias';
-
-  @override
-  String get dashboardAgingDays60 => '60 dias';
-
-  @override
-  String get dashboardAgingDays90plus => '90+';
 
   @override
   String get dashboardCachedBanner =>
@@ -145,9 +118,6 @@ class AppLocalizationsPt extends AppLocalizations {
   @override
   String get dashboardRefreshFailed =>
       'Não foi possível atualizar — estes são os últimos valores carregados. Toque em Tentar novamente.';
-
-  @override
-  String get dashboardNeedsAttention => 'Requer a sua atenção';
 
   @override
   String get dashboardOverview => 'Visão geral';
@@ -5661,6 +5631,236 @@ class AppLocalizationsPt extends AppLocalizations {
   String approvalsBadgePair(String first, String second) {
     return '$first, $second';
   }
+
+  @override
+  String get homeSectionNeedsYou => 'Precisa de si';
+
+  @override
+  String homeOverdueInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count faturas vencidas',
+      one: '1 fatura vencida',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeToApproveDetail => 'À espera da sua decisão';
+
+  @override
+  String get homeExceptionsDetail => 'Por resolver';
+
+  @override
+  String get homeOverdueDetail => 'Vencidas e ainda por pagar';
+
+  @override
+  String homeToApproveTotal(String amount) {
+    return '$amount no total';
+  }
+
+  @override
+  String homeToApproveTotalTwo(String first, String second) {
+    return '$first + $second no total';
+  }
+
+  @override
+  String homeToApproveTotalMore(int count, String first, String second) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$first + $second + mais $count moedas no total',
+      one: '$first + $second + mais 1 moeda no total',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeExceptionsAllBlocking(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Cada uma está a reter um pagamento',
+      one: 'Está a reter um pagamento',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeExceptionsSomeBlocking(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count estão a reter um pagamento',
+      one: '1 está a reter um pagamento',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeOverdueOldestDays(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'A mais antiga tem $days dias de atraso',
+      one: 'A mais antiga tem 1 dia de atraso',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeOverdueOnlyDays(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Tem $days dias de atraso',
+      one: 'Tem 1 dia de atraso',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeNothingNeedsYou => 'Neste momento nada precisa de si.';
+
+  @override
+  String get homeNeedsYouUnchecked =>
+      'Não foi possível verificar tudo. Deslize para baixo para atualizar.';
+
+  @override
+  String get homeSectionComingDue => 'A vencer';
+
+  @override
+  String get homeDueSoon => 'Vencem nos próximos 7 dias';
+
+  @override
+  String get homeSectionAging => 'O que deve, por antiguidade';
+
+  @override
+  String get homeAgingNotDue => 'Ainda não vencido';
+
+  @override
+  String get homeAgingDays1to30 => '1 a 30 dias de atraso';
+
+  @override
+  String get homeAgingDays31to60 => '31 a 60 dias de atraso';
+
+  @override
+  String get homeAgingDays61to90 => '61 a 90 dias de atraso';
+
+  @override
+  String get homeAgingOver90 => 'Mais de 90 dias de atraso';
+
+  @override
+  String homeAgingBarLabel(String bands) {
+    return 'O que deve, por antiguidade: $bands';
+  }
+
+  @override
+  String get homeAgingNothingOwed => 'Neste momento não há nada por pagar.';
+
+  @override
+  String get homeAllInvoices => 'Todas as faturas';
+
+  @override
+  String actionRowLabel(String title, String detail) {
+    return '$title, $detail';
+  }
+
+  @override
+  String totalRowLabel(String label, String count, String amount) {
+    return '$label, $count, $amount';
+  }
+
+  @override
+  String workspaceSwitchLabel(String name) {
+    return '$name, mudar de espaço de trabalho';
+  }
+
+  @override
+  String get workspaceSheetTitle => 'Os seus espaços de trabalho';
+
+  @override
+  String get workspaceCurrentLabel => 'Espaço de trabalho atual';
+
+  @override
+  String get workspaceOwnerBadge => 'Proprietário';
+
+  @override
+  String get workspaceLoadFailed =>
+      'Não foi possível carregar os seus espaços de trabalho.';
+
+  @override
+  String get workspaceEmpty => 'Não há espaços de trabalho para mostrar.';
+
+  @override
+  String get workspaceNoSignIn =>
+      'Não pode ser aberto a partir daqui: este espaço de trabalho não tem endereço de início de sessão.';
+
+  @override
+  String workspaceSwitchRowLabel(String name) {
+    return 'Mudar para $name';
+  }
+
+  @override
+  String workspaceSwitchConfirmTitle(String name) {
+    return 'Mudar para $name?';
+  }
+
+  @override
+  String workspaceSwitchConfirmBody(String current) {
+    return 'A sua sessão em $current será terminada neste telemóvel e, a seguir, ser-lhe-á pedido que inicie sessão no outro espaço de trabalho.';
+  }
+
+  @override
+  String get workspaceSwitchConfirmAction => 'Sair e mudar';
+
+  @override
+  String get workspaceLookupNote =>
+      'Falta um espaço de trabalho ou não sabe o nome? Podemos enviar a lista completa para o seu e-mail.';
+
+  @override
+  String get workspaceLookupLink =>
+      'Enviar-me os meus espaços de trabalho por e-mail';
+
+  @override
+  String get workspaceLookupHint => 'abre o site';
+
+  @override
+  String get workspaceLookupFailed => 'Não foi possível abrir o site.';
+
+  @override
+  String loginWrongWorkspace(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Este início de sessão pertence a estes espaços de trabalho:',
+      one: 'Este início de sessão pertence a este espaço de trabalho:',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get loginWrongWorkspaceHow =>
+      'Escreva a primeira parte do endereço de início de sessão no campo «Espaço de trabalho» acima e inicie sessão novamente.';
+
+  @override
+  String loginUseWorkspace(String name) {
+    return 'Usar $name';
+  }
+
+  @override
+  String get sessionMembershipEnded =>
+      'Já não é membro deste espaço de trabalho.';
+
+  @override
+  String get sessionAccountProofRequired =>
+      'Isto requer um início de sessão com a sua própria palavra-passe. Uma sessão do início de sessão único da sua empresa não o permite.';
+
+  @override
+  String loginWorkspaceFilled(String slug) {
+    return 'Espaço de trabalho definido como $slug';
+  }
 }
 
 /// The translations for Portuguese, as used in Brazil (`pt_BR`).
@@ -5755,40 +5955,13 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get settingsLanguageSystem => 'Padrão do sistema';
 
   @override
-  String get dashboardTotalInvoices => 'Total de faturas';
-
-  @override
   String get dashboardUpcoming => 'A vencer';
-
-  @override
-  String get dashboardForReview => 'Para revisão';
 
   @override
   String get dashboardOverdue => 'Vencidas';
 
   @override
-  String get dashboardOverdueOpen => 'Mostra as faturas vencidas';
-
-  @override
-  String get dashboardApproved => 'Aprovadas';
-
-  @override
-  String get dashboardAging => 'Idade das faturas';
-
-  @override
   String get dashboardTopVendors => 'Principais fornecedores';
-
-  @override
-  String get dashboardAgingCurrent => 'Em dia';
-
-  @override
-  String get dashboardAgingDays30 => '30 dias';
-
-  @override
-  String get dashboardAgingDays60 => '60 dias';
-
-  @override
-  String get dashboardAgingDays90plus => '90+';
 
   @override
   String get dashboardCachedBanner =>
@@ -5801,9 +5974,6 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get dashboardRefreshFailed =>
       'Não foi possível atualizar — estes são os últimos valores carregados. Toque em Tentar novamente.';
-
-  @override
-  String get dashboardNeedsAttention => 'Requer sua atenção';
 
   @override
   String get dashboardOverview => 'Visão geral';
@@ -11316,5 +11486,235 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String approvalsBadgePair(String first, String second) {
     return '$first, $second';
+  }
+
+  @override
+  String get homeSectionNeedsYou => 'Precisa de você';
+
+  @override
+  String homeOverdueInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count faturas vencidas',
+      one: '1 fatura vencida',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeToApproveDetail => 'Aguardando sua decisão';
+
+  @override
+  String get homeExceptionsDetail => 'Aguardando resolução';
+
+  @override
+  String get homeOverdueDetail => 'Vencidas e ainda não pagas';
+
+  @override
+  String homeToApproveTotal(String amount) {
+    return '$amount no total';
+  }
+
+  @override
+  String homeToApproveTotalTwo(String first, String second) {
+    return '$first + $second no total';
+  }
+
+  @override
+  String homeToApproveTotalMore(int count, String first, String second) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$first + $second + mais $count moedas no total',
+      one: '$first + $second + mais 1 moeda no total',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeExceptionsAllBlocking(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Cada uma está retendo um pagamento',
+      one: 'Está retendo um pagamento',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeExceptionsSomeBlocking(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count estão retendo um pagamento',
+      one: '1 está retendo um pagamento',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeOverdueOldestDays(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'A mais antiga está $days dias atrasada',
+      one: 'A mais antiga está 1 dia atrasada',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String homeOverdueOnlyDays(int days) {
+    String _temp0 = intl.Intl.pluralLogic(
+      days,
+      locale: localeName,
+      other: 'Está $days dias atrasada',
+      one: 'Está 1 dia atrasada',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeNothingNeedsYou => 'Nada precisa de você agora.';
+
+  @override
+  String get homeNeedsYouUnchecked =>
+      'Não foi possível verificar tudo. Deslize para baixo para atualizar.';
+
+  @override
+  String get homeSectionComingDue => 'A vencer';
+
+  @override
+  String get homeDueSoon => 'Vencem nos próximos 7 dias';
+
+  @override
+  String get homeSectionAging => 'O que você deve, por idade';
+
+  @override
+  String get homeAgingNotDue => 'Ainda não vencido';
+
+  @override
+  String get homeAgingDays1to30 => '1 a 30 dias de atraso';
+
+  @override
+  String get homeAgingDays31to60 => '31 a 60 dias de atraso';
+
+  @override
+  String get homeAgingDays61to90 => '61 a 90 dias de atraso';
+
+  @override
+  String get homeAgingOver90 => 'Mais de 90 dias de atraso';
+
+  @override
+  String homeAgingBarLabel(String bands) {
+    return 'O que você deve, por idade: $bands';
+  }
+
+  @override
+  String get homeAgingNothingOwed => 'Nada a pagar agora.';
+
+  @override
+  String get homeAllInvoices => 'Todas as faturas';
+
+  @override
+  String actionRowLabel(String title, String detail) {
+    return '$title, $detail';
+  }
+
+  @override
+  String totalRowLabel(String label, String count, String amount) {
+    return '$label, $count, $amount';
+  }
+
+  @override
+  String workspaceSwitchLabel(String name) {
+    return '$name, trocar de espaço de trabalho';
+  }
+
+  @override
+  String get workspaceSheetTitle => 'Seus espaços de trabalho';
+
+  @override
+  String get workspaceCurrentLabel => 'Espaço de trabalho atual';
+
+  @override
+  String get workspaceOwnerBadge => 'Proprietário';
+
+  @override
+  String get workspaceLoadFailed =>
+      'Não foi possível carregar seus espaços de trabalho.';
+
+  @override
+  String get workspaceEmpty => 'Não há espaços de trabalho para mostrar.';
+
+  @override
+  String get workspaceNoSignIn =>
+      'Não pode ser aberto por aqui: este espaço de trabalho não tem endereço de login.';
+
+  @override
+  String workspaceSwitchRowLabel(String name) {
+    return 'Trocar para $name';
+  }
+
+  @override
+  String workspaceSwitchConfirmTitle(String name) {
+    return 'Trocar para $name?';
+  }
+
+  @override
+  String workspaceSwitchConfirmBody(String current) {
+    return 'Você sairá de $current neste celular e depois fará login no outro espaço de trabalho.';
+  }
+
+  @override
+  String get workspaceSwitchConfirmAction => 'Sair e trocar';
+
+  @override
+  String get workspaceLookupNote =>
+      'Falta um espaço de trabalho ou não lembra o nome? Podemos enviar a lista completa para o seu e-mail.';
+
+  @override
+  String get workspaceLookupLink =>
+      'Enviar meus espaços de trabalho por e-mail';
+
+  @override
+  String get workspaceLookupHint => 'abre o site';
+
+  @override
+  String get workspaceLookupFailed => 'Não foi possível abrir o site.';
+
+  @override
+  String loginWrongWorkspace(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'Este login pertence a estes espaços de trabalho:',
+      one: 'Este login pertence a este espaço de trabalho:',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get loginWrongWorkspaceHow =>
+      'Digite a primeira parte do endereço de login no campo “Espaço de trabalho” acima e faça login novamente.';
+
+  @override
+  String loginUseWorkspace(String name) {
+    return 'Usar $name';
+  }
+
+  @override
+  String get sessionMembershipEnded =>
+      'Você não é mais membro deste espaço de trabalho.';
+
+  @override
+  String get sessionAccountProofRequired =>
+      'Isso exige um login com a sua própria senha. Uma sessão do login único da sua empresa não permite.';
+
+  @override
+  String loginWorkspaceFilled(String slug) {
+    return 'Espaço de trabalho definido como $slug';
   }
 }

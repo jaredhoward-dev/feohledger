@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import {
 	loginNoticeKey,
+	ACCOUNT_DELETED_LOGIN_PATH,
 	LEFT_WORKSPACE_LOGIN_PATH,
 	loginPathFor,
 	ownWorkspaceSignInUrl,
@@ -104,6 +105,12 @@ describe('the /login round trip', () => {
 	it('says the person left after leaving this workspace', () => {
 		expect(loginNoticeKey(new URL(`http://x${LEFT_WORKSPACE_LOGIN_PATH}`).searchParams)).toBe(
 			'auth.login.leftWorkspace'
+		);
+	});
+
+	it('says the account is gone after its owner deleted it', () => {
+		expect(loginNoticeKey(new URL(`http://x${ACCOUNT_DELETED_LOGIN_PATH}`).searchParams)).toBe(
+			'auth.login.accountDeleted'
 		);
 	});
 

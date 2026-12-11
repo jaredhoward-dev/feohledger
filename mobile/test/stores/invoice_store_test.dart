@@ -956,8 +956,11 @@ void main() {
       String? sentAwaiting;
       ApiClient().debugConfigure(
         client: MockClient((req) async {
-          sentStatus = req.url.queryParameters['status'];
-          sentAwaiting = req.url.queryParameters['awaiting_my_decision'];
+          // The list request; the queue's `/counts` read rides beside it.
+          if (req.url.path == '/api/invoices') {
+            sentStatus = req.url.queryParameters['status'];
+            sentAwaiting = req.url.queryParameters['awaiting_my_decision'];
+          }
           return _list([_invoiceJson('1', status: 'ready_for_review')]);
         }),
       );
@@ -1061,6 +1064,68 @@ void main() {
       expect(await store.approve('1'), isTrue);
 
       expect(store.pending, isEmpty);
+    });
+
+    test('reads the queue\'s count and money from /invoices/counts, keeps '
+        'them offline, and falls back to the list total without them',
+        () async {
+      String? countsAwaiting;
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.url.path == '/api/invoices/counts') {
+            countsAwaiting = req.url.queryParameters['awaiting_my_decision'];
+            return http.Response(
+              jsonEncode({
+                'counts': {'ready_for_review': 3},
+                'total': 3,
+                'totals': [
+                  {'currency': 'EUR', 'amount': 410.25, 'count': 1},
+                  {'currency': null, 'amount': 4310, 'count': 2},
+                ],
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            );
+          }
+          return _list([_invoiceJson('1', status: 'ready_for_review')]);
+        }),
+      );
+
+      await store.fetchPending();
+
+      expect(countsAwaiting, 'true');
+      expect(store.pendingTotal, 1);
+      expect(store.awaitingDecisionCount, 3);
+      expect(
+        store.pendingCounts!.totals!.map((t) => (t.currency, t.amount, t.count)),
+        [('EUR', '410.25', 1), (null, '4310.00', 2)],
+      );
+
+      // Offline: the cached queue comes back with its cached count.
+      ApiClient().debugConfigure(
+        client: MockClient((req) async => throw Exception('offline')),
+      );
+      await store.fetchPending();
+      expect(store.pendingFromCache, isTrue);
+      expect(store.awaitingDecisionCount, 3);
+      expect(store.pendingCounts!.totals, hasLength(2));
+
+      // A backend without the route: the list's own total, no money.
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.url.path == '/api/invoices/counts') {
+            return http.Response('not found', 404);
+          }
+          return _list([
+            _invoiceJson('1', status: 'ready_for_review'),
+            _invoiceJson('2', status: 'ready_for_review'),
+          ]);
+        }),
+      );
+      await store.fetchPending();
+      expect(store.pendingCounts, isNull);
+      expect(store.awaitingDecisionCount, 2);
+      expect(store.pendingLoadError, isNull);
     });
 
     test('a superseded pending fetch never clobbers a newer one', () async {

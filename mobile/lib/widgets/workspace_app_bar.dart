@@ -3,7 +3,9 @@ import 'package:material_ui/material_ui.dart';
 import 'package:feohledger_mobile/config.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/stores/org_currency_store.dart';
+import 'package:feohledger_mobile/stores/workspace_store.dart';
 import 'package:feohledger_mobile/widgets/notification_bell.dart';
+import 'package:feohledger_mobile/widgets/workspace_switcher_sheet.dart';
 
 /// The app bar of every bottom-tab root: the workspace's round initial, the
 /// workspace name as the title, then the screen's own [actions], then the
@@ -20,8 +22,12 @@ import 'package:feohledger_mobile/widgets/notification_bell.dart';
 /// blank title beside a "?". The avatar's letter follows whichever is shown.
 /// The bar itself starts no read.
 ///
-/// The title is not tappable and shows no dropdown arrow: there is no
-/// workspace switcher yet, and a control that does nothing is a dead end.
+/// When the account belongs to more than one workspace
+/// ([WorkspaceStore.canSwitch], from the session's one read of the list) the
+/// title is a button with a dropdown arrow that opens the workspace switcher
+/// ([showWorkspaceSwitcherSheet]). With one workspace, and until the list has
+/// loaded, it is plain text with no arrow: a control that does nothing is a
+/// dead end.
 ///
 /// A screen PUSHED as a route keeps a plain [AppBar] with its own title and
 /// back arrow; this bar is for the tab roots only, so it never implies a
@@ -61,14 +67,18 @@ class WorkspaceAppBar extends StatelessWidget implements PreferredSizeWidget {
     return AppBar(
       key: const ValueKey('workspace-app-bar'),
       automaticallyImplyLeading: false,
-      // Rebuilds the title alone when the display name lands or the session
-      // ends.
+      // Rebuilds the title alone when the display name or the workspace list
+      // lands, or the session ends.
       title: ListenableBuilder(
-        listenable: OrgCurrencyStore.instance,
+        listenable: Listenable.merge([
+          OrgCurrencyStore.instance,
+          WorkspaceStore.instance,
+        ]),
         builder: (context, _) {
-          final name =
-              workspaceName ?? AppLocalizations.of(context).shellAppName;
-          return Row(
+          final l = AppLocalizations.of(context);
+          final name = workspaceName ?? l.shellAppName;
+          final canSwitch = WorkspaceStore.instance.canSwitch;
+          final title = Row(
             children: [
               // The letter repeats the name beside it, so it is not announced.
               ExcludeSemantics(
@@ -87,7 +97,31 @@ class WorkspaceAppBar extends StatelessWidget implements PreferredSizeWidget {
                   overflow: TextOverflow.ellipsis,
                 ),
               ),
+              if (canSwitch)
+                const Icon(
+                  Icons.arrow_drop_down,
+                  key: ValueKey('workspace-switch-arrow'),
+                ),
             ],
+          );
+          if (!canSwitch) return title;
+          void open() => showWorkspaceSwitcherSheet(context);
+          // One node: the name, what a tap does, the button role, the tap.
+          return Semantics(
+            container: true,
+            button: true,
+            label: l.workspaceSwitchLabel(name),
+            excludeSemantics: true,
+            onTap: open,
+            child: InkWell(
+              key: const ValueKey('workspace-switcher'),
+              onTap: open,
+              borderRadius: BorderRadius.circular(8),
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(minHeight: 48),
+                child: title,
+              ),
+            ),
           );
         },
       ),

@@ -929,31 +929,77 @@ async def test_a_partner_gives_money_roles_only_in_workspaces_it_created(
 async def test_removal_does_not_wake_a_delegation_set_for_another_workspace(
     realdb, session_redis, cleanup
 ):
+    """An out-of-office belongs to one membership (#614 Phase 5): removing the
+    person from `b` takes b's delegation with the membership, clears every
+    delegation in `b` that named them, and leaves what they set in `a` exactly
+    as it was. Nothing chosen in one workspace ever routes the other's work."""
+    from app.services.delegation import eligible_delegate_of
+
     a, b = realdb.info("a"), realdb.info("b")
     user_id = b.users["ap_clerk"]
+    until = datetime.now(UTC) + timedelta(days=5)
+    membership_a = await _join(realdb, user_id, a.org_id)
+
+    def _of(uid, org_id):
+        return Membership.user_id == uid, Membership.organization_id == org_id
+
     async with realdb.control_sessionmaker()() as s:
+        # Their own out-of-office in each workspace, each to that workspace's
+        # approver, and a b colleague who named THEM as delegate.
         await s.execute(
-            update(User)
-            .where(User.id == user_id)
-            .values(
-                delegate_to_id=b.users["ap_manager"],
-                delegate_until=datetime.now(UTC) + timedelta(days=5),
-            )
+            update(Membership)
+            .where(*_of(user_id, b.org_id))
+            .values(delegate_to_id=b.users["ap_manager"], delegate_until=until)
+        )
+        await s.execute(
+            update(Membership)
+            .where(Membership.id == membership_a)
+            .values(delegate_to_id=a.users["ap_manager"], delegate_until=until)
+        )
+        await s.execute(
+            update(Membership)
+            .where(*_of(b.users["cfo"], b.org_id))
+            .values(delegate_to_id=user_id, delegate_until=until)
         )
         await s.commit()
-    await _join(realdb, user_id, a.org_id)
-    # Removed from b, its home: sole again, in a.
-    async with realdb.client(key="b", role="admin") as c:
-        assert (await c.delete(f"/api/admin/users/{user_id}")).status_code == 204
-    async with realdb.control_sessionmaker()() as s:
-        account = await s.get(User, user_id)
-        assert account.delegate_to_id is None and account.delegate_until is None
-        assert account.organization_id == a.org_id
-    # Back to its home in b for the harness.
-    async with realdb.control_sessionmaker()() as s:
-        await s.execute(delete(Membership).where(Membership.user_id == user_id))
-        await s.commit()
-    await _join(realdb, user_id, b.org_id)
+    try:
+        # Removed from b, its home: sole again, in a.
+        async with realdb.client(key="b", role="admin") as c:
+            assert (await c.delete(f"/api/admin/users/{user_id}")).status_code == 204
+        async with realdb.control_sessionmaker()() as s:
+            account = await s.get(User, user_id)
+            assert account.organization_id == a.org_id
+            # b: the membership is gone, and so is the cfo's pointer at them.
+            assert (
+                await s.execute(select(Membership.id).where(*_of(user_id, b.org_id)))
+            ).first() is None
+            named = (
+                await s.execute(
+                    select(Membership.delegate_to_id, Membership.delegate_until).where(
+                        *_of(b.users["cfo"], b.org_id)
+                    )
+                )
+            ).one()
+            assert named == (None, None)
+            assert await eligible_delegate_of(user_id, s, b.org_id) is None
+            # a: untouched, and it names a's approver, never b's.
+            kept = await s.get(Membership, membership_a)
+            assert kept.delegate_to_id == a.users["ap_manager"]
+            assert kept.delegate_until == until
+            followed = await eligible_delegate_of(user_id, s, a.org_id)
+            assert followed is not None and followed.id == a.users["ap_manager"]
+    finally:
+        # Back to its home in b for the harness.
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(Membership).where(Membership.user_id == user_id))
+            await s.execute(
+                update(Membership)
+                .where(*_of(b.users["cfo"], b.org_id))
+                .values(delegate_to_id=None, delegate_until=None)
+            )
+            await s.execute(update(User).where(User.id == user_id).values(organization_id=b.org_id))
+            await s.commit()
+        await _join(realdb, user_id, b.org_id)
 
 
 async def test_bulk_delete_withdraws_invitations_and_ends_only_shared_memberships(
@@ -1551,35 +1597,66 @@ async def test_a_partner_may_grant_admin_in_a_workspace_it_created(
 
 async def test_partner_members_listing_is_admin_only_and_own_workspace_only(realdb, cleanup):
     """Item 12."""
+    from tests.members import add_member
     from tests.partner_capability_helpers import granted_partner
 
     a, b = realdb.info("a"), realdb.info("b")
-    async with realdb.client(key="a", role="admin") as c:
-        assert (await c.get("/api/partner/members")).status_code == 403  # not a partner
-    async with granted_partner(realdb, "a"):
+    # Two people of a's who are NOT active members: one whose account is
+    # switched off while the membership still stands, one whom a removed.
+    not_members = {"off": uuid.uuid4(), "removed": uuid.uuid4()}
+    async with realdb.control_sessionmaker()() as s:
+        for kind, user_id in not_members.items():
+            user = User(
+                id=user_id,
+                email=f"partner-roster-{kind}-{user_id.hex[:8]}@example.test",
+                full_name=f"Roster {kind}",
+                hashed_password=None,
+                is_active=kind != "off",
+                organization_id=a.org_id,
+                must_change_password=False,
+            )
+            s.add(user)
+            await s.flush()
+            await add_member(s, user, is_active=kind != "removed")
+        await s.commit()
+    try:
         async with realdb.client(key="a", role="admin") as c:
-            r = await c.get("/api/partner/members")
-            assert r.status_code == 200
-            ids = {m["id"] for m in r.json()}
-            # Exactly a's active members: the seeded ones, plus any other test
-            # in the slot left there, and nobody else.
-            async with realdb.control_sessionmaker()() as s:
-                members_of_a = {
-                    str(u)
-                    for u in (
-                        await s.execute(
-                            select(Membership.user_id).where(
-                                Membership.organization_id == a.org_id,
-                                Membership.is_active.is_(True),
+            assert (await c.get("/api/partner/members")).status_code == 403  # not a partner
+        async with granted_partner(realdb, "a"):
+            async with realdb.client(key="a", role="admin") as c:
+                r = await c.get("/api/partner/members")
+                assert r.status_code == 200
+                ids = {m["id"] for m in r.json()}
+                # Exactly a's active members: the seeded ones, plus any other
+                # test in the slot left there, and nobody else. Active is the
+                # membership in force AND the account switched on
+                # (`services/memberships.members_query`); counting by the
+                # membership alone made this depend on what ran before it.
+                async with realdb.control_sessionmaker()() as s:
+                    members_of_a = {
+                        str(u)
+                        for u in (
+                            await s.execute(
+                                select(Membership.user_id)
+                                .join(User, User.id == Membership.user_id)
+                                .where(
+                                    Membership.organization_id == a.org_id,
+                                    Membership.is_active.is_(True),
+                                    User.is_active.is_(True),
+                                )
                             )
-                        )
-                    ).scalars()
-                }
-            assert ids == members_of_a
-            assert {str(u) for u in a.users.values()} <= ids
-            assert not ids & {str(u) for u in b.users.values()}
-        async with realdb.client(key="a", role="ap_clerk") as c:
-            assert (await c.get("/api/partner/members")).status_code == 403
+                        ).scalars()
+                    }
+                assert ids == members_of_a
+                assert {str(u) for u in a.users.values()} <= ids
+                assert not ids & {str(u) for u in b.users.values()}
+                assert not ids & {str(u) for u in not_members.values()}
+            async with realdb.client(key="a", role="ap_clerk") as c:
+                assert (await c.get("/api/partner/members")).status_code == 403
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(User).where(User.id.in_(list(not_members.values()))))
+            await s.commit()
 
 
 async def test_detach_ends_the_memberships_its_staff_joined_through_it(
@@ -1746,7 +1823,9 @@ async def test_policy_of_the_joined_workspace_applies_on_its_own_page(
     realdb, monkeypatch, links, session_redis, cleanup
 ):
     """Item 17: once joined, a sign-in on a's page meets a's requirements
-    (here, MFA required by the workspace), and b's sign-in is unchanged."""
+    (here, MFA required by the workspace). A second factor is asked of the
+    ACCOUNT, so b's page asks for it too (decisions §768); someone only b
+    has is still let in by the password."""
     from app.config import settings as app_settings
 
     a, b = realdb.info("a"), realdb.info("b")
@@ -1763,9 +1842,15 @@ async def test_policy_of_the_joined_workspace_applies_on_its_own_page(
             on_a = await c.post("/api/auth/login", json=creds)
         async with realdb.client(key="b", role=None) as c:
             on_b = await c.post("/api/auth/login", json=creds)
-        assert on_a.status_code == 200 and "mfa_challenge_token" in on_a.json()
-        assert "access_token" not in on_a.json()
-        assert on_b.status_code == 200 and "access_token" in on_b.json()
+        async with realdb.client(key="b", role=None) as c:
+            only_b = await c.post(
+                "/api/auth/login",
+                json={"email": realdb.email("b", "ap_manager"), "password": PASSWORD},
+            )
+        for joined in (on_a, on_b):
+            assert joined.status_code == 200 and "mfa_challenge_token" in joined.json()
+            assert "access_token" not in joined.json()
+        assert only_b.status_code == 200 and "access_token" in only_b.json()
     finally:
         async with realdb.control_sessionmaker()() as s:
             org_a = await s.get(Organization, a.org_id)

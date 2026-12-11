@@ -39,16 +39,36 @@ not: a workspace deletion sweeps memberships explicitly
 rule as the other control-plane tables. ``invited_by_id`` is set NULL when the
 inviter's account goes: it is a record, not a dependency.
 
-Mirrored exactly by migrations 0169, 0171, 0173 and 0175 so a ``create_all`` control plane and a
-migrated one match (``tests/test_schema_build_parity.py``).
+Per-membership settings (#614 Phase 5, migration 0178, decisions §724,
+§725, §727): ``notification_prefs``, ``device_tokens`` and the
+out-of-office delegation (``delegate_to_id`` / ``delegate_until``) are this
+MEMBERSHIP's, not the account's. A person mutes, registers a phone and goes
+out of office in one workspace at a time. Ending the membership ends them:
+``_stamp_end`` below drops the device registrations and the delegation when
+the workspace deactivates the membership, and ``_end_delegations_to_ended``
+clears every delegation in that workspace that names the person, so a later
+reactivation cannot wake one.
+
+Mirrored exactly by migrations 0169, 0171, 0173, 0175 and 0178 so a
+``create_all`` control plane and a migrated one match (``tests/test_schema_build_parity.py``).
 """
 
 import uuid
 from datetime import UTC, datetime
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, String, UniqueConstraint, func, text
-from sqlalchemy.dialects.postgresql import UUID
-from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
+from sqlalchemy import (
+    Boolean,
+    DateTime,
+    ForeignKey,
+    String,
+    UniqueConstraint,
+    event,
+    func,
+    inspect,
+    text,
+)
+from sqlalchemy.dialects.postgresql import JSONB, UUID
+from sqlalchemy.orm import Mapped, Session, mapped_column, relationship, validates
 
 from app.models.base import Base
 
@@ -119,6 +139,33 @@ class Membership(Base):
     # independent (an IdP the workspace's own people configured); cleared
     # when that IdP reactivates them.
     idp_deactivated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # This person's notification preferences IN THIS WORKSPACE. Shape: a map
+    # of event_type -> {"email": bool, "in_app": bool}; `{}` means "use the
+    # defaults" (all channels on, `notification_dispatch.resolve_prefs`).
+    # Muting approvals here leaves them on in the person's other workspaces
+    # (decisions §724).
+    notification_prefs: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    # Push device registrations for THIS membership, one per platform:
+    # {"ios": {"token": "...", "updated_at": "<iso8601>"}, "android": {...}}.
+    # A phone registers for the membership it is signed in to, and a push for
+    # this workspace goes only to these (decisions §725). Written by
+    # `POST` / `DELETE /api/notifications/device-token`; the dispatcher's push
+    # leg reads it and drops an entry the provider reports unregistered.
+    device_tokens: Mapped[dict] = mapped_column(
+        JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    # Out-of-office delegation IN THIS WORKSPACE: while `delegate_until` is in
+    # the future, approvals assigned to this person here route to the account
+    # `delegate_to_id`, who must be an active member of this same workspace
+    # able to approve in it (`services/delegation`, re-read at every use).
+    # An account id, not a foreign key: the workspace is this row's own, so
+    # the pair (this workspace, that account) names one membership, and the
+    # audit trail and the API have always carried the account id
+    # (decisions §727).
+    delegate_to_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    delegate_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     @validates("is_active")
     def _stamp_end(self, _key, value):
@@ -127,8 +174,17 @@ class Membership(Base):
         # re-review N11).
         if value:
             self.ended_at = None
-        elif self.is_active is not False or self.ended_at is None:
-            self.ended_at = datetime.now(UTC)
+        else:
+            if self.is_active is not False or self.ended_at is None:
+                self.ended_at = datetime.now(UTC)
+            # An ended membership receives no push and routes no approvals:
+            # its phones are unregistered and its out-of-office is over. The
+            # preferences stay, for a reactivation (decisions §725,
+            # §727). Every path that ends a membership sets this
+            # attribute, so this is the one place it has to be done.
+            self.device_tokens = {}
+            self.delegate_to_id = None
+            self.delegate_until = None
         return value
 
     # The account (Phase 2): loaded with the membership by the auth resolver.
@@ -142,6 +198,69 @@ class Membership(Base):
     def roles_in_force(self) -> list["Role"]:  # noqa: F821
         """See :func:`roles_in_force`."""
         return roles_in_force(self)
+
+
+@event.listens_for(Session, "before_flush")
+def _end_delegations_to_ended(session, _flush_context, _instances) -> None:
+    """When a membership is ended, clear every out-of-office delegation in
+    that workspace that names its account (decisions §727).
+
+    A delegate who is not an active member is never followed
+    (``services/delegation.is_eligible_delegate``, read at every use), so
+    this changes nothing while they are gone. It is for what happens next:
+    a reactivation would otherwise wake a delegation that had been inert,
+    handing approvals to someone re-added for another reason. Here rather
+    than at each call site because a dozen paths end a membership by
+    setting ``is_active`` (admin, SCIM, partner staff, leaving), and the
+    attribute is what they share. A row DELETED outright is handled by
+    ``services/memberships.remove_membership``.
+    """
+    ended = [
+        obj
+        for obj in session.dirty
+        if isinstance(obj, Membership)
+        and inspect(obj).attrs.is_active.history.has_changes()
+        and obj.is_active is False
+    ]
+    if not ended:
+        return
+    from app.services.delegation import (
+        clear_delegations_naming_stmt,
+        delegations_lock_stmt,
+        queue_delegate_ended_audits,
+    )
+
+    table = Membership.__table__
+    # Workspace order, so two flushes ending members of the same workspaces
+    # take the advisory locks the same way round.
+    for membership in sorted(ended, key=lambda m: str(m.organization_id)):
+        # Before any row is written: a delegation being set in this workspace
+        # right now either commits first (and is cleared below, on a fresh
+        # snapshot) or waits and finds this membership ended
+        # (`services/delegation`, the note above `delegations_lock_stmt`).
+        session.execute(delegations_lock_stmt(membership.organization_id))
+        # The ended row's own settings, in the database and not only on the
+        # object: the validator cleared what THIS session had loaded, and a
+        # device or delegation committed since by the person's own request
+        # would otherwise outlive the membership.
+        session.execute(
+            table.update()
+            .where(table.c.id == membership.id)
+            .values(device_tokens={}, delegate_to_id=None, delegate_until=None)
+        )
+        # Core UPDATEs: a delegator's row already loaded in this session
+        # keeps its old value in memory until refreshed, which no caller that
+        # ends a membership goes on to read.
+        delegators = (
+            session.execute(
+                clear_delegations_naming_stmt(membership.organization_id, membership.user_id)
+            )
+            .scalars()
+            .all()
+        )
+        queue_delegate_ended_audits(
+            session, membership.organization_id, membership.user_id, delegators
+        )
 
 
 def roles_in_force(membership) -> list:

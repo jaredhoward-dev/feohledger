@@ -7,7 +7,6 @@
 	import SensitiveStepUpDialog from '#lib/components/ui/SensitiveStepUpDialog.svelte';
 	import ConsentBanner from '#lib/components/ConsentBanner.svelte';
 	import AccountLoadState from '#lib/components/layout/AccountLoadState.svelte';
-	import LegalAcceptStep from '#lib/components/layout/LegalAcceptStep.svelte';
 	import SessionExpiryDialog from '#lib/components/layout/SessionExpiryDialog.svelte';
 	import { sessionKeeper } from '#lib/stores/sessionKeeper.svelte.ts';
 	import { sidebar } from '#lib/stores/sidebar.svelte.ts';
@@ -326,7 +325,22 @@
 	<!-- The Terms / Privacy re-prompt (decisions §497): in the shell's place,
 	     so no page behind it mounts or fetches. The URL is untouched, so
 	     accepting renders the page the user asked for. -->
-	<LegalAcceptStep onaccept={() => auth.acceptLegal()} onlogout={() => auth.logout()} />
+	<!-- A lazy chunk: the step shows once per Terms / Privacy version, and
+	     every other page load paid for it in the shell (web bundle budget,
+	     2026-12-10). Nothing renders in its place while the chunk is in flight,
+	     as nothing behind the step may. -->
+	{#await import('#lib/components/layout/LegalAcceptStep.svelte') then { default: LegalAcceptStep }}
+		<LegalAcceptStep onaccept={() => auth.acceptLegal()} onlogout={() => auth.logout()} />
+	{:catch}
+		<!-- The chunk did not arrive (offline, or a deploy since this tab
+		     loaded): never a blank page with no way out. Retry reloads, which
+		     also picks up the new build. -->
+		<AccountLoadState
+			status="error"
+			onretry={() => window.location.reload()}
+			onlogout={() => auth.logout()}
+		/>
+	{/await}
 {:else if auth.loggedIn && auth.user && !auth.user.must_change_password}
 	<div class="app-shell">
 		<!-- WCAG 2.4.1 Bypass Blocks: first focusable element jumps past the

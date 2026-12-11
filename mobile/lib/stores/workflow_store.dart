@@ -3,6 +3,7 @@ import 'package:flutter/foundation.dart';
 import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/api/endpoints.dart';
 import 'package:feohledger_mobile/models/workflow.dart';
+import 'package:feohledger_mobile/utils/sequenced_fetch.dart';
 
 /// Read-only workflow-definition list. Mirrors the admin stores
 /// (`AdminUserStore` / `OrgSettingsStore`): an in-memory singleton that loads
@@ -10,7 +11,7 @@ import 'package:feohledger_mobile/models/workflow.dart';
 /// offline-cached — workflow definitions are a privileged admin read, not an
 /// operational list a clerk needs on a plane. There are no mutators: the
 /// no-code builder stays on the web.
-class WorkflowStore extends ChangeNotifier {
+class WorkflowStore extends ChangeNotifier with SequencedFetch {
   static final WorkflowStore instance = WorkflowStore._();
   WorkflowStore._();
 
@@ -30,20 +31,25 @@ class WorkflowStore extends ChangeNotifier {
     _workflows = [];
     _loading = false;
     _error = null;
+    // A read still in flight belongs to the session that just ended.
+    debugResetSequence();
   }
 
   Future<void> fetch() async {
+    final token = nextRequestToken();
     _loading = true;
     _error = null;
     notifyListeners();
     try {
-      _workflows = await WorkflowApi.list();
+      final workflows = await WorkflowApi.list();
+      if (!isCurrentRequest(token)) return;
+      _workflows = workflows;
       _error = null;
     } catch (e) {
+      if (!isCurrentRequest(token)) return;
       _error = describeApiError(e);
-    } finally {
-      _loading = false;
-      notifyListeners();
     }
+    _loading = false;
+    notifyListeners();
   }
 }

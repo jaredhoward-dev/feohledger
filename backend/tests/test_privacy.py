@@ -106,6 +106,18 @@ async def _seed_vendor_with_records(tenant_mk, org_id, *, with_portal=True):
     return vendor_id, vendor_user_id, invoice_id
 
 
+async def _membership_settings(session, user_id, column: str):
+    """One per-membership setting of a sole-membership account (the push
+    devices, preferences and out-of-office moved off ``users``, migration 0178)."""
+    from app.models.membership import Membership
+
+    return (
+        await session.execute(
+            select(getattr(Membership, column)).where(Membership.user_id == user_id)
+        )
+    ).scalar_one()
+
+
 def _assert_record_counts_cover(body: dict) -> None:
     """``record_counts`` names every countable section of the bundle, exactly.
 
@@ -186,14 +198,17 @@ async def test_dsar_user_bundle_includes_device_registrations_and_locale(realdb)
                 is_active=True,
                 organization_id=org_id,
                 must_change_password=False,
-                device_tokens={
-                    "android": {"token": "fcm-secret-handle", "updated_at": "2026-02-03T04:05:06"}
-                },
                 locale="fr",
             )
         )
         await s.flush()
-        await add_member(s, await s.get(User, target_id))
+        await add_member(
+            s,
+            await s.get(User, target_id),
+            device_tokens={
+                "android": {"token": "fcm-secret-handle", "updated_at": "2026-02-03T04:05:06"}
+            },
+        )
         await s.commit()
     try:
         async with realdb.client(key="a", role="admin") as c:
@@ -202,7 +217,10 @@ async def test_dsar_user_bundle_includes_device_registrations_and_locale(realdb)
             )
         assert resp.status_code == 200, resp.text
         data = resp.json()["data"]
-        assert data["profile"]["locale"] == "fr"
+        # The email language is the ACCOUNT's, one for every workspace the
+        # person belongs to: it is in their own export, not a workspace's
+        # (decisions §730; `test_privacy_two_workspaces.py`).
+        assert "locale" not in data["profile"]
         devices = data["push_devices"]
         assert [d["platform"] for d in devices] == ["android"]
         assert devices[0]["registered_at"] == "2026-02-03T04:05:06"
@@ -487,16 +505,19 @@ async def test_erasure_user_redacts_pii(realdb):
                 is_active=True,
                 organization_id=org_id,
                 must_change_password=False,
-                # A registered phone: a push token is a persistent identifier
-                # of the subject's own device (Art. 4(1) "online identifier").
-                device_tokens={
-                    "ios": {"token": "fcm-token-of-erase-me", "updated_at": "2026-01-01T00:00:00"}
-                },
                 locale="de",
             )
         )
         await s.flush()
-        await add_member(s, await s.get(User, target_id))
+        # A registered phone: a push token is a persistent identifier
+        # of the subject's own device (Art. 4(1) "online identifier").
+        await add_member(
+            s,
+            await s.get(User, target_id),
+            device_tokens={
+                "ios": {"token": "fcm-token-of-erase-me", "updated_at": "2026-01-01T00:00:00"}
+            },
+        )
         await s.commit()
 
     try:
@@ -523,7 +544,7 @@ async def test_erasure_user_redacts_pii(realdb):
             # The device identifier goes too — nothing in the money trail
             # needs it, and a future push sender must never reach the erased
             # person's phone. Locale is a preference of a person who is gone.
-            assert u.device_tokens == {}
+            assert await _membership_settings(s, target_id, "device_tokens") == {}
             assert u.locale is None
             # Identity preserved for the audit/financial link.
             assert u.organization_id == org_id
@@ -553,11 +574,14 @@ async def test_erasure_rerun_reaches_a_device_registration_left_by_an_older_eras
                 is_active=False,
                 organization_id=org_id,
                 must_change_password=False,
-                device_tokens={"ios": {"token": "left-behind", "updated_at": "2026-01-01"}},
             )
         )
         await s.flush()
-        await add_member(s, await s.get(User, target_id))
+        await add_member(
+            s,
+            await s.get(User, target_id),
+            device_tokens={"ios": {"token": "left-behind", "updated_at": "2026-01-01"}},
+        )
         await s.commit()
     try:
         async with realdb.client(key="a", role="admin") as c:
@@ -573,7 +597,7 @@ async def test_erasure_rerun_reaches_a_device_registration_left_by_an_older_eras
         assert first.json()["status"] == "completed"
         assert again.json()["status"] == "noop"
         async with ctrl_mk() as s:
-            assert (await s.get(User, target_id)).device_tokens == {}
+            assert await _membership_settings(s, target_id, "device_tokens") == {}
     finally:
         async with ctrl_mk() as s:
             await s.execute(User.__table__.delete().where(User.id == target_id))
@@ -960,7 +984,7 @@ async def test_dsar_user_bundle_returns_activity_content_not_only_counts(realdb)
     assert data["documents"]["total"] == 0
 
 
-async def test_dsar_user_bundle_lists_passkeys_without_the_credential_material(realdb):
+async def test_dsar_user_bundle_carries_no_passkey_of_the_account(realdb):
     from app.models.webauthn_credential import WebAuthnCredential
 
     ctrl_mk = realdb.control_sessionmaker()
@@ -987,15 +1011,18 @@ async def test_dsar_user_bundle_lists_passkeys_without_the_credential_material(r
                 json={"subject_type": "user", "identifier": realdb.email("a")},
             )
         assert resp.status_code == 200, resp.text
-        passkeys = resp.json()["data"]["passkeys"]
-        assert len(passkeys) == 1
-        assert passkeys[0]["name"] == "MacBook Touch ID"
-        assert passkeys[0]["rp_id"] == "acme.localhost"
-        # Authenticator material is withheld — it identifies the subject's
-        # physical device and adds nothing they cannot see in the security UI.
-        assert "credential_id" not in passkeys[0]
-        assert "public_key" not in passkeys[0]
+        data = resp.json()["data"]
+        # How a person signs in belongs to their account, not to a workspace:
+        # the workspace's export carries no passkey, not its name, not its
+        # host and not a count (decisions §730). The person's own export
+        # lists them (`test_privacy_two_workspaces.py`).
+        assert "passkeys" not in data
+        assert "passkeys" not in resp.json()["record_counts"]
+        assert "MacBook Touch ID" not in resp.text
+        assert "acme.localhost" not in resp.text
         assert "PUBLIC-KEY-MATERIAL" not in resp.text
+        # Said in every export, so its presence says nothing about the account.
+        assert "Download my data" in data["account_level_data"]
     finally:
         async with ctrl_mk() as s:
             await s.execute(
@@ -1229,7 +1256,11 @@ async def test_erasure_user_deletes_passkeys_and_revokes_sessions(realdb, monkey
             )
         assert resp.status_code == 200, resp.text
         body = resp.json()
-        assert body["passkeys_deleted"] == 1
+        # The passkey is deleted (below), and the workspace is not told how
+        # many the person had: that is a fact about their account
+        # (decisions §732).
+        assert body["passkeys_deleted"] == 0
+        assert "passkeys_deleted" not in body["record_counts"]
         assert body["sessions_revoked"] == 2
         assert revoked_for == [target_id]
 
@@ -1924,7 +1955,7 @@ async def test_dsar_user_audit_events_carry_the_subjects_own_ip(realdb):
     assert "not exported" not in resp.text
 
 
-async def test_erasure_user_clears_notifications_chat_name_and_prefs_keeps_delegation(
+async def test_erasure_user_clears_notifications_chat_name_prefs_and_out_of_office(
     realdb, monkeypatch
 ):
     """Employee erasure deletes their in-app notifications, clears the display
@@ -1960,13 +1991,16 @@ async def test_erasure_user_clears_notifications_chat_name_and_prefs_keeps_deleg
                 is_active=True,
                 organization_id=org_id,
                 must_change_password=False,
-                notification_prefs={"invoice_assigned": {"email": False}},
-                delegate_to_id=delegate_id,
-                delegate_until=until,
             )
         )
         await s.flush()
-        await add_member(s, await s.get(User, target_id))
+        await add_member(
+            s,
+            await s.get(User, target_id),
+            notification_prefs={"invoice_assigned": {"email": False}},
+            delegate_to_id=delegate_id,
+            delegate_until=until,
+        )
         await s.commit()
     _, _, invoice_id = await _seed_vendor_with_records(tenant_mk, org_id, with_portal=False)
     msg_id, notif_id, other_notif_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
@@ -2023,10 +2057,12 @@ async def test_erasure_user_clears_notifications_chat_name_and_prefs_keeps_deleg
             assert msg.body == "Paying this Friday."
             assert msg.author_user_id == target_id
         async with ctrl_mk() as s:
-            user = await s.get(User, target_id)
-            assert user.notification_prefs == {}
-            assert user.delegate_to_id == delegate_id
-            assert user.delegate_until == until
+            assert await _membership_settings(s, target_id, "notification_prefs") == {}
+            # Their own out-of-office ends with them (decisions §754): nothing
+            # in flight is left for it to route, since an approval still
+            # waiting on them would have held the erasure.
+            assert await _membership_settings(s, target_id, "delegate_to_id") is None
+            assert await _membership_settings(s, target_id, "delegate_until") is None
     finally:
         async with tenant_mk() as s:
             await s.execute(

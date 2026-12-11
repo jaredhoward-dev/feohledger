@@ -147,6 +147,7 @@ void main() {
           'current': 100,
           'days_30': 200,
           'days_60': 300,
+          'days_90': 350,
           'days_90_plus': 400,
         },
         'monthly_trend': [
@@ -170,6 +171,8 @@ void main() {
       expect(data.aging.current, 100.0);
       expect(data.aging.thirtyDays, 200.0);
       expect(data.aging.sixtyDays, 300.0);
+      // 61 to 90 days: read, not dropped between the 60 and 90+ bands.
+      expect(data.aging.ninetyDays, 350.0);
       expect(data.aging.ninetyPlus, 400.0);
 
       expect(data.trends, hasLength(1));
@@ -200,11 +203,13 @@ void main() {
           'current': 1,
           '30_days': 2,
           '60_days': 3,
+          '90_days': 5,
           '90_plus': 4,
         },
       });
       expect(data.aging.thirtyDays, 2.0);
       expect(data.aging.sixtyDays, 3.0);
+      expect(data.aging.ninetyDays, 5.0);
       expect(data.aging.ninetyPlus, 4.0);
     });
 

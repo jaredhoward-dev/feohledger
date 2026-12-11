@@ -55,6 +55,7 @@ from app.api.organization import _resolve_brand
 from app.api.refusals import EMAIL_CHECK_THROTTLED_DETAIL, coded_refusal
 from app.api.set_password_links import (
     link_expires_at,
+    link_unavailable,
     mint_employee_link,
     require_link_base,
     send_set_password_email,
@@ -74,7 +75,13 @@ from app.schemas.organization import BrandConfig
 from app.services import email_budget, membership_invitations, partner_staff, workspace_owner
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.billing.entitlements import live_plan_codes
-from app.services.memberships import list_members, load_member, membership_in
+from app.services.email_adapters import EmailMessage
+from app.services.memberships import (
+    list_members,
+    load_member,
+    membership_count_any_state,
+    membership_in,
+)
 from app.services.partner_capability import child_limit_reached, effective_child_limit
 from app.services.partner_link_notices import (
     notify_partner_admins_owner_named,
@@ -82,11 +89,12 @@ from app.services.partner_link_notices import (
 )
 from app.services.partner_link_token import verify_link_code
 from app.services.rate_limit import RateLimitExceeded, check_rate_limit
-from app.services.tenant_provisioning import provision_tenant
+from app.services.tenant_provisioning import AccountUnavailable, provision_tenant
 from app.services.workspace_owner import split_owner_memberships
 from app.tenant import get_tenant, lock_organization
 from app.utils.emails import email_matches, looks_like_email, normalize_email
 from app.utils.slug import SlugError, ensure_slug_available, validate_slug_format
+from app.utils.tenant_urls import sign_in_url
 
 logger = logging.getLogger(__name__)
 
@@ -780,6 +788,14 @@ async def provision_child(
                 plan=body.plan,
                 must_change_password=False,
             )
+    except AccountUnavailable as exc:
+        # The provisioning staffer's own account was erased or switched off
+        # since this request was authenticated (decisions §737): nothing
+        # was created.
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Your session has ended. Sign in again.",
+        ) from exc
     except IntegrityError as exc:
         # Two provisions racing the same slug (or email) — the loser gets a 409,
         # not a 500. provision_tenant already dropped its orphan DB.
@@ -996,7 +1012,9 @@ async def _send_child_admin_link(
     """Mint and mail the child admin's set-password link; ``False`` on any
     failure (logged by slug and ids only — never the address or the link)."""
     try:
-        link = await mint_employee_link(child.slug, child.settings, user_id, set_password=True)
+        link = await mint_employee_link(
+            child.slug, child.settings, user_id, organization_id=child.id, set_password=True
+        )
         await send_set_password_email(
             workspace_admin_email(
                 org_name=child.name, admin_name=admin_name, admin_email=admin_email, link=link
@@ -1040,8 +1058,11 @@ async def resend_child_owner_invitation(
       was withdrawn, or never written), a fresh one is issued. The staffer who
       was interim owner may have left: this is the partner's own act, so the
       invitation does not depend on them.
-    * a new account that never set its password: a new set-password link (the
-      earlier ones stop working).
+    * a new account that never set its password and that only this workspace
+      uses: a new set-password link (the earlier ones stop working);
+    * an account that has since set a password, or that another workspace
+      uses too, and has still not signed in here: a mail saying where to sign
+      in. No link is minted and none is voided, and the answer is the same.
 
     Partner admins only, for the partner's own children; budgeted per child
     (5 an hour). ``409 partner_owner_already_joined`` when there is nothing to
@@ -1141,22 +1162,46 @@ async def resend_child_owner_invitation(
             )
         membership, account = owner
         email = account.email
-        # Earlier links die first: only the newest one works.
-        await password_reset.revoke_outstanding(account.id)
-        link = await mint_employee_link(child.slug, child.settings, account.id, set_password=True)
-        await send_set_password_email(
-            workspace_admin_email(
+        # A set-password link, and the end of every earlier one, is only for
+        # the account this was made for: one that has never had a password
+        # and that this workspace alone uses. A membership stays "not joined"
+        # until its first signed-in request, so the person may since have set
+        # their password without signing in, or joined another workspace. For
+        # that account the links are no longer this workspace's to void
+        # (another workspace's sign-in page may have issued one) and nobody
+        # needs a new password: they are told where to sign in.
+        fresh_account = (
+            account.hashed_password is None
+            and await membership_count_any_state(db, account.id) <= 1
+        )
+        if fresh_account:
+            # Earlier links die first: only the newest one works.
+            await password_reset.revoke_outstanding(account.id)
+            link = await mint_employee_link(
+                child.slug,
+                child.settings,
+                account.id,
+                organization_id=child.id,
+                set_password=True,
+            )
+            message = workspace_admin_email(
                 org_name=child.name,
                 admin_name=account.full_name or email,
                 admin_email=email,
                 link=link,
                 resent=True,
-            ),
-            log_ref=f"child_org={child.id}",
-        )
+            )
+        else:
+            message = _owner_sign_in_reminder(child, account)
+        await send_set_password_email(message, log_ref=f"child_org={child.id}")
+        # The same answer and roster date either way: which mail went says
+        # whether the person already uses the account, which is theirs to say.
         expires_at = link_expires_at()
         membership.invite_expires_at = expires_at
         entity_id = account.id
+        # The owner's state (a pending account, not a handover), whichever of
+        # the two mails went: the partner reads this row, and a kind per mail
+        # would tell it what the answer does not.
         kind = "set_password_link"
     await db.commit()
     for audit_org, action, details in (
@@ -1185,6 +1230,34 @@ async def resend_child_owner_invitation(
             details=details,
         )
     return OwnerInvitationResent(child_id=child.id, expires_at=expires_at)
+
+
+def _owner_sign_in_reminder(child: Organization, account: User) -> EmailMessage:
+    """The re-sent mail for a named owner whose account already has a password
+    or is used by another workspace: where to sign in, and no link that sets
+    or resets anything."""
+    from app.services.email_text import name_for_email
+
+    url = sign_in_url(child.slug, child.settings, email=account.email)
+    if url is None:  # pragma: no cover - require_link_base ran first
+        raise link_unavailable()
+    org_name = name_for_email(child.name, fallback="new")
+    admin_name = name_for_email(account.full_name or account.email, fallback="there")
+    return EmailMessage(
+        to=account.email,
+        subject=f"Your {org_name} FeohLedger workspace is ready",
+        body_text=(
+            f"Hi {admin_name},\n\n"
+            f"A FeohLedger workspace has been set up for {org_name}, with you as "
+            "its administrator. You already have a FeohLedger account, so there "
+            "is nothing to set up. Sign in here:\n\n"
+            f"  {url}\n\n"
+            "If you have no password, or do not remember it, use Forgot password "
+            "on that page.\n"
+        ),
+        links=(url,),
+        preheader="Sign in with the account you already have.",
+    )
 
 
 class NameChildOwnerRequest(BaseModel):
@@ -1342,7 +1415,13 @@ async def name_child_owner(
             db, organization_id=child.id, email=owner_email
         )
         await db.flush()
-        link = await mint_employee_link(child.slug, child.settings, new_user.id, set_password=True)
+        link = await mint_employee_link(
+            child.slug,
+            child.settings,
+            new_user.id,
+            organization_id=child.id,
+            set_password=True,
+        )
         message = workspace_admin_email(
             org_name=child.name, admin_name=owner_name, admin_email=owner_email, link=link
         )

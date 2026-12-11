@@ -418,8 +418,6 @@ export const messages = {
 	'authRefusal.delegationDelegateCannotApprove': "その同僚は請求書を承認できないため、送られた承認を処理できません。承認できる人を選択してください。",
 
 	'profile.sessions.heading': 'サインイン中の端末',
-	'profile.sessions.hint':
-		'現在このアカウントにサインインしているブラウザーとアプリの一覧です。見覚えのないものがある場合、または手元にない端末でサインインした場合は、ここからサインアウトしてください。ただちに無効になります。',
 	'profile.sessions.loadFailed':
 		'セッションを読み込めなかったため、現在なにがサインインしているかをお伝えできません。',
 	'profile.sessions.unknownDevice': '不明な端末',
@@ -428,10 +426,9 @@ export const messages = {
 	'profile.sessions.lastRenewed': "最終延長 {date}",
 	'profile.sessions.signOut': 'サインアウト',
 	'profile.sessions.confirmSignOut': 'サインアウトを確定',
-	'profile.sessions.signOutOthers': '他のすべてからサインアウト',
+	'profile.sessions.signOutOthers': "このワークスペースの他のセッションをサインアウト",
 	'profile.sessions.confirmSignOutOthers':
 		'確定 — {n, plural, other {他の # 件のセッション}}からサインアウト',
-	'profile.sessions.none': '他にサインイン中のセッションはありません。',
 	'profile.sessions.revoked': 'その端末をサインアウトしました',
 	'profile.sessions.revokeFailed': 'その端末をサインアウトできませんでした',
 	'profile.sessions.revokedOthers':
@@ -3686,6 +3683,7 @@ export const messages = {
 	'auth.login.signedOutIdle': "一定時間操作がなかったため、サインアウトされました。サインインすると、中断したところから再開できます。",
 	'auth.login.workspaceClosed': "このワークスペースは閉鎖されました。このワークスペースだけに属していたアカウントは削除され、そのメールアドレスは再び使えるようになりました。別のワークスペースにも属するアカウントは、そちらで引き続き使えます。",
 	'auth.login.leftWorkspace': "このワークスペースから退出しました。アカウントと他のワークスペースは変わりません。それぞれのアドレスでサインインしてください。下のリンクからワークスペースのアドレスをメールで受け取れます。",
+	'auth.login.accountDeleted': "アカウントを削除しました。",
 	'auth.login.storageBlocked': "お使いのブラウザがこのサイトによるデータの保存をブロックしているため、サインインした状態を維持できません。ブラウザの設定でこのサイトのサイトデータ（Cookie とサイトストレージ）を許可してから、ページを再読み込みしてください。",
 	'auth.login.goToOwnWorkspace': "ご自身のワークスペースのサインインページへ",
 	'auth.login.devAccounts.heading': '開発用アカウント',
@@ -5679,4 +5677,5 @@ export const messages = {
 	'supplierChat.error.reopen': "スレッドを再開できませんでした",
 	'supplierChat.error.download': "ダウンロードに失敗しました",
 	'stepUpPrompt.hint.configDiscard': "停止中の設定を破棄するには 2 つ目の要素が必要です。認証アプリの現在のコードを入力するか、登録済みのパスキーを使用してください。",
+	'payments.cards.generateLoadFailed': "カードのフォームを読み込めませんでした。接続を確認して、もう一度お試しください。",
 } satisfies Messages;

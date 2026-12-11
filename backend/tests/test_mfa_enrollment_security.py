@@ -147,10 +147,15 @@ async def test_first_time_enroll_start_is_frictionless_and_writes_nothing_to_the
 
     user = _fake_user(mfa_secret=None, mfa_enabled=False)
 
-    # A sole-workspace account: a shared one takes the password first (§703).
+    # A sole-workspace account that no workspace requires a factor of, on a
+    # session with no recorded sign-in method (this unit test has no session
+    # store): free. How the session signed in, and a requirement, are covered
+    # with real sessions in `test_second_factor_binds_account.py`.
     with (
         patch("app.api.auth.settings.mfa_enabled", True),
-        patch("app.api.auth.membership_count", AsyncMock(return_value=1)),
+        patch("app.api.auth.membership_count_any_state", AsyncMock(return_value=1)),
+        patch("app.api.auth._recorded_sign_in_method", AsyncMock(return_value=None)),
+        patch("app.api.auth.account_requires_second_factor", AsyncMock(return_value=False)),
     ):
         resp = await enroll_mfa_start(user=user, db=_passkey_db())
 
@@ -405,12 +410,12 @@ async def test_disable_mfa_refused_when_org_requires_mfa():
     with (
         patch("app.utils.passwords.pwd_context.verify", return_value=True),
         patch("app.api.auth.settings.mfa_enabled", True),
-        patch("app.api.auth.mfa.org_requires_mfa", return_value=True),
+        patch("app.api.auth.account_requires_second_factor", AsyncMock(return_value=True)),
     ):
         with pytest.raises(HTTPException) as exc:
             await disable_mfa(body=MFADisableRequest(password="correct"), user=user, db=db)
     assert exc.value.status_code == 400
-    assert "organization requires MFA" in exc.value.detail
+    assert "second factor is required for this account" in exc.value.detail
     # Disable rejected → state intact.
     assert user.mfa_enabled is True
 
@@ -441,7 +446,7 @@ async def test_disable_mfa_clears_secret_and_enrolled_at_on_success():
 
     with (
         patch("app.utils.passwords.pwd_context.verify", return_value=True),
-        patch("app.api.auth.mfa.org_requires_mfa", return_value=False),
+        patch("app.api.auth.account_requires_second_factor", AsyncMock(return_value=False)),
     ):
         await disable_mfa(
             body=MFADisableRequest(password="correct"),

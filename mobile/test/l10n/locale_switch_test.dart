@@ -500,7 +500,8 @@ void main() {
       'the multi-select batch (BulkActionBar, bulk results, invoice status '
       'names) switches with the locale', (tester) async {
     // Guards the multi-select extraction: the shared bar rendered
-    // `N selected` / Export / Status / Delete as literals, and the bulk result
+    // Export / Status / Delete (and the selection count, which now lives in
+    // the selection app bar) as literals, and the bulk result
     // lines composed their own English plurals. The bar is rendered for real
     // (its labels are read inside the widget, so a literal there fails the
     // en-vs-ja comparison); the result lines are composed exactly as the
@@ -511,6 +512,9 @@ void main() {
         return Scaffold(
           body: Column(
             children: [
+              // The count is the selection app bar's title, composed this
+              // way; the bar itself carries only the actions.
+              Text(l.bulkSelectedCount(3)),
               Text(l.bulkResultWithSkipped(l.invoicesBulkDeleted(3), 1)),
               Text(l.invoicesBulkMoved(
                   2, invoiceStatusLabel(l, InvoiceStatus.approved))),

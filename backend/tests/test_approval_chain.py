@@ -91,13 +91,7 @@ def _patch_members(*users):
             return u
         return None
 
-    async def _membership_count(_db, user_id):  # noqa: ARG001
-        # Each fake account holds the one membership it is built with.
-        return 1
-
-    return patch.multiple(
-        "app.services.delegation", load_member=_load_member, membership_count=_membership_count
-    )
+    return patch.multiple("app.services.delegation", load_member=_load_member)
 
 
 def _db_returning(*scalar_values):

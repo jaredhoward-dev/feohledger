@@ -1,5 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import {
+	DEFERRED_NEXT_KEYS,
+	deferredHolds,
+	openDeferrals,
 	DSAR_COUNTED_SECTIONS,
 	DSAR_COUNT_LABEL_KEYS,
 	SUBJECT_IDENTIFIER_HINT_KEYS,
@@ -11,6 +14,7 @@ import {
 import { EN_ALL, loadAllMessages } from '#lib/i18n/allMessages.ts';
 import { interpolate } from '#lib/i18n/interpolate.ts';
 import { SUPPORTED_LOCALES } from '#lib/i18n/locale.ts';
+import { OPEN_RECORD_KINDS } from '#lib/utils/accountPrivacy.ts';
 
 /**
  * `/admin/privacy` summarises a DSAR export from the response's typed
@@ -110,5 +114,51 @@ describe('the erasure summary', () => {
 		expect(interpolate(EN_ALL['admin.privacy.toast.erased'], { fields: 1, documents: 2 }, 'en')).toBe(
 			'Erased: 1 field redacted, 2 documents deleted.'
 		);
+	});
+});
+
+describe('a deferred erasure', () => {
+	it('says how each kind of open record is cleared, in all six locales', async () => {
+		for (const kind of OPEN_RECORD_KINDS) expect(DEFERRED_NEXT_KEYS[kind], kind).toBeTruthy();
+		for (const loc of SUPPORTED_LOCALES) {
+			const dict = await loadAllMessages(loc);
+			for (const key of Object.values(DEFERRED_NEXT_KEYS)) {
+				expect(dict[key], `${loc} lacks ${key}`).toBeTruthy();
+				expect(dict[key]).not.toMatch(/[{}]/);
+			}
+		}
+	});
+
+	it('says a failed payment run is a hold no admin action clears today', () => {
+		expect(EN_ALL[DEFERRED_NEXT_KEYS.open_payment_runs]).toMatch(/cannot be cancelled today/);
+		expect(EN_ALL[DEFERRED_NEXT_KEYS.open_payment_runs]).toMatch(/no admin action clears this/);
+	});
+
+	it('reads the held kinds and counts from the stored record, in the server order', () => {
+		const row = {
+			status: 'deferred' as const,
+			record_counts: { held_by: { open_payment_runs: 1, open_invoices: 3, unknown_kind: 2, open_expenses: 0 } }
+		};
+		expect(deferredHolds(row)).toEqual([
+			{ kind: 'open_invoices', count: 3 },
+			{ kind: 'open_payment_runs', count: 1 }
+		]);
+	});
+
+	it('holds nothing for a row that is not waiting, or one with no counts', () => {
+		expect(deferredHolds({ status: 'completed', record_counts: { held_by: { open_invoices: 1 } } })).toEqual([]);
+		expect(deferredHolds({ status: 'superseded', record_counts: { held_by: { open_invoices: 1 } } })).toEqual([]);
+		expect(deferredHolds({ status: 'deferred', record_counts: null })).toEqual([]);
+	});
+
+	it('explains only the newest deferral of each person, and none that was carried out', () => {
+		const rows = [
+			{ id: 'r5', status: 'deferred' as const, subject_id: 'a' },
+			{ id: 'r4', status: 'completed' as const, subject_id: 'b' },
+			{ id: 'r3', status: 'superseded' as const, subject_id: 'b' },
+			{ id: 'r2', status: 'deferred' as const, subject_id: 'a' },
+			{ id: 'r1', status: 'deferred' as const, subject_id: null }
+		];
+		expect([...openDeferrals(rows)]).toEqual(['r5']);
 	});
 });

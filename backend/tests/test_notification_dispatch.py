@@ -2,7 +2,7 @@
 
 Asserts that the centralized `transition_invoice` hook (and the explicit
 `assign_reviewer` hook) create the right `Notification` rows for the right
-recipients, respect per-user `notification_prefs`, and never let a failing
+recipients, respect each recipient's per-membership `notification_prefs`, and never let a failing
 email adapter roll back the status transition or its audit row.
 """
 
@@ -12,15 +12,15 @@ import uuid
 from decimal import Decimal
 
 import pytest_asyncio
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.models.invoice import Invoice, InvoiceStatus
+from app.models.membership import Membership
 from app.models.notification import (
     EVENT_INVOICE_APPROVED,
     EVENT_INVOICE_PAID,
     Notification,
 )
-from app.models.user import User
 from app.models.workflow import AuditLog
 from app.services.workflow_engine import transition_invoice
 
@@ -73,9 +73,12 @@ async def _add_invoice(
 
 
 async def _set_prefs(ctrl_mk, user_id, prefs):
+    """Set the person's preferences on their membership(s): they are per
+    workspace (#614 Phase 5), and each harness user has the one."""
     async with ctrl_mk() as s:
-        u = (await s.execute(select(User).where(User.id == user_id))).scalar_one()
-        u.notification_prefs = prefs
+        await s.execute(
+            update(Membership).where(Membership.user_id == user_id).values(notification_prefs=prefs)
+        )
         await s.commit()
 
 
@@ -604,14 +607,22 @@ async def test_a_payment_run_notice_emails_each_recipient_in_their_own_locale(mo
     de_cfo, en_cfo = uuid.uuid4(), uuid.uuid4()
     recipients = {
         de_cfo: SimpleNamespace(
-            id=de_cfo, email="de@x.test", is_active=True, notification_prefs=None, locale="de"
+            id=de_cfo,
+            email="de@x.test",
+            is_active=True,
+            locale="de",
+            membership=SimpleNamespace(id=uuid.uuid4(), notification_prefs=None, device_tokens={}),
         ),
         en_cfo: SimpleNamespace(
             id=en_cfo,
             email="en@x.test",
             is_active=True,
             # Email off: in-app only.
-            notification_prefs={EVENT_PAYMENT_RUN_AWAITING_CFO: {"email": False}},
+            membership=SimpleNamespace(
+                id=uuid.uuid4(),
+                notification_prefs={EVENT_PAYMENT_RUN_AWAITING_CFO: {"email": False}},
+                device_tokens={},
+            ),
             locale=None,
         ),
     }

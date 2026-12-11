@@ -50,10 +50,9 @@ PINNED: dict[str, int] = {
     # to write it to) falls back to the account's own workspace.
     "app/api/auth.py": 1,
     # Phase 3 (decisions §703) moved signup's existing-account answer and the
-    # "who holds this address" lookup onto memberships.
-    #
-    # Pre-sign-in "email me my workspace address": answers with the home.
-    "app/api/workspace_lookup.py": 1,
+    # "who holds this address" lookup onto memberships; Phase 4 (§719)
+    # moved "email me my workspace address", which now lists every workspace
+    # the account's memberships name.
     # The membership writer: an account's home workspace IS this column until
     # Phase 5 drops it. The third read is `remove_membership` re-homing an
     # account that leaves its home workspace while others keep it (Phase 3,

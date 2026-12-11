@@ -6,6 +6,7 @@ import 'package:feohledger_mobile/models/goods_receipt.dart';
 import 'package:feohledger_mobile/models/inspection.dart';
 import 'package:feohledger_mobile/utils/dates.dart';
 import 'package:feohledger_mobile/widgets/inspection_result_badge.dart';
+import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 
 /// A quantity is kept as the RAW TEXT the inspector typed and validated by
 /// shape, never round-tripped through a `double`: the column is
@@ -177,14 +178,11 @@ class _RecordInspectionSheetState extends State<RecordInspectionSheet> {
                         ),
                       ),
                     ),
-                    Semantics(
+                    LabelledIconButton(
                       label: l.inspectionRecordClose,
-                      button: true,
-                      child: IconButton(
-                        tooltip: l.commonClose,
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
+                      tooltip: l.commonClose,
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.of(context).pop(),
                     ),
                   ],
                 ),
@@ -395,14 +393,11 @@ class _RecordInspectionSheetState extends State<RecordInspectionSheet> {
           ),
         ),
         if (date != null)
-          Semantics(
+          LabelledIconButton(
             label: l.inspectionRecordClearDate,
-            button: true,
-            child: IconButton(
-              tooltip: l.commonClear,
-              icon: const Icon(Icons.clear),
-              onPressed: () => setState(() => _inspectedDate = null),
-            ),
+            tooltip: l.commonClear,
+            icon: const Icon(Icons.clear),
+            onPressed: () => setState(() => _inspectedDate = null),
           ),
       ],
     );

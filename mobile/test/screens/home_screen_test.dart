@@ -11,6 +11,7 @@ import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/approvals_screen.dart';
+import 'package:feohledger_mobile/screens/cash_flow_screen.dart';
 import 'package:feohledger_mobile/screens/dashboard_screen.dart';
 import 'package:feohledger_mobile/screens/exceptions_screen.dart';
 import 'package:feohledger_mobile/screens/home_screen.dart';
@@ -28,7 +29,7 @@ import 'package:feohledger_mobile/stores/org_currency_store.dart';
 import 'package:feohledger_mobile/stores/payment_queue_store.dart';
 import 'package:feohledger_mobile/stores/vendor_store.dart';
 import 'package:feohledger_mobile/stores/payment_store.dart';
-import 'package:feohledger_mobile/widgets/kpi_card.dart';
+import 'package:feohledger_mobile/utils/money.dart';
 import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
 import '../support/role_permissions.dart';
@@ -54,13 +55,18 @@ Map<String, dynamic> _meBody(
 
 /// Minimal-but-valid dashboard payload so DashboardStore.fetch resolves to a
 /// loaded state (and the dashboard child's spinner leaves the tree). With
-/// [overdue] it carries the whole-book `overdue_*` pair, so the dashboard
-/// draws its tappable Overdue card.
-Map<String, dynamic> _dashboardBody({bool overdue = false}) => {
+/// [overdue] it carries the whole-book `overdue_*` pair ([overdueCount]
+/// invoices), so Home can list (or rule out) its overdue row.
+Map<String, dynamic> _dashboardBody({
+  bool overdue = false,
+  int overdueCount = 2,
+}) =>
+    {
       if (overdue) ...{
-        'overdue_count': 2,
+        'overdue_count': overdueCount,
         'overdue_total': [
-          {'currency': 'USD', 'amount': 200, 'count': 2},
+          if (overdueCount > 0)
+            {'currency': 'USD', 'amount': 200, 'count': overdueCount},
         ],
       },
       'total_invoices': 3,
@@ -98,12 +104,21 @@ MockClient _homeClient(
   List<Map<String, dynamic>>? invoices,
   List<String>? permissions,
   bool overdue = false,
+  int overdueCount = 2,
   bool orgReadFails = false,
   int exceptionsOpen = 0,
   int exceptionsEscalated = 0,
+  int? paymentBlocking,
+  int? overdueOldestDays,
+  Map<String, dynamic>? counts,
 }) {
   return MockClient((req) async {
     final path = req.url.path;
+    // The approvals queue's count and money; absent = a backend without the
+    // route, which the Home row must survive.
+    if (req.method == 'GET' && path == '/api/invoices/counts' && counts != null) {
+      return _json(counts);
+    }
     // The exception tally behind the Approvals badge (admin / AP manager).
     if (req.method == 'GET' && path == '/api/exceptions/summary') {
       return _json({
@@ -113,6 +128,7 @@ MockClient _homeClient(
         'dismissed': 4,
         'by_type': <String, int>{},
         'by_severity': <String, int>{},
+        'payment_blocking': ?paymentBlocking,
       });
     }
     // The session-start read of the organization: its display name titles
@@ -138,7 +154,10 @@ MockClient _homeClient(
       return _json({});
     }
     if (req.method == 'GET' && path == '/api/dashboard') {
-      return _json(_dashboardBody(overdue: overdue));
+      return _json({
+        ..._dashboardBody(overdue: overdue, overdueCount: overdueCount),
+        'overdue_oldest_days': ?overdueOldestDays,
+      });
     }
     if (req.method == 'GET' && path == '/api/invoices') {
       // Honour the `status` filter the way the real endpoint does. The
@@ -242,9 +261,13 @@ void main() {
     List<Map<String, dynamic>>? invoices,
     List<String>? permissions,
     bool overdue = false,
+    int overdueCount = 2,
     bool orgReadFails = false,
     int exceptionsOpen = 0,
     int exceptionsEscalated = 0,
+    int? paymentBlocking,
+    int? overdueOldestDays,
+    Map<String, dynamic>? counts,
   }) async {
     ApiClient().debugConfigure(
       client: _homeClient(
@@ -252,9 +275,13 @@ void main() {
         invoices: invoices,
         permissions: permissions,
         overdue: overdue,
+        overdueCount: overdueCount,
         orgReadFails: orgReadFails,
         exceptionsOpen: exceptionsOpen,
         exceptionsEscalated: exceptionsEscalated,
+        paymentBlocking: paymentBlocking,
+        overdueOldestDays: overdueOldestDays,
+        counts: counts,
       ),
     );
     final result =
@@ -842,20 +869,289 @@ void main() {
     );
   });
 
+  // ── Home: "Needs you" ─────────────────────────────────────────────────
+  //
+  // One row per kind of waiting work, each behind the gate of the page it
+  // opens and left out at zero; a tap switches the shell's tab (and the
+  // Approvals segment), it does not push a second copy of the screen.
+
+  const toApproveRow = ValueKey('home-needs-to-approve');
+  const exceptionsRow = ValueKey('home-needs-exceptions');
+  const overdueRow = ValueKey('home-needs-overdue');
+
+  /// The "Needs you" rows on Home, by key, once every count has landed.
+  Future<List<String>> needsRows(WidgetTester tester) async {
+    await pumpUntil(tester, find.byKey(overdueRow));
+    // The approvals queue and the tally land after the dashboard.
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    return [
+      for (final key in [toApproveRow, exceptionsRow, overdueRow])
+        if (find.byKey(key).evaluate().isNotEmpty) key.value,
+    ];
+  }
+
+  for (final (name, roles, permissions, expected, cashFlow) in [
+    // A clerk approves nothing and may not see the exception queue.
+    ('clerk', ['ap_clerk'], null, ['home-needs-overdue'], false),
+    // invoice.approve alone: the approvals row, never the exceptions one.
+    (
+      'an approve-only custom role',
+      ['approver'],
+      ['invoice.approve'],
+      ['home-needs-to-approve', 'home-needs-overdue'],
+      false,
+    ),
+    (
+      'ap_manager',
+      ['ap_manager'],
+      null,
+      ['home-needs-to-approve', 'home-needs-exceptions', 'home-needs-overdue'],
+      false,
+    ),
+    (
+      'admin',
+      ['admin'],
+      null,
+      ['home-needs-to-approve', 'home-needs-exceptions', 'home-needs-overdue'],
+      true,
+    ),
+    // The CFO approves but the exception queue is admin / AP manager.
+    (
+      'cfo',
+      ['cfo'],
+      null,
+      ['home-needs-to-approve', 'home-needs-overdue'],
+      true,
+    ),
+  ]) {
+    testWidgets('$name: Needs you lists only what the role can act on', (
+      tester,
+    ) async {
+      final handle = tester.ensureSemantics();
+      await loginAs(
+        roles,
+        permissions: permissions,
+        invoices: twoToApprove,
+        exceptionsOpen: 3,
+        overdue: true,
+      );
+      await pumpHome(tester);
+
+      expect(await needsRows(tester), expected);
+      if (expected.contains('home-needs-to-approve')) {
+        expect(
+          find.bySemanticsLabel(
+            '2 invoices to approve, Waiting for your decision',
+          ),
+          findsOneWidget,
+        );
+      }
+      if (expected.contains('home-needs-exceptions')) {
+        expect(
+          find.bySemanticsLabel('3 open exceptions, Waiting to be resolved'),
+          findsOneWidget,
+        );
+      }
+      // The cash-flow link follows the forecast's own gate (admin, CFO).
+      expect(
+        find.byKey(const ValueKey('home-cash-flow'), skipOffstage: false),
+        cashFlow ? findsOneWidget : findsNothing,
+      );
+      // ...and is the only way in: the top bar carries no second chart
+      // action beside the workspace name, for any role (#846).
+      expect(
+        find.descendant(
+          of: find.byKey(const ValueKey('workspace-app-bar')),
+          matching: find.byIcon(Icons.show_chart),
+        ),
+        findsNothing,
+      );
+      handle.dispose();
+    });
+  }
+
+  testWidgets('the rows carry their figures, and the badge counts what the '
+      'row counts', (tester) async {
+    final handle = tester.ensureSemantics();
+    // The list resolved the queue to two; the counts response, which also
+    // carries the money, to three. Badge and row both say three.
+    await loginAs(
+      ['admin'],
+      invoices: twoToApprove,
+      exceptionsOpen: 3,
+      paymentBlocking: 1,
+      overdue: true,
+      overdueOldestDays: 12,
+      counts: {
+        'counts': {'ready_for_review': 3},
+        'total': 3,
+        'totals': [
+          {'currency': 'USD', 'amount': 4310, 'count': 3},
+        ],
+      },
+    );
+    await pumpHome(tester);
+    await pumpUntil(tester, find.byKey(toApproveRow));
+
+    final usd = formatMoneyString('4310.00', currency: 'USD');
+    expect(
+      find.bySemanticsLabel('3 invoices to approve, $usd in total'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel('3 open exceptions, 1 is holding a payment'),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel('2 invoices overdue, The oldest is 12 days late'),
+      findsOneWidget,
+    );
+    expect(await badgeText(tester, '6'), '6');
+    handle.dispose();
+  });
+
+  testWidgets('a row with nothing in it is left out', (tester) async {
+    // Nothing to approve and nothing overdue; two open exceptions.
+    await loginAs(
+      ['ap_manager'],
+      exceptionsOpen: 2,
+      overdue: true,
+      overdueCount: 0,
+    );
+    await pumpHome(tester);
+    await pumpUntil(tester, find.byKey(exceptionsRow));
+
+    expect(find.byKey(exceptionsRow), findsOneWidget);
+    expect(find.byKey(toApproveRow), findsNothing);
+    expect(find.byKey(overdueRow), findsNothing);
+    expect(find.text('Nothing needs you right now.'), findsNothing);
+  });
+
+  testWidgets('nothing waiting: one calm line instead of an empty card', (
+    tester,
+  ) async {
+    await loginAs(['admin'], overdue: true, overdueCount: 0);
+    await pumpHome(tester);
+    await pumpUntil(tester, find.text('Nothing needs you right now.'));
+
+    expect(find.text('Nothing needs you right now.'), findsOneWidget);
+    for (final key in [toApproveRow, exceptionsRow, overdueRow]) {
+      expect(find.byKey(key), findsNothing);
+    }
+  });
+
+  testWidgets('a count that could not be read is not reported as nothing', (
+    tester,
+  ) async {
+    // The tally fails; nothing else is waiting.
+    await loginAs(['ap_manager'], overdue: true, overdueCount: 0);
+    final inner = _homeClient(['ap_manager'], overdue: true, overdueCount: 0);
+    ApiClient().debugConfigure(
+      client: MockClient((req) {
+        if (req.url.path == '/api/exceptions/summary') {
+          return Future.value(http.Response('boom', 500));
+        }
+        final copy = http.Request(req.method, req.url)
+          ..headers.addAll(req.headers)
+          ..bodyBytes = req.bodyBytes;
+        return inner.send(copy).then(http.Response.fromStream);
+      }),
+    );
+    await pumpHome(tester);
+    final unchecked = find.text(
+      "Some of your work couldn't be checked. Pull down to refresh.",
+    );
+    await pumpUntil(tester, unchecked);
+
+    expect(unchecked, findsOneWidget);
+    expect(find.text('Nothing needs you right now.'), findsNothing);
+  });
+
+  testWidgets('the approvals row opens the Approvals tab on To approve', (
+    tester,
+  ) async {
+    await loginAs(['ap_manager'], invoices: twoToApprove, exceptionsOpen: 1);
+    await pumpHome(tester);
+    await pumpUntil(tester, find.byKey(toApproveRow));
+
+    await tester.tap(find.byKey(toApproveRow));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(selectedLabel(tester), 'Approve');
+    expect(find.byType(ApprovalsScreen).hitTestable(), findsOneWidget);
+    expect(find.byType(ExceptionsScreen).hitTestable(), findsNothing);
+  });
+
+  testWidgets('the exceptions row opens the Approvals tab on Exceptions, '
+      'and the segment control still switches pages', (tester) async {
+    await loginAs(['admin'], invoices: twoToApprove, exceptionsOpen: 2);
+    await pumpHome(tester);
+    await pumpUntil(tester, find.byKey(exceptionsRow));
+
+    await tester.tap(find.byKey(exceptionsRow));
+    await tester.pump(const Duration(milliseconds: 50));
+
+    expect(selectedLabel(tester), 'Approve');
+    expect(find.byType(ExceptionsScreen).hitTestable(), findsOneWidget);
+    expect(find.byType(ApprovalsScreen).hitTestable(), findsNothing);
+
+    // The reader picks To approve on the control: the shell follows.
+    final segments = find.byKey(const ValueKey('approvals-segments'));
+    await tester.tap(
+      find.descendant(
+        of: segments.hitTestable(),
+        matching: find.text('To approve'),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(ApprovalsScreen).hitTestable(), findsOneWidget);
+
+    // Back on Home, the exceptions row opens Exceptions again, wherever the
+    // control was left.
+    await tester.tap(navItem('Home'));
+    await tester.pump(const Duration(milliseconds: 50));
+    await tester.tap(find.byKey(exceptionsRow));
+    await tester.pump(const Duration(milliseconds: 50));
+    expect(find.byType(ExceptionsScreen).hitTestable(), findsOneWidget);
+  });
+
+  testWidgets('the cash-flow row opens the cash-flow forecast', (tester) async {
+    await loginAs(['cfo']);
+    await pumpHome(tester);
+    final row = find.byKey(const ValueKey('home-cash-flow'));
+    await tester.scrollUntilVisible(
+      row,
+      200,
+      scrollable: find
+          .descendant(
+            of: find.byType(DashboardScreen),
+            matching: find.byType(Scrollable),
+          )
+          .first,
+    );
+
+    await tester.tap(row);
+    for (var i = 0; i < 10; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+    }
+    expect(find.byType(CashFlowScreen), findsOneWidget);
+  });
+
   // ── The Overdue tap-through ──────────────────────────────────────────
 
-  // The dashboard's Overdue card hands off to the home shell, which owns the
-  // tabs. The Invoices tab's index is looked up from the built tab list.
+  // The Home overdue row hands off to the home shell, which owns the tabs.
+  // The Invoices tab's index is looked up from the built tab list.
   for (final role in ['ap_clerk', 'cfo']) {
-    testWidgets('$role: tapping the Overdue card opens the Invoices tab on '
+    testWidgets('$role: tapping the overdue row opens the Invoices tab on '
         'its Overdue view', (tester) async {
       await loginAs([role], overdue: true);
       await pumpHome(tester);
 
-      final card = find.widgetWithText(KpiCard, 'Overdue');
-      await tester.ensureVisible(card);
-      await tester.pump();
-      await tester.tap(card);
+      final row = find.byKey(overdueRow);
+      await pumpUntil(tester, row);
+      await tester.tap(row);
       await tester.pump(const Duration(milliseconds: 50));
 
       expect(navLabels(tester)[selectedIndex(tester)], 'Invoices');

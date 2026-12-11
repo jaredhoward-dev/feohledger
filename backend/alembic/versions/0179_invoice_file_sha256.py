@@ -22,7 +22,7 @@ TENANT DB ONLY: gated on ``invoices`` existing, so a no-op on the control plane;
 fanned out by ``scripts/migrate_all_tenants.py``. Idempotent throughout.
 
 Revision ID: 0179_invoice_file_sha256
-Revises: 0177_backed_owner_claims
+Revises: 0178_membership_preferences
 Create Date: 2026-12-11
 
 24 characters (``alembic_version.version_num`` is ``VARCHAR(32)``); the filename
@@ -34,7 +34,7 @@ from sqlalchemy import text
 from alembic import op
 
 revision = "0179_invoice_file_sha256"
-down_revision = "0177_backed_owner_claims"
+down_revision = "0178_membership_preferences"
 branch_labels = None
 depends_on = None
 

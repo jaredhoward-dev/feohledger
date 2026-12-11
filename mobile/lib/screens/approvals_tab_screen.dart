@@ -29,8 +29,9 @@ const int kApprovalsBadgeMaxCount = 99;
 /// unknown part adds nothing and says nothing — never a stale or invented
 /// number.
 class ApprovalsCounts {
-  /// Invoices awaiting the reader's decision ([InvoiceStore.pendingTotal],
-  /// the server's total), for a reader holding `invoice.approve`.
+  /// Invoices awaiting the reader's decision
+  /// ([InvoiceStore.awaitingDecisionCount], the server's total — the one the
+  /// Home row's money comes with), for a reader holding `invoice.approve`.
   final int? toApprove;
 
   /// Unresolved exceptions in the whole queue
@@ -42,7 +43,7 @@ class ApprovalsCounts {
   /// The counts as the stores hold them now, for the signed-in reader.
   factory ApprovalsCounts.current() => ApprovalsCounts(
     toApprove: AuthStore.instance.canApproveInvoice
-        ? InvoiceStore.instance.pendingTotal
+        ? InvoiceStore.instance.awaitingDecisionCount
         : null,
     exceptions: AuthStore.instance.canApprove
         ? ExceptionStore.instance.unresolvedTotal
@@ -99,8 +100,20 @@ class ApprovalsCounts {
 /// drops a hidden child's focus and semantics, so keyboard and screen-reader
 /// focus fell back to the top of the screen on every switch. Kept here, the
 /// same segment widget stays mounted across the switch and keeps its focus.
+///
+/// The shell can choose the page: given [onSegmentSelected], the tab shows
+/// [segment] and reports a tap on the control instead of keeping its own
+/// choice, so the Home tab's "Needs you" rows open the page they name.
 class ApprovalsTabScreen extends StatefulWidget {
-  const ApprovalsTabScreen({super.key});
+  /// The page to show when the shell owns the choice; `null` is the first
+  /// page the reader may open. Read only with [onSegmentSelected].
+  final ApprovalsSegment? segment;
+
+  /// Called with the page the reader picked on the control. When set, the
+  /// tab is controlled: it shows [segment] and keeps no choice of its own.
+  final ValueChanged<ApprovalsSegment>? onSegmentSelected;
+
+  const ApprovalsTabScreen({super.key, this.segment, this.onSegmentSelected});
 
   /// The pages [auth]'s user may open, in order. Empty means the tab is not
   /// built at all (`HomeScreen` reads this as its gate).
@@ -115,6 +128,18 @@ class ApprovalsTabScreen extends StatefulWidget {
 
 class _ApprovalsTabScreenState extends State<ApprovalsTabScreen> {
   ApprovalsSegment? _selected;
+
+  ApprovalsSegment? get _wanted =>
+      widget.onSegmentSelected == null ? _selected : widget.segment;
+
+  void _select(ApprovalsSegment segment) {
+    final report = widget.onSegmentSelected;
+    if (report != null) {
+      report(segment);
+    } else {
+      setState(() => _selected = segment);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -133,16 +158,15 @@ class _ApprovalsTabScreenState extends State<ApprovalsTabScreen> {
         if (segments.isEmpty) return const SizedBox.shrink();
         // A role change can take the chosen page away: fall back to the
         // first.
-        final selected = segments.contains(_selected)
-            ? _selected!
-            : segments.first;
+        final wanted = _wanted;
+        final selected = segments.contains(wanted) ? wanted! : segments.first;
         final control = segments.length < 2
             ? null
             : _SegmentBar(
                 segments: segments,
                 counts: ApprovalsCounts.current(),
                 selected: selected,
-                onSelected: (s) => setState(() => _selected = s),
+                onSelected: _select,
                 labelOf: (s) => switch (s) {
                   ApprovalsSegment.toApprove => l.approvalsSegmentToApprove,
                   ApprovalsSegment.exceptions => l.approvalsSegmentExceptions,

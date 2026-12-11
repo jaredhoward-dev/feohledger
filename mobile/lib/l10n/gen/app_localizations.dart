@@ -276,23 +276,11 @@ abstract class AppLocalizations {
   /// **'System default'**
   String get settingsLanguageSystem;
 
-  /// No description provided for @dashboardTotalInvoices.
-  ///
-  /// In en, this message translates to:
-  /// **'Total Invoices'**
-  String get dashboardTotalInvoices;
-
   /// No description provided for @dashboardUpcoming.
   ///
   /// In en, this message translates to:
   /// **'Upcoming'**
   String get dashboardUpcoming;
-
-  /// No description provided for @dashboardForReview.
-  ///
-  /// In en, this message translates to:
-  /// **'For Review'**
-  String get dashboardForReview;
 
   /// Dashboard KPI title: open invoices past their due date, counted over the whole book.
   ///
@@ -300,53 +288,11 @@ abstract class AppLocalizations {
   /// **'Overdue'**
   String get dashboardOverdue;
 
-  /// Screen-reader hint on the dashboard Overdue card: tapping it opens the Invoices tab filtered to overdue invoices.
-  ///
-  /// In en, this message translates to:
-  /// **'Shows the overdue invoices'**
-  String get dashboardOverdueOpen;
-
-  /// No description provided for @dashboardApproved.
-  ///
-  /// In en, this message translates to:
-  /// **'Approved'**
-  String get dashboardApproved;
-
-  /// No description provided for @dashboardAging.
-  ///
-  /// In en, this message translates to:
-  /// **'Invoice Aging'**
-  String get dashboardAging;
-
   /// No description provided for @dashboardTopVendors.
   ///
   /// In en, this message translates to:
   /// **'Top Vendors'**
   String get dashboardTopVendors;
-
-  /// No description provided for @dashboardAgingCurrent.
-  ///
-  /// In en, this message translates to:
-  /// **'Current'**
-  String get dashboardAgingCurrent;
-
-  /// No description provided for @dashboardAgingDays30.
-  ///
-  /// In en, this message translates to:
-  /// **'30 Days'**
-  String get dashboardAgingDays30;
-
-  /// No description provided for @dashboardAgingDays60.
-  ///
-  /// In en, this message translates to:
-  /// **'60 Days'**
-  String get dashboardAgingDays60;
-
-  /// No description provided for @dashboardAgingDays90plus.
-  ///
-  /// In en, this message translates to:
-  /// **'90+'**
-  String get dashboardAgingDays90plus;
 
   /// No description provided for @dashboardCachedBanner.
   ///
@@ -365,12 +311,6 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Couldn\'t refresh — these are the last figures loaded. Tap Retry to try again.'**
   String get dashboardRefreshFailed;
-
-  /// No description provided for @dashboardNeedsAttention.
-  ///
-  /// In en, this message translates to:
-  /// **'Needs your attention'**
-  String get dashboardNeedsAttention;
 
   /// No description provided for @dashboardOverview.
   ///
@@ -1455,7 +1395,7 @@ abstract class AppLocalizations {
   /// **'Delete'**
   String get commonDelete;
 
-  /// Selected-row count in the multi-select app bar and the shared BulkActionBar. Generic across lists (invoices, exceptions), so it names no noun.
+  /// Selected-row count, the title of the multi-select app bar (the BulkActionBar below it does not repeat it). Generic across lists (invoices, exceptions), so it names no noun.
   ///
   /// In en, this message translates to:
   /// **'{count, plural, one {{count} selected} other {{count} selected}}'**
@@ -8021,6 +7961,294 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'{first}, {second}'**
   String approvalsBadgePair(String first, String second);
+
+  /// Home tab section heading over the list of work waiting on the reader (approvals, exceptions, overdue invoices). Shown in capitals.
+  ///
+  /// In en, this message translates to:
+  /// **'Needs you'**
+  String get homeSectionNeedsYou;
+
+  /// Home tab 'Needs you' row title: how many invoices are past their due date and still owed.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 invoice overdue} other{{count} invoices overdue}}'**
+  String homeOverdueInvoices(int count);
+
+  /// Second line of the Home 'invoices to approve' row.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting for your decision'**
+  String get homeToApproveDetail;
+
+  /// Second line of the Home 'open exceptions' row: the exceptions are open or escalated.
+  ///
+  /// In en, this message translates to:
+  /// **'Waiting to be resolved'**
+  String get homeExceptionsDetail;
+
+  /// Second line of the Home 'invoices overdue' row.
+  ///
+  /// In en, this message translates to:
+  /// **'Past due and not yet paid'**
+  String get homeOverdueDetail;
+
+  /// Second line of the Home 'invoices to approve' row when the queue is in ONE currency: what those invoices are worth. {amount} is a formatted money figure such as $4,310.00.
+  ///
+  /// In en, this message translates to:
+  /// **'{amount} in total'**
+  String homeToApproveTotal(String amount);
+
+  /// Second line of the Home 'invoices to approve' row when the queue is in TWO currencies: each currency's figure, never added together. {first} and {second} are formatted money figures.
+  ///
+  /// In en, this message translates to:
+  /// **'{first} + {second} in total'**
+  String homeToApproveTotalTwo(String first, String second);
+
+  /// Second line of the Home 'invoices to approve' row when the queue is in three or more currencies: the first two figures, then how many other currencies are not listed. {first}/{second} are formatted money figures; {count} is the number of further currencies (at least 1).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{{first} + {second} + 1 more currency in total} other{{first} + {second} + {count} more currencies in total}}'**
+  String homeToApproveTotalMore(int count, String first, String second);
+
+  /// Second line of the Home 'open exceptions' row when EVERY open exception is stopping a payment from being made. {count} is the number of open exceptions (the row's title states it).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{It is holding a payment} other{Each one is holding a payment}}'**
+  String homeExceptionsAllBlocking(int count);
+
+  /// Second line of the Home 'open exceptions' row when SOME of the open exceptions are stopping a payment: how many of them. {count} is at least 1.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 is holding a payment} other{{count} are holding a payment}}'**
+  String homeExceptionsSomeBlocking(int count);
+
+  /// Second line of the Home 'invoices overdue' row when several invoices are overdue: how many days late the oldest one is. {days} is at least 1.
+  ///
+  /// In en, this message translates to:
+  /// **'{days, plural, =1{The oldest is 1 day late} other{The oldest is {days} days late}}'**
+  String homeOverdueOldestDays(int days);
+
+  /// Second line of the Home 'invoices overdue' row when exactly ONE invoice is overdue: how many days late it is. {days} is at least 1.
+  ///
+  /// In en, this message translates to:
+  /// **'{days, plural, =1{It is 1 day late} other{It is {days} days late}}'**
+  String homeOverdueOnlyDays(int days);
+
+  /// Home tab: shown instead of the 'Needs you' list when every count is known and zero.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing needs you right now.'**
+  String get homeNothingNeedsYou;
+
+  /// Home tab: shown instead of the 'Needs you' list when nothing is listed but at least one count could not be read.
+  ///
+  /// In en, this message translates to:
+  /// **'Some of your work couldn\'t be checked. Pull down to refresh.'**
+  String get homeNeedsYouUnchecked;
+
+  /// Home tab section heading over the due-soon and overdue totals. Shown in capitals.
+  ///
+  /// In en, this message translates to:
+  /// **'Coming due'**
+  String get homeSectionComingDue;
+
+  /// Home tab total row: invoices due today through seven days from now.
+  ///
+  /// In en, this message translates to:
+  /// **'Due in the next 7 days'**
+  String get homeDueSoon;
+
+  /// Home tab section heading over the bar of open amounts by days past due. Shown in capitals.
+  ///
+  /// In en, this message translates to:
+  /// **'What you owe, by age'**
+  String get homeSectionAging;
+
+  /// Aging band: open invoices not yet past their due date.
+  ///
+  /// In en, this message translates to:
+  /// **'Not yet due'**
+  String get homeAgingNotDue;
+
+  /// Aging band: 1 to 30 days past the due date.
+  ///
+  /// In en, this message translates to:
+  /// **'1 to 30 days late'**
+  String get homeAgingDays1to30;
+
+  /// Aging band: 31 to 60 days past the due date.
+  ///
+  /// In en, this message translates to:
+  /// **'31 to 60 days late'**
+  String get homeAgingDays31to60;
+
+  /// Aging band: 61 to 90 days past the due date.
+  ///
+  /// In en, this message translates to:
+  /// **'61 to 90 days late'**
+  String get homeAgingDays61to90;
+
+  /// Aging band: more than 90 days past the due date.
+  ///
+  /// In en, this message translates to:
+  /// **'Over 90 days late'**
+  String get homeAgingOver90;
+
+  /// Screen-reader label of the aging bar. {bands} is each band's name and amount, comma separated.
+  ///
+  /// In en, this message translates to:
+  /// **'What you owe, by age: {bands}'**
+  String homeAgingBarLabel(String bands);
+
+  /// Home tab aging section when nothing is owed.
+  ///
+  /// In en, this message translates to:
+  /// **'Nothing owed right now.'**
+  String get homeAgingNothingOwed;
+
+  /// Home tab total row: every invoice in the workspace.
+  ///
+  /// In en, this message translates to:
+  /// **'All invoices'**
+  String get homeAllInvoices;
+
+  /// Screen-reader label of a Home row: its title, then its second line.
+  ///
+  /// In en, this message translates to:
+  /// **'{title}, {detail}'**
+  String actionRowLabel(String title, String detail);
+
+  /// Screen-reader label of a Home total row: its label, the invoice count, then the amount.
+  ///
+  /// In en, this message translates to:
+  /// **'{label}, {count}, {amount}'**
+  String totalRowLabel(String label, String count, String amount);
+
+  /// Screen-reader name of the workspace title when it opens the switcher.
+  ///
+  /// In en, this message translates to:
+  /// **'{name}, switch workspace'**
+  String workspaceSwitchLabel(String name);
+
+  /// Heading of the workspace switcher sheet.
+  ///
+  /// In en, this message translates to:
+  /// **'Your workspaces'**
+  String get workspaceSheetTitle;
+
+  /// Marks the workspace the session is signed in to, in the switcher.
+  ///
+  /// In en, this message translates to:
+  /// **'Current workspace'**
+  String get workspaceCurrentLabel;
+
+  /// Badge on a workspace the account owns.
+  ///
+  /// In en, this message translates to:
+  /// **'Owner'**
+  String get workspaceOwnerBadge;
+
+  /// Shown in the switcher when the list of workspaces could not be read.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t load your workspaces.'**
+  String get workspaceLoadFailed;
+
+  /// Shown in the switcher when the server lists no workspace.
+  ///
+  /// In en, this message translates to:
+  /// **'No workspaces to show.'**
+  String get workspaceEmpty;
+
+  /// Second line of a workspace that cannot be chosen in the switcher because it has no sign-in address.
+  ///
+  /// In en, this message translates to:
+  /// **'Can’t be opened from here: this workspace has no sign-in address.'**
+  String get workspaceNoSignIn;
+
+  /// Screen-reader name of another workspace in the switcher; tapping starts the switch.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to {name}'**
+  String workspaceSwitchRowLabel(String name);
+
+  /// Title of the dialog confirming a workspace switch.
+  ///
+  /// In en, this message translates to:
+  /// **'Switch to {name}?'**
+  String workspaceSwitchConfirmTitle(String name);
+
+  /// Body of the switch confirmation. {current} is the workspace being left.
+  ///
+  /// In en, this message translates to:
+  /// **'You’ll be signed out of {current} on this phone, then asked to sign in to the other workspace.'**
+  String workspaceSwitchConfirmBody(String current);
+
+  /// Confirm button of the workspace switch dialog.
+  ///
+  /// In en, this message translates to:
+  /// **'Sign out and switch'**
+  String get workspaceSwitchConfirmAction;
+
+  /// Explains the "Email me my workspaces" link, in the switcher and on the sign-in screen.
+  ///
+  /// In en, this message translates to:
+  /// **'Missing a workspace, or not sure of its name? We can send the full list to your email address.'**
+  String get workspaceLookupNote;
+
+  /// Link that opens the website page which emails a person the list of their workspaces.
+  ///
+  /// In en, this message translates to:
+  /// **'Email me my workspaces'**
+  String get workspaceLookupLink;
+
+  /// Screen-reader suffix of the "Email me my workspaces" link.
+  ///
+  /// In en, this message translates to:
+  /// **'opens the website'**
+  String get workspaceLookupHint;
+
+  /// Snackbar when the website could not be opened.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn’t open the website.'**
+  String get workspaceLookupFailed;
+
+  /// Sign-in error when the account belongs to other workspaces than the one typed; a list of {count} workspaces follows.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{This sign-in belongs to this workspace:} other{This sign-in belongs to these workspaces:}}'**
+  String loginWrongWorkspace(int count);
+
+  /// Under the list of workspaces a refused sign-in belongs to, when they cannot be chosen by tapping.
+  ///
+  /// In en, this message translates to:
+  /// **'Type the first part of its sign-in address in the Workspace field above, then sign in again.'**
+  String get loginWrongWorkspaceHow;
+
+  /// Screen-reader name of a workspace the sign-in screen offers after a refused sign-in; tapping fills the Workspace field.
+  ///
+  /// In en, this message translates to:
+  /// **'Use {name}'**
+  String loginUseWorkspace(String name);
+
+  /// Error when the person was removed from the workspace while signed in.
+  ///
+  /// In en, this message translates to:
+  /// **'You’re no longer a member of this workspace.'**
+  String get sessionMembershipEnded;
+
+  /// Error when an action needs a session signed in with the account password and this one came through single sign-on.
+  ///
+  /// In en, this message translates to:
+  /// **'This needs a sign-in with your own password. A session from your company’s single sign-on can’t do it.'**
+  String get sessionAccountProofRequired;
+
+  /// Screen-reader announcement after choosing a workspace a refused sign-in offered: the Workspace field now holds {slug}.
+  ///
+  /// In en, this message translates to:
+  /// **'Workspace set to {slug}'**
+  String loginWorkspaceFilled(String slug);
 }
 
 class _AppLocalizationsDelegate

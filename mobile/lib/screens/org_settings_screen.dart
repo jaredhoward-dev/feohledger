@@ -212,6 +212,8 @@ class _OrgSettingsScreenState extends State<OrgSettingsScreen> {
 
     final ok = await OrgSettingsStore.instance.save(update);
     if (!mounted) return;
+    // The session ended while the save was in flight: no result to report.
+    if (!ok && OrgSettingsStore.instance.error == null) return;
     final message = ok
         ? l.orgSettingsSaved
         : l.orgSettingsSaveFailed(OrgSettingsStore.instance.error ?? '');

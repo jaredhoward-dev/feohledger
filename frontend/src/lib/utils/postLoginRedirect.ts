@@ -112,6 +112,23 @@ export function withNext(path: string, next: string | null | undefined): string 
 	return `${path}${sep}${new URLSearchParams({ [NEXT_PARAM]: safe }).toString()}`;
 }
 
+/**
+ * The query parameter that asks a workspace's `/login` to use the session
+ * this browser already holds THERE, if it holds one (decisions §741). Only
+ * the workspace switcher's links carry it (`utils/workspaces.ts::entryUrl`); a
+ * bare `/login` still shows the form to a signed-in visitor, who may be there
+ * to sign in as someone else. It grants nothing: the root layout forwards
+ * only a session stored for this origin whose account has just loaded against
+ * this host's workspace, and only to {@link postLoginTarget}.
+ */
+export const RESUME_PARAM = 'resume';
+
+/** Whether a `/login` URL's query asks to resume (`?resume=1`). */
+export function wantsResume(search: string | Pick<URLSearchParams, 'get'>): boolean {
+	const params = typeof search === 'string' ? new URLSearchParams(search) : search;
+	return params.get(RESUME_PARAM) === '1';
+}
+
 /** The part of `Storage` the SSO stash uses — injected for the node tests. */
 export type NextStorage = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
 

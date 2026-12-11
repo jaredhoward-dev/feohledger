@@ -3,14 +3,21 @@ CCPA right-to-know) into a portable JSON bundle.
 
 Three subject types, each living in a different place:
 
-  * ``user``           — a control-plane :class:`User` (AP-team member). PII +
-                         roles come from the control DB; the tenant DB
-                         contributes the CONTENT of their activity (the audit
-                         actions they authored, their in-app notifications,
-                         their expense reports), plus passkey metadata. Art. 15
-                         is a right to the data, not to a tally of it — the
-                         legacy ``activity`` counts are still returned beside
-                         it so nothing that read them breaks.
+  * ``user``           — a control-plane :class:`User` (AP-team member) AS A
+                         MEMBER OF THIS WORKSPACE: the identity the workspace
+                         holds, the membership and its settings and roles from
+                         the control DB; the tenant DB contributes the CONTENT
+                         of their activity (the audit actions they authored,
+                         their in-app notifications, their expense reports).
+                         Never another workspace's data, and never a fact that
+                         belongs to the person's account (passkeys, IdP link,
+                         second-factor state, language, acceptances given
+                         elsewhere): those are in the person's own export,
+                         :func:`build_account_export` (decisions §730,
+                         §731). Art. 15 is a right to the data, not to a
+                         tally of it — the legacy ``activity`` counts are
+                         still returned beside it so nothing that read them
+                         breaks.
   * ``vendor_user``    — a tenant :class:`VendorUser` (supplier-portal login).
   * ``vendor_contact`` — the contact PII on a tenant :class:`Vendor` (the
                          supplier company's own contact details), plus a
@@ -53,7 +60,7 @@ declaration drives both readers — :func:`build_dsar_bundle` reads the first
 it off a server-side cursor, uncapped, for ``GET /privacy/dsar/{id}/bundle``.
 One declaration means the preview and the complete bundle cannot disagree about
 what a section holds (``docs/decisions.md`` §369). The few small,
-naturally-bounded lists — a user's roles, passkeys and push devices, a vendor's
+naturally-bounded lists — a user's roles and push devices, a vendor's
 portal users — are returned whole in both.
 
 Pure-ish: the gather functions take the sessions and return plain dicts; the API
@@ -70,8 +77,9 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import Select, func, select
+from sqlalchemy import Select, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import selectinload
 
 from app.models.assistant import AssistantUserUsage
 from app.models.contract import Contract
@@ -79,17 +87,20 @@ from app.models.data_subject_request import (
     SUBJECT_USER,
     SUBJECT_VENDOR_CONTACT,
     SUBJECT_VENDOR_USER,
+    DataSubjectRequest,
 )
 from app.models.expense import Expense, ExpenseReport
 from app.models.invoice import Invoice
 from app.models.legal_acceptance import LegalAcceptance
 from app.models.membership import Membership
+from app.models.membership_invitation import MembershipInvitation
 from app.models.notification import Notification
+from app.models.organization import Organization
 from app.models.ownership_dispute import OwnershipDispute, OwnershipDisputeDocument
 from app.models.payment import Payment
 from app.models.sanctions_adjudication import SanctionsAdjudication
 from app.models.sanctions_check import SanctionsCheck
-from app.models.supplier_chat import SupplierChatMessage, SupplierChatThread
+from app.models.supplier_chat import ChatAuthorRole, SupplierChatMessage, SupplierChatThread
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.models.vendor_change_request import VendorChangeRequest
@@ -98,10 +109,12 @@ from app.models.vendor_user_legal_acceptance import VendorUserLegalAcceptance
 from app.models.virtual_card import VirtualCard
 from app.models.webauthn_credential import WebAuthnCredential
 from app.models.workflow import AuditLog
+from app.services.member_names import is_erased_account, is_erased_member, not_erased
 from app.services.memberships import load_member
 from app.services.privacy_documents import collect_subject_documents, documents_manifest
 from app.services.sanctions_categories import categories_from_raw_response
 from app.utils.bank_masking import mask_bank_details, mask_beneficial_owner_data
+from app.utils.emails import email_matches
 
 
 class SubjectNotFound(Exception):
@@ -317,19 +330,50 @@ async def resolve_subject_id(
     if subject_type == SUBJECT_USER:
         # A MEMBER of this workspace (#614 Phase 2), current or removed: an
         # account whose only tie to it is another workspace's never resolves.
-        row = (
-            await control_db.execute(
-                select(User.id)
-                .join(Membership, Membership.user_id == User.id)
-                .where(
-                    func.lower(User.email) == identifier.strip().lower(),
-                    Membership.organization_id == organization_id,
+        # An ERASED account is not a member for this purpose (decisions
+        # §756). An erased person whose account was this workspace's
+        # alone keeps a tombstoned row and its membership; one whose account
+        # other workspaces use keeps neither here. Both resolve the same way,
+        # as a former member below.
+        member = (
+            select(User.id)
+            .join(Membership, Membership.user_id == User.id)
+            .where(Membership.organization_id == organization_id, not_erased())
+        )
+        try:
+            account_id: uuid.UUID | None = uuid.UUID(identifier.strip())
+        except ValueError:
+            account_id = None
+        if account_id is None:
+            # A member's address first, whatever it looks like: a live member
+            # an admin or an IdP gave a tombstone-shaped address is still
+            # found by it, and is never taken for the account it spells.
+            row = (
+                await control_db.execute(
+                    member.where(func.lower(User.email) == identifier.strip().lower())
                 )
-            )
-        ).scalar_one_or_none()
-        if row is None:
-            raise SubjectNotFound("No user with that email in this organization")
-        return row
+            ).scalar_one_or_none()
+            if row is not None:
+                return row
+            account_id = _tombstone_account_id(identifier)
+            if account_id is None:
+                raise SubjectNotFound("No user with that email in this organization")
+        # By account id: a member, or a FORMER member (decisions §732).
+        # Someone who left, was removed while other workspaces used their
+        # account, or was erased, has no membership here that this workspace
+        # may read and no address it may look up any more, but the workspace
+        # still holds what they did in it. They are addressed by the id its
+        # own audit trail names them by, and resolve only on THIS workspace's
+        # evidence of them, so an id from anywhere else is the same "not
+        # found" as an id that names nobody.
+        row = (await control_db.execute(member.where(User.id == account_id))).scalar_one_or_none()
+        if row is not None:
+            return row
+        if await _tenant_holds_records_of(
+            tenant_db, account_id, organization_id
+        ) or await _erased_membership_here(control_db, account_id, organization_id):
+            return account_id
+        raise SubjectNotFound("No member or former member with that id in this organization")
 
     if subject_type == SUBJECT_VENDOR_USER:
         row = (
@@ -361,6 +405,69 @@ async def resolve_subject_id(
         return row
 
     raise SubjectNotFound(f"Unknown subject_type: {subject_type}")
+
+
+def _tombstone_account_id(identifier: str) -> uuid.UUID | None:
+    """The account id inside the address an erasure leaves on an account row
+    (``erased+<id>@redacted.invalid``), or ``None`` for any other text.
+
+    That address is the id written another way, so it is looked up as the
+    id: it finds an erased person whose row is gone from this workspace
+    exactly as it finds one whose row is still here.
+    """
+    text = identifier.strip().lower()
+    if not is_erased_account(text):
+        return None
+    try:
+        return uuid.UUID(text.split("+", 1)[1].rsplit("@", 1)[0])
+    except ValueError:
+        return None
+
+
+async def _erased_membership_here(
+    control_db: AsyncSession, account_id: uuid.UUID, organization_id: uuid.UUID
+) -> bool:
+    """Is ``account_id`` an erased account that still has a membership row in
+    this workspace? Its row is itself something the workspace holds, and a
+    repeated erasure must be able to reach whatever an earlier one left on
+    it. The row is never exported (:func:`_plan_user`)."""
+    account = await load_member(
+        control_db, account_id, organization_id, active_only=False, load_roles=False
+    )
+    return account is not None and is_erased_member(account)
+
+
+async def _tenant_holds_records_of(
+    tenant_db: AsyncSession, account_id: uuid.UUID, organization_id: uuid.UUID
+) -> bool:
+    """Does THIS tenant hold anything an employee with ``account_id`` did or
+    was sent: an audit row they authored, a notification addressed to them, a
+    chat message they wrote for the AP team, or a privacy request this
+    workspace itself recorded about that id (its request history, which an
+    erasure always writes, so a person this workspace erased is found here
+    whatever else it holds of them)? Tenant rows only; the control plane is
+    not asked who the id is."""
+    for stmt in (
+        select(DataSubjectRequest.id).where(
+            DataSubjectRequest.subject_type == SUBJECT_USER,
+            DataSubjectRequest.subject_id == account_id,
+            DataSubjectRequest.organization_id == organization_id,
+        ),
+        select(AuditLog.id).where(
+            AuditLog.actor_id == account_id, AuditLog.organization_id == organization_id
+        ),
+        select(Notification.id).where(
+            Notification.recipient_user_id == account_id,
+            Notification.organization_id == organization_id,
+        ),
+        select(SupplierChatMessage.id).where(
+            SupplierChatMessage.author_user_id == account_id,
+            SupplierChatMessage.author_role == ChatAuthorRole.ap_team,
+        ),
+    ):
+        if (await tenant_db.execute(stmt.limit(1))).first() is not None:
+            return True
+    return False
 
 
 # ---------------------------------------------------------------------------
@@ -501,6 +608,104 @@ def _user_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) -> list[_S
     ]
 
 
+#: What a workspace's export of a person says about the account-level facts it
+#: leaves out. The same sentence for every subject, so it carries no signal.
+ACCOUNT_LEVEL_DATA_NOTE = (
+    "This export is this workspace's record of the person. Facts that belong to the "
+    "person's sign-in account rather than to this workspace are not part of it: how "
+    "they sign in (passkeys, two-factor state, identity-provider link), their email "
+    "language, their active sessions, and the platform's own record of the Terms and "
+    "Privacy Policy versions they accepted. The person downloads those themselves, "
+    "signed in with their own password, from their profile (Download my data)."
+)
+
+
+def _push_devices(device_tokens: dict | None) -> list[dict]:
+    """One entry per registered platform; the token itself is withheld."""
+    return [
+        {
+            "platform": platform,
+            "registered_at": (entry or {}).get("updated_at") if isinstance(entry, dict) else None,
+            "_note": "push token withheld (device handle)",
+        }
+        for platform, entry in sorted((device_tokens or {}).items())
+    ]
+
+
+def _membership_record(m: Membership) -> dict:
+    """What a workspace recorded ABOUT a membership besides its dates: how
+    its admin role was granted and confirmed, whether its money roles are
+    held, and whether the workspace's identity provider deactivated it. The
+    `*_by_id` values are colleagues' ids in that same workspace."""
+    return {
+        "admin_granted_via": m.admin_granted_via,
+        "admin_granted_by_id": _jsonable(m.admin_granted_by_id),
+        "client_confirmed_at": _jsonable(m.client_confirmed_at),
+        "client_confirmed_by_id": _jsonable(m.client_confirmed_by_id),
+        "roles_held_at": _jsonable(m.roles_held_at),
+        "roles_released_at": _jsonable(m.roles_released_at),
+        "idp_deactivated_at": _jsonable(m.idp_deactivated_at),
+    }
+
+
+def _acceptance_entry(a: LegalAcceptance) -> dict:
+    return {
+        "document": a.document,
+        "version": a.version,
+        "accepted_at": _jsonable(a.accepted_at),
+        "source": a.source,
+    }
+
+
+def _passkey_entry(c: WebAuthnCredential) -> dict:
+    """Passkey METADATA. `credential_id` and `public_key` are withheld: they
+    are the authenticator's handle and verification key, they identify the
+    subject's physical device, and neither is information the subject cannot
+    already see in the security UI. What is returned is what makes the entry
+    recognisable: its label, the host it is bound to, when it was registered
+    and last used."""
+    return {
+        "id": str(c.id),
+        "name": c.name,
+        "rp_id": c.rp_id,
+        "transports": c.transports,
+        "sign_count": c.sign_count,
+        "last_used_at": _jsonable(c.last_used_at),
+        "created_at": _jsonable(c.created_at),
+        "_note": "credential_id / public_key withheld (authenticator material)",
+    }
+
+
+def _dispute_entry(d: OwnershipDispute, docs: list[OwnershipDisputeDocument]) -> dict:
+    return {
+        "id": str(d.id),
+        "statement": d.statement,
+        "status": d.status,
+        "filed_at": _jsonable(d.filed_at),
+        "respond_by": _jsonable(d.respond_by),
+        "decided_at": _jsonable(d.decided_at),
+        "decision_note": d.decision_note,
+        "documents": [
+            {
+                "filename": doc.filename,
+                "content_type": doc.content_type,
+                "size_bytes": doc.size_bytes,
+                "uploaded_at": _jsonable(doc.uploaded_at),
+            }
+            for doc in docs
+        ],
+    }
+
+
+def _assistant_usage_entry(u: AssistantUserUsage) -> dict:
+    return {
+        "period": u.period,
+        "input_tokens": u.input_tokens,
+        "output_tokens": u.output_tokens,
+        "turns": u.request_count,
+    }
+
+
 async def _plan_user(
     *,
     subject_id: uuid.UUID,
@@ -513,25 +718,66 @@ async def _plan_user(
     # removed, bound to that membership: the roles exported are this
     # workspace's grants, never another workspace's.
     user = await load_member(control_db, subject_id, organization_id, active_only=False)
-    if user is None:
+    # An erased account is exported as a former member whether or not its row
+    # and membership are still there (decisions §756). What is left
+    # on a tombstoned row is not the person's data, and reading it would make
+    # this bundle differ from the one for an erased person whose account
+    # other workspaces use, who has no membership here at all.
+    erased = user is not None and is_erased_member(user)
+    if erased:
+        user = None
+    # No membership: a FORMER member, resolved on this tenant's own evidence
+    # (`resolve_subject_id`). The workspace no longer holds who they are (no
+    # name, no address, no roles, no settings: those went with the
+    # membership), so the bundle is what it still holds, keyed by their id.
+    # The account row is not read.
+    membership = user.membership if user is not None else None
+    if (
+        not erased
+        and user is None
+        and not await _tenant_holds_records_of(tenant_db, subject_id, organization_id)
+    ):
         raise SubjectNotFound("user not found in this organization")
 
-    passkeys = (
+    # The acceptances recorded IN THIS WORKSPACE'S context (the row carries
+    # the workspace the person was acting in when they accepted). The
+    # platform's whole record with the person, acceptances given elsewhere
+    # included, is in the person's own export (decisions §730).
+    acceptances = (
         (
             await control_db.execute(
-                select(WebAuthnCredential).where(WebAuthnCredential.user_id == subject_id)
+                select(LegalAcceptance)
+                .where(
+                    LegalAcceptance.user_id == subject_id,
+                    LegalAcceptance.organization_id == organization_id,
+                )
+                .order_by(LegalAcceptance.accepted_at, LegalAcceptance.document)
             )
         )
         .scalars()
         .all()
     )
 
-    acceptances = (
+    # This workspace's own invitations of the person: the address and the
+    # name the inviter typed, and when each was sent, accepted or withdrawn.
+    # Never another workspace's.
+    invitations = (
         (
             await control_db.execute(
-                select(LegalAcceptance)
-                .where(LegalAcceptance.user_id == subject_id)
-                .order_by(LegalAcceptance.accepted_at, LegalAcceptance.document)
+                select(MembershipInvitation)
+                .where(
+                    MembershipInvitation.organization_id == organization_id,
+                    or_(
+                        MembershipInvitation.accepted_user_id == subject_id,
+                        MembershipInvitation.invited_user_id == subject_id,
+                        *(
+                            [email_matches(MembershipInvitation.email, user.email)]
+                            if user is not None
+                            else []
+                        ),
+                    ),
+                )
+                .order_by(MembershipInvitation.created_at, MembershipInvitation.id)
             )
         )
         .scalars()
@@ -597,97 +843,82 @@ async def _plan_user(
     )
 
     head = {
-        "profile": {
-            "id": str(user.id),
-            "email": user.email,
-            "full_name": user.full_name,
-            "sso_provider": user.sso_provider,
-            "sso_provider_id": user.sso_provider_id,
-            # Active in this workspace: membership in force, account not off.
-            "is_active": user.is_active and user.membership.is_active,
-            "mfa_enabled": user.mfa_enabled,
-            "mfa_enrolled_at": _jsonable(user.mfa_enrolled_at),
-            "notification_prefs": user.notification_prefs,
-            "locale": user.locale,
-            "created_at": _jsonable(user.created_at),
-            "organization_id": str(user.workspace_id),
+        # The workspace's view of the person and nothing more (decisions
+        # §730): who they are to it, and whether they are active in it.
+        # Account-level facts that belong to the person across workspaces
+        # are deliberately absent, for EVERY subject, so the shape of an
+        # export never says whether the account is used elsewhere; see
+        # `account_level_data` below.
+        "profile": (
+            {
+                "id": str(user.id),
+                "email": user.email,
+                "full_name": user.full_name,
+                # Active in this workspace: membership in force, account not off.
+                "is_active": user.is_active and membership.is_active,
+                "notification_prefs": membership.notification_prefs,
+                "organization_id": str(user.workspace_id),
+            }
+            if user is not None
+            else {
+                "id": str(subject_id),
+                "is_active": False,
+                "former_member": True,
+                "organization_id": str(organization_id),
+            }
+        ),
+        # The membership itself: when the workspace added the person, when
+        # they joined, whether and when it ended, who added them, and this
+        # membership's own out-of-office. `invited_by_id` and `delegate_to_id`
+        # are colleagues' ids in this same workspace. A former member has
+        # none; the invitations this workspace sent them are still listed.
+        "membership": {
+            **(
+                {
+                    "added_at": _jsonable(membership.created_at),
+                    "joined_at": _jsonable(membership.accepted_at),
+                    "is_active": membership.is_active,
+                    "ended_at": _jsonable(membership.ended_at),
+                    "invited_by_id": _jsonable(membership.invited_by_id),
+                    "invite_expires_at": _jsonable(membership.invite_expires_at),
+                    **_membership_record(membership),
+                    "out_of_office": {
+                        "delegate_to_id": _jsonable(membership.delegate_to_id),
+                        "delegate_until": _jsonable(membership.delegate_until),
+                    },
+                }
+                if membership is not None
+                else {"is_active": False}
+            ),
+            "invitations": [
+                {
+                    "email": i.email,
+                    "full_name": i.full_name,
+                    "via": i.via,
+                    "sent_at": _jsonable(i.created_at),
+                    "expires_at": _jsonable(i.expires_at),
+                    "accepted_at": _jsonable(i.accepted_at),
+                    "withdrawn_at": _jsonable(i.revoked_at),
+                }
+                for i in invitations
+            ],
         },
+        # Said in every export, whatever the account: what this bundle leaves
+        # to the person's own export, and where that is.
+        "account_level_data": ACCOUNT_LEVEL_DATA_NOTE,
         # Mobile push registrations, one per platform. The token itself is
         # withheld for the same reason a passkey's credential id is: it is a
         # handle to the subject's device, and what makes the entry recognisable
         # is the platform and when it was registered.
-        "push_devices": [
-            {
-                "platform": platform,
-                "registered_at": (entry or {}).get("updated_at")
-                if isinstance(entry, dict)
-                else None,
-                "_note": "push token withheld (device handle)",
-            }
-            for platform, entry in sorted((user.device_tokens or {}).items())
-        ],
-        "roles": [r.name for r in user.granted_roles],
-        # Passkey METADATA. `credential_id` and `public_key` are withheld: they
-        # are the authenticator's handle and verification key, they identify the
-        # subject's physical device, and neither is information the subject
-        # cannot already see in the security UI. What is returned is what makes
-        # the entry recognisable — its label, the host it is bound to, when it
-        # was registered and last used.
-        "passkeys": [
-            {
-                "id": str(c.id),
-                "name": c.name,
-                "rp_id": c.rp_id,
-                "transports": c.transports,
-                "sign_count": c.sign_count,
-                "last_used_at": _jsonable(c.last_used_at),
-                "created_at": _jsonable(c.created_at),
-                "_note": "credential_id / public_key withheld (authenticator material)",
-            }
-            for c in passkeys
-        ],
+        "push_devices": _push_devices(membership.device_tokens if membership else None),
+        "roles": [r.name for r in user.granted_roles] if user is not None else [],
         # Which versions of our Terms of Service and Privacy Policy the subject
-        # accepted, when, and through which control (decisions §495).
-        "legal_acceptances": [
-            {
-                "document": a.document,
-                "version": a.version,
-                "accepted_at": _jsonable(a.accepted_at),
-                "source": a.source,
-            }
-            for a in acceptances
-        ],
-        "ownership_disputes": [
-            {
-                "id": str(d.id),
-                "statement": d.statement,
-                "status": d.status,
-                "filed_at": _jsonable(d.filed_at),
-                "respond_by": _jsonable(d.respond_by),
-                "decided_at": _jsonable(d.decided_at),
-                "decision_note": d.decision_note,
-                "documents": [
-                    {
-                        "filename": doc.filename,
-                        "content_type": doc.content_type,
-                        "size_bytes": doc.size_bytes,
-                        "uploaded_at": _jsonable(doc.uploaded_at),
-                    }
-                    for doc in dispute_docs.get(d.id, [])
-                ],
-            }
-            for d in disputes
-        ],
+        # accepted while acting in this workspace, when, and through which
+        # control (decisions §495).
+        "legal_acceptances": [_acceptance_entry(a) for a in acceptances],
+        "ownership_disputes": [_dispute_entry(d, dispute_docs.get(d.id, [])) for d in disputes],
         # AI assistant tokens debited for the subject's turns, per month.
-        "assistant_usage": [
-            {
-                "period": u.period,
-                "input_tokens": u.input_tokens,
-                "output_tokens": u.output_tokens,
-                "turns": u.request_count,
-            }
-            for u in assistant_usage
-        ],
+        "assistant_usage": [_assistant_usage_entry(u) for u in assistant_usage],
     }
 
     def tail(totals: dict[str, int]) -> dict:
@@ -706,6 +937,237 @@ async def _plan_user(
         sections=_user_sections(subject_id, organization_id),
         tail=tail,
     )
+
+
+# ---------------------------------------------------------------------------
+# The person's own export — the ACCOUNT, across workspaces
+# ---------------------------------------------------------------------------
+
+#: The sections of the person's own export that are collections, in order.
+ACCOUNT_EXPORT_SECTIONS: tuple[str, ...] = (
+    "passkeys",
+    "legal_acceptances",
+    "sessions",
+    "workspaces",
+    "pending_invitations",
+    "assistant_usage",
+    "ownership_disputes",
+)
+
+#: Said at the top of every account export: what it is and what it is not.
+ACCOUNT_EXPORT_NOTICE = (
+    "This file is what the platform holds about your sign-in account itself: your "
+    "profile, how you sign in (never the secrets), the Terms and Privacy Policy "
+    "versions you accepted, your active sessions, the workspaces you belong to with "
+    "your roles and settings in each, and invitations waiting for you. It does not "
+    "contain the business records of any workspace (invoices, approvals, expenses, "
+    "notifications, activity history). Each workspace is the controller of its own "
+    "records: to receive a copy of what a workspace holds about you, ask that "
+    "workspace's administrator for a data export."
+)
+
+
+async def build_account_export(
+    *,
+    user: User,
+    control_db: AsyncSession,
+    sessions: list[dict],
+    now: datetime,
+) -> dict[str, Any]:
+    """The account-level facts the PLATFORM holds about ``user``, as the
+    ``data`` of the person's own export (decisions §731).
+
+    Control plane only. No tenant database is opened: a workspace's business
+    records are that workspace's, as controller, and one workspace's session
+    never reads another's tenant (#614 hard design rule 1). No secret is
+    read: not the password hash, not the TOTP seed, not a passkey's
+    credential id or public key, not a push token, not an invitation's token
+    hash. ``sessions`` is the account's live sessions as the caller read them
+    from the session store (it is Redis, not this database).
+
+    Every collection here is small and naturally bounded (one row per
+    workspace, per passkey, per accepted version, per month of assistant
+    use), so nothing is capped.
+    """
+    user_id = user.id
+    passkeys = (
+        (
+            await control_db.execute(
+                select(WebAuthnCredential)
+                .where(WebAuthnCredential.user_id == user_id)
+                .order_by(WebAuthnCredential.created_at, WebAuthnCredential.id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    acceptances = (
+        (
+            await control_db.execute(
+                select(LegalAcceptance)
+                .where(LegalAcceptance.user_id == user_id)
+                .order_by(LegalAcceptance.accepted_at, LegalAcceptance.document)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    # Every membership, in force or ended, with the workspace it is in. Read
+    # as rows, never bound to the account: this lists what the person holds,
+    # it does not act through any of them (`memberships.bind_membership`).
+    memberships = (
+        await control_db.execute(
+            select(Membership, Organization)
+            .join(Organization, Organization.id == Membership.organization_id)
+            .where(Membership.user_id == user_id)
+            .options(selectinload(Membership.roles))
+            .order_by(Membership.created_at, Membership.id)
+        )
+    ).all()
+    org_slugs = {org.id: org.slug for _m, org in memberships}
+    invitations = (
+        await control_db.execute(
+            select(MembershipInvitation, Organization.name)
+            .join(Organization, Organization.id == MembershipInvitation.organization_id)
+            .where(
+                or_(
+                    MembershipInvitation.invited_user_id == user_id,
+                    email_matches(MembershipInvitation.email, user.email),
+                ),
+                MembershipInvitation.accepted_at.is_(None),
+                MembershipInvitation.revoked_at.is_(None),
+                MembershipInvitation.is_active.is_(True),
+                MembershipInvitation.expires_at > now,
+            )
+            .order_by(MembershipInvitation.created_at, MembershipInvitation.id)
+        )
+    ).all()
+    assistant_usage = (
+        (
+            await control_db.execute(
+                select(AssistantUserUsage)
+                .where(AssistantUserUsage.user_id == user_id)
+                .order_by(AssistantUserUsage.period, AssistantUserUsage.organization_id)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    disputes = (
+        (
+            await control_db.execute(
+                select(OwnershipDispute)
+                .where(OwnershipDispute.requester_user_id == user_id)
+                .order_by(OwnershipDispute.filed_at)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    dispute_docs: dict[uuid.UUID, list[OwnershipDisputeDocument]] = {}
+    if disputes:
+        for doc in (
+            (
+                await control_db.execute(
+                    select(OwnershipDisputeDocument)
+                    .where(OwnershipDisputeDocument.dispute_id.in_([d.id for d in disputes]))
+                    .order_by(OwnershipDisputeDocument.uploaded_at)
+                )
+            )
+            .scalars()
+            .all()
+        ):
+            dispute_docs.setdefault(doc.dispute_id, []).append(doc)
+
+    return {
+        "account": {
+            "id": str(user.id),
+            "email": user.email,
+            "full_name": user.full_name,
+            "locale": user.locale,
+            "is_active": user.is_active,
+            "created_at": _jsonable(user.created_at),
+            # How the account signs in. Facts only, never the material: no
+            # password hash and no authenticator seed leaves the database.
+            "has_password": user.hashed_password is not None,
+            "must_change_password": user.must_change_password,
+            "mfa_enabled": user.mfa_enabled,
+            "mfa_enrolled_at": _jsonable(user.mfa_enrolled_at),
+            "sso_provider": user.sso_provider,
+            "sso_provider_id": user.sso_provider_id,
+        },
+        "passkeys": [_passkey_entry(c) for c in passkeys],
+        "legal_acceptances": [
+            {**_acceptance_entry(a), "workspace": org_slugs.get(a.organization_id)}
+            for a in acceptances
+        ],
+        "sessions": sessions,
+        "workspaces": [
+            {
+                "name": org.name,
+                "slug": org.slug,
+                "is_active": m.is_active,
+                "is_owner": org.owner_membership_id == m.id,
+                "added_at": _jsonable(m.created_at),
+                "joined_at": _jsonable(m.accepted_at),
+                "ended_at": _jsonable(m.ended_at),
+                "invited_by_id": _jsonable(m.invited_by_id),
+                **_membership_record(m),
+                # Every role GRANTED there, held or not: a record of the
+                # grant, never a statement of what the person may do.
+                "roles": sorted(r.name for r in m.roles),
+                "notification_prefs": m.notification_prefs,
+                "push_devices": _push_devices(m.device_tokens),
+                "out_of_office": {
+                    "delegate_to_id": _jsonable(m.delegate_to_id),
+                    "delegate_until": _jsonable(m.delegate_until),
+                },
+            }
+            for m, org in memberships
+        ],
+        "pending_invitations": [
+            {
+                "workspace": org_name,
+                "invited_as": i.full_name,
+                "sent_at": _jsonable(i.created_at),
+                "expires_at": _jsonable(i.expires_at),
+            }
+            for i, org_name in invitations
+        ],
+        "assistant_usage": [
+            {**_assistant_usage_entry(u), "workspace": org_slugs.get(u.organization_id)}
+            for u in assistant_usage
+        ],
+        "ownership_disputes": [
+            {
+                **_dispute_entry(d, dispute_docs.get(d.id, [])),
+                "workspace": org_slugs.get(d.organization_id),
+            }
+            for d in disputes
+        ],
+    }
+
+
+async def stream_account_export(
+    *, envelope: dict, data: dict[str, Any], summary: dict | None = None
+) -> AsyncIterator[str]:
+    """The person's own export as JSON text, one section per chunk, for the
+    caller to spool (``utils/spooled_export``) like the complete DSAR bundle.
+
+    ``envelope`` opens the document (what it is, whose, when); ``data`` is
+    :func:`build_account_export`'s. The closing braces come last, so a run
+    that dies part-way never parses as a complete export. ``summary``
+    receives the PII-free per-section counts for the caller's audit row.
+    """
+    yield _dumps({**envelope, "notice": ACCOUNT_EXPORT_NOTICE})[:-1] + ',"data":{'
+    first = True
+    for name, value in data.items():
+        yield ("" if first else ",") + _dumps(name) + ":" + _dumps(value)
+        first = False
+    record_counts = {name: len(data[name]) for name in ACCOUNT_EXPORT_SECTIONS if name in data}
+    if summary is not None:
+        summary["record_counts"] = record_counts
+    yield '},"record_counts":' + _dumps(record_counts) + "}"
 
 
 def _change_request_entry(r: VendorChangeRequest, *, include_banking: bool) -> dict:

@@ -3,23 +3,62 @@ import 'package:flutter/scheduler.dart';
 
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/models/payment.dart';
+import 'package:feohledger_mobile/screens/approvals_tab_screen.dart';
+import 'package:feohledger_mobile/screens/cash_flow_screen.dart';
+import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/stores/dashboard_store.dart';
+import 'package:feohledger_mobile/stores/exception_store.dart';
+import 'package:feohledger_mobile/stores/invoice_store.dart';
 import 'package:feohledger_mobile/utils/money.dart';
+import 'package:feohledger_mobile/widgets/action_row.dart';
 import 'package:feohledger_mobile/widgets/async_list_body.dart';
-import 'package:feohledger_mobile/widgets/cash_flow_button.dart';
-import 'package:feohledger_mobile/widgets/kpi_card.dart';
-import 'package:feohledger_mobile/widgets/kpi_grid.dart';
 import 'package:feohledger_mobile/widgets/load_error_state.dart';
+import 'package:feohledger_mobile/widgets/outlined_list_card.dart';
 import 'package:feohledger_mobile/widgets/partial_conversion_note.dart';
+import 'package:feohledger_mobile/widgets/total_row.dart';
 import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 
+/// The Home tab: what needs the reader, what is coming due, what is owed by
+/// age, and the way to the cash-flow forecast — then the book's overview and
+/// top vendors.
+///
+/// "Needs you" is a list of jumps to the work, one row per kind, each left
+/// out when the reader may not act on it or when it holds nothing:
+///
+/// * **invoices to approve** — the approvals queue's own count
+///   ([InvoiceStore.awaitingDecisionCount]) and, on the second line, what
+///   those invoices are worth per currency
+///   (`GET /api/invoices/counts?awaiting_my_decision=true`, count and money
+///   from that one response), for a reader holding `invoice.approve`. Opens
+///   the Approvals tab on To approve.
+/// * **open exceptions** — the exception tally ([ExceptionStore
+///   .unresolvedTotal], open + escalated, `GET /api/exceptions/summary`) and
+///   how many of them hold a payment (`payment_blocking`, same response), for
+///   admin and AP manager. Opens the Approvals tab on Exceptions.
+/// * **invoices overdue** — the dashboard's whole-book `overdue_count` and
+///   how late the oldest is (`overdue_oldest_days`), for everyone. Opens the
+///   Invoices tab on its Overdue view.
+///
+/// A second-line figure the server does not send (an older backend, a
+/// failed read) leaves that row on its generic wording, never a `0` or a
+/// blank.
+///
+/// The gates are the Approvals tab's own ([ApprovalsCounts.current]), so a
+/// row is offered exactly when the page it opens is. The counts are the ones
+/// the tab badge shows; nothing is read twice. A count not known yet (or
+/// whose read failed) adds no row and, with nothing else listed, the section
+/// says so instead of claiming nothing needs the reader.
 class DashboardScreen extends StatefulWidget {
-  /// Opens the Invoices tab on its Overdue quick view, the rows the Overdue
-  /// card counts (`GET /api/invoices?overdue=true`). The home shell owns the
-  /// tabs, so it supplies this; without it the card is not tappable.
+  /// Opens the Invoices tab on its Overdue quick view, the rows the overdue
+  /// count counts (`GET /api/invoices?overdue=true`). The home shell owns the
+  /// tabs, so it supplies this; without it the row is not tappable.
   final VoidCallback? onShowOverdue;
 
-  const DashboardScreen({super.key, this.onShowOverdue});
+  /// Opens the Approvals tab on the given page. Supplied by the home shell;
+  /// without it the approvals and exceptions rows are not tappable.
+  final ValueChanged<ApprovalsSegment>? onOpenApprovals;
+
+  const DashboardScreen({super.key, this.onShowOverdue, this.onOpenApprovals});
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -34,15 +73,34 @@ class _DashboardScreenState extends State<DashboardScreen> {
     });
   }
 
+  /// Pull-to-refresh and Retry: the figures and the "Needs you" counts
+  /// together, so a pull never leaves a row disagreeing with the tab badge.
+  /// Each count is read only by a reader its endpoint admits.
+  Future<void> _refresh() async {
+    await Future.wait([
+      DashboardStore.instance.fetch(),
+      if (AuthStore.instance.canApproveInvoice)
+        InvoiceStore.instance.fetchPending(),
+      ExceptionStore.instance.refreshUnresolvedTotal(),
+    ]);
+  }
+
   @override
   Widget build(BuildContext context) {
     final l = AppLocalizations.of(context);
     return Scaffold(
-      // The Home tab's root: the workspace bar, the cash-flow action before
-      // its notification bell.
-      appBar: const WorkspaceAppBar(actions: [CashFlowButton()]),
+      // The Home tab's root: the workspace bar and its notification bell. The
+      // cash-flow forecast is the full-width row below, not a top-bar icon
+      // crowding the workspace name.
+      appBar: const WorkspaceAppBar(),
       body: ListenableBuilder(
-        listenable: DashboardStore.instance,
+        listenable: Listenable.merge([
+          DashboardStore.instance,
+          // The "Needs you" counts, and the gates on them.
+          InvoiceStore.instance,
+          ExceptionStore.instance,
+          AuthStore.instance,
+        ]),
         builder: (context, _) {
           final store = DashboardStore.instance;
 
@@ -59,7 +117,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           if (store.error != null && store.data == null) {
             return LoadErrorState(
               message: l.dashboardLoadError,
-              onRetry: store.fetch,
+              onRetry: _refresh,
             );
           }
 
@@ -67,7 +125,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
           if (data == null) return const SizedBox.shrink();
 
           return RefreshIndicator(
-            onRefresh: store.fetch,
+            onRefresh: _refresh,
             child: ListView(
               // Pull-to-refresh must work even when the content is shorter
               // than the viewport (an empty book, a large screen).
@@ -100,8 +158,6 @@ class _DashboardScreenState extends State<DashboardScreen> {
       0,
       (n, v) => n + v.unconvertedCount,
     );
-    final overdue = data.overdue;
-    final dueSoon = data.dueSoon;
 
     return [
       // Status first: is the user looking at live figures?
@@ -109,7 +165,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
         StaleDataBanner(
           icon: Icons.cloud_off,
           message: l.dashboardCachedBanner,
-          onRetry: store.fetch,
+          onRetry: _refresh,
         ),
         const SizedBox(height: 12),
       ] else if (store.error != null) ...[
@@ -118,87 +174,29 @@ class _DashboardScreenState extends State<DashboardScreen> {
         StaleDataBanner(
           icon: Icons.sync_problem,
           message: l.dashboardRefreshFailed,
-          onRetry: store.fetch,
+          onRetry: _refresh,
         ),
         const SizedBox(height: 12),
       ],
 
-      // An empty book is not an error and not a row of zeros to decode.
+      // An empty book is not an error and not a screen of zeros to decode.
       if (data.totalInvoices == 0) ...[
         _EmptyNotice(message: l.dashboardEmpty),
         const SizedBox(height: 16),
       ],
 
-      // 1. What is waiting on the user, and what is coming due. These lead
-      // because they are the two figures an approver acts on today.
-      _SectionHeader(l.dashboardNeedsAttention),
-      const SizedBox(height: 8),
-      KpiGrid(
-        cards: [
-          KpiCard(
-            title: l.dashboardForReview,
-            value: (data.pipeline['ready_for_review'] ?? 0).toString(),
-            icon: Icons.rate_review,
-            color: Colors.amber.shade700,
-          ),
-          // Upcoming means due soon: today through seven days out, counted
-          // over the whole book (`due_soon_*`). Only a payload predating
-          // those fields falls back to the capped upcoming list, which also
-          // holds the overdue rows.
-          dueSoon != null
-              ? KpiCard(
-                  title: l.dashboardUpcoming,
-                  value: dueSoon.count.toString(),
-                  subtitle: _perCurrency(dueSoon),
-                  icon: Icons.schedule,
-                  color: Colors.orange,
-                )
-              : KpiCard(
-                  title: l.dashboardUpcoming,
-                  value: data.upcoming.count.toString(),
-                  subtitle: formatMoneyCompact(
-                    data.upcoming.totalAmount,
-                    currency: data.reportingCurrency,
-                  ),
-                  icon: Icons.schedule,
-                  color: Colors.orange,
-                ),
-        ],
-      ),
-      // Owed now, over the whole book (`overdue_*`, the predicate the web's
-      // /cfo overdue card reads). Absent, not `0`, when the payload predates
-      // the field.
-      if (overdue != null) ...[
-        const SizedBox(height: 12),
-        KpiCard(
-          title: l.dashboardOverdue,
-          value: overdue.count.toString(),
-          subtitle: _perCurrency(overdue),
-          icon: Icons.warning_amber_rounded,
-          color: Colors.red.shade700,
-          // The list behind the figure: the same predicate over the whole
-          // book, so it holds exactly the invoices counted here.
-          onTap: widget.onShowOverdue,
-          semanticHint: l.dashboardOverdueOpen,
-        ),
-      ],
-      // The legacy Upcoming figure is a reporting-currency rollup that keeps
-      // an unconvertible row in at FACE value rather than drop it (dropping
-      // would understate what is due), so it says so beside itself when it
-      // happened. The due-soon figure is per currency and converts nothing.
-      if (dueSoon == null && data.upcoming.unconvertedCount > 0)
-        PartialConversionNote(
-          l.dashboardKpiUnconverted(
-            l.dashboardUpcoming,
-            data.upcoming.unconvertedCount,
-            disclosedCurrency,
-          ),
-        ),
+      // 1. What is waiting on the reader, each row a jump to it.
+      _SectionHeader(l.homeSectionNeedsYou),
+      _needsYou(l, data),
 
-      // 2. What is overdue, by how long.
+      // 2. What falls due this week, and what is owed now.
       const SizedBox(height: 24),
-      _SectionHeader(l.dashboardAging),
-      const SizedBox(height: 8),
+      _SectionHeader(l.homeSectionComingDue),
+      ..._comingDue(l, data, disclosedCurrency),
+
+      // 3. What is owed, by how late it is.
+      const SizedBox(height: 24),
+      _SectionHeader(l.homeSectionAging),
       // ONE note for the band set, matching the single
       // `aging_reporting.unconverted_count` the API serves: which band an
       // unconverted invoice fell into does not change what the reader should
@@ -214,51 +212,61 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ],
       _AgingCard(
         currency: data.reportingCurrency,
-        buckets: [
-          (l.dashboardAgingCurrent, data.aging.current, Colors.green),
-          (l.dashboardAgingDays30, data.aging.thirtyDays, Colors.amber),
-          (l.dashboardAgingDays60, data.aging.sixtyDays, Colors.orange),
-          (l.dashboardAgingDays90plus, data.aging.ninetyPlus, Colors.red),
+        bands: [
+          _Band(l.homeAgingNotDue, data.aging.current, _agingColors[0]),
+          _Band(l.homeAgingDays1to30, data.aging.thirtyDays, _agingColors[1]),
+          _Band(l.homeAgingDays31to60, data.aging.sixtyDays, _agingColors[2]),
+          _Band(l.homeAgingDays61to90, data.aging.ninetyDays, _agingColors[3]),
+          _Band(l.homeAgingOver90, data.aging.ninetyPlus, _agingColors[4]),
         ],
       ),
 
-      // 3. The book as a whole — context, not a to-do.
+      // 4. The cash-flow forecast, for the roles its endpoints admit.
+      if (AuthStore.instance.canViewCashFlow) ...[
+        const SizedBox(height: 16),
+        OutlinedListCard(
+          children: [
+            ActionRow(
+              key: const ValueKey('home-cash-flow'),
+              icon: Icons.trending_up,
+              iconColor: Colors.green.shade800,
+              tint: Colors.green.shade50,
+              title: l.cashFlowButtonLabel,
+              minHeight: 52,
+              onTap: () => Navigator.of(
+                context,
+              ).push(MaterialPageRoute(builder: (_) => const CashFlowScreen())),
+            ),
+          ],
+        ),
+      ],
+
+      // 5. The book as a whole — context, not a to-do.
       const SizedBox(height: 24),
       _SectionHeader(l.dashboardOverview),
-      const SizedBox(height: 8),
-      KpiGrid(
-        cards: [
-          KpiCard(
-            title: l.dashboardTotalInvoices,
-            value: data.totalInvoices.toString(),
-            subtitle: formatMoneyCompact(
-              data.totalAmount,
-              currency: data.reportingCurrency,
-            ),
-            icon: Icons.receipt_long,
-            color: Colors.blue,
-          ),
-          KpiCard(
-            title: l.dashboardApproved,
-            value: (data.pipeline['approved'] ?? 0).toString(),
-            icon: Icons.check_circle,
-            color: Colors.green,
+      OutlinedListCard(
+        children: [
+          TotalRow(
+            label: l.homeAllInvoices,
+            detail: l.dashboardInvoiceCount(data.totalInvoices),
+            amounts: [
+              formatMoney(data.totalAmount, currency: data.reportingCurrency),
+            ],
           ),
         ],
       ),
       if (data.unconvertedCount > 0)
         PartialConversionNote(
           l.dashboardKpiUnconverted(
-            l.dashboardTotalInvoices,
+            l.homeAllInvoices,
             data.unconvertedCount,
             disclosedCurrency,
           ),
         ),
 
-      // 4. Top vendors.
+      // 6. Top vendors.
       const SizedBox(height: 24),
       _SectionHeader(l.dashboardTopVendors),
-      const SizedBox(height: 8),
       // A vendor with an unconverted invoice is ranked on a total that is not
       // in the same currency as the rows around it. The section note says what
       // that means; the row's own subtitle says WHICH vendors.
@@ -269,29 +277,212 @@ class _DashboardScreenState extends State<DashboardScreen> {
             disclosedCurrency,
           ),
         ),
-      if (vendors.isEmpty)
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          child: Text(
-            l.dashboardTopVendorsEmpty,
-            style: TextStyle(color: Colors.grey.shade700),
-          ),
-        ),
-      ...vendors.map((v) => _vendorRow(l, v, data.reportingCurrency)),
+      OutlinedListCard(
+        children: [
+          if (vendors.isEmpty)
+            _QuietLine(l.dashboardTopVendorsEmpty)
+          else
+            for (final v in vendors) _vendorRow(l, v, data.reportingCurrency),
+        ],
+      ),
     ];
   }
 
-  /// A due rollup's money, one figure per currency in the invoices' own code
-  /// (`€1.2K · $3.4K`), or `null` when nothing is due. Never one converted
-  /// total: the server did not convert these, and no sum crosses currencies.
-  String? _perCurrency(DueRollup rollup) {
-    if (rollup.byCurrency.isEmpty) return null;
-    return rollup.byCurrency
-        .map((c) => formatMoneyCompact(c.amount, currency: c.currency))
-        .join(' · ');
+  /// The "Needs you" card, or the one line that stands in for it.
+  Widget _needsYou(AppLocalizations l, DashboardData data) {
+    final auth = AuthStore.instance;
+    // The tab badge's numbers, behind the tab's own gates: `null` for a page
+    // the reader may not open, or a count not known.
+    final counts = ApprovalsCounts.current();
+    final openApprovals = widget.onOpenApprovals;
+    var unknown = false;
+    final rows = <Widget>[];
+
+    if (auth.canApproveInvoice) {
+      final n = counts.toApprove ?? 0;
+      // The queue's total is `0` until its first read lands.
+      if (!InvoiceStore.instance.pendingLoaded) {
+        unknown = true;
+      } else if (n > 0) {
+        rows.add(
+          ActionRow(
+            key: const ValueKey('home-needs-to-approve'),
+            icon: Icons.check_circle_outline,
+            iconColor: Colors.blue.shade800,
+            tint: Colors.blue.shade50,
+            title: l.approvalsBadgeToApprove(n),
+            subtitle: _toApproveDetail(l, n),
+            onTap: openApprovals == null
+                ? null
+                : () => openApprovals(ApprovalsSegment.toApprove),
+          ),
+        );
+      }
+    }
+
+    if (auth.canApprove) {
+      final n = counts.exceptions;
+      if (n == null) {
+        unknown = true;
+      } else if (n > 0) {
+        rows.add(
+          ActionRow(
+            key: const ValueKey('home-needs-exceptions'),
+            icon: Icons.error_outline,
+            iconColor: Colors.red.shade800,
+            tint: Colors.red.shade50,
+            title: l.approvalsBadgeExceptions(n),
+            subtitle: _exceptionsDetail(l, n),
+            onTap: openApprovals == null
+                ? null
+                : () => openApprovals(ApprovalsSegment.exceptions),
+          ),
+        );
+      }
+    }
+
+    // Absent, not `0`, against a payload predating the count.
+    final overdue = data.overdue;
+    if (overdue == null) {
+      unknown = true;
+    } else if (overdue.count > 0) {
+      rows.add(
+        ActionRow(
+          key: const ValueKey('home-needs-overdue'),
+          icon: Icons.schedule,
+          iconColor: Colors.red.shade800,
+          tint: Colors.red.shade50,
+          title: l.homeOverdueInvoices(overdue.count),
+          subtitle: _overdueDetail(l, overdue.count, data.overdueOldestDays),
+          onTap: widget.onShowOverdue,
+        ),
+      );
+    }
+
+    if (rows.isNotEmpty) return OutlinedListCard(children: rows);
+    // Nothing listed: calm only when every count was read, never on a guess.
+    return OutlinedListCard(
+      children: [
+        _QuietLine(
+          unknown ? l.homeNeedsYouUnchecked : l.homeNothingNeedsYou,
+          key: const ValueKey('home-needs-none'),
+          icon: unknown ? Icons.sync_problem : Icons.check,
+        ),
+      ],
+    );
+  }
+
+  /// The to-approve row's second line: what the [n] invoices are worth, each
+  /// currency its own figure ("$4,310.00 + €410.25 in total"), never summed
+  /// across them. Past two currencies the first two are named and the rest
+  /// counted ("+ 2 more currencies"), so the line stays two lines at most on
+  /// a phone. The money is read only when it came in the same response as
+  /// [n]; otherwise the generic line.
+  String _toApproveDetail(AppLocalizations l, int n) {
+    final counts = InvoiceStore.instance.pendingCounts;
+    final totals = counts?.totals;
+    if (counts == null || counts.total != n || totals == null) {
+      return l.homeToApproveDetail;
+    }
+    final figures = [
+      for (final t in totals) formatMoneyString(t.amount, currency: t.currency),
+    ];
+    return switch (figures.length) {
+      0 => l.homeToApproveDetail,
+      1 => l.homeToApproveTotal(figures[0]),
+      2 => l.homeToApproveTotalTwo(figures[0], figures[1]),
+      _ => l.homeToApproveTotalMore(figures.length - 2, figures[0], figures[1]),
+    };
+  }
+
+  /// The exceptions row's second line: whether the [n] open exceptions are
+  /// holding payments (`payment_blocking`, from the tally's own response).
+  String _exceptionsDetail(AppLocalizations l, int n) {
+    final blocking = ExceptionStore.instance.unresolvedPaymentBlocking;
+    if (blocking == null || blocking <= 0) return l.homeExceptionsDetail;
+    if (blocking >= n) return l.homeExceptionsAllBlocking(n);
+    return l.homeExceptionsSomeBlocking(blocking);
+  }
+
+  /// The overdue row's second line: how late the oldest of the [count]
+  /// overdue invoices is, or the generic line when the payload does not say.
+  String _overdueDetail(AppLocalizations l, int count, int? oldestDays) {
+    if (oldestDays == null) return l.homeOverdueDetail;
+    return count == 1
+        ? l.homeOverdueOnlyDays(oldestDays)
+        : l.homeOverdueOldestDays(oldestDays);
+  }
+
+  /// Due this week and overdue, one total row each, every currency its own
+  /// figure. A payload predating the whole-book counts falls back to the
+  /// capped upcoming list's reporting-currency total, as the Upcoming card
+  /// did, and shows no overdue row rather than a `0` nobody reported.
+  List<Widget> _comingDue(
+    AppLocalizations l,
+    DashboardData data,
+    String disclosedCurrency,
+  ) {
+    final dueSoon = data.dueSoon;
+    final overdue = data.overdue;
+    return [
+      OutlinedListCard(
+        children: [
+          if (dueSoon != null)
+            TotalRow(
+              label: l.homeDueSoon,
+              detail: l.dashboardInvoiceCount(dueSoon.count),
+              amounts: _perCurrency(dueSoon, data.reportingCurrency),
+            )
+          else
+            TotalRow(
+              label: l.dashboardUpcoming,
+              detail: l.dashboardInvoiceCount(data.upcoming.count),
+              amounts: [
+                formatMoney(
+                  data.upcoming.totalAmount,
+                  currency: data.reportingCurrency,
+                ),
+              ],
+            ),
+          if (overdue != null)
+            TotalRow(
+              label: l.dashboardOverdue,
+              detail: l.dashboardInvoiceCount(overdue.count),
+              amounts: _perCurrency(overdue, data.reportingCurrency),
+            ),
+        ],
+      ),
+      // The legacy Upcoming figure is a reporting-currency rollup that keeps
+      // an unconvertible row in at FACE value rather than drop it (dropping
+      // would understate what is due), so it says so beside itself when it
+      // happened. The due-soon figure is per currency and converts nothing.
+      if (dueSoon == null && data.upcoming.unconvertedCount > 0)
+        PartialConversionNote(
+          l.dashboardKpiUnconverted(
+            l.dashboardUpcoming,
+            data.upcoming.unconvertedCount,
+            disclosedCurrency,
+          ),
+        ),
+    ];
+  }
+
+  /// A due rollup's money, one figure per currency in the invoices' own code,
+  /// summed on the server and never across currencies here. With nothing due
+  /// there is no currency to name, so the zero wears the payload's reporting
+  /// code (or none).
+  List<String> _perCurrency(DueRollup rollup, String? reportingCurrency) {
+    if (rollup.byCurrency.isEmpty) {
+      return [formatMoney(0, currency: reportingCurrency)];
+    }
+    return [
+      for (final c in rollup.byCurrency)
+        formatMoney(c.amount, currency: c.currency),
+    ];
   }
 
   Widget _vendorRow(AppLocalizations l, VendorSpend v, String? currency) {
+    final scheme = Theme.of(context).colorScheme;
     final figure = formatMoneyCompact(v.totalAmount, currency: currency);
     final detail = v.unconvertedCount > 0
         ? '${l.dashboardInvoiceCount(v.invoiceCount)} · '
@@ -300,12 +491,15 @@ class _DashboardScreenState extends State<DashboardScreen> {
     // One announcement per row ("Acme Corp, $20K, 4 invoices") instead of
     // three fragments in tile order.
     return Semantics(
+      container: true,
       label: '${v.vendorName}, $figure, $detail',
       excludeSemantics: true,
       child: ListTile(
-        contentPadding: EdgeInsets.zero,
         title: Text(v.vendorName),
-        subtitle: Text(detail, style: TextStyle(color: Colors.grey.shade700)),
+        subtitle: Text(
+          detail,
+          style: TextStyle(color: scheme.onSurfaceVariant),
+        ),
         trailing: Text(
           figure,
           style: const TextStyle(fontWeight: FontWeight.w600),
@@ -315,8 +509,21 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 }
 
-/// A section title a screen-reader user can jump between (headings rotor /
-/// TalkBack heading navigation).
+/// The aging bands' colours, current to oldest. Each differs from every
+/// other in lightness as well as hue (CIE L* about 74, 87, 65, 50 and 40), so
+/// the bar still reads as five parts without colour vision. Decorative: the
+/// legend's words carry the meaning, and the bar has its own label.
+final List<Color> _agingColors = [
+  Colors.green.shade300,
+  Colors.amber.shade300,
+  Colors.orange.shade700,
+  Colors.deepOrange.shade800,
+  Colors.red.shade900,
+];
+
+/// A section title in small capitals, and a heading a screen-reader user can
+/// jump between (headings rotor / TalkBack heading navigation). The words are
+/// announced as written, not spelled out as capitals.
 class _SectionHeader extends StatelessWidget {
   final String text;
 
@@ -324,9 +531,52 @@ class _SectionHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Semantics(
-      header: true,
-      child: Text(text, style: Theme.of(context).textTheme.titleMedium),
+    return Padding(
+      padding: const EdgeInsets.only(left: 4, bottom: 8),
+      child: Semantics(
+        header: true,
+        label: text,
+        excludeSemantics: true,
+        child: Text(
+          text.toUpperCase(),
+          style: TextStyle(
+            fontSize: 13,
+            fontWeight: FontWeight.w500,
+            letterSpacing: 0.6,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// One muted line inside a card: the stand-in for a list with no rows.
+class _QuietLine extends StatelessWidget {
+  final String message;
+  final IconData? icon;
+
+  const _QuietLine(this.message, {super.key, this.icon});
+
+  @override
+  Widget build(BuildContext context) {
+    final muted = Theme.of(context).colorScheme.onSurfaceVariant;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minHeight: 56),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        child: Row(
+          children: [
+            if (icon != null) ...[
+              ExcludeSemantics(child: Icon(icon, size: 20, color: muted)),
+              const SizedBox(width: 12),
+            ],
+            Expanded(
+              child: Text(message, style: TextStyle(color: muted)),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
@@ -338,93 +588,162 @@ class _EmptyNotice extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey.shade200),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          children: [
-            ExcludeSemantics(
-              child: Icon(Icons.inbox_outlined, color: Colors.grey.shade700),
-            ),
-            const SizedBox(width: 12),
-            Expanded(child: Text(message)),
-          ],
-        ),
-      ),
+    return OutlinedListCard(
+      children: [_QuietLine(message, icon: Icons.inbox_outlined)],
     );
   }
 }
 
-/// The four aging bands. Four across at a normal text size; two across once
-/// the user's text scale would squeeze a compact figure ("R45.3K") into a
-/// quarter of a 390dp screen and wrap it mid-number.
+class _Band {
+  final String label;
+  final double amount;
+  final Color color;
+
+  const _Band(this.label, this.amount, this.color);
+}
+
+/// What is owed, by how late: a bar split by each band's share, then a
+/// legend of dot, band and amount, two to a row (one to a row once a large
+/// text size would wrap a figure inside half the card).
 class _AgingCard extends StatelessWidget {
-  final List<(String, double, Color)> buckets;
+  final List<_Band> bands;
   final String? currency;
 
-  const _AgingCard({required this.buckets, required this.currency});
+  const _AgingCard({required this.bands, required this.currency});
 
   @override
   Widget build(BuildContext context) {
-    final scaled = MediaQuery.textScalerOf(context).scale(14) / 14 > 1.3;
-    final perRow = scaled ? 2 : 4;
-    return Card(
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(12),
-        side: BorderSide(color: Colors.grey.shade200),
-      ),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          children: [
-            for (var i = 0; i < buckets.length; i += perRow) ...[
-              if (i > 0) const SizedBox(height: 12),
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final b in buckets.skip(i).take(perRow))
-                    Expanded(child: _bucket(b.$1, b.$2, b.$3)),
-                ],
-              ),
+    final l = AppLocalizations.of(context);
+    final scaled = MediaQuery.textScalerOf(context).scale(14) / 14 > 1.15;
+    final perRow = scaled ? 1 : 2;
+    final figures = [
+      for (final b in bands) formatMoney(b.amount, currency: currency),
+    ];
+    // Only to split the bar: a share of the whole, never a figure shown.
+    final owed = bands.where((b) => b.amount > 0);
+    final whole = owed.fold<double>(0, (sum, b) => sum + b.amount);
+    final nothingOwed = bands.every((b) => b.amount == 0);
+
+    return OutlinedListCard(
+      children: [
+        Padding(
+          padding: const EdgeInsets.all(16),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              if (nothingOwed)
+                Text(
+                  l.homeAgingNothingOwed,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  ),
+                )
+              else if (whole > 0)
+                Semantics(
+                  key: const ValueKey('home-aging-bar'),
+                  container: true,
+                  label: l.homeAgingBarLabel(
+                    [
+                      for (var i = 0; i < bands.length; i++)
+                        '${bands[i].label} ${figures[i]}',
+                    ].join(', '),
+                  ),
+                  excludeSemantics: true,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(6),
+                    child: SizedBox(
+                      height: 12,
+                      child: Row(
+                        // Each part fills the bar's height: a bare coloured
+                        // box has no height of its own.
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (final (i, b) in owed.indexed) ...[
+                            // A hairline between parts, so two neighbours
+                            // never run together.
+                            if (i > 0) const SizedBox(width: 2),
+                            Expanded(
+                              flex: (b.amount / whole * 1000).round().clamp(
+                                1,
+                                1000,
+                              ),
+                              child: ColoredBox(color: b.color),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              const SizedBox(height: 16),
+              for (var i = 0; i < bands.length; i += perRow) ...[
+                if (i > 0) const SizedBox(height: 12),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    for (var j = i; j < i + perRow; j++) ...[
+                      if (j > i) const SizedBox(width: 12),
+                      Expanded(
+                        child: j < bands.length
+                            ? _legend(context, bands[j], figures[j])
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
+                  ],
+                ),
+              ],
             ],
-          ],
+          ),
         ),
-      ),
+      ],
     );
   }
 
-  Widget _bucket(String label, double amount, Color color) {
-    final figure = formatMoneyCompact(amount, currency: currency);
-    // One announcement per bucket ("Current: $1,234") rather than the dot +
-    // amount + label read as three fragments (WCAG 1.3.1). The dot is a
+  Widget _legend(BuildContext context, _Band band, String figure) {
+    final scheme = Theme.of(context).colorScheme;
+    // One announcement per band ("Not yet due: $1,234.00") rather than the
+    // dot, label and amount as three fragments (WCAG 1.3.1). The dot is a
     // decorative cue; the label carries the meaning.
     return Semantics(
-      label: '$label: $figure',
+      container: true,
+      label: '${band.label}: $figure',
       excludeSemantics: true,
-      child: Column(
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Container(
-            width: 8,
-            height: 8,
-            decoration: BoxDecoration(color: color, shape: BoxShape.circle),
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Container(
+              width: 10,
+              height: 10,
+              decoration: BoxDecoration(
+                color: band.color,
+                shape: BoxShape.circle,
+              ),
+            ),
           ),
-          const SizedBox(height: 4),
-          Text(
-            figure,
-            textAlign: TextAlign.center,
-            style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
-          ),
-          Text(
-            label,
-            textAlign: TextAlign.center,
-            // shade700 keeps the small (11px) label at AA contrast.
-            style: TextStyle(color: Colors.grey.shade700, fontSize: 11),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  band.label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    color: scheme.onSurfaceVariant,
+                  ),
+                ),
+                Text(
+                  figure,
+                  style: TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                    color: scheme.onSurface,
+                  ),
+                ),
+              ],
+            ),
           ),
         ],
       ),

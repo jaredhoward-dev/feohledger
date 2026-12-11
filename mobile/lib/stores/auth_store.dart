@@ -10,7 +10,10 @@ import 'package:feohledger_mobile/legal_versions.generated.dart';
 import 'package:feohledger_mobile/models/invoice.dart';
 import 'package:feohledger_mobile/models/mfa_challenge.dart';
 import 'package:feohledger_mobile/models/user.dart';
+import 'package:feohledger_mobile/models/workspace.dart';
+import 'package:feohledger_mobile/services/push_service.dart';
 import 'package:feohledger_mobile/services/session.dart';
+import 'package:feohledger_mobile/services/sign_in_prefill.dart';
 import 'package:feohledger_mobile/utils/sequenced_fetch.dart';
 
 /// Outcome of [AuthStore.login] / [AuthStore.completeMfa].
@@ -78,6 +81,19 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
   /// fallback. Cleared with [error].
   Object? get errorDetail => _errorDetail;
   bool get loggedIn => _user != null;
+
+  SignInRefusal? _signInRefusal;
+
+  /// Set when the last [login] was refused because the account does not
+  /// belong on the workspace typed (403 `wrong_workspace`), or named none
+  /// while belonging to several (400 `workspace_required`). The sign-in
+  /// screen lists what the server named under [error]. Cleared with [error].
+  SignInRefusal? get signInRefusal => _signInRefusal;
+
+  bool _switching = false;
+
+  /// A [switchWorkspace] is ending this session.
+  bool get switching => _switching;
 
   bool _acceptingLegal = false;
 
@@ -201,6 +217,7 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
     _loading = false;
     _error = null;
     _errorDetail = null;
+    _signInRefusal = null;
     _acceptingLegal = false;
     _legalError = null;
     // A profile refresh still in flight belongs to the session that just
@@ -249,6 +266,7 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
     _loading = true;
     _error = null;
     _errorDetail = null;
+    _signInRefusal = null;
     notifyListeners();
 
     try {
@@ -272,12 +290,29 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
       return const LoginResult(LoginOutcome.success);
     } catch (e) {
       _loading = false;
-      _error = e is ApiException
-          ? ambientLocalizations().authInvalidCredentials
-          : describeApiError(e);
+      _signInRefusal = e is ApiException
+          ? SignInRefusal.fromDetail(e.statusCode, e.detail)
+          : null;
+      _error = _signInError(e, _signInRefusal);
       notifyListeners();
       return const LoginResult(LoginOutcome.failure);
     }
+  }
+
+  /// The sentence for a failed sign-in.
+  ///
+  /// A refusal that names where the sign-in belongs says so: the server only
+  /// sends one after the password was right. One that names nothing keeps
+  /// the wrong-password sentence, as every other refusal does, so the screen
+  /// tells a stranger nothing a wrong password would not. An ended membership
+  /// is the person's own state in the workspace they typed, stated plainly.
+  static String _signInError(Object e, SignInRefusal? refusal) {
+    if (e is! ApiException) return describeApiError(e);
+    final l = ambientLocalizations();
+    if (refusal != null && refusal.workspaces.isNotEmpty) {
+      return l.loginWrongWorkspace(refusal.workspaces.length);
+    }
+    return sessionRefusalMessage(e.detail) ?? l.authInvalidCredentials;
   }
 
   /// Complete the MFA step: trade the challenge token + a code for the real
@@ -365,6 +400,9 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
         userId: user.id,
       );
     }
+    // A workspace offered to a sign-in screen that never opened is not the
+    // next sign-out's to find.
+    SignInPrefill.take();
     _user = user;
   }
 
@@ -459,8 +497,52 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
   /// Sign out. The local teardown (offline cache + every store singleton) runs
   /// inside `ApiClient.clearSession()`, which `AuthApi.logout` calls — the same
   /// chokepoint a 401-forced logout goes through.
-  Future<void> logout() async {
-    await AuthApi.logout();
+  ///
+  /// The device's push registration belongs to the membership being left, so
+  /// it is removed first, while the token that may remove it still works
+  /// (best effort; `PushService.unregisterFromBackend`). The sign-out itself
+  /// then names the device (`PushService.signOutDevice`), so the server
+  /// removes the registration with the session when that first call was
+  /// lost. [switchWorkspace] ends the session through here too: there is one
+  /// way out.
+  ///
+  /// A second call while one is under way (a double tap, a switch started
+  /// during a sign-out) joins the first instead of ending the session twice.
+  Future<void> logout() => _loggingOut ??= _logout();
+
+  Future<void>? _loggingOut;
+
+  Future<void> _logout() async {
+    try {
+      await PushService.instance.unregisterFromBackend();
+      await AuthApi.logout(device: PushService.instance.signOutDevice);
+    } finally {
+      _loggingOut = null;
+      notifyListeners();
+    }
+  }
+
+  /// Leave this workspace for [workspace].
+  ///
+  /// There is no in-place switch: entering another workspace is a sign-in on
+  /// that workspace, meeting its own requirements (password, second factor),
+  /// and a token issued for one workspace is never sent with another's name
+  /// (decisions §698). So this ends the session exactly as [logout] does and
+  /// leaves the sign-in screen that workspace and the person's own e-mail
+  /// address to start from ([SignInPrefill]); the password is typed again.
+  Future<void> switchWorkspace(Workspace workspace) async {
+    if (_user == null || _switching || workspace.current) return;
+    if (!workspace.canSignIn) return;
+    _switching = true;
     notifyListeners();
+    SignInPrefill.offer(
+      SignInPrefill(workspace: workspace.slug, email: _user?.email),
+    );
+    try {
+      await logout();
+    } finally {
+      _switching = false;
+      notifyListeners();
+    }
   }
 }

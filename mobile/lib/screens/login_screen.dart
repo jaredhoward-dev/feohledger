@@ -2,10 +2,15 @@ import 'package:material_ui/material_ui.dart';
 
 import 'package:feohledger_mobile/config.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
+import 'package:feohledger_mobile/models/workspace.dart';
 import 'package:feohledger_mobile/screens/mfa_screen.dart';
+import 'package:feohledger_mobile/services/sign_in_prefill.dart';
 import 'package:feohledger_mobile/stores/auth_store.dart';
 import 'package:feohledger_mobile/utils/a11y.dart';
 import 'package:feohledger_mobile/widgets/brand_mark.dart';
+import 'package:feohledger_mobile/widgets/external_link.dart';
+import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
+import 'package:feohledger_mobile/widgets/workspace_lookup_link.dart';
 
 class LoginScreen extends StatefulWidget {
   /// Called once the user is fully signed in (password-only or after the MFA
@@ -14,7 +19,10 @@ class LoginScreen extends StatefulWidget {
   /// the gate to release a biometric lock left over from a restored session.
   final VoidCallback? onSignedIn;
 
-  const LoginScreen({super.key, this.onSignedIn});
+  /// Injected by tests, for the "Email me my workspaces" link.
+  final UrlOpener? opener;
+
+  const LoginScreen({super.key, this.onSignedIn, this.opener});
 
   @override
   State<LoginScreen> createState() => _LoginScreenState();
@@ -28,6 +36,31 @@ class _LoginScreenState extends State<LoginScreen> {
   final _tenantController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   bool _obscurePassword = true;
+
+  /// The screen opened from the workspace switcher with the workspace and
+  /// the e-mail address filled in, so the cursor starts in the password.
+  bool _prefilled = false;
+
+  @override
+  void initState() {
+    super.initState();
+    final prefill = SignInPrefill.take();
+    if (prefill != null) {
+      _tenantController.text = prefill.workspace;
+      _emailController.text = prefill.email ?? '';
+      _prefilled = _emailController.text.isNotEmpty;
+    }
+  }
+
+  /// Put a workspace the refused sign-in named into the form. The e-mail
+  /// address and the password stay as typed; the person signs in again.
+  void _useWorkspace(String slug) {
+    setState(() => _tenantController.text = slug);
+    A11y.announce(
+      context,
+      AppLocalizations.of(context).loginWorkspaceFilled(slug),
+    );
+  }
 
   @override
   void dispose() {
@@ -99,6 +132,13 @@ class _LoginScreenState extends State<LoginScreen> {
                 listenable: AuthStore.instance,
                 builder: (context, _) {
                   final auth = AuthStore.instance;
+                  final refused =
+                      auth.signInRefusal?.workspaces ?? const [];
+                  // The list's heading is built here, in the screen's own
+                  // language, with the number of rows under it.
+                  final error = refused.isEmpty
+                      ? auth.error
+                      : l.loginWrongWorkspace(refused.length);
                   return Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -164,46 +204,45 @@ class _LoginScreenState extends State<LoginScreen> {
                           labelText: l.loginPassword,
                           prefixIcon: const Icon(Icons.lock),
                           border: const OutlineInputBorder(),
-                          // Labelled, ≥48dp show/hide toggle (WCAG 4.1.2). The
-                          // explicit Semantics label is the screen-reader name;
-                          // the tooltip serves sighted hover/long-press.
-                          suffixIcon: Semantics(
+                          // Labelled, ≥48dp show/hide toggle (WCAG 4.1.2): one
+                          // node whose name says what the next tap does.
+                          suffixIcon: LabelledIconButton(
                             label: _obscurePassword
                                 ? l.loginShowPassword
                                 : l.loginHidePassword,
-                            button: true,
-                            child: IconButton(
-                              tooltip: _obscurePassword
-                                  ? l.loginShowPassword
-                                  : l.loginHidePassword,
-                              icon: Icon(
-                                _obscurePassword
-                                    ? Icons.visibility
-                                    : Icons.visibility_off,
-                              ),
-                              onPressed: () => setState(
-                                () => _obscurePassword = !_obscurePassword,
-                              ),
+                            icon: Icon(
+                              _obscurePassword
+                                  ? Icons.visibility
+                                  : Icons.visibility_off,
+                            ),
+                            onPressed: () => setState(
+                              () => _obscurePassword = !_obscurePassword,
                             ),
                           ),
                         ),
                         obscureText: _obscurePassword,
+                        autofocus: _prefilled,
                         validator: (v) =>
                             v == null || v.isEmpty ? l.loginRequired : null,
                         onFieldSubmitted: (_) => _login(),
                       ),
-                      if (auth.error != null) ...[
+                      if (error != null) ...[
                         const SizedBox(height: 12),
                         Semantics(
                           liveRegion: true,
                           child: Text(
-                            auth.error!,
+                            error,
                             // shade700 keeps the error legible at AA contrast.
                             style: TextStyle(color: Colors.red.shade700),
                             textAlign: TextAlign.center,
                           ),
                         ),
                       ],
+                      if (refused.isNotEmpty)
+                        _RefusedWorkspaces(
+                          workspaces: refused,
+                          onUse: _useWorkspace,
+                        ),
                       const SizedBox(height: 24),
                       FilledButton(
                         onPressed: auth.loading ? null : _login,
@@ -225,6 +264,11 @@ class _LoginScreenState extends State<LoginScreen> {
                               )
                             : Text(l.loginSignIn),
                       ),
+                      const SizedBox(height: 24),
+                      // Always offered, whatever the last answer was: what
+                      // this screen may say about an address's workspaces is
+                      // partial by design, and the mailbox is told them all.
+                      WorkspaceLookupLink(opener: widget.opener),
                     ],
                   );
                 },
@@ -232,6 +276,66 @@ class _LoginScreenState extends State<LoginScreen> {
             ),
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// The workspaces a refused sign-in belongs to, under its error sentence.
+///
+/// An entry the server sent with a slug (every listed workspace, and a
+/// single link on the platform's own address) is a button that fills the
+/// Workspace field. One without (a single link on a custom domain, or on an
+/// address that does not hold the slug) is stated with its sign-in address,
+/// and a line says what to do with it: the app does not work a workspace
+/// name out of an address itself.
+class _RefusedWorkspaces extends StatelessWidget {
+  final List<SignInWorkspaceHint> workspaces;
+  final ValueChanged<String> onUse;
+
+  const _RefusedWorkspaces({required this.workspaces, required this.onUse});
+
+  @override
+  Widget build(BuildContext context) {
+    final l = AppLocalizations.of(context);
+    final scheme = Theme.of(context).colorScheme;
+    return Column(
+      key: const ValueKey('login-refused-workspaces'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        const SizedBox(height: 4),
+        for (final workspace in workspaces) _row(l, workspace),
+        if (workspaces.any((w) => w.slug == null))
+          Padding(
+            padding: const EdgeInsets.only(top: 4),
+            child: Text(
+              l.loginWrongWorkspaceHow,
+              style: TextStyle(color: scheme.onSurfaceVariant),
+            ),
+          ),
+      ],
+    );
+  }
+
+  Widget _row(AppLocalizations l, SignInWorkspaceHint workspace) {
+    final title = workspace.name ?? workspace.address ?? workspace.slug!;
+    final address = workspace.name == null ? null : workspace.address;
+    final slug = workspace.slug;
+    final spoken = address == null ? title : '$title, $address';
+    return Semantics(
+      container: true,
+      label: slug == null ? spoken : l.loginUseWorkspace(spoken),
+      button: slug != null,
+      excludeSemantics: true,
+      onTap: slug == null ? null : () => onUse(slug),
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        minTileHeight: 48,
+        leading: const Icon(Icons.business_outlined),
+        title: Text(title),
+        subtitle: address == null ? null : Text(address),
+        trailing: slug == null ? null : const Icon(Icons.chevron_right),
+        onTap: slug == null ? null : () => onUse(slug),
       ),
     );
   }

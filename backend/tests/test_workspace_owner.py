@@ -1298,6 +1298,110 @@ async def test_the_partner_resends_a_new_owners_set_password_link(realdb, monkey
         await _drop_child(realdb, slug)
 
 
+async def _provisioned_owner(realdb, slug: str, address: str):
+    """A child provisioned for a NEW address: ``(child, owner account id)``,
+    the owner's membership still waiting for its first sign-in."""
+    async with realdb.client(key="a", role="admin") as c:
+        r = await c.post(
+            "/api/partner/children/provision",
+            json={"name": "New Co", "slug": slug, "owner_email": address},
+        )
+    assert r.status_code == 201, r.text
+    child = await _child(realdb, slug)
+    async with realdb.control_sessionmaker()() as s:
+        owner = await s.get(Membership, child.owner_membership_id)
+        assert owner.accepted_at is None
+        return child, owner.user_id
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+@pytest.mark.parametrize("state", ["has_password", "second_workspace"])
+async def test_the_resend_sets_no_password_for_an_account_already_in_use(
+    realdb, monkeypatch, state
+):
+    """A named owner is "not joined" until their first sign-in here. By then
+    they may have set their password (the first link, redeemed and never
+    followed by a sign-in), or another workspace may use the same account.
+    The partner's resend then mails where to sign in: it mints no link and
+    voids none, so a link another workspace's page issued keeps working. The
+    partner reads the same answer either way."""
+    from app.services import password_reset
+    from app.utils.passwords import hash_password
+    from tests.partner_capability_helpers import granted_partner
+
+    sent = capture_outbox(monkeypatch)
+    slug = f"ru{uuid.uuid4().hex[:10]}"
+    address = f"owner@{slug}.test"
+    other_org = realdb.info("b").org_id
+    try:
+        async with granted_partner(realdb, "a"):
+            child, owner_id = await _provisioned_owner(realdb, slug, address)
+            async with realdb.control_sessionmaker()() as s:
+                if state == "has_password":
+                    await s.execute(
+                        update(User)
+                        .where(User.id == owner_id)
+                        .values(hashed_password=await hash_password("Chosen-Myself-9"))
+                    )
+                else:
+                    s.add(Membership(user_id=owner_id, organization_id=other_org))
+                await s.commit()
+            # A link the other workspace's sign-in page issued for the account.
+            elsewhere = await password_reset.issue_reset_token(owner_id, organization_id=other_org)
+            sent.clear()
+            r = await _resend_owner(realdb, child.id)
+            assert r.status_code == 200, r.text
+            assert set(r.json()) == {"child_id", "expires_at"}
+            assert r.json()["child_id"] == str(child.id)
+            (mail,) = sent
+            assert mail.to == address
+            assert "reset-password" not in mail.body_text and "token=" not in mail.body_text
+            assert "You already have a FeohLedger account" in mail.body_text
+            assert all(url.endswith(f"/login?email=owner%40{slug}.test") for url in mail.links)
+            # Nothing of the account's was voided, and nothing new was minted.
+            assert await password_reset.peek_reset_token(elsewhere) == owner_id
+            async with realdb.control_sessionmaker()() as s:
+                account = await s.get(User, owner_id)
+                assert (account.hashed_password is None) == (state == "second_workspace")
+                assert await _owner_pending(realdb, child.id) is True
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                delete(Membership).where(
+                    Membership.user_id.in_(select(User.id).where(User.email == address)),
+                    Membership.organization_id == other_org,
+                )
+            )
+            await s.commit()
+        await _drop_child(realdb, slug)
+
+
+@pytest.mark.usefixtures("cleanup", "links", "session_redis")
+async def test_the_resend_for_a_fresh_account_replaces_its_earlier_link(realdb, monkeypatch):
+    """The account this was made for (no password yet, this workspace alone):
+    the new set-password link is the only one that works."""
+    from app.services import password_reset
+    from tests.partner_capability_helpers import granted_partner
+    from tests.set_password_mail import link_mode
+
+    sent = capture_outbox(monkeypatch)
+    slug = f"rf{uuid.uuid4().hex[:10]}"
+    address = f"owner@{slug}.test"
+    try:
+        async with granted_partner(realdb, "a"):
+            child, owner_id = await _provisioned_owner(realdb, slug, address)
+            earlier = await password_reset.issue_reset_token(owner_id, organization_id=child.id)
+            sent.clear()
+            r = await _resend_owner(realdb, child.id)
+            assert r.status_code == 200, r.text
+            assert set(r.json()) == {"child_id", "expires_at"}
+            (mail,) = sent
+            assert link_mode(mail) == "set"
+            assert await password_reset.peek_reset_token(earlier) is None
+    finally:
+        await _drop_child(realdb, slug)
+
+
 async def _last_audit_in(realdb, db_name, action):
     engine = create_async_engine(_make_tenant_url(db_name))
     try:

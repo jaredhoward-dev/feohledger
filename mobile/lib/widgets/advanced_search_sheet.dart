@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/stores/invoice_store.dart';
 import 'package:feohledger_mobile/utils/dates.dart';
+import 'package:feohledger_mobile/widgets/labelled_icon_button.dart';
 
 /// Modal bottom-sheet form for the invoice advanced search — vendor, PO number,
 /// amount range and due-date range (parity with the web `AdvancedSearchModal`).
@@ -139,14 +140,11 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
                         ),
                       ),
                     ),
-                    Semantics(
+                    LabelledIconButton(
                       label: l.advSearchClose,
-                      button: true,
-                      child: IconButton(
-                        tooltip: l.commonClose,
-                        icon: const Icon(Icons.close),
-                        onPressed: () => Navigator.of(context).pop(),
-                      ),
+                      tooltip: l.commonClose,
+                      icon: const Icon(Icons.close),
+                      onPressed: () => Navigator.of(context).pop(),
                     ),
                   ],
                 ),
@@ -290,14 +288,11 @@ class _AdvancedSearchSheetState extends State<AdvancedSearchSheet> {
                 child: Text(text, overflow: TextOverflow.ellipsis),
               ),
               if (value != null)
-                Semantics(
+                LabelledIconButton(
                   label: l.advSearchClearField(label),
-                  button: true,
-                  child: IconButton(
-                    tooltip: l.commonClear,
-                    icon: const Icon(Icons.clear, size: 18),
-                    onPressed: onClear,
-                  ),
+                  tooltip: l.commonClear,
+                  icon: const Icon(Icons.clear, size: 18),
+                  onPressed: onClear,
                 )
               else
                 const Icon(Icons.calendar_today, size: 18),

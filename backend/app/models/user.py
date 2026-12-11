@@ -126,35 +126,38 @@ class User(Base, TimestampMixin):
     mfa_enabled: Mapped[bool] = mapped_column(default=False, nullable=False)
     mfa_enrolled_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
-    # Delegation — when set and delegate_until > now, this user is OOO and
-    # their approval assignments are routed to the delegate.
-    delegate_to_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
-    delegate_until: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
-
-    # Per-user notification preferences. Shape: a map of event_type ->
-    # {"email": bool, "in_app": bool}. Empty `{}` means "use defaults"
-    # (all channels on) — see services/notification_dispatch.resolve_prefs.
-    # User-global (preferences aren't tenant-scoped), so they live here on the
-    # control-plane User rather than in any tenant DB.
-    notification_prefs: Mapped[dict] = mapped_column(
-        JSONB, nullable=False, default=dict, server_default="{}"
+    # LEGACY, read by nothing (#614 Phase 5, decisions §724..§727).
+    # Out-of-office delegation, notification preferences and push device
+    # registrations belong to a MEMBERSHIP since migration 0178
+    # (`models/membership.py`); these four are the account-level columns they
+    # were copied from. They stay in the table for one release because the
+    # deploy migrates before it rolls the containers, and the previous
+    # release selects them on every request (dropping them in 0178 would have
+    # failed every signed-in call for the length of the roll, as 0170 did).
+    # The attribute names carry `legacy_` so that code still reading
+    # `user.notification_prefs` fails loudly instead of reading a stale copy;
+    # `tests/test_membership_preferences.py` holds `app/` to the two places
+    # that may name them (here, and erasure blanking the stale copy). A later
+    # migration drops the columns.
+    legacy_delegate_to_id: Mapped[uuid.UUID | None] = mapped_column(
+        "delegate_to_id", UUID(as_uuid=True)
     )
-
-    # Mobile push device tokens — one per platform. Shape:
-    # {"ios": {"token": "...", "updated_at": "<iso8601>"}, "android": {...}}.
-    # Deliberately a SEPARATE column from `notification_prefs` — a device token
-    # is per-device registration state (rotates, gets replaced), not a
-    # per-event delivery preference; conflating the two shapes would make both
-    # harder to reason about. Written by `POST /api/notifications/device-token`;
-    # read by `notification_dispatch`'s push leg, which also drops an entry the
-    # provider reports unregistered (docs/notifications.md § Mobile push).
-    device_tokens: Mapped[dict] = mapped_column(
-        JSONB, nullable=False, default=dict, server_default="{}"
+    legacy_delegate_until: Mapped[datetime | None] = mapped_column(
+        "delegate_until", DateTime(timezone=True)
+    )
+    legacy_notification_prefs: Mapped[dict] = mapped_column(
+        "notification_prefs", JSONB, nullable=False, default=dict, server_default="{}"
+    )
+    legacy_device_tokens: Mapped[dict] = mapped_column(
+        "device_tokens", JSONB, nullable=False, default=dict, server_default="{}"
     )
 
     # Account-level email language preference — "what language to email this
     # person in" (signup/welcome, invoice notifications, supplier chat). NULL =
-    # English fallback. Validated against the supported set at the write path
+    # English fallback. Deliberately NOT per membership (decisions §726):
+    # it is the person's own reading language, and mail sent before any
+    # workspace is chosen (reset, workspace lookup, invitations) needs it.
+    # Validated against the supported set at the write path
     # (PATCH /api/auth/me); read ONLY by the email-rendering path
     # (services/email_adapters/email_catalogue.py), never to drive in-app UI —
     # that's the frontend's separate per-device locale. See docs/notifications.md.

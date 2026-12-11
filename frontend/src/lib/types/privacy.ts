@@ -2,6 +2,7 @@
 // `backend/app/schemas/privacy.py` + `backend/app/models/data_subject_request.py`.
 import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 import type { MessageKey } from '#lib/i18n/messages.ts';
+import { openRecordCounts, type OpenRecordKind } from '#lib/utils/accountPrivacy.ts';
 
 export const SUBJECT_TYPES = ['user', 'vendor_user', 'vendor_contact'] as const;
 export type SubjectType = (typeof SUBJECT_TYPES)[number];
@@ -155,12 +156,65 @@ export interface ErasureResponse {
 	/** Deleted invoices' folders not emptied in this pass (decisions §592): may
 	 *  hold the subject's document, so `> 0` also means re-run. */
 	orphaned_objects_failed?: number;
+	/** Always 0 from an admin's erasure since #614 Phase 5: passkeys belong to
+	 *  the account, which only its owner erases. Kept for the wire shape;
+	 *  nothing renders it. */
 	passkeys_deleted: number;
 	sessions_revoked: number;
 }
 
 export type DataSubjectRequestType = 'dsar_export' | 'erasure';
-export type DataSubjectRequestStatus = 'completed' | 'failed' | 'noop';
+/** `deferred`: an erasure waiting on open records (decisions §754).
+ *  `superseded`: a deferred request the erasure was later carried out for
+ *  (decisions §765); `completed_at` is when. */
+export type DataSubjectRequestStatus = 'completed' | 'failed' | 'noop' | 'deferred' | 'superseded';
+
+/**
+ * What an admin does about each kind of open record holding a deferred
+ * erasure: `backend/docs/privacy.md` § Deferred while open records still
+ * name the person, the "How it is cleared" column. Keyed by the server's
+ * kind name; `privacy.test.ts` holds it to every kind the client knows.
+ */
+export const DEFERRED_NEXT_KEYS: Readonly<Record<string, MessageKey>> = {
+	open_invoices: 'admin.privacy.deferred.next.openInvoices',
+	open_receiving: 'admin.privacy.deferred.next.openReceiving',
+	open_exceptions: 'admin.privacy.deferred.next.openExceptions',
+	open_approvals: 'admin.privacy.deferred.next.openApprovals',
+	workflow_approver: 'admin.privacy.deferred.next.workflowApprover',
+	open_payment_runs: 'admin.privacy.deferred.next.openPaymentRuns',
+	open_expenses: 'admin.privacy.deferred.next.openExpenses',
+	open_requisitions: 'admin.privacy.deferred.next.openRequisitions',
+	open_vendor_reviews: 'admin.privacy.deferred.next.openVendorReviews',
+	recurring_templates: 'admin.privacy.deferred.next.recurringTemplates',
+	open_intake_requests: 'admin.privacy.deferred.next.openIntakeRequests'
+};
+
+/** The kinds holding a deferred request, with counts, from its stored
+ *  `record_counts.held_by`; empty for any other row. */
+export function deferredHolds(
+	row: Pick<DataSubjectRequestSummary, 'status' | 'record_counts'>
+): { kind: OpenRecordKind; count: number }[] {
+	return row.status === 'deferred' ? openRecordCounts(row.record_counts?.held_by) : [];
+}
+
+/**
+ * The deferred rows still to act on: the newest one per subject. An older
+ * deferral of the same person says the same thing with staler counts, so the
+ * page explains (and offers to ask again on) only the latest. `rows` is
+ * newest first, as the API lists them.
+ */
+export function openDeferrals(
+	rows: readonly Pick<DataSubjectRequestSummary, 'id' | 'status' | 'subject_id'>[]
+): Set<string> {
+	const seen = new Set<string>();
+	const out = new Set<string>();
+	for (const r of rows) {
+		if (r.status !== 'deferred' || !r.subject_id || seen.has(r.subject_id)) continue;
+		seen.add(r.subject_id);
+		out.add(r.id);
+	}
+	return out;
+}
 
 export interface DataSubjectRequestSummary {
 	id: string;

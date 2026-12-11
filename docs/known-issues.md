@@ -5,10 +5,14 @@ names the root cause, the evidence, blast radius, and a recommended fix
 approach — this is a staging area for real problems, not a place to let them
 go stale. See root `CLAUDE.md` guard rail 6 (no dangling deferred findings).
 
-**Three entries are open**: an out-of-office delegation that cannot stand in on an `all`-mode level (found
+**Four entries are open**: what the open-records hold does not reach when an
+address is re-added after its account is gone (found 2026-12-10 and narrowed
+the same day by decisions §754, directly below), the Spanish payment-runs Status cell that overflows with two
+badges (found 2026-12-08), an out-of-office delegation that cannot stand in on an `all`-mode level (found
 2026-11-24),
-the legal-contents smooth-scroll race directly below,
-and the `payments/` local-e2e flake near the bottom. The `all`-mode
+and the `payments/` local-e2e flake near the bottom. (This line said "three"
+and named the legal-contents smooth-scroll race, struck on 2026-11-28, in
+place of the Spanish cell, which was open and uncounted.) The `all`-mode
 approval-chain segregation deadlock was struck on 2026-11-28 (decisions §606)
 and sits struck in place. The e2e cleanup race
 (`deleteInvoicesWhere`), found 2026-10-05, was struck on 2026-11-25 (decisions
@@ -41,7 +45,7 @@ this note has now warned about twice. Two defects were **fixed on 2026-09-17**:
 the `/organization` 320px reflow defect (issue #432), along with six more routes
 that failed the same criterion and had no entry at all because nothing measured
 them; and the local-e2e `alembic` drift, which now has a pre-run guard that
-refuses to start against a stale database. Twenty-seven of the thirty-one `##`
+refuses to start against a stale database. Twenty-nine of the thirty-three `##`
 entries are now `~~struck-through~~` resolved stubs. (This line said "the other
 fifteen" while the file held fifteen struck in total, the two above included,
 later "seventeen of the twenty-four" while nineteen were struck, and then
@@ -67,6 +71,73 @@ goes to [followups.md](followups.md). Reasoning behind a deliberate design call
 goes to [decisions.md](decisions.md).
 
 ---
+
+## Re-adding an address after its account is gone gives a new account id: what the open-records hold does not reach
+
+**Found:** 2026-12-10, by the money-path review of #614's per-workspace
+controls (PR #864, decisions §736). **Narrowed the same day** (decisions
+§754): a delete, an erasure and a leave are now refused while a record still
+open rests on the person's account id. This entry is what remains.
+
+**Correction.** This entry first said the gap was "neither introduced nor
+widened" by multi-workspace membership and needed someone with `user.manage`.
+Both were wrong on the branch as it stood: §733 let the person delete their
+own account alone, and §738 / §734 hid the link afterwards (no former member
+on the roster, no name beside the old id), so one routine re-invite was
+enough. §754 closed that path before the branch merged.
+
+**Root cause.** Every segregation-of-duties set is a set of **account ids**
+on the workspace's own rows. Deleting a member whose account only this
+workspace uses deletes the account row; erasing them tombstones it, and the
+tombstone is unreachable (§738). Adding the same address again creates a
+**new account id**, which appears in none of those sets.
+`services/segregation_holds` refuses the delete, the erasure and the leave
+while an OPEN record names the person, which covers the invoice they
+uploaded, the delivery they counted in, the run they created and the rest
+(`backend/docs/privacy.md` lists the kinds). Three things are outside it:
+
+1. **A settled record that is opened again.** An invoice already `paid` when
+   the person was deleted or erased holds nothing. If its payment is later
+   voided it returns to `approved`, and if its approval is then recalled it
+   returns to review, where the old id refuses nobody added since. Two more
+   people have to act: the void needs `payment.void`, and whoever recalls
+   the approval joins the invoice's segregation set and cannot approve it.
+   Pinned as it stands by
+   `test_an_invoice_paid_at_erasure_and_voided_afterwards_is_the_known_gap`.
+2. **The onboarder of a vendor whose screen is clear.**
+   `vendors.onboarded_by_user_id` bars the person from adjudicating that
+   vendor's sanctions screen, and is held only while a screen awaits
+   adjudication. A vendor whose screen is clear today holds nobody, and the
+   next periodic screen can reopen the decision after the onboarder has been
+   deleted or erased. It is not held for the life of the vendor: nothing
+   short of archiving a supplier the business still pays would release it.
+   (The other standing references, a recurring template's author and
+   editors and an intake request's requester and editors, do hold since
+   decisions §767: while the template has not been ended and the intake
+   can still be converted.)
+3. **A write already in flight.** The check reads the workspace's records at
+   one moment. A request the person started before the delete or erasure (a
+   slow upload, say) and that commits after it leaves a record under the old
+   id that nothing held. It takes deliberate timing by the person.
+
+**Blast radius.** Each case needs the person to be re-added under the same
+address afterwards, which an admin does in good faith, and then to hold
+`invoice.approve` (or the matching permission) again. Case 1 also needs a
+void and a recall by others. The trail keeps `user.deleted` or
+`privacy.erasure` under the old id and the new account's creation; nothing
+in the app links the two.
+
+**Recommended fix.** Keep the id. Make the delete of a sole member a
+tombstone (the account row stays, switched off, identity cleared, as erasure
+already does) and have re-adding the same address to the same workspace
+re-activate that row, so the account id and its history survive. For an
+erased account that needs the address kept as a salted hash on the tombstone
+for the match, which is a privacy decision to record in `docs/decisions.md`
+first. It closes all three cases, and it would let the open-records hold
+(§754) shrink to the stranded-approval part. **Trigger:** before the first
+customer with more than one approver relies on segregation of duties with
+recurring invoices or void-and-reissue in regular use, or the next change to
+`api/admin._delete_member`.
 
 ## The Spanish payment-runs Status cell overflows with two badges
 

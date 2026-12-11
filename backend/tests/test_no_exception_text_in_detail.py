@@ -7,7 +7,7 @@ a person must read goes through ``app/api/refusals.coded_refusal`` with a
 stable code the client localizes, and the exception class is logged server-side.
 
 The auth surface (``auth.py``, ``auth_saml.py``, ``auth_sso.py``,
-``portal_auth.py``) is clean. :data:`ALLOWLIST` records the sites still left
+``delegation.py``, ``portal_auth.py``) is clean. :data:`ALLOWLIST` records the sites still left
 elsewhere, per file, as a RATCHET: a count may only go down. A file whose
 count rises fails; a file whose count falls (or reaches zero) fails too, until
 its entry is lowered (or deleted) in the same change — so the list can never
@@ -47,7 +47,7 @@ ALLOWLIST: dict[str, int] = {
 }
 
 #: The auth routers: never allowlisted, whatever happens to the ratchet.
-AUTH_FILES = ("auth.py", "auth_saml.py", "auth_sso.py", "portal_auth.py")
+AUTH_FILES = ("auth.py", "auth_saml.py", "auth_sso.py", "delegation.py", "portal_auth.py")
 
 
 def _except_names(tree: ast.AST) -> set[str]:

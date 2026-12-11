@@ -421,8 +421,6 @@ export const messages = {
 	'authRefusal.delegationDelegateCannotApprove': "Diese Person darf keine Rechnungen freigeben, daher könnten an sie gesendete Freigaben nie bearbeitet werden. Wählen Sie jemanden, der freigeben darf.",
 
 	'profile.sessions.heading': 'Angemeldete Geräte',
-	'profile.sessions.hint':
-		'Alle Browser und Apps, die derzeit bei Ihrem Konto angemeldet sind. Wenn Sie eines nicht erkennen — oder sich auf einem Gerät angemeldet haben, das Sie nicht mehr besitzen — melden Sie es hier ab. Es verliert sofort seine Gültigkeit.',
 	'profile.sessions.loadFailed':
 		'Ihre Sitzungen konnten nicht geladen werden, daher können wir nicht sagen, was derzeit angemeldet ist.',
 	'profile.sessions.unknownDevice': 'Unbekanntes Gerät',
@@ -431,10 +429,9 @@ export const messages = {
 	'profile.sessions.lastRenewed': "Zuletzt verlängert {date}",
 	'profile.sessions.signOut': 'Abmelden',
 	'profile.sessions.confirmSignOut': 'Abmelden bestätigen',
-	'profile.sessions.signOutOthers': 'Überall sonst abmelden',
+	'profile.sessions.signOutOthers': "Andere Sitzungen in diesem Workspace abmelden",
 	'profile.sessions.confirmSignOutOthers':
 		'Bestätigen — {n, plural, one {# andere Sitzung} other {# andere Sitzungen}} abmelden',
-	'profile.sessions.none': 'Es sind keine weiteren Sitzungen angemeldet.',
 	'profile.sessions.revoked': 'Gerät abgemeldet',
 	'profile.sessions.revokeFailed': 'Gerät konnte nicht abgemeldet werden',
 	'profile.sessions.revokedOthers':
@@ -3747,6 +3744,7 @@ export const messages = {
 	'auth.login.signedOutIdle': "Sie wurden nach einer Zeit der Inaktivität abgemeldet. Melden Sie sich an, um dort weiterzumachen, wo Sie aufgehört haben.",
 	'auth.login.workspaceClosed': "Dieser Workspace wurde geschlossen. Konten, die nur zu ihm gehörten, wurden gelöscht; ihre E-Mail-Adressen können wieder verwendet werden. Konten, die auch zu einem anderen Workspace gehören, funktionieren dort weiterhin.",
 	'auth.login.leftWorkspace': "Sie haben diesen Workspace verlassen. Ihr Konto und Ihre anderen Workspaces sind unverändert: Melden Sie sich bei einem davon unter dessen eigener Adresse an. Über den Link unten erhalten Sie Ihre Workspace-Adressen per E-Mail.",
+	'auth.login.accountDeleted': "Ihr Konto wurde gelöscht.",
 	'auth.login.storageBlocked': "Ihr Browser verhindert, dass diese Website Daten speichert, daher können Sie nicht angemeldet bleiben. Erlauben Sie in den Browsereinstellungen Websitedaten (Cookies und Websitespeicher) für diese Website und laden Sie die Seite dann neu.",
 	'auth.login.goToOwnWorkspace': "Zur Anmeldeseite Ihres Workspace",
 	'auth.login.devAccounts.heading': 'Entwicklungskonten',
@@ -5770,4 +5768,5 @@ export const messages = {
 	'supplierChat.error.reopen': "Thread konnte nicht wieder geöffnet werden",
 	'supplierChat.error.download': "Download fehlgeschlagen",
 	'stepUpPrompt.hint.configDiscard': "Das Verwerfen einer ausgesetzten Einstellung erfordert einen zweiten Faktor. Geben Sie einen aktuellen Code aus Ihrer Authenticator-App ein oder verwenden Sie einen registrierten Passkey.",
+	'payments.cards.generateLoadFailed': "Das Kartenformular konnte nicht geladen werden. Prüfen Sie Ihre Verbindung und versuchen Sie es erneut.",
 } satisfies Messages;

@@ -26,6 +26,7 @@ from app.utils.passwords import (
     PasswordError,
     validate_password_complexity,
 )
+from tests._session_records import install_session_store
 
 # ---------------------------------------------------------------------------
 # Length boundary
@@ -310,6 +311,26 @@ async def test_apply_new_password_enforces_complexity_and_clears_the_forced_flag
 # ---------------------------------------------------------------------------
 
 
+async def _signed_in(realdb, user_id: str, password: str) -> dict:
+    """The auth header of a session the user signed in to with their password.
+    A rename is refused to a session with no record of how it signed in
+    (`tests/test_account_profile_proof.py`), which a bare minted token is."""
+    import uuid
+
+    from sqlalchemy import select
+
+    from app.models.user import User
+
+    async with realdb.control_sessionmaker()() as s:
+        email = (
+            await s.execute(select(User.email).where(User.id == uuid.UUID(user_id)))
+        ).scalar_one()
+    async with realdb.client(key="a", role=None) as anon:
+        r = await anon.post("/api/auth/login", json={"email": email, "password": password})
+        assert r.status_code == 200, r.text
+        return {"Authorization": f"Bearer {r.json()['access_token']}"}
+
+
 async def _throwaway_user(client, realdb, *, must_change_password: bool = False):
     """Create a disposable user and return (id, password, token).
 
@@ -434,7 +455,6 @@ async def test_patch_me_password_enforces_complexity_and_revokes_other_sessions(
 async def test_patch_me_without_a_password_does_not_touch_sessions(realdb, monkeypatch):
     """Only the password branch revokes — renaming yourself must not sign you
     out of your other devices."""
-    import uuid
 
     calls: list = []
 
@@ -443,14 +463,14 @@ async def test_patch_me_without_a_password_does_not_touch_sessions(realdb, monke
 
     monkeypatch.setattr("app.api.auth._revoke_sessions_after_password_change", _capture)
 
-    info = realdb.info("a")
+    install_session_store(monkeypatch)
     async with realdb.client(key="a", role="admin") as c:
-        user_id, _temp, mint = await _throwaway_user(c, realdb)
+        user_id, temp, _mint = await _throwaway_user(c, realdb)
         try:
             resp = await c.patch(
                 "/api/auth/me",
                 json={"full_name": "Renamed"},
-                headers={"Authorization": f"Bearer {mint(uuid.UUID(user_id), info.org_id)}"},
+                headers=await _signed_in(realdb, user_id, temp),
             )
             assert resp.status_code == 200, resp.text
             assert calls == []
@@ -516,9 +536,10 @@ async def test_forced_change_password_writes_a_pii_free_audit_row(realdb):
 
 
 @pytest.mark.asyncio
-async def test_voluntary_profile_password_change_is_audited_not_forced(realdb):
+async def test_voluntary_profile_password_change_is_audited_not_forced(realdb, monkeypatch):
     import uuid
 
+    install_session_store(monkeypatch)
     info = realdb.info("a")
     async with realdb.client(key="a", role="admin") as c:
         user_id, temp_password, mint = await _throwaway_user(c, realdb)
@@ -540,7 +561,11 @@ async def test_voluntary_profile_password_change_is_audited_not_forced(realdb):
             assert {"via": "profile", "forced": False} in details
 
             # A rename through the same endpoint is not a password change.
-            renamed = await c.patch("/api/auth/me", json={"full_name": "Renamed"}, headers=auth)
+            renamed = await c.patch(
+                "/api/auth/me",
+                json={"full_name": "Renamed"},
+                headers=await _signed_in(realdb, user_id, "AnotherNewPass456"),
+            )
             assert renamed.status_code == 200, renamed.text
             assert len(await _password_changed_rows(realdb, user_id)) == 2
         finally:
@@ -552,8 +577,9 @@ async def test_voluntary_profile_password_change_is_audited_not_forced(realdb):
 #
 # `PATCH /api/auth/me` (with `current_password`) and `POST /api/auth/change-
 # password` answer "is this the password?" to whoever holds the token. They
-# share the second-factor step-up's per-account bucket and failure audit, so a
-# stolen session cannot use them as a silent, unlimited oracle (decisions §661).
+# share the second-factor step-up's bucket (per account and workspace,
+# `tests/test_step_up_budget_scope.py`) and failure audit, so a stolen session
+# cannot use them as a silent, unlimited oracle (decisions §661).
 # ---------------------------------------------------------------------------
 
 
@@ -623,7 +649,9 @@ async def test_wrong_current_password_is_audited_pii_free(monkeypatch, route, op
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("route", ["change_password", "update_me"])
-async def test_current_password_recheck_is_rate_limited_per_account(monkeypatch, route):
+async def test_current_password_recheck_is_rate_limited_per_account_and_workspace(
+    monkeypatch, route
+):
     from unittest.mock import AsyncMock
 
     from fastapi import HTTPException

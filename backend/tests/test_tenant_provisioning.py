@@ -1310,6 +1310,7 @@ _LINK_CLI_ARGS = [
     "admin@acme.test",
 ]
 _LINK = "https://acmeco.feohledger.example/login/reset-password?token=tok-secret&mode=set"
+_LINK_CLI_ORG_ID = uuid.uuid4()
 
 
 def _link_cli(monkeypatch, argv: list[str]):
@@ -1320,7 +1321,11 @@ def _link_cli(monkeypatch, argv: list[str]):
     monkeypatch.setattr(
         cli,
         "provision_tenant",
-        AsyncMock(return_value=MagicMock(db_name="feoh_acmeco", user_id=user_id)),
+        AsyncMock(
+            return_value=MagicMock(
+                db_name="feoh_acmeco", user_id=user_id, organization_id=_LINK_CLI_ORG_ID
+            )
+        ),
     )
     monkeypatch.setattr(cli, "mint_employee_link", AsyncMock(return_value=_LINK))
     monkeypatch.setattr(cli, "send_set_password_email", AsyncMock())
@@ -1335,7 +1340,10 @@ async def test_create_tenant_emails_the_admin_a_set_password_link(monkeypatch, c
     kwargs = cli.provision_tenant.await_args.kwargs
     assert kwargs["admin_password"] is None
     assert kwargs["must_change_password"] is False
-    cli.mint_employee_link.assert_awaited_once_with("acmeco", None, user_id, set_password=True)
+    # The link records the workspace it was issued for (decisions §753).
+    cli.mint_employee_link.assert_awaited_once_with(
+        "acmeco", None, user_id, organization_id=_LINK_CLI_ORG_ID, set_password=True
+    )
     message = cli.send_set_password_email.await_args.args[0]
     assert message.to == "admin@acme.test"
     assert _LINK in message.body_text
@@ -1488,7 +1496,11 @@ async def test_resend_link_supersedes_earlier_links_and_emails_a_fresh_one(monke
     assert calls == ["revoke", "mint"]
     cli.password_reset.revoke_outstanding.assert_awaited_once_with(target.user_id)
     cli.mint_employee_link.assert_awaited_once_with(
-        "acmeco", target.org_settings, target.user_id, set_password=True
+        "acmeco",
+        target.org_settings,
+        target.user_id,
+        organization_id=target.organization_id,
+        set_password=True,
     )
     message = cli.send_set_password_email.await_args.args[0]
     assert message.to == "admin@acme.test"

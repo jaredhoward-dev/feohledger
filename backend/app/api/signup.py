@@ -87,7 +87,7 @@ from app.services.email_adapters.layout import (
 )
 from app.services.memberships import active_memberships, membership_in
 from app.services.rate_limit import check_rate_limit, resolve_client_ip
-from app.services.tenant_provisioning import provision_tenant
+from app.services.tenant_provisioning import AccountUnavailable, provision_tenant
 from app.tenant import get_tenant
 from app.utils.emails import email_matches, exact_email_first, looks_like_email
 from app.utils.hcaptcha import CaptchaError, verify_captcha
@@ -549,7 +549,9 @@ async def signup_complete(
     #    One token serves both the browser that just proved it can read this
     #    mailbox (the /verify response) and the welcome email to that mailbox,
     #    so whichever is used first kills the other.
-    set_password_url = await _mint_set_password_url(verification.slug, provisioned.user_id)
+    set_password_url = await _mint_set_password_url(
+        verification.slug, provisioned.user_id, provisioned.organization_id
+    )
     if set_password_url is not None:
         # The forgot-password request is audited; so is this issuance, PII-free
         # (never the link or token). Fail-soft, like every auth audit row.
@@ -720,6 +722,12 @@ async def continue_signup(
             must_change_password=False,
             existing_user_id=user_id,
         )
+    except AccountUnavailable as exc:
+        # The account was erased or switched off since this request was
+        # authenticated (decisions §737): nothing was created, and the
+        # answer is the one a link with no account behind it always gets.
+        await db.rollback()
+        raise _invalid_link() from exc
     except Exception as exc:  # noqa: BLE001
         # As in /complete: nothing half-made is left, and a slug lost to a
         # race since the check is the slug refusal, not a 500.
@@ -977,8 +985,13 @@ async def _answer_spent_link(
     raise _invalid_link()
 
 
-async def _mint_set_password_url(slug: str, user_id: uuid.UUID) -> str | None:
+async def _mint_set_password_url(
+    slug: str, user_id: uuid.UUID, organization_id: uuid.UUID
+) -> str | None:
     """The new admin's set-password link, or ``None`` when Redis refuses it.
+
+    The token records the new workspace, so setting the password is audited
+    there (decisions §753).
 
     The tenant base URL was already checked before provisioning, so the
     builder has somewhere to point. A token-store failure must not fail the
@@ -989,7 +1002,9 @@ async def _mint_set_password_url(slug: str, user_id: uuid.UUID) -> str | None:
     """
     try:
         token = await password_reset.issue_reset_token(
-            user_id, ttl_seconds=settings.signup_set_password_ttl_hours * 3600
+            user_id,
+            organization_id=organization_id,
+            ttl_seconds=settings.signup_set_password_ttl_hours * 3600,
         )
     except Exception:  # noqa: BLE001
         logger.exception("Could not mint the set-password token (slug=%s)", slug)

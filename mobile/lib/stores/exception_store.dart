@@ -50,6 +50,11 @@ class ExceptionStore extends ChangeNotifier with SequencedFetch {
   /// failed tally raises no "couldn't refresh" over a live list.
   int? _unresolvedTotal;
 
+  /// How many of [unresolvedTotal] hold a payment (`payment_blocking`, from
+  /// the same response, so never more than it), or `null` when not known: the
+  /// same cases as [unresolvedTotal], plus a backend that does not send it.
+  int? _unresolvedPaymentBlocking;
+
   /// Orders the tally's reads and ends them with the session: each read takes
   /// a token, a newer read or [reset] moves it on, and only the current read
   /// may write [_unresolvedTotal]. Its own sequence — a tally read must not
@@ -57,6 +62,7 @@ class ExceptionStore extends ChangeNotifier with SequencedFetch {
   final RequestSequence _tallySeq = RequestSequence();
 
   int? get unresolvedTotal => _unresolvedTotal;
+  int? get unresolvedPaymentBlocking => _unresolvedPaymentBlocking;
 
   List<ApException> get exceptions => _exceptions;
   bool get loading => _loading;
@@ -86,6 +92,7 @@ class ExceptionStore extends ChangeNotifier with SequencedFetch {
     _selectionMode = false;
     _selectedIds.clear();
     _unresolvedTotal = null;
+    _unresolvedPaymentBlocking = null;
     // Moved on, never rewound: a tally in flight at sign-out lands on nothing.
     _tallySeq.next();
     debugResetSequence();
@@ -102,22 +109,30 @@ class ExceptionStore extends ChangeNotifier with SequencedFetch {
   Future<void> refreshUnresolvedTotal() async {
     final token = _tallySeq.next();
     if (!AuthStore.instance.canApprove) {
-      if (_unresolvedTotal != null) {
+      if (_unresolvedTotal != null || _unresolvedPaymentBlocking != null) {
         _unresolvedTotal = null;
+        _unresolvedPaymentBlocking = null;
         notifyListeners();
       }
       return;
     }
     int? total;
+    int? blocking;
     try {
-      total = await ExceptionApi.unresolvedTotal();
+      final tally = await ExceptionApi.tally();
+      total = tally.unresolved;
+      blocking = tally.paymentBlocking;
     } catch (_) {
       total = null;
+      blocking = null;
     }
     // A newer read, or the end of the session, superseded this one.
     if (!_tallySeq.isCurrent(token)) return;
-    if (total == _unresolvedTotal) return;
+    if (total == _unresolvedTotal && blocking == _unresolvedPaymentBlocking) {
+      return;
+    }
     _unresolvedTotal = total;
+    _unresolvedPaymentBlocking = blocking;
     notifyListeners();
   }
 

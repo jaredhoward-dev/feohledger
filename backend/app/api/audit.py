@@ -49,6 +49,7 @@ from app.services.audit_access import log_access
 from app.services.audit_dispatch import dispatch_audit
 from app.services.audit_report_pdf import AuditReportContext, render_audit_report_pdf
 from app.services.branding import get_brand_context
+from app.services.member_names import former_member_addresses, member_name_maps
 from app.services.report_export import safe_csv_writer
 from app.tenant import ensure_in_entity_scope, get_entity_id, get_tenant_db
 from app.utils.dates import utc_today
@@ -63,24 +64,41 @@ router = APIRouter(prefix="/audit", tags=["audit"])
 
 
 async def _actor_names(
-    control_db: AsyncSession, actor_ids: set[uuid.UUID]
+    control_db: AsyncSession,
+    organization_id: uuid.UUID,
+    actor_ids: set[uuid.UUID],
+    tenant_db: AsyncSession | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
-    """Return ({actor_id: name}, {actor_id: email}) for a set of actor ids."""
-    names: dict[str, str] = {}
-    emails: dict[str, str] = {}
-    if actor_ids:
-        result = await control_db.execute(select(User).where(User.id.in_(actor_ids)))
-        for u in result.scalars().all():
-            names[str(u.id)] = u.full_name
-            emails[str(u.id)] = u.email
+    """Return ({actor_id: name}, {actor_id: email}) for the actors that hold a
+    membership in this workspace (``services/member_names``, decisions
+    §734). An actor this workspace removed or erased, whose account other
+    workspaces still use, resolves to nothing there: the trail keeps the id.
+
+    With ``tenant_db`` (the export and the per-invoice trail, which answer
+    "who approved this"), an actor who is no longer a member gets the address
+    this workspace's own removal row recorded for them, unless the workspace
+    has erased them since (``member_names.former_member_addresses``, decisions
+    §763). No name: the removal row holds none. The two signature
+    reports print a name only and pass no ``tenant_db``.
+    """
+    names, emails = await member_name_maps(control_db, organization_id, actor_ids)
+    if tenant_db is not None:
+        gone = {uid for uid in actor_ids if str(uid) not in emails}
+        former = await former_member_addresses(tenant_db, organization_id, gone)
+        emails.update({str(uid): email for uid, email in former.items()})
     return names, emails
 
 
 async def _resolve_actors(
-    control_db: AsyncSession, entries: list[AuditLog]
+    control_db: AsyncSession,
+    organization_id: uuid.UUID,
+    entries: list[AuditLog],
+    tenant_db: AsyncSession | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
     """Return ({actor_id: name}, {actor_id: email}) from the control DB."""
-    return await _actor_names(control_db, {e.actor_id for e in entries if e.actor_id})
+    return await _actor_names(
+        control_db, organization_id, {e.actor_id for e in entries if e.actor_id}, tenant_db
+    )
 
 
 _CSV_HEADER = [
@@ -403,7 +421,7 @@ async def export_audit_trail(
         )
     ).one()
     total = int(total or 0)
-    names, emails = await _actor_names(control_db, set(actor_id_list or ()))
+    names, emails = await _actor_names(control_db, user.workspace_id, set(actor_id_list or ()), db)
 
     # The export is itself an auditable access event. Use the export-specific
     # verb ("audit.exported", not "audit.viewed"), so dispatch directly. The
@@ -566,7 +584,9 @@ async def verify_signatures_for_period(
         )
 
     names, _emails = await _actor_names(
-        control_db, {uuid.UUID(f["actor_id"]) for f in findings if f["actor_id"]}
+        control_db,
+        user.workspace_id,
+        {uuid.UUID(f["actor_id"]) for f in findings if f["actor_id"]},
     )
     for finding in findings:
         finding["actor"] = names.get(finding["actor_id"]) if finding["actor_id"] else None
@@ -633,7 +653,7 @@ async def get_invoice_audit_trail(
         .scalars()
         .all()
     )
-    names, emails = await _resolve_actors(control_db, entries)
+    names, emails = await _resolve_actors(control_db, user.workspace_id, entries, db)
     export = [AuditExportEntry.from_db(e, names, emails) for e in entries]
 
     await log_access(
@@ -697,7 +717,7 @@ async def verify_invoice_signatures(
     # Decimal (never float).
     current_amount = Decimal(str(invoice.amount or 0))
 
-    names, _emails = await _resolve_actors(control_db, rows)
+    names, _emails = await _resolve_actors(control_db, user.workspace_id, rows)
 
     results: list[dict] = []
     for row in rows:

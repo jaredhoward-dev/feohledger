@@ -661,3 +661,73 @@ CARD_WEBHOOK_SECRET_FORMAT_DETAIL = coded_refusal(
     "signing secret of the webhook from the Lithic dashboard. Nothing was saved.",
     provider="lithic",
 )
+
+
+# --- Open records hold a person's account id (decisions §754) ---------------
+# A delete or an erasure that would retire an account id while records still
+# open rest on it (`services/segregation_holds`). `params.holds` is
+# `{kind: count}`; a client states each kind in the reader's language and
+# never learns which records, or who else is on them.
+
+#: `POST /api/privacy/erasure`: the workspace's erasure of a member waits.
+ERASURE_OPEN_RECORDS = "erasure_open_records"
+#: `DELETE /api/admin/users/{id}` and the bulk delete: deactivate instead.
+USER_DELETE_OPEN_RECORDS = "user_delete_open_records"
+
+ERASURE_OPEN_RECORDS_MESSAGE = (
+    "This person can't be erased yet: open records still name them (unpaid invoices, "
+    "approvals, payment runs or reviews waiting for a second person). Deactivate them "
+    "now, which ends their access, and erase them once those records are settled."
+)
+USER_DELETE_OPEN_RECORDS_MESSAGE = (
+    "This person can't be deleted yet: open records still name them (unpaid invoices, "
+    "approvals, payment runs or reviews waiting for a second person). Deactivate them "
+    "instead, which ends their access and keeps their history, and delete them once "
+    "those records are settled."
+)
+
+
+#: `POST /api/auth/memberships/leave`: the person cannot leave yet.
+MEMBERSHIP_LEAVE_OPEN_RECORDS = "membership_leave_open_records"
+MEMBERSHIP_LEAVE_OPEN_RECORDS_MESSAGE = (
+    "You can't leave this workspace yet: open records here still name you (unpaid "
+    "invoices, approvals, payment runs or reviews waiting for a second person). An "
+    "admin can deactivate you now, which ends your access; leave once those records "
+    "are settled."
+)
+
+
+def membership_leave_open_records_detail(holds: dict[str, int]) -> dict:
+    """The 409 detail of a leave refused by open records."""
+    return coded_refusal(
+        MEMBERSHIP_LEAVE_OPEN_RECORDS, MEMBERSHIP_LEAVE_OPEN_RECORDS_MESSAGE, holds=dict(holds)
+    )
+
+
+def erasure_open_records_detail(holds: dict[str, int]) -> dict:
+    """The 409 detail of an erasure deferred by open records. The same code and
+    shape whether the account or only this workspace's membership would have
+    gone, so it says nothing of which."""
+    return coded_refusal(ERASURE_OPEN_RECORDS, ERASURE_OPEN_RECORDS_MESSAGE, holds=dict(holds))
+
+
+#: `DELETE /api/admin/roles/{id}`: members of this workspace still hold the role.
+ROLE_IN_USE = "role_in_use"
+
+
+def role_in_use_detail(count: int) -> dict:
+    """The 409 detail of a role delete refused while members hold the role.
+    Deactivated members count: their grant is still on the roster's row."""
+    return coded_refusal(
+        ROLE_IN_USE,
+        f"This role is still given to {count} member(s) of this workspace, deactivated "
+        "ones included. Take it off them first, then delete it.",
+        count=count,
+    )
+
+
+def user_delete_open_records_detail(holds: dict[str, int]) -> dict:
+    """The 409 detail of a delete refused by open records."""
+    return coded_refusal(
+        USER_DELETE_OPEN_RECORDS, USER_DELETE_OPEN_RECORDS_MESSAGE, holds=dict(holds)
+    )

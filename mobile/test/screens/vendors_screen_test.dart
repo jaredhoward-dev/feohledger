@@ -203,8 +203,8 @@ void main() {
     await tester.pumpWidget(_localized(const VendorsScreen()));
     await _pumpUntil(tester, find.byType(VendorListTile));
 
-    expect(find.byTooltip('Sync from ERP'), findsOneWidget);
-    await tester.tap(find.byTooltip('Sync from ERP'));
+    expect(find.bySemanticsLabel('Sync vendors from ERP'), findsOneWidget);
+    await tester.tap(find.bySemanticsLabel('Sync vendors from ERP'));
     await _pumpUntilTrue(tester, () => syncCalls >= 1);
 
     expect(syncCalls, 1);
@@ -220,7 +220,7 @@ void main() {
     await tester.pumpWidget(_localized(const VendorsScreen()));
     await _pumpUntil(tester, find.byType(VendorListTile));
 
-    expect(find.byTooltip('Sync from ERP'), findsNothing);
+    expect(find.bySemanticsLabel('Sync vendors from ERP'), findsNothing);
   });
 
   testWidgets('action sheet verify POSTs /verify and refetches', (

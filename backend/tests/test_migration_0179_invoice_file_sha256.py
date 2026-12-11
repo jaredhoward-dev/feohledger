@@ -34,7 +34,7 @@ def test_0179_revision_id_and_chain():
     assert mig.revision == "0179_invoice_file_sha256"
     assert len(mig.revision) <= 32
     assert REVISION.stem == mig.revision
-    assert mig.down_revision == "0177_backed_owner_claims"
+    assert mig.down_revision == "0178_membership_preferences"
 
 
 async def _run(engine, fn) -> None:

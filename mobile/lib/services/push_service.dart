@@ -4,9 +4,11 @@ import 'dart:io' show Platform;
 import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_local_notifications/flutter_local_notifications.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 
 import 'package:feohledger_mobile/api/endpoints.dart';
 import 'package:feohledger_mobile/config.dart';
+import 'package:feohledger_mobile/models/push_device.dart';
 
 /// Push notification service — Firebase Cloud Messaging.
 ///
@@ -71,6 +73,10 @@ class PushService {
   }
 
   bool _initialized = false;
+
+  /// The OS refused notifications this launch: a registration kept from an
+  /// earlier launch is still named at sign-out, and is not registered again.
+  bool _permissionDenied = false;
   String? _fcmToken;
 
   String? get fcmToken => _fcmToken;
@@ -80,17 +86,96 @@ class PushService {
   @visibleForTesting
   void debugSetRegistration(String? id) => _fcmToken = id;
 
+  /// Test seam: an `onRegistered` emission, with everything it sets off.
+  @visibleForTesting
+  void debugEmitRegistration(String id) => _onRegistered(id);
+
+  final _storage = const FlutterSecureStorage();
+
+  /// Where the registration is kept between launches. A device fact, like
+  /// the display language: `ApiClient.clearSession` leaves it alone.
+  static const _registrationKey = 'push_registration_id';
+
+  /// What a sign-out tells the server about this phone
+  /// (`POST /api/auth/logout`'s `device`), or null when there is nothing to
+  /// name: push is not [live], or the phone holds no registration.
+  ///
+  /// The server removes the registration only if this id is still the one
+  /// stored for the membership being left, so a stale id removes nothing.
+  /// It covers the unregistration sent first ([unregisterFromBackend]) when
+  /// that one is lost.
+  PushDevice? get signOutDevice {
+    if (!live) return null;
+    final id = _fcmToken;
+    if (id == null || id.isEmpty) return null;
+    return PushDevice(token: id, platform: _platform);
+  }
+
+  /// Reads back the registration an earlier launch was issued.
+  ///
+  /// `onRegistered` is the only source of the id and is not relied on to
+  /// fire on every launch, so without this a relaunched app could hold no id
+  /// at all: nothing to send on sign-in ([registerWithBackend]) and nothing
+  /// to name on sign-out ([signOutDevice]). A newer id from `onRegistered`
+  /// replaces it.
+  Future<void> _restoreRegistration() async {
+    if (_fcmToken != null) return;
+    try {
+      final stored = await _storage.read(key: _registrationKey);
+      if (stored != null && stored.isNotEmpty) _fcmToken ??= stored;
+    } catch (e) {
+      debugPrint('[push] Stored registration unreadable: ${e.runtimeType}');
+    }
+  }
+
+  Future<void> _rememberRegistration(String id) async {
+    try {
+      await _storage.write(key: _registrationKey, value: id);
+    } catch (e) {
+      debugPrint('[push] Registration not stored: ${e.runtimeType}');
+    }
+  }
+
   /// Sends this device's current FCM registration to the backend, if FCM has
   /// issued one. The auth gate calls this on every sign-in (fresh login or a
   /// restored session): the registration attempted during [init] runs before
   /// any session exists, so without this a device would only ever reach the
   /// backend if its identifier happened to change while signed in.
   Future<void> registerWithBackend() async {
-    if (!live) return;
+    if (!live || _permissionDenied) return;
     final id = _fcmToken;
     if (id == null) return;
     await _registerToken(id);
   }
+
+  /// Stops the workspace this session is signed in to from pushing to this
+  /// device (`DELETE /api/notifications/device-token`). A registration
+  /// belongs to one membership, so the app removes it before the session
+  /// ends, on sign-out and on leaving for another workspace alike, while
+  /// the token that may remove it is still valid.
+  ///
+  /// Sent whenever push is [live], with or without a registration held in
+  /// memory: an earlier launch may have registered this device, and removing
+  /// one that is not there is harmless. Best effort, like registration: a
+  /// failure (offline, an expired session) must never block the sign-out, so
+  /// it is given [unregisterTimeout] and no longer. An answer that arrives
+  /// after that is ignored; a late 401 cannot touch whatever session exists
+  /// by then (`ApiClient._handleUnauthorized`).
+  Future<void> unregisterFromBackend() async {
+    if (!live) return;
+    try {
+      await NotificationApi.unregisterDeviceToken(_platform)
+          .timeout(unregisterTimeout);
+      debugPrint('[push] Device unregistered ($_platform)');
+    } catch (e) {
+      debugPrint('[push] Device unregistration failed: ${e.runtimeType}');
+    }
+  }
+
+  /// How long a sign-out waits for the unregistration before going on.
+  static const unregisterTimeout = Duration(seconds: 3);
+
+  static String get _platform => Platform.isIOS ? 'ios' : 'android';
 
   final _localNotifications = FlutterLocalNotificationsPlugin();
 
@@ -103,6 +188,10 @@ class PushService {
       return;
     }
 
+    // Before anything that can fail or return early: the id an earlier
+    // launch was issued is still this phone's, whatever happens below.
+    await _restoreRegistration();
+
     try {
       // Request permission (iOS prompts user, Android 13+ prompts too)
       debugPermissionRequests++;
@@ -114,6 +203,7 @@ class PushService {
 
       if (settings.authorizationStatus == AuthorizationStatus.denied) {
         debugPrint('[push] Notification permission denied');
+        _permissionDenied = true;
         return;
       }
 
@@ -158,6 +248,7 @@ class PushService {
   void _onRegistered(String fid) {
     _fcmToken = fid;
     debugPrint('[push] FCM registration updated');
+    unawaited(_rememberRegistration(fid));
     unawaited(_registerToken(fid));
   }
 
@@ -200,12 +291,15 @@ class PushService {
   /// identifier changes, not on every launch. [registerWithBackend] is the
   /// retry, called by the auth gate on every sign-in.
   Future<void> _registerToken(String token) async {
-    final platform = Platform.isIOS ? 'ios' : 'android';
+    final platform = _platform;
     try {
       await NotificationApi.registerDeviceToken(token, platform);
       debugPrint('[push] Device token registered ($platform)');
     } catch (e) {
-      debugPrint('[push] Device token registration failed (not logged in yet?): $e');
+      debugPrint(
+        '[push] Device token registration failed (not logged in yet?): '
+        '${e.runtimeType}',
+      );
     }
   }
 }

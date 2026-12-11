@@ -380,7 +380,8 @@ async def test_the_accept_endpoint_is_rate_limited_per_account(realdb):
             "auth_legal_acceptance",
             limit=auth_mod.LEGAL_ACCEPTANCE_RATE_LIMIT_PER_MINUTE,
             window_seconds=60,
-            subject=str(admin_id),
+            # The account in this workspace: a session elsewhere spends its own.
+            subject=f"{admin_id}:{realdb.info('a').org_id}",
         )
         # Refused before anything was written.
         assert await _rows_for(realdb, admin_id) == []

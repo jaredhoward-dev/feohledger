@@ -30,7 +30,7 @@ import asyncio
 import uuid
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.models.user import User
 from app.models.workflow import AuditLog
@@ -63,11 +63,37 @@ async def _login(client, email: str, password: str):
     return await client.post("/api/auth/login", json={"email": email, "password": password})
 
 
+#: Throwaway accounts the running test minted (`_create_throwaway_user`), for
+#: `_remove_throwaway_users` to delete.
+_THROWAWAY: list[tuple[object, uuid.UUID]] = []
+
+
+@pytest.fixture(autouse=True)
+async def _remove_throwaway_users():
+    """Delete every account a test here minted, with its membership.
+
+    Control-plane rows outlive the per-test reset (it empties the tenant
+    tables only), so each one stayed a member of workspace `a` for the rest of
+    the pytest process. They are not inert there: one test switches its
+    account off while its membership is still in force, and a later file that
+    counted `a`'s members by membership alone then disagreed with the roster,
+    which rightly leaves a switched-off account out
+    (`test_membership_invitations`' partner members listing, failing only
+    when it ran after this file).
+    """
+    yield
+    minted, _THROWAWAY[:] = list(_THROWAWAY), []
+    for realdb, user_id in minted:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(delete(User).where(User.id == user_id))
+            await s.commit()
+
+
 async def _create_throwaway_user(realdb, key: str, *, password: str | None) -> str:
     """Insert a standalone control-plane User with a role-less home membership
     (plain password login reads no role) so a password-mutating test never
     touches one of the four persistent seeded role accounts. Returns the
-    email."""
+    email. Removed again when the test ends (`_remove_throwaway_users`)."""
     email = f"pwreset-{uuid.uuid4().hex[:10]}@{realdb.info(key).slug}.test"
     mk = realdb.control_sessionmaker()
     async with mk() as s:
@@ -85,6 +111,7 @@ async def _create_throwaway_user(realdb, key: str, *, password: str | None) -> s
         # Sign-in enters a workspace through a membership (#614 Phase 2).
         await add_member(s, user)
         await s.commit()
+    _THROWAWAY.append((realdb, user.id))
     return email
 
 
@@ -586,3 +613,297 @@ async def test_a_removed_member_cannot_reset_a_password(realdb, fake_redis, monk
     # ...is dead once the membership has ended.
     assert checked.status_code == 400
     assert redeemed.status_code == 400
+
+
+# ---------------------------------------------------------------------------
+# A shared account: the completion is audited where the link was issued
+# (#614, decisions §753)
+# ---------------------------------------------------------------------------
+
+OTHER = "b"
+ACCEPT_CURRENT = {
+    "accepted_terms_version": CURRENT_LEGAL_VERSIONS["terms"],
+    "accepted_privacy_version": CURRENT_LEGAL_VERSIONS["privacy"],
+}
+
+
+async def _shared_throwaway_user(realdb, *, password: str | None) -> tuple[str, uuid.UUID]:
+    """A throwaway account whose OLDEST workspace is `a` and which later
+    joined `b` as well. ``(email, user_id)``; removed with its memberships
+    when the test ends, like every `_create_throwaway_user` account."""
+    from app.models.membership import Membership
+
+    email = await _create_throwaway_user(realdb, TENANT, password=password)
+    user_id = await _user_id_for(realdb, email)
+    async with realdb.control_sessionmaker()() as s:
+        s.add(
+            Membership(id=uuid.uuid4(), user_id=user_id, organization_id=realdb.info(OTHER).org_id)
+        )
+        await s.commit()
+    return email, user_id
+
+
+async def _auth_rows(realdb, key: str, user_id: uuid.UUID) -> list[AuditLog]:
+    """Every `auth.*` row about the account in workspace ``key``'s trail."""
+    async with realdb.sessionmaker(key)() as s:
+        return list(
+            (
+                await s.execute(
+                    select(AuditLog)
+                    .where(AuditLog.entity_id == user_id, AuditLog.action.like("auth.%"))
+                    .order_by(AuditLog.created_at)
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+async def _acceptance_workspaces(realdb, user_id: uuid.UUID) -> set[uuid.UUID]:
+    """The workspaces the account's acceptance records name. The tests that
+    read it are marked `legal_unaccepted`, so the harness has not accepted for
+    the account and every record is one the redemption wrote."""
+    from app.models.legal_acceptance import LegalAcceptance
+
+    async with realdb.control_sessionmaker()() as s:
+        return set(
+            (
+                await s.execute(
+                    select(LegalAcceptance.organization_id).where(
+                        LegalAcceptance.user_id == user_id
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+async def _request_link_on(realdb, monkeypatch, key: str, email: str) -> str:
+    """Ask for a reset on workspace ``key``'s page; the token from the mail."""
+    from app.config import settings as cfg
+    from app.services.email_adapters.console_adapter import ConsoleAdapter
+
+    monkeypatch.setattr(cfg, "tenant_url_template", "https://{slug}.feohledger.test", raising=True)
+    sent: list = []
+
+    async def _fake_send(self, message):  # noqa: ANN001
+        sent.append(message)
+
+    monkeypatch.setattr(ConsoleAdapter, "send", _fake_send, raising=True)
+    async with realdb.client(key=key, role=None) as c:
+        resp = await c.post("/api/auth/forgot-password", json={"email": email})
+        assert resp.status_code == 200, resp.text
+        await drain_detached()
+    assert len(sent) == 1
+    assert f"https://{realdb.info(key).slug}.feohledger.test/" in sent[0].body_text
+    return sent[0].body_text.split("token=")[1].split("\n")[0].strip()
+
+
+def _names_nothing_of(rows: list[AuditLog], info) -> None:
+    """No row says anything about workspace ``info``: not its id, not its slug."""
+    for row in rows:
+        blob = repr(row.details)
+        assert str(info.org_id) not in blob and info.slug not in blob, blob
+
+
+@pytest.mark.asyncio
+@pytest.mark.legal_unaccepted
+async def test_a_shared_accounts_reset_is_audited_in_the_workspace_that_issued_the_link(
+    realdb, fake_redis, monkeypatch
+):
+    """The link is asked for on `b`'s page by an account whose oldest
+    workspace is `a`. The completion, and the Terms / Privacy acceptance
+    recorded with it, belong to `b`'s trail; `a` learns nothing of either.
+
+    It is REDEEMED through `a`'s page on purpose: the host and headers of the
+    redeeming request are whatever the holder of the link sends, so they must
+    not choose the trail. The token's own record does.
+    """
+    a, b = realdb.info(TENANT), realdb.info(OTHER)
+    # No password yet, so the link is a set-password and carries acceptance.
+    email, user_id = await _shared_throwaway_user(realdb, password=None)
+    token = await _request_link_on(realdb, monkeypatch, OTHER, email)
+
+    async with realdb.client(key=TENANT, role=None) as c:
+        done = await c.post(
+            "/api/auth/reset-password",
+            json={"token": token, "new_password": "Sh4red-Account!x", **ACCEPT_CURRENT},
+        )
+    assert done.status_code == 200, done.text
+
+    in_b = await _auth_rows(realdb, OTHER, user_id)
+    assert sorted(r.action for r in in_b) == [
+        "auth.legal.accepted",
+        "auth.password_reset.completed",
+        "auth.password_reset.requested",
+    ]
+    assert await _auth_rows(realdb, TENANT, user_id) == []
+    assert await _acceptance_workspaces(realdb, user_id) == {b.org_id}
+
+    # What the rows hold: the address the request came from, and for the
+    # acceptance the versions and where it was given. Nothing of `a`.
+    by_action = {r.action: r for r in in_b}
+    assert set(by_action["auth.password_reset.completed"].details) == {"ip"}
+    assert set(by_action["auth.legal.accepted"].details) == {"versions", "source", "ip"}
+    _names_nothing_of(in_b, a)
+
+
+@pytest.mark.asyncio
+@pytest.mark.legal_unaccepted
+async def test_a_reset_falls_back_once_the_issuing_workspace_has_ended_the_membership(
+    realdb, fake_redis, monkeypatch
+):
+    """`b` removes the person between the request and the redemption. `b`
+    holds no such member any more, so nothing more is written there: the
+    completion goes to the account's oldest active workspace (decisions §720's
+    rule), and says nothing about `b`."""
+    from sqlalchemy import update
+
+    from app.models.membership import Membership
+
+    a, b = realdb.info(TENANT), realdb.info(OTHER)
+    email, user_id = await _shared_throwaway_user(realdb, password=None)
+    token = await _request_link_on(realdb, monkeypatch, OTHER, email)
+    async with realdb.control_sessionmaker()() as s:
+        await s.execute(
+            update(Membership)
+            .where(Membership.user_id == user_id, Membership.organization_id == b.org_id)
+            .values(is_active=False)
+        )
+        await s.commit()
+
+    # Redeemed on `b`'s page: the page does not bring the row back either.
+    async with realdb.client(key=OTHER, role=None) as c:
+        done = await c.post(
+            "/api/auth/reset-password",
+            json={"token": token, "new_password": "Sh4red-Account!y", **ACCEPT_CURRENT},
+        )
+    assert done.status_code == 200, done.text
+
+    assert [r.action for r in await _auth_rows(realdb, OTHER, user_id)] == [
+        "auth.password_reset.requested"
+    ]
+    in_a = await _auth_rows(realdb, TENANT, user_id)
+    assert sorted(r.action for r in in_a) == [
+        "auth.legal.accepted",
+        "auth.password_reset.completed",
+    ]
+    assert await _acceptance_workspaces(realdb, user_id) == {a.org_id}
+    _names_nothing_of(in_a, b)
+
+
+@pytest.mark.asyncio
+@pytest.mark.legal_unaccepted
+async def test_an_invites_set_password_is_audited_in_the_inviting_workspace(
+    realdb, fake_redis, monkeypatch
+):
+    """Every set-password link (an admin's invite or reset, a partner's
+    provisioning, the operator's script) is minted by `mint_employee_link`,
+    which records the sending workspace the same way."""
+    from app.api.set_password_links import mint_employee_link
+    from app.config import settings as cfg
+
+    monkeypatch.setattr(cfg, "tenant_url_template", "https://{slug}.feohledger.test", raising=True)
+    a, b = realdb.info(TENANT), realdb.info(OTHER)
+    _, user_id = await _shared_throwaway_user(realdb, password=None)
+    link = await mint_employee_link(
+        b.slug, None, user_id, organization_id=b.org_id, set_password=True
+    )
+    token = link.split("token=")[1].split("&")[0]
+
+    async with realdb.client(key=TENANT, role=None) as c:
+        done = await c.post(
+            "/api/auth/reset-password",
+            json={"token": token, "new_password": "Inv1ted-Account!x", **ACCEPT_CURRENT},
+        )
+    assert done.status_code == 200, done.text
+
+    in_b = await _auth_rows(realdb, OTHER, user_id)
+    assert sorted(r.action for r in in_b) == [
+        "auth.legal.accepted",
+        "auth.password_reset.completed",
+    ]
+    assert await _auth_rows(realdb, TENANT, user_id) == []
+    assert await _acceptance_workspaces(realdb, user_id) == {b.org_id}
+    _names_nothing_of(in_b, a)
+
+
+@pytest.mark.asyncio
+async def test_a_link_that_records_no_workspace_is_audited_in_the_oldest(realdb, fake_redis):
+    """A token stored before the workspace was recorded (or minted without
+    one) still redeems, and is audited as every reset was before."""
+    from app.services import password_reset
+
+    _, user_id = await _shared_throwaway_user(realdb, password=SEED_PASSWORD)
+    token = await password_reset.issue_reset_token(user_id)
+    async with realdb.client(key=OTHER, role=None) as c:
+        done = await c.post(
+            "/api/auth/reset-password", json={"token": token, "new_password": "L3gacy-Link!xyz"}
+        )
+    assert done.status_code == 200, done.text
+    assert [r.action for r in await _auth_rows(realdb, TENANT, user_id)] == [
+        "auth.password_reset.completed"
+    ]
+    assert await _auth_rows(realdb, OTHER, user_id) == []
+
+
+@pytest.mark.asyncio
+async def test_the_token_record_carries_its_workspace_and_reads_the_old_shape():
+    from app.services import password_reset
+
+    user_id, org_id = uuid.uuid4(), uuid.uuid4()
+    r = await password_reset.get_redis()
+
+    token = await password_reset.issue_reset_token(user_id, organization_id=org_id)
+    stored = await r.get(password_reset._reset_key(token))
+    # Account cleanup finds the link by its account whatever else it names.
+    assert password_reset.stored_owner(stored) == str(user_id)
+    assert await password_reset.peek_reset_token(token) == user_id
+    assert await password_reset.consume_reset_token(token) == (user_id, org_id)
+    assert await password_reset.consume_reset_token(token) is None  # single-use
+
+    # The shape every link had before: the account alone.
+    bare = await password_reset.issue_reset_token(user_id)
+    assert await password_reset.consume_reset_token(bare) == (user_id, None)
+
+    # A workspace part that is not an id voids the record; it is not dropped
+    # to leave a usable link. Nor does a portal-shaped or doubled value read.
+    gen = await password_reset._current_gen(r, password_reset.PASSWORD_RESET_PREFIX, str(user_id))
+    for subject in (
+        f"not-an-id:{user_id}",
+        f"{org_id}:{org_id}:{user_id}",
+        f"some-slug:{user_id}",
+        f":{user_id}",
+    ):
+        forged = await password_reset.issue_reset_token(user_id)
+        await r.setex(password_reset._reset_key(forged), 60, f"{subject}#{gen}")
+        assert await password_reset.peek_reset_token(forged) is None, subject
+        assert await password_reset.consume_reset_token(forged) is None, subject
+
+
+def test_every_minter_names_the_workspace_its_link_is_issued_for():
+    """`issue_reset_token` takes the workspace as an optional keyword (a token
+    stored without one must stay readable), so leaving it out is silent: the
+    completion would go back to the account's oldest workspace. Every call
+    under `app/` and `scripts/` passes it."""
+    import ast
+    from pathlib import Path
+
+    backend = Path(__file__).resolve().parents[1]
+    calls: list[str] = []
+    missing: list[str] = []
+    for root in (backend / "app", backend / "scripts"):
+        for source in sorted(root.rglob("*.py")):
+            for node in ast.walk(ast.parse(source.read_text())):
+                if not isinstance(node, ast.Call):
+                    continue
+                name = getattr(node.func, "attr", None) or getattr(node.func, "id", None)
+                if name not in ("issue_reset_token", "mint_employee_link"):
+                    continue
+                where = f"{source.relative_to(backend)}:{node.lineno}"
+                calls.append(where)
+                if "organization_id" not in {kw.arg for kw in node.keywords}:
+                    missing.append(where)
+    assert len(calls) >= 11, calls  # the walk found the call sites it is about
+    assert missing == []

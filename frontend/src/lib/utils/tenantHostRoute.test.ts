@@ -74,6 +74,70 @@ describe('tenantHostRoute', () => {
 		expect(tenantHostRoute({ ...SIGNED_IN, path: '/invoices' })).toEqual({ kind: 'stay' });
 	});
 
+	// The workspace switcher's link (`/login?resume=1`, decisions §741).
+	describe('a sign-in page asked to resume', () => {
+		it('carries a signed-in, loaded visitor straight in', () => {
+			expect(tenantHostRoute({ ...SIGNED_IN, path: '/login', search: '?resume=1' })).toEqual({
+				kind: 'goto',
+				to: '/'
+			});
+		});
+
+		it('goes to the validated next, and never to an off-origin one', () => {
+			expect(
+				tenantHostRoute({ ...SIGNED_IN, path: '/login', search: '?resume=1&next=%2Fvendors' })
+			).toEqual({ kind: 'goto', to: '/vendors' });
+			for (const next of ['https://evil.example/', '//evil.example', '/\\evil.example', '/login']) {
+				expect(
+					tenantHostRoute({
+						...SIGNED_IN,
+						path: '/login',
+						search: `?resume=1&next=${encodeURIComponent(next)}`
+					})
+				).toEqual({ kind: 'goto', to: '/' });
+			}
+		});
+
+		it('shows the form to a signed-out visitor, marker or not', () => {
+			expect(tenantHostRoute({ ...SIGNED_OUT, path: '/login', search: '?resume=1' })).toEqual({
+				kind: 'stay'
+			});
+		});
+
+		it('loads the account first: an unproven token forwards nobody', () => {
+			expect(
+				tenantHostRoute({ ...SIGNED_IN, userLoaded: false, path: '/login', search: '?resume=1' })
+			).toEqual({ kind: 'loadUser' });
+		});
+
+		it('still forces a pending password change first', () => {
+			expect(
+				tenantHostRoute({
+					...SIGNED_IN,
+					mustChangePassword: true,
+					path: '/login',
+					search: '?resume=1'
+				})
+			).toEqual({ kind: 'goto', to: '/change-password' });
+		});
+
+		it('forwards from exactly /login, the only path the switcher marks', () => {
+			expect(tenantHostRoute({ ...SIGNED_IN, path: '/login/', search: '?resume=1' })).toEqual({
+				kind: 'stay'
+			});
+		});
+
+		it('leaves a bare /login, the other sign-in steps and any other value alone', () => {
+			expect(tenantHostRoute({ ...SIGNED_IN, path: '/login' })).toEqual({ kind: 'stay' });
+			expect(tenantHostRoute({ ...SIGNED_IN, path: '/login', search: '?resume=0' })).toEqual({
+				kind: 'stay'
+			});
+			expect(tenantHostRoute({ ...SIGNED_IN, path: '/login/mfa', search: '?resume=1' })).toEqual({
+				kind: 'stay'
+			});
+		});
+	});
+
 	// QuickBooks' Connect/Reconnect URL (decisions §692).
 	it('signs a visitor in on the way to the QuickBooks connect, dropping Intuit\'s query', () => {
 		expect(

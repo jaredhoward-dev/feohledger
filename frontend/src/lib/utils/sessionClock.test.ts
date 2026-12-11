@@ -15,7 +15,8 @@ import {
 	readTokenTimes,
 	sessionState,
 	type ClockInput,
-	type TokenTimes
+	type TokenTimes,
+	sessionHandleOf
 } from './sessionClock';
 
 const b64url = (o: unknown) =>
@@ -56,6 +57,24 @@ describe('readTokenTimes', () => {
 			expect(readTokenTimes(token as string | null)).toBeNull();
 		}
 	);
+});
+
+describe('sessionHandleOf', () => {
+	it('is the same across a renewal and different for another session or account', () => {
+		const first = jwt({ sub: 'u-1', jti: 's-1', exp: T0 + IDLE });
+		const renewed = jwt({ sub: 'u-1', jti: 's-1', exp: T0 + 2 * IDLE, rat: T0 + 300 });
+		expect(renewed).not.toBe(first);
+		expect(sessionHandleOf(renewed)).toBe(sessionHandleOf(first));
+		expect(sessionHandleOf(jwt({ sub: 'u-1', jti: 's-2' }))).not.toBe(sessionHandleOf(first));
+		expect(sessionHandleOf(jwt({ sub: 'u-2', jti: 's-1' }))).not.toBe(sessionHandleOf(first));
+	});
+
+	it('is the token itself when it names no session, so two such never match', () => {
+		const noJti = jwt({ sub: 'u-1' });
+		expect(sessionHandleOf(noJti)).toBe(noJti);
+		expect(sessionHandleOf(jwt({ jti: 's-1' }))).not.toBe(sessionHandleOf(jwt({ jti: 's-1', x: 1 })));
+		expect(sessionHandleOf('not-a-jwt')).toBe('not-a-jwt');
+	});
 });
 
 describe('clockOffsetFor', () => {

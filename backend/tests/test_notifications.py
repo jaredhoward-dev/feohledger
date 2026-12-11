@@ -11,8 +11,21 @@ import uuid
 
 from sqlalchemy import select
 
+from app.models.membership import Membership
 from app.models.notification import Notification
-from app.models.user import User
+
+
+async def _membership(session, realdb, user_id, key="a") -> Membership:
+    """The person's membership in the harness workspace ``key``: preferences
+    and push devices are stored there, per workspace (#614 Phase 5)."""
+    return (
+        await session.execute(
+            select(Membership).where(
+                Membership.user_id == user_id,
+                Membership.organization_id == realdb.info(key).org_id,
+            )
+        )
+    ).scalar_one()
 
 
 async def _add_notification(mk, org_id, recipient_id, *, read=False, event="invoice_approved"):
@@ -148,8 +161,8 @@ async def test_preferences_round_trip(realdb):
     me = realdb.info("a").users["admin"]
     # reset
     async with ctrl_mk() as s:
-        u = (await s.execute(select(User).where(User.id == me))).scalar_one()
-        u.notification_prefs = {}
+        m = await _membership(s, realdb, me)
+        m.notification_prefs = {}
         await s.commit()
 
     async with realdb.client(key="a", role="admin") as c:
@@ -172,8 +185,8 @@ async def test_preferences_round_trip(realdb):
 
     # cleanup
     async with ctrl_mk() as s:
-        u = (await s.execute(select(User).where(User.id == me))).scalar_one()
-        u.notification_prefs = {}
+        m = await _membership(s, realdb, me)
+        m.notification_prefs = {}
         await s.commit()
 
 
@@ -182,8 +195,8 @@ async def test_device_token_register_and_upsert(realdb):
     me = realdb.info("a").users["admin"]
     # reset
     async with ctrl_mk() as s:
-        u = (await s.execute(select(User).where(User.id == me))).scalar_one()
-        u.device_tokens = {}
+        m = await _membership(s, realdb, me)
+        m.device_tokens = {}
         await s.commit()
 
     async with realdb.client(key="a", role="admin") as c:
@@ -204,9 +217,9 @@ async def test_device_token_register_and_upsert(realdb):
         assert resp2.status_code == 200
 
     async with ctrl_mk() as s:
-        u = (await s.execute(select(User).where(User.id == me))).scalar_one()
-        assert u.device_tokens["ios"]["token"] == "fcm-token-ios-1"
-        assert u.device_tokens["android"]["token"] == "fcm-token-android-1"
+        m = await _membership(s, realdb, me)
+        assert m.device_tokens["ios"]["token"] == "fcm-token-ios-1"
+        assert m.device_tokens["android"]["token"] == "fcm-token-android-1"
 
     # A fresh registration for the same platform REPLACES the prior token
     # (upsert — a rotated FCM token shouldn't leave the stale one behind).
@@ -218,15 +231,60 @@ async def test_device_token_register_and_upsert(realdb):
         assert resp3.status_code == 200
 
     async with ctrl_mk() as s:
-        u = (await s.execute(select(User).where(User.id == me))).scalar_one()
-        assert u.device_tokens["ios"]["token"] == "fcm-token-ios-2"
-        assert u.device_tokens["android"]["token"] == "fcm-token-android-1"
+        m = await _membership(s, realdb, me)
+        assert m.device_tokens["ios"]["token"] == "fcm-token-ios-2"
+        assert m.device_tokens["android"]["token"] == "fcm-token-android-1"
 
     # cleanup
     async with ctrl_mk() as s:
-        u = (await s.execute(select(User).where(User.id == me))).scalar_one()
-        u.device_tokens = {}
+        m = await _membership(s, realdb, me)
+        m.device_tokens = {}
         await s.commit()
+
+
+async def test_device_token_delete_unregisters_one_platform_and_is_idempotent(realdb):
+    """`DELETE /device-token?platform=`: the caller's own registration in the
+    membership the session is signed in to, nothing else; a repeat is a 204."""
+    ctrl_mk = realdb.control_sessionmaker()
+    me = realdb.info("a").users["admin"]
+    async with ctrl_mk() as s:
+        m = await _membership(s, realdb, me)
+        m.device_tokens = {
+            "ios": {"token": "fid-ios", "updated_at": "2026-01-01T00:00:00"},
+            "android": {"token": "fid-android", "updated_at": "2026-01-01T00:00:00"},
+        }
+        await s.commit()
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            assert (
+                await c.delete("/api/notifications/device-token", params={"platform": "ios"})
+            ).status_code == 204
+            assert (
+                await c.delete("/api/notifications/device-token", params={"platform": "ios"})
+            ).status_code == 204
+            # The platform is required and constrained, like the registration.
+            assert (await c.delete("/api/notifications/device-token")).status_code == 422
+            assert (
+                await c.delete("/api/notifications/device-token", params={"platform": "pager"})
+            ).status_code == 422
+        async with ctrl_mk() as s:
+            assert set((await _membership(s, realdb, me)).device_tokens) == {"android"}
+        # Another member of the same workspace cannot reach it: there is no
+        # parameter naming anyone, so their DELETE touches only their own.
+        async with realdb.client(key="a", role="ap_manager") as c:
+            assert (
+                await c.delete("/api/notifications/device-token", params={"platform": "android"})
+            ).status_code == 204
+        async with ctrl_mk() as s:
+            assert set((await _membership(s, realdb, me)).device_tokens) == {"android"}
+        async with realdb.client(key="a", role=None) as c:
+            assert (
+                await c.delete("/api/notifications/device-token", params={"platform": "android"})
+            ).status_code == 401
+    finally:
+        async with ctrl_mk() as s:
+            (await _membership(s, realdb, me)).device_tokens = {}
+            await s.commit()
 
 
 async def test_device_token_rejects_bad_platform(realdb):

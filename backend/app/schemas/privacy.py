@@ -132,9 +132,56 @@ class ErasureResponse(BaseModel):
     # left to another drain. Not known to be the subject's, but may be: > 0
     # also means re-run.
     orphaned_objects_failed: int = 0
-    # Auth material (the `user` subject type only).
+    # Always 0, kept so existing clients still parse the response. How many
+    # passkeys a person had is a fact about their account, which a workspace
+    # is not told (decisions §730, §732); the passkeys of an account
+    # that is erased are still deleted.
+    passkeys_deleted: int = 0
+    # The subject's sessions in this workspace that the erasure ended.
+    sessions_revoked: int = 0
+
+
+class AccountExportRequest(BaseModel):
+    """The person's own request for what the platform holds about their
+    account (``POST /api/auth/account/export``)."""
+
+    step_up: MFAStepUpRequest | None = Field(
+        default=None,
+        description=(
+            "The account's step-up: `password`, plus a current authenticator "
+            "`code` or a passkey `assertion` (minted for operation "
+            "`account_export`) when the account has a second factor."
+        ),
+    )
+
+
+class AccountErasureRequest(BaseModel):
+    """The person's own request to delete their account
+    (``POST /api/auth/account/erasure``)."""
+
+    confirm: bool = Field(..., description="Must be true to proceed")
+    step_up: MFAStepUpRequest | None = Field(
+        default=None,
+        description=(
+            "The account's step-up: `password`, plus a current authenticator "
+            "`code` or a passkey `assertion` (minted for operation "
+            "`account_erasure`) when the account has a second factor."
+        ),
+    )
+
+
+class AccountErasureResponse(BaseModel):
+    """The account is erased. The session that asked is over with it."""
+
+    status: str  # completed
+    completed_at: str
     passkeys_deleted: int = 0
     sessions_revoked: int = 0
+    # Documents of the last workspace that erasure deletes (the person's own,
+    # not transaction evidence) and could not reach. Above zero, that
+    # workspace's administrator finishes it by re-running the erasure there.
+    documents_failed: int = 0
+    orphaned_objects_failed: int = 0
 
 
 class DataSubjectRequestSummary(BaseModel):

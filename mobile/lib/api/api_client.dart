@@ -8,6 +8,7 @@ import 'package:http/http.dart' as http;
 
 import 'package:feohledger_mobile/config.dart';
 import 'package:feohledger_mobile/l10n/ambient_localizations.dart';
+import 'package:feohledger_mobile/models/push_device.dart';
 import 'package:feohledger_mobile/services/session.dart';
 
 class ApiException implements Exception {
@@ -48,6 +49,8 @@ class ApiException implements Exception {
 /// `e.toString()` / `$e` into a store's error field.
 String describeApiError(Object error) {
   if (error is ApiException) {
+    final session = sessionRefusalMessage(error.detail);
+    if (session != null) return session;
     if (error.detail != null) return error.message;
     return ambientLocalizations().errorRequestFailed(error.statusCode);
   }
@@ -57,6 +60,27 @@ String describeApiError(Object error) {
     return ambientLocalizations().errorNetworkUnreachable;
   }
   return ambientLocalizations().errorUnexpected;
+}
+
+/// The two refusals that are about the session itself, in the reader's
+/// language, or `null` for any other `detail`:
+///
+/// * `membership_ended` (409): the person was removed from the workspace
+///   while this session stayed open;
+/// * `account_proof_required` (403): the action needs a session signed in
+///   with the account's own password, and this one came through the
+///   workspace's single sign-on.
+///
+/// Any request can meet them, so they are stated here, where every store's
+/// error text is built, instead of per screen.
+String? sessionRefusalMessage(Object? detail) {
+  if (detail is! Map) return null;
+  return switch (detail['code']) {
+    'membership_ended' => ambientLocalizations().sessionMembershipEnded,
+    'account_proof_required' =>
+      ambientLocalizations().sessionAccountProofRequired,
+    _ => null,
+  };
 }
 
 /// One page of a list read: its [items] and the server's [total] count of
@@ -158,8 +182,88 @@ class ApiClient {
   /// login still needs. The user would then retype the code, authenticate
   /// against the (control-plane-only) auth routes, land on the home screen, and
   /// have every tenant-scoped request go out with no `X-Tenant-Slug`.
-  Future<void> _handleUnauthorized() async {
-    if (_token != null) await clearSession();
+  ///
+  /// And only when the credential it refused is the one still held
+  /// ([sentToken], captured when the request was sent). A request in flight
+  /// when the session ended (sign-out, a workspace switch) is answered 401
+  /// once the server has revoked its token; by then the person may have
+  /// signed in again, and that late answer must not end the new session.
+  ///
+  /// A session ended this way still tells the server which push registration
+  /// to remove ([_nameDeviceOfRefusedSession]).
+  Future<void> _handleUnauthorized(
+    String? sentToken, {
+    bool wasSignOut = false,
+  }) async {
+    if (_token == null || _token != sentToken) return;
+    final device = wasSignOut ? null : SessionManager.signOutDevice();
+    if (device != null) {
+      // Started before the teardown, which clears the credentials it is
+      // sent with, and never awaited: the teardown is what callers wait for.
+      final sent = _nameDeviceOfRefusedSession(_headers, device);
+      _refusedSessionSignOut = sent;
+      unawaited(
+        sent.whenComplete(() {
+          if (identical(_refusedSessionSignOut, sent)) {
+            _refusedSessionSignOut = null;
+          }
+        }),
+      );
+    }
+    await clearSession();
+  }
+
+  Future<void>? _refusedSessionSignOut;
+
+  /// Completes once the sign-out sent for a refused session, if one is
+  /// still on its way, has been answered or given up on. The next device
+  /// registration waits for it: the server removes whichever registration
+  /// carries this phone's id, so one that overtook it would be removed by
+  /// it when the person signed straight back in to the same workspace.
+  Future<void> refusedSessionSignOutSettled() async =>
+      _refusedSessionSignOut;
+
+  /// How long that sign-out is given. Short, like the unregistration an
+  /// asked-for sign-out sends: a registration may be waiting on it.
+  static const _refusedSessionSignOutTimeout = Duration(seconds: 3);
+
+  /// `POST /api/auth/logout`, the path of the one request a 401 must not
+  /// answer with another sign-out.
+  static const logoutPath = '/auth/logout';
+
+  /// Tell the server which push registration belonged to a session it has
+  /// just refused, so the workspace stops sending this phone notification
+  /// text nobody is signed in to read.
+  ///
+  /// The person did not sign out, so `AuthStore.logout`'s unregistration
+  /// never ran; and the refused token can no longer remove the registration
+  /// through `DELETE /notifications/device-token`. Sign-out is the one route
+  /// that still acts on a token whose session was revoked (from another
+  /// device, by an admin, by a password change) while the token itself has
+  /// not expired, and it removes only the registration that still carries
+  /// this id, from the membership the token names. An expired token is
+  /// refused here too; that registration stays until the next one replaces
+  /// it.
+  ///
+  /// Best effort, sent with the refused session's own [headers] and outside
+  /// the 401 handling, so its answer cannot touch whatever session exists by
+  /// then. The id goes in the body only, and nothing about the attempt is
+  /// logged but its failure's type.
+  Future<void> _nameDeviceOfRefusedSession(
+    Map<String, String> headers,
+    PushDevice device,
+  ) async {
+    try {
+      await _http
+          .post(
+            _uri(logoutPath),
+            headers: headers,
+            body: jsonEncode({'device': device.toJson()}),
+          )
+          .timeout(_refusedSessionSignOutTimeout);
+    } catch (e) {
+      debugPrint('[API] Refused-session sign-out not sent: ${e.runtimeType}');
+    }
   }
 
   /// Human-readable text for a non-2xx response.
@@ -277,6 +381,7 @@ class ApiClient {
   ]) async {
     final uri = _uri(path, params);
     debugPrint('[API] GET $uri');
+    final sent = _token;
     try {
       final response = await _http
           .get(uri, headers: _headers)
@@ -287,7 +392,7 @@ class ApiClient {
       // first, so the catch below never saw an ApiException / decode failure
       // — i.e. the failure log was dead for exactly the responses it exists
       // for. (Dart's `unawaited_return_in_try_block` lint flags this.)
-      return await _handleResponse(response);
+      return await _handleResponse(response, sent);
     } catch (e) {
       debugPrint('[API] GET $path FAILED: $e');
       rethrow;
@@ -307,10 +412,11 @@ class ApiClient {
     String path, [
     Map<String, String>? params,
   ]) async {
+    final sent = _token;
     final response = await _http
         .get(_uri(path, params), headers: _headers)
         .timeout(_timeout);
-    return _handleListResponse(response);
+    return _handleListResponse(response, sent);
   }
 
   /// [headers] carries the few per-request headers a write needs of its own —
@@ -323,6 +429,7 @@ class ApiClient {
   ]) async {
     final uri = _uri(path);
     debugPrint('[API] POST $uri');
+    final sent = _token;
     try {
       final response = await _http
           .post(
@@ -333,7 +440,11 @@ class ApiClient {
           .timeout(_timeout);
       debugPrint('[API] POST $path → ${response.statusCode}');
       // Awaited for the same reason as [get] — see the note there.
-      return await _handleResponse(response);
+      return await _handleResponse(
+        response,
+        sent,
+        wasSignOut: path == logoutPath,
+      );
     } catch (e) {
       debugPrint('[API] POST $path FAILED: $e');
       rethrow;
@@ -344,6 +455,7 @@ class ApiClient {
     String path, [
     Map<String, dynamic>? body,
   ]) async {
+    final sent = _token;
     final response = await _http
         .patch(
           _uri(path),
@@ -351,7 +463,7 @@ class ApiClient {
           body: body != null ? jsonEncode(body) : null,
         )
         .timeout(_timeout);
-    return _handleResponse(response);
+    return _handleResponse(response, sent);
   }
 
   /// Fetch a file's raw bytes (auth + tenant headers attached) via the
@@ -361,11 +473,12 @@ class ApiClient {
   /// session; any other non-2xx throws an [ApiException].
   Future<Uint8List> getBytes(String path) async {
     final uri = Uri.parse('${AppConfig.apiBaseUrl}$path');
+    final sent = _token;
     final response = await _http
         .get(uri, headers: authHeaders)
         .timeout(const Duration(seconds: 30));
     if (response.statusCode == 401) {
-      await _handleUnauthorized();
+      await _handleUnauthorized(sent);
       throw ApiException(401, 'Unauthorized');
     }
     if (response.statusCode >= 400) {
@@ -394,6 +507,7 @@ class ApiClient {
   ]) async {
     final uri = _uri(path);
     debugPrint('[API] POST(bytes) $uri');
+    final sent = _token;
     final response = await _http
         .post(
           uri,
@@ -403,7 +517,7 @@ class ApiClient {
         .timeout(const Duration(seconds: 30));
     debugPrint('[API] POST(bytes) $path → ${response.statusCode}');
     if (response.statusCode == 401) {
-      await _handleUnauthorized();
+      await _handleUnauthorized(sent);
       throw ApiException(401, 'Unauthorized');
     }
     if (response.statusCode >= 400) {
@@ -426,14 +540,15 @@ class ApiClient {
     return match?.group(1)?.trim();
   }
 
-  Future<void> delete(String path) async {
+  Future<void> delete(String path, [Map<String, String>? params]) async {
+    final sent = _token;
     final response = await _http
-        .delete(_uri(path), headers: _headers)
+        .delete(_uri(path, params), headers: _headers)
         .timeout(_timeout);
     // Same forced-logout treatment as every other verb — clearSession()'s
     // "a 401 on any request lands here" is only true if this path honours it.
     if (response.statusCode == 401) {
-      await _handleUnauthorized();
+      await _handleUnauthorized(sent);
       throw ApiException(401, 'Unauthorized');
     }
     if (response.statusCode >= 400) {
@@ -445,9 +560,13 @@ class ApiClient {
   /// teardown (cache + stores) has finished by the time a caller's `catch`
   /// runs — otherwise an offline-fallback `catch` could still read the cache
   /// of the session being torn down.
-  Future<Map<String, dynamic>> _handleResponse(http.Response response) async {
+  Future<Map<String, dynamic>> _handleResponse(
+    http.Response response,
+    String? sent, {
+    bool wasSignOut = false,
+  }) async {
     if (response.statusCode == 401) {
-      await _handleUnauthorized();
+      await _handleUnauthorized(sent, wasSignOut: wasSignOut);
       throw ApiException(401, 'Unauthorized');
     }
     if (response.statusCode >= 400) {
@@ -459,9 +578,10 @@ class ApiClient {
 
   Future<PagedResult<dynamic>> _handleListResponse(
     http.Response response,
+    String? sent,
   ) async {
     if (response.statusCode == 401) {
-      await _handleUnauthorized();
+      await _handleUnauthorized(sent);
       throw ApiException(401, 'Unauthorized');
     }
     if (response.statusCode >= 400) {
