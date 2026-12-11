@@ -91,8 +91,9 @@ class Settings(BaseSettings):
     # are not renewed. Thirty minutes is the inactivity lock SOC 2 auditors
     # expect of a financial application.
     access_token_expire_minutes: int = Field(default=30, ge=1)
-    # The ABSOLUTE limit on one employee sign-in, however active: renewal never
-    # carries a session past sign-in + this, so a stolen token can be kept
+    # The ABSOLUTE limit on one sign-in (employee, or supplier portal since
+    # §780), however active: renewal never carries a session past sign-in +
+    # this, so a stolen token can be kept
     # alive for at most this long and every account re-authenticates at least
     # once a working day. Twelve hours covers a long day at the desk. The
     # deadline rides in the token (`sxp`); lowering this shortens every live

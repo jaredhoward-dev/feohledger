@@ -112,12 +112,12 @@ from app.services.rate_limit import (
 )
 from app.services.session_management import (
     SessionInfo,
-    absolute_session_seconds,
     describe_user_agent,
     end_session,
     is_own_proof_method,
     is_sso_method,
     list_sessions,
+    logout_blocklist_ttl,
     record_renewal,
     register_session,
     renewable_session,
@@ -2831,7 +2831,7 @@ async def logout(request: Request, authorization: str = Header()):
     if jti and sub:
         import uuid as _uuid
 
-        ttl = _logout_blocklist_ttl(payload)
+        ttl = logout_blocklist_ttl(payload)
         try:
             user_id = _uuid.UUID(sub)
             await end_session(user_id, jti, ttl)
@@ -2928,28 +2928,6 @@ async def _unregister_signed_out_device(payload: dict, device) -> None:
     except Exception as exc:  # noqa: BLE001 -- never fail a sign-out
         # Class name only: the device id must not reach the log.
         logger.warning("logout: unregistering the push device failed err=%s", type(exc).__name__)
-
-
-def _logout_blocklist_ttl(payload: dict) -> int:
-    """How long a logged-out JTI must stay blocklisted.
-
-    Not just the presented token's own `exp`: a renewal re-mints the same JTI
-    (`docs/decisions.md` §681), so another tab — or a renewal racing this
-    logout — can hold a token of this session that outlives the one presented.
-    Every token of a session expires by its absolute deadline (`sxp`), so the
-    entry lasts until then; a token minted before the claim existed is covered
-    for one full absolute limit, which is at least as long as any renewal of it
-    could reach. Over-blocking costs one Redis key.
-    """
-    now = time.time()
-    exp = payload.get("exp", 0)
-    exp_left = int(exp - now) if isinstance(exp, int | float) else 0
-    deadline = payload.get("sxp")
-    if isinstance(deadline, int) and not isinstance(deadline, bool):
-        horizon = int(deadline - now)
-    else:
-        horizon = absolute_session_seconds()
-    return max(exp_left, horizon, 1)
 
 
 # ---------------------------------------------------------------------------

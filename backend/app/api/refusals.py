@@ -357,14 +357,17 @@ TOKEN_TENANT_MISMATCH_DETAIL = coded_refusal(
 )
 
 
-#: A session renewal (``POST /api/auth/session/renew``) the sign-in rules in
+#: A session renewal (``POST /api/auth/session/renew``, or the supplier
+#: portal's ``POST /api/portal/auth/session/renew``, §780) the sign-in rules in
 #: force today would not grant: the session signed in with a password and the
 #: workspace has since closed password sign-in (``password_sign_in_closed``),
 #: or with a password alone and the account now needs a second factor
 #: (``second_factor_required``). The session is NOT ended — its current token
 #: lives out its own `exp`, as every token did before renewal existed — it is
 #: just not extended, so the client warns before that expiry and the next
-#: sign-in goes through today's rules (``docs/decisions.md`` §681).
+#: sign-in goes through today's rules (``docs/decisions.md`` §681). On the
+#: portal the one reason is ``second_factor_required`` (the supplier now has a
+#: factor), plus the client checks both routes share.
 SESSION_RENEWAL_REFUSED = "session_renewal_refused"
 SESSION_RENEWAL_REFUSED_MESSAGE = (
     "This session can't be extended under your workspace's current sign-in rules. "

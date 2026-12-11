@@ -123,6 +123,28 @@ def user_agent_digest(user_agent: str | None) -> str:
     return hmac.new(_client_digest_key(), label.encode(), hashlib.sha256).hexdigest()[:32]
 
 
+def logout_blocklist_ttl(payload: dict) -> int:
+    """How long a logged-out JTI must stay blocklisted.
+
+    Not just the presented token's own `exp`: a renewal re-mints the same JTI
+    (`docs/decisions.md` §681, §780 for the portal), so another tab — or a
+    renewal racing this logout — can hold a token of this session that outlives
+    the one presented. Every token of a session expires by its absolute
+    deadline (`sxp`), so the entry lasts until then; a token minted before the
+    claim existed is covered for one full absolute limit, which is at least as
+    long as any renewal of it could reach. Over-blocking costs one Redis key.
+    """
+    now = time.time()
+    exp = payload.get("exp", 0)
+    exp_left = int(exp - now) if isinstance(exp, int | float) else 0
+    deadline = payload.get("sxp")
+    if isinstance(deadline, int) and not isinstance(deadline, bool):
+        horizon = int(deadline - now)
+    else:
+        horizon = absolute_session_seconds()
+    return max(exp_left, horizon, 1)
+
+
 def session_deadline(issued_at: float) -> int:
     """The absolute deadline of a session signed in at ``issued_at`` under the
     current setting — for a session whose token predates the `sxp` claim."""
