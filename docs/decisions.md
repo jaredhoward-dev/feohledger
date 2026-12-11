@@ -41480,7 +41480,10 @@ sentences outside the invoice warnings; the plan and pricing features; the
 notification events for an expiring connection and API allowance; the
 workflow step type label "ERP Export". The backend's own English `message`
 fields on coded refusals keep "ERP": every client localizes on the code, so
-those are a fallback only, and their tests assert them.
+those are a fallback only, and their tests assert them. The one exception is
+the record-only refusal (`PAYMENTS_RECORD_ONLY`), whose fallback is the
+sentence the payments page shows when a client predates the code, so it
+says "accounting system" like the catalogue it mirrors.
 
 **Rejected: shortening the chips.** "Sent to accounting system" is longer than
 "Sent to ERP"; the status badge may wrap to two lines in a fixed table
@@ -41596,8 +41599,11 @@ already had everything it needed.
   shorter SSO limit never applies.
 * **A renewal re-mints the same session and widens nothing.** Same `jti`,
   `sub`, `ven`, `typ=vendor` and `sxp`; `exp` is one idle window from now,
-  capped at `sxp`. A token with no `jti` or no `sxp`, or whose `ven` is not the
-  supplier's own vendor, is a 401 rather than repaired.
+  capped at `sxp`. A token with no `jti`, or whose `ven` is not the supplier's
+  own vendor, is a 401 rather than repaired. A token minted before vendor
+  tokens carried `sxp` renews as on the employee route: the deadline comes
+  from the session recorded at sign-in, so a supplier active across the deploy
+  is not signed out at their first renewal.
 * **The old token is handled exactly as on the employee path.** It is not
   blocklisted on renewal (it shares the `jti`, and dies at its own `exp`); the
   renewal is recorded in the session's metadata, re-arming its TTL, before the

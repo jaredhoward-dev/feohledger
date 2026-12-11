@@ -93,6 +93,9 @@
 		} else {
 			portalSessionKeeper.stop();
 		}
+		// Leaving /portal by client-side navigation unmounts this layout: stop
+		// the keeper so its listeners and timer cannot end an employee page.
+		return () => portalSessionKeeper.stop();
 	});
 
 	async function handleLogout() {

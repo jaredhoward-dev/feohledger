@@ -466,8 +466,8 @@ async def portal_renew_session(
     a `typ=vendor` token resolves here; an employee token is a 401 before this
     runs, as a vendor token is on `/api/auth/session/renew`.
 
-    401 when there is no session to extend: a token with no JTI or no `sxp`
-    (minted before the claims existed), a token whose `ven` is not this
+    401 when there is no session to extend: a token with no JTI, a token
+    whose `ven` is not this
     supplier's vendor, a session no longer tracked (logged out, revoked,
     evicted), or one past its absolute deadline. 403 `session_renewal_refused`
     from any client other than the one the session signed in from
@@ -481,7 +481,12 @@ async def portal_renew_session(
     """
     jti = getattr(vu, "session_jti", None)
     claims = getattr(vu, "session_claims", None) or {}
-    if not jti or claims.get("ven") != str(vu.vendor_id) or "sxp" not in claims:
+    # A token minted before vendor tokens carried `sxp` still renews, exactly as
+    # on the employee route: `renewable_session` takes the deadline from the
+    # session recorded at sign-in, so the claim only ever lowers it. Refusing
+    # such a token with a 401 would make `portalApi` sign a supplier out
+    # mid-form at their first renewal after the deploy.
+    if not jti or claims.get("ven") != str(vu.vendor_id):
         await _meter_refused_renewal(request)
         raise _session_ended()
     session = await renewable_session(vu.id, jti, claims.get("sxp"))

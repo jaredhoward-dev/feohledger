@@ -964,7 +964,7 @@ more idle window (`FEOH_ACCESS_TOKEN_EXPIRE_MINUTES`) and never past `sxp`
 general limit). The tenant is resolved as on every other portal route
 (`get_current_vendor_user` → `get_tenant`, `X-Tenant-Slug`, the vendor user's
 `organization_id` must match), and the route is behind the Privacy
-acknowledgement gate. `401` for a token with no `jti` / `sxp`, a `ven` that is
+acknowledgement gate. `401` for a token with no `jti`, a `ven` that is
 not the supplier's vendor, an untracked session or one past its deadline;
 `403 session_renewal_refused` from another client (`client_changed` /
 `client_unverifiable`) or, the one sign-in rule the portal has, when the

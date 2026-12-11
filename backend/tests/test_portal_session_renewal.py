@@ -246,9 +246,16 @@ async def test_a_token_whose_own_sxp_has_passed_is_not_renewed(fake_redis, audit
 
 
 @pytest.mark.asyncio
-async def test_a_token_without_sxp_is_not_renewed(fake_redis, audits):
+async def test_a_token_minted_before_sxp_renews_to_the_recorded_deadline(fake_redis, audits):
+    """A vendor token from before the claims existed renews, as on the employee route.
+
+    The deadline comes from the session recorded at sign-in, so the renewed
+    token gains an `sxp` no later than a sign-in would have granted, and the
+    supplier active across the deploy is not signed out mid-form.
+    """
     vu = _supplier()
-    _, jti = await _sign_in(vu)
+    token, jti = await _sign_in(vu)
+    recorded_sxp = jwt_hs256.decode(token)["sxp"]
     legacy = jwt_hs256.encode(
         {
             "sub": str(vu.id),
@@ -258,9 +265,11 @@ async def test_a_token_without_sxp_is_not_renewed(fake_redis, audits):
             "exp": int(time.time()) + 60,
         }
     )
-    with pytest.raises(HTTPException) as exc:
-        await _renew(legacy, vu)
-    assert exc.value.status_code == 401
+    res = await _renew(legacy, vu)
+    new = jwt_hs256.decode(res.access_token)
+    assert new["jti"] == jti
+    assert new["sxp"] == recorded_sxp
+    assert new["exp"] <= new["sxp"]
 
 
 @pytest.mark.asyncio
