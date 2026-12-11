@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**147 open: 111 (c) · 12 (a) · 24 (b)** — re-derived from the file, never carried
+**145 open: 109 (c) · 12 (a) · 24 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -577,23 +577,6 @@ for every entry here is that PR merging: delete the step's `fixme`, see it pass
 step still fails once the fix is on `main`, the fix missed the customer's path,
 and that is the bug to chase, not the assertion.
 
-### Surfaced by the production sandbox journey (2026-12-06, F05)
-
-- [ ] **(c) The same file uploaded twice is not recognised until it is read.**
-      Duplicate detection keys on vendor + invoice number, so an upload whose
-      extraction fails (or has not run yet) carries neither, and a second copy
-      of the identical PDF raises nothing until someone keys the fields; the
-      warning then names and links the earlier bill (`related_invoices`, this
-      change). No content hash is stored. **Durable fix:** a tenant migration
-      adding `invoices.file_sha256` (indexed, nullable; no backfill, since the
-      objects would have to be re-read), set by `upload`, `PUT {id}/file`,
-      email intake, PEPPOL and the portal submit through the one storage
-      helper; `refresh_warnings` raises a `duplicate_document` finding naming
-      the earlier bill in the same entity, and the `duplicate` exception, so
-      it stays payment-blocking. **Trigger:** a customer reports a double-paid
-      or double-entered bill from a re-sent PDF, or the next change that
-      touches the upload path.
-
 ### Surfaced by the PR #827 money-path review (2026-12-06, decisions §697)
 
 - [ ] **(c) The amount floor approves an intake draft for the manager who
@@ -638,17 +621,6 @@ and that is the bug to chase, not the assertion.
       bills in review, kept out of the AP-balance reconciliation, rather than
       widening the population both figures share. **Trigger:** an operator
       decision that an owner wants pre-approval exposure on the dashboard.
-- [ ] **(c) "Assigned To" is not wholly visible at a 1280px window.** After
-      §702 reordered the invoice columns, Status is in view from 1280px and
-      Assigned To from ~1306px (it is ~80% in view at 1280, ellipsised). The
-      region there is ~1004px and the columns before it sum to ~1026px at
-      their locale-driven widths (de "FÄLLIGKEITSDATUM", fr's longest status
-      badge). **Durable fix:** let a status badge wrap in the table so the
-      Status column can drop from 270px to ~200px, re-measuring the six
-      locales in `tests-e2e/reactivity/layout-stability.spec.ts`.
-      **Trigger:** a report from someone on a 1280px screen, or the next
-      invoice-table layout change.
-
 ### Surfaced by session renewal (2026-12-05, issue #808, decisions §681)
 
 - [ ] **(c) Supplier-portal sessions still end hard at 30 minutes.** Employee
