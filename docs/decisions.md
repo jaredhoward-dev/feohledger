@@ -39313,11 +39313,11 @@ is read") named the durable fix, and this is it.
 - **Two doors are narrower than the rule, deliberately.** The supplier portal
   stamps `entity_id=vendor.entity_id`; a vendor with no entity gives NULL, and
   the document gate (like the number gate, §40) never fires on a bill with no
-  entity. And the portal and email-intake doors call the narrow refresh with
-  the organization's settings only where the handler has them (email intake
-  does; the portal, a tenant-only session, does not, as its pre-existing
-  `refresh_warnings` call already did not), so a row raised there follows the
-  org's exception routing only once extraction's full refresh runs. Detaching
+  entity. Every door passes the organization's settings to the refresh, the
+  portal included: its session is tenant-only, so `submit` and `resubmit` read
+  the row from the control plane (`_portal_org_settings`) for the routing and
+  clearance rules, where before this round the portal's `refresh_warnings`
+  call passed none. Detaching
   a document (`DELETE /invoices/{id}/file`) clears the digest and re-derives
   that bill: its own document finding goes, and its open `duplicate` row is
   marked stale (it stays open, blocking, until a person clears it, as the
