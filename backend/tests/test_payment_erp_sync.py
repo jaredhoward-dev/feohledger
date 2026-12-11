@@ -459,7 +459,7 @@ async def test_failed_leg_opens_an_erp_reconciliation_exception(realdb):
     # those ride erp_report as data (decisions §319, §331).
     assert exc_row.description_code == "exception.erp_sync_back_failed"
     assert exc_row.description_params == {}
-    assert "Retry ERP sync" in exc_row.description
+    assert "Retry recording in accounting system" in exc_row.description
     for leaked in ("RuntimeError", "erp exploded", "/api/", str(run_id)):
         assert leaked not in exc_row.description
     assert exc_row.erp_report["kind"] == "payment_sync_back_failed"

@@ -206,7 +206,7 @@ also records `state_data.erp_realm`, the connection realm the bill lives in.
 - Outcomes are audited on the payment (`payment.erp_posted` /
   `payment.erp_post_failed` with the coded refusal); a failure opens a de-duped
   `erp_reconciliation` (`exception.erp_payment_writeback_failed`: the bill still
-  reads unpaid in QuickBooks; fix the cause, then **Retry ERP sync** on the run,
+  reads unpaid in QuickBooks; fix the cause, then **Retry recording in accounting system** on the run,
   which is `POST /api/payments/runs/{id}/sync-erp`). The coded refusal, payment,
   run and bill are on its `erp_report`, not in the sentence. It never undoes the
   transition: the money moved.
