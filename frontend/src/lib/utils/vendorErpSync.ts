@@ -13,7 +13,7 @@ import {
  * button whose one outcome was an error toast.
  *
  * - `sync`     — offer the button.
- * - `connect`  — nothing is configured: point at Organization → ERP.
+ * - `connect`  — nothing is configured: point at Organization → Accounting system.
  * - `upgrade`  — configured, but `feature` is not on the plan.
  *
  * `stored` is `settings.erp` from `GET /api/organization`. A non-admin reads a
