@@ -195,7 +195,7 @@ export const messages = {
 	'org.emailIntake.copied': 'Kopiert',
 	'org.emailIntake.copyAria': 'E-Mail-Eingangsadresse kopieren',
 	'org.emailIntake.adminOnly':
-		'Nur Administratoren können die E-Mail-Eingangsadresse sehen oder wechseln.',
+		'Nur Administratoren können die E-Mail-Eingangsadresse erstellen oder wechseln.',
 	'org.emailIntake.notProvisioned':
 		'Für diesen Mandanten wurde noch keine Eingangsadresse erstellt. Das Erstellen wirkt sofort und macht nichts ungültig, weil es noch nichts ungültig zu machen gibt.',
 	'org.emailIntake.generate': 'Eingangsadresse erstellen',

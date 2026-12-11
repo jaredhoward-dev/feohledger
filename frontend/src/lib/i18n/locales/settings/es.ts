@@ -195,7 +195,7 @@ export const messages = {
 	'org.emailIntake.copied': 'Copiado',
 	'org.emailIntake.copyAria': 'Copiar la dirección de recepción por correo',
 	'org.emailIntake.adminOnly':
-		'Solo un administrador puede ver o rotar la dirección de recepción por correo.',
+		'Solo un administrador puede crear o rotar la dirección de recepción por correo.',
 	'org.emailIntake.notProvisioned':
 		'Todavía no se ha creado una dirección de recepción para este inquilino. Crearla surte efecto de inmediato y no invalida nada, porque aún no hay nada que invalidar.',
 	'org.emailIntake.generate': 'Crear dirección de recepción',

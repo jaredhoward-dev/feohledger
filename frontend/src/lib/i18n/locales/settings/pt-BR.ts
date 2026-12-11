@@ -195,7 +195,7 @@ export const messages = {
 	'org.emailIntake.copied': 'Copiado',
 	'org.emailIntake.copyAria': 'Copiar o endereço de recebimento por e-mail',
 	'org.emailIntake.adminOnly':
-		'Apenas um administrador pode ver ou rotacionar o endereço de recebimento por e-mail.',
+		'Apenas um administrador pode criar ou rotacionar o endereço de recebimento por e-mail.',
 	'org.emailIntake.notProvisioned':
 		'Nenhum endereço de recebimento foi criado para este inquilino ainda. Criar um tem efeito imediato e não invalida nada, porque ainda não há nada a invalidar.',
 	'org.emailIntake.generate': 'Criar endereço de recebimento',
