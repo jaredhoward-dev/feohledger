@@ -1647,7 +1647,7 @@ async def complete_invoice(
             "id": str(invoice.id),
             "correlation_id": str(invoice.correlation_id),
             "status": invoice.status.value,
-            "message": "Sending to ERP.",
+            "message": "Sending to the accounting system.",
         }
 
     # Default: mark as done

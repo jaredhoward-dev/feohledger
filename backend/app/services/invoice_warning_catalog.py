@@ -456,7 +456,8 @@ WARNING_SPECS: tuple[WarningSpec, ...] = (
     WarningSpec(
         "po_not_issued",
         "po_mismatch",
-        "PO {poNumber} is not approved in the ERP yet — the invoice was not matched against it",
+        "PO {poNumber} is not approved in the accounting system yet — the invoice was not matched "
+        "against it",
         {"poNumber": "text"},
     ),
     # The PO's last ERP sync could not state its total exactly, so the total on
@@ -465,7 +466,8 @@ WARNING_SPECS: tuple[WarningSpec, ...] = (
     WarningSpec(
         "po_total_unverifiable",
         "po_mismatch",
-        "The total of PO {poNumber} could not be confirmed from the ERP on its last sync — "
+        "The total of PO {poNumber} could not be confirmed from the accounting system on its last "
+        "sync — "
         "the amounts were not compared",
         {"poNumber": "text"},
     ),
@@ -818,13 +820,13 @@ PO_MATCH_ISSUE_SPECS: tuple[WarningSpec, ...] = (
     WarningSpec(
         PO_MATCH_ISSUE_PREFIX + "po_not_issued",
         PO_MATCH_ISSUE_TYPE,
-        "PO not approved in the ERP yet — amounts not compared",
+        "PO not approved in the accounting system yet — amounts not compared",
         {},
     ),
     WarningSpec(
         PO_MATCH_ISSUE_PREFIX + "po_total_unverifiable",
         PO_MATCH_ISSUE_TYPE,
-        "PO total not confirmed by the ERP on its last sync — amounts not compared",
+        "PO total not confirmed by the accounting system on its last sync — amounts not compared",
         {},
     ),
     # Both sides in one known currency — both figures are money in it.
@@ -921,7 +923,7 @@ ERP_RECONCILIATION_TYPE = "erp_reconciliation"
 
 #: Suffix of the twin of every sentence that names the ERP: the adapter has no
 #: product name (`erp_status_sync.erp_product_name` is None), so the sentence
-#: says "Your ERP" — a word, so its own code, never a spliced param.
+#: says "Your accounting system" — a word, so its own code, never a spliced param.
 ERP_UNNAMED_SUFFIX = "_unnamed"
 
 #: What stopped FeohLedger recording the ERP's payment, and what the reader does
@@ -934,38 +936,42 @@ ERP_UNRECORDED_REASONS: dict[str, str] = {
     ),
     "in_run": (
         "the invoice is also in a FeohLedger payment run, so the supplier could be paid "
-        "twice. Take it out of the run or cancel the run, then record the ERP's payment "
+        "twice. Take it out of the run or cancel the run, then record the accounting system's "
+        "payment "
         "from this exception."
     ),
     "payment_live": (
         "FeohLedger has its own payment in progress for this invoice, so the supplier "
-        "could be paid twice. Void that payment if the ERP's payment is the real one, "
-        "then record the ERP's payment from this exception."
+        "could be paid twice. Void that payment if the accounting system's payment is the real "
+        "one, "
+        "then record the accounting system's payment from this exception."
     ),
     "card_live": (
         "a virtual card is still live for this invoice, so the supplier could be paid "
-        "twice. Cancel the card, then record the ERP's payment from this exception."
+        "twice. Cancel the card, then record the accounting system's payment from this exception."
     ),
     "credit_conflict": (
         "an applied credit memo no longer matches this invoice's supplier or currency, "
         "so the amount owed can't be stated. Correct the credit memo, then record the "
-        "ERP's payment from this exception."
+        "accounting system's payment from this exception."
     ),
     "nothing_to_pay": (
         "credit memos already cover the whole invoice, so there is no payment to record. "
-        "Check the bill in the ERP, then resolve this exception."
+        "Check the bill in the accounting system, then resolve this exception."
     ),
     "not_payable": (
         "the invoice is not at a status that can be marked paid. Check the invoice, then "
-        "record the ERP's payment from this exception or resolve it."
+        "record the accounting system's payment from this exception or resolve it."
     ),
     "amount_mismatch": (
         "the amount it shows paid is not what this invoice owes in FeohLedger, after credit "
         "memos and any early-payment discount. Check the bill and the invoice, correct the "
-        "one that is wrong, then record the ERP's payment from this exception or resolve it."
+        "one that is wrong, then record the accounting system's payment from this exception or "
+        "resolve it."
     ),
     "other": (
-        "FeohLedger refused to record it. Check the invoice, then record the ERP's payment "
+        "FeohLedger refused to record it. Check the invoice, then record the accounting system's "
+        "payment "
         "from this exception or resolve it."
     ),
 }
@@ -981,12 +987,12 @@ _ERP_NAMED_SENTENCES: dict[str, str] = {
     },
     "erp_paid_withdrawn": (
         "reported this bill paid, but no longer shows it paid. FeohLedger did not record "
-        "that payment. Check the bill in the ERP: if it is still owed, resolve this "
+        "that payment. Check the bill in the accounting system: if it is still owed, resolve this "
         "exception and pay it as usual."
     ),
     "erp_paid_retry_failed": (
         "reports this bill paid, but FeohLedger couldn't record that payment automatically. "
-        "Check the details, then record the ERP's payment from this exception."
+        "Check the details, then record the accounting system's payment from this exception."
     ),
     "erp_settled_short": (
         "reports this bill paid, but FeohLedger's own payment for it settled for less than "
@@ -1037,7 +1043,8 @@ _ERP_NAMED_SENTENCES: dict[str, str] = {
     ),
     "erp_payment_writeback_balance_open": (
         "recorded this invoice's payment, but the bill still shows {amount} {currency} open "
-        "there (a discount or credit taken in FeohLedger). Close the difference in the ERP."
+        "there (a discount or credit taken in FeohLedger). Close the difference in the accounting "
+        "system."
     ),
     # The same open balance while a discount credit of ours may stand there
     # (decisions §585): the opt-in's credit is recorded and FeohLedger finishes
@@ -1064,7 +1071,8 @@ _ERP_NAMED_SENTENCES: dict[str, str] = {
     ),
     "erp_payment_void_writeback_failed": (
         "still shows this bill paid by a payment that was voided in FeohLedger, because "
-        "voiding it in the ERP failed. Void that payment in the ERP so the books agree."
+        "voiding it in the accounting system failed. Void that payment in the accounting system so "
+        "the books agree."
     ),
     # A discount credit (decisions §575) FeohLedger cannot finish on its own:
     # created but never identified, or retried until the cap (§579). The
@@ -1094,7 +1102,8 @@ _DISPATCH_STOPPED_TAIL = (
     "it; if a virtual card was already issued for this invoice, cancel it."
 )
 _UNLINKED_TAIL = (
-    ", so it will not pay it. Confirm in the ERP whether it is still owed, then record "
+    ", so it will not pay it. Confirm in the accounting system whether it is still owed, then "
+    "record "
     "it as paid outside FeohLedger or re-post it."
 )
 
@@ -1103,17 +1112,19 @@ _UNLINKED_TAIL = (
 #: bill, the event, the payment — is in ``exceptions.erp_report``.
 _ERP_UNNAMED_ONLY: dict[str, str] = {
     "erp_credit_settlement": (
-        "The ERP shows this bill settled, at least in part by a vendor credit applied "
+        "The accounting system shows this bill settled, at least in part by a vendor credit "
+        "applied "
         "there. FeohLedger will not pay it until someone confirms what is still owed."
     ),
     # The status polling sweep's `settled_no_payment` read (decisions §303, §532).
     "erp_settled_no_payment": (
-        "The ERP shows nothing owing on this bill, but no payment against it: a credit "
+        "The accounting system shows nothing owing on this bill, but no payment against it: a "
+        "credit "
         "was applied or the balance written off there. FeohLedger will not pay it until "
         "someone confirms what is still owed."
     ),
     "erp_paid_while_scheduled": (
-        "The ERP shows this bill paid by a payment FeohLedger did not make, while a "
+        "The accounting system shows this bill paid by a payment FeohLedger did not make, while a "
         "FeohLedger payment is scheduled for it. Stop or void one of them before both "
         "reach the supplier."
     ),
@@ -1122,64 +1133,75 @@ _ERP_UNNAMED_ONLY: dict[str, str] = {
     # came from outside, and the usual cause is a bookkeeper recording our own
     # in-flight payment there — so they never tell anyone to void one.
     "erp_paid_while_payment_in_flight": (
-        "The ERP shows this bill paid while FeohLedger's payment for it has not "
+        "The accounting system shows this bill paid while FeohLedger's payment for it has not "
         "completed. Confirm whether that entry is FeohLedger's payment or a second one before "
         "voiding anything."
     ),
     "erp_paid_twice": (
-        "FeohLedger paid this invoice, and the ERP shows the bill also paid by a payment "
+        "FeohLedger paid this invoice, and the accounting system shows the bill also paid by a "
+        "payment "
         "FeohLedger did not make — the supplier may have been paid twice. Recover one of "
         "the payments."
     ),
     "erp_partly_paid_outside": (
-        "The ERP shows part of this bill paid or credited outside FeohLedger; a FeohLedger "
+        "The accounting system shows part of this bill paid or credited outside FeohLedger; a "
+        "FeohLedger "
         "payment for the full amount would overpay it. Reconcile what is still owed "
         "before paying."
     ),
     "erp_recorded_payment_withdrawn": (
-        "The ERP reported this bill paid, and FeohLedger recorded that payment, but the "
-        "ERP no longer shows it paid (the payment was deleted or voided there). Confirm "
+        "The accounting system reported this bill paid, and FeohLedger recorded that payment, but "
+        "the "
+        "accounting system no longer shows it paid (the payment was deleted or voided there). "
+        "Confirm "
         "whether it is still owed."
     ),
     "erp_bill_deleted_blocking": (
-        "The bill this invoice was posted as has been deleted or voided in the ERP; "
+        "The bill this invoice was posted as has been deleted or voided in the accounting system; "
         "FeohLedger will not pay it until someone confirms it is still owed."
     ),
     "erp_bill_deleted": (
-        "The bill this invoice was posted as has been deleted or voided in the ERP. "
+        "The bill this invoice was posted as has been deleted or voided in the accounting system. "
         "Confirm the books still agree."
     ),
     "erp_bill_unlinked_no_document": (
-        "FeohLedger cannot check this invoice's bill in the ERP, because the ERP did not "
+        "FeohLedger cannot check this invoice's bill in the accounting system, because the "
+        "accounting system did not "
         "say which bill it created when the invoice was posted" + _UNLINKED_TAIL
     ),
     "erp_bill_unlinked_no_company": (
-        "FeohLedger cannot check this invoice's bill in the ERP, because the posting did "
-        "not record which ERP company it went to" + _UNLINKED_TAIL
+        "FeohLedger cannot check this invoice's bill in the accounting system, because the posting "
+        "did "
+        "not record which accounting system company it went to" + _UNLINKED_TAIL
     ),
     "erp_bill_unlinked_other_company": (
-        "FeohLedger cannot check this invoice's bill in the ERP, because it was posted to "
-        "a different ERP company than the one now connected" + _UNLINKED_TAIL
+        "FeohLedger cannot check this invoice's bill in the accounting system, because it was "
+        "posted to "
+        "a different accounting system company than the one now connected" + _UNLINKED_TAIL
     ),
     "erp_dispatch_stopped_paid": (
-        "FeohLedger was about to pay this invoice, but the ERP shows its bill already paid."
-        + _DISPATCH_STOPPED_TAIL
+        "FeohLedger was about to pay this invoice, but the accounting system shows its bill "
+        "already paid." + _DISPATCH_STOPPED_TAIL
     ),
     "erp_dispatch_stopped_partially_paid": (
-        "FeohLedger was about to pay this invoice, but the ERP shows its bill partly paid."
-        + _DISPATCH_STOPPED_TAIL
+        "FeohLedger was about to pay this invoice, but the accounting system shows its bill partly "
+        "paid." + _DISPATCH_STOPPED_TAIL
     ),
     "erp_dispatch_stopped_deleted": (
-        "FeohLedger was about to pay this invoice, but the ERP shows its bill deleted or "
+        "FeohLedger was about to pay this invoice, but the accounting system shows its bill "
+        "deleted or "
         "voided." + _DISPATCH_STOPPED_TAIL
     ),
     "erp_dispatch_stopped_unconfirmed": (
-        "FeohLedger was about to pay this invoice, but the ERP could not confirm its bill "
+        "FeohLedger was about to pay this invoice, but the accounting system could not confirm its "
+        "bill "
         "is still open and unpaid." + _DISPATCH_STOPPED_TAIL
     ),
     "erp_reported_payment_voided": (
-        "A payment the ERP reported was voided in FeohLedger, but the ERP may still show "
-        "the bill paid. FeohLedger will not pay it again until someone confirms the ERP's "
+        "A payment the accounting system reported was voided in FeohLedger, but the accounting "
+        "system may still show "
+        "the bill paid. FeohLedger will not pay it again until someone confirms the accounting "
+        "system's "
         "payment is undone."
     ),
     # `payment_erp_sync`'s failed leg. It need not be the ERP that failed (the
@@ -1211,7 +1233,7 @@ ERP_RECONCILIATION_SPECS: tuple[WarningSpec, ...] = (
             WarningSpec(
                 EXCEPTION_PREFIX + name + ERP_UNNAMED_SUFFIX,
                 ERP_RECONCILIATION_TYPE,
-                "Your ERP " + rest,
+                "Your accounting system " + rest,
                 dict(_ERP_NAMED_PARAMS.get(name, {})),
             ),
         )

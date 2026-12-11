@@ -1253,10 +1253,10 @@ void main() {
       );
 
       await tester.pumpWidget(_localized());
-      await _pumpUntil(tester, find.text('ERP Status'));
+      await _pumpUntil(tester, find.text('Accounting system status'));
 
-      expect(find.text('ERP Status'), findsOneWidget);
-      expect(find.text('ERP Reference'), findsOneWidget);
+      expect(find.text('Accounting system status'), findsOneWidget);
+      expect(find.text('Accounting system reference'), findsOneWidget);
       expect(find.text('ERP-12345'), findsOneWidget);
     },
   );
@@ -1269,7 +1269,7 @@ void main() {
     await tester.pumpWidget(_localized());
     await _pumpUntil(tester, find.text('Acme Corp'));
 
-    expect(find.text('ERP Status'), findsNothing);
+    expect(find.text('Accounting system status'), findsNothing);
   });
 
   // `_load()` awaited the detail GET and then called setState in BOTH branches
@@ -1769,7 +1769,7 @@ void main() {
         'message': 'server english',
         'params': <String, dynamic>{},
       },
-      'Void that bill first, from this invoice or in the ERP',
+      'Void that bill first, from this invoice or in the accounting system',
     ),
   ]) {
     testWidgets('the edit sheet lock notice follows the recall verdict '
@@ -1830,13 +1830,13 @@ void main() {
     await _pumpUntil(
       tester,
       find.textContaining(
-        'Void that bill first, from this invoice or in the ERP',
+        'Void that bill first, from this invoice or in the accounting system',
       ),
     );
 
     expect(
       find.textContaining(
-        'Void that bill first, from this invoice or in the ERP',
+        'Void that bill first, from this invoice or in the accounting system',
       ),
       findsWidgets,
     );
@@ -1878,7 +1878,7 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    expect(find.text('Void this bill in the ERP?'), findsOneWidget);
+    expect(find.text('Void this bill in the accounting system?'), findsOneWidget);
     // The confirm stays disabled until a reason is typed.
     final confirm = find.widgetWithText(FilledButton, 'Void Bill');
     expect(tester.widget<FilledButton>(confirm).onPressed, isNull);
@@ -1890,7 +1890,7 @@ void main() {
     await tester.tap(confirm);
     await _pumpUntil(
       tester,
-      find.text('Bill voided in the ERP. The invoice is back to Approved.'),
+      find.text('Bill voided in the accounting system. The invoice is back to Approved.'),
     );
 
     expect(posted, isNotNull);
@@ -1900,7 +1900,7 @@ void main() {
       'reason': 'Sent with the wrong amount',
     });
     expect(
-      find.text('Bill voided in the ERP. The invoice is back to Approved.'),
+      find.text('Bill voided in the accounting system. The invoice is back to Approved.'),
       findsOneWidget,
     );
   });
@@ -1950,7 +1950,7 @@ void main() {
       await _pumpUntil(tester, find.text('Acme Corp'));
       await tester.pump(const Duration(milliseconds: 100));
       expect(find.byKey(const ValueKey('void-erp')), findsNothing);
-      expect(find.text('Void Bill in ERP'), findsNothing);
+      expect(find.text('Void Bill in the accounting system'), findsNothing);
     });
   }
 

@@ -142,10 +142,10 @@ describe('erpRefusalText', () => {
 
 	it('states the provider-less refusals without a provider', () => {
 		expect(erpRefusalText({ code: 'not_connected', params: {} }, enT)).toContain(
-			"The ERP isn't connected"
+			"The accounting system isn't connected"
 		);
 		expect(erpRefusalText({ code: 'invoice_due_before_date', params: {} }, enT)).toBe(
-			'This invoice is due before its invoice date, which the ERP rejects. Correct the dates, then retry.'
+			'This invoice is due before its invoice date, which the accounting system rejects. Correct the dates, then retry.'
 		);
 	});
 
@@ -156,7 +156,7 @@ describe('erpRefusalText', () => {
 				enT
 			)
 		).toBe(
-			`This invoice has an open ${en['exceptions.type.duplicate']} exception. Resolve or dismiss it in Exceptions, then send it to the ERP.`
+			`This invoice has an open ${en['exceptions.type.duplicate']} exception. Resolve or dismiss it in Exceptions, then send it to the accounting system.`
 		);
 		expect(
 			erpRefusalText(
@@ -173,10 +173,10 @@ describe('erpRefusalText', () => {
 		).toContain('open brand new kind exception');
 	});
 
-	it('says the bill may already be in the ERP when an earlier attempt may have posted it', () => {
+	it('says the bill may already be in the accounting system when an earlier attempt may have posted it', () => {
 		const params = { exception_type: 'fraud_flag', possibly_posted: true };
 		expect(erpRefusalText({ code: 'exception_blocks_erp_export', params }, enT)).toBe(
-			`This invoice has an open ${en['exceptions.type.fraudFlag']} exception, and an earlier attempt may already have created the bill in the ERP. Check the ERP before anyone pays it, then resolve or dismiss the exception in Exceptions.`
+			`This invoice has an open ${en['exceptions.type.fraudFlag']} exception, and an earlier attempt may already have created the bill in the accounting system. Check the accounting system before anyone pays it, then resolve or dismiss the exception in Exceptions.`
 		);
 		const locales = { de, es, fr, ja, 'pt-BR': ptBR } as Record<string, Record<string, string>>;
 		for (const [locale, messages] of Object.entries(locales)) {
@@ -203,7 +203,7 @@ describe('erpRefusalText', () => {
 					enT
 				)
 			).toBe(
-				`This invoice has an open ${en['exceptions.type.duplicate']} exception. Resolve or dismiss it in Exceptions, then send it to the ERP.`
+				`This invoice has an open ${en['exceptions.type.duplicate']} exception. Resolve or dismiss it in Exceptions, then send it to the accounting system.`
 			);
 		}
 	});

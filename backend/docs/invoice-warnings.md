@@ -509,8 +509,10 @@ Rows stored with the old code keep it: nothing reads a row back by
 - **The ERP's product name is a `text` param, and its absence is a code.** A
   sentence that opens with the ERP is declared twice: `{erp} reports …` with
   `erp` = `erp_status_sync.erp_product_name` (a proper noun, never translated),
-  and an `_unnamed` twin that says "Your ERP" for an adapter with no product
-  name — a word, so its own code, never a spliced param. Build them through
+  and an `_unnamed` twin that says "Your accounting system" for an adapter with
+  no product name — a word, so its own code, never a spliced param. The
+  English templates say "accounting system" wherever the reader is a customer;
+  "ERP" survives only in codes and keys (`docs/decisions.md` §771, §778). Build them through
   `erp_status_sync.erp_finding(name, erp_type)`, which picks the twin.
 - **No ids in the sentence.** The bill, event, payment and refusal code are
   machine detail on `exceptions.erp_report`; the sync-back sentences that used

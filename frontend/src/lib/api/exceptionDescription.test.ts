@@ -121,16 +121,16 @@ describe('exceptionDescriptionText', () => {
 		expect(out?.summary).toContain('Zahlungslauf');
 	});
 
-	it('says the locale’s own "your ERP" for an ERP with no product name', () => {
+	it('says the locale’s own "your accounting system" for an ERP with no product name', () => {
 		const out = exceptionDescriptionText(
 			{
-				description: 'Your ERP reports this bill voided or cancelled, …',
+				description: 'Your accounting system reports this bill voided or cancelled, …',
 				description_code: 'exception.erp_voided_after_post_unnamed',
 				description_params: {}
 			},
 			translateDe
 		);
-		expect(out?.summary).toMatch(/^Ihr ERP meldet /);
+		expect(out?.summary).toMatch(/^Ihr Buchhaltungssystem meldet /);
 	});
 
 	// The payment write-back / sync-back sentences (§331 follow-up): no ids, no
@@ -176,7 +176,7 @@ describe('exceptionDescriptionText', () => {
 	it('localizes the unidentified discount credit, naming the marker to check for', () => {
 		const out = exceptionDescriptionText(
 			{
-				description: 'Your ERP recorded this invoice’s payment, but …',
+				description: 'Your accounting system recorded this invoice’s payment, but …',
 				description_code: 'exception.erp_discount_credit_pending_unidentified_unnamed',
 				description_params: {
 					amount: '2.00',
@@ -186,7 +186,7 @@ describe('exceptionDescriptionText', () => {
 			},
 			translateDe
 		);
-		expect(out?.summary).toMatch(/^Ihr ERP hat die Zahlung /);
+		expect(out?.summary).toMatch(/^Ihr Buchhaltungssystem hat die Zahlung /);
 		expect(out?.summary).toContain('„FeohLedger discount 3f2b“');
 		expect(out?.summary).not.toContain('{marker}');
 	});

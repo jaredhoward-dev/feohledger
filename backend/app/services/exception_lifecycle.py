@@ -132,7 +132,7 @@ EXCEPTION_TYPE_LABELS = {
     "quality_hold": "Quality Hold",
     "price_variance": "Price Variance",
     "contract_noncompliant": "Contract Non-Compliant",
-    "erp_reconciliation": "ERP Reconciliation",
+    "erp_reconciliation": "Accounting system reconciliation",
     "line_total_mismatch": "Line Total Mismatch",
     "payment_compliance_hold": "Compliance Hold",
     "payment_reconciliation": "Payment Reconciliation",

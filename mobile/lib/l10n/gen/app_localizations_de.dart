@@ -829,11 +829,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get codedRefusalInvoiceNotRecallable =>
-      'Nur bei einer genehmigten Rechnung oder einer, deren ERP-Übertragung nach der Genehmigung fehlgeschlagen ist, kann die Genehmigung zurückgenommen werden.';
+      'Nur bei einer genehmigten Rechnung oder einer, deren Buchhaltungssystem-Übertragung nach der Genehmigung fehlgeschlagen ist, kann die Genehmigung zurückgenommen werden.';
 
   @override
   String get codedRefusalInvoiceRecallInErp =>
-      'Im ERP liegt möglicherweise bereits eine Rechnung zu diesem Beleg vor, und sie kann dort bezahlt werden. Stornieren Sie sie zuerst, über diese Rechnung oder im ERP; danach kann die Genehmigung zurückgenommen werden.';
+      'Im Buchhaltungssystem liegt möglicherweise bereits eine Rechnung zu diesem Beleg vor, und sie kann dort bezahlt werden. Stornieren Sie sie zuerst, über diese Rechnung oder im Buchhaltungssystem; danach kann die Genehmigung zurückgenommen werden.';
 
   @override
   String get codedRefusalPaymentBlocksRecall =>
@@ -861,7 +861,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get codedRefusalErpVoidInProgress =>
-      'Dieser Beleg wird gerade im ERP storniert. Warten Sie einige Minuten und prüfen Sie dann erneut.';
+      'Dieser Beleg wird gerade im Buchhaltungssystem storniert. Warten Sie einige Minuten und prüfen Sie dann erneut.';
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
@@ -930,7 +930,7 @@ class AppLocalizationsDe extends AppLocalizations {
       other: '$count ausgewählte Rechnungen endgültig löschen?',
       one: '$count ausgewählte Rechnung endgültig löschen?',
     );
-    return '$_temp0 Bereits bezahlte oder an das ERP gesendete Rechnungen werden übersprungen.';
+    return '$_temp0 Bereits bezahlte oder an das Buchhaltungssystem gesendete Rechnungen werden übersprungen.';
   }
 
   @override
@@ -1039,13 +1039,14 @@ class AppLocalizationsDe extends AppLocalizations {
   String get invoiceStatusRejected => 'Abgelehnt';
 
   @override
-  String get invoiceStatusSendingToErp => 'Wird an ERP gesendet';
+  String get invoiceStatusSendingToErp =>
+      'Wird an das Buchhaltungssystem gesendet';
 
   @override
-  String get invoiceStatusSentToErp => 'An ERP gesendet';
+  String get invoiceStatusSentToErp => 'An das Buchhaltungssystem gesendet';
 
   @override
-  String get invoiceStatusPostedInErp => 'In ERP gebucht';
+  String get invoiceStatusPostedInErp => 'Im Buchhaltungssystem gebucht';
 
   @override
   String get invoiceStatusPaymentScheduled => 'Zahlung geplant';
@@ -1192,10 +1193,10 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String get erpStatusTitle => 'ERP-Status';
+  String get erpStatusTitle => 'Buchhaltungssystem-Status';
 
   @override
-  String get erpStatusReference => 'ERP-Referenz';
+  String get erpStatusReference => 'Buchhaltungssystem-Referenz';
 
   @override
   String get erpStatusDocumentId => 'Dokument-ID';
@@ -1215,7 +1216,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String get erpStatusStatus => 'Status';
 
   @override
-  String get erpStatusOpensInErp => 'öffnet die Rechnung im ERP';
+  String get erpStatusOpensInErp => 'öffnet die Rechnung im Buchhaltungssystem';
 
   @override
   String get externalLinkOpenFailed => 'Der Link konnte nicht geöffnet werden';
@@ -1346,7 +1347,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get payQueueBlockedErpVoidInProgress =>
-      'Der Beleg wird gerade im ERP storniert — warten Sie, bis die Stornierung abgeschlossen ist';
+      'Der Beleg wird gerade im Buchhaltungssystem storniert — warten Sie, bis die Stornierung abgeschlossen ist';
 
   @override
   String get payQueueBlockedGeneric =>
@@ -2291,11 +2292,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get erpRefusalNotConnected =>
-      'Das ERP ist nicht verbunden oder die Verbindung ist abgelaufen. Ein Administrator kann es unter Organisation neu verbinden; versuchen Sie es dann erneut.';
+      'Das Buchhaltungssystem ist nicht verbunden oder die Verbindung ist abgelaufen. Ein Administrator kann es unter Organisation neu verbinden; versuchen Sie es dann erneut.';
 
   @override
   String get erpRefusalInvoiceDueBeforeDate =>
-      'Diese Rechnung ist vor ihrem Rechnungsdatum fällig, was das ERP ablehnt. Korrigieren Sie die Daten und versuchen Sie es erneut.';
+      'Diese Rechnung ist vor ihrem Rechnungsdatum fällig, was das Buchhaltungssystem ablehnt. Korrigieren Sie die Daten und versuchen Sie es erneut.';
 
   @override
   String erpRefusalAmountMismatch(String provider) {
@@ -2503,11 +2504,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get erpRefusalCredentialsUnavailable =>
-      'Die ERP-Zugangsdaten konnten gerade nicht geöffnet werden. Versuchen Sie es in einigen Minuten erneut; wenn es weiterhin fehlschlägt, wenden Sie sich an einen Administrator.';
+      'Die Buchhaltungssystem-Zugangsdaten konnten gerade nicht geöffnet werden. Versuchen Sie es in einigen Minuten erneut; wenn es weiterhin fehlschlägt, wenden Sie sich an einen Administrator.';
 
   @override
   String get erpRefusalCredentialSuspended =>
-      'Die ERP-Zugangsdaten sind pausiert, weil die Person, die sie zuletzt gesetzt hat, nicht mehr für sie bürgen kann; es wurde nichts gesendet. Der Inhaber oder ein eigener Admin bestätigt sie unter Ausgesetzte Einstellungen, dann erneut versuchen.';
+      'Die Buchhaltungssystem-Zugangsdaten sind pausiert, weil die Person, die sie zuletzt gesetzt hat, nicht mehr für sie bürgen kann; es wurde nichts gesendet. Der Inhaber oder ein eigener Admin bestätigt sie unter Ausgesetzte Einstellungen, dann erneut versuchen.';
 
   @override
   String erpRefusalPeriodClosed(String provider) {
@@ -2541,7 +2542,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String erpRefusalPaymentAccountNotMapped(String provider) {
-    return '$provider wurde über diese Zahlung nicht informiert: Es ist kein Konto festgelegt, von dem sie verbucht wird. Wählen Sie das Konto für Rechnungszahlungen unter Organisation → ERP-Integration und wiederholen Sie dann den Zahlungsabgleich.';
+    return '$provider wurde über diese Zahlung nicht informiert: Es ist kein Konto festgelegt, von dem sie verbucht wird. Wählen Sie das Konto für Rechnungszahlungen unter Organisation → Buchhaltungssystem-Integration und wiederholen Sie dann den Zahlungsabgleich.';
   }
 
   @override
@@ -2571,49 +2572,49 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String erpRefusalExceptionBlocksExport(String type) {
-    return 'Diese Rechnung hat eine offene Ausnahme ($type). Lösen oder verwerfen Sie sie unter Ausnahmen und senden Sie die Rechnung dann an das ERP.';
+    return 'Diese Rechnung hat eine offene Ausnahme ($type). Lösen oder verwerfen Sie sie unter Ausnahmen und senden Sie die Rechnung dann an das Buchhaltungssystem.';
   }
 
   @override
   String erpRefusalExceptionBlocksExportPossiblyPosted(String type) {
-    return 'Diese Rechnung hat eine offene Ausnahme ($type), und ein früherer Versuch hat die Rechnung möglicherweise bereits im ERP angelegt. Prüfen Sie das ERP, bevor jemand sie bezahlt, und lösen oder verwerfen Sie die Ausnahme dann unter Ausnahmen.';
+    return 'Diese Rechnung hat eine offene Ausnahme ($type), und ein früherer Versuch hat die Rechnung möglicherweise bereits im Buchhaltungssystem angelegt. Prüfen Sie das Buchhaltungssystem, bevor jemand sie bezahlt, und lösen oder verwerfen Sie die Ausnahme dann unter Ausnahmen.';
   }
 
   @override
   String get erpRefusalPaymentBlocksExport =>
-      'FeohLedger bezahlt diese Rechnung bereits: Es gibt eine aktive Zahlung dafür. Brechen Sie ihren Zahlungslauf ab oder stornieren Sie die Zahlung, bevor Sie die Rechnung an das ERP senden.';
+      'FeohLedger bezahlt diese Rechnung bereits: Es gibt eine aktive Zahlung dafür. Brechen Sie ihren Zahlungslauf ab oder stornieren Sie die Zahlung, bevor Sie die Rechnung an das Buchhaltungssystem senden.';
 
   @override
   String get erpRefusalPaymentBlocksExportPossiblyPosted =>
-      'FeohLedger bezahlt diese Rechnung bereits, und ein früherer Versuch hat die Rechnung möglicherweise bereits im ERP angelegt. Prüfen Sie das ERP und stellen Sie sicher, dass niemand die Rechnung dort zusätzlich bezahlt.';
+      'FeohLedger bezahlt diese Rechnung bereits, und ein früherer Versuch hat die Rechnung möglicherweise bereits im Buchhaltungssystem angelegt. Prüfen Sie das Buchhaltungssystem und stellen Sie sicher, dass niemand die Rechnung dort zusätzlich bezahlt.';
 
   @override
   String get erpRefusalVendorBlocked =>
-      'Der Lieferant dieser Rechnung ist für Zahlungen gesperrt. Heben Sie die Sperre auf, bevor Sie die Rechnung an das ERP senden.';
+      'Der Lieferant dieser Rechnung ist für Zahlungen gesperrt. Heben Sie die Sperre auf, bevor Sie die Rechnung an das Buchhaltungssystem senden.';
 
   @override
   String get erpRefusalVendorSanctionsMatch =>
-      'Der Lieferant dieser Rechnung wurde auf einer Sanktionsliste gefunden. Prüfen Sie das Screening des Lieferanten, bevor Sie die Rechnung an das ERP senden.';
+      'Der Lieferant dieser Rechnung wurde auf einer Sanktionsliste gefunden. Prüfen Sie das Screening des Lieferanten, bevor Sie die Rechnung an das Buchhaltungssystem senden.';
 
   @override
   String get erpRefusalVendorSanctionsReview =>
-      'Der Lieferant dieser Rechnung wartet auf die Prüfung seines Sanktions-Screenings. Prüfen Sie den Lieferanten nach Abschluss der Prüfung erneut und senden Sie die Rechnung dann an das ERP.';
+      'Der Lieferant dieser Rechnung wartet auf die Prüfung seines Sanktions-Screenings. Prüfen Sie den Lieferanten nach Abschluss der Prüfung erneut und senden Sie die Rechnung dann an das Buchhaltungssystem.';
 
   @override
   String get erpRefusalVendorRejected =>
-      'Der Lieferant dieser Rechnung wurde abgelehnt. Ordnen Sie die Rechnung dem richtigen Lieferanten zu, bevor Sie sie an das ERP senden.';
+      'Der Lieferant dieser Rechnung wurde abgelehnt. Ordnen Sie die Rechnung dem richtigen Lieferanten zu, bevor Sie sie an das Buchhaltungssystem senden.';
 
   @override
   String get erpRefusalVendorStatusUnknown =>
-      'Der Lieferant dieser Rechnung hat einen Status, mit dem sie nicht an das ERP gesendet werden kann. Setzen Sie den Lieferanten auf aktiv, bevor Sie die Rechnung an das ERP senden.';
+      'Der Lieferant dieser Rechnung hat einen Status, mit dem sie nicht an das Buchhaltungssystem gesendet werden kann. Setzen Sie den Lieferanten auf aktiv, bevor Sie die Rechnung an das Buchhaltungssystem senden.';
 
   @override
   String get erpRefusalVendorHoldPossiblyPosted =>
-      'Ein früherer Versuch hat die Rechnung möglicherweise bereits im ERP angelegt; prüfen Sie dort, bevor jemand sie bezahlt.';
+      'Ein früherer Versuch hat die Rechnung möglicherweise bereits im Buchhaltungssystem angelegt; prüfen Sie dort, bevor jemand sie bezahlt.';
 
   @override
   String get erpRefusalCurrencyBlocksExport =>
-      'Diese Rechnung hat keine gültige Währung. Legen Sie ihre Währung fest, bevor Sie sie an das ERP senden.';
+      'Diese Rechnung hat keine gültige Währung. Legen Sie ihre Währung fest, bevor Sie sie an das Buchhaltungssystem senden.';
 
   @override
   String get erpRefusalRetriesExhausted =>
@@ -2621,15 +2622,15 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get erpRefusalPushInterrupted =>
-      'Diese Übertragung wurde unterbrochen und nie abgeschlossen. Sie ist zu alt (oder älter als die aktuelle ERP-Verbindung), um sie ungeprüft erneut zu senden. Stellen Sie sicher, dass die Rechnung nicht schon im ERP ist, und versuchen Sie es dann erneut.';
+      'Diese Übertragung wurde unterbrochen und nie abgeschlossen. Sie ist zu alt (oder älter als die aktuelle Buchhaltungssystem-Verbindung), um sie ungeprüft erneut zu senden. Stellen Sie sicher, dass die Rechnung nicht schon im Buchhaltungssystem ist, und versuchen Sie es dann erneut.';
 
   @override
   String get erpRefusalCardBlocksExport =>
-      'Für die Zahlung dieser Rechnung wurde eine virtuelle Karte ausgestellt. Stornieren Sie die Karte, bevor Sie die Rechnung an das ERP senden.';
+      'Für die Zahlung dieser Rechnung wurde eine virtuelle Karte ausgestellt. Stornieren Sie die Karte, bevor Sie die Rechnung an das Buchhaltungssystem senden.';
 
   @override
   String get erpRefusalCardBlocksExportPossiblyPosted =>
-      'Für die Zahlung dieser Rechnung wurde eine virtuelle Karte ausgestellt, und ein früherer Versuch hat die Rechnung möglicherweise bereits im ERP angelegt. Prüfen Sie das ERP und stellen Sie sicher, dass niemand die Rechnung dort zusätzlich bezahlt.';
+      'Für die Zahlung dieser Rechnung wurde eine virtuelle Karte ausgestellt, und ein früherer Versuch hat die Rechnung möglicherweise bereits im Buchhaltungssystem angelegt. Prüfen Sie das Buchhaltungssystem und stellen Sie sicher, dass niemand die Rechnung dort zusätzlich bezahlt.';
 
   @override
   String get erpRefusalTypeDuplicate => 'Doppelte Rechnung';
@@ -2666,7 +2667,7 @@ class AppLocalizationsDe extends AppLocalizations {
       'Erfassen Sie diese Zahlung unter „Ausnahmen“ in der Web-App: Damit wird die Ausnahme gelöst und die Rechnung als bezahlt markiert.';
 
   @override
-  String get exceptionDetailYourErp => 'Ihrem ERP';
+  String get exceptionDetailYourErp => 'Ihrem Buchhaltungssystem';
 
   @override
   String get exceptionDetailSectionInvoice => 'Rechnung';
@@ -3429,12 +3430,12 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String invoiceWarningPoNotIssued(String poNumber) {
-    return 'Bestellung $poNumber ist im ERP noch nicht freigegeben — die Rechnung wurde nicht mit ihr abgeglichen';
+    return 'Bestellung $poNumber ist im Buchhaltungssystem noch nicht freigegeben — die Rechnung wurde nicht mit ihr abgeglichen';
   }
 
   @override
   String invoiceWarningPoTotalUnverifiable(String poNumber) {
-    return 'Die Summe der Bestellung $poNumber konnte bei der letzten Synchronisierung nicht vom ERP bestätigt werden — die Beträge wurden nicht verglichen';
+    return 'Die Summe der Bestellung $poNumber konnte bei der letzten Synchronisierung nicht vom Buchhaltungssystem bestätigt werden — die Beträge wurden nicht verglichen';
   }
 
   @override
@@ -3700,11 +3701,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get invoicePoMatchIssuePoNotIssued =>
-      'Bestellung im ERP noch nicht freigegeben — Beträge nicht verglichen';
+      'Bestellung im Buchhaltungssystem noch nicht freigegeben — Beträge nicht verglichen';
 
   @override
   String get invoicePoMatchIssuePoTotalUnverifiable =>
-      'Bestellsumme bei der letzten Synchronisierung nicht vom ERP bestätigt — Beträge nicht verglichen';
+      'Bestellsumme bei der letzten Synchronisierung nicht vom Buchhaltungssystem bestätigt — Beträge nicht verglichen';
 
   @override
   String invoicePoMatchIssueAmountMismatch(
@@ -3802,97 +3803,97 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedBlockingExceptionUnnamed =>
-      'Ihr ERP meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Eine andere Ausnahme zu dieser Rechnung blockiert die Zahlung. Lösen Sie diese Ausnahme, dann erfasst FeohLedger die Zahlung automatisch.';
+      'Ihr Buchhaltungssystem meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Eine andere Ausnahme zu dieser Rechnung blockiert die Zahlung. Lösen Sie diese Ausnahme, dann erfasst FeohLedger die Zahlung automatisch.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedInRun(String erp) {
-    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Die Rechnung ist auch in einem FeohLedger-Zahlungslauf, sodass der Lieferant doppelt bezahlt werden könnte. Nehmen Sie sie aus dem Lauf oder brechen Sie den Lauf ab, und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme.';
+    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Die Rechnung ist auch in einem FeohLedger-Zahlungslauf, sodass der Lieferant doppelt bezahlt werden könnte. Nehmen Sie sie aus dem Lauf oder brechen Sie den Lauf ab, und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedInRunUnnamed =>
-      'Ihr ERP meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Die Rechnung ist auch in einem FeohLedger-Zahlungslauf, sodass der Lieferant doppelt bezahlt werden könnte. Nehmen Sie sie aus dem Lauf oder brechen Sie den Lauf ab, und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme.';
+      'Ihr Buchhaltungssystem meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Die Rechnung ist auch in einem FeohLedger-Zahlungslauf, sodass der Lieferant doppelt bezahlt werden könnte. Nehmen Sie sie aus dem Lauf oder brechen Sie den Lauf ab, und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedPaymentLive(String erp) {
-    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: FeohLedger hat für diese Rechnung eine eigene Zahlung in Bearbeitung, sodass der Lieferant doppelt bezahlt werden könnte. Stornieren Sie diese Zahlung, wenn die Zahlung aus dem ERP die tatsächliche ist, und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme.';
+    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: FeohLedger hat für diese Rechnung eine eigene Zahlung in Bearbeitung, sodass der Lieferant doppelt bezahlt werden könnte. Stornieren Sie diese Zahlung, wenn die Zahlung aus dem Buchhaltungssystem die tatsächliche ist, und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedPaymentLiveUnnamed =>
-      'Ihr ERP meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: FeohLedger hat für diese Rechnung eine eigene Zahlung in Bearbeitung, sodass der Lieferant doppelt bezahlt werden könnte. Stornieren Sie diese Zahlung, wenn die Zahlung aus dem ERP die tatsächliche ist, und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme.';
+      'Ihr Buchhaltungssystem meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: FeohLedger hat für diese Rechnung eine eigene Zahlung in Bearbeitung, sodass der Lieferant doppelt bezahlt werden könnte. Stornieren Sie diese Zahlung, wenn die Zahlung aus dem Buchhaltungssystem die tatsächliche ist, und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedCardLive(String erp) {
-    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Für diese Rechnung ist noch eine virtuelle Karte aktiv, sodass der Lieferant doppelt bezahlt werden könnte. Sperren Sie die Karte und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme.';
+    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Für diese Rechnung ist noch eine virtuelle Karte aktiv, sodass der Lieferant doppelt bezahlt werden könnte. Sperren Sie die Karte und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedCardLiveUnnamed =>
-      'Ihr ERP meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Für diese Rechnung ist noch eine virtuelle Karte aktiv, sodass der Lieferant doppelt bezahlt werden könnte. Sperren Sie die Karte und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme.';
+      'Ihr Buchhaltungssystem meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Für diese Rechnung ist noch eine virtuelle Karte aktiv, sodass der Lieferant doppelt bezahlt werden könnte. Sperren Sie die Karte und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedCreditConflict(String erp) {
-    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Eine angewendete Gutschrift passt nicht mehr zu Lieferant oder Währung dieser Rechnung, daher lässt sich der offene Betrag nicht bestimmen. Korrigieren Sie die Gutschrift und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme.';
+    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Eine angewendete Gutschrift passt nicht mehr zu Lieferant oder Währung dieser Rechnung, daher lässt sich der offene Betrag nicht bestimmen. Korrigieren Sie die Gutschrift und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedCreditConflictUnnamed =>
-      'Ihr ERP meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Eine angewendete Gutschrift passt nicht mehr zu Lieferant oder Währung dieser Rechnung, daher lässt sich der offene Betrag nicht bestimmen. Korrigieren Sie die Gutschrift und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme.';
+      'Ihr Buchhaltungssystem meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Eine angewendete Gutschrift passt nicht mehr zu Lieferant oder Währung dieser Rechnung, daher lässt sich der offene Betrag nicht bestimmen. Korrigieren Sie die Gutschrift und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedNothingToPay(String erp) {
-    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Gutschriften decken bereits die gesamte Rechnung ab, es gibt also keine Zahlung zu erfassen. Prüfen Sie die Rechnung im ERP und lösen Sie dann diese Ausnahme.';
+    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Gutschriften decken bereits die gesamte Rechnung ab, es gibt also keine Zahlung zu erfassen. Prüfen Sie die Rechnung im Buchhaltungssystem und lösen Sie dann diese Ausnahme.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedNothingToPayUnnamed =>
-      'Ihr ERP meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Gutschriften decken bereits die gesamte Rechnung ab, es gibt also keine Zahlung zu erfassen. Prüfen Sie die Rechnung im ERP und lösen Sie dann diese Ausnahme.';
+      'Ihr Buchhaltungssystem meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Gutschriften decken bereits die gesamte Rechnung ab, es gibt also keine Zahlung zu erfassen. Prüfen Sie die Rechnung im Buchhaltungssystem und lösen Sie dann diese Ausnahme.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedNotPayable(String erp) {
-    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Die Rechnung hat keinen Status, in dem sie als bezahlt markiert werden kann. Prüfen Sie die Rechnung und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme oder lösen Sie sie.';
+    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Die Rechnung hat keinen Status, in dem sie als bezahlt markiert werden kann. Prüfen Sie die Rechnung und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme oder lösen Sie sie.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedNotPayableUnnamed =>
-      'Ihr ERP meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Die Rechnung hat keinen Status, in dem sie als bezahlt markiert werden kann. Prüfen Sie die Rechnung und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme oder lösen Sie sie.';
+      'Ihr Buchhaltungssystem meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Die Rechnung hat keinen Status, in dem sie als bezahlt markiert werden kann. Prüfen Sie die Rechnung und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme oder lösen Sie sie.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedAmountMismatch(String erp) {
-    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Der dort als bezahlt ausgewiesene Betrag entspricht nicht dem, was diese Rechnung in FeohLedger nach Gutschriften und einem etwaigen Skonto schuldet. Prüfen Sie die Rechnung im ERP und in FeohLedger, korrigieren Sie die fehlerhafte und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme oder lösen Sie sie.';
+    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Der dort als bezahlt ausgewiesene Betrag entspricht nicht dem, was diese Rechnung in FeohLedger nach Gutschriften und einem etwaigen Skonto schuldet. Prüfen Sie die Rechnung im Buchhaltungssystem und in FeohLedger, korrigieren Sie die fehlerhafte und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme oder lösen Sie sie.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedAmountMismatchUnnamed =>
-      'Ihr ERP meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Der dort als bezahlt ausgewiesene Betrag entspricht nicht dem, was diese Rechnung in FeohLedger nach Gutschriften und einem etwaigen Skonto schuldet. Prüfen Sie die Rechnung im ERP und in FeohLedger, korrigieren Sie die fehlerhafte und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme oder lösen Sie sie.';
+      'Ihr Buchhaltungssystem meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: Der dort als bezahlt ausgewiesene Betrag entspricht nicht dem, was diese Rechnung in FeohLedger nach Gutschriften und einem etwaigen Skonto schuldet. Prüfen Sie die Rechnung im Buchhaltungssystem und in FeohLedger, korrigieren Sie die fehlerhafte und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme oder lösen Sie sie.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedOther(String erp) {
-    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: FeohLedger hat die Erfassung abgelehnt. Prüfen Sie die Rechnung und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme oder lösen Sie sie.';
+    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: FeohLedger hat die Erfassung abgelehnt. Prüfen Sie die Rechnung und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme oder lösen Sie sie.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedOtherUnnamed =>
-      'Ihr ERP meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: FeohLedger hat die Erfassung abgelehnt. Prüfen Sie die Rechnung und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme oder lösen Sie sie.';
+      'Ihr Buchhaltungssystem meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht erfassen: FeohLedger hat die Erfassung abgelehnt. Prüfen Sie die Rechnung und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme oder lösen Sie sie.';
 
   @override
   String exceptionDescriptionErpPaidWithdrawn(String erp) {
-    return '$erp hat diese Rechnung als bezahlt gemeldet, zeigt sie aber nicht mehr als bezahlt an. FeohLedger hat diese Zahlung nicht erfasst. Prüfen Sie die Rechnung im ERP: Ist sie noch offen, lösen Sie diese Ausnahme und bezahlen Sie sie wie gewohnt.';
+    return '$erp hat diese Rechnung als bezahlt gemeldet, zeigt sie aber nicht mehr als bezahlt an. FeohLedger hat diese Zahlung nicht erfasst. Prüfen Sie die Rechnung im Buchhaltungssystem: Ist sie noch offen, lösen Sie diese Ausnahme und bezahlen Sie sie wie gewohnt.';
   }
 
   @override
   String get exceptionDescriptionErpPaidWithdrawnUnnamed =>
-      'Ihr ERP hat diese Rechnung als bezahlt gemeldet, zeigt sie aber nicht mehr als bezahlt an. FeohLedger hat diese Zahlung nicht erfasst. Prüfen Sie die Rechnung im ERP: Ist sie noch offen, lösen Sie diese Ausnahme und bezahlen Sie sie wie gewohnt.';
+      'Ihr Buchhaltungssystem hat diese Rechnung als bezahlt gemeldet, zeigt sie aber nicht mehr als bezahlt an. FeohLedger hat diese Zahlung nicht erfasst. Prüfen Sie die Rechnung im Buchhaltungssystem: Ist sie noch offen, lösen Sie diese Ausnahme und bezahlen Sie sie wie gewohnt.';
 
   @override
   String exceptionDescriptionErpPaidRetryFailed(String erp) {
-    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht automatisch erfassen. Prüfen Sie die Angaben und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme.';
+    return '$erp meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht automatisch erfassen. Prüfen Sie die Angaben und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme.';
   }
 
   @override
   String get exceptionDescriptionErpPaidRetryFailedUnnamed =>
-      'Ihr ERP meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht automatisch erfassen. Prüfen Sie die Angaben und erfassen Sie dann die Zahlung aus dem ERP über diese Ausnahme.';
+      'Ihr Buchhaltungssystem meldet diese Rechnung als bezahlt, aber FeohLedger konnte diese Zahlung nicht automatisch erfassen. Prüfen Sie die Angaben und erfassen Sie dann die Zahlung aus dem Buchhaltungssystem über diese Ausnahme.';
 
   @override
   String exceptionDescriptionErpSettledShort(String erp) {
@@ -3901,7 +3902,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpSettledShortUnnamed =>
-      'Ihr ERP meldet diese Rechnung als bezahlt, aber die eigene Zahlung von FeohLedger wurde über weniger als den von der Kreditorenbuchhaltung freigegebenen Betrag abgewickelt, daher bleibt die Rechnung im Status „Zahlung geplant“. Öffnen Sie die Zahlung und akzeptieren Sie entweder den abgewickelten Betrag oder stornieren Sie die Zahlung.';
+      'Ihr Buchhaltungssystem meldet diese Rechnung als bezahlt, aber die eigene Zahlung von FeohLedger wurde über weniger als den von der Kreditorenbuchhaltung freigegebenen Betrag abgewickelt, daher bleibt die Rechnung im Status „Zahlung geplant“. Öffnen Sie die Zahlung und akzeptieren Sie entweder den abgewickelten Betrag oder stornieren Sie die Zahlung.';
 
   @override
   String exceptionDescriptionErpVoidedAfterPost(String erp) {
@@ -3910,7 +3911,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpVoidedAfterPostUnnamed =>
-      'Ihr ERP meldet diese Rechnung als storniert oder annulliert, aber FeohLedger hatte sie bereits zur Zahlung weitergegeben, daher wurde sie hier nicht storniert. Prüfen Sie, ob eine Zahlung an den Lieferanten unterwegs ist, und stoppen oder holen Sie sie zurück, wenn die Rechnung wirklich ungültig ist.';
+      'Ihr Buchhaltungssystem meldet diese Rechnung als storniert oder annulliert, aber FeohLedger hatte sie bereits zur Zahlung weitergegeben, daher wurde sie hier nicht storniert. Prüfen Sie, ob eine Zahlung an den Lieferanten unterwegs ist, und stoppen oder holen Sie sie zurück, wenn die Rechnung wirklich ungültig ist.';
 
   @override
   String exceptionDescriptionErpVoidOutcomeUnknown(String erp) {
@@ -3919,7 +3920,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed =>
-      'Ihr ERP hat diesen Beleg möglicherweise storniert: FeohLedger hat dort eine Stornierung gestartet, kennt aber ihr Ergebnis nicht. Prüfen Sie den Beleg dort, bevor diese Rechnung bezahlt wird. Ist er storniert, stornieren Sie den Beleg erneut über diese Rechnung, um den Vorgang hier abzuschließen; lösen Sie danach diese Ausnahme.';
+      'Ihr Buchhaltungssystem hat diesen Beleg möglicherweise storniert: FeohLedger hat dort eine Stornierung gestartet, kennt aber ihr Ergebnis nicht. Prüfen Sie den Beleg dort, bevor diese Rechnung bezahlt wird. Ist er storniert, stornieren Sie den Beleg erneut über diese Rechnung, um den Vorgang hier abzuschließen; lösen Sie danach diese Ausnahme.';
 
   @override
   String exceptionDescriptionErpVoidOrphanedOutcomeUnknown(String erp) {
@@ -3928,75 +3929,75 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
-      'Ihr ERP hat diesen Beleg möglicherweise storniert: FeohLedger hat dort eine Stornierung gesendet, kennt aber ihr Ergebnis nicht, und diese Rechnung wurde hier weiterbearbeitet, bevor die Stornierung erfasst werden konnte. Prüfen Sie den Beleg dort, bevor diese Rechnung bezahlt wird, und lösen Sie diese Ausnahme, sobald Sie wissen, ob der Beleg noch gilt oder storniert ist.';
+      'Ihr Buchhaltungssystem hat diesen Beleg möglicherweise storniert: FeohLedger hat dort eine Stornierung gesendet, kennt aber ihr Ergebnis nicht, und diese Rechnung wurde hier weiterbearbeitet, bevor die Stornierung erfasst werden konnte. Prüfen Sie den Beleg dort, bevor diese Rechnung bezahlt wird, und lösen Sie diese Ausnahme, sobald Sie wissen, ob der Beleg noch gilt oder storniert ist.';
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>
-      'Laut ERP ist diese Rechnung zumindest teilweise durch eine dort angewendete Lieferantengutschrift beglichen. FeohLedger bezahlt sie erst, wenn jemand bestätigt, was noch offen ist.';
+      'Laut dem Buchhaltungssystem ist diese Rechnung zumindest teilweise durch eine dort angewendete Lieferantengutschrift beglichen. FeohLedger bezahlt sie erst, wenn jemand bestätigt, was noch offen ist.';
 
   @override
   String get exceptionDescriptionErpSettledNoPayment =>
-      'Laut ERP ist auf dieser Rechnung nichts mehr offen, aber auch keine Zahlung dazu verbucht: Dort wurde eine Gutschrift angewendet oder der Saldo ausgebucht. FeohLedger bezahlt sie erst, wenn jemand bestätigt, was noch offen ist.';
+      'Laut dem Buchhaltungssystem ist auf dieser Rechnung nichts mehr offen, aber auch keine Zahlung dazu verbucht: Dort wurde eine Gutschrift angewendet oder der Saldo ausgebucht. FeohLedger bezahlt sie erst, wenn jemand bestätigt, was noch offen ist.';
 
   @override
   String get exceptionDescriptionErpPaidWhileScheduled =>
-      'Laut ERP wurde diese Rechnung durch eine Zahlung beglichen, die nicht von FeohLedger stammt, während in FeohLedger eine Zahlung dafür geplant ist. Stoppen oder stornieren Sie eine der beiden, bevor beide beim Lieferanten ankommen.';
+      'Laut dem Buchhaltungssystem wurde diese Rechnung durch eine Zahlung beglichen, die nicht von FeohLedger stammt, während in FeohLedger eine Zahlung dafür geplant ist. Stoppen oder stornieren Sie eine der beiden, bevor beide beim Lieferanten ankommen.';
 
   @override
   String get exceptionDescriptionErpPaidWhilePaymentInFlight =>
-      'Laut ERP ist diese Rechnung bezahlt, während die Zahlung von FeohLedger dafür noch nicht abgeschlossen ist. Prüfen Sie, ob dieser Eintrag die Zahlung von FeohLedger oder eine zweite Zahlung ist, bevor Sie etwas stornieren.';
+      'Laut dem Buchhaltungssystem ist diese Rechnung bezahlt, während die Zahlung von FeohLedger dafür noch nicht abgeschlossen ist. Prüfen Sie, ob dieser Eintrag die Zahlung von FeohLedger oder eine zweite Zahlung ist, bevor Sie etwas stornieren.';
 
   @override
   String get exceptionDescriptionErpPaidTwice =>
-      'FeohLedger hat diese Rechnung bezahlt, und laut ERP wurde sie zusätzlich durch eine Zahlung beglichen, die nicht von FeohLedger stammt – der Lieferant wurde möglicherweise doppelt bezahlt. Holen Sie eine der Zahlungen zurück.';
+      'FeohLedger hat diese Rechnung bezahlt, und laut dem Buchhaltungssystem wurde sie zusätzlich durch eine Zahlung beglichen, die nicht von FeohLedger stammt – der Lieferant wurde möglicherweise doppelt bezahlt. Holen Sie eine der Zahlungen zurück.';
 
   @override
   String get exceptionDescriptionErpPartlyPaidOutside =>
-      'Laut ERP wurde ein Teil dieser Rechnung außerhalb von FeohLedger bezahlt oder gutgeschrieben; eine FeohLedger-Zahlung über den vollen Betrag würde sie überzahlen. Klären Sie vor der Zahlung, was noch offen ist.';
+      'Laut dem Buchhaltungssystem wurde ein Teil dieser Rechnung außerhalb von FeohLedger bezahlt oder gutgeschrieben; eine FeohLedger-Zahlung über den vollen Betrag würde sie überzahlen. Klären Sie vor der Zahlung, was noch offen ist.';
 
   @override
   String get exceptionDescriptionErpRecordedPaymentWithdrawn =>
-      'Das ERP hat diese Rechnung als bezahlt gemeldet und FeohLedger hat diese Zahlung erfasst, aber das ERP zeigt sie nicht mehr als bezahlt an (die Zahlung wurde dort gelöscht oder storniert). Bestätigen Sie, ob sie noch offen ist.';
+      'Das Buchhaltungssystem hat diese Rechnung als bezahlt gemeldet und FeohLedger hat diese Zahlung erfasst, aber das Buchhaltungssystem zeigt sie nicht mehr als bezahlt an (die Zahlung wurde dort gelöscht oder storniert). Bestätigen Sie, ob sie noch offen ist.';
 
   @override
   String get exceptionDescriptionErpBillDeletedBlocking =>
-      'Der Beleg, als der diese Rechnung im ERP gebucht wurde, wurde dort gelöscht oder storniert; FeohLedger bezahlt sie erst, wenn jemand bestätigt, dass sie noch offen ist.';
+      'Der Beleg, als der diese Rechnung im Buchhaltungssystem gebucht wurde, wurde dort gelöscht oder storniert; FeohLedger bezahlt sie erst, wenn jemand bestätigt, dass sie noch offen ist.';
 
   @override
   String get exceptionDescriptionErpBillDeleted =>
-      'Der Beleg, als der diese Rechnung im ERP gebucht wurde, wurde dort gelöscht oder storniert. Bestätigen Sie, dass die Bücher noch übereinstimmen.';
+      'Der Beleg, als der diese Rechnung im Buchhaltungssystem gebucht wurde, wurde dort gelöscht oder storniert. Bestätigen Sie, dass die Bücher noch übereinstimmen.';
 
   @override
   String get exceptionDescriptionErpBillUnlinkedNoDocument =>
-      'FeohLedger kann den Beleg dieser Rechnung im ERP nicht prüfen, weil das ERP beim Buchen nicht angegeben hat, welchen Beleg es angelegt hat, daher bezahlt FeohLedger sie nicht. Prüfen Sie im ERP, ob sie noch offen ist, und erfassen Sie sie dann als außerhalb von FeohLedger bezahlt oder buchen Sie sie erneut.';
+      'FeohLedger kann den Beleg dieser Rechnung im Buchhaltungssystem nicht prüfen, weil das Buchhaltungssystem beim Buchen nicht angegeben hat, welchen Beleg es angelegt hat, daher bezahlt FeohLedger sie nicht. Prüfen Sie im Buchhaltungssystem, ob sie noch offen ist, und erfassen Sie sie dann als außerhalb von FeohLedger bezahlt oder buchen Sie sie erneut.';
 
   @override
   String get exceptionDescriptionErpBillUnlinkedNoCompany =>
-      'FeohLedger kann den Beleg dieser Rechnung im ERP nicht prüfen, weil bei der Buchung nicht festgehalten wurde, an welches ERP-Unternehmen sie ging, daher bezahlt FeohLedger sie nicht. Prüfen Sie im ERP, ob sie noch offen ist, und erfassen Sie sie dann als außerhalb von FeohLedger bezahlt oder buchen Sie sie erneut.';
+      'FeohLedger kann den Beleg dieser Rechnung im Buchhaltungssystem nicht prüfen, weil bei der Buchung nicht festgehalten wurde, an welches Buchhaltungssystem-Unternehmen sie ging, daher bezahlt FeohLedger sie nicht. Prüfen Sie im Buchhaltungssystem, ob sie noch offen ist, und erfassen Sie sie dann als außerhalb von FeohLedger bezahlt oder buchen Sie sie erneut.';
 
   @override
   String get exceptionDescriptionErpBillUnlinkedOtherCompany =>
-      'FeohLedger kann den Beleg dieser Rechnung im ERP nicht prüfen, weil sie an ein anderes ERP-Unternehmen gebucht wurde als das jetzt verbundene, daher bezahlt FeohLedger sie nicht. Prüfen Sie im ERP, ob sie noch offen ist, und erfassen Sie sie dann als außerhalb von FeohLedger bezahlt oder buchen Sie sie erneut.';
+      'FeohLedger kann den Beleg dieser Rechnung im Buchhaltungssystem nicht prüfen, weil sie an ein anderes Buchhaltungssystem-Unternehmen gebucht wurde als das jetzt verbundene, daher bezahlt FeohLedger sie nicht. Prüfen Sie im Buchhaltungssystem, ob sie noch offen ist, und erfassen Sie sie dann als außerhalb von FeohLedger bezahlt oder buchen Sie sie erneut.';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedPaid =>
-      'FeohLedger war im Begriff, diese Rechnung zu bezahlen, aber laut ERP ist ihr Beleg bereits bezahlt. Die Zahlung wurde gestoppt, bevor Geld bewegt wurde. Bestätigen Sie vor der Zahlung, was noch offen ist; wurde für diese Rechnung bereits eine virtuelle Karte ausgegeben, sperren Sie sie.';
+      'FeohLedger war im Begriff, diese Rechnung zu bezahlen, aber laut dem Buchhaltungssystem ist ihr Beleg bereits bezahlt. Die Zahlung wurde gestoppt, bevor Geld bewegt wurde. Bestätigen Sie vor der Zahlung, was noch offen ist; wurde für diese Rechnung bereits eine virtuelle Karte ausgegeben, sperren Sie sie.';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedPartiallyPaid =>
-      'FeohLedger war im Begriff, diese Rechnung zu bezahlen, aber laut ERP ist ihr Beleg teilweise bezahlt. Die Zahlung wurde gestoppt, bevor Geld bewegt wurde. Bestätigen Sie vor der Zahlung, was noch offen ist; wurde für diese Rechnung bereits eine virtuelle Karte ausgegeben, sperren Sie sie.';
+      'FeohLedger war im Begriff, diese Rechnung zu bezahlen, aber laut dem Buchhaltungssystem ist ihr Beleg teilweise bezahlt. Die Zahlung wurde gestoppt, bevor Geld bewegt wurde. Bestätigen Sie vor der Zahlung, was noch offen ist; wurde für diese Rechnung bereits eine virtuelle Karte ausgegeben, sperren Sie sie.';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedDeleted =>
-      'FeohLedger war im Begriff, diese Rechnung zu bezahlen, aber laut ERP ist ihr Beleg gelöscht oder storniert. Die Zahlung wurde gestoppt, bevor Geld bewegt wurde. Bestätigen Sie vor der Zahlung, was noch offen ist; wurde für diese Rechnung bereits eine virtuelle Karte ausgegeben, sperren Sie sie.';
+      'FeohLedger war im Begriff, diese Rechnung zu bezahlen, aber laut dem Buchhaltungssystem ist ihr Beleg gelöscht oder storniert. Die Zahlung wurde gestoppt, bevor Geld bewegt wurde. Bestätigen Sie vor der Zahlung, was noch offen ist; wurde für diese Rechnung bereits eine virtuelle Karte ausgegeben, sperren Sie sie.';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedUnconfirmed =>
-      'FeohLedger war im Begriff, diese Rechnung zu bezahlen, aber das ERP konnte nicht bestätigen, dass ihr Beleg noch offen und unbezahlt ist. Die Zahlung wurde gestoppt, bevor Geld bewegt wurde. Bestätigen Sie vor der Zahlung, was noch offen ist; wurde für diese Rechnung bereits eine virtuelle Karte ausgegeben, sperren Sie sie.';
+      'FeohLedger war im Begriff, diese Rechnung zu bezahlen, aber das Buchhaltungssystem konnte nicht bestätigen, dass ihr Beleg noch offen und unbezahlt ist. Die Zahlung wurde gestoppt, bevor Geld bewegt wurde. Bestätigen Sie vor der Zahlung, was noch offen ist; wurde für diese Rechnung bereits eine virtuelle Karte ausgegeben, sperren Sie sie.';
 
   @override
   String get exceptionDescriptionErpReportedPaymentVoided =>
-      'Eine vom ERP gemeldete Zahlung wurde in FeohLedger storniert, aber das ERP zeigt die Rechnung möglicherweise noch als bezahlt an. FeohLedger bezahlt sie erst wieder, wenn jemand bestätigt, dass die Zahlung im ERP rückgängig gemacht ist.';
+      'Eine vom Buchhaltungssystem gemeldete Zahlung wurde in FeohLedger storniert, aber das Buchhaltungssystem zeigt die Rechnung möglicherweise noch als bezahlt an. FeohLedger bezahlt sie erst wieder, wenn jemand bestätigt, dass die Zahlung im Buchhaltungssystem rückgängig gemacht ist.';
 
   @override
   String exceptionDescriptionErpPaymentWritebackFailed(String erp) {
@@ -4005,7 +4006,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpPaymentWritebackFailedUnnamed =>
-      'Ihr ERP hat die Zahlung dieser Rechnung nicht erfasst, daher wird die Rechnung dort weiterhin als unbezahlt angezeigt, obwohl das Geld gezahlt wurde. Beheben Sie die Ursache und verwenden Sie dann „Verbuchung im Buchhaltungssystem wiederholen“ beim Zahlungslauf dieser Zahlung unter Zahlungen.';
+      'Ihr Buchhaltungssystem hat die Zahlung dieser Rechnung nicht erfasst, daher wird die Rechnung dort weiterhin als unbezahlt angezeigt, obwohl das Geld gezahlt wurde. Beheben Sie die Ursache und verwenden Sie dann „Verbuchung im Buchhaltungssystem wiederholen“ beim Zahlungslauf dieser Zahlung unter Zahlungen.';
 
   @override
   String exceptionDescriptionErpPaymentWritebackUnconfirmed(
@@ -4019,7 +4020,7 @@ class AppLocalizationsDe extends AppLocalizations {
   String exceptionDescriptionErpPaymentWritebackUnconfirmedUnnamed(
     String marker,
   ) {
-    return 'Ihr ERP zeigt die Zahlung dieser Rechnung möglicherweise bereits an: FeohLedger hat sie gesendet, konnte aber nicht bestätigen, dass sie erfasst wurde. Suchen Sie bei der Rechnung nach einer Zahlung mit der Referenz „$marker“, bevor Sie eine erfassen.';
+    return 'Ihr Buchhaltungssystem zeigt die Zahlung dieser Rechnung möglicherweise bereits an: FeohLedger hat sie gesendet, konnte aber nicht bestätigen, dass sie erfasst wurde. Suchen Sie bei der Rechnung nach einer Zahlung mit der Referenz „$marker“, bevor Sie eine erfassen.';
   }
 
   @override
@@ -4027,14 +4028,14 @@ class AppLocalizationsDe extends AppLocalizations {
     String erp,
     String amount,
   ) {
-    return '$erp hat die Zahlung dieser Rechnung erfasst, aber dort sind noch $amount offen (ein in FeohLedger abgezogenes Skonto oder eine Gutschrift). Gleichen Sie die Differenz im ERP aus.';
+    return '$erp hat die Zahlung dieser Rechnung erfasst, aber dort sind noch $amount offen (ein in FeohLedger abgezogenes Skonto oder eine Gutschrift). Gleichen Sie die Differenz im Buchhaltungssystem aus.';
   }
 
   @override
   String exceptionDescriptionErpPaymentWritebackBalanceOpenUnnamed(
     String amount,
   ) {
-    return 'Ihr ERP hat die Zahlung dieser Rechnung erfasst, aber dort sind noch $amount offen (ein in FeohLedger abgezogenes Skonto oder eine Gutschrift). Gleichen Sie die Differenz im ERP aus.';
+    return 'Ihr Buchhaltungssystem hat die Zahlung dieser Rechnung erfasst, aber dort sind noch $amount offen (ein in FeohLedger abgezogenes Skonto oder eine Gutschrift). Gleichen Sie die Differenz im Buchhaltungssystem aus.';
   }
 
   @override
@@ -4051,7 +4052,7 @@ class AppLocalizationsDe extends AppLocalizations {
     String amount,
     String credit,
   ) {
-    return 'Ihr ERP hat die Zahlung dieser Rechnung erfasst, aber dort sind noch $amount offen. FeohLedger hat die Gutschrift $credit für das Skonto gebucht und wird sie verrechnen – buchen Sie keine weitere.';
+    return 'Ihr Buchhaltungssystem hat die Zahlung dieser Rechnung erfasst, aber dort sind noch $amount offen. FeohLedger hat die Gutschrift $credit für das Skonto gebucht und wird sie verrechnen – buchen Sie keine weitere.';
   }
 
   @override
@@ -4068,7 +4069,7 @@ class AppLocalizationsDe extends AppLocalizations {
     String amount,
     String marker,
   ) {
-    return 'Ihr ERP hat die Zahlung dieser Rechnung erfasst, aber dort sind noch $amount offen. FeohLedger hat für dieses Skonto möglicherweise eine Gutschrift gebucht – suchen Sie nach „$marker“, bevor Sie eine buchen.';
+    return 'Ihr Buchhaltungssystem hat die Zahlung dieser Rechnung erfasst, aber dort sind noch $amount offen. FeohLedger hat für dieses Skonto möglicherweise eine Gutschrift gebucht – suchen Sie nach „$marker“, bevor Sie eine buchen.';
   }
 
   @override
@@ -4078,16 +4079,16 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed =>
-      'Ihr ERP weiß noch nichts von den hier geleisteten Zahlungen: Die Zugangsdaten sind ausgesetzt, bis sie unter „Ausgesetzte Einstellungen“ bestätigt werden. Die Rechnungen bleiben dort offen, bezahlen Sie sie dort also nicht; FeohLedger erfasst die Zahlungen, sobald die Zugangsdaten bestätigt sind.';
+      'Ihr Buchhaltungssystem weiß noch nichts von den hier geleisteten Zahlungen: Die Zugangsdaten sind ausgesetzt, bis sie unter „Ausgesetzte Einstellungen“ bestätigt werden. Die Rechnungen bleiben dort offen, bezahlen Sie sie dort also nicht; FeohLedger erfasst die Zahlungen, sobald die Zugangsdaten bestätigt sind.';
 
   @override
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp) {
-    return '$erp zeigt diese Rechnung weiterhin als bezahlt an – durch eine Zahlung, die in FeohLedger storniert wurde, deren Stornierung im ERP aber fehlgeschlagen ist. Stornieren Sie diese Zahlung im ERP, damit die Bücher übereinstimmen.';
+    return '$erp zeigt diese Rechnung weiterhin als bezahlt an – durch eine Zahlung, die in FeohLedger storniert wurde, deren Stornierung im Buchhaltungssystem aber fehlgeschlagen ist. Stornieren Sie diese Zahlung im Buchhaltungssystem, damit die Bücher übereinstimmen.';
   }
 
   @override
   String get exceptionDescriptionErpPaymentVoidWritebackFailedUnnamed =>
-      'Ihr ERP zeigt diese Rechnung weiterhin als bezahlt an – durch eine Zahlung, die in FeohLedger storniert wurde, deren Stornierung im ERP aber fehlgeschlagen ist. Stornieren Sie diese Zahlung im ERP, damit die Bücher übereinstimmen.';
+      'Ihr Buchhaltungssystem zeigt diese Rechnung weiterhin als bezahlt an – durch eine Zahlung, die in FeohLedger storniert wurde, deren Stornierung im Buchhaltungssystem aber fehlgeschlagen ist. Stornieren Sie diese Zahlung im Buchhaltungssystem, damit die Bücher übereinstimmen.';
 
   @override
   String exceptionDescriptionErpDiscountCreditStalled(String erp) {
@@ -4096,7 +4097,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpDiscountCreditStalledUnnamed =>
-      'Ihr ERP enthält möglicherweise eine Skontogutschrift, die FeohLedger für die Zahlung dieser Rechnung erstellt hat, aber nicht automatisch verrechnen oder stornieren konnte. Suchen Sie dort die Gutschrift mit der Kennzeichnung „FeohLedger discount“ und der ID dieser Zahlung, und verrechnen oder löschen Sie sie, damit das Skonto nur einmal gezählt wird.';
+      'Ihr Buchhaltungssystem enthält möglicherweise eine Skontogutschrift, die FeohLedger für die Zahlung dieser Rechnung erstellt hat, aber nicht automatisch verrechnen oder stornieren konnte. Suchen Sie dort die Gutschrift mit der Kennzeichnung „FeohLedger discount“ und der ID dieser Zahlung, und verrechnen oder löschen Sie sie, damit das Skonto nur einmal gezählt wird.';
 
   @override
   String get exceptionDescriptionErpSyncBackFailed =>
@@ -4379,7 +4380,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get payRecordOnlyBanner =>
-      'FeohLedger erfasst Zahlungen, versendet sie aber nie: Zahlen Sie über Ihre Bank oder Ihr ERP und erfassen Sie jede Zahlung hier (die Bankdatei eines Laufs finden Sie in der Web-App).';
+      'FeohLedger erfasst Zahlungen, versendet sie aber nie: Zahlen Sie über Ihre Bank oder Ihr Buchhaltungssystem und erfassen Sie jede Zahlung hier (die Bankdatei eines Laufs finden Sie in der Web-App).';
 
   @override
   String payRecordPrefilledFromErp(String erp) {
@@ -4429,7 +4430,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get payRecordIntro =>
-      'Verwenden Sie dies, wenn Sie den Lieferanten bereits über Ihre eigene Bank oder Ihr ERP bezahlt haben. FeohLedger erfasst die Zahlung und markiert die Rechnung als bezahlt. Es wird kein Geld versendet.';
+      'Verwenden Sie dies, wenn Sie den Lieferanten bereits über Ihre eigene Bank oder Ihr Buchhaltungssystem bezahlt haben. FeohLedger erfasst die Zahlung und markiert die Rechnung als bezahlt. Es wird kein Geld versendet.';
 
   @override
   String get payRecordAmountOwed => 'Offener Betrag';
@@ -4526,7 +4527,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get codedRefusalPaymentsRecordOnly =>
-      'FeohLedger versendet für diese Organisation keine Zahlungen. Bezahlen Sie den Lieferanten über Ihre Bank oder Ihr ERP und erfassen Sie die Zahlung dann als außerhalb von FeohLedger bezahlt.';
+      'FeohLedger versendet für diese Organisation keine Zahlungen. Bezahlen Sie den Lieferanten über Ihre Bank oder Ihr Buchhaltungssystem und erfassen Sie die Zahlung dann als außerhalb von FeohLedger bezahlt.';
 
   @override
   String codedRefusalExternalPaymentForInvoice(String invoice, String reason) {
@@ -4579,11 +4580,11 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get codedRefusalExternalPaymentErpSplit =>
-      'Laut ERP wurde diese Rechnung mit mehr als einer Zahlungsart bezahlt. Erfassen Sie sie über ihre Ausnahme, die die Aufteilung der Zahlung beibehält.';
+      'Laut dem Buchhaltungssystem wurde diese Rechnung mit mehr als einer Zahlungsart bezahlt. Erfassen Sie sie über ihre Ausnahme, die die Aufteilung der Zahlung beibehält.';
 
   @override
   String codedRefusalExternalPaymentErpSplitInRun(String run) {
-    return 'Diese Rechnung ist Teil des Zahlungslaufs $run, und laut ERP wurde sie mit mehr als einer Zahlungsart bezahlt, was nur ihre Ausnahme erfassen kann. Stornieren Sie zuerst den Lauf und erfassen Sie die Rechnung dann über ihre Ausnahme.';
+    return 'Diese Rechnung ist Teil des Zahlungslaufs $run, und laut dem Buchhaltungssystem wurde sie mit mehr als einer Zahlungsart bezahlt, was nur ihre Ausnahme erfassen kann. Stornieren Sie zuerst den Lauf und erfassen Sie die Rechnung dann über ihre Ausnahme.';
   }
 
   @override
@@ -5170,7 +5171,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get notificationEventErpBillFlagged =>
-      'Markierung einer bereits im ERP gebuchten Rechnung';
+      'Markierung einer bereits im Buchhaltungssystem gebuchten Rechnung';
 
   @override
   String get notificationEventOther => 'Benachrichtigung';
@@ -5350,14 +5351,15 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
-  String get invoiceDetailVoidErp => 'Beleg im ERP stornieren';
+  String get invoiceDetailVoidErp => 'Beleg im Buchhaltungssystem stornieren';
 
   @override
-  String get invoiceDetailVoidErpTitle => 'Diesen Beleg im ERP stornieren?';
+  String get invoiceDetailVoidErpTitle =>
+      'Diesen Beleg im Buchhaltungssystem stornieren?';
 
   @override
   String get invoiceDetailVoidErpBody =>
-      'FeohLedger storniert den Beleg im ERP und setzt die Rechnung auf Genehmigt zurück, damit die Genehmigung zurückgezogen und korrigiert, die Rechnung erneut gesendet oder hier bezahlt werden kann. Ein Beleg, den das ERP als bezahlt oder teilweise bezahlt zeigt, wird nicht storniert. Die Stornierung wird im Prüfprotokoll festgehalten.';
+      'FeohLedger storniert den Beleg im Buchhaltungssystem und setzt die Rechnung auf Genehmigt zurück, damit die Genehmigung zurückgezogen und korrigiert, die Rechnung erneut gesendet oder hier bezahlt werden kann. Ein Beleg, den das Buchhaltungssystem als bezahlt oder teilweise bezahlt zeigt, wird nicht storniert. Die Stornierung wird im Prüfprotokoll festgehalten.';
 
   @override
   String get invoiceDetailVoidErpReason => 'Warum stornieren Sie ihn?';
@@ -5367,15 +5369,15 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get invoiceDetailErpBillVoided =>
-      'Beleg im ERP storniert. Die Rechnung ist wieder genehmigt.';
+      'Beleg im Buchhaltungssystem storniert. Die Rechnung ist wieder genehmigt.';
 
   @override
   String get invoiceDetailErpBillVoidFailed =>
-      'Der Beleg konnte im ERP nicht storniert werden – bitte versuchen Sie es erneut';
+      'Der Beleg konnte im Buchhaltungssystem nicht storniert werden – bitte versuchen Sie es erneut';
 
   @override
   String get codedRefusalErpVoidNoBill =>
-      'FeohLedger kennt für diese Rechnung keinen Beleg im ERP, der storniert werden könnte.';
+      'FeohLedger kennt für diese Rechnung keinen Beleg im Buchhaltungssystem, der storniert werden könnte.';
 
   @override
   String get codedRefusalErpVoidClaimed =>
@@ -5383,35 +5385,35 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get codedRefusalErpVoidBillPaid =>
-      'Das ERP zeigt diesen Beleg als bezahlt oder teilweise bezahlt; eine Stornierung macht das nicht rückgängig. Kehren Sie die Zahlung zuerst im ERP um.';
+      'Das Buchhaltungssystem zeigt diesen Beleg als bezahlt oder teilweise bezahlt; eine Stornierung macht das nicht rückgängig. Kehren Sie die Zahlung zuerst im Buchhaltungssystem um.';
 
   @override
   String get codedRefusalErpVoidUnsupported =>
-      'Das verbundene ERP kann keinen Beleg aus FeohLedger stornieren. Stornieren Sie ihn dort.';
+      'Das verbundene Buchhaltungssystem kann keinen Beleg aus FeohLedger stornieren. Stornieren Sie ihn dort.';
 
   @override
   String get codedRefusalErpVoidRejected =>
-      'Das ERP hat den Beleg nicht storniert. Prüfen Sie ihn im ERP.';
+      'Das Buchhaltungssystem hat den Beleg nicht storniert. Prüfen Sie ihn im Buchhaltungssystem.';
 
   @override
   String get codedRefusalErpVoidFailed =>
-      'Das ERP war nicht erreichbar oder hat den Stand des Belegs nicht gemeldet. Nichts wurde geändert; versuchen Sie es erneut.';
+      'Das Buchhaltungssystem war nicht erreichbar oder hat den Stand des Belegs nicht gemeldet. Nichts wurde geändert; versuchen Sie es erneut.';
 
   @override
   String get codedRefusalErpVoidUnconfirmed =>
-      'Das ERP hat die Stornierung nicht bestätigt. Prüfen Sie den Beleg im ERP, bevor Sie es erneut versuchen.';
+      'Das Buchhaltungssystem hat die Stornierung nicht bestätigt. Prüfen Sie den Beleg im Buchhaltungssystem, bevor Sie es erneut versuchen.';
 
   @override
   String get codedRefusalErpVoidBillSettled =>
-      'Das ERP zeigt für diesen Beleg nichts mehr offen, aber keine Zahlung (eine Gutschrift oder Ausbuchung). Prüfen Sie ihn im ERP.';
+      'Das Buchhaltungssystem zeigt für diesen Beleg nichts mehr offen, aber keine Zahlung (eine Gutschrift oder Ausbuchung). Prüfen Sie ihn im Buchhaltungssystem.';
 
   @override
   String get codedRefusalErpVoidDraftOnly =>
-      'Das verbundene ERP kann einen Beleg aus FeohLedger nur stornieren, solange er dort ein Entwurf ist oder auf Genehmigung wartet. Kehren Sie diesen im ERP um.';
+      'Das verbundene Buchhaltungssystem kann einen Beleg aus FeohLedger nur stornieren, solange er dort ein Entwurf ist oder auf Genehmigung wartet. Kehren Sie diesen im Buchhaltungssystem um.';
 
   @override
   String get codedRefusalErpVoidBillChanged =>
-      'Der ERP-Beleg dieser Rechnung hat sich geändert, seit Sie sie geöffnet haben. Öffnen Sie die Rechnung erneut und prüfen Sie den Beleg noch einmal.';
+      'Der Buchhaltungssystem-Beleg dieser Rechnung hat sich geändert, seit Sie sie geöffnet haben. Öffnen Sie die Rechnung erneut und prüfen Sie den Beleg noch einmal.';
 
   @override
   String codedRefusalApprovalChainConflict(String level) {

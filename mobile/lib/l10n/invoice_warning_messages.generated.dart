@@ -748,12 +748,12 @@ String? _localizeWarningCode(
       final poNumber = _text(p['poNumber'], currency);
       if (poNumber == null) return null;
       return l.invoiceWarningPoCancelled(poNumber);
-    // PO {poNumber} is not approved in the ERP yet — the invoice was not matched against it
+    // PO {poNumber} is not approved in the accounting system yet — the invoice was not matched against it
     case 'po_not_issued':
       final poNumber = _text(p['poNumber'], currency);
       if (poNumber == null) return null;
       return l.invoiceWarningPoNotIssued(poNumber);
-    // The total of PO {poNumber} could not be confirmed from the ERP on its last sync — the amounts were not compared
+    // The total of PO {poNumber} could not be confirmed from the accounting system on its last sync — the amounts were not compared
     case 'po_total_unverifiable':
       final poNumber = _text(p['poNumber'], currency);
       if (poNumber == null) return null;
@@ -1084,10 +1084,10 @@ String? _localizeWarningCode(
     // PO is cancelled — amounts not compared
     case 'po_match.issue.po_cancelled':
       return l.invoicePoMatchIssuePoCancelled;
-    // PO not approved in the ERP yet — amounts not compared
+    // PO not approved in the accounting system yet — amounts not compared
     case 'po_match.issue.po_not_issued':
       return l.invoicePoMatchIssuePoNotIssued;
-    // PO total not confirmed by the ERP on its last sync — amounts not compared
+    // PO total not confirmed by the accounting system on its last sync — amounts not compared
     case 'po_match.issue.po_total_unverifiable':
       return l.invoicePoMatchIssuePoTotalUnverifiable;
     // Amount mismatch: invoice {invoiceAmount} {currency} vs PO {poTotal} {currency} ({variancePct}%)
@@ -1184,87 +1184,87 @@ String? _localizeWarningCode(
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpPaidUnrecordedBlockingException(erp);
-    // Your ERP reports this bill paid, but FeohLedger couldn't record that payment because another exception on this invoice is blocking payment. Clear that exception and FeohLedger records the payment automatically.
+    // Your accounting system reports this bill paid, but FeohLedger couldn't record that payment because another exception on this invoice is blocking payment. Clear that exception and FeohLedger records the payment automatically.
     case 'exception.erp_paid_unrecorded_blocking_exception_unnamed':
       return l.exceptionDescriptionErpPaidUnrecordedBlockingExceptionUnnamed;
-    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because the invoice is also in a FeohLedger payment run, so the supplier could be paid twice. Take it out of the run or cancel the run, then record the ERP's payment from this exception.
+    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because the invoice is also in a FeohLedger payment run, so the supplier could be paid twice. Take it out of the run or cancel the run, then record the accounting system's payment from this exception.
     case 'exception.erp_paid_unrecorded_in_run':
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpPaidUnrecordedInRun(erp);
-    // Your ERP reports this bill paid, but FeohLedger couldn't record that payment because the invoice is also in a FeohLedger payment run, so the supplier could be paid twice. Take it out of the run or cancel the run, then record the ERP's payment from this exception.
+    // Your accounting system reports this bill paid, but FeohLedger couldn't record that payment because the invoice is also in a FeohLedger payment run, so the supplier could be paid twice. Take it out of the run or cancel the run, then record the accounting system's payment from this exception.
     case 'exception.erp_paid_unrecorded_in_run_unnamed':
       return l.exceptionDescriptionErpPaidUnrecordedInRunUnnamed;
-    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because FeohLedger has its own payment in progress for this invoice, so the supplier could be paid twice. Void that payment if the ERP's payment is the real one, then record the ERP's payment from this exception.
+    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because FeohLedger has its own payment in progress for this invoice, so the supplier could be paid twice. Void that payment if the accounting system's payment is the real one, then record the accounting system's payment from this exception.
     case 'exception.erp_paid_unrecorded_payment_live':
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpPaidUnrecordedPaymentLive(erp);
-    // Your ERP reports this bill paid, but FeohLedger couldn't record that payment because FeohLedger has its own payment in progress for this invoice, so the supplier could be paid twice. Void that payment if the ERP's payment is the real one, then record the ERP's payment from this exception.
+    // Your accounting system reports this bill paid, but FeohLedger couldn't record that payment because FeohLedger has its own payment in progress for this invoice, so the supplier could be paid twice. Void that payment if the accounting system's payment is the real one, then record the accounting system's payment from this exception.
     case 'exception.erp_paid_unrecorded_payment_live_unnamed':
       return l.exceptionDescriptionErpPaidUnrecordedPaymentLiveUnnamed;
-    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because a virtual card is still live for this invoice, so the supplier could be paid twice. Cancel the card, then record the ERP's payment from this exception.
+    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because a virtual card is still live for this invoice, so the supplier could be paid twice. Cancel the card, then record the accounting system's payment from this exception.
     case 'exception.erp_paid_unrecorded_card_live':
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpPaidUnrecordedCardLive(erp);
-    // Your ERP reports this bill paid, but FeohLedger couldn't record that payment because a virtual card is still live for this invoice, so the supplier could be paid twice. Cancel the card, then record the ERP's payment from this exception.
+    // Your accounting system reports this bill paid, but FeohLedger couldn't record that payment because a virtual card is still live for this invoice, so the supplier could be paid twice. Cancel the card, then record the accounting system's payment from this exception.
     case 'exception.erp_paid_unrecorded_card_live_unnamed':
       return l.exceptionDescriptionErpPaidUnrecordedCardLiveUnnamed;
-    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because an applied credit memo no longer matches this invoice's supplier or currency, so the amount owed can't be stated. Correct the credit memo, then record the ERP's payment from this exception.
+    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because an applied credit memo no longer matches this invoice's supplier or currency, so the amount owed can't be stated. Correct the credit memo, then record the accounting system's payment from this exception.
     case 'exception.erp_paid_unrecorded_credit_conflict':
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpPaidUnrecordedCreditConflict(erp);
-    // Your ERP reports this bill paid, but FeohLedger couldn't record that payment because an applied credit memo no longer matches this invoice's supplier or currency, so the amount owed can't be stated. Correct the credit memo, then record the ERP's payment from this exception.
+    // Your accounting system reports this bill paid, but FeohLedger couldn't record that payment because an applied credit memo no longer matches this invoice's supplier or currency, so the amount owed can't be stated. Correct the credit memo, then record the accounting system's payment from this exception.
     case 'exception.erp_paid_unrecorded_credit_conflict_unnamed':
       return l.exceptionDescriptionErpPaidUnrecordedCreditConflictUnnamed;
-    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because credit memos already cover the whole invoice, so there is no payment to record. Check the bill in the ERP, then resolve this exception.
+    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because credit memos already cover the whole invoice, so there is no payment to record. Check the bill in the accounting system, then resolve this exception.
     case 'exception.erp_paid_unrecorded_nothing_to_pay':
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpPaidUnrecordedNothingToPay(erp);
-    // Your ERP reports this bill paid, but FeohLedger couldn't record that payment because credit memos already cover the whole invoice, so there is no payment to record. Check the bill in the ERP, then resolve this exception.
+    // Your accounting system reports this bill paid, but FeohLedger couldn't record that payment because credit memos already cover the whole invoice, so there is no payment to record. Check the bill in the accounting system, then resolve this exception.
     case 'exception.erp_paid_unrecorded_nothing_to_pay_unnamed':
       return l.exceptionDescriptionErpPaidUnrecordedNothingToPayUnnamed;
-    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because the invoice is not at a status that can be marked paid. Check the invoice, then record the ERP's payment from this exception or resolve it.
+    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because the invoice is not at a status that can be marked paid. Check the invoice, then record the accounting system's payment from this exception or resolve it.
     case 'exception.erp_paid_unrecorded_not_payable':
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpPaidUnrecordedNotPayable(erp);
-    // Your ERP reports this bill paid, but FeohLedger couldn't record that payment because the invoice is not at a status that can be marked paid. Check the invoice, then record the ERP's payment from this exception or resolve it.
+    // Your accounting system reports this bill paid, but FeohLedger couldn't record that payment because the invoice is not at a status that can be marked paid. Check the invoice, then record the accounting system's payment from this exception or resolve it.
     case 'exception.erp_paid_unrecorded_not_payable_unnamed':
       return l.exceptionDescriptionErpPaidUnrecordedNotPayableUnnamed;
-    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because the amount it shows paid is not what this invoice owes in FeohLedger, after credit memos and any early-payment discount. Check the bill and the invoice, correct the one that is wrong, then record the ERP's payment from this exception or resolve it.
+    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because the amount it shows paid is not what this invoice owes in FeohLedger, after credit memos and any early-payment discount. Check the bill and the invoice, correct the one that is wrong, then record the accounting system's payment from this exception or resolve it.
     case 'exception.erp_paid_unrecorded_amount_mismatch':
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpPaidUnrecordedAmountMismatch(erp);
-    // Your ERP reports this bill paid, but FeohLedger couldn't record that payment because the amount it shows paid is not what this invoice owes in FeohLedger, after credit memos and any early-payment discount. Check the bill and the invoice, correct the one that is wrong, then record the ERP's payment from this exception or resolve it.
+    // Your accounting system reports this bill paid, but FeohLedger couldn't record that payment because the amount it shows paid is not what this invoice owes in FeohLedger, after credit memos and any early-payment discount. Check the bill and the invoice, correct the one that is wrong, then record the accounting system's payment from this exception or resolve it.
     case 'exception.erp_paid_unrecorded_amount_mismatch_unnamed':
       return l.exceptionDescriptionErpPaidUnrecordedAmountMismatchUnnamed;
-    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because FeohLedger refused to record it. Check the invoice, then record the ERP's payment from this exception or resolve it.
+    // {erp} reports this bill paid, but FeohLedger couldn't record that payment because FeohLedger refused to record it. Check the invoice, then record the accounting system's payment from this exception or resolve it.
     case 'exception.erp_paid_unrecorded_other':
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpPaidUnrecordedOther(erp);
-    // Your ERP reports this bill paid, but FeohLedger couldn't record that payment because FeohLedger refused to record it. Check the invoice, then record the ERP's payment from this exception or resolve it.
+    // Your accounting system reports this bill paid, but FeohLedger couldn't record that payment because FeohLedger refused to record it. Check the invoice, then record the accounting system's payment from this exception or resolve it.
     case 'exception.erp_paid_unrecorded_other_unnamed':
       return l.exceptionDescriptionErpPaidUnrecordedOtherUnnamed;
-    // {erp} reported this bill paid, but no longer shows it paid. FeohLedger did not record that payment. Check the bill in the ERP: if it is still owed, resolve this exception and pay it as usual.
+    // {erp} reported this bill paid, but no longer shows it paid. FeohLedger did not record that payment. Check the bill in the accounting system: if it is still owed, resolve this exception and pay it as usual.
     case 'exception.erp_paid_withdrawn':
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpPaidWithdrawn(erp);
-    // Your ERP reported this bill paid, but no longer shows it paid. FeohLedger did not record that payment. Check the bill in the ERP: if it is still owed, resolve this exception and pay it as usual.
+    // Your accounting system reported this bill paid, but no longer shows it paid. FeohLedger did not record that payment. Check the bill in the accounting system: if it is still owed, resolve this exception and pay it as usual.
     case 'exception.erp_paid_withdrawn_unnamed':
       return l.exceptionDescriptionErpPaidWithdrawnUnnamed;
-    // {erp} reports this bill paid, but FeohLedger couldn't record that payment automatically. Check the details, then record the ERP's payment from this exception.
+    // {erp} reports this bill paid, but FeohLedger couldn't record that payment automatically. Check the details, then record the accounting system's payment from this exception.
     case 'exception.erp_paid_retry_failed':
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpPaidRetryFailed(erp);
-    // Your ERP reports this bill paid, but FeohLedger couldn't record that payment automatically. Check the details, then record the ERP's payment from this exception.
+    // Your accounting system reports this bill paid, but FeohLedger couldn't record that payment automatically. Check the details, then record the accounting system's payment from this exception.
     case 'exception.erp_paid_retry_failed_unnamed':
       return l.exceptionDescriptionErpPaidRetryFailedUnnamed;
     // {erp} reports this bill paid, but FeohLedger's own payment for it settled for less than AP authorized, so the invoice is held at Payment scheduled. Open the payment and either accept the settled amount or void the payment.
@@ -1272,7 +1272,7 @@ String? _localizeWarningCode(
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpSettledShort(erp);
-    // Your ERP reports this bill paid, but FeohLedger's own payment for it settled for less than AP authorized, so the invoice is held at Payment scheduled. Open the payment and either accept the settled amount or void the payment.
+    // Your accounting system reports this bill paid, but FeohLedger's own payment for it settled for less than AP authorized, so the invoice is held at Payment scheduled. Open the payment and either accept the settled amount or void the payment.
     case 'exception.erp_settled_short_unnamed':
       return l.exceptionDescriptionErpSettledShortUnnamed;
     // {erp} reports this bill voided or cancelled, but FeohLedger had already sent it on for payment, so it was not cancelled here. Check whether a payment is on its way to the supplier, and stop or recover it if the bill is really void.
@@ -1280,7 +1280,7 @@ String? _localizeWarningCode(
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpVoidedAfterPost(erp);
-    // Your ERP reports this bill voided or cancelled, but FeohLedger had already sent it on for payment, so it was not cancelled here. Check whether a payment is on its way to the supplier, and stop or recover it if the bill is really void.
+    // Your accounting system reports this bill voided or cancelled, but FeohLedger had already sent it on for payment, so it was not cancelled here. Check whether a payment is on its way to the supplier, and stop or recover it if the bill is really void.
     case 'exception.erp_voided_after_post_unnamed':
       return l.exceptionDescriptionErpVoidedAfterPostUnnamed;
     // {erp} may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.
@@ -1288,7 +1288,7 @@ String? _localizeWarningCode(
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpVoidOutcomeUnknown(erp);
-    // Your ERP may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.
+    // Your accounting system may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.
     case 'exception.erp_void_outcome_unknown_unnamed':
       return l.exceptionDescriptionErpVoidOutcomeUnknownUnnamed;
     // {erp} may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.
@@ -1296,7 +1296,7 @@ String? _localizeWarningCode(
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpVoidOrphanedOutcomeUnknown(erp);
-    // Your ERP may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.
+    // Your accounting system may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.
     case 'exception.erp_void_orphaned_outcome_unknown_unnamed':
       return l.exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed;
     // {erp} did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use “Retry recording in accounting system” on the payment's run in Payments.
@@ -1304,7 +1304,7 @@ String? _localizeWarningCode(
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpPaymentWritebackFailed(erp);
-    // Your ERP did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use “Retry recording in accounting system” on the payment's run in Payments.
+    // Your accounting system did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use “Retry recording in accounting system” on the payment's run in Payments.
     case 'exception.erp_payment_writeback_failed_unnamed':
       return l.exceptionDescriptionErpPaymentWritebackFailedUnnamed;
     // {erp} may already show this invoice's payment: FeohLedger sent it but could not confirm it was recorded. Check the bill for a payment referenced “{marker}” before recording one.
@@ -1314,21 +1314,21 @@ String? _localizeWarningCode(
       final marker = _text(p['marker'], currency);
       if (marker == null) return null;
       return l.exceptionDescriptionErpPaymentWritebackUnconfirmed(erp, marker);
-    // Your ERP may already show this invoice's payment: FeohLedger sent it but could not confirm it was recorded. Check the bill for a payment referenced “{marker}” before recording one.
+    // Your accounting system may already show this invoice's payment: FeohLedger sent it but could not confirm it was recorded. Check the bill for a payment referenced “{marker}” before recording one.
     case 'exception.erp_payment_writeback_unconfirmed_unnamed':
       final marker = _text(p['marker'], currency);
       if (marker == null) return null;
       return l.exceptionDescriptionErpPaymentWritebackUnconfirmedUnnamed(
         marker,
       );
-    // {erp} recorded this invoice's payment, but the bill still shows {amount} {currency} open there (a discount or credit taken in FeohLedger). Close the difference in the ERP.
+    // {erp} recorded this invoice's payment, but the bill still shows {amount} {currency} open there (a discount or credit taken in FeohLedger). Close the difference in the accounting system.
     case 'exception.erp_payment_writeback_balance_open':
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       final amount = _money(p['amount'], currency);
       if (amount == null) return null;
       return l.exceptionDescriptionErpPaymentWritebackBalanceOpen(erp, amount);
-    // Your ERP recorded this invoice's payment, but the bill still shows {amount} {currency} open there (a discount or credit taken in FeohLedger). Close the difference in the ERP.
+    // Your accounting system recorded this invoice's payment, but the bill still shows {amount} {currency} open there (a discount or credit taken in FeohLedger). Close the difference in the accounting system.
     case 'exception.erp_payment_writeback_balance_open_unnamed':
       final amount = _money(p['amount'], currency);
       if (amount == null) return null;
@@ -1348,7 +1348,7 @@ String? _localizeWarningCode(
         amount,
         credit,
       );
-    // Your ERP recorded this invoice's payment, but the bill still shows {amount} {currency} open there. FeohLedger booked credit {credit} for the early-payment discount and will apply it, so don't book another.
+    // Your accounting system recorded this invoice's payment, but the bill still shows {amount} {currency} open there. FeohLedger booked credit {credit} for the early-payment discount and will apply it, so don't book another.
     case 'exception.erp_discount_credit_pending_unnamed':
       final amount = _money(p['amount'], currency);
       if (amount == null) return null;
@@ -1371,7 +1371,7 @@ String? _localizeWarningCode(
         amount,
         marker,
       );
-    // Your ERP recorded this invoice's payment, but the bill still shows {amount} {currency} open there. FeohLedger may have booked a credit for this discount, so check for “{marker}” before booking one.
+    // Your accounting system recorded this invoice's payment, but the bill still shows {amount} {currency} open there. FeohLedger may have booked a credit for this discount, so check for “{marker}” before booking one.
     case 'exception.erp_discount_credit_pending_unidentified_unnamed':
       final amount = _money(p['amount'], currency);
       if (amount == null) return null;
@@ -1386,15 +1386,15 @@ String? _localizeWarningCode(
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpPaymentWritebackDeferred(erp);
-    // Your ERP has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.
+    // Your accounting system has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.
     case 'exception.erp_payment_writeback_deferred_unnamed':
       return l.exceptionDescriptionErpPaymentWritebackDeferredUnnamed;
-    // {erp} still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the ERP failed. Void that payment in the ERP so the books agree.
+    // {erp} still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the accounting system failed. Void that payment in the accounting system so the books agree.
     case 'exception.erp_payment_void_writeback_failed':
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpPaymentVoidWritebackFailed(erp);
-    // Your ERP still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the ERP failed. Void that payment in the ERP so the books agree.
+    // Your accounting system still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the accounting system failed. Void that payment in the accounting system so the books agree.
     case 'exception.erp_payment_void_writeback_failed_unnamed':
       return l.exceptionDescriptionErpPaymentVoidWritebackFailedUnnamed;
     // {erp} may hold an early-payment discount credit FeohLedger created for this invoice's payment that it could not apply or reverse automatically. Find the credit marked “FeohLedger discount” with this payment's id there, and apply or delete it so the discount is counted once.
@@ -1402,58 +1402,58 @@ String? _localizeWarningCode(
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpDiscountCreditStalled(erp);
-    // Your ERP may hold an early-payment discount credit FeohLedger created for this invoice's payment that it could not apply or reverse automatically. Find the credit marked “FeohLedger discount” with this payment's id there, and apply or delete it so the discount is counted once.
+    // Your accounting system may hold an early-payment discount credit FeohLedger created for this invoice's payment that it could not apply or reverse automatically. Find the credit marked “FeohLedger discount” with this payment's id there, and apply or delete it so the discount is counted once.
     case 'exception.erp_discount_credit_stalled_unnamed':
       return l.exceptionDescriptionErpDiscountCreditStalledUnnamed;
-    // The ERP shows this bill settled, at least in part by a vendor credit applied there. FeohLedger will not pay it until someone confirms what is still owed.
+    // The accounting system shows this bill settled, at least in part by a vendor credit applied there. FeohLedger will not pay it until someone confirms what is still owed.
     case 'exception.erp_credit_settlement':
       return l.exceptionDescriptionErpCreditSettlement;
-    // The ERP shows nothing owing on this bill, but no payment against it: a credit was applied or the balance written off there. FeohLedger will not pay it until someone confirms what is still owed.
+    // The accounting system shows nothing owing on this bill, but no payment against it: a credit was applied or the balance written off there. FeohLedger will not pay it until someone confirms what is still owed.
     case 'exception.erp_settled_no_payment':
       return l.exceptionDescriptionErpSettledNoPayment;
-    // The ERP shows this bill paid by a payment FeohLedger did not make, while a FeohLedger payment is scheduled for it. Stop or void one of them before both reach the supplier.
+    // The accounting system shows this bill paid by a payment FeohLedger did not make, while a FeohLedger payment is scheduled for it. Stop or void one of them before both reach the supplier.
     case 'exception.erp_paid_while_scheduled':
       return l.exceptionDescriptionErpPaidWhileScheduled;
-    // The ERP shows this bill paid while FeohLedger's payment for it has not completed. Confirm whether that entry is FeohLedger's payment or a second one before voiding anything.
+    // The accounting system shows this bill paid while FeohLedger's payment for it has not completed. Confirm whether that entry is FeohLedger's payment or a second one before voiding anything.
     case 'exception.erp_paid_while_payment_in_flight':
       return l.exceptionDescriptionErpPaidWhilePaymentInFlight;
-    // FeohLedger paid this invoice, and the ERP shows the bill also paid by a payment FeohLedger did not make — the supplier may have been paid twice. Recover one of the payments.
+    // FeohLedger paid this invoice, and the accounting system shows the bill also paid by a payment FeohLedger did not make — the supplier may have been paid twice. Recover one of the payments.
     case 'exception.erp_paid_twice':
       return l.exceptionDescriptionErpPaidTwice;
-    // The ERP shows part of this bill paid or credited outside FeohLedger; a FeohLedger payment for the full amount would overpay it. Reconcile what is still owed before paying.
+    // The accounting system shows part of this bill paid or credited outside FeohLedger; a FeohLedger payment for the full amount would overpay it. Reconcile what is still owed before paying.
     case 'exception.erp_partly_paid_outside':
       return l.exceptionDescriptionErpPartlyPaidOutside;
-    // The ERP reported this bill paid, and FeohLedger recorded that payment, but the ERP no longer shows it paid (the payment was deleted or voided there). Confirm whether it is still owed.
+    // The accounting system reported this bill paid, and FeohLedger recorded that payment, but the accounting system no longer shows it paid (the payment was deleted or voided there). Confirm whether it is still owed.
     case 'exception.erp_recorded_payment_withdrawn':
       return l.exceptionDescriptionErpRecordedPaymentWithdrawn;
-    // The bill this invoice was posted as has been deleted or voided in the ERP; FeohLedger will not pay it until someone confirms it is still owed.
+    // The bill this invoice was posted as has been deleted or voided in the accounting system; FeohLedger will not pay it until someone confirms it is still owed.
     case 'exception.erp_bill_deleted_blocking':
       return l.exceptionDescriptionErpBillDeletedBlocking;
-    // The bill this invoice was posted as has been deleted or voided in the ERP. Confirm the books still agree.
+    // The bill this invoice was posted as has been deleted or voided in the accounting system. Confirm the books still agree.
     case 'exception.erp_bill_deleted':
       return l.exceptionDescriptionErpBillDeleted;
-    // FeohLedger cannot check this invoice's bill in the ERP, because the ERP did not say which bill it created when the invoice was posted, so it will not pay it. Confirm in the ERP whether it is still owed, then record it as paid outside FeohLedger or re-post it.
+    // FeohLedger cannot check this invoice's bill in the accounting system, because the accounting system did not say which bill it created when the invoice was posted, so it will not pay it. Confirm in the accounting system whether it is still owed, then record it as paid outside FeohLedger or re-post it.
     case 'exception.erp_bill_unlinked_no_document':
       return l.exceptionDescriptionErpBillUnlinkedNoDocument;
-    // FeohLedger cannot check this invoice's bill in the ERP, because the posting did not record which ERP company it went to, so it will not pay it. Confirm in the ERP whether it is still owed, then record it as paid outside FeohLedger or re-post it.
+    // FeohLedger cannot check this invoice's bill in the accounting system, because the posting did not record which accounting system company it went to, so it will not pay it. Confirm in the accounting system whether it is still owed, then record it as paid outside FeohLedger or re-post it.
     case 'exception.erp_bill_unlinked_no_company':
       return l.exceptionDescriptionErpBillUnlinkedNoCompany;
-    // FeohLedger cannot check this invoice's bill in the ERP, because it was posted to a different ERP company than the one now connected, so it will not pay it. Confirm in the ERP whether it is still owed, then record it as paid outside FeohLedger or re-post it.
+    // FeohLedger cannot check this invoice's bill in the accounting system, because it was posted to a different accounting system company than the one now connected, so it will not pay it. Confirm in the accounting system whether it is still owed, then record it as paid outside FeohLedger or re-post it.
     case 'exception.erp_bill_unlinked_other_company':
       return l.exceptionDescriptionErpBillUnlinkedOtherCompany;
-    // FeohLedger was about to pay this invoice, but the ERP shows its bill already paid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.
+    // FeohLedger was about to pay this invoice, but the accounting system shows its bill already paid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.
     case 'exception.erp_dispatch_stopped_paid':
       return l.exceptionDescriptionErpDispatchStoppedPaid;
-    // FeohLedger was about to pay this invoice, but the ERP shows its bill partly paid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.
+    // FeohLedger was about to pay this invoice, but the accounting system shows its bill partly paid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.
     case 'exception.erp_dispatch_stopped_partially_paid':
       return l.exceptionDescriptionErpDispatchStoppedPartiallyPaid;
-    // FeohLedger was about to pay this invoice, but the ERP shows its bill deleted or voided. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.
+    // FeohLedger was about to pay this invoice, but the accounting system shows its bill deleted or voided. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.
     case 'exception.erp_dispatch_stopped_deleted':
       return l.exceptionDescriptionErpDispatchStoppedDeleted;
-    // FeohLedger was about to pay this invoice, but the ERP could not confirm its bill is still open and unpaid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.
+    // FeohLedger was about to pay this invoice, but the accounting system could not confirm its bill is still open and unpaid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.
     case 'exception.erp_dispatch_stopped_unconfirmed':
       return l.exceptionDescriptionErpDispatchStoppedUnconfirmed;
-    // A payment the ERP reported was voided in FeohLedger, but the ERP may still show the bill paid. FeohLedger will not pay it again until someone confirms the ERP's payment is undone.
+    // A payment the accounting system reported was voided in FeohLedger, but the accounting system may still show the bill paid. FeohLedger will not pay it again until someone confirms the accounting system's payment is undone.
     case 'exception.erp_reported_payment_voided':
       return l.exceptionDescriptionErpReportedPaymentVoided;
     // This invoice's payment settled, but FeohLedger could not finish recording it, so the invoice has not moved to Paid although the money has gone. Nothing retries this automatically: use “Retry recording in accounting system” on the payment's run in Payments.

@@ -114,7 +114,7 @@ test.describe('/invoices — Send to ERP button', () => {
 
 			// The workflow has an erp_export step, so the submit button reads
 			// "Send to ERP" on an approved invoice.
-			const sendBtn = modal.getByRole('button', { name: 'Send to ERP' });
+			const sendBtn = modal.getByRole('button', { name: 'Send to accounting system' });
 			await expect(sendBtn).toBeVisible();
 			await sendBtn.click();
 

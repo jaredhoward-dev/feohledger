@@ -398,7 +398,7 @@ test.describe('/payments + /exceptions — the ERP-reported payment', () => {
 			const panel = page.getByTestId('erp-payment-panel');
 			await expect(panel).toBeVisible();
 			await expect(panel.getByTestId('erp-payment-reported-amount')).toHaveText(
-				'Not stated. The bill is read again in the ERP when you record the payment.'
+				'Not stated. The bill is read again in the accounting system when you record the payment.'
 			);
 			await expect(panel.getByTestId('erp-payment-invoice-amount')).toHaveText('$150.00');
 			await expect(panel.getByTestId('erp-payment-split-part')).toHaveCount(2);
