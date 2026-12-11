@@ -609,4 +609,10 @@ async def _create_invoice_from_attachment(
     invoice.file_sha256 = await _put_object(file_key, attachment.content, attachment.content_type)
     invoice.file_key = file_key
     invoice.file_url = invoice_file_url(file_key)
+
+    from app.services.invoice_warnings import refresh_document_duplicate
+
+    # A second copy of a document already stored on a bill in this entity is
+    # flagged now, before the read (sandbox journey F05, decisions §772).
+    await refresh_document_duplicate(tenant_db, invoice)
     return invoice.id

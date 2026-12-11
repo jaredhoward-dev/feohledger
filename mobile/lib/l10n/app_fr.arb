@@ -793,6 +793,8 @@
   "invoiceWarningMissingInvoiceNumber": "Numéro de facture manquant",
   "invoiceWarningMissingAmount": "Montant absent ou nul",
   "invoiceWarningDuplicateInvoiceNumber": "Numéro de facture en doublon pour ce fournisseur",
+  "invoiceWarningDuplicateDocument": "Ce fichier a déjà été importé comme facture {invoiceNumber}",
+  "invoiceWarningDuplicateDocumentUnnumbered": "Ce fichier a déjà été importé comme une autre facture",
   "invoiceWarningPossibleDuplicateInvoiceNumber": "Doublon possible : une autre facture de ce fournisseur porte un numéro presque identique",
   "invoiceWarningPossibleDuplicateSameAmountAndDate": "Doublon possible : une autre facture de ce fournisseur a le même montant et la même date",
   "invoiceWarningDuplicateSimilar": "Doublon possible : {similarity} de correspondance avec {invoiceNumber} de {vendorName}{crossEntityCount, plural, =0 {} one { (plus {crossEntityCount} facture quasi identique dans une autre entité)} other { (plus {crossEntityCount} factures quasi identiques dans une autre entité)}}",

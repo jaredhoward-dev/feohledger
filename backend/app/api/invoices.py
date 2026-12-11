@@ -122,7 +122,11 @@ from app.services.erp_payment_writeback import (
 from app.services.gl_chart import refuse_gl_codes_outside_chart
 from app.services.gl_recode import RecodeFilter, bulk_recode_gl
 from app.services.invoice_objects import queue_invoice_objects
-from app.services.invoice_warnings import reconcile_line_totals, refresh_warnings
+from app.services.invoice_warnings import (
+    reconcile_line_totals,
+    refresh_document_duplicate,
+    refresh_warnings,
+)
 from app.services.memberships import bound_members, members_query
 from app.services.open_ap_due import overdue_invoice_ids
 from app.services.report_export import csv_safe_cell
@@ -1733,6 +1737,9 @@ async def attach_invoice_file(
     invoice.file_url = file_url
     invoice.file_sha256 = file_sha256
     stamp_entry_editor(user, invoice)
+    # The file alone can say it is a copy of a document already stored on
+    # another bill in this entity (sandbox journey F05, decisions §772).
+    await refresh_document_duplicate(db, invoice, org_settings=org.settings)
     await dispatch_audit(
         db,
         correlation_id=invoice.correlation_id,
@@ -1802,6 +1809,9 @@ async def replace_invoice_file(
     invoice.file_url = file_url
     invoice.file_sha256 = file_sha256
     stamp_entry_editor(user, invoice)
+    # The file alone can say it is a copy of a document already stored on
+    # another bill in this entity (sandbox journey F05, decisions §772).
+    await refresh_document_duplicate(db, invoice, org_settings=org.settings)
     await dispatch_audit(
         db,
         correlation_id=invoice.correlation_id,

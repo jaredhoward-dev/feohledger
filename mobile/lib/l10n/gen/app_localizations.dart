@@ -4902,6 +4902,18 @@ abstract class AppLocalizations {
   /// **'Duplicate invoice number for this vendor'**
   String get invoiceWarningDuplicateInvoiceNumber;
 
+  /// No description provided for @invoiceWarningDuplicateDocument.
+  ///
+  /// In en, this message translates to:
+  /// **'This file was already uploaded as bill {invoiceNumber}'**
+  String invoiceWarningDuplicateDocument(String invoiceNumber);
+
+  /// No description provided for @invoiceWarningDuplicateDocumentUnnumbered.
+  ///
+  /// In en, this message translates to:
+  /// **'This file was already uploaded as another bill'**
+  String get invoiceWarningDuplicateDocumentUnnumbered;
+
   /// No description provided for @invoiceWarningPossibleDuplicateInvoiceNumber.
   ///
   /// In en, this message translates to:

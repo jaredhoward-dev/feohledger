@@ -987,6 +987,8 @@
   "invoiceWarningMissingInvoiceNumber": "Número da nota ausente",
   "invoiceWarningMissingAmount": "Valor ausente ou zero",
   "invoiceWarningDuplicateInvoiceNumber": "Número de nota duplicado para este fornecedor",
+  "invoiceWarningDuplicateDocument": "Este arquivo já foi enviado como a nota {invoiceNumber}",
+  "invoiceWarningDuplicateDocumentUnnumbered": "Este arquivo já foi enviado como outra nota",
   "invoiceWarningPossibleDuplicateInvoiceNumber": "Possível duplicata: outra nota deste fornecedor tem um número quase idêntico",
   "invoiceWarningPossibleDuplicateSameAmountAndDate": "Possível duplicata: outra nota deste fornecedor tem o mesmo valor e a mesma data",
   "invoiceWarningDuplicateSimilar": "Possível duplicata: {similarity} de correspondência com {invoiceNumber} de {vendorName}{crossEntityCount, plural, =0 {} one { (mais {crossEntityCount} nota quase idêntica em outra entidade)} other { (mais {crossEntityCount} notas quase idênticas em outra entidade)}}",

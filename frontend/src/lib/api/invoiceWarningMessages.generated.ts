@@ -38,6 +38,10 @@ export const INVOICE_WARNING_MESSAGE_KEYS = {
 	'missing_amount': 'invoices.warning.missingAmount',
 	// Duplicate invoice number for this vendor
 	'duplicate_invoice_number': 'invoices.warning.duplicateInvoiceNumber',
+	// This file was already uploaded as bill {invoiceNumber}
+	'duplicate_document': 'invoices.warning.duplicateDocument',
+	// This file was already uploaded as another bill
+	'duplicate_document_unnumbered': 'invoices.warning.duplicateDocumentUnnumbered',
 	// Possible duplicate: another invoice from this vendor has a near-identical number
 	'possible_duplicate_invoice_number': 'invoices.warning.possibleDuplicateInvoiceNumber',
 	// Possible duplicate: another invoice from this vendor has the same amount and date
@@ -411,6 +415,8 @@ export const INVOICE_WARNING_PARAM_KINDS = {
 	'missing_invoice_number': {},
 	'missing_amount': {},
 	'duplicate_invoice_number': {},
+	'duplicate_document': { invoiceNumber: 'text' },
+	'duplicate_document_unnumbered': {},
 	'possible_duplicate_invoice_number': {},
 	'possible_duplicate_same_amount_and_date': {},
 	'duplicate_similar': { similarity: 'percent', invoiceNumber: 'text', vendorName: 'text', crossEntityCount: 'count' },

@@ -703,6 +703,8 @@ export const messages = {
 	'invoices.warning.missingInvoiceNumber': 'Número da nota ausente',
 	'invoices.warning.missingAmount': 'Valor ausente ou zero',
 	'invoices.warning.duplicateInvoiceNumber': 'Número de nota duplicado para este fornecedor',
+	'invoices.warning.duplicateDocument': 'Este arquivo já foi enviado como a nota {invoiceNumber}',
+	'invoices.warning.duplicateDocumentUnnumbered': 'Este arquivo já foi enviado como outra nota',
 	'invoices.warning.possibleDuplicateInvoiceNumber': 'Possível duplicata: outra nota deste fornecedor tem um número quase idêntico',
 	'invoices.warning.possibleDuplicateSameAmountAndDate': 'Possível duplicata: outra nota deste fornecedor tem o mesmo valor e a mesma data',
 	'invoices.warning.duplicateSimilar': 'Possível duplicata: {similarity} de correspondência com {invoiceNumber} de {vendorName}{crossEntityCount, plural, =0 {} one { (mais # nota quase idêntica em outra entidade)} other { (mais # notas quase idênticas em outra entidade)}}',

@@ -702,6 +702,8 @@ export const messages = {
 	'invoices.warning.missingInvoiceNumber': 'Numéro de facture manquant',
 	'invoices.warning.missingAmount': 'Montant absent ou nul',
 	'invoices.warning.duplicateInvoiceNumber': 'Numéro de facture en doublon pour ce fournisseur',
+	'invoices.warning.duplicateDocument': 'Ce fichier a déjà été importé comme facture {invoiceNumber}',
+	'invoices.warning.duplicateDocumentUnnumbered': 'Ce fichier a déjà été importé comme une autre facture',
 	'invoices.warning.possibleDuplicateInvoiceNumber': 'Doublon possible : une autre facture de ce fournisseur porte un numéro presque identique',
 	'invoices.warning.possibleDuplicateSameAmountAndDate': 'Doublon possible : une autre facture de ce fournisseur a le même montant et la même date',
 	'invoices.warning.duplicateSimilar': 'Doublon possible : {similarity} de correspondance avec {invoiceNumber} de {vendorName}{crossEntityCount, plural, =0 {} one { (plus # facture quasi identique dans une autre entité)} other { (plus # factures quasi identiques dans une autre entité)}}',

@@ -94,7 +94,7 @@ from app.services import discount_offers as offers_svc
 from app.services.audit_dispatch import dispatch_audit
 from app.services.exception_lifecycle import record_decision
 from app.services.extraction_dispatch import dispatch_extraction
-from app.services.invoice_warnings import refresh_warnings
+from app.services.invoice_warnings import refresh_document_duplicate, refresh_warnings
 from app.services.payment_schedules import LATEST_SCHEDULE_ORDER
 from app.services.storage import (
     get_file,
@@ -675,6 +675,9 @@ async def submit_invoice(
     }
 
     if extraction_enabled:
+        # A copy of a document already stored on a bill in this entity is
+        # flagged before the read (sandbox journey F05, decisions §772).
+        await refresh_document_duplicate(db, invoice)
         await transition_invoice(
             db,
             invoice,
@@ -866,6 +869,9 @@ async def resubmit_invoice(
             details={"trigger": "supplier_portal_resubmit", **source_details},
         )
         await create_workflow_step(db, instance, "upload")
+        # The corrected file alone may be a copy of a stored document (F05);
+        # only that finding is derived now.
+        await refresh_document_duplicate(db, inv)
         # `refresh_warnings` is deliberately NOT called here: `run_extraction`
         # runs it as its own last step, against the re-read fields, so calling
         # it now would only recompute warnings for the version being replaced.
