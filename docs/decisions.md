@@ -39310,6 +39310,17 @@ is read") named the durable fix, and this is it.
   extraction-disabled branch does, but on a `pending` bill it leaves "Missing
   vendor name" errors on a document the AI is still reading.
 
+- **Two doors are narrower than the rule, deliberately.** The supplier portal
+  stamps `entity_id=vendor.entity_id`; a vendor with no entity gives NULL, and
+  the document gate (like the number gate, §40) never fires on a bill with no
+  entity. And the portal and email-intake doors call the narrow refresh with
+  the organization's settings only where the handler has them (email intake
+  does; the portal, a tenant-only session, does not, as its pre-existing
+  `refresh_warnings` call already did not), so a row raised there follows the
+  org's exception routing only once extraction's full refresh runs. Detaching
+  a document (`DELETE /invoices/{id}/file`) clears the digest and re-derives,
+  so a bill holding nothing is neither a duplicate nor an original.
+
 ## 773. A status badge wraps inside a fixed table, so the invoice Status column is sized to its longest word and Assigned To is in view at 1280px (sandbox finding F15, 2026-12-11)
 
 **Decided** on the `docs/followups.md` (c) entry §702 left behind ·

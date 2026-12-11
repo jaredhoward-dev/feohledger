@@ -758,12 +758,12 @@ CFO-grade aggregates beyond the basic dashboard, plus CSV/PDF export and recurri
 
 ## Email Intake
 
-Inbound email turns provider attachments into invoices. The public webhook is provider-signed (HMAC over the body); the admin endpoints manage the per-tenant intake address.
+Inbound email turns provider attachments into invoices. The public webhook is provider-signed (HMAC over the body); the organization endpoints expose the per-tenant intake address (read by any employee role; rotated by an admin).
 
 | Method | Path                                         | Roles | Description |
 |--------|----------------------------------------------|-------|-------------|
 | `POST` | `/api/email-intake/inbound/{provider}`       | (provider-signed) | Webhook entrypoint. Returns 204 silently on every rejection (bad signature / unknown provider / unparsable payload) to avoid enumeration. |
-| `GET`  | `/api/organization/email-intake`             | admin | Show the current intake address + enabled flag |
+| `GET`  | `/api/organization/email-intake`             | any employee role | Show the current intake address + enabled flag (every signed-in employee may read it; the Invoices page shows it beside Upload, decisions §770) |
 | `POST` | `/api/organization/email-intake/rotate-token`| admin | Generate a new token; the old address stops accepting email immediately |
 
 ## Health
