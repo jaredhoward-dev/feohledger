@@ -1023,8 +1023,8 @@ _ERP_NAMED_SENTENCES: dict[str, str] = {
     # refusal code, payment, run and bill are in `exceptions.erp_report`.
     "erp_payment_writeback_failed": (
         "did not record this invoice's payment, so the bill still shows as unpaid there "
-        "although the money was paid. Resolve what stopped it, then use Retry recording in accounting system on "
-        "the payment's run in Payments."
+        "although the money was paid. Resolve what stopped it, then use Retry recording in "
+        "accounting system on the payment's run in Payments."
     ),
     # A write whose outcome FeohLedger does not know (a network drop after the
     # send, an unreadable answer, the attempts cap, a bill that moved —
@@ -1188,7 +1188,8 @@ _ERP_UNNAMED_ONLY: dict[str, str] = {
     "erp_sync_back_failed": (
         "This invoice's payment settled, but FeohLedger could not finish recording it, so "
         "the invoice has not moved to Paid although the money has gone. Nothing retries "
-        "this automatically: use Retry recording in accounting system on the payment's run in Payments."
+        "this automatically: use Retry recording in accounting system on the payment's run "
+        "in Payments."
     ),
 }
 
