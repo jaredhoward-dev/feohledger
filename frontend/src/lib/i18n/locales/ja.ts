@@ -1272,7 +1272,7 @@ export const messages = {
 
 	// Vendors
 	'vendors.title': '取引先',
-	'vendors.action.syncErp': 'ERPから同期',
+	'vendors.action.syncErp': '会計システムから同期',
 	'vendors.action.syncing': '同期中…',
 	'vendors.action.connectErp': '会計システムを接続',
 	'vendors.action.importCsv': 'CSVをインポート',
@@ -3092,7 +3092,7 @@ export const messages = {
 	// Chart of accounts (`/gl-accounts`)
 	'glAccounts.title': '勘定科目表',
 	'glAccounts.action.new': '＋ 新規勘定科目',
-	'glAccounts.action.syncErp': 'ERPから同期',
+	'glAccounts.action.syncErp': '会計システムから同期',
 	'glAccounts.action.syncing': '同期中…',
 	'glAccounts.search.placeholder': 'コードまたは名称で検索...',
 	'glAccounts.search.aria': '勘定科目表を検索',
@@ -3118,7 +3118,7 @@ export const messages = {
 	'glAccounts.empty.errored': '勘定科目表を読み込めませんでした。',
 	'glAccounts.onboarding.heading': '勘定科目表がまだありません',
 	'glAccounts.onboarding.description': 'GL コードは、請求書の明細、経費、購買依頼が計上される勘定科目です。接続した会計システムから同期するか、ここで 1 件ずつ追加してください。',
-	'glAccounts.toast.syncFailed': 'ERP同期に失敗しました',
+	'glAccounts.toast.syncFailed': '会計システムとの同期に失敗しました',
 	'glAccounts.createModal.aria': '新規GL勘定科目',
 	'glAccounts.createModal.title': '新規GL勘定科目',
 	'glAccounts.createModal.create': '勘定科目を作成',
@@ -3149,7 +3149,7 @@ export const messages = {
 
 	// Purchase Orders (routes/purchase-orders/+page.svelte)
 	'purchaseOrders.title': '発注書',
-	'purchaseOrders.action.syncErp': 'ERPから同期',
+	'purchaseOrders.action.syncErp': '会計システムから同期',
 	'purchaseOrders.action.syncing': '同期中…',
 	'purchaseOrders.search.placeholder': '発注書番号を検索…',
 	'purchaseOrders.search.aria': '発注書を検索',
@@ -3177,7 +3177,7 @@ export const messages = {
 	'purchaseOrders.toast.loadFailed': '発注書の読み込みに失敗しました',
 	'purchaseOrders.toast.notFound': '発注書が見つかりません',
 	'purchaseOrders.modal.loadFailed': 'この発注書を読み込めませんでした。もう一度お試しください。',
-	'purchaseOrders.toast.syncFailed': 'ERP同期に失敗しました',
+	'purchaseOrders.toast.syncFailed': '会計システムとの同期に失敗しました',
 	'purchaseOrders.toast.unverifiable':
 		'ERP で既存の発注 {n, plural, other {# 件}}の合計を確認できませんでした。同期で確認されるまで、これを参照する請求書は保留されます',
 	'purchaseOrders.loadMore': 'さらに読み込む（{total}件中{shown}件）',
@@ -5377,11 +5377,11 @@ export const messages = {
 	'help.tip.furtherReading': '関連ガイド',
 
 	'payments.provider.external': "FeohLedger 外で支払済み",
-	'payments.mode.recordOnlyBanner': "FeohLedger は組織の支払いを記録しますが、送金は一切行いません。銀行または ERP から仕入先に支払い、ここで各支払いを記録するか、バッチを作成して銀行ファイルをダウンロードし、バッチを支払済みとして記録してください。",
+	'payments.mode.recordOnlyBanner': "FeohLedger は組織の支払いを記録しますが、送金は一切行いません。銀行または会計システムから仕入先に支払い、ここで各支払いを記録するか、バッチを作成して銀行ファイルをダウンロードし、バッチを支払済みとして記録してください。",
 	'payments.recordOutside.action': "支払済みとして記録",
 	'payments.recordOutside.actionAria': "支払済みとして記録 — 請求書 {invoice}",
 	'payments.recordOutside.title': "FeohLedger 外で行った支払いを記録",
-	'payments.recordOutside.intro': "自社の銀行または ERP からすでに仕入先に支払った場合に使用します。FeohLedger は支払いを記録し、請求書を支払済みにします。送金は行いません。",
+	'payments.recordOutside.intro': "自社の銀行または会計システムからすでに仕入先に支払った場合に使用します。FeohLedger は支払いを記録し、請求書を支払済みにします。送金は行いません。",
 	'payments.recordOutside.amountOwed': "支払額",
 	'payments.recordOutside.amountHint': "適用済みクレジットメモと、支払日時点で有効な承諾済みの早期支払割引を差し引いた支払額の全額が記録されます。一部支払いは記録できません。",
 	'payments.recordOutside.method': "支払方法",

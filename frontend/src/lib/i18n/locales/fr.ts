@@ -1284,7 +1284,7 @@ export const messages = {
 
 	// Vendors
 	'vendors.title': 'Fournisseurs',
-	'vendors.action.syncErp': "Synchroniser depuis l'ERP",
+	'vendors.action.syncErp': 'Synchroniser depuis le système comptable',
 	'vendors.action.syncing': 'Synchronisation…',
 	'vendors.action.connectErp': 'Connecter un système comptable',
 	'vendors.action.importCsv': 'Importer un CSV',
@@ -3141,7 +3141,7 @@ export const messages = {
 	// Chart of accounts (`/gl-accounts`)
 	'glAccounts.title': 'Plan comptable',
 	'glAccounts.action.new': '+ Nouveau compte',
-	'glAccounts.action.syncErp': 'Synchroniser depuis l\'ERP',
+	'glAccounts.action.syncErp': 'Synchroniser depuis le système comptable',
 	'glAccounts.action.syncing': 'Synchronisation…',
 	'glAccounts.search.placeholder': 'Rechercher un code ou un libellé...',
 	'glAccounts.search.aria': 'Rechercher dans le plan comptable',
@@ -3167,7 +3167,7 @@ export const messages = {
 	'glAccounts.empty.errored': 'Impossible de charger le plan comptable.',
 	'glAccounts.onboarding.heading': 'Pas encore de plan comptable',
 	'glAccounts.onboarding.description': 'Les comptes du grand livre sont ceux sur lesquels les lignes de facture, les dépenses et les demandes d\'achat sont imputées. Synchronisez-les depuis votre système comptable connecté, ou ajoutez-les ici un par un.',
-	'glAccounts.toast.syncFailed': 'La synchronisation ERP a échoué',
+	'glAccounts.toast.syncFailed': 'La synchronisation avec le système comptable a échoué',
 	'glAccounts.createModal.aria': 'Nouveau compte général',
 	'glAccounts.createModal.title': 'Nouveau compte général',
 	'glAccounts.createModal.create': 'Créer le compte',
@@ -3198,7 +3198,7 @@ export const messages = {
 
 	// Purchase Orders (routes/purchase-orders/+page.svelte)
 	'purchaseOrders.title': 'Bons de commande',
-	'purchaseOrders.action.syncErp': 'Synchroniser depuis l’ERP',
+	'purchaseOrders.action.syncErp': 'Synchroniser depuis le système comptable',
 	'purchaseOrders.action.syncing': 'Synchronisation…',
 	'purchaseOrders.search.placeholder': 'Rechercher un n° de bon de commande…',
 	'purchaseOrders.search.aria': 'Rechercher des bons de commande',
@@ -3226,7 +3226,7 @@ export const messages = {
 	'purchaseOrders.toast.loadFailed': 'Échec du chargement du bon de commande',
 	'purchaseOrders.toast.notFound': 'Bon de commande introuvable',
 	'purchaseOrders.modal.loadFailed': 'Impossible de charger ce bon de commande. Réessayez.',
-	'purchaseOrders.toast.syncFailed': 'Échec de la synchronisation ERP',
+	'purchaseOrders.toast.syncFailed': 'La synchronisation avec le système comptable a échoué',
 	'purchaseOrders.toast.unverifiable':
 		'L’ERP n’a pas pu confirmer le total de {n, plural, one {# commande existante} other {# commandes existantes}} — les factures qui {n, plural, one {la citent sont retenues} other {les citent sont retenues}} jusqu’à ce qu’une synchronisation le confirme',
 	'purchaseOrders.loadMore': 'Charger plus ({shown} sur {total})',
@@ -5467,11 +5467,11 @@ export const messages = {
 	'help.tip.furtherReading': 'Pour aller plus loin',
 
 	'payments.provider.external': "Payé en dehors de FeohLedger",
-	'payments.mode.recordOnlyBanner': "FeohLedger enregistre les paiements de votre organisation mais ne les envoie jamais. Payez les fournisseurs depuis votre banque ou votre ERP, puis enregistrez chaque paiement ici, ou créez un lot, téléchargez son fichier bancaire et enregistrez le lot comme payé.",
+	'payments.mode.recordOnlyBanner': "FeohLedger enregistre les paiements de votre organisation mais ne les envoie jamais. Payez les fournisseurs depuis votre banque ou votre système comptable, puis enregistrez chaque paiement ici, ou créez un lot, téléchargez son fichier bancaire et enregistrez le lot comme payé.",
 	'payments.recordOutside.action': "Enregistrer comme payée",
 	'payments.recordOutside.actionAria': "Enregistrer comme payée — facture {invoice}",
 	'payments.recordOutside.title': "Enregistrer un paiement effectué en dehors de FeohLedger",
-	'payments.recordOutside.intro': "Utilisez cette option lorsque vous avez déjà payé le fournisseur depuis votre propre banque ou votre ERP. FeohLedger enregistre le paiement et marque la facture comme payée. Aucun argent n'est envoyé.",
+	'payments.recordOutside.intro': "Utilisez cette option lorsque vous avez déjà payé le fournisseur depuis votre propre banque ou votre système comptable. FeohLedger enregistre le paiement et marque la facture comme payée. Aucun argent n'est envoyé.",
 	'payments.recordOutside.amountOwed': "Montant dû",
 	'payments.recordOutside.amountHint': "Le montant dû complet est enregistré, net des avoirs appliqués et de tout escompte accepté encore valable à la date de paiement. Les paiements partiels ne peuvent pas être enregistrés.",
 	'payments.recordOutside.method': "Mode de paiement",

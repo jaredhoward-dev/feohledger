@@ -21,7 +21,7 @@ export const PAYMENT_GUIDES: GuideMeta[] = [
 		id: 'pay-outside-feohledger',
 		title: 'Record payments made outside FeohLedger',
 		summary:
-			'Pay suppliers from your own bank or ERP and record the payments in FeohLedger: one invoice at a time, or a whole run through a NACHA bank file.',
+			'Pay suppliers from your own bank or accounting system and record the payments in FeohLedger: one invoice at a time, or a whole run through a NACHA bank file.',
 		kind: 'howto',
 		roles: ['admin', 'ap_manager', 'cfo'],
 		route: '/payments',

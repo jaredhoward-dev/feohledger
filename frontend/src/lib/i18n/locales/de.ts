@@ -22,7 +22,7 @@ export const messages = {
 	// Primary navigation — group children
 	'nav.purchaseOrders': 'Bestellungen',
 	'nav.goodsReceipts': 'Wareneingänge',
-	'nav.requisitions': 'Bedarfsanforderungen',
+	'nav.requisitions': 'Bestellanforderungen',
 	'nav.intake': 'Eingang',
 	'nav.catalogs': 'Kataloge',
 	'nav.budgets': 'Budgets',
@@ -1283,7 +1283,7 @@ export const messages = {
 
 	// Vendors
 	'vendors.title': 'Lieferanten',
-	'vendors.action.syncErp': 'Aus ERP synchronisieren',
+	'vendors.action.syncErp': 'Aus Buchhaltungssystem synchronisieren',
 	'vendors.action.syncing': 'Wird synchronisiert …',
 	'vendors.action.connectErp': 'Buchhaltungssystem verbinden',
 	'vendors.action.importCsv': 'CSV importieren',
@@ -3141,7 +3141,7 @@ export const messages = {
 	// Chart of accounts (`/gl-accounts`)
 	'glAccounts.title': 'Kontenplan',
 	'glAccounts.action.new': '+ Neues Konto',
-	'glAccounts.action.syncErp': 'Aus ERP synchronisieren',
+	'glAccounts.action.syncErp': 'Aus Buchhaltungssystem synchronisieren',
 	'glAccounts.action.syncing': 'Wird synchronisiert …',
 	'glAccounts.search.placeholder': 'Kontonummer oder Bezeichnung suchen...',
 	'glAccounts.search.aria': 'Kontenplan durchsuchen',
@@ -3166,8 +3166,8 @@ export const messages = {
 	'glAccounts.empty.filtered': 'Keine Konten entsprechen Ihren Filtern.',
 	'glAccounts.empty.errored': 'Der Kontenplan konnte nicht geladen werden.',
 	'glAccounts.onboarding.heading': 'Noch kein Kontenplan',
-	'glAccounts.onboarding.description': 'Sachkonten sind die Konten, auf die Rechnungspositionen, Ausgaben und Bedarfsanforderungen kontiert werden. Synchronisieren Sie sie aus Ihrem verbundenen Buchhaltungssystem oder legen Sie sie hier einzeln an.',
-	'glAccounts.toast.syncFailed': 'ERP-Synchronisierung fehlgeschlagen',
+	'glAccounts.onboarding.description': 'Sachkonten sind die Konten, auf die Rechnungspositionen, Ausgaben und Bestellanforderungen kontiert werden. Synchronisieren Sie sie aus Ihrem verbundenen Buchhaltungssystem oder legen Sie sie hier einzeln an.',
+	'glAccounts.toast.syncFailed': 'Synchronisierung mit dem Buchhaltungssystem fehlgeschlagen',
 	'glAccounts.createModal.aria': 'Neues Sachkonto',
 	'glAccounts.createModal.title': 'Neues Sachkonto',
 	'glAccounts.createModal.create': 'Konto anlegen',
@@ -3198,7 +3198,7 @@ export const messages = {
 
 	// Purchase Orders (routes/purchase-orders/+page.svelte)
 	'purchaseOrders.title': 'Bestellungen',
-	'purchaseOrders.action.syncErp': 'Aus ERP synchronisieren',
+	'purchaseOrders.action.syncErp': 'Aus Buchhaltungssystem synchronisieren',
 	'purchaseOrders.action.syncing': 'Synchronisiere…',
 	'purchaseOrders.search.placeholder': 'Bestellnummer suchen...',
 	'purchaseOrders.search.aria': 'Bestellungen suchen',
@@ -3226,7 +3226,7 @@ export const messages = {
 	'purchaseOrders.toast.loadFailed': 'Bestellung konnte nicht geladen werden',
 	'purchaseOrders.toast.notFound': 'Bestellung nicht gefunden',
 	'purchaseOrders.modal.loadFailed': 'Diese Bestellung konnte nicht geladen werden. Versuchen Sie es erneut.',
-	'purchaseOrders.toast.syncFailed': 'ERP-Synchronisierung fehlgeschlagen',
+	'purchaseOrders.toast.syncFailed': 'Synchronisierung mit dem Buchhaltungssystem fehlgeschlagen',
 	'purchaseOrders.toast.unverifiable':
 		'Das ERP konnte die Summe {n, plural, one {# bestehenden Bestellung} other {von # bestehenden Bestellungen}} nicht bestätigen — Rechnungen dazu werden zurückgehalten, bis eine Synchronisierung sie bestätigt',
 	'purchaseOrders.loadMore': 'Mehr laden ({shown} von {total})',
@@ -5468,11 +5468,11 @@ export const messages = {
 	'help.tip.furtherReading': 'Weiterlesen',
 
 	'payments.provider.external': "Außerhalb von FeohLedger bezahlt",
-	'payments.mode.recordOnlyBanner': "FeohLedger erfasst die Zahlungen Ihrer Organisation, versendet sie aber nie. Bezahlen Sie Lieferanten über Ihre Bank oder Ihr ERP und erfassen Sie jede Zahlung hier – oder erstellen Sie einen Lauf, laden Sie seine Bankdatei herunter und erfassen Sie den Lauf als bezahlt.",
+	'payments.mode.recordOnlyBanner': "FeohLedger erfasst die Zahlungen Ihrer Organisation, versendet sie aber nie. Bezahlen Sie Lieferanten über Ihre Bank oder Ihr Buchhaltungssystem und erfassen Sie jede Zahlung hier – oder erstellen Sie einen Lauf, laden Sie seine Bankdatei herunter und erfassen Sie den Lauf als bezahlt.",
 	'payments.recordOutside.action': "Als bezahlt erfassen",
 	'payments.recordOutside.actionAria': "Als bezahlt erfassen — Rechnung {invoice}",
 	'payments.recordOutside.title': "Außerhalb von FeohLedger geleistete Zahlung erfassen",
-	'payments.recordOutside.intro': "Verwenden Sie dies, wenn Sie den Lieferanten bereits über Ihre eigene Bank oder Ihr ERP bezahlt haben. FeohLedger erfasst die Zahlung und markiert die Rechnung als bezahlt. Es wird kein Geld versendet.",
+	'payments.recordOutside.intro': "Verwenden Sie dies, wenn Sie den Lieferanten bereits über Ihre eigene Bank oder Ihr Buchhaltungssystem bezahlt haben. FeohLedger erfasst die Zahlung und markiert die Rechnung als bezahlt. Es wird kein Geld versendet.",
 	'payments.recordOutside.amountOwed': "Offener Betrag",
 	'payments.recordOutside.amountHint': "Erfasst wird der volle offene Betrag, abzüglich angewendeter Gutschriften und eines angenommenen Skontos, das am Zahlungsdatum noch gilt. Teilzahlungen können nicht erfasst werden.",
 	'payments.recordOutside.method': "Zahlungsart",

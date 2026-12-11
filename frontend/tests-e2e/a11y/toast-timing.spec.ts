@@ -11,7 +11,7 @@ import { expect, test } from '../fixtures/helpers';
  * the bulk-action bar.
  *
  * Time is moved with Playwright's clock (`page.clock`), never a sleep. The
- * toasts come from /vendors' "Sync from ERP": the org's ERP is stubbed to the
+ * toasts come from /vendors' "Sync from accounting system": the org's ERP is stubbed to the
  * mock adapter (so the button is offered) and the sync endpoint is stubbed, so
  * nothing is written.
  */
@@ -45,7 +45,7 @@ test.describe('toast timing and focus', () => {
 		await offerSync(page, { status: 500, json: { detail: 'Sync exploded' } });
 		await page.goto('/vendors');
 
-		const sync = page.getByRole('button', { name: 'Sync from ERP' });
+		const sync = page.getByRole('button', { name: 'Sync from accounting system' });
 		await sync.click();
 		const toast = region(page).getByTestId('toast').filter({ hasText: 'Sync exploded' });
 		await expect(toast).toBeVisible();
@@ -77,7 +77,7 @@ test.describe('toast timing and focus', () => {
 			json: { created: 1, updated: 0, unchanged: 0 }
 		});
 		await page.goto('/vendors');
-		await page.getByRole('button', { name: 'Sync from ERP' }).click();
+		await page.getByRole('button', { name: 'Sync from accounting system' }).click();
 
 		const toast = region(page).getByTestId('toast').filter({ hasText: /Synced 1 new/ });
 		await expect(toast).toBeVisible();
@@ -94,7 +94,7 @@ test.describe('toast timing and focus', () => {
 		await page.clock.install();
 		await offerSync(page, { status: 200, json: { created: 1, updated: 0, unchanged: 0 } });
 		await page.goto('/vendors');
-		await page.getByRole('button', { name: 'Sync from ERP' }).click();
+		await page.getByRole('button', { name: 'Sync from accounting system' }).click();
 
 		const toast = region(page).getByTestId('toast').filter({ hasText: /Synced 1 new/ });
 		await toast.getByRole('button', { name: 'Dismiss' }).focus();
@@ -109,7 +109,7 @@ test.describe('toast timing and focus', () => {
 		const bar = page.getByRole('toolbar');
 		await expect(bar).toBeVisible();
 
-		await page.getByRole('button', { name: 'Sync from ERP' }).click();
+		await page.getByRole('button', { name: 'Sync from accounting system' }).click();
 		const toast = region(page).getByTestId('toast').filter({ hasText: 'Sync exploded' });
 		await expect(toast).toBeVisible();
 
@@ -426,7 +426,7 @@ test.describe('a toast inside an open dialog is reachable by keyboard', () => {
 	test('a toast already showing moves into a dialog opened after it', async ({ page }) => {
 		await offerSync(page, { status: 500, json: { detail: 'Sync exploded' } });
 		await page.goto('/vendors');
-		await page.getByRole('button', { name: 'Sync from ERP' }).click();
+		await page.getByRole('button', { name: 'Sync from accounting system' }).click();
 		const toast = region(page).getByTestId('toast').filter({ hasText: 'Sync exploded' });
 		await expect(toast).toBeVisible();
 
