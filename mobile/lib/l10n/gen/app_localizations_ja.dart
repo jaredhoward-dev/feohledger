@@ -3814,12 +3814,12 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String exceptionDescriptionErpPaymentWritebackFailed(String erp) {
-    return '$erp はこの請求書の支払いを記録しなかったため、資金は支払済みにもかかわらず、ERP では請求書が未払いのまま表示されています。原因を解消してから、「支払い」でこの支払いの支払実行にある「ERP連携を再実行」を使用してください。';
+    return '$erp はこの請求書の支払いを記録しなかったため、資金は支払済みにもかかわらず、ERP では請求書が未払いのまま表示されています。原因を解消してから、「支払い」でこの支払いの支払実行にある「会計システムへの記録を再実行」を使用してください。';
   }
 
   @override
   String get exceptionDescriptionErpPaymentWritebackFailedUnnamed =>
-      'ご利用の ERP はこの請求書の支払いを記録しなかったため、資金は支払済みにもかかわらず、ERP では請求書が未払いのまま表示されています。原因を解消してから、「支払い」でこの支払いの支払実行にある「ERP連携を再実行」を使用してください。';
+      'ご利用の ERP はこの請求書の支払いを記録しなかったため、資金は支払済みにもかかわらず、ERP では請求書が未払いのまま表示されています。原因を解消してから、「支払い」でこの支払いの支払実行にある「会計システムへの記録を再実行」を使用してください。';
 
   @override
   String exceptionDescriptionErpPaymentWritebackUnconfirmed(
@@ -3914,7 +3914,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpSyncBackFailed =>
-      'この請求書の支払いは決済されましたが、FeohLedger が記録を完了できなかったため、資金は出金済みにもかかわらず請求書は「支払済み」になっていません。自動では再試行されません。「支払い」でこの支払いの支払実行にある「ERP連携を再実行」を使用してください。';
+      'この請求書の支払いは決済されましたが、FeohLedger が記録を完了できなかったため、資金は出金済みにもかかわらず請求書は「支払済み」になっていません。自動では再試行されません。「支払い」でこの支払いの支払実行にある「会計システムへの記録を再実行」を使用してください。';
 
   @override
   String exceptionDescriptionExtractionFailed(String errorClass) {

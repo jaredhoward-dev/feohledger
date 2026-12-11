@@ -9,7 +9,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'Every invoice that is approved (or already posted to your ERP) and not yet paid appears on the {ui:payments.tab.queue} tab of [[page:/payments]], soonest due date first. Overdue invoices are highlighted, and invoices with an early-payment discount show what you save by paying before the discount date.'
+				text: 'Every invoice that is approved (or already posted to your accounting system) and not yet paid appears on the {ui:payments.tab.queue} tab of [[page:/payments]], soonest due date first. Overdue invoices are highlighted, and invoices with an early-payment discount show what you save by paying before the discount date.'
 			},
 			{
 				type: 'steps',
@@ -106,14 +106,14 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'After execution each payment moves through {ui:payments.status.submitted} and {ui:payments.status.processing} to {ui:payments.status.completed}. A payment is only marked {ui:payments.status.completed} when the payment processor confirms it. FeohLedger never assumes money moved. The invoice shows {ui:invoices.status.paymentScheduled} and moves to {ui:invoices.status.paid} when its payment settles. If you have an ERP connected, the payment is also sent to the ERP at that point.'
+				text: 'After execution each payment moves through {ui:payments.status.submitted} and {ui:payments.status.processing} to {ui:payments.status.completed}. A payment is only marked {ui:payments.status.completed} when the payment processor confirms it. FeohLedger never assumes money moved. The invoice shows {ui:invoices.status.paymentScheduled} and moves to {ui:invoices.status.paid} when its payment settles. If you have an accounting system connected, the payment is also sent to it at that point.'
 			},
 			{
 				type: 'list',
 				items: [
 					'**Some payments failed.** The run shows {ui:paymentRuns.status.partial} or {ui:paymentRuns.status.failed}, and each failed payment shows why. Open the run and click {ui:paymentRuns.runDetail.retryFailed}, then {ui:paymentRuns.runDetail.confirmRetryFailed}. Only a payment that provably never reached the processor is sent again. A payment that might have gone through is skipped for a person to check with the processor, so a retry can\'t pay twice. The run says which payments were skipped and why. The button is turned off, with the reason beside it, if you created the run, if it is still waiting for CFO sign-off, or if every failure needs checking first.',
 					'**The processor settled less than you authorized.** The invoice stays at {ui:invoices.status.paymentScheduled}. Once you have agreed the shortfall with the vendor, {ui:payments.history.settlementAccept} on the {ui:payments.tab.history} tab releases it to {ui:invoices.status.paid}. A settled amount that differs from what you authorized also raises a fraud flag.',
-					'**An invoice is stuck at Payment Scheduled after the money moved.** {ui:payments.runs.erpSync} on the {ui:payments.tab.runs} tab runs the sync-back again. It doesn\'t move any money, and it\'s safe to repeat.'
+					'**An invoice is stuck at Payment Scheduled after the money moved.** {ui:payments.runs.erpSync} on the {ui:payments.tab.runs} tab runs the sync-back again. It doesn\'t move any money, and it\'s safe to repeat. Beside each run\'s status, {ui:payments.runs.recorded.all} says every settled payment reached your accounting system; otherwise the line counts how many did.'
 				]
 			}
 		]

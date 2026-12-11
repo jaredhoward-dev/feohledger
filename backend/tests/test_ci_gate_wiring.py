@@ -111,3 +111,42 @@ def test_no_other_workflow_runs_on_pull_requests():
     assert outside == set(PR_WORKFLOWS_OUTSIDE_THE_GATE), outside ^ set(
         PR_WORKFLOWS_OUTSIDE_THE_GATE
     )
+
+
+# --- the e2e shard split and the nightly live contract check ---------------
+#
+# Two settings a reader cannot check by eye. `PWTEST_SHARD_WEIGHTS` must hold
+# exactly one weight per Playwright shard or every shard throws before a test
+# runs (decisions §775). The nightly workflow must pass `--require-real`, or a
+# missing key resolves platform extraction to the `mock` adapter and the check
+# passes on fabricated fields, the one outcome it exists to refuse (§776).
+
+
+def _e2e_job(ci: dict) -> dict:
+    return ci["jobs"]["e2e"]
+
+
+def test_e2e_shard_weights_match_the_shard_count():
+    job = _e2e_job(_load(WORKFLOWS / "ci.yml"))
+    shards = job["strategy"]["matrix"]["shard"]
+    run_step = next(s for s in job["steps"] if "--shard=" in str(s.get("run", "")))
+    weights = run_step["env"]["PWTEST_SHARD_WEIGHTS"].split(":")
+    assert len(weights) == len(shards), (len(weights), len(shards))
+    assert all(w.isdigit() and int(w) > 0 for w in weights), weights
+    assert f"--shard=${{{{ matrix.shard }}}}/{len(shards)}" in run_step["run"]
+
+
+def test_live_contracts_requires_a_real_read_and_elevates_only_its_job():
+    wf = _load(WORKFLOWS / "live-contracts.yml")
+    assert set(_triggers(wf)) <= {"schedule", "workflow_dispatch"}, _triggers(wf)
+    assert wf["permissions"] == {"contents": "read"}
+    (job,) = wf["jobs"].values()
+    assert job["permissions"]["issues"] == "write"
+    assert "timeout-minutes" in job
+    smoke = next(s for s in job["steps"] if s.get("id") == "smoke")
+    assert "--require-real" in smoke["run"]
+    # The key's VALUE reaches that one step and nothing else; the presence
+    # step before it reads only a `!= ''` boolean.
+    value = "${{ secrets.LIVE_CONTRACTS_ANTHROPIC_API_KEY }}"
+    holders = [s for s in job["steps"] if value in (s.get("env") or {}).values()]
+    assert holders == [smoke], [s.get("name") for s in holders]

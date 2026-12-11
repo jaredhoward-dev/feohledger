@@ -1,0 +1,182 @@
+name: Live provider contracts
+
+# Nightly contract check against the REAL Claude API (decisions §776, issue
+# #835 item 4). CI runs every provider as its `mock` adapter (guard rail 7) and
+# the only real-provider check is the post-deploy extraction smoke (§699), so a
+# change on Anthropic's side between releases went unnoticed until the next
+# deploy. This runs that same smoke, `backend/scripts/smoke_extraction.py`,
+# every night with the platform-mode `claude_vision` adapter: two synthetic
+# invoices (an invented vendor, no person) read through the path an upload
+# takes, nothing written, a few cents on the platform's Anthropic workspace.
+#
+# It fails CLOSED three ways: the secret-presence step fails the job before the
+# script runs when the repository secret is missing; the pinned provider makes
+# a missing key a `ClaudeNotConfigured` failure; and `--require-real` makes a
+# `mock` resolution a failure even in the `development` environment the script
+# runs in here (no database, no Redis; a `production` environment refuses to
+# boot without its deployed secrets), so a later edit that drops the pin still
+# cannot pass on the fixture reader. On failure it opens or updates one tracking issue with
+# the script's diagnosis (already scrubbed: no key, UUIDs masked).
+#
+# The QuickBooks half of #835 item 4 (`pnpm test:erp:qbo-live`,
+# backend/tests/test_qbo_live_contract.py) is NOT here. It is read-only against
+# a sandbox company, but it reads the company through a tenant row: it needs a
+# Postgres with a seeded tenant whose ERP connection holds Intuit OAuth tokens
+# (a refresh token that Intuit rotates on every refresh, so a static repository
+# secret goes stale after the first run), an Intuit development app's client id
+# and secret, and bills paid by hand in that company. Running it nightly needs
+# either (a) a service job with Postgres, a tenant seed step, and the rotating
+# refresh token kept somewhere the job can write back to (not a repository
+# secret), or (b) a recorded-replay check against the shapes already captured
+# in tools/fake-erp/fixtures/qbo_recorded/, which is not a live check at all.
+# Decide before building; see backend/docs/ai-extraction.md § Nightly live
+# contract check.
+on:
+  schedule:
+    # 04:23 UTC daily — after the day's merges and before the operator's
+    # morning, so a red result is in the inbox when the day starts; off the
+    # top of the hour because GitHub's scheduler queues (and drops) runs that
+    # all ask for :00.
+    - cron: '23 4 * * *'
+  workflow_dispatch:
+
+# Read-only at the top; the one job that opens and updates the tracking issue
+# elevates to `issues: write` itself.
+permissions:
+  contents: read
+
+concurrency:
+  group: live-contracts
+  cancel-in-progress: false
+
+jobs:
+  claude-extraction:
+    name: Claude extraction contract
+    runs-on: ubuntu-latest
+    timeout-minutes: 15 # install ~1 min; two reads, each inside the script's own 300 s budget
+    permissions:
+      contents: read
+      issues: write # open / update / close the `live-contracts` issue
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          # Match backend/Dockerfile — the same interpreter the deployed smoke runs on.
+          python-version: '3.14'
+          cache: pip
+          cache-dependency-path: backend/requirements-dev.lock
+
+      - name: Install dependencies
+        # Hash-pinned install (Scorecard PinnedDependencies) — the same lock as
+        # ci.yml's backend jobs; see backend-test there for the full rationale.
+        run: python -m pip install --require-hashes -r requirements-dev.lock
+
+      - name: Require the platform key secret
+        # Presence only: `-z` never prints the value. Without this the script
+        # would still fail (`--require-real` refuses the `mock` fallback), but
+        # with a message about FEOH_ANTHROPIC_API_KEY, not about the repository
+        # secret the operator has to create.
+        env:
+          KEY_PRESENT: ${{ secrets.LIVE_CONTRACTS_ANTHROPIC_API_KEY != '' }}
+        run: |
+          if [ "$KEY_PRESENT" != "true" ]; then
+            echo "::error title=live-contracts secret missing::Repository secret LIVE_CONTRACTS_ANTHROPIC_API_KEY is not set. Owner step: create it from the platform's Anthropic workspace key (backend/docs/ai-extraction.md § Nightly live contract check). This check never passes on the mock adapter."
+            exit 1
+          fi
+
+      - name: Read the smoke fixtures through the real Claude API
+        id: smoke
+        # The key reaches ONLY this step, as the env var the script's config
+        # reads; `settings` needs nothing else to construct in `development`,
+        # and the script opens no database or Redis connection. The provider
+        # is pinned so a resolution to anything else is reported, not derived.
+        env:
+          FEOH_ENVIRONMENT: development
+          FEOH_EXTRACTION_PROVIDER: claude_vision
+          FEOH_ANTHROPIC_API_KEY: ${{ secrets.LIVE_CONTRACTS_ANTHROPIC_API_KEY }}
+        run: |
+          set +e
+          python scripts/smoke_extraction.py --require-real 2>&1 | tee smoke.log
+          code=${PIPESTATUS[0]}
+          echo "exit_code=$code" >> "$GITHUB_OUTPUT"
+          if [ "$code" != "0" ]; then
+            echo "::error title=Claude extraction contract failed::smoke_extraction.py exited $code; diagnosis above and in the tracking issue."
+          fi
+          exit "$code"
+
+      - name: Open or update tracking issue on failure
+        if: failure() && steps.smoke.outputs.exit_code != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TRACKING_TITLE: "live contracts: real Claude extraction failed"
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          gh label create live-contracts --repo "$REPO" \
+            --color FBCA04 \
+            --description "Findings from the nightly live provider contract check" \
+            2>/dev/null || true
+
+          {
+            echo "## Nightly live contract check: real Claude extraction failed"
+            echo ""
+            echo "Run: $RUN_URL"
+            echo ""
+            echo "The smoke script's own lines (it scrubs the key and masks UUIDs; the rest of the job output stays in the run):"
+            echo ""
+            echo '```text'
+            # Only what the script itself prints: its 'extraction smoke' lines
+            # and the two-space-indented problem and diagnosis lines under
+            # them. A traceback's frames ('  File "..."', four-space source
+            # lines) and any library warning on stderr are not scrubbed and
+            # this issue is public, so they stay in the run log, linked above.
+            { grep -E '^(extraction smoke|  [^ ])' smoke.log | grep -Ev '^  File "' || true; } | head -c 20000
+            echo ""
+            echo '```'
+            echo ""
+            echo "What to do: \`backend/docs/ai-extraction.md\` § Nightly live contract check."
+          } > issue-body.md
+
+          # Match only this workflow's own tracking issue: humans apply the
+          # label too. Only the workflow token can author as
+          # github-actions[bot], and the exact title pins it to this workflow.
+          existing=$(gh issue list --repo "$REPO" --state open \
+            --label live-contracts --author app/github-actions \
+            --json number,title,author \
+            --jq "[.[] | select(.author.login == \"app/github-actions\" or .author.login == \"github-actions[bot]\" or .author.login == \"github-actions\") | select(.title == env.TRACKING_TITLE)] | .[0].number // empty")
+
+          if [ -n "$existing" ]; then
+            gh issue edit "$existing" --repo "$REPO" --body-file issue-body.md
+            gh issue comment "$existing" --repo "$REPO" \
+              --body "Failed again on $(date -u +%Y-%m-%d). Run: $RUN_URL"
+          else
+            gh issue create --repo "$REPO" \
+              --title "$TRACKING_TITLE" \
+              --body-file issue-body.md \
+              --label live-contracts
+          fi
+
+      - name: Close tracking issue on a passing run
+        if: success()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          TRACKING_TITLE: "live contracts: real Claude extraction failed"
+        run: |
+          set -euo pipefail
+          existing=$(gh issue list --repo "$REPO" --state open \
+            --label live-contracts --author app/github-actions \
+            --json number,title,author \
+            --jq "[.[] | select(.author.login == \"app/github-actions\" or .author.login == \"github-actions[bot]\" or .author.login == \"github-actions\") | select(.title == env.TRACKING_TITLE)] | .[0].number // empty")
+          if [ -n "$existing" ]; then
+            gh issue close "$existing" --repo "$REPO" \
+              --comment "Passed on $(date -u +%Y-%m-%d) — closing automatically."
+          fi

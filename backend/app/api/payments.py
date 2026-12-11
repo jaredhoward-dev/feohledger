@@ -45,6 +45,7 @@ from app.api.sorting import SortParams, resolve_order_by, sort_params
 from app.models.credit_memo import CreditMemo
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
+from app.models.invoice_status import SETTLED_STATUSES
 from app.models.organization import Organization
 from app.models.payment import (
     LIVE_PAYMENT_TERMINAL_STATUSES,
@@ -184,9 +185,11 @@ from app.services.payment_settlement_record import (
     record_completion,
 )
 from app.services.provider_credentials import (
+    block_settings,
     org_adapter_config,
     provider_config,
     settings_with_secrets,
+    strip_secrets,
 )
 from app.services.webhook_unseal_budget import record_unverified_unseal, unseal_budget_open
 from app.services.workflow_engine import (
@@ -466,6 +469,15 @@ async def _get_scoped_run(
 # picked (mirrors the pre-existing `created_at, id` default order below).
 PAYMENT_SORTABLE_COLUMNS: dict[str, object] = {
     "created_at": Payment.created_at,
+    # The History tab's one date column (decisions §777): the day a payment
+    # was PAID once it settled, else the day it was created. Keyed on the
+    # STATUS, not on `completed_at` being set: failed, refused, voided and
+    # card-minted legs carry a `completed_at` too (`models/payment.py`), and
+    # none of those is a paid day. One expression, so header, cell and sort agree.
+    "date": case(
+        (Payment.status == PaymentStatus.completed.value, Payment.completed_at),
+        else_=Payment.created_at,
+    ),
     "amount": Payment.amount,
     "status": Payment.status,
     "method": Payment.method,
@@ -4074,6 +4086,136 @@ async def _active_run_payment_statuses(
     return per_run
 
 
+async def _run_recorded_counts(
+    db: AsyncSession, run_ids: list[uuid.UUID], *, realm: str
+) -> dict[uuid.UUID, tuple[int, int]]:
+    """Per run, ``(recorded, recordable)`` — in ONE grouped query — for a
+    tenant whose accounting-system adapter writes payments back (the caller
+    has established that; decisions §777, amending §675).
+
+    ``recordable``: the run's ACTIVE settled (`completed`) payments FeohLedger
+    itself made whose invoice has a bill in the connected company to attach
+    the payment to — the same test ``erp_payment_writeback.bill_for_writeback``
+    applies (an `erp_reference` that is not `UNKNOWN`, posted in ``realm``).
+    A payment recorded as paid OUTSIDE FeohLedger (`provider ==
+    EXTERNAL_PAYMENT_PROVIDER`) is excluded: the sync-back never pushes it.
+    A direct-schedule invoice with no bill is excluded: there is nothing in
+    the books for the payment to reach.
+
+    ``recorded``: those whose invoice is `paid` / `done` AND carries no open or
+    escalated `erp_reconciliation` flag of the three kinds the write-back
+    leaves behind when it did NOT reach the books — refused or failed
+    (`erp_payment_writeback_failed`), the sync leg itself failed
+    (`erp_sync_back_failed`), or deferred behind a suspended credential
+    (`erp_payment_writeback_deferred`). `paid` alone is not evidence: it is
+    committed before the write-back is attempted (§675); the absence of the
+    flag the write-back raises on failure is the stored signal that it did.
+    Same superseded-attempt exclusion as ``_active_run_payment_statuses``.
+    """
+    from app.models.workflow import WorkflowInstance
+    from app.services.external_payment import EXTERNAL_PAYMENT_PROVIDER
+    from app.services.invoice_warning_catalog import ERP_UNNAMED_SUFFIX, EXCEPTION_PREFIX
+    from app.services.payment_erp_sync import ERP_SYNC_FAILURE_EXCEPTION_TYPE
+
+    # Stored as `description_code`: the catalogue's `exception.` namespace, and
+    # the `_unnamed` twin a tenant whose ERP has no product name gets.
+    not_in_books_codes = tuple(
+        EXCEPTION_PREFIX + name + suffix
+        for name in NOT_IN_BOOKS_FLAG_CODES
+        for suffix in ("", ERP_UNNAMED_SUFFIX)
+    )
+
+    counts: dict[uuid.UUID, tuple[int, int]] = {rid: (0, 0) for rid in run_ids}
+    if not run_ids:
+        return counts
+    superseded_q = select(Payment.retry_of_payment_id).where(
+        Payment.payment_run_id.in_(run_ids),
+        Payment.retry_of_payment_id.isnot(None),
+    )
+    bill_ref = WorkflowInstance.state_data["erp_reference"].as_string()
+    has_bill = exists(
+        select(1).where(
+            WorkflowInstance.invoice_id == Invoice.id,
+            bill_ref.isnot(None),
+            bill_ref != "",
+            bill_ref != "UNKNOWN",
+            WorkflowInstance.state_data["erp_realm"].as_string() == realm,
+        )
+    )
+    not_in_books = exists(
+        select(1).where(
+            APException.invoice_id == Invoice.id,
+            APException.exception_type == ERP_SYNC_FAILURE_EXCEPTION_TYPE,
+            APException.status.in_(("open", "escalated")),
+            APException.description_code.in_(not_in_books_codes),
+        )
+    )
+    recordable_count = func.count().filter(has_bill)
+    recorded_count = func.count().filter(
+        has_bill,
+        Invoice.status.in_([s.value for s in SETTLED_STATUSES]),
+        not_(not_in_books),
+    )
+    rows = await db.execute(
+        select(Payment.payment_run_id, recorded_count, recordable_count)
+        .join(Invoice, Payment.invoice_id == Invoice.id)
+        .where(
+            Payment.payment_run_id.in_(run_ids),
+            Payment.id.notin_(superseded_q),
+            Payment.status == PaymentStatus.completed.value,
+            or_(Payment.provider.is_(None), Payment.provider != EXTERNAL_PAYMENT_PROVIDER),
+        )
+        .group_by(Payment.payment_run_id)
+    )
+    for pay_run_id, recorded, recordable in rows.all():
+        counts[pay_run_id] = (int(recorded), int(recordable))
+    return counts
+
+
+# The `erp_reconciliation` flags (bare catalogue names) that say a settled
+# payment did NOT reach the accounting system although its invoice reads
+# `paid` (decisions §675, §777): the write-back refused or failed, the sync
+# leg failed, or the write-back is deferred behind a suspended credential.
+# `_run_recorded_counts` reads them as stored `description_code`s.
+NOT_IN_BOOKS_FLAG_CODES: tuple[str, ...] = (
+    "erp_payment_writeback_failed",
+    "erp_sync_back_failed",
+    "erp_payment_writeback_deferred",
+)
+
+
+async def _accounting_system_realm(org: Organization) -> str | None:
+    """The connected company a run's payments can be shown as recorded in, or
+    ``None`` when "recorded in accounting system" can be true of nothing here:
+    no `settings.erp` block; an adapter that does not write payments back
+    (`reports_status_back` False — mock, Merge.dev, Business Central…); no
+    connected company; or a suspended credential, under which every write-back
+    is deferred (§703). Built from the PUBLIC configuration only, as the
+    sync-back's own suspended path does — no secret is opened to answer a list.
+    An adapter type nothing here can build reads as "not reporting"."""
+    from app.services import config_suspension
+    from app.services.erp_adapters import get_erp_adapter
+    from app.services.erp_adapters.base import reports_status_back
+    from app.services.erp_payment_writeback import connection_realm
+
+    public = block_settings(org.settings, "erp")
+    if not isinstance(public, dict) or not public:
+        return None
+    erp_config = dict(strip_secrets("erp", public))
+    try:
+        adapter = get_erp_adapter(erp_config)
+    except Exception:  # noqa: BLE001 — fail closed: an unbuildable adapter reports nothing
+        return None
+    if not reports_status_back(adapter):
+        return None
+    realm = connection_realm(erp_config)
+    if realm is None:
+        return None
+    if await config_suspension.credential_suspended(org.id, "erp"):
+        return None
+    return realm
+
+
 @router.get("/runs/", response_model=PaymentRunListResponse)
 async def list_payment_runs(
     pagination: PaginationParams = Depends(pagination_params),
@@ -4088,6 +4230,7 @@ async def list_payment_runs(
     # granted, AP_CLERK excluded either way.
     user: User = Depends(require_permission(PERM_PAYMENT_EXECUTE, PERM_PAYMENT_RECORD_EXTERNAL)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
+    org: Organization = Depends(get_tenant),
 ):
     query = apply_entity_scope(select(PaymentRun), PaymentRun, entity_id)
 
@@ -4118,6 +4261,12 @@ async def list_payment_runs(
     # list — "3 of 12 failed" instead of a bare status word.
     run_ids = [run.id for run in runs]
     per_run = await _active_run_payment_statuses(db, run_ids)
+    # Whether "recorded in accounting system" can be true of anything here —
+    # an adapter that writes payments back, a connected company, a live
+    # credential (`_accounting_system_realm`). Otherwise `payments_recorded`
+    # is reported as unknown (`None`), never as a count (decisions §675, §777).
+    realm = await _accounting_system_realm(org)
+    recorded = await _run_recorded_counts(db, run_ids, realm=realm) if realm is not None else {}
 
     # The currency each `total_amount` is denominated in, resolved in one more
     # grouped query rather than folded into the rollup above — the rollup
@@ -4145,6 +4294,8 @@ async def list_payment_runs(
                     in_flight=rollup.in_flight,
                     pending=rollup.pending,
                     held=rollup.held,
+                    recorded=recorded[run.id][0] if run.id in recorded else None,
+                    recordable=recorded.get(run.id, (0, 0))[1],
                     currency=currencies.get(run.id),
                 ).model_dump(),
                 # What `POST /runs/{id}/sync-erp` would answer the caller: its

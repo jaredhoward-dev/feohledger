@@ -48,7 +48,7 @@ export const START_GUIDES: GuideMeta[] = [
 		id: 'start-admin',
 		title: 'Setting up your organization',
 		summary:
-			'Set up a new FeohLedger organization in a sensible order, from company details and entities to users, sign-in security, ERP, workflows and vendors.',
+			'Set up a new FeohLedger organization in a sensible order, from company details and entities to users, sign-in security, your accounting system, workflows and vendors.',
 		kind: 'start',
 		roles: ['admin'],
 		route: '/organization',

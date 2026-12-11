@@ -246,7 +246,7 @@ export const enRefusal = {
 	'refusal.rateLimitedMinutes': "Too many attempts. Wait {n, plural, one {# minute} other {# minutes}} and try again.",
 	'refusal.rateLimitedHours': "Too many attempts. Wait {n, plural, one {# hour} other {# hours}} and try again.",
 	// No-rail pilot (issue #517): record-only mode, paying outside FeohLedger, NACHA bank file
-	'refusal.paymentsRecordOnly': "FeohLedger does not send payments for this organization. Pay the supplier from your bank or ERP, then record the payment as paid outside FeohLedger.",
+	'refusal.paymentsRecordOnly': "FeohLedger does not send payments for this organization. Pay the supplier from your bank or accounting system, then record the payment as paid outside FeohLedger.",
 	'refusal.planFeatureRequired': "{feature} is not included in your plan. It is available on the {plan} plan — upgrade under Settings → Subscription to use it.",
 	'refusal.externalPaymentForInvoice': "Invoice {invoice}: {reason}",
 	'refusal.externalPaymentNotPayable': "Only an approved invoice that has not been paid can be recorded as paid (this one is {status}).",

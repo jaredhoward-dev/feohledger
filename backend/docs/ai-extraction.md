@@ -830,6 +830,55 @@ the `mock` adapter (path exercised, values unchecked); your own
 `mock` fails it. `--write-fixtures` redraws the two files from the script's
 constants; `tests/test_smoke_extraction.py` checks the PDF still prints them.
 
+### Nightly live contract check
+
+The same script runs every night in CI, `.github/workflows/live-contracts.yml`
+(`schedule` at 04:23 UTC plus `workflow_dispatch`; decisions §776, issue #835
+item 4), so a change on Anthropic's side between releases is found the next
+morning rather than at the next deploy. The job installs the backend from
+`requirements-dev.lock` and runs `python scripts/smoke_extraction.py
+--require-real` with `FEOH_ENVIRONMENT=development`,
+`FEOH_EXTRACTION_PROVIDER=claude_vision` and `FEOH_ANTHROPIC_API_KEY` from the
+repository secret `LIVE_CONTRACTS_ANTHROPIC_API_KEY`, passed to that one step
+only; no database or Redis is started and the script opens neither. `settings`
+needs nothing else to construct in `development`, and a `production`
+environment would refuse to boot without its deployed secrets, which is why
+the flag exists: `--require-real` makes a `mock` resolution a failure in any
+environment, so even with the provider pin edited away a missing key cannot
+pass on the fixture reader (pinned, a missing key fails as
+`ClaudeNotConfigured`, with the same diagnosis). A step before
+the script fails the job with an `::error::` naming the secret when it is not
+set (presence only; the value is never echoed).
+
+On failure the job opens, or updates, one issue labelled `live-contracts`
+titled `live contracts: real Claude extraction failed`, carrying only the
+script's own lines (its `extraction smoke` lines and the indented problem and
+diagnosis lines under them; the key scrubbed and UUIDs masked by the script
+itself). A traceback's frames or a library warning on stderr are not scrubbed
+and the issue is public, so they stay in the linked run log. The next passing run closes it. The same triage as § Extraction smoke in
+`deploy/README.md`: a 400 is a request-shape change to fix forward; a 401 / 403
+or spend-limit message is the key or the workspace; a 429 / 529 is the
+provider, and the next night answers it.
+
+**Owner step.** Create the repository secret `LIVE_CONTRACTS_ANTHROPIC_API_KEY`
+(Settings → Secrets and variables → Actions) from the platform's Anthropic
+workspace key, the same workspace the deployed `FEOH_ANTHROPIC_API_KEY` draws
+on, named and recorded per the estate's vendor-accounts doc; two reads a night
+cost that workspace a few cents. Until it exists every run fails on the
+presence step, by design.
+
+**The QuickBooks half is not here.** `pnpm test:erp:qbo-live`
+(`backend/docs/erp-integration.md` § Live QuickBooks contract check) is
+read-only against a sandbox company, but it reads the company through a tenant
+row: it needs a Postgres with a seeded tenant whose ERP connection holds Intuit
+OAuth tokens, an Intuit development app's client id and secret, and bills paid
+by hand in that company. Intuit rotates the refresh token on every refresh, so
+a static repository secret goes stale after the first run. Running it nightly
+means either a service job with Postgres, a tenant seed step and the rotating
+token kept somewhere the job can write back to, or a recorded-replay check
+against `tools/fake-erp/fixtures/qbo_recorded/`, which is not a live check.
+The next round decides; nothing of it is half-built.
+
 ### Retries: bounded, inside the read's one budget
 
 A transient failure is retried (decisions §638, amended): a 429, a 529

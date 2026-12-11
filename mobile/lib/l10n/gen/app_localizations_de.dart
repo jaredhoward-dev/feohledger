@@ -4000,12 +4000,12 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String exceptionDescriptionErpPaymentWritebackFailed(String erp) {
-    return '$erp hat die Zahlung dieser Rechnung nicht erfasst, daher wird die Rechnung dort weiterhin als unbezahlt angezeigt, obwohl das Geld gezahlt wurde. Beheben Sie die Ursache und verwenden Sie dann „ERP-Abgleich wiederholen“ beim Zahlungslauf dieser Zahlung unter Zahlungen.';
+    return '$erp hat die Zahlung dieser Rechnung nicht erfasst, daher wird die Rechnung dort weiterhin als unbezahlt angezeigt, obwohl das Geld gezahlt wurde. Beheben Sie die Ursache und verwenden Sie dann „Verbuchung im Buchhaltungssystem wiederholen“ beim Zahlungslauf dieser Zahlung unter Zahlungen.';
   }
 
   @override
   String get exceptionDescriptionErpPaymentWritebackFailedUnnamed =>
-      'Ihr ERP hat die Zahlung dieser Rechnung nicht erfasst, daher wird die Rechnung dort weiterhin als unbezahlt angezeigt, obwohl das Geld gezahlt wurde. Beheben Sie die Ursache und verwenden Sie dann „ERP-Abgleich wiederholen“ beim Zahlungslauf dieser Zahlung unter Zahlungen.';
+      'Ihr ERP hat die Zahlung dieser Rechnung nicht erfasst, daher wird die Rechnung dort weiterhin als unbezahlt angezeigt, obwohl das Geld gezahlt wurde. Beheben Sie die Ursache und verwenden Sie dann „Verbuchung im Buchhaltungssystem wiederholen“ beim Zahlungslauf dieser Zahlung unter Zahlungen.';
 
   @override
   String exceptionDescriptionErpPaymentWritebackUnconfirmed(
@@ -4100,7 +4100,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpSyncBackFailed =>
-      'Die Zahlung dieser Rechnung wurde abgewickelt, aber FeohLedger konnte die Erfassung nicht abschließen, daher steht die Rechnung noch nicht auf „Bezahlt“, obwohl das Geld geflossen ist. Nichts wiederholt dies automatisch: Verwenden Sie „ERP-Abgleich wiederholen“ beim Zahlungslauf dieser Zahlung unter Zahlungen.';
+      'Die Zahlung dieser Rechnung wurde abgewickelt, aber FeohLedger konnte die Erfassung nicht abschließen, daher steht die Rechnung noch nicht auf „Bezahlt“, obwohl das Geld geflossen ist. Nichts wiederholt dies automatisch: Verwenden Sie „Verbuchung im Buchhaltungssystem wiederholen“ beim Zahlungslauf dieser Zahlung unter Zahlungen.';
 
   @override
   String exceptionDescriptionExtractionFailed(String errorClass) {

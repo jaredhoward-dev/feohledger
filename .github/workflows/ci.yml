@@ -1134,6 +1134,27 @@ jobs:
           # math; the short version: shards do the parallelism,
           # workers do not.
           PLAYWRIGHT_WORKERS: "1"
+          # How much of the suite each shard takes. `--shard=N/14` cuts the
+          # file list (one test group per spec file under `fullyParallel:
+          # false`), in path order, into 14 CONTIGUOUS slices holding equal
+          # numbers of tests (playwright 1.65.1, `filterForShard` in
+          # lib/runner/index.js) — equal counts, not equal time. Path order
+          # puts `a11y/` and `admin/` first, and an axe scan costs several
+          # ordinary tests, so on run 48726568964 (main, 2026-12-11) the
+          # Playwright step ranged from 160 s (shard 6) to 390 s (shard 1)
+          # against a 251 s mean: shard 1 alone set the e2e wall time, 2.3
+          # minutes past the mean. These colon-separated weights (the only
+          # knob the runner offers) size each slice in proportion, first
+          # order: round(10000 / that run's seconds for the shard), so a
+          # slow region gets fewer tests and a fast one more. Expected:
+          # every shard near the 251 s mean, so the slowest shard — and the
+          # CI gate — finishes about 2 minutes earlier. The boundaries move
+          # when weights change, exactly as they move whenever a spec file is
+          # added, so a test that only passed because of its neighbour shows
+          # up here as the bug it is, not as a reason to revert. Refit the
+          # list from the Playwright step's durations whenever one shard
+          # drifts past about 1.5× the mean; it must hold 14 numbers.
+          PWTEST_SHARD_WEIGHTS: "26:47:31:41:45:63:40:32:50:45:42:44:44:36"
         # Inline the Playwright invocation rather than calling
         # `pnpm test:e2e` so the `--shard=N/14` flag flows through.
         run: pnpm exec playwright test --config=tests-e2e/playwright.config.ts --shard=${{ matrix.shard }}/14

@@ -6,6 +6,7 @@ import { CARD_STATUSES } from '#lib/types/payment.ts';
 import { escapeRegExp, expect, stubPartnerCapability, test } from '../fixtures/helpers';
 import { exceptionSummary } from '../exceptions/summary';
 import { messages as deSettings } from '#lib/i18n/locales/settings/de.ts';
+import { enSettings } from '#lib/i18n/locales/settings/en.ts';
 import { messages as esSettings } from '#lib/i18n/locales/settings/es.ts';
 import { messages as frSettings } from '#lib/i18n/locales/settings/fr.ts';
 import { messages as jaSettings } from '#lib/i18n/locales/settings/ja.ts';
@@ -319,12 +320,12 @@ const LOCALE_SIZED = new Set([
 
 /**
  * Locale-sized tables a sidebar link does not open by itself: /payments' other
- * tabs (the cards tab holds two tables). Held to the same per-locale check as
- * the `LOCALE_SIZED` pages; `label` names the test. The e2e seed holds no
- * virtual card or rebate: the cards table is answered with `CARD_PER_STATUS`
- * below, so its status badges are measured; the rebates table is measured on
- * its header and empty row only, its badge width resting on the page's own
- * measurement.
+ * tabs (the cards tab holds two tables). Held to the same per-locale checks as
+ * the `LOCALE_SIZED` pages (no cell overflows, no badge takes a third line);
+ * `label` names the test. The e2e seed holds no virtual card or rebate: the
+ * cards table is answered with `CARD_PER_STATUS` below, so its status badges
+ * are measured; the rebates table is measured on its header and empty row
+ * only, its badge width resting on the page's own measurement.
  */
 const LOCALE_SIZED_VIEWS: (ListPage & { fixedTable: string; label: string })[] = [
 	{ href: '/payments?tab=history', fixedTable: '.pay-history table', label: '/payments history' },
@@ -351,9 +352,17 @@ const LOCALE_SIZED_VIEWS: (ListPage & { fixedTable: string; label: string })[] =
  */
 const OVERFLOW_LOCALES = ['de', 'es', 'fr', 'pt-BR', 'ja'] as const;
 
-/** Each overflow locale's partner-row "Detach" label: the button is found by
- *  its accessible name, not by its place in the row. */
-const PARTNER_DETACH_LABEL: Record<(typeof OVERFLOW_LOCALES)[number], string> = {
+/**
+ * The locales every fixed table is measured in: the five above and `en`. A
+ * badge wraps inside a fixed table in every locale (decisions §773), so the
+ * two-line cap must hold where nothing needs it, too.
+ */
+const VIEW_LOCALES = ['en', ...OVERFLOW_LOCALES] as const;
+
+/** Each locale's partner-row "Detach" label: the button is found by its
+ *  accessible name, not by its place in the row. */
+const PARTNER_DETACH_LABEL: Record<(typeof VIEW_LOCALES)[number], string> = {
+	en: enSettings['admin.partner.row.detach'],
 	de: deSettings['admin.partner.row.detach'],
 	es: esSettings['admin.partner.row.detach'],
 	fr: frSettings['admin.partner.row.detach'],
@@ -671,7 +680,16 @@ const WIDEST_ROW: Record<string, { pathname: string; patch: (row: Row) => Row; b
 	},
 	'/payments?tab=runs': {
 		pathname: '/api/payments/runs/',
-		patch: (row) => ({ ...row, status: 'executing' }),
+		// The widest row action ("Retry recording in accounting system", fr
+		// 346px) and the recorded line ("11 of 12 payments recorded") are what
+		// the Runs table has to fit in every locale (decisions §777).
+		patch: (row) => ({
+			...row,
+			status: 'executing',
+			actions: { ...(row.actions as Record<string, unknown> | undefined), sync_erp: null },
+			payments_recordable: 12,
+			payments_recorded: 11
+		}),
 		badge: '.badge.executing'
 	},
 	'/exceptions': {
@@ -801,7 +819,8 @@ const CARD_PER_STATUS = CARD_STATUSES.map((status, i) => ({
 
 /** /admin/webhooks' widest rows: a paused subscription (es "INACTIVO") whose
  *  rotation overlap is live, so the secret cell holds its pill (fr "Secret
- *  précédent jusqu’à …", which wraps in its column), and one delivery per
+ *  précédent jusqu’à …", which wraps onto two lines in its 230px column;
+ *  at 170px it took three, decisions §774), and one delivery per
  *  status (de "FEHLGESCHLAGEN"), the failed and dead ones carrying the
  *  Redeliver button. The e2e seed holds no webhook, so both lists are
  *  answered with these rows. */
@@ -978,7 +997,7 @@ const TAX_REPORT = {
 };
 
 test.describe('fixed list tables fit their longest locale', () => {
-	for (const locale of OVERFLOW_LOCALES) {
+	for (const locale of VIEW_LOCALES) {
 		const tables = [
 			...MEASURED_PAGES.flatMap(({ href, fixedTable }) =>
 				fixedTable && LOCALE_SIZED.has(href) ? [{ href, fixedTable, label: href }] : []
@@ -986,9 +1005,11 @@ test.describe('fixed list tables fit their longest locale', () => {
 			...LOCALE_SIZED_VIEWS
 		];
 		for (const { href, fixedTable, label } of tables) {
-			test(`${label} (${locale}): no header, badge or action cell overflows its column`, async ({
+			test(`${label} (${locale}): no header, badge or action cell overflows its column, and no badge takes a third line`, async ({
 				page
 			}) => {
+				// The window §773 sized /invoices for; the cap is read at it everywhere.
+				await page.setViewportSize({ width: 1280, height: 800 });
 				if (href === '/vendors/change-requests') {
 					// The refusal note is the widest thing an actions cell holds, and
 					// the shard's tenant need not have a request to refuse.
@@ -1167,6 +1188,7 @@ test.describe('fixed list tables fit their longest locale', () => {
 				await nextFrames(page);
 
 				expect(await overflowingCells(table), `cells wider than their column on ${href}`).toEqual([]);
+				await expectBadgesOnAtMostTwoLines(table, `${label} (${locale})`);
 			});
 		}
 	}
@@ -1186,10 +1208,11 @@ test.describe('fixed list tables fit their longest locale', () => {
  *
  * The first row is patched to `posted_in_erp`, the widest badge, so the
  * wrapping is exercised: the pill may take two lines and never a third, and
- * no cell overflows. `en` is included — the wrap must hold where nothing
- * needs it, too.
+ * no cell overflows. The same cap is read on every locale-sized table in
+ * "fixed list tables fit their longest locale" above, since the wrap rule
+ * reaches every fixed table; this test adds the columns-in-view check that is
+ * /invoices' own.
  */
-const VIEW_LOCALES = ['en', ...OVERFLOW_LOCALES] as const;
 
 /** Columns a reader needs without scrolling: through "Assigned To". */
 const INVOICE_COLUMNS_IN_VIEW = 7;
@@ -1217,6 +1240,17 @@ async function badgeLines(table: Locator): Promise<{ text: string; lines: number
 			lines: Math.round(textHeight(el) / oneLine)
 		}));
 	});
+}
+
+/**
+ * The two-line cap of decisions §773: inside a fixed table a badge may wrap
+ * onto a second line of its one pill and never a third. A table holding no
+ * badge passes with nothing to measure; the fixtures above put one in each
+ * table the lean e2e seed leaves without.
+ */
+async function expectBadgesOnAtMostTwoLines(table: Locator, where: string) {
+	const tooTall = (await badgeLines(table)).filter(({ lines }) => lines > 2);
+	expect(tooTall, `badges wrapped onto a third line (${where})`).toEqual([]);
 }
 
 test.describe('the invoice table shows Status and Assigned To at a 1280px window', () => {
@@ -1264,8 +1298,7 @@ test.describe('the invoice table shows Status and Assigned To at a 1280px window
 			}
 
 			expect(await overflowingCells(table), `cells wider than their column (${locale})`).toEqual([]);
-			const tooTall = (await badgeLines(table)).filter(({ lines }) => lines > 2);
-			expect(tooTall, `badges wrapped onto a third line (${locale})`).toEqual([]);
+			await expectBadgesOnAtMostTwoLines(table, `/invoices (${locale})`);
 		});
 	}
 });

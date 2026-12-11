@@ -56,7 +56,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'Two flags can need action in your ERP as well. When a {ui:exceptions.type.duplicate} or {ui:exceptions.type.fraudFlag} is raised on an invoice whose bill is already in the ERP, the ERP could still pay it: the resolve dialog offers {ui:exceptions.erpVoid.open} to void the bill there first (this needs the payment-void permission). When the ERP reports a bill paid that FeohLedger did not pay, its exception shows what the ERP reported and offers {ui:exceptions.erpPayment.record}, which marks the invoice paid and sends no money.'
+				text: 'Two flags can need action in your accounting system as well. When a {ui:exceptions.type.duplicate} or {ui:exceptions.type.fraudFlag} is raised on an invoice whose bill is already in the accounting system, it could still be paid there: the resolve dialog offers {ui:exceptions.erpVoid.open} to void the bill there first (this needs the payment-void permission). When the accounting system reports a bill paid that FeohLedger did not pay, its exception shows what it reported and offers {ui:exceptions.erpPayment.record}, which marks the invoice paid and sends no money.'
 			}
 		]
 	},

@@ -338,7 +338,11 @@ backend and the UI match, and fails the run at its last step. Uploads land in
 - a 401 / 403, or a spend-limit message: the key or the workspace, in
   `infra-secrets` (`FEOH_ANTHROPIC_API_KEY`), then rerun the workflow from the
   live release's tag;
-- a 429 / 529 / timeout: the provider; run the smoke again by hand later;
+- a 429 / 529 / timeout: the provider; run the smoke again by hand later.
+  Between releases the same script runs nightly in CI against the real API
+  (`.github/workflows/live-contracts.yml`, `backend/docs/ai-extraction.md`
+  § Nightly live contract check), so a provider-side change is found the next
+  morning, not at the next deploy;
 - the release itself is the cause and cannot wait: roll back by running the
   workflow from the previous release tag. Check its migrations are behind this
   release's first; an older image over a newer schema is only safe when every

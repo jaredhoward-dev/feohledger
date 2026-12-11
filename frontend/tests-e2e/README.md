@@ -675,7 +675,7 @@ own browser context for the whole run.
 | Step | What the customer sees |
 |---|---|
 | 1 | The bookkeeper signs in; the dashboard loads |
-| setup | QuickBooks Online is connected through Organization → ERP (fake-erp), and its vendors and chart are pulled |
+| setup | QuickBooks Online is connected through Organization → Accounting system (fake-erp), and its vendors and chart are pulled |
 | 2a | A bill emailed to the intake address shown on Organization → Email Intake is read and waits for review |
 | 2b | A scanned bill uploaded from the invoice list is read and waits for review |
 | 3a | A bill the reader cannot read lands in Failed, with its exception |
@@ -813,7 +813,7 @@ Playwright's `--shard=N/14` flag. Each shard:
   the `~/.cache/ms-playwright` cache) →
   `pnpm exec playwright install-deps chromium` as a **separate, bounded,
   non-blocking** step (see *Why the font deps are best-effort* below)
-- `PLAYWRIGHT_WORKERS=1 pnpm exec playwright test --config=… --shard=${{ matrix.shard }}/14`
+- `PLAYWRIGHT_WORKERS=1 PWTEST_SHARD_WEIGHTS=… pnpm exec playwright test --config=… --shard=${{ matrix.shard }}/14`
 - Playwright report + backend log uploaded as
   `playwright-report-shard-${N}` / `backend-log-shard-${N}` on failure
 
@@ -843,10 +843,33 @@ processes spread across 14 separate runner VMs. `fail-fast: false`
 keeps the other shards going when one fails, so a flake in shard 2
 doesn't hide a real regression in shard 4.
 
-Each shard runs ~20 specs serially (274 / 14). Wall-clock per shard
-is dominated by the per-shard setup (~30 s) + the ~20 specs at
-~2 s each = ~70 s total. Local `workers=4` runs the whole 274
-specs concurrently in ~2 min.
+### How the 14 slices are cut
+
+`--shard=N/14` does not pick files at random or round-robin. Playwright
+(1.65.1, `filterForShard` in `lib/runner/index.js`) lists the test groups —
+one per spec file per project under `fullyParallel: false` — in path order
+and cuts that list into 14 **contiguous** slices holding equal numbers of
+tests. Equal counts, not equal time: path order puts `a11y/` and `admin/`
+first, and an axe scan costs several ordinary tests, so on main run
+48726568964 the Playwright step took 160 s on shard 6 and 390 s on shard 1
+against a 251 s mean, and shard 1 alone set the e2e wall time.
+
+The runner's one knob is `PWTEST_SHARD_WEIGHTS`, colon-separated
+non-negative numbers, one per shard, that size each slice in proportion.
+`ci.yml`'s Run step sets it to `round(10000 / seconds)` from that run, so a
+slow region takes fewer tests and a fast one more. It is first order (the
+boundaries move, so a slice inherits part of its neighbour's cost) and it
+drifts as spec files are added, the way every slice already did; refit the
+list from the Playwright step's durations when one shard passes about 1.5×
+the mean. Anything that moves a file between shards — a new spec, a new
+weight — also changes which specs share a tenant, so a spec that only
+passed after a particular neighbour shows up as the ordering bug it is.
+
+Wall-clock per shard is the per-shard stack (backend deps, MinIO, seed,
+browser: 2–3 min) plus its slice of specs; the frontend build itself is
+9–18 s a shard, which is why it is not built once and shipped as an
+artifact — a `needs:` on a build job would hold every shard for longer than
+it saves. Local `workers=4` runs the whole suite concurrently in ~2 min.
 
 The sharded `e2e` job has only Postgres + Redis, so the service-backed
 specs above just skip there. A separate **`service-e2e`** job (single

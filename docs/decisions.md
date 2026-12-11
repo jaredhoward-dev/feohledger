@@ -41179,3 +41179,243 @@ Description, which already wrap long names). A smaller badge font in tables
 (a second metric set is the thing the primitive refuses). Hyphenating
 "FEHLGESCHLAGEN" (`hyphens: auto` is language- and font-dependent and would
 break the badge's e2e text matches).
+
+## 774. The two-line badge cap is asserted on every fixed table the wrap rule reaches, not on /invoices alone (2026-12-11)
+
+**Decided** as an addendum to §773 ·
+`frontend/tests-e2e/reactivity/layout-stability.spec.ts` ·
+`frontend/docs/ui-patterns.md` § Data tables
+
+**The gap.** §773 made a `<Badge>` wrap inside every `fixed` DataTable (one
+rule in `DataTable.svelte`, reaching 28 list pages and the /payments tabs) but
+asserted the two-line cap on /invoices only, the table it had re-sized. A
+status label in any other locale-sized table that outgrows its column (a
+retranslation, a new status) would wrap onto a third line in some locale and
+nothing would say so: the per-locale overflow guard reads `scrollWidth >
+clientWidth` on the `<td>`, which a wrapped badge never trips while its longest
+word fits.
+
+**What changed.** The cap is one helper, `expectBadgesOnAtMostTwoLines`,
+around §773's `badgeLines` (one line = the shortest single-word badge on the
+page, so no font metric is assumed), and "fixed list tables fit their longest
+locale" calls it after its overflow assertion on every `LOCALE_SIZED` page and
+`LOCALE_SIZED_VIEWS` table, reusing the fixtures that already put a badge in
+each table the lean e2e seed leaves without (`CARD_PER_STATUS`,
+`WEBHOOK_DELIVERIES`, `SUGGESTION_PER_STATUS`, `DISCOUNT_PER_STATUS`,
+`TAX_REPORT`, `PARTIAL_INSPECTION`, the `WIDEST_ROW` patches). That describe
+now runs in `VIEW_LOCALES` (`en` plus the five overflow locales, the set the
+/invoices test already used) at an explicit 1280×800 window, the one §773
+sized /invoices for; the Desktop Chrome default is 1280 wide, so the existing
+overflow measurements do not move. The /invoices test calls the same helper
+instead of its own copy. A table holding no badge passes with nothing to
+measure; the fixtures are what keep that from being vacuous.
+
+**No column re-sized.** §773 recorded that every other fixed table's status
+column was already sized to the longest *whole* label in any locale (the
+overflow guard enforces it), so no badge outside /invoices wraps today, and a
+column that holds its longest label on one line is not wrong by §773's method,
+only wider than its longest word would need. No measurement was taken, and no
+width was changed, for taste. The /payments tables were not touched.
+
+**Cost.** The describe grows from 36 tables × 5 locales to 36 × 6: 36 more
+page loads, spread over the e2e shards, for `en`.
+
+**Rejected.** A separate cap-only describe over the same 36 tables (216 more
+page loads for an assertion the overflow test can read from the table it has
+already settled). A classified list of "tables that render a badge" (a
+second set to keep in step with `LOCALE_SIZED`; the helper's empty result
+already makes a badge-less table a pass, and the fixtures cover the ones that
+matter). Asserting the cap at the default 1280×720 only (the window height is
+not what wraps a badge, but §773's figures are stated for 1280×800 and one
+window is easier to reason about than two).
+
+**Amended on the first CI run (2026-12-11).** The cap found one badge no eye
+had: `/admin/webhooks`' rotation-overlap pill ("Previous secret until Dec 31,
+11:00 PM", a date inside a badge) took three lines in the 170px secret column
+in all six locales. The column is 230px (the subs table 1200 → 1260px), where
+the pill takes two; the text was left as it is, since the time is the pill's
+point. The payments Runs actions column went 370 → 410px for the same reason:
+fr "Relancer l’enregistrement dans le système comptable" measured 383px in
+CI's font against 346px locally.
+
+## 775. The 14 Playwright shards are weighted by measured duration, and the frontend is not built once for them (#800 Q5, 2026-12-11)
+
+**Decided** on #800 Q5 · `.github/workflows/ci.yml` (the `e2e` job's Run step) ·
+`frontend/tests-e2e/README.md` § CI
+
+**The problem.** Q5 asked for two things: build the frontend once and hand it to
+the 14 e2e shards as an artifact, and rebalance the shards (one at 2.3 minutes,
+one at 9). The latest green main run (48726568964, 2026-12-11) was read job by
+job before either was built. The frontend build step takes 9–18 s a shard
+(13 s in the `frontend` job itself); the 2–3 minutes a shard repeats is the
+backend stack — pip install, MinIO, seed, backend boot, the Chromium install —
+none of which an artifact removes. The Playwright step, by contrast, ran 160 s
+on shard 6 and 390 s on shard 1 against a 251 s mean, so shard 1 alone set the
+e2e wall time, 2.3 minutes past the mean.
+
+**Why not build once.** A `needs:` on a build job (checkout, pnpm setup, install,
+build, upload: 60–90 s) holds all 18 e2e-shaped jobs for longer than the 9–18 s
+it removes from each. Net: about 3 runner-minutes saved out of ~202, and 1–1.5
+minutes ADDED to the critical path. The `frontend` job's existing build cannot
+stand in either: it omits `PUBLIC_PLATFORM_DOMAINS`, which the shards inline
+(`tenant/vanity-host.spec.ts`), and `vite preview` serves `.svelte-kit/output`,
+a hidden directory `upload-artifact` skips by default. Rejected; the README's CI
+section records the numbers so the next reader does not re-derive them.
+
+**How the shards are cut.** `--shard=N/14` is not round-robin: Playwright
+1.65.1's `filterForShard` lists test groups (one per spec file per project under
+`fullyParallel: false`) in path order and cuts the list into 14 contiguous slices
+holding equal numbers of tests. `a11y/` and `admin/` sort first and an axe scan
+costs several ordinary tests, which is the whole imbalance. The runner's one
+knob is `PWTEST_SHARD_WEIGHTS`: colon-separated non-negative numbers, one per
+shard, read in `lib/cli/testActions.js`, that size each slice in proportion.
+
+**Decision.** The Run step sets `PWTEST_SHARD_WEIGHTS` to `round(10000 /
+seconds)` per shard from run 48726568964: `26:47:31:41:45:63:40:32:50:45:42:44:44:36`.
+First order — the boundaries move, so a slice inherits part of its neighbour's
+cost — and it drifts as spec files are added, as every slice already did. The
+step comment says when to refit (one shard past ~1.5× the mean) and that the
+list must hold 14 numbers (the runner throws otherwise). Moving a file between
+shards changes which specs share a tenant, so a spec that only passed after a
+particular neighbour is exposed as the ordering bug it is, not a reason to
+revert (known-issues has two such cases from earlier boundary moves).
+
+**Expected effect.** Every shard near the 251 s mean; the slowest shard, and
+so the CI gate, about 2 minutes earlier. Runner-minutes unchanged. Measured on
+the round PR's first run; nothing here runs locally.
+
+**Not done.** A duration-aware split from a committed baseline (a
+`tests-e2e/shards.json` generated from the JSON report, with a guard that every
+spec file is in exactly one shard) would remove the drift and the hand-fitted
+numbers; it is the next step if the weights need refitting more than once a
+quarter. The variable is a `PWTEST_` internal, undocumented by Playwright; if a
+future version drops it the shards fall back to the equal-count split silently
+(not a failure), which the README names.
+
+## 776. The post-deploy extraction smoke also runs nightly against the real Claude API, and fails closed without its key
+
+**Context.** CI runs every provider as its `mock` adapter (guard rail 7), and
+the one check that reaches the real model is the post-deploy extraction smoke
+(§699), run once per release from inside the live API container. Between
+releases, nothing does: a change on Anthropic's side (a request-shape rule, a
+model retirement, a workspace spend limit) surfaces as `failed` uploads on
+real tenants until someone deploys or an AP user complains. Issue #835 item 4
+asked for a nightly or pre-release live provider contract check against the
+real Claude API and a QuickBooks sandbox company.
+
+**Decision.** `.github/workflows/live-contracts.yml` runs every night (04:23
+UTC, off the top of the hour because GitHub's scheduler queues and drops the
+:00 runs; plus `workflow_dispatch`) and executes **the same script**,
+`backend/scripts/smoke_extraction.py`, with `FEOH_EXTRACTION_PROVIDER=claude_vision`
+and the key from the repository secret `LIVE_CONTRACTS_ANTHROPIC_API_KEY`,
+passed to that one step only. No second script: the smoke already sends what an
+upload sends (`platform_extraction_config` → `adapter_input` →
+`get_extraction_adapter` → `extract`, §699), checks the read through
+`run_extraction`'s own cleaners, and prints a diagnosis already fit for a public
+log (key scrubbed, UUIDs masked). A new "contract test" would have been a second
+request builder that could drift from the one uploads use, which is the exact
+failure §699 exists to catch. Nightly rather than pre-release only: a release
+is when the deployed smoke already runs, and the gap being closed is the days
+between releases.
+
+The script gains `--require-real`: the offline `mock` adapter is a failure in
+any environment, not only a deployed one. The job runs in `FEOH_ENVIRONMENT=development`
+with no database or Redis, because a `production` environment refuses to boot
+without its deployed secrets and faking those in CI would be a second
+configuration to keep honest. But a keyless `development` environment falls
+back to `mock` on purpose (`pnpm dev` must never call out), so without the flag
+a missing or misnamed secret would pass every night on the fixture reader the
+moment the workflow's provider pin were edited away (pinned to `claude_vision`,
+a missing key fails as `ClaudeNotConfigured`), the one outcome a contract check
+must not have. Three independent refusals, each cheap, rather than one. A step before the script also fails
+the job with an `::error::` naming the secret and the owner step when the
+secret is empty (a presence test; the value is never printed), so the first
+failure says "create the secret", not "set FEOH_ANTHROPIC_API_KEY".
+
+On failure the job opens or updates one issue (`live-contracts` label, a fixed
+title, author pinned to the workflow token, as `audit.yml` does) carrying the
+script's output; the next pass closes it. `issues: write` is granted on the
+job only. The cost is two synthetic reads a night on the platform's own
+workspace, a few cents, billed to no tenant.
+
+**The QuickBooks half waits.** `pnpm test:erp:qbo-live` is read-only against a
+sandbox company, but it reads that company through a tenant row: it needs a
+Postgres with a seeded tenant whose ERP connection holds Intuit OAuth tokens,
+an Intuit development app's client id and secret, and bills paid by hand in the
+company. Intuit rotates the refresh token on every refresh, so a static
+repository secret is stale after the first run; a nightly job needs a token
+store it can write back to, or settles for recorded replay
+(`tools/fake-erp/fixtures/qbo_recorded/`), which checks our reader against
+yesterday's shapes, not QuickBooks against today's. Neither was built in this
+round; the workflow header and `backend/docs/ai-extraction.md` § Nightly live
+contract check record what each would need so the next round decides with the
+options in front of it.
+
+**Rejected.** Running the smoke in a faked `production` environment (a second
+set of boot secrets to invent and keep). Letting a missing secret skip the job
+(a skipped nightly check is indistinguishable from a passing one in the inbox).
+A pre-release-only trigger (the deployed smoke already covers release day).
+Reusing the deployed `FEOH_ANTHROPIC_API_KEY` as the repository secret (the two
+should rotate independently; the owner step asks for a separate key in the same
+workspace).
+
+## 777. A run says what is recorded, on the write-back's own evidence (amends §675); the History date is a paid day only for a completed payment
+
+**Decision (amending §675).** Round 65 (§675) removed a "synced n/m" count
+from the Runs tab because the first cut read `paid` / `done` as "synced", and
+nothing stored confirms a write-back per leg: the invoice's `paid` is committed
+*before* the write-back to the accounting system is attempted. §777 restores a
+count on a different footing and keeps §675's premise: **`paid` alone is not
+evidence; the write-back's own failure flag is the stored signal.** On
+`PaymentRunResponse`, both figures derive on read, in one grouped query per
+page (`api/payments._run_recorded_counts`), no new column:
+
+- `payments_recordable` — the run's settled (`completed`, active) payments
+  FeohLedger itself made whose invoice has a bill in the connected company to
+  attach the payment to (the `erp_payment_writeback.bill_for_writeback` test: a
+  non-`UNKNOWN` `erp_reference` posted in the connection's realm). A payment
+  recorded as paid *outside* FeohLedger (`provider == "external"`) is excluded
+  — the sync-back never pushes it — and so is a direct-schedule invoice with no
+  bill: there is nothing in the books for the payment to reach.
+- `payments_recorded` — those whose invoice is `paid` / `done` **and** carries
+  no open or escalated `erp_reconciliation` flag of the kinds the write-back
+  leaves behind when it did not reach the books: `erp_payment_writeback_failed`
+  (refused or failed, §583), `erp_sync_back_failed` (the sync leg itself
+  failed) and `erp_payment_writeback_deferred` (suspended credential, §703),
+  each with its `_unnamed` twin (`NOT_IN_BOOKS_FLAG_CODES`). Resolving the flag
+  — which the retry or the sweep does once the write lands — is what moves a
+  leg into the count.
+- `payments_recorded` is **`null`**, and the row makes no claim, whenever
+  "recorded in accounting system" can be true of nothing here
+  (`_accounting_system_realm`): no `settings.erp` block; an adapter that does
+  not write payments back (`reports_status_back` false — mock, Merge.dev,
+  Business Central…); no connected company; or a suspended credential. The
+  adapter is built from the *public* configuration, as the sync-back's own
+  suspended path does, so answering a list opens no secret.
+
+The row says **"Recorded in accounting system"** when every recordable payment
+is recorded, else **"n of m payments recorded"**, and nothing when the count is
+`null` or nothing is recordable. The retry action's visibility is unchanged
+(the server's `actions.sync_erp` verdict; a fully recorded run keeps the
+idempotent retry, §583). What §675 rejected — a stored `erp_synced_at` per
+payment with a backfill — stays rejected; the flags already exist and are
+already what the exception queue works.
+
+**History Date column (amended).** The column shows a `completed` payment's
+paid day (`completed_at`) and every other payment's created day. It is keyed on
+the status, not on `completed_at` being set: failed, refused, voided and
+card-minted legs carry a `completed_at` too (`models/payment.py`), and a
+failure day is not a paid day. The created day's qualifier distinguishes
+"Created, not yet paid" (in flight: `pending`, `submitted`, `processing`,
+`pending_compliance`) from a bare "Created" (terminal and unpaid: failed,
+cancelled, voided). The backend's `sort=date` is `CASE WHEN status =
+'completed' THEN completed_at ELSE created_at END`; the tab's default request
+is `sort=date&order=desc` and the header's × returns to it; `created_at` stays
+an accepted key for an old bookmark.
+
+**Where.** `backend/app/api/payments.py` (`PAYMENT_SORTABLE_COLUMNS["date"]`,
+`_run_recorded_counts`, `_accounting_system_realm`, `NOT_IN_BOOKS_FLAG_CODES`, the run list), `backend/app/schemas/payment.py`
+(`payments_recordable`, `payments_recorded`),
+`frontend/src/routes/payments/+page.svelte`,
+`backend/tests/test_list_sorting.py`, `backend/tests/test_payment_run_recorded.py`,
+`frontend/tests-e2e/payments/run-recorded.spec.ts`, `backend/docs/payments.md`.

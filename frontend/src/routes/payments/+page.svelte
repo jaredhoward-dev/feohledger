@@ -205,9 +205,18 @@
 	);
 
 	// Only the history table's headers are read back (`sortFromUrl`).
-	const SORTABLE_FIELDS = ['method', 'amount', 'status', 'created_at'] as const;
-	const initialSort = sortFromUrl(page.url.searchParams, SORTABLE_FIELDS, 'desc');
-	let sortField = $state<string | null>(initialSort.field);
+	// `date` is the History tab's one date column: the day a settled payment
+	// was PAID (`completed_at`), else the day it was created — the backend's
+	// `PAYMENT_SORTABLE_COLUMNS['date']` is the same COALESCE (decisions §777).
+	const SORTABLE_FIELDS = ['method', 'amount', 'status', 'date'] as const;
+	// The History tab's default order is the Date column it leads with, newest
+	// first — so the very first request already sends `sort=date&order=desc`
+	// and the page is never ordered by a fact it does not show. `created_at`
+	// stays an accepted key for an old bookmark (§777); no header renders it.
+	const DEFAULT_HISTORY_SORT = { field: 'date', order: 'desc' as SortOrder };
+	const ACCEPTED_SORT_FIELDS = [...SORTABLE_FIELDS, 'created_at'] as const;
+	const initialSort = sortFromUrl(page.url.searchParams, ACCEPTED_SORT_FIELDS, 'desc');
+	let sortField = $state<string | null>(initialSort.field ?? DEFAULT_HISTORY_SORT.field);
 	let sortOrder = $state<SortOrder>(initialSort.order);
 
 	// WRITER — every read untracked, `page.url` included (issue #168 / the
@@ -256,6 +265,17 @@
 		selectTab('history');
 	}
 
+	// A payment still on its way to being paid; anything else that is not
+	// `completed` is terminal and unpaid (failed, cancelled, voided). The
+	// Date column prints the created day for both, qualified differently:
+	// "not yet paid" is wrong for a state that will never pay (decisions §777).
+	const IN_FLIGHT_PAYMENT_STATUSES = new Set(['pending', 'submitted', 'processing', 'pending_compliance']);
+	function createdQualifier(status: string): string {
+		return IN_FLIGHT_PAYMENT_STATUSES.has(status)
+			? m('payments.history.createdOn')
+			: m('payments.history.created');
+	}
+
 	function handleHistorySort(field: string) {
 		const next = toggleSort({ field: sortField, order: sortOrder }, field);
 		sortField = next.field;
@@ -264,11 +284,12 @@
 		paymentStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method; routes through api.get
 	}
 
-	// The × on the sorted column: back to the backend's default order.
+	// The × on the sorted column: back to the tab's default order (the Date
+	// column, newest first), never to an unsorted request.
 	function handleClearSort() {
-		const next = clearSort({ field: sortField, order: sortOrder });
-		sortField = next.field;
-		sortOrder = next.order;
+		clearSort({ field: sortField, order: sortOrder });
+		sortField = DEFAULT_HISTORY_SORT.field;
+		sortOrder = DEFAULT_HISTORY_SORT.order;
 		syncUrl();
 		paymentStore.fetch(buildParams()).catch(() => {}); // noqa: raw-fetch-in-component — store method; routes through api.get
 	}
@@ -1518,6 +1539,31 @@
 		return isAllowed(run.actions?.sync_erp);
 	}
 
+	/** The retry stays offered wherever the server would accept it, a fully
+	 *  recorded run included: an invoice's `paid` lands BEFORE the write-back
+	 *  to the accounting system, so nothing stored proves that write for every
+	 *  leg, and the retry is idempotent (§583, §675, §777). The row beside it
+	 *  now says what IS recorded, so a healthy run no longer reads as a
+	 *  problem — that, not the button, was the gap (#797).
+	 */
+	/** How many of the run's recordable payments reached the books, clamped. */
+	function runRecordedCount(run: RunItem): number {
+		return Math.min(run.payments_recordable ?? 0, run.payments_recorded ?? 0);
+	}
+
+	/** What the row says about its settled payments reaching the books —
+	 *  nothing when the tenant has no accounting system (`payments_recorded`
+	 *  is `null`: there is nothing to have recorded into) or when no settled
+	 *  payment is FeohLedger's to record (`payments_recordable` is 0). */
+	function runRecordedLabel(run: RunItem): string | null {
+		if (run.payments_recorded == null) return null;
+		const recordable = run.payments_recordable ?? 0;
+		if (recordable === 0) return null;
+		const recorded = runRecordedCount(run);
+		if (recorded === recordable) return m('payments.runs.recorded.all');
+		return m('payments.runs.recorded.some', { recorded, total: recordable });
+	}
+
 	function openErpSync(run: RunItem) {
 		erpSyncTarget = run;
 		erpSyncResult = null;
@@ -1589,6 +1635,13 @@
 		requires_cfo_approval?: boolean;
 		cfo_approved_at?: string | null;
 		payments_completed?: number;
+		/** `PaymentRunResponse` (decisions §777): `payments_recordable` is the
+		 *  settled payments FeohLedger itself made (one recorded as paid outside
+		 *  it is excluded); `payments_recorded` is how many of those have their
+		 *  invoice at `paid` / `done`, `null` when the tenant has no accounting
+		 *  system configured — then the row makes no claim. */
+		payments_recordable?: number;
+		payments_recorded?: number | null;
 		/** The CALLER's verdict on the row action, from
 		 *  `schemas/payment.py::PaymentRunListItem`: `actions.sync_erp` is
 		 *  `null` when `POST /runs/{id}/sync-erp` would accept, else the coded
@@ -3099,7 +3152,7 @@
 					<SortableHeader field="amount" label={m('payments.col.amount')} class="right col-amount" active={sortField === 'amount'} order={sortOrder} onsort={handleHistorySort} onclear={handleClearSort} />
 					<SortableHeader field="status" label={m('payments.col.status')} class="col-status" active={sortField === 'status'} order={sortOrder} onsort={handleHistorySort} onclear={handleClearSort} />
 					<th scope="col">{m('payments.col.reference')}</th>
-					<SortableHeader field="created_at" label={m('payments.col.date')} class="col-date" active={sortField === 'created_at'} order={sortOrder} onsort={handleHistorySort} onclear={handleClearSort} />
+					<SortableHeader field="date" label={m('payments.col.date')} class="col-date" active={sortField === 'date'} order={sortOrder} onsort={handleHistorySort} onclear={handleClearSort} />
 					<th class="actions-col"></th>
 				</tr>
 			{/snippet}
@@ -3169,14 +3222,17 @@
 							{/if}
 						</td>
 						<td class="mono muted">{p.reference ?? '—'}</td>
-						<td class="muted">
-							{formatDate(p.created_at)}
+						<td class="muted" data-testid="payment-date">
+							<!-- One date per row, the one the sort reads (decisions §777):
+							     a settled payment's PAID day, else its created day. The
+							     settled-line says which it is, so an in-flight row's
+							     created day is never mistaken for a payment day. -->
 							{#if p.status === 'completed' && p.completed_at}
-								<!-- The column sorts on when the payment was created; the
-								     day it was PAID is a different fact, so it is its own
-								     line rather than a silent swap under that sort. -->
-								<span class="settled-line" data-testid="payment-paid-on">
-									{m('payments.history.paidOn', { date: formatDate(p.completed_at) })}
+								{formatDate(p.completed_at)}
+							{:else}
+								{formatDate(p.created_at)}
+								<span class="settled-line" data-testid="payment-created-on">
+									{createdQualifier(p.status)}
 								</span>
 							{/if}
 						</td>
@@ -3284,6 +3340,16 @@
 							<Badge tone={runStatusTone(run.status)} variant={run.status}>{runRowLabel(run)}</Badge>
 							{#if run.status === 'draft' && run.requires_cfo_approval && !run.cfo_approved_at}
 								<Badge tone="warning" variant="needs-cfo">{m('payments.runs.needsCfo')}</Badge>
+							{/if}
+							{#if runRecordedLabel(run)}
+								<span
+									class="settled-line"
+									data-testid="run-recorded"
+									data-recorded={runRecordedCount(run)}
+									data-settled={run.payments_recordable ?? 0}
+								>
+									{runRecordedLabel(run)}
+								</span>
 							{/if}
 						</td>
 						<td class="right mono">
@@ -4557,7 +4623,7 @@
 	   paid"; the column is the longer of the two. */
 	.pay-queue :global(th.actions-col) { width: 240px; }
 	.pay-history :global(th.actions-col) { width: 280px; }
-	.pay-runs :global(th.actions-col) { width: 300px; }
+	.pay-runs :global(th.actions-col) { width: 410px; } /* fr "Relancer l’enregistrement dans le système comptable" is 383px in CI's font (346px locally), nowrap */
 	.pay-rebates :global(th.actions-col) { width: 250px; }
 	.pay-cards :global(th.actions-col) { width: 130px; }
 	.pay-table :global(.badge.method-badge),
@@ -4574,7 +4640,7 @@
 	   (110px in CI's font, the round-35 run that found a 100px column). */
 	.pay-queue :global(table) { min-width: 1380px; }
 	.pay-history :global(table) { min-width: 1370px; }
-	.pay-runs :global(table) { min-width: 1160px; }
+	.pay-runs :global(table) { min-width: 1270px; } /* +70px with the actions column; the free Run column keeps its ~110px */
 	.pay-rebates :global(table) { min-width: 940px; }
 	.pay-cards :global(table) { min-width: 1160px; }
 

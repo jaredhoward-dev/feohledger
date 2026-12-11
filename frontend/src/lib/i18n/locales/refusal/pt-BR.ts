@@ -249,7 +249,7 @@ export const messages = {
 	'refusal.rateLimitedMinutes': "Muitas tentativas. Aguarde {n, plural, one {# minuto} other {# minutos}} e tente novamente.",
 	'refusal.rateLimitedHours': "Muitas tentativas. Aguarde {n, plural, one {# hora} other {# horas}} e tente novamente.",
 	// No-rail pilot (issue #517): record-only mode, paying outside FeohLedger, NACHA bank file
-	'refusal.paymentsRecordOnly': "O FeohLedger não envia pagamentos para esta organização. Pague o fornecedor pelo seu banco ou ERP e depois registre o pagamento como pago fora do FeohLedger.",
+	'refusal.paymentsRecordOnly': "O FeohLedger não envia pagamentos para esta organização. Pague o fornecedor pelo seu banco ou sistema contábil e depois registre o pagamento como pago fora do FeohLedger.",
 	'refusal.planFeatureRequired': "{feature} não está incluído no seu plano. Está disponível no plano {plan} — faça o upgrade em Configurações → Assinatura para usar.",
 	'refusal.externalPaymentForInvoice': "Fatura {invoice}: {reason}",
 	'refusal.externalPaymentNotPayable': "Somente uma fatura aprovada e ainda não paga pode ser registrada como paga (esta está com status {status}).",

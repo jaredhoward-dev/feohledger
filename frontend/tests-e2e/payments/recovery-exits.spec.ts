@@ -83,7 +83,7 @@ function heldPayment(acceptRefusal: ActionRefusal = null) {
 
 function runRow(status = 'completed', syncRefusal: ActionRefusal = null) {
 	return {
-		// The server's verdict on Retry ERP sync for this reader
+		// The server's verdict on Retry recording in accounting system for this reader
 		// (`payment_controls.run_sync_erp_refusal`): `null` offers it.
 		actions: { sync_erp: syncRefusal },
 		id: RUN_ID,
@@ -163,7 +163,7 @@ const acceptAction = (page: import('@playwright/test').Page) =>
 	page.getByRole('button', { name: 'Accept settlement' });
 
 const syncAction = (page: import('@playwright/test').Page) =>
-	page.getByRole('button', { name: 'Retry ERP sync' });
+	page.getByRole('button', { name: 'Retry recording in accounting system' });
 
 test.describe('/payments — settlement acceptance (the under-settlement hold exit)', () => {
 	test('the settled figure renders beside the authorized one, and the exit is offered', async ({

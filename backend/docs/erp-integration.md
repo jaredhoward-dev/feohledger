@@ -1133,7 +1133,10 @@ It asserts that QuickBooks still:
 by hand with Pay Bills, from a bank account and from a credit card; the backend
 venv active. Opted in without a connection, the module fails rather than skips.
 It never runs in CI, for Xero's reasons. Run it before a release, and whenever
-the recorded fixtures or the fake's QuickBooks shapes change.
+the recorded fixtures or the fake's QuickBooks shapes change. What a nightly
+run would need, and why the Claude half of the live contract check runs
+without it, is `ai-extraction.md` § Nightly live contract check (decisions
+§776).
 
 ## Organization ERP Configuration
 

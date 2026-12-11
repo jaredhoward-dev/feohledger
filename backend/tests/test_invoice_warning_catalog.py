@@ -695,3 +695,19 @@ def test_a_code_the_arb_does_not_state_yet_still_gets_an_arm(monkeypatch):
     assert "final days = _count(p['days']);" in arm
     assert "final poNumber = _text(p['poNumber'], currency);" in arm
     assert "return l.invoiceWarningBrandNewRule(days, poNumber);" in arm
+
+
+def test_the_sync_back_sentences_name_the_run_action_as_the_runs_tab_labels_it():
+    """Two exception sentences send the reader to a button on the Payments
+    Runs tab. The button was renamed for the reader (decisions §771, §777:
+    "Retry recording in accounting system") and these sentences are the one
+    source of the text the web, mobile and API copies carry, so the old name
+    here would point every surface at a control that no longer exists."""
+    label = "Retry recording in accounting system"
+    sentences = (
+        cat._ERP_NAMED_SENTENCES["erp_payment_writeback_failed"],
+        cat._ERP_UNNAMED_ONLY["erp_sync_back_failed"],
+    )
+    for sentence in sentences:
+        assert label in sentence, sentence
+        assert "Retry ERP sync" not in sentence, sentence

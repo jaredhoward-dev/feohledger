@@ -37,7 +37,7 @@ const sections: GuideSection[] = [
 		]
 	},
 	{
-		heading: 'Integrations: ERP, extraction and email intake',
+		heading: 'Integrations: accounting system, extraction and email intake',
 		blocks: [
 			{
 				type: 'list',

@@ -935,9 +935,9 @@
 		height: 20rem;
 		overflow-y: auto;
 	}
-	.subs-table :global(table) { min-width: 1200px; }
+	.subs-table :global(table) { min-width: 1260px; }
 	.subs-table :global(th.col-events) { width: 200px; }
-	.subs-table :global(th.col-secret) { width: 170px; }
+	.subs-table :global(th.col-secret) { width: 230px; } /* the overlap pill ("Previous secret until Dec 31, 11:00 PM") takes two lines here, three at 170px (decisions §774) */
 	.subs-table :global(th.col-created) { width: 130px; }
 	.subs-table :global(th.col-status) { width: 150px; }
 	/* Rotate secret + Delete on one line in English; other locales wrap. */

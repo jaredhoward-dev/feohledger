@@ -4006,12 +4006,12 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String exceptionDescriptionErpPaymentWritebackFailed(String erp) {
-    return '$erp não registrou o pagamento desta fatura, então ela ainda aparece lá como não paga, embora o dinheiro já tenha sido pago. Resolva o que impediu e depois use “Repetir sincronização com o ERP” no lote de pagamento correspondente, em Pagamentos.';
+    return '$erp não registrou o pagamento desta fatura, então ela ainda aparece lá como não paga, embora o dinheiro já tenha sido pago. Resolva o que impediu e depois use “Repetir o registro no sistema contábil” no lote de pagamento correspondente, em Pagamentos.';
   }
 
   @override
   String get exceptionDescriptionErpPaymentWritebackFailedUnnamed =>
-      'Seu ERP não registrou o pagamento desta fatura, então ela ainda aparece lá como não paga, embora o dinheiro já tenha sido pago. Resolva o que impediu e depois use “Repetir sincronização com o ERP” no lote de pagamento correspondente, em Pagamentos.';
+      'Seu ERP não registrou o pagamento desta fatura, então ela ainda aparece lá como não paga, embora o dinheiro já tenha sido pago. Resolva o que impediu e depois use “Repetir o registro no sistema contábil” no lote de pagamento correspondente, em Pagamentos.';
 
   @override
   String exceptionDescriptionErpPaymentWritebackUnconfirmed(
@@ -4106,7 +4106,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpSyncBackFailed =>
-      'O pagamento desta fatura foi liquidado, mas o FeohLedger não conseguiu concluir o registro, então a fatura não passou para “Paga”, embora o dinheiro já tenha saído. Nada tenta de novo automaticamente: use “Repetir sincronização com o ERP” no lote de pagamento correspondente, em Pagamentos.';
+      'O pagamento desta fatura foi liquidado, mas o FeohLedger não conseguiu concluir o registro, então a fatura não passou para “Paga”, embora o dinheiro já tenha saído. Nada tenta de novo automaticamente: use “Repetir o registro no sistema contábil” no lote de pagamento correspondente, em Pagamentos.';
 
   @override
   String exceptionDescriptionExtractionFailed(String errorClass) {
@@ -9862,12 +9862,12 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String exceptionDescriptionErpPaymentWritebackFailed(String erp) {
-    return '$erp não registrou o pagamento desta fatura, então ela ainda aparece lá como não paga, embora o dinheiro já tenha sido pago. Resolva o que impediu e depois use “Repetir sincronização com o ERP” no lote de pagamento correspondente, em Pagamentos.';
+    return '$erp não registrou o pagamento desta fatura, então ela ainda aparece lá como não paga, embora o dinheiro já tenha sido pago. Resolva o que impediu e depois use “Repetir o registro no sistema contábil” no lote de pagamento correspondente, em Pagamentos.';
   }
 
   @override
   String get exceptionDescriptionErpPaymentWritebackFailedUnnamed =>
-      'Seu ERP não registrou o pagamento desta fatura, então ela ainda aparece lá como não paga, embora o dinheiro já tenha sido pago. Resolva o que impediu e depois use “Repetir sincronização com o ERP” no lote de pagamento correspondente, em Pagamentos.';
+      'Seu ERP não registrou o pagamento desta fatura, então ela ainda aparece lá como não paga, embora o dinheiro já tenha sido pago. Resolva o que impediu e depois use “Repetir o registro no sistema contábil” no lote de pagamento correspondente, em Pagamentos.';
 
   @override
   String exceptionDescriptionErpPaymentWritebackUnconfirmed(
@@ -9962,7 +9962,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get exceptionDescriptionErpSyncBackFailed =>
-      'O pagamento desta fatura foi liquidado, mas o FeohLedger não conseguiu concluir o registro, então a fatura não passou para “Paga”, embora o dinheiro já tenha saído. Nada tenta de novo automaticamente: use “Repetir sincronização com o ERP” no lote de pagamento correspondente, em Pagamentos.';
+      'O pagamento desta fatura foi liquidado, mas o FeohLedger não conseguiu concluir o registro, então a fatura não passou para “Paga”, embora o dinheiro já tenha saído. Nada tenta de novo automaticamente: use “Repetir o registro no sistema contábil” no lote de pagamento correspondente, em Pagamentos.';
 
   @override
   String exceptionDescriptionExtractionFailed(String errorClass) {

@@ -316,7 +316,7 @@ test.describe('/payments review panel and executed-run follow-through', () => {
 			// A settled run keeps the retry: an invoice's `paid` lands before the
 			// ERP write-back, so it never proves the write-back did.
 			await expect(
-				runRow.getByRole('button', { name: `Retry ERP sync — payment run ${shortId}` })
+				runRow.getByRole('button', { name: `Retry recording in accounting system — payment run ${shortId}` })
 			).toBeVisible();
 			await runRow.getByRole('button', { name: `View payment run ${shortId}` }).click();
 			const dialog = page.getByRole('dialog');

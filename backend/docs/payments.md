@@ -175,7 +175,7 @@ All payments across all methods in one table.
 | Amount | Payment amount |
 | Status | pending / processing / completed / failed / cancelled |
 | Reference | Check number, wire ref, ACH trace, or card last-4 |
-| Date | Payment date |
+| Date | The day the payment was **paid** (`completed_at`) once settled; for one still in flight, the day it was created, marked "Created, not yet paid". Sorts on the same fact: `sort=date` is `COALESCE(completed_at, created_at)` in `PAYMENT_SORTABLE_COLUMNS` (decisions §777) |
 
 Search and status filter chips available on this tab.
 
@@ -185,7 +185,36 @@ Payment batch history — each run shows status, total (under the run's own
 currency — see *A payment states what its money is denominated in*), payment
 count, and execution date.
 
-"Retry ERP sync" (`POST /runs/{id}/sync-erp`) is offered on every run with at
+Beside its status, a run says what reached the customer's books:
+**"Recorded in accounting system"** when every *recordable* payment is
+recorded, else **"n of m payments recorded"** (decisions §777, which amends
+§675). On `PaymentRunResponse`, both counts derive on read
+(`_run_recorded_counts`, one grouped query per page):
+
+- `payments_recordable` — the run's settled (`completed`, active) payments
+  FeohLedger itself made whose invoice has a bill in the connected company to
+  attach the payment to (the `bill_for_writeback` test: a non-`UNKNOWN`
+  `erp_reference` posted in the connection's realm). Excluded: a payment
+  recorded as paid *outside* FeohLedger (`provider == "external"`, never
+  pushed) and a direct-schedule invoice with no bill (nothing in the books to
+  reach).
+- `payments_recorded` — those whose invoice is `paid` / `done` **and** carries
+  no open or escalated `erp_reconciliation` flag of the kinds the write-back
+  leaves when it did not reach the books: `erp_payment_writeback_failed`,
+  `erp_sync_back_failed`, `erp_payment_writeback_deferred`
+  (`NOT_IN_BOOKS_FLAG_CODES`). `paid` alone is not evidence — it is committed
+  before the write-back is attempted; the absence of the flag the write-back
+  raises on failure is the stored signal that it succeeded.
+- `payments_recorded` is **`null`** — the row makes no claim — whenever
+  "recorded in accounting system" can be true of nothing here
+  (`_accounting_system_realm`): no `settings.erp` block; an adapter that does
+  not write payments back (`reports_status_back` false: mock, Merge.dev,
+  Business Central…); no connected company; or a suspended credential, under
+  which every write-back is deferred. Built from the public configuration, as
+  the sync-back's suspended path does; no secret is opened to answer a list.
+
+"Retry recording in accounting system" (the `payments.runs.erpSync` action,
+`POST /runs/{id}/sync-erp`) is offered on every run with at
 least one settled (`completed`, active) payment; `run_sync_erp_refusal`
 answers `payment_run_nothing_settled` otherwise, on the list verdict and the
 endpoint alike. It is never refused because the run's invoices read `paid`:
@@ -193,9 +222,13 @@ the sync pass commits `paid` before it writes the payment back to the ERP, so
 a refused or failed write-back (ERP down, `payment_account_not_mapped`, a
 dropped discount-credit claim) leaves the invoice `paid` with the bill still
 open there, and this retry is how it is finished. The pass is idempotent on
-the payment id, so a retry on a healthy run is a no-op. No "synced n/m" count
-is shown: nothing stored confirms a write-back for every ERP and every leg
-(decisions §675); a failed one is an open `erp_reconciliation` exception.
+the payment id, so a retry on a healthy run is a no-op. The "n of m payments
+recorded" line beside the status is NOT a stored per-leg confirmation (§675
+rejected that column): it reads the write-back's own failure flags — a leg
+counts as recorded only while its invoice is `paid` and no open
+`erp_reconciliation` flag says the write-back failed, the sync leg failed or
+the write-back is deferred — and it is withheld (`null`) for a tenant whose
+adapter does not write payments back at all (§777).
 
 `GET /runs/{id}/remittance` (admin, AP manager, CFO) downloads every sent
 payment's remittance advice (completed or in flight; superseded retry attempts
@@ -2454,7 +2487,7 @@ Two things changed:
   the type `api/erp_webhook` already raises for "the ERP and our ledger disagree
   and a human must reconcile" — the same situation, so no new taxonomy entry.
   Its description is the catalogue sentence `exception.erp_sync_back_failed`
-  (what happened, and to use **Retry ERP sync** on the run in Payments); the
+  (what happened, and to use **Retry recording in accounting system** on the run in Payments); the
   payment and run ids, the failure's exception *class* and the invoice's status
   ride `erp_report` (`kind: payment_sync_back_failed`) — never the raw error
   message, which can embed partial account data
@@ -2477,7 +2510,7 @@ money — it only reports money that already moved. 409 when the run has no
 settled payment to sync.
 
 **It is reachable in the app**, not only over the API: `/payments` → Runs
-carries a **Retry ERP sync** row action offered exactly when the row's
+carries a **Retry recording in accounting system** row action offered exactly when the row's
 `actions.sync_erp` is `null` — `payment.execute` then
 `payment_controls.run_sync_erp_refusal`, the gate the endpoint raises from (409
 `payment_run_nothing_settled` when the run has no settled ACTIVE payment; the

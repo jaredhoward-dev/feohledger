@@ -249,7 +249,7 @@ export const messages = {
 	'refusal.rateLimitedMinutes': "試行回数が多すぎます。{n, plural, other {#分}}待ってから、もう一度お試しください。",
 	'refusal.rateLimitedHours': "試行回数が多すぎます。{n, plural, other {#時間}}待ってから、もう一度お試しください。",
 	// No-rail pilot (issue #517): record-only mode, paying outside FeohLedger, NACHA bank file
-	'refusal.paymentsRecordOnly': "この組織では FeohLedger は支払いを送金しません。銀行または ERP から仕入先に支払い、その後 FeohLedger 外で支払済みとして記録してください。",
+	'refusal.paymentsRecordOnly': "この組織では FeohLedger は支払いを送金しません。銀行または会計システムから仕入先に支払い、その後 FeohLedger 外で支払済みとして記録してください。",
 	'refusal.planFeatureRequired': "{feature} はご利用のプランに含まれていません。{plan} プランで利用できます。「設定」→「サブスクリプション」からプランをアップグレードしてください。",
 	'refusal.externalPaymentForInvoice': "請求書 {invoice}：{reason}",
 	'refusal.externalPaymentNotPayable': "支払済みとして記録できるのは、承認済みで未払いの請求書だけです（この請求書のステータスは {status} です）。",

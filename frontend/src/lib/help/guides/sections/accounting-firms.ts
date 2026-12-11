@@ -100,7 +100,7 @@ const sections: GuideSection[] = [
 					'If the firm named you as owner, a notice asks you to confirm the workspace is yours: click {ui:org.ownerConfirm.action}.',
 					'On the {ui:nav.users} tab, admins the firm’s team added are marked {ui:admin.users.dependentAdmin}. The owner, or one of your own admins, clicks {ui:admin.users.row.confirmIndependent} to count them as one of yours.',
 					'When someone from the firm leaves, the people they added keep their accounts, but their approval and payment roles are on hold until you click {ui:admin.users.row.confirmHeld} on their row.',
-					'Settings that person last changed, such as single sign-on, provider credentials, webhooks, custom domains or email intake, are switched off until you confirm or discard each one on [[page:/organization/suspended-config|the suspended settings page]]. Admins see a notice with the count. Payments and ERP sends that need a paused credential wait until it is confirmed, so do not leave them for long.',
+					'Settings that person last changed, such as single sign-on, provider credentials, webhooks, custom domains or email intake, are switched off until you confirm or discard each one on [[page:/organization/suspended-config|the suspended settings page]]. Admins see a notice with the count. Payments and sends to the accounting system that need a paused credential wait until it is confirmed, so do not leave them for long.',
 					'If the workspace is left with no admin of your own, a notice says so, and the owner can restore their admin access. See [[guide:workspace-ownership|Workspace ownership]].'
 				]
 			}

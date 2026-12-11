@@ -9,7 +9,8 @@ network. What is pinned:
   error type, code and message, and the request id;
 * the platform key never appears in the output, even when the provider echoes
   it, and a UUID (an Anthropic organization id in a rate-limit message) is masked;
-* `mock` passes locally without checking values, and fails a deployed environment;
+* `mock` passes locally without checking values, and fails a deployed environment
+  or `--require-real` (the nightly contract check, decisions §776);
 * the committed fixtures print exactly what the smoke expects.
 """
 
@@ -87,8 +88,8 @@ def platform_key(monkeypatch):
     monkeypatch.setattr(settings, "environment", "development")
 
 
-async def _run(capsys) -> tuple[int, str]:
-    code = await smoke.run()
+async def _run(capsys, **kwargs) -> tuple[int, str]:
+    code = await smoke.run(**kwargs)
     out = capsys.readouterr()
     return code, out.out + out.err
 
@@ -241,6 +242,36 @@ async def test_mock_in_a_deployed_environment_fails(monkeypatch, capsys):
 
     assert code == smoke.EXIT_FAILED
     assert "offline 'mock' adapter, whose invoice fields are a fixture" in out
+
+
+async def test_require_real_fails_on_mock_outside_a_deployed_environment(monkeypatch, capsys):
+    """The nightly contract check runs in a `development` environment with no
+    database (decisions §776): without the key it resolves to `mock`, and the
+    flag turns that into the failure the check exists to report."""
+    monkeypatch.setattr(settings, "anthropic_api_key", "")
+    monkeypatch.setattr(settings, "extraction_provider", "")
+    monkeypatch.setattr(settings, "environment", "development")
+
+    code, out = await _run(capsys, require_real=True)
+
+    assert code == smoke.EXIT_FAILED
+    assert "--require-real resolved platform extraction to the offline 'mock' adapter" in out
+    assert "FEOH_ANTHROPIC_API_KEY" in out
+
+
+def test_the_require_real_flag_reaches_run(monkeypatch):
+    seen: dict[str, bool] = {}
+
+    async def fake_run(*, require_real: bool = False) -> int:
+        seen["require_real"] = require_real
+        return smoke.EXIT_OK
+
+    monkeypatch.setattr(smoke, "run", fake_run)
+
+    assert smoke.main(["--require-real"]) == smoke.EXIT_OK
+    assert seen == {"require_real": True}
+    assert smoke.main([]) == smoke.EXIT_OK
+    assert seen == {"require_real": False}
 
 
 # ── What counts as a correct read ───────────────────────────────────────────
