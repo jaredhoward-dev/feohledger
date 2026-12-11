@@ -36,6 +36,7 @@ Usage (from `backend/`, or `pnpm test:extraction:smoke` from the repo root):
     python scripts/smoke_extraction.py                  # in the container: exit 0 pass, 1 fail
     python scripts/smoke_extraction.py --dotenv         # on a laptop: reads backend/.env first
     python scripts/smoke_extraction.py --write-fixtures # regenerate the two files
+    python scripts/smoke_extraction.py --require-real   # CI's nightly contract check: `mock` fails
 
 On a laptop platform extraction resolves to the offline `mock` adapter (the
 committed `.env.development` names it, and with no key it is the fallback),
@@ -44,7 +45,10 @@ checked. Your own `FEOH_ANTHROPIC_API_KEY` plus
 `FEOH_EXTRACTION_PROVIDER=claude_vision` in `backend/.env` make it a real read,
 billed to your own Anthropic account. In a
 deployed environment `mock` is a failure: production would be booking
-fabricated invoices.
+fabricated invoices. `--require-real` makes it one anywhere: the nightly live
+contract check (`.github/workflows/live-contracts.yml`, decisions §776) runs in
+a `development` environment with no database, so without the flag a missing
+key would quietly resolve to `mock` and pass.
 """
 
 from __future__ import annotations
@@ -274,7 +278,9 @@ async def read_fixture(name: str, config: dict, *, check_values: bool) -> Outcom
     return outcome
 
 
-async def run() -> int:
+async def run(*, require_real: bool = False) -> int:
+    """``require_real``: the offline ``mock`` adapter fails even outside a
+    deployed environment (the nightly contract check in CI, decisions §776)."""
     # The platform half only: the BYOK branch's dict carries a tenant's opened
     # key, and this header is printed to a public deploy log.
     config = extraction.platform_extraction_config(announce=False)
@@ -288,9 +294,10 @@ async def run() -> int:
     print(f"extraction smoke: {scrub(header)}")
 
     offline = provider == extraction.PLATFORM_OFFLINE_PROVIDER
-    if offline and settings.is_deployed:
+    if offline and (settings.is_deployed or require_real):
+        where = "a deployed environment" if settings.is_deployed else "--require-real"
         print(
-            "extraction smoke FAILED: a deployed environment resolved platform extraction to "
+            f"extraction smoke FAILED: {where} resolved platform extraction to "
             "the offline 'mock' adapter, whose invoice fields are a fixture. Set "
             "FEOH_ANTHROPIC_API_KEY and unset FEOH_EXTRACTION_PROVIDER."
         )
@@ -373,12 +380,17 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="local runs: load backend/.env and backend/.env.development first (read at import)",
     )
+    parser.add_argument(
+        "--require-real",
+        action="store_true",
+        help="fail on the offline 'mock' adapter in any environment (the nightly contract check)",
+    )
     args = parser.parse_args(argv)
     if args.write_fixtures:
         write_fixtures()
         return EXIT_OK
     logging.basicConfig(level=logging.WARNING, format="%(levelname)s %(name)s: %(message)s")
-    return asyncio.run(run())
+    return asyncio.run(run(require_real=args.require_real))
 
 
 if __name__ == "__main__":
