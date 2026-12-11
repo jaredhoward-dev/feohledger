@@ -411,6 +411,28 @@ grid page instead of hand-rolling `<div class="grid-container"><table>`:
 - `ariaLabel` names the scroll region (see § Accessibility patterns →
   DataTable); omit it and the generic `common.tableRegion` applies.
 
+### A run's recorded line; the History tab's one Date column
+
+Under a payment run's status badge, a muted `settled-line`
+(`data-testid="run-recorded"`) says what reached the customer's accounting
+system: "Recorded in accounting system" when every recordable payment is
+recorded, else "n of m payments recorded" (`payments_recorded` /
+`payments_recordable` off the run list; `backend/docs/payments.md` § Runs Tab).
+It renders nothing when the server reports `payments_recorded: null` — the
+tenant's adapter does not write payments back, so no claim is made — or when
+nothing is recordable. The retry row action keeps following the server's
+`actions.sync_erp` verdict (decisions §777, which amends §675).
+
+The History tab has ONE date column, "Date": a `completed` payment's paid day
+(`completed_at`), otherwise its created day with a qualifier on a second line
+(`payment-created-on`): "Created, not yet paid" while the payment is in flight
+(`pending`, `submitted`, `processing`, `pending_compliance`), a bare "Created"
+for a terminal unpaid one (failed, cancelled, voided) — a failed leg carries a
+`completed_at` too, and that is a failure day, not a paid day. The tab's
+default order is that column, newest first (`sort=date&order=desc`, sent on
+the first request); the header's × returns to it. The backend's `date` key is
+`CASE WHEN status = 'completed' THEN completed_at ELSE created_at END`.
+
 ### Column sort (`SortableHeader`)
 
 `#lib/components/ui/SortableHeader.svelte` renders one clickable, sortable
