@@ -99,6 +99,14 @@ test.describe('list pages hold their layout while data loads', () => {
 				counts: { new: 1234, ready_for_review: 2345, approved: 3456, failed: 4567 },
 				total: 11602
 			}),
+			// … and the "Or email bills to" line's read, which once rendered a
+			// loading block that vanished on the dev default's answer (no intake
+			// domain): a ~38 px drop of everything under the header.
+			await hold(page, '/api/organization/email-intake', {
+				domain_configured: false,
+				address: null,
+				enabled: false
+			}),
 			await hold(page, '/api/invoices')
 		];
 
