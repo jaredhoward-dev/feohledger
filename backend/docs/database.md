@@ -371,7 +371,7 @@ status-leading composite:
 | Table | Ordering index | Status composite |
 |---|---|---|
 | `invoices` | `ix_invoices_created_at_id` | `ix_invoices_status_created_at_id` |
-| `payments` | `ix_payments_created_at_id` | `ix_payments_status_created_at_id` |
+| `payments` | `ix_payments_created_at_id`; `ix_payments_date_id` for the History tab's `sort=date` — the expression `(CASE WHEN status = 'completed' THEN completed_at ELSE created_at END) DESC, id DESC` the endpoint orders by (decisions §777; migration 0180 — its docstring records the `EXPLAIN`. The endpoint renders the `'completed'` constant inline (`literal_execute`): a bind parameter matches an expression index only in a custom plan, never in the generic plan a prepared statement can switch to) | `ix_payments_status_created_at_id` |
 | `exceptions` | `ix_exceptions_created_at_id` | `ix_exceptions_status_created_at_id` |
 | `expenses` | `ix_expenses_created_at_id` | `ix_expenses_status_created_at_id` |
 | `purchase_orders` | `ix_purchase_orders_created_at_id` | `ix_purchase_orders_status_created_at_id` |
