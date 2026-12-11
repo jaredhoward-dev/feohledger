@@ -41502,6 +41502,48 @@ the generated `invoiceWarningMessages.generated.ts` /
 flutter tests asserting the old words, `backend/docs/{invoice-warnings,erp-integration,workflow-design}.md`,
 `frontend/docs/ui-patterns.md`, `mobile/docs/feature-status.md`.
 
+**Addendum: the invoice audit timeline.** The audit slice
+(`locales/audit/*.ts`) had renamed only `invoice.erp_submitted` and
+`…erp_status_posted_in_erp`; the rest of the invoice's trip to the books now
+says "accounting system" too, in all six locales, values only:
+`audit.action.invoice.erp_failed` ("Send to accounting system failed"),
+`erp_retried`, `erp_confirmed`, `erp_auto_send_refused`,
+`erp_budget_resend_refused`, `paid_via_erp_report`, `paid_via_erp_sync`
+("Paid (accounting system sync)"), `erp_bill_voided`,
+`erp_orphan_bill_looked_up`, `erp_bill_confirmed`,
+`erp_bill_confirmation_withdrawn`, `erp_orphan_bill_voided`,
+`erp_orphan_bill_void_orphaned`, `erp_bill_void_orphaned`; the flag-side
+`audit.action.exception.erp_bill_voided` and `erp_bill_void_orphaned`; and the
+templated `audit.actionPattern.erpStatus` ("Accounting system status:
+{status}", matching the modal panel's title). 17 values per locale. Mobile's
+English fallbacks in `lib/models/audit_entry.dart` for
+`invoice.erp_auto_send_refused` / `erp_budget_resend_refused` match the web's
+invoice-voice overrides; no mobile ARB carries an audit label. Left as "ERP"
+in the audit slice, each a vocabulary this item does not own: the
+organization connection events (`organization.erp_connected`,
+`erp_realm_changed` "ERP company changed", …, the setup vocabulary §771
+renamed only in the settings panel), the vendor link and sync events ("ERP
+links"), the GL-account link and PO sync events, and the payment and
+payment-run write-back events (`payment.erp_posted`, `erp_voided`,
+`payment_run.erp_sync_retried`, …), which record the payment's own posting,
+not the invoice's.
+
+**Addendum: the layout guard.** `layout-stability.spec.ts` no longer names
+`posted_in_erp` as the widest chip: `widestInvoiceStatus` reads the longest
+of the twelve invoice status labels from each locale's catalogue
+(`sending_to_erp` in en, de, pt-BR; `posted_in_erp` in fr, es; `sent_to_erp`
+in ja), and `/invoices` and the payments queue patch their first row to it.
+At §773's metrics (Liberation Sans Bold, 0.75rem/600, +0.03em, ×1.29 for
+CI's font) the 210px Status column (170px of text) no longer holds the new
+chips: de "BUCHHALTUNGSSYSTEM" is one unbreakable word of ≈156px locally,
+≈202px in CI, so every German ERP chip overflows its cell, and
+"WIRD AN DAS BUCHHALTUNGSSYSTEM GESENDET" needs ≈296px of text for two
+lines, past what the ~1004px region leaves; en, fr and es chips estimate
+three lines at 170px and two at ≈181–209px. Not changed in this lane: no
+width fits German inside the region, so the fix is either a German chip
+wording decision (which §778 rejected for English) or a re-laid invoice
+table, and the first CI run of the corrected guard measures it.
+
 ## 779. The mobile app renews its session after a foreground request once the token is five minutes old; a resume past `exp` goes straight to sign-in (amends §681)
 
 **Context.** §681 made a session renew while its user works, but left the
