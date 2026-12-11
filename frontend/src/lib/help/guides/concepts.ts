@@ -6,7 +6,7 @@ export const CONCEPT_GUIDES: GuideMeta[] = [
 		id: 'invoice-lifecycle',
 		title: 'How an invoice moves through FeohLedger',
 		summary:
-			'Follow an invoice from capture to done: every status it can hold, what moves it on, and the paths for rejection, failure, voided payments and paying without an ERP.',
+			'Follow an invoice from capture to done: every status it can hold, what moves it on, and the paths for rejection, failure, voided payments and paying without an accounting system.',
 		kind: 'concept',
 		route: '/invoices',
 		terms: ['invoice', 'workflow', 'extraction', 'erp-sync', 'void', 'audit-trail'],

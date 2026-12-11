@@ -42,7 +42,7 @@ const sections: GuideSection[] = [
 			{
 				type: 'list',
 				items: [
-					'{ui:org.section.erp}: connect your accounting system. See [[guide:connect-erp|Connect your ERP]].',
+					'{ui:org.section.erp}: connect your accounting system. See [[guide:connect-erp|Connect your accounting system]].',
 					'{ui:org.section.extraction}: choose how invoice data is read from uploaded files, either the platform’s AI (charged per extraction) or your own provider key.',
 					'{ui:org.section.emailIntake}: create your organization’s [[email-intake]] address. Vendors email invoices to it and each attachment becomes an invoice. Treat it like a password: if it leaks, click {ui:org.emailIntake.rotate}, and give vendors the new address, because mail to the old one is dropped.',
 					'{ui:org.section.chat}: post approval events to a Slack or Microsoft Teams channel.'

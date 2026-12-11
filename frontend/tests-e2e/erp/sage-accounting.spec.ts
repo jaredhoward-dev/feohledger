@@ -43,7 +43,7 @@ import {
  *      read back FROM THE FAKE carries the exact gross, the synced contact,
  *      our invoice number and dates, and the VAT split 1050.00 + 210.00 at
  *      the ledger's own GB_STANDARD rate.
- *   2b. Connect in the browser — Organization → ERP → Connect: the page's
+ *   2b. Connect in the browser — Organization → Accounting system → Connect: the page's
  *      consent redirect, the callback, the panel naming the business, then
  *      the same send (`connectOAuthThroughPanel`).
  *   3. Fail closed — an unlinked vendor, and a taxed invoice on a ledger

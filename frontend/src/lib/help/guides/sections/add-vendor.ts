@@ -15,7 +15,7 @@ const sections: GuideSection[] = [
 				type: 'list',
 				items: [
 					'You create one by hand with {ui:vendors.action.newVendor}. It starts as {ui:vendors.status.active}.',
-					'{ui:vendors.action.syncErp} pulls the vendor master from your connected ERP, if your organization has one.',
+					'{ui:vendors.action.syncErp} pulls the vendor master from your connected accounting system, if your organization has one.',
 					'{ui:vendors.action.importCsv} loads a list from a spreadsheet, which is the quickest way to start a new organization. Imported vendors start as {ui:vendors.status.unverified}, so verify them before you pay them.',
 					'When an invoice arrives from a supplier FeohLedger can\'t match to an existing vendor, it creates the vendor for you as {ui:vendors.status.unverified}. The {ui:vendors.col.source} column shows {ui:vendors.source.aiExtracted} for these.'
 				]

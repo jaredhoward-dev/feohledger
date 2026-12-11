@@ -84,7 +84,7 @@ test.describe('plan-gated settings', () => {
 		const merge = erp.getByTestId('erp-merge-plan-upgrade');
 		await expect(merge.getByText('Available on Scale')).toBeVisible();
 		await expect(erp.getByTestId('erp-merge-type')).toHaveCount(0);
-		await expect(erp.getByRole('button', { name: 'Save ERP Settings' })).toHaveCount(0);
+		await expect(erp.getByRole('button', { name: 'Save accounting system settings' })).toHaveCount(0);
 		await expectNoA11yViolations(page);
 
 		await page.goto('/organization?section=sso');
@@ -113,7 +113,7 @@ test.describe('plan-gated settings', () => {
 			await expect(
 				erp.getByTestId('erp-merge-plan-upgrade').getByText('Available on Scale')
 			).toBeVisible();
-			await expect(erp.getByRole('button', { name: 'Save ERP Settings' })).toHaveCount(0);
+			await expect(erp.getByRole('button', { name: 'Save accounting system settings' })).toHaveCount(0);
 			await expect(erp.getByRole('button', { name: 'Test Connection' })).toHaveCount(0);
 		} finally {
 			const reset = await page.request.patch(`${API_BASE}/api/organization`, {

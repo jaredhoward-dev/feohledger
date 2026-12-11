@@ -59,7 +59,7 @@ export const LIFECYCLE: LifecycleStage[] = [
 		id: 'erp',
 		statuses: ['sending_to_erp', 'sent_to_erp', 'posted_in_erp'],
 		branches: ['failed'],
-		text: 'If your organization has an ERP connected, the approved invoice is posted to it, and FeohLedger follows it until the ERP confirms. Without an ERP, an approved invoice goes straight on to payment. If a bill in the ERP turns out to be wrong, {ui:invoices.modal.voidErp.open} voids it there and takes the invoice back to {ui:invoices.status.approved}, so its approval can be recalled and corrected.',
+		text: 'If your organization has an accounting system connected, the approved invoice is posted to it, and FeohLedger follows it until that system confirms. Without one, an approved invoice goes straight on to payment. If a bill there turns out to be wrong, {ui:invoices.modal.voidErp.open} voids it there and takes the invoice back to {ui:invoices.status.approved}, so its approval can be recalled and corrected.',
 		who: 'Automatic.',
 		guide: 'connect-erp'
 	},

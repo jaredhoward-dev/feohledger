@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Organization → ERP. One dropdown of ERPs, then the fields that ERP needs.
+	 * Organization → Accounting system. One dropdown of ERPs, then the fields that ERP needs.
 	 *
 	 * Everything the form offers comes from the backend catalogue
 	 * (`GET /api/organization/erp/providers`, `erp_adapters/catalog.py`); this

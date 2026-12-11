@@ -8,7 +8,7 @@ import { expect, test } from '../fixtures/helpers';
  * outcome was a 400 in an English toast — and the empty state recommended it.
  *
  * The page reads `settings.erp` from `GET /api/organization`, the field the
- * Organization → ERP panel reads, and the plan from `/api/auth/me`'s
+ * Organization → Accounting system panel reads, and the plan from `/api/auth/me`'s
  * `entitlements`. Both are stubbed as the real response with one field
  * overridden (the `billing/plan-gates.spec.ts` shape), so the worker's real
  * org and subscription are never touched. The server-side refusals are
@@ -60,7 +60,7 @@ test.describe('/vendors ERP sync offer', () => {
 		await stubErp(page, null);
 		await page.goto('/vendors');
 
-		const connect = page.getByRole('link', { name: 'Connect an ERP' });
+		const connect = page.getByRole('link', { name: 'Connect an accounting system' });
 		await expect(connect).toHaveAttribute('href', '/organization?section=erp');
 		await expect(syncButton(page)).toHaveCount(0);
 	});
@@ -73,7 +73,7 @@ test.describe('/vendors ERP sync offer', () => {
 		const empty = page.getByTestId('vendors-empty-state');
 		await expect(empty).toContainText('or import a CSV');
 		// Positive first (the ERP read has landed: the link is drawn), then absence.
-		await expect(page.getByRole('link', { name: 'Connect an ERP' })).toBeVisible();
+		await expect(page.getByRole('link', { name: 'Connect an accounting system' })).toBeVisible();
 		await expect(empty).not.toContainText('ERP');
 	});
 
@@ -84,7 +84,7 @@ test.describe('/vendors ERP sync offer', () => {
 		await page.goto('/vendors');
 
 		await expect(syncButton(page)).toBeVisible();
-		await expect(page.getByTestId('vendors-empty-state')).toContainText('sync from your ERP');
+		await expect(page.getByTestId('vendors-empty-state')).toContainText('sync from your accounting system');
 		await expect(page.getByTestId('vendors-erp-upgrade')).toHaveCount(0);
 	});
 
@@ -97,7 +97,7 @@ test.describe('/vendors ERP sync offer', () => {
 		await expect(notice).toBeVisible();
 		await expect(notice.getByText('Available on Scale')).toBeVisible();
 		await expect(syncButton(page)).toHaveCount(0);
-		await expect(page.getByRole('link', { name: 'Connect an ERP' })).toHaveCount(0);
+		await expect(page.getByRole('link', { name: 'Connect an accounting system' })).toHaveCount(0);
 	});
 
 	test('a Merge.dev config on Scale is offered', async ({ page }) => {

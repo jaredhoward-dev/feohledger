@@ -1,5 +1,5 @@
 /**
- * Organization → ERP: the provider catalogue and the OAuth connection.
+ * Organization → Accounting system: the provider catalogue and the OAuth connection.
  *
  * The configuration is saved through `PATCH /api/organization` (`settings.erp`,
  * no secret in it); the secrets through `PUT /api/organization/credentials/erp`

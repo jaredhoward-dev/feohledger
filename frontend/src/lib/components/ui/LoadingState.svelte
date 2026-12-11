@@ -22,7 +22,7 @@
 	 * screen-reader-only placeholder inside a `KpiCard`.
 	 *
 	 * `label` arrives already localized and defaults to `common.loading`; pass
-	 * a specific line ("Loading the ERP list…") when the wait is for something
+	 * a specific line ("Loading the list of accounting systems…") when the wait is for something
 	 * the reader should be told about. `testId` is the e2e hook — the class is
 	 * Svelte-scoped.
 	 */
