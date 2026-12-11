@@ -4014,12 +4014,12 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String exceptionDescriptionErpPaymentWritebackFailed(String erp) {
-    return '$erp n\'a pas enregistré le paiement de cette facture : elle y apparaît donc toujours comme impayée alors que l\'argent a été versé. Corrigez ce qui l\'a empêché, puis utilisez « Relancer la synchro ERP » sur le lot de paiement concerné, dans Paiements.';
+    return '$erp n\'a pas enregistré le paiement de cette facture : elle y apparaît donc toujours comme impayée alors que l\'argent a été versé. Corrigez ce qui l\'a empêché, puis utilisez « Relancer l’enregistrement dans le système comptable » sur le lot de paiement concerné, dans Paiements.';
   }
 
   @override
   String get exceptionDescriptionErpPaymentWritebackFailedUnnamed =>
-      'Votre ERP n\'a pas enregistré le paiement de cette facture : elle y apparaît donc toujours comme impayée alors que l\'argent a été versé. Corrigez ce qui l\'a empêché, puis utilisez « Relancer la synchro ERP » sur le lot de paiement concerné, dans Paiements.';
+      'Votre ERP n\'a pas enregistré le paiement de cette facture : elle y apparaît donc toujours comme impayée alors que l\'argent a été versé. Corrigez ce qui l\'a empêché, puis utilisez « Relancer l’enregistrement dans le système comptable » sur le lot de paiement concerné, dans Paiements.';
 
   @override
   String exceptionDescriptionErpPaymentWritebackUnconfirmed(
@@ -4114,7 +4114,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpSyncBackFailed =>
-      'Le paiement de cette facture a été réglé, mais FeohLedger n\'a pas pu finir de l\'enregistrer : la facture n\'est donc pas passée à « Payée » alors que l\'argent est parti. Rien ne le relance automatiquement : utilisez « Relancer la synchro ERP » sur le lot de paiement concerné, dans Paiements.';
+      'Le paiement de cette facture a été réglé, mais FeohLedger n\'a pas pu finir de l\'enregistrer : la facture n\'est donc pas passée à « Payée » alors que l\'argent est parti. Rien ne le relance automatiquement : utilisez « Relancer l’enregistrement dans le système comptable » sur le lot de paiement concerné, dans Paiements.';
 
   @override
   String exceptionDescriptionExtractionFailed(String errorClass) {

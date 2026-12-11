@@ -4006,12 +4006,12 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String exceptionDescriptionErpPaymentWritebackFailed(String erp) {
-    return '$erp no registró el pago de esta factura, así que allí la factura sigue figurando como impagada aunque el dinero ya se pagó. Resuelva lo que lo impidió y luego use «Reintentar sincronización ERP» en la ejecución de pago correspondiente, en Pagos.';
+    return '$erp no registró el pago de esta factura, así que allí la factura sigue figurando como impagada aunque el dinero ya se pagó. Resuelva lo que lo impidió y luego use «Reintentar el registro en el sistema contable» en la ejecución de pago correspondiente, en Pagos.';
   }
 
   @override
   String get exceptionDescriptionErpPaymentWritebackFailedUnnamed =>
-      'Su ERP no registró el pago de esta factura, así que allí la factura sigue figurando como impagada aunque el dinero ya se pagó. Resuelva lo que lo impidió y luego use «Reintentar sincronización ERP» en la ejecución de pago correspondiente, en Pagos.';
+      'Su ERP no registró el pago de esta factura, así que allí la factura sigue figurando como impagada aunque el dinero ya se pagó. Resuelva lo que lo impidió y luego use «Reintentar el registro en el sistema contable» en la ejecución de pago correspondiente, en Pagos.';
 
   @override
   String exceptionDescriptionErpPaymentWritebackUnconfirmed(
@@ -4106,7 +4106,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpSyncBackFailed =>
-      'El pago de esta factura se liquidó, pero FeohLedger no pudo terminar de registrarlo, así que la factura no ha pasado a «Pagada» aunque el dinero ya salió. Nada lo reintenta automáticamente: use «Reintentar sincronización ERP» en la ejecución de pago correspondiente, en Pagos.';
+      'El pago de esta factura se liquidó, pero FeohLedger no pudo terminar de registrarlo, así que la factura no ha pasado a «Pagada» aunque el dinero ya salió. Nada lo reintenta automáticamente: use «Reintentar el registro en el sistema contable» en la ejecución de pago correspondiente, en Pagos.';
 
   @override
   String exceptionDescriptionExtractionFailed(String errorClass) {

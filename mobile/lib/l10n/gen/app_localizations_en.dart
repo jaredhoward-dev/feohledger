@@ -3982,12 +3982,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String exceptionDescriptionErpPaymentWritebackFailed(String erp) {
-    return '$erp did not record this invoice\'s payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry ERP sync on the payment\'s run in Payments.';
+    return '$erp did not record this invoice\'s payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry recording in accounting system on the payment\'s run in Payments.';
   }
 
   @override
   String get exceptionDescriptionErpPaymentWritebackFailedUnnamed =>
-      'Your ERP did not record this invoice\'s payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry ERP sync on the payment\'s run in Payments.';
+      'Your ERP did not record this invoice\'s payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry recording in accounting system on the payment\'s run in Payments.';
 
   @override
   String exceptionDescriptionErpPaymentWritebackUnconfirmed(
@@ -4082,7 +4082,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpSyncBackFailed =>
-      'This invoice\'s payment settled, but FeohLedger could not finish recording it, so the invoice has not moved to Paid although the money has gone. Nothing retries this automatically: use Retry ERP sync on the payment\'s run in Payments.';
+      'This invoice\'s payment settled, but FeohLedger could not finish recording it, so the invoice has not moved to Paid although the money has gone. Nothing retries this automatically: use Retry recording in accounting system on the payment\'s run in Payments.';
 
   @override
   String exceptionDescriptionExtractionFailed(String errorClass) {

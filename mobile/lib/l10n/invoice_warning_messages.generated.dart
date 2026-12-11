@@ -1299,12 +1299,12 @@ String? _localizeWarningCode(
     // Your ERP may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.
     case 'exception.erp_void_orphaned_outcome_unknown_unnamed':
       return l.exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed;
-    // {erp} did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry ERP sync on the payment's run in Payments.
+    // {erp} did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry recording in accounting system on the payment's run in Payments.
     case 'exception.erp_payment_writeback_failed':
       final erp = _text(p['erp'], currency);
       if (erp == null) return null;
       return l.exceptionDescriptionErpPaymentWritebackFailed(erp);
-    // Your ERP did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry ERP sync on the payment's run in Payments.
+    // Your ERP did not record this invoice's payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry recording in accounting system on the payment's run in Payments.
     case 'exception.erp_payment_writeback_failed_unnamed':
       return l.exceptionDescriptionErpPaymentWritebackFailedUnnamed;
     // {erp} may already show this invoice's payment: FeohLedger sent it but could not confirm it was recorded. Check the bill for a payment referenced “{marker}” before recording one.
@@ -1456,7 +1456,7 @@ String? _localizeWarningCode(
     // A payment the ERP reported was voided in FeohLedger, but the ERP may still show the bill paid. FeohLedger will not pay it again until someone confirms the ERP's payment is undone.
     case 'exception.erp_reported_payment_voided':
       return l.exceptionDescriptionErpReportedPaymentVoided;
-    // This invoice's payment settled, but FeohLedger could not finish recording it, so the invoice has not moved to Paid although the money has gone. Nothing retries this automatically: use Retry ERP sync on the payment's run in Payments.
+    // This invoice's payment settled, but FeohLedger could not finish recording it, so the invoice has not moved to Paid although the money has gone. Nothing retries this automatically: use Retry recording in accounting system on the payment's run in Payments.
     case 'exception.erp_sync_back_failed':
       return l.exceptionDescriptionErpSyncBackFailed;
     // Extraction failed: {errorClass}
