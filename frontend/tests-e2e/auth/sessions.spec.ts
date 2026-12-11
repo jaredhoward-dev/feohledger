@@ -1,4 +1,11 @@
-import { API_BASE, authedTenantHeaders, expect, signInAndWait, test } from '../fixtures/helpers';
+import {
+	API_BASE,
+	authedTenantHeaders,
+	expect,
+	parkOutsideApp,
+	signInAndWait,
+	test
+} from '../fixtures/helpers';
 
 // Start unauthenticated — same treatment as signout.spec.ts, and for the same
 // reason, only more so. This spec REVOKES sessions, so any JWT it touches is
@@ -68,6 +75,10 @@ test.describe('signed-in devices', () => {
 			// dead" (expired token, cap eviction, or a stale fixture).
 			await page.goto('/invoices');
 			await expect(page).toHaveURL(/\/invoices$/);
+			// Then off the app, so A runs no code once its session is revoked: a live
+			// page would 401 on its own and race the goto below to /login
+			// (`parkOutsideApp`).
+			await parkOutsideApp(page);
 
 			// --- Revoke everything except B. Armed two-click, per the panel. ---
 			const revokeOthers = panel.getByRole('button', { name: 'Sign out other sessions in this workspace' });
