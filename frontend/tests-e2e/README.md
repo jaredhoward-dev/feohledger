@@ -99,7 +99,7 @@ tests-e2e/
 ├── workflows/                       lifecycle, step config, approval matrix, etc.
 ├── exceptions/                      queue, assign, filter, resolve
 ├── erp/                             merge-dev / netsuite (+ its status sync-back) / dynamics / quickbooks-online (+ the recorded QBO sandbox company) / xero / sage-accounting / blackbaud-fe-nxt / sage-intacct / syspro / sage-accounting-za adapter e2e + inbound ERP webhook + fake-erp request hardening (gated — needs fake-erp)
-├── journeys/                        the bookkeeper-and-owner journey, end to end (gated — needs Mailpit + fake-erp; see "The journey suite")
+├── journeys/                        the bookkeeper-and-owner journey, end to end, at a phone and a laptop width (gated — needs Mailpit + fake-erp; see "The journey suite")
 ├── commerce/                        receipt → commerce platform push: mock.spec.ts (no extra service) + one spec per provider (gated — needs fake-commerce, `pnpm commerce:up`)
 ├── credit-memos/                    list, pagination, the invoice pickers
 ├── organization/                    settings, fraud rules, GL accounts sync
@@ -696,6 +696,56 @@ own browser context for the whole run.
 | 8c | The supplier sets a password from the emailed link, signs in and uploads a W-9 |
 | 9 | The 1099 view shows the vendor's paid total and the W-9 on file |
 
+### Two widths: the `phone` and `laptop` projects
+
+The journey runs twice, in two Playwright projects of its own
+(`playwright.config.ts`): **`phone`**, a mobile Chrome profile (Pixel 7's user
+agent, touch and `isMobile`, so the viewport meta tag applies) at 390×844, and
+**`laptop`**, Desktop Chrome at 1280×800. Both `testMatch` only `journeys/**`,
+and the default `chromium` project `testIgnore`s it, so `pnpm test:journey` runs
+exactly those two (decisions §769). Every other spec runs in `chromium` as
+before. The 14 shards name no project, so they list the journey under both
+`phone` and `laptop` and skip it in `beforeAll` as they always did (no Mailpit
+or fake-erp there); the cost is the reachability probe, not the walk.
+
+Why: the 2026-12-06 production run as the target customer found three width
+defects — on a 390 px phone the PDF preview covered the invoice form so Save and
+Approve could not be reached (F10), the invoice table lost its Status and
+Assigned-to columns at a laptop width (F15), and an empty search's message was
+off-screen (F16) — and the one desktop viewport the suite ran at saw none of
+them. #828 fixed the symptoms; the two projects keep them fixed where the
+customer meets them.
+
+**`expectUsable(locator, name)`** (`fixtures/usable.ts`) is the assertion each
+step makes on its key control before pressing it: visible, in the viewport once
+scrolled to (as a click would scroll), and **not covered** —
+`document.elementFromPoint` at the control's centre must be the control or a
+descendant. Playwright's click already refuses a covered element, but as a
+timeout with the overlapping element buried in the log; this fails at once and
+reads "Save is covered at 390×844 (phone): expected '' received
+'div.pdf-preview'". The journey calls it on: Upload Invoices, Save and Submit for
+Review on the hand-keyed bill, Save and the disabled Approve with its refusal
+text, the Assign-for-review picker and its Assign button, the owner's Approve
+and Confirm approve, the dashboard "To do today" list and its first item, the
+disabled Send to ERP, Create Invoice and Create, the bank-details Save, the
+second approver's Approve and Confirm, and the portal's W-9 Upload. The path is
+the same at both widths today; a step that legitimately differs (a control that
+moves into a menu on the phone) branches on `test.info().project.name` and
+asserts on both sides — never skips one.
+
+One width locally, from `frontend/`:
+
+```bash
+pnpm exec playwright test --config=tests-e2e/playwright.config.ts --project=phone journeys/
+pnpm exec playwright test --config=tests-e2e/playwright.config.ts --project=laptop journeys/
+```
+
+or `pnpm test:journey:phone` / `pnpm test:journey:laptop` from the repo root
+(`pnpm test:journey` runs both). CI's erp-e2e job passes
+`--project=phone --project=laptop`; with one worker the two runs follow each
+other on the job's single tenant, which the suite's teardown already resets for
+a rerun.
+
 **A broken step is a `test.fixme`, never a weakened assertion.** Each names the
 finding, the PR and branch fixing it (or, for one this suite found, that no branch exists yet), and its entry in `docs/followups.md`
 § The customer journey suite. When the fix lands, deleting the `fixme` is the
@@ -712,7 +762,7 @@ in `failed`, not a status forced in SQL.
 ```bash
 FEOH_EMAIL_PROVIDER=smtp FEOH_ERP_STATUS_SYNC_ENABLED=true FEOH_EMAIL_INTAKE_DOMAIN=ap.feohledger.test \
   FEOH_RATE_LIMIT_ENABLED=false FEOH_MAX_CONCURRENT_SESSIONS=100 python main.py
-pnpm test:journey
+pnpm test:journey            # both widths; test:journey:phone / test:journey:laptop for one
 ```
 
 Without them the suite skips, naming what is missing; CI sets
@@ -949,6 +999,11 @@ Reach for these instead of duplicating boilerplate per spec:
   worktree").
 - `TENANT_ROOT_URL` — the post-login landing pattern. Wait on this rather than
   writing a `/:7777\/?$/` regex, which pins the spec to the default port.
+- `expectUsable(locator, name)` (`fixtures/usable.ts`) — the control is visible,
+  in the viewport once scrolled to, and nothing is drawn over its centre; the
+  failure names the control, the width and the covering element. The journey
+  suite calls it on each step's key control at the phone and laptop widths (see
+  "Two widths" above).
 
 ## Subdomain trick
 
