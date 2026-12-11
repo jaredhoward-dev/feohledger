@@ -30,9 +30,12 @@
 
 <div class="intake-address-row">
 	<code class="intake-address mono" data-testid={testId}>{address}</code>
+	<!-- The shared .btn-secondary (app.css): copy is "any other action", and
+	     the primitive owns the hover, disabled and theme rules a scoped copy
+	     of the section-button recipe had lost. -->
 	<button
 		type="button"
-		class="intake-copy"
+		class="btn-secondary intake-copy"
 		aria-label={copied ? undefined : copyAria}
 		onclick={oncopy}
 	>
@@ -61,19 +64,7 @@
 	}
 
 	.intake-copy {
-		padding: 8px 18px;
-		border-radius: 6px;
-		border: none;
-		background: var(--accent-strong);
-		color: #fff;
-		font-size: 0.85rem;
-		font-weight: 500;
-		cursor: pointer;
-		font-family: inherit;
+		flex-shrink: 0;
 		white-space: nowrap;
-	}
-
-	.intake-copy:hover {
-		opacity: 0.85;
 	}
 </style>
