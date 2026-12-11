@@ -483,6 +483,7 @@ async def _process_for_org(org: Organization, payload: InboundEmail) -> IntakeRe
                         sender=payload.sender,
                         subject=payload.subject,
                         attachment=att,
+                        org_settings=org.settings,
                     )
                     result.invoices_created.append(invoice_id)
                 await tenant_db.commit()
@@ -568,6 +569,7 @@ async def _create_invoice_from_attachment(
     sender: str,
     subject: str,
     attachment: InboundAttachment,
+    org_settings: dict | None = None,
 ) -> uuid.UUID:
     """Create one ``pending`` invoice for one attachment, under ``invoice_id``.
     The caller has already claimed the attachment's dedupe record."""
@@ -614,5 +616,5 @@ async def _create_invoice_from_attachment(
 
     # A second copy of a document already stored on a bill in this entity is
     # flagged now, before the read (sandbox journey F05, decisions §772).
-    await refresh_document_duplicate(tenant_db, invoice)
+    await refresh_document_duplicate(tenant_db, invoice, org_settings=org_settings)
     return invoice.id
