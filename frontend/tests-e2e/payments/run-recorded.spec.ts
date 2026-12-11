@@ -143,8 +143,14 @@ test.describe('/payments History — the Date column is the paid day', () => {
 				sortSeen = q.get('sort');
 				sortsSent.push(`${q.get('sort')}:${q.get('order')}`);
 				return json(route, {
-					items: [payment('a1', 'completed', '2026-06-15T00:00:00Z'), payment('b2', 'processing', null)],
-					total: 2,
+					items: [
+						payment('a1', 'completed', '2026-06-15T00:00:00Z'),
+						payment('b2', 'processing', null),
+						// A failed leg carries a `completed_at` too (the day it failed).
+						payment('c3', 'failed', '2026-06-20T00:00:00Z'),
+						payment('d4', 'cancelled', null)
+					],
+					total: 4,
 					page: 1,
 					page_size: 20
 				});
@@ -152,7 +158,11 @@ test.describe('/payments History — the Date column is the paid day', () => {
 		);
 		await page.route(
 			(url) => url.pathname === '/api/payments/counts',
-			(route) => json(route, { total: 2, by_status: { completed: 1, processing: 1 } })
+			(route) =>
+				json(route, {
+					total: 4,
+					by_status: { completed: 1, processing: 1, failed: 1, cancelled: 1 }
+				})
 		);
 		await page.goto('/payments');
 		await page.getByRole('tab', { name: 'History', exact: true }).click();
@@ -173,6 +183,15 @@ test.describe('/payments History — the Date column is the paid day', () => {
 		await expect(inFlightRow.getByTestId('payment-created-on')).toHaveText(
 			'Created, not yet paid'
 		);
+
+		// Terminal, unpaid: the created day with a neutral qualifier — never
+		// the failure day as a paid day, never "not yet paid".
+		const failedRow = page.locator('table tbody tr', { hasText: 'DATE-c3' });
+		await expect(failedRow.getByTestId('payment-date')).toContainText('1');
+		await expect(failedRow.getByTestId('payment-date')).not.toContainText('20');
+		await expect(failedRow.getByTestId('payment-created-on')).toHaveText('Created');
+		const cancelledRow = page.locator('table tbody tr', { hasText: 'DATE-d4' });
+		await expect(cancelledRow.getByTestId('payment-created-on')).toHaveText('Created');
 
 		// The header names the fact it sorts on, and the sort key it sends is
 		// the backend's `date` (COALESCE(completed_at, created_at)).

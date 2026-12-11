@@ -159,9 +159,10 @@ async def test_payments_sort_by_amount_ascending(realdb):
 
 
 async def test_payments_sort_by_date_reads_paid_day_then_created(realdb):
-    """`sort=date` orders by `COALESCE(completed_at, created_at)` — a settled
-    payment by the day it was PAID, an in-flight one by the day it was created
-    (decisions §777). A payment created first but paid last sorts last."""
+    """`sort=date` orders a `completed` payment by the day it was PAID and
+    every other payment by the day it was created (decisions §777) — a failed
+    one too, although its `completed_at` is set to the day it failed. A
+    payment created first but paid last sorts last."""
     mk = realdb.sessionmaker("a")
     org_id = realdb.info("a").org_id
     base = datetime(2026, 3, 1, tzinfo=UTC)
@@ -170,6 +171,7 @@ async def test_payments_sort_by_date_reads_paid_day_then_created(realdb):
         ("DATE-A", 0, 10),  # created first, paid last -> last
         ("DATE-B", 1, None),  # in flight: its created day is its date -> first
         ("DATE-C", 2, 5),  # paid in between
+        ("DATE-F", 3, 20),  # FAILED on day 20: its `completed_at` is a failure day, not a paid day
     ]
     async with mk() as s:
         for ref, c_off, p_off in rows:
@@ -179,7 +181,11 @@ async def test_payments_sort_by_date_reads_paid_day_then_created(realdb):
                 vendor_name="Date Co",
                 amount=Decimal("10.00"),
                 currency="USD",
-                status=InvoiceStatus.paid if p_off is not None else InvoiceStatus.payment_scheduled,
+                status=(
+                    InvoiceStatus.paid
+                    if p_off is not None and ref != "DATE-F"
+                    else InvoiceStatus.payment_scheduled
+                ),
             )
             s.add(inv)
             await s.flush()
@@ -190,7 +196,11 @@ async def test_payments_sort_by_date_reads_paid_day_then_created(realdb):
                     amount=Decimal("10.00"),
                     method="ach",
                     reference=ref,
-                    status="completed" if p_off is not None else "processing",
+                    status=(
+                        "failed"
+                        if ref == "DATE-F"
+                        else ("completed" if p_off is not None else "processing")
+                    ),
                     correlation_id=uuid.uuid4(),
                     created_at=base + timedelta(days=c_off),
                     completed_at=(base + timedelta(days=p_off)) if p_off is not None else None,
@@ -206,7 +216,9 @@ async def test_payments_sort_by_date_reads_paid_day_then_created(realdb):
         for item in resp.json()["items"]
         if item["reference"] in {r[0] for r in rows}
     ]
-    assert refs == ["DATE-B", "DATE-C", "DATE-A"]
+    # F sorts by its CREATED day (3), not by the day it failed (20): only a
+    # `completed` payment's `completed_at` is a paid day.
+    assert refs == ["DATE-B", "DATE-C", "DATE-F", "DATE-A"]
 
 
 async def test_payments_sort_unknown_field_422(realdb):

@@ -265,6 +265,17 @@
 		selectTab('history');
 	}
 
+	// A payment still on its way to being paid; anything else that is not
+	// `completed` is terminal and unpaid (failed, cancelled, voided). The
+	// Date column prints the created day for both, qualified differently:
+	// "not yet paid" is wrong for a state that will never pay (decisions §777).
+	const IN_FLIGHT_PAYMENT_STATUSES = new Set(['pending', 'submitted', 'processing', 'pending_compliance']);
+	function createdQualifier(status: string): string {
+		return IN_FLIGHT_PAYMENT_STATUSES.has(status)
+			? m('payments.history.createdOn')
+			: m('payments.history.created');
+	}
+
 	function handleHistorySort(field: string) {
 		const next = toggleSort({ field: sortField, order: sortOrder }, field);
 		sortField = next.field;
@@ -3216,12 +3227,12 @@
 							     a settled payment's PAID day, else its created day. The
 							     settled-line says which it is, so an in-flight row's
 							     created day is never mistaken for a payment day. -->
-							{#if p.completed_at}
+							{#if p.status === 'completed' && p.completed_at}
 								{formatDate(p.completed_at)}
 							{:else}
 								{formatDate(p.created_at)}
 								<span class="settled-line" data-testid="payment-created-on">
-									{m('payments.history.createdOn')}
+									{createdQualifier(p.status)}
 								</span>
 							{/if}
 						</td>
@@ -4612,7 +4623,7 @@
 	   paid"; the column is the longer of the two. */
 	.pay-queue :global(th.actions-col) { width: 240px; }
 	.pay-history :global(th.actions-col) { width: 280px; }
-	.pay-runs :global(th.actions-col) { width: 300px; }
+	.pay-runs :global(th.actions-col) { width: 370px; } /* fr "Relancer l’enregistrement dans le système comptable" is 346px, nowrap */
 	.pay-rebates :global(th.actions-col) { width: 250px; }
 	.pay-cards :global(th.actions-col) { width: 130px; }
 	.pay-table :global(.badge.method-badge),
@@ -4629,7 +4640,7 @@
 	   (110px in CI's font, the round-35 run that found a 100px column). */
 	.pay-queue :global(table) { min-width: 1380px; }
 	.pay-history :global(table) { min-width: 1370px; }
-	.pay-runs :global(table) { min-width: 1160px; }
+	.pay-runs :global(table) { min-width: 1230px; } /* +70px with the actions column; the free Run column keeps its ~110px */
 	.pay-rebates :global(table) { min-width: 940px; }
 	.pay-cards :global(table) { min-width: 1160px; }
 

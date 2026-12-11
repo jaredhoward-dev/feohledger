@@ -186,17 +186,32 @@ currency — see *A payment states what its money is denominated in*), payment
 count, and execution date.
 
 Beside its status, a run says what reached the customer's books:
-**"Recorded in accounting system"** when every *recordable* payment's invoice
-has reached `paid` / `done`, else **"n of m payments recorded"**. On
-`PaymentRunResponse`, `payments_recordable` is the run's settled (`completed`,
-active) payments FeohLedger itself made — one recorded as paid *outside*
-FeohLedger (`provider == "external"`) is excluded, since the sync-back never
-pushes it — and `payments_recorded` is how many of those have their invoice
-at `paid` / `done`. Both derive on read (`_run_recorded_counts`, one grouped
-query per page). `payments_recorded` is **`null` for a tenant with no
-`settings.erp` block**: the sync-back then marks invoices paid with no adapter,
-so the row makes no claim about an accounting system it does not have. A run
-with nothing recordable claims nothing either (decisions §777).
+**"Recorded in accounting system"** when every *recordable* payment is
+recorded, else **"n of m payments recorded"** (decisions §777, which amends
+§675). On `PaymentRunResponse`, both counts derive on read
+(`_run_recorded_counts`, one grouped query per page):
+
+- `payments_recordable` — the run's settled (`completed`, active) payments
+  FeohLedger itself made whose invoice has a bill in the connected company to
+  attach the payment to (the `bill_for_writeback` test: a non-`UNKNOWN`
+  `erp_reference` posted in the connection's realm). Excluded: a payment
+  recorded as paid *outside* FeohLedger (`provider == "external"`, never
+  pushed) and a direct-schedule invoice with no bill (nothing in the books to
+  reach).
+- `payments_recorded` — those whose invoice is `paid` / `done` **and** carries
+  no open or escalated `erp_reconciliation` flag of the kinds the write-back
+  leaves when it did not reach the books: `erp_payment_writeback_failed`,
+  `erp_sync_back_failed`, `erp_payment_writeback_deferred`
+  (`NOT_IN_BOOKS_FLAG_CODES`). `paid` alone is not evidence — it is committed
+  before the write-back is attempted; the absence of the flag the write-back
+  raises on failure is the stored signal that it succeeded.
+- `payments_recorded` is **`null`** — the row makes no claim — whenever
+  "recorded in accounting system" can be true of nothing here
+  (`_accounting_system_realm`): no `settings.erp` block; an adapter that does
+  not write payments back (`reports_status_back` false: mock, Merge.dev,
+  Business Central…); no connected company; or a suspended credential, under
+  which every write-back is deferred. Built from the public configuration, as
+  the sync-back's suspended path does; no secret is opened to answer a list.
 
 "Retry recording in accounting system" (the `payments.runs.erpSync` action,
 `POST /runs/{id}/sync-erp`) is offered on every run with at
@@ -207,9 +222,13 @@ the sync pass commits `paid` before it writes the payment back to the ERP, so
 a refused or failed write-back (ERP down, `payment_account_not_mapped`, a
 dropped discount-credit claim) leaves the invoice `paid` with the bill still
 open there, and this retry is how it is finished. The pass is idempotent on
-the payment id, so a retry on a healthy run is a no-op. No "synced n/m" count
-is shown: nothing stored confirms a write-back for every ERP and every leg
-(decisions §675); a failed one is an open `erp_reconciliation` exception.
+the payment id, so a retry on a healthy run is a no-op. The "n of m payments
+recorded" line beside the status is NOT a stored per-leg confirmation (§675
+rejected that column): it reads the write-back's own failure flags — a leg
+counts as recorded only while its invoice is `paid` and no open
+`erp_reconciliation` flag says the write-back failed, the sync leg failed or
+the write-back is deferred — and it is withheld (`null`) for a tenant whose
+adapter does not write payments back at all (§777).
 
 `GET /runs/{id}/remittance` (admin, AP manager, CFO) downloads every sent
 payment's remittance advice (completed or in flight; superseded retry attempts
