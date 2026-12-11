@@ -238,7 +238,7 @@ test.describe('/gl-accounts', () => {
 
 	test('an admin gets both writes; the create dialog opens and cancels clean', async ({ page }) => {
 		await expect(page.getByRole('button', { name: '+ New Account' })).toBeVisible();
-		await expect(page.getByRole('button', { name: 'Sync from ERP' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Sync from accounting system' })).toBeVisible();
 
 		await page.getByRole('button', { name: '+ New Account' }).click();
 		const modal = page.locator('div.modal[role="dialog"][aria-label="New GL account"]');
@@ -261,7 +261,7 @@ test.describe('/gl-accounts — RBAC', () => {
 		await signInAndWait(page, tenantManager);
 		await page.goto('/gl-accounts');
 		await expect(page.locator('table tbody tr').first()).toBeVisible();
-		await expect(page.getByRole('button', { name: 'Sync from ERP' })).toBeVisible();
+		await expect(page.getByRole('button', { name: 'Sync from accounting system' })).toBeVisible();
 		await expect(page.getByRole('button', { name: '+ New Account' })).toBeVisible();
 		// …and the row actions, on the same gate as the PATCH behind them.
 		await expect(
@@ -281,7 +281,7 @@ test.describe('/gl-accounts — RBAC', () => {
 		await expect(page.getByRole('heading', { name: 'Chart of Accounts' })).toBeVisible();
 		await expect(page.locator('table tbody td.mono', { hasText: SEEDED_CODE }).first()).toBeVisible();
 
-		await expect(page.getByRole('button', { name: 'Sync from ERP' })).toHaveCount(0);
+		await expect(page.getByRole('button', { name: 'Sync from accounting system' })).toHaveCount(0);
 		await expect(page.getByRole('button', { name: '+ New Account' })).toHaveCount(0);
 		// No row actions either — `PATCH /api/gl-accounts/{id}` is admin | ap_manager.
 		await expect(page.getByRole('button', { name: /^Edit GL account / })).toHaveCount(0);

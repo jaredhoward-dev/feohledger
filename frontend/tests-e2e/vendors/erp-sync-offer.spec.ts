@@ -3,7 +3,7 @@ import type { Page } from '@playwright/test';
 import { expect, test } from '../fixtures/helpers';
 
 /**
- * "Sync from ERP" is offered only where it can work (#635 finding 21). It was
+ * "Sync from accounting system" is offered only where it can work (#635 finding 21). It was
  * gated on role alone, so a workspace with no ERP got a button whose only
  * outcome was a 400 in an English toast — and the empty state recommended it.
  *
@@ -53,7 +53,7 @@ async function stubEmptyTenant(page: Page) {
 	);
 }
 
-const syncButton = (page: Page) => page.getByRole('button', { name: 'Sync from ERP' });
+const syncButton = (page: Page) => page.getByRole('button', { name: 'Sync from accounting system' });
 
 test.describe('/vendors ERP sync offer', () => {
 	test('no ERP configured: a link to set one up, and no sync button', async ({ page }) => {

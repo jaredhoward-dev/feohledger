@@ -67,7 +67,7 @@ const sections: GuideSection[] = [
 			{
 				type: 'note',
 				tone: 'tip',
-				text: 'Don\'t see **Execute**? Your organization pays its suppliers from its own bank or ERP, and FeohLedger only records the payments ([[record-only]]). See [[guide:pay-outside-feohledger|Record payments made outside FeohLedger]].'
+				text: 'Don\'t see **Execute**? Your organization pays its suppliers from its own bank or accounting system, and FeohLedger only records the payments ([[record-only]]). See [[guide:pay-outside-feohledger|Record payments made outside FeohLedger]].'
 			}
 		]
 	},

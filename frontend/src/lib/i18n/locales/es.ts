@@ -1283,7 +1283,7 @@ export const messages = {
 
 	// Vendors
 	'vendors.title': 'Proveedores',
-	'vendors.action.syncErp': 'Sincronizar desde ERP',
+	'vendors.action.syncErp': 'Sincronizar desde el sistema contable',
 	'vendors.action.syncing': 'Sincronizando…',
 	'vendors.action.connectErp': 'Conectar un sistema contable',
 	'vendors.action.importCsv': 'Importar CSV',
@@ -3138,7 +3138,7 @@ export const messages = {
 	// Chart of accounts (`/gl-accounts`)
 	'glAccounts.title': 'Plan de cuentas',
 	'glAccounts.action.new': '+ Nueva cuenta',
-	'glAccounts.action.syncErp': 'Sincronizar desde ERP',
+	'glAccounts.action.syncErp': 'Sincronizar desde el sistema contable',
 	'glAccounts.action.syncing': 'Sincronizando…',
 	'glAccounts.search.placeholder': 'Buscar código o nombre...',
 	'glAccounts.search.aria': 'Buscar en el plan de cuentas',
@@ -3164,7 +3164,7 @@ export const messages = {
 	'glAccounts.empty.errored': 'No se pudo cargar el plan de cuentas.',
 	'glAccounts.onboarding.heading': 'Aún no hay plan de cuentas',
 	'glAccounts.onboarding.description': 'Las cuentas contables son a lo que se codifican las líneas de factura, los gastos y las requisiciones. Sincronícelas desde su sistema contable conectado o añádalas aquí una a una.',
-	'glAccounts.toast.syncFailed': 'La sincronización con el ERP falló',
+	'glAccounts.toast.syncFailed': 'La sincronización con el sistema contable falló',
 	'glAccounts.createModal.aria': 'Nueva cuenta contable',
 	'glAccounts.createModal.title': 'Nueva cuenta contable',
 	'glAccounts.createModal.create': 'Crear cuenta',
@@ -3195,7 +3195,7 @@ export const messages = {
 
 	// Purchase Orders (routes/purchase-orders/+page.svelte)
 	'purchaseOrders.title': 'Órdenes de compra',
-	'purchaseOrders.action.syncErp': 'Sincronizar desde el ERP',
+	'purchaseOrders.action.syncErp': 'Sincronizar desde el sistema contable',
 	'purchaseOrders.action.syncing': 'Sincronizando…',
 	'purchaseOrders.search.placeholder': 'Buscar n.º de orden de compra…',
 	'purchaseOrders.search.aria': 'Buscar órdenes de compra',
@@ -3223,7 +3223,7 @@ export const messages = {
 	'purchaseOrders.toast.loadFailed': 'Error al cargar la orden de compra',
 	'purchaseOrders.toast.notFound': 'Orden de compra no encontrada',
 	'purchaseOrders.modal.loadFailed': 'No se pudo cargar esta orden de compra. Inténtalo de nuevo.',
-	'purchaseOrders.toast.syncFailed': 'Error en la sincronización del ERP',
+	'purchaseOrders.toast.syncFailed': 'La sincronización con el sistema contable falló',
 	'purchaseOrders.toast.unverifiable':
 		'El ERP no pudo confirmar el total de {n, plural, one {# pedido existente} other {# pedidos existentes}}; las facturas que {n, plural, one {lo citan} other {los citan}} quedan retenidas hasta que una sincronización lo confirme',
 	'purchaseOrders.loadMore': 'Cargar más ({shown} de {total})',
@@ -5460,11 +5460,11 @@ export const messages = {
 	'help.tip.furtherReading': 'Para saber más',
 
 	'payments.provider.external': "Pagado fuera de FeohLedger",
-	'payments.mode.recordOnlyBanner': "FeohLedger registra los pagos de su organización, pero nunca los envía. Pague a los proveedores desde su banco o ERP y registre aquí cada pago, o cree un lote, descargue su archivo bancario y registre el lote como pagado.",
+	'payments.mode.recordOnlyBanner': "FeohLedger registra los pagos de su organización, pero nunca los envía. Pague a los proveedores desde su banco o sistema contable y registre aquí cada pago, o cree un lote, descargue su archivo bancario y registre el lote como pagado.",
 	'payments.recordOutside.action': "Registrar como pagada",
 	'payments.recordOutside.actionAria': "Registrar como pagada — factura {invoice}",
 	'payments.recordOutside.title': "Registrar un pago hecho fuera de FeohLedger",
-	'payments.recordOutside.intro': "Úselo cuando ya haya pagado al proveedor desde su propio banco o ERP. FeohLedger registra el pago y marca la factura como pagada. No envía dinero.",
+	'payments.recordOutside.intro': "Úselo cuando ya haya pagado al proveedor desde su propio banco o sistema contable. FeohLedger registra el pago y marca la factura como pagada. No envía dinero.",
 	'payments.recordOutside.amountOwed': "Importe adeudado",
 	'payments.recordOutside.amountHint': "Se registra el importe adeudado completo, descontadas las notas de crédito aplicadas y cualquier descuento por pronto pago aceptado que siga vigente en la fecha de pago. No se pueden registrar pagos parciales.",
 	'payments.recordOutside.method': "Cómo pagó",

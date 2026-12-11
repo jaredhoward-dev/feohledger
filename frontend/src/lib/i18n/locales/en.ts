@@ -1370,7 +1370,7 @@ export const en = {
 
 	// Vendors (routes/vendors/+page.svelte)
 	'vendors.title': 'Vendors',
-	'vendors.action.syncErp': 'Sync from ERP',
+	'vendors.action.syncErp': 'Sync from accounting system',
 	'vendors.action.syncing': 'Syncing...',
 	'vendors.action.connectErp': 'Connect an accounting system',
 	'vendors.action.importCsv': 'Import CSV',
@@ -3308,7 +3308,7 @@ export const en = {
 	// Chart of accounts (`/gl-accounts`)
 	'glAccounts.title': 'Chart of Accounts',
 	'glAccounts.action.new': '+ New Account',
-	'glAccounts.action.syncErp': 'Sync from ERP',
+	'glAccounts.action.syncErp': 'Sync from accounting system',
 	'glAccounts.action.syncing': 'Syncing…',
 	'glAccounts.search.placeholder': 'Search code or name...',
 	'glAccounts.search.aria': 'Search the chart of accounts',
@@ -3334,7 +3334,7 @@ export const en = {
 	'glAccounts.empty.errored': 'Couldn’t load the chart of accounts.',
 	'glAccounts.onboarding.heading': 'No chart of accounts yet',
 	'glAccounts.onboarding.description': 'GL codes are what invoice lines, expenses and requisitions get coded to. Sync them from your connected accounting system, or add them here one at a time.',
-	'glAccounts.toast.syncFailed': 'ERP sync failed',
+	'glAccounts.toast.syncFailed': 'Accounting system sync failed',
 	'glAccounts.createModal.aria': 'New GL account',
 	'glAccounts.createModal.title': 'New GL Account',
 	'glAccounts.createModal.create': 'Create account',
@@ -3368,7 +3368,7 @@ export const en = {
 
 	// Purchase Orders (routes/purchase-orders/+page.svelte)
 	'purchaseOrders.title': 'Purchase Orders',
-	'purchaseOrders.action.syncErp': 'Sync from ERP',
+	'purchaseOrders.action.syncErp': 'Sync from accounting system',
 	'purchaseOrders.action.syncing': 'Syncing…',
 	'purchaseOrders.search.placeholder': 'Search PO number...',
 	'purchaseOrders.search.aria': 'Search purchase orders',
@@ -3396,7 +3396,7 @@ export const en = {
 	'purchaseOrders.toast.loadFailed': 'Failed to load PO',
 	'purchaseOrders.toast.notFound': 'Purchase order not found',
 	'purchaseOrders.modal.loadFailed': 'Couldn’t load this purchase order. Try again.',
-	'purchaseOrders.toast.syncFailed': 'ERP sync failed',
+	'purchaseOrders.toast.syncFailed': 'Accounting system sync failed',
 	'purchaseOrders.toast.unverifiable':
 		'The ERP could not confirm the total of {n, plural, one {# existing PO} other {# existing POs}} — invoices citing {n, plural, one {it are} other {them are}} held until a sync confirms it',
 	'purchaseOrders.loadMore': 'Load more ({shown} of {total})',
@@ -5655,11 +5655,11 @@ export const en = {
 	'help.tip.furtherReading': 'Further reading',
 
 	'payments.provider.external': "Paid outside FeohLedger",
-	'payments.mode.recordOnlyBanner': "FeohLedger records your organization's payments but never sends them. Pay suppliers from your bank or ERP, then record each payment here, or build a run, download its bank file and record the run as paid.",
+	'payments.mode.recordOnlyBanner': "FeohLedger records your organization's payments but never sends them. Pay suppliers from your bank or accounting system, then record each payment here, or build a run, download its bank file and record the run as paid.",
 	'payments.recordOutside.action': "Record as paid",
 	'payments.recordOutside.actionAria': "Record as paid — invoice {invoice}",
 	'payments.recordOutside.title': "Record a payment made outside FeohLedger",
-	'payments.recordOutside.intro': "Use this when you have already paid the supplier from your own bank or ERP. FeohLedger records the payment and marks the invoice paid. It doesn't send any money.",
+	'payments.recordOutside.intro': "Use this when you have already paid the supplier from your own bank or accounting system. FeohLedger records the payment and marks the invoice paid. It doesn't send any money.",
 	'payments.recordOutside.amountOwed': "Amount owed",
 	'payments.recordOutside.amountHint': "The full amount owed is recorded, net of applied credit memos and any accepted early-payment discount still open on the paid-on date. Partial payments can't be recorded.",
 	'payments.recordOutside.method': "How you paid",

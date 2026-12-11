@@ -9,7 +9,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'A [[purchase-order]] is the commitment an invoice is matched against. Purchase orders reach [[page:/purchase-orders]] in three ways: {ui:purchaseOrders.action.syncErp} pulls them from your connected ERP; converting an approved requisition creates one; and {ui:contracts.modal.lifecycle.createPo} creates one from a contract.'
+				text: 'A [[purchase-order]] is the commitment an invoice is matched against. Purchase orders reach [[page:/purchase-orders]] in three ways: {ui:purchaseOrders.action.syncErp} pulls them from the system your organization has connected; converting an approved requisition creates one; and {ui:contracts.modal.lifecycle.createPo} creates one from a contract.'
 			},
 			{
 				type: 'steps',
@@ -73,7 +73,7 @@ const sections: GuideSection[] = [
 			{
 				type: 'note',
 				tone: 'role',
-				text: 'Everyone can view purchase orders, receipts and inspections. Admins, AP managers and AP clerks can record and cancel goods receipts. Only admins and AP managers can sync from the ERP or a quality system, or record an inspection. CFOs see these pages read-only, which is enough to chase a mismatch.'
+				text: 'Everyone can view purchase orders, receipts and inspections. Admins, AP managers and AP clerks can record and cancel goods receipts. Only admins and AP managers can sync from the accounting system or a quality system, or record an inspection. CFOs see these pages read-only, which is enough to chase a mismatch.'
 			}
 		]
 	}
