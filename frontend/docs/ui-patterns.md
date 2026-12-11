@@ -336,7 +336,11 @@ grid page instead of hand-rolling `<div class="grid-container"><table>`:
   "COMPTABILISÉE DANS L'ERP") to 210px (de "FEHLGESCHLAGEN", ≈156px in CI's
   font), which is what brought its Assigned To column into a 1280px window.
   A label may take two lines and never a third: check the longest labels at
-  the width you choose (`layout-stability.spec.ts`'s `badgeLines` caps it).
+  the width you choose (`layout-stability.spec.ts`'s `badgeLines` caps it on
+  every locale-sized table, in all six locales, at a 1280px window — decisions
+  §774). The other status columns stay sized to their longest whole label, so
+  no badge outside /invoices wraps today; the cap is what catches the first
+  one that does.
   Outside a fixed table a `<Badge>` is still `nowrap` — a KPI card, a modal
   header or an inline badge is never width-constrained this way, and the
   primitive's own metrics do not change.
