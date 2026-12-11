@@ -613,10 +613,12 @@ test.describe('list pages stay within the layout-shift budget', () => {
  * wider than it overprint the next column — measured in es/fr/de/pt-BR on the
  * pages above after they were sized to English ("FECHA DEL ESTADO DE CUENTA"
  * at ≈200px in a 130px column, the badge "En attente d’approbation" at
- * ≈190px in 150px). Fixed headers and action cells now wrap; a badge does
- * not, so its column is sized to the longest locale. Overflow is read on the
- * cell: a `nowrap` badge is exactly as wide as its text, so only the `<td>`
- * holding it shows the overflow.
+ * ≈190px in 150px). Fixed headers, action cells and badges now wrap, so a
+ * column is sized to the longest single word in any locale. Overflow is read
+ * on the cell: a badge is exactly as wide as its text, or as wide as the
+ * longest word it could not break, so only the `<td>` holding it shows the
+ * overflow — a badge that wrapped onto a second line is not overflow, and
+ * `badgeLines` below is what caps that at two.
  */
 async function overflowingCells(table: Locator): Promise<string[]> {
 	return table.evaluate((t) => {
@@ -1159,5 +1161,98 @@ test.describe('fixed list tables fit their longest locale', () => {
 				expect(await overflowingCells(table), `cells wider than their column on ${href}`).toEqual([]);
 			});
 		}
+	}
+});
+
+/**
+ * The invoice table's first seven columns — through "Assigned To" — must end
+ * inside the scroll region a 1280px window gives, in every locale (sandbox
+ * finding F15; decisions §702 ordered the columns, §773 sized them). The
+ * region there is ~1004px: the sidebar and the page padding take the rest.
+ * The Status column was sized to the whole of fr "COMPTABILISÉE DANS L'ERP"
+ * on one line (270px) and the seven columns summed to ~1026px, so Assigned To
+ * was cut off and ellipsised; a badge now wraps inside a fixed table, Status
+ * is sized to the longest single word (de "FEHLGESCHLAGEN", 210px) and the
+ * seven sum to ~961px. Measured against the region's own rectangle, not the
+ * viewport: a header cell that is merely rendered is not in view.
+ *
+ * The first row is patched to `posted_in_erp`, the widest badge, so the
+ * wrapping is exercised: the pill may take two lines and never a third, and
+ * no cell overflows. `en` is included — the wrap must hold where nothing
+ * needs it, too.
+ */
+const VIEW_LOCALES = ['en', ...OVERFLOW_LOCALES] as const;
+
+/** Columns a reader needs without scrolling: through "Assigned To". */
+const INVOICE_COLUMNS_IN_VIEW = 7;
+
+/** Lines of text in each badge of `table`, from its height against the
+ *  shortest badge on the page (always one line: "NEW", "PAID", "DONE" are
+ *  single words in every locale), so no font metric is assumed. */
+async function badgeLines(table: Locator): Promise<{ text: string; lines: number }[]> {
+	return table.evaluate((t) => {
+		const badges = [...t.querySelectorAll('td .badge')] as HTMLElement[];
+		if (badges.length === 0) return [];
+		const padding = (el: HTMLElement) => {
+			const cs = getComputedStyle(el);
+			return parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
+		};
+		const textHeight = (el: HTMLElement) => el.getBoundingClientRect().height - padding(el);
+		const oneLine = Math.min(...badges.map(textHeight));
+		return badges.map((el) => ({
+			text: (el.textContent ?? '').replace(/\s+/g, ' ').trim(),
+			lines: Math.round(textHeight(el) / oneLine)
+		}));
+	});
+}
+
+test.describe('the invoice table shows Status and Assigned To at a 1280px window', () => {
+	for (const locale of VIEW_LOCALES) {
+		test(`/invoices (${locale}): the columns through Assigned To end inside the scroll region`, async ({
+			page
+		}) => {
+			await page.setViewportSize({ width: 1280, height: 800 });
+			const widest = WIDEST_ROW['/invoices'];
+			await patchFirstRow(page, widest.pathname, widest.patch);
+			await page.addInitScript((lc) => localStorage.setItem('feoh_locale', lc), locale);
+			await page.goto('/invoices');
+			await expect(page.locator('html')).toHaveAttribute('lang', locale);
+
+			const table = page.locator('.inv-table table').first();
+			await expect(table.locator('tbody tr').first()).toBeVisible();
+			await expect(table.locator('[data-testid="table-empty"] [role="status"]')).toHaveCount(0);
+			await expect(table.locator(widest.badge).first()).toBeVisible();
+			await nextFrames(page);
+
+			const region = page.locator('.inv-table [role="region"]').first();
+			const regionRect = await region.evaluate((el) => {
+				const r = el.getBoundingClientRect();
+				return { left: r.left, right: r.right, scrollLeft: el.scrollLeft };
+			});
+			expect(regionRect.scrollLeft, 'the region is read unscrolled').toBe(0);
+
+			const headers = await table
+				.locator('thead th')
+				.evaluateAll((ths) =>
+					ths.map((th) => {
+						const r = th.getBoundingClientRect();
+						return { text: (th.textContent ?? '').replace(/\s+/g, ' ').trim(), left: r.left, right: r.right };
+					})
+				);
+			expect(headers.length).toBeGreaterThanOrEqual(INVOICE_COLUMNS_IN_VIEW);
+			for (const th of headers.slice(0, INVOICE_COLUMNS_IN_VIEW)) {
+				expect(
+					th.right,
+					`"${th.text}" ends at ${th.right.toFixed(1)}px, past the region's ${regionRect.right.toFixed(1)}px (${locale})`
+				).toBeLessThanOrEqual(regionRect.right + 0.5);
+				expect(th.left, `"${th.text}" starts before the region (${locale})`).toBeGreaterThanOrEqual(
+					regionRect.left - 0.5
+				);
+			}
+
+			expect(await overflowingCells(table), `cells wider than their column (${locale})`).toEqual([]);
+			const tooTall = (await badgeLines(table)).filter(({ lines }) => lines > 2);
+			expect(tooTall, `badges wrapped onto a third line (${locale})`).toEqual([]);
+		});
 	}
 });
