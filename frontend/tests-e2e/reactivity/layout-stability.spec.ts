@@ -1198,7 +1198,12 @@ async function badgeLines(table: Locator): Promise<{ text: string; lines: number
 			return parseFloat(cs.paddingTop) + parseFloat(cs.paddingBottom);
 		};
 		const textHeight = (el: HTMLElement) => el.getBoundingClientRect().height - padding(el);
-		const oneLine = Math.min(...badges.map(textHeight));
+		// One line is the height of a badge that CANNOT wrap: a single word
+		// (no whitespace). The shortest badge on the page would do only while
+		// at least one badge stays on one line; if every label wrapped, a
+		// three-line badge would round to two against a two-line baseline.
+		const single = badges.filter((el) => !/\s/.test((el.textContent ?? '').trim()));
+		const oneLine = Math.min(...(single.length > 0 ? single : badges).map(textHeight));
 		return badges.map((el) => ({
 			text: (el.textContent ?? '').replace(/\s+/g, ' ').trim(),
 			lines: Math.round(textHeight(el) / oneLine)
