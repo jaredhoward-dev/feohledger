@@ -216,9 +216,9 @@ async def test_payments_sort_by_date_reads_paid_day_then_created(realdb):
         for item in resp.json()["items"]
         if item["reference"] in {r[0] for r in rows}
     ]
-    # F sorts by its CREATED day (3), not by the day it failed (20): only a
-    # `completed` payment's `completed_at` is a paid day.
-    assert refs == ["DATE-B", "DATE-C", "DATE-F", "DATE-A"]
+    # F sorts by its CREATED day (3), between B (1) and C (5), not by the day it
+    # failed (20): only a `completed` payment's `completed_at` is a paid day.
+    assert refs == ["DATE-B", "DATE-F", "DATE-C", "DATE-A"]
 
 
 async def test_payments_sort_unknown_field_422(realdb):

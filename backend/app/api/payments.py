@@ -45,6 +45,7 @@ from app.api.sorting import SortParams, resolve_order_by, sort_params
 from app.models.credit_memo import CreditMemo
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
+from app.models.invoice_status import SETTLED_STATUSES
 from app.models.organization import Organization
 from app.models.payment import (
     LIVE_PAYMENT_TERMINAL_STATUSES,
@@ -4152,7 +4153,7 @@ async def _run_recorded_counts(
     recordable_count = func.count().filter(has_bill)
     recorded_count = func.count().filter(
         has_bill,
-        Invoice.status.in_([InvoiceStatus.paid.value, InvoiceStatus.done.value]),
+        Invoice.status.in_([s.value for s in SETTLED_STATUSES]),
         not_(not_in_books),
     )
     rows = await db.execute(

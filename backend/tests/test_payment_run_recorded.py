@@ -158,11 +158,16 @@ async def _seed_run(realdb) -> uuid.UUID:
                 amount=Decimal("100.00"),
                 method="ach",
                 status=status,
-                completed_at=SETTLED_AT if status == "completed" else None,
+                completed_at=extra.pop(
+                    "completed_at", SETTLED_AT if status == "completed" else None
+                ),
                 **extra,
             )
 
-        x = payment(inv_x, "completed")
+        # The attempt a retry supersedes is terminal (`uq_payments_one_live_per_invoice`
+        # allows one live payment per invoice); it carries a `completed_at` like any
+        # failed leg and is excluded by its status and by being superseded.
+        x = payment(inv_x, "failed", completed_at=SETTLED_AT)
         s.add_all(
             [
                 payment(inv_a, "completed"),
