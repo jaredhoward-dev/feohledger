@@ -824,11 +824,147 @@ async def test_both_gates_share_one_duplicate_row(realdb):
     assert rows[0].description_code == "duplicate_invoice_number"
 
 
+@pytest.mark.asyncio
+async def test_one_verdict_covers_both_duplicate_gates(realdb):
+    """Both gates flag a bill and share one row. A person dismisses that row;
+    the next refresh must not open a second `duplicate` row from the document
+    gate's own stamp (the re-raise after clearance §366 stops)."""
+    from app.models.exception import Exception as APException
+    from app.services.exception_lifecycle import record_decision
+
+    org_id = realdb.info(TENANT).org_id
+    actor_id = realdb.info(TENANT).users["admin"]
+    mk = realdb.sessionmaker(TENANT)
+    digest = "f" * 64
+    await _add_document(mk, org_id, digest=digest, number="ZZ-DOC-VERDICT")
+    async with mk() as s:
+        ent = await _default_entity_id(s)
+        inv = Invoice(
+            organization_id=org_id,
+            entity_id=ent,
+            vendor_name="ZZ Doc Verdict Vendor",
+            invoice_number="ZZ-DOC-VERDICT",
+            amount=Decimal("0"),
+            currency=None,
+            status=InvoiceStatus.new,
+            file_key=f"{org_id}/{uuid.uuid4()}/copy.pdf",
+            file_sha256=digest,
+        )
+        s.add(inv)
+        await s.flush()
+        async with mk() as s2:
+            await s2.execute(
+                update(Invoice)
+                .where(Invoice.file_sha256 == digest, Invoice.id != inv.id)
+                .values(vendor_name="ZZ Doc Verdict Vendor")
+            )
+            await s2.commit()
+        warnings = await refresh_warnings(s, inv)
+        await s.commit()
+        inv_id = inv.id
+    assert {w["code"] for w in warnings if w["type"] == "duplicate"} == {
+        "duplicate_invoice_number",
+        "duplicate_document",
+    }
+    rows = await _open_duplicate_rows(mk, inv_id)
+    assert len(rows) == 1
+
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        exc = await s.get(APException, rows[0].id)
+        await record_decision(
+            s,
+            exception=exc,
+            action="dismiss",
+            resolution="One order, one bill; the copy was re-sent.",
+            actor_id=actor_id,
+            actor_name="Admin",
+            invoice=inv,
+        )
+        await s.commit()
+
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        warnings = await refresh_warnings(s, inv)
+        await s.commit()
+    # Both sentences still stand on the bill (the facts have not moved)...
+    assert {w["code"] for w in warnings if w["type"] == "duplicate"} == {
+        "duplicate_invoice_number",
+        "duplicate_document",
+    }
+    # ...and nothing re-blocks it: the person judged these two bills once.
+    assert await _open_duplicate_rows(mk, inv_id) == []
+
+
+@pytest.mark.asyncio
+async def test_two_concurrent_stores_of_one_document_do_not_both_miss(realdb):
+    """Two bills store the same bytes at the same moment. Without the advisory
+    lock each look-up ran before the other's commit and neither was flagged;
+    with it the second waits on the first and sees it."""
+    import asyncio
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    digest = "0" * 63 + "1"
+
+    async def _store(hold: asyncio.Event | None, go: asyncio.Event | None):
+        async with mk() as s:
+            ent = await _default_entity_id(s)
+            inv = Invoice(
+                organization_id=org_id,
+                entity_id=ent,
+                vendor_name="",
+                invoice_number="",
+                amount=Decimal("0"),
+                currency=None,
+                status=InvoiceStatus.new,
+                file_key=f"{org_id}/{uuid.uuid4()}/copy.pdf",
+                file_sha256=digest,
+            )
+            s.add(inv)
+            await s.flush()
+            from app.services.invoice_warnings import refresh_document_duplicate
+
+            flag = await refresh_document_duplicate(s, inv)
+            if hold is not None:
+                hold.set()  # looked, and holding the lock uncommitted
+                await go.wait()
+            await s.commit()
+            return inv.id, flag
+
+    first_looked = asyncio.Event()
+    release_first = asyncio.Event()
+    first = asyncio.create_task(_store(first_looked, release_first))
+    await first_looked.wait()
+    # The second store must block on the lock, not run its look-up past the
+    # uncommitted first; `pg_stat_activity` is the signal, never a sleep.
+    second = asyncio.create_task(_store(None, None))
+    from tests.test_portal_resubmit import _wait_for_lock_waiter_or_done
+
+    assert await _wait_for_lock_waiter_or_done(mk, second), "second store did not wait"
+    release_first.set()
+    first_id, first_flag = await first
+    second_id, second_flag = await second
+
+    assert first_flag is None
+    assert second_flag is not None and second_flag["code"] == "duplicate_document_unnumbered"
+    assert [r["invoice_id"] for r in second_flag["related_invoices"]] == [str(first_id)]
+    assert len(await _open_duplicate_rows(mk, second_id)) == 1
+
+
 def test_the_document_fingerprint_follows_the_file_and_no_other_stamp_moves():
     """DB-free. The document codes hash `file_sha256` (a replaced file is a new
     finding); `duplicate_invoice_number`'s payload is unchanged, so no stamp
-    written before §772 is judged stale by it."""
+    written before §772 is judged stale by it. The two document codes share
+    ONE stamp: which of them is used depends on the other bill (read yet or
+    not), so a verdict given while the original was unread holds once its
+    number is keyed in."""
     from app.services.invoice_warnings import finding_fingerprint
+
+    shared = Invoice(invoice_number="", vendor_name="", file_sha256="c" * 64)
+    assert finding_fingerprint(shared, "duplicate_document_unnumbered") == finding_fingerprint(
+        shared, "duplicate_document"
+    )
 
     inv = Invoice(
         invoice_number="X-1",

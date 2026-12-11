@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import NamedTuple
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -198,9 +198,21 @@ DOCUMENT_DUPLICATE_CODES = frozenset({"duplicate_document", "duplicate_document_
 
 
 async def _document_duplicate_finding(
-    db: AsyncSession, invoice: Invoice, *, org_settings: dict | None
+    db: AsyncSession,
+    invoice: Invoice,
+    *,
+    org_settings: dict | None,
+    row_held_by_number_gate: bool = False,
 ) -> dict | None:
     """The same stored bytes on another bill in this entity, or ``None``.
+
+    ``row_held_by_number_gate``: the caller's number gate found the same two
+    bills duplicates in this refresh, so the one ``duplicate`` row is that
+    gate's — open, or cleared by a person on its stamp. This gate then adds
+    its sentence to the bill and opens NOTHING: a second row with its own
+    stamp would come back blocking after the person's dismissal of the first,
+    which is the re-raise §366 was written to stop. The two findings name one
+    fact (these two bills), judged once.
 
     Keyed on ``Invoice.file_sha256`` (the digest ``storage._put_object`` takes
     of every document it stores), so it fires the moment a second copy of a
@@ -221,6 +233,15 @@ async def _document_duplicate_finding(
     """
     if not invoice.file_sha256 or invoice.entity_id is None:
         return None
+    # Two stores of the same bytes in one entity at the same moment would each
+    # look before the other committed, and both miss; nothing on a hand-keyed
+    # bill's way to a run is guaranteed to look again. The lock serialises the
+    # look-up per (entity, digest) until the transaction ends, so the second
+    # store sees the first's commit. Transaction-scoped: nothing to release.
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+        {"key": f"{invoice.entity_id}:{invoice.file_sha256}"},
+    )
     originals = (
         await db.execute(
             select(Invoice.id, Invoice.invoice_number, Invoice.entity_id, Invoice.status)
@@ -242,7 +263,10 @@ async def _document_duplicate_finding(
         # The earlier copy has not been read either: the sentence names no
         # number, and the link beside it (`related_invoices`) is the pointer.
         flag = warning("duplicate_document_unnumbered", "warning")
-    await _ensure_exception(db, invoice, "duplicate", "warning", flag, org_settings=org_settings)
+    if not row_held_by_number_gate:
+        await _ensure_exception(
+            db, invoice, "duplicate", "warning", flag, org_settings=org_settings
+        )
     return {**flag, "related_invoices": _duplicate_originals(invoice, originals)}
 
 
@@ -441,6 +465,7 @@ async def refresh_warnings(
     # — only if that missed — through `normalize_invoice_number`, which is what
     # makes "INV-001" and "INV-1" the same payable. See
     # `find_normalized_number_match` for the scope and the bound.
+    number_duplicate_found = False
     if invoice.vendor_name and invoice.vendor_name.strip() and invoice.invoice_number:
         vendor_match = func.lower(func.trim(Invoice.vendor_name)) == (
             invoice.vendor_name.strip().lower()
@@ -471,6 +496,7 @@ async def refresh_warnings(
             if normalized is not None:
                 originals = [(normalized.id, normalized.invoice_number, normalized.entity_id, None)]
         if originals:
+            number_duplicate_found = True
             flag = warning("duplicate_invoice_number", "warning")
             # Shown on the bill itself, beside the warning, as a link to the
             # earlier bill (sandbox journey F05). The exception row is built
@@ -494,8 +520,14 @@ async def refresh_warnings(
     # Document duplicate — the same stored bytes on another bill in this entity,
     # whatever either bill's fields say (or do not say yet). After the number
     # gate on purpose: when both fire, the one `duplicate` row they share
-    # carries the number gate's sentence, as it always has.
-    document_flag = await _document_duplicate_finding(db, invoice, org_settings=org_settings)
+    # carries the number gate's sentence, as it always has, and a person's
+    # verdict on that row covers both sentences.
+    document_flag = await _document_duplicate_finding(
+        db,
+        invoice,
+        org_settings=org_settings,
+        row_held_by_number_gate=number_duplicate_found,
+    )
     if document_flag is not None:
         warnings.append(document_flag)
 
