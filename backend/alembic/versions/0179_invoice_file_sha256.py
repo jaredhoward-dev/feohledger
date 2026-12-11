@@ -25,7 +25,7 @@ Revision ID: 0179_invoice_file_sha256
 Revises: 0177_backed_owner_claims
 Create Date: 2026-12-11
 
-23 characters (``alembic_version.version_num`` is ``VARCHAR(32)``); the filename
+24 characters (``alembic_version.version_num`` is ``VARCHAR(32)``); the filename
 matches the id.
 """
 

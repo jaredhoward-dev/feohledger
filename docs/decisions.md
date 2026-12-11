@@ -39318,8 +39318,12 @@ is read") named the durable fix, and this is it.
   does; the portal, a tenant-only session, does not, as its pre-existing
   `refresh_warnings` call already did not), so a row raised there follows the
   org's exception routing only once extraction's full refresh runs. Detaching
-  a document (`DELETE /invoices/{id}/file`) clears the digest and re-derives,
-  so a bill holding nothing is neither a duplicate nor an original.
+  a document (`DELETE /invoices/{id}/file`) clears the digest and re-derives
+  that bill: its own document finding goes, and its open `duplicate` row is
+  marked stale (it stays open, blocking, until a person clears it, as the
+  number gate's rows do). A bill that matched the detached file is NOT
+  refreshed by the detach; its warning keeps naming the now-empty bill until
+  its own next refresh. Both err toward blocking, never toward paying.
 
 ## 773. A status badge wraps inside a fixed table, so the invoice Status column is sized to its longest word and Assigned To is in view at 1280px (sandbox finding F15, 2026-12-11)
 
