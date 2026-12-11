@@ -793,6 +793,8 @@
   "invoiceWarningMissingInvoiceNumber": "Falta el número de factura",
   "invoiceWarningMissingAmount": "Importe ausente o cero",
   "invoiceWarningDuplicateInvoiceNumber": "Número de factura duplicado para este proveedor",
+  "invoiceWarningDuplicateDocument": "Este archivo ya se subió como la factura {invoiceNumber}",
+  "invoiceWarningDuplicateDocumentUnnumbered": "Este archivo ya se subió como otra factura",
   "invoiceWarningPossibleDuplicateInvoiceNumber": "Posible duplicado: otra factura de este proveedor tiene un número casi idéntico",
   "invoiceWarningPossibleDuplicateSameAmountAndDate": "Posible duplicado: otra factura de este proveedor tiene el mismo importe y la misma fecha",
   "invoiceWarningDuplicateSimilar": "Posible duplicado: {similarity} de coincidencia con {invoiceNumber} de {vendorName}{crossEntityCount, plural, =0 {} one { (más {crossEntityCount} factura casi idéntica en otra entidad)} other { (más {crossEntityCount} facturas casi idénticas en otra entidad)}}",

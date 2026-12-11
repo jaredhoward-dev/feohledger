@@ -59,6 +59,7 @@ from app.services.erp_send import schedule_auto_send, start_erp_send
 from app.services.extraction_dispatch import dispatch_extraction
 from app.services.invoice_warnings import (
     po_match_hold_refusal,
+    refresh_document_duplicate,
     refresh_warnings,
     reraise_holds_cleared_by_an_approver,
 )
@@ -336,9 +337,10 @@ async def upload_invoice(
         await db.flush()
 
         # Upload file to S3
-        file_key, file_url = await upload_invoice_file(org_id, invoice.id, file)
+        file_key, file_url, file_sha256 = await upload_invoice_file(org_id, invoice.id, file)
         invoice.file_key = file_key
         invoice.file_url = file_url
+        invoice.file_sha256 = file_sha256
 
         # Create workflow instance
         instance = await create_workflow_instance(db, invoice)
@@ -354,6 +356,10 @@ async def upload_invoice(
         print(f"[upload] Invoice {invoice.id} created, extraction_enabled={extraction_enabled}")
 
         if extraction_enabled:
+            # The file alone can already say it is a second copy of a stored
+            # document (sandbox journey F05, decisions §772); the read's own
+            # refresh rebuilds the full set afterwards.
+            await refresh_document_duplicate(db, invoice, org_settings=org.settings)
             # Transition new → pending and trigger extraction
             await transition_invoice(
                 db,

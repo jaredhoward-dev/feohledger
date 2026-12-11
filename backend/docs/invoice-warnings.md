@@ -24,10 +24,11 @@ Four fields, and each carries its own job:
 | `params` | The figures the sentence embeds, typed so a client can format them. |
 
 Some entries carry extra keys beside these (`line_total_mismatch` merges the
-reconciliation payload, `duplicate_similar` and `duplicate_invoice_number` a
-`related_invoices` array (the latter: up to three earlier bills, `{invoice_id,
-invoice_number, status, cross_entity}`, which the invoice modal links; another
-entity's bill carries no id or number, decisions §40),
+reconciliation payload, `duplicate_similar`, `duplicate_invoice_number` and the
+two document codes a `related_invoices` array (the latter three: up to three
+earlier bills, `{invoice_id, invoice_number, status, cross_entity}`, which the
+invoice modal links; another entity's bill carries no id or number, decisions
+§40),
 `gl_account_invalid` the raw `codes` list, `extraction_self_correction` its
 `check` name). Those are machine fields the UI reads structurally; they are
 unaffected by the catalogue.
@@ -51,6 +52,27 @@ against a 10,000 header "adds up") and restated with the stored figures while it
 stored subtotal it stands as the read left it. Before this, a header corrected
 since the read, or one read before `drop_itemised_shipping` (decisions §680),
 kept the warning forever (sandbox journey F09).
+
+### The document-level duplicate (`duplicate_document`, decisions §772)
+
+Two codes of type `duplicate`, severity `warning`, raised by
+`invoice_warnings._document_duplicate_finding` when another bill **in the same
+entity** holds the same `Invoice.file_sha256` — the SHA-256
+`services/storage._put_object` takes of every document it stores (migration
+0179; no backfill, so a bill with a NULL digest is never matched, and an
+unstamped entity never matches either). `duplicate_document` carries
+`{invoiceNumber: text}`, the earliest copy's number; when that copy has no
+number yet — the F05 case, two unread uploads — the sentence is
+`duplicate_document_unnumbered` and the `related_invoices` link is the pointer.
+Both open the existing payment-blocking `duplicate` exception, so a bill both
+gates flag carries two warnings and one row (the number gate's sentence, as it
+runs first). Their fingerprint hashes `file_sha256` beside the header fields,
+so a replaced file is a new finding and no stamp written before them moves.
+`refresh_warnings` derives them on every refresh; `refresh_document_duplicate`
+derives only them, for the doors that store a document before a read (upload
+with extraction, attach, replace, portal submit and resubmit, email intake,
+inbound PEPPOL), where a full refresh would write `missing_field` errors onto
+a bill the AI is still reading.
 
 ## One code per SENTENCE, not per type
 

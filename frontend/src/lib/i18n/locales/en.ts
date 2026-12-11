@@ -793,6 +793,8 @@ export const en = {
 	'invoices.warning.missingInvoiceNumber': 'Missing invoice number',
 	'invoices.warning.missingAmount': 'Missing or zero amount',
 	'invoices.warning.duplicateInvoiceNumber': 'Duplicate invoice number for this vendor',
+	'invoices.warning.duplicateDocument': 'This file was already uploaded as bill {invoiceNumber}',
+	'invoices.warning.duplicateDocumentUnnumbered': 'This file was already uploaded as another bill',
 	'invoices.warning.possibleDuplicateInvoiceNumber': 'Possible duplicate: another invoice from this vendor has a near-identical number',
 	'invoices.warning.possibleDuplicateSameAmountAndDate': 'Possible duplicate: another invoice from this vendor has the same amount and date',
 	'invoices.warning.duplicateSimilar': 'Potential duplicate: {similarity} match to {invoiceNumber} from {vendorName}{crossEntityCount, plural, =0 {} one { (plus # near-identical invoice under another entity)} other { (plus # near-identical invoices under another entity)}}',

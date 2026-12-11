@@ -3017,6 +3017,15 @@ class AppLocalizationsJa extends AppLocalizations {
   String get invoiceWarningDuplicateInvoiceNumber => 'この仕入先で請求書番号が重複しています';
 
   @override
+  String invoiceWarningDuplicateDocument(String invoiceNumber) {
+    return 'このファイルは請求書 $invoiceNumber としてすでにアップロードされています';
+  }
+
+  @override
+  String get invoiceWarningDuplicateDocumentUnnumbered =>
+      'このファイルは別の請求書としてすでにアップロードされています';
+
+  @override
   String get invoiceWarningPossibleDuplicateInvoiceNumber =>
       '重複の可能性: この仕入先の別の請求書の番号がほぼ同一です';
 

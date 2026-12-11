@@ -109,6 +109,24 @@ WARNING_SPECS: tuple[WarningSpec, ...] = (
         "Duplicate invoice number for this vendor",
         {},
     ),
+    # The same bytes already stored on another bill in this entity
+    # (`Invoice.file_sha256`, decisions §772): raised before anything has read
+    # either document, which is exactly when the number gate above has nothing
+    # to key on (sandbox journey F05). The earlier bill's number is a param when
+    # it has one; a bill nobody has read yet has none, so that is its own
+    # sentence (a word in the sentence selects the code, never a param).
+    WarningSpec(
+        "duplicate_document",
+        "duplicate",
+        "This file was already uploaded as bill {invoiceNumber}",
+        {"invoiceNumber": "text"},
+    ),
+    WarningSpec(
+        "duplicate_document_unnumbered",
+        "duplicate",
+        "This file was already uploaded as another bill",
+        {},
+    ),
     # ---- duplicate_possible (near-match, advisory) -----------------------
     #
     # Below the always-on gate's bar on purpose (decisions §77: that gate never

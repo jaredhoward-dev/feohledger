@@ -377,7 +377,7 @@ async def test_concurrent_resubmits_apply_once(realdb):
         return result
 
     async def _fake_upload(org, invoice_id, file, *, versioned=False):
-        return f"{org}/{invoice_id}/{uuid.uuid4()}-fix.pdf", "/unused"
+        return f"{org}/{invoice_id}/{uuid.uuid4()}-fix.pdf", "/unused", "0" * 64
 
     async def _resubmit():
         async with mk() as db:

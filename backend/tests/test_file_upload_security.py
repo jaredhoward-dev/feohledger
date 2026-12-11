@@ -189,7 +189,7 @@ async def test_upload_uses_sanitised_filename_in_s3_key(monkeypatch):
 
     org_id = uuid.uuid4()
     invoice_id = uuid.uuid4()
-    file_key, _url = await storage.upload_invoice_file(org_id, invoice_id, fake_file)
+    file_key, _url, _digest = await storage.upload_invoice_file(org_id, invoice_id, fake_file)
 
     # The literal traversal probe must not survive in the key.
     assert "../" not in file_key

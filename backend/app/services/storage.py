@@ -15,6 +15,7 @@ plain functions — ``await`` them.
 """
 
 import asyncio
+import hashlib
 import re
 import uuid
 from datetime import UTC, datetime
@@ -125,10 +126,18 @@ def _ensure_bucket(client):
 # ---------------------------------------------------------------------------
 
 
-async def _put_object(file_key: str, content: bytes, content_type: str) -> None:
-    """Store ``content`` at ``file_key``, off the event loop."""
+async def _put_object(file_key: str, content: bytes, content_type: str) -> str:
+    """Store ``content`` at ``file_key``, off the event loop, and return the
+    SHA-256 (hex) of the bytes stored.
 
-    def _put() -> None:
+    Hashed here, where the bytes are already in memory for the put, so no
+    caller reads the body a second time and every upload door gets one digest
+    the same way (``Invoice.file_sha256``, decisions §772). The hash runs on
+    the worker thread beside the round trip: a 20 MB document is tens of
+    milliseconds of CPU that must not sit on the event loop either.
+    """
+
+    def _put() -> str:
         client = _get_client()
         _ensure_bucket(client)
         client.put_object(
@@ -137,8 +146,9 @@ async def _put_object(file_key: str, content: bytes, content_type: str) -> None:
             Body=content,
             ContentType=content_type,
         )
+        return hashlib.sha256(content).hexdigest()
 
-    await asyncio.to_thread(_put)
+    return await asyncio.to_thread(_put)
 
 
 async def _get_object(file_key: str) -> tuple[bytes, str]:
@@ -331,14 +341,18 @@ async def upload_invoice_file(
     file: UploadFile,
     *,
     versioned: bool = False,
-) -> tuple[str, str]:
-    """Upload a file to S3 and return (file_key, file_url).
+) -> tuple[str, str, str]:
+    """Upload a file to S3 and return (file_key, file_url, file_sha256).
 
     ``versioned`` gives the object a key no earlier write to this invoice can
     hold. The attach / replace / supplier-resubmit paths set it: they write onto
     an invoice that may already have had documents, and a superseded document is
     KEPT as evidence (decisions §363), so a plain filename key would overwrite
     the old object whenever the new upload shares its name.
+
+    ``file_sha256`` is the digest ``_put_object`` took of the stored bytes; the
+    caller records it on ``Invoice.file_sha256`` so the same document uploaded
+    twice is recognised before anything has read it (decisions §772).
     """
     content = await read_upload_capped(file, MAX_FILE_SIZE)
 
@@ -351,10 +365,10 @@ async def upload_invoice_file(
         basename = f"{uuid.uuid4().hex[:12]}{_VERSION_MARK}{basename}"
     file_key = f"{org_id}/{invoice_id}/{basename}"
 
-    await _put_object(file_key, content, content_type)
+    file_sha256 = await _put_object(file_key, content, content_type)
 
     # An API-relative URL to the authorising proxy — never a presigned or bucket URL.
-    return file_key, invoice_file_url(file_key)
+    return file_key, invoice_file_url(file_key), file_sha256
 
 
 async def upload_contract_file(
