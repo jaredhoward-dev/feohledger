@@ -162,6 +162,15 @@ class Invoice(Base, EntityMixin, TimestampMixin):
     project: Mapped[str | None] = mapped_column(String(100), index=True)
     file_url: Mapped[str | None] = mapped_column(String(1024))
     file_key: Mapped[str | None] = mapped_column(String(512))
+    # SHA-256 (hex) of the bytes at `file_key`, as `services/storage._put_object`
+    # hashed them on the way in — every upload door (upload, attach / replace,
+    # the supplier portal, email intake, inbound PEPPOL) stores it. Another bill
+    # in the same entity with the same digest is a `duplicate_document` finding
+    # and the payment-blocking `duplicate` exception, before anything has read
+    # either document (migration 0179, decisions §772). NULL for a bill with no
+    # document, or one stored before the column existed: never matched, since
+    # no object was re-read to backfill it.
+    file_sha256: Mapped[str | None] = mapped_column(String(64), index=True)
     warnings: Mapped[list | None] = mapped_column(JSONB)
     # Latest PO match result. Shape: {status, match_type, po_id, po_number,
     # po_total, invoice_amount, variance, variance_pct, within_tolerance,
