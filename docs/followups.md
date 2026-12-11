@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**172 open: 134 (c) · 12 (a) · 26 (b)** — re-derived from the file, never carried
+**173 open: 135 (c) · 12 (a) · 26 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -362,6 +362,17 @@ nobody re-reads outlives the thing it describes.
 ## (c) Feature work — sized and unstarted
 
 ### Surfaced by multi-workspace membership, phases 4 and 5 (2026-12-10, #614, PR #864, decisions §717–§752)
+
+- [ ] **(c) A refused delete or erasure counts the open records but does
+      not list them.** The refusal names each kind with its count (§754,
+      §766), so an admin knows *why* but has to hunt for *which*: a
+      rejected invoice the person entered, for instance, counts as open
+      until it is deleted, and no list starts from the person. Deactivating
+      still works, so nobody is stuck. **Durable fix:** per kind, a "show
+      these" link into the existing list page, filtered to the records in
+      this workspace that name the person (their own workspace's records,
+      so nothing leaks). **Trigger:** the first admin who asks which
+      records hold a removal, or the next pass over the users panel.
 
 - [ ] **(c) A push registration can outlive its session on a phone that
       never registers again.** A sign-out names its device and the server
