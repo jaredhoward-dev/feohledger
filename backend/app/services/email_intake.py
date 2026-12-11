@@ -606,7 +606,7 @@ async def _create_invoice_from_attachment(
     file_key = f"{org_id}/{invoice.id}/{_safe_filename(attachment.filename)}"
     # boto3 is blocking; `_put_object` hands it to a worker thread so this
     # public webhook path never parks the event loop on an S3 round trip.
-    await _put_object(file_key, attachment.content, attachment.content_type)
+    invoice.file_sha256 = await _put_object(file_key, attachment.content, attachment.content_type)
     invoice.file_key = file_key
     invoice.file_url = invoice_file_url(file_key)
     return invoice.id

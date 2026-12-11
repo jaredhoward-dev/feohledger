@@ -1723,12 +1723,15 @@ async def attach_invoice_file(
     try:
         # Versioned: a document removed earlier is kept under its own key, and a
         # new upload of the same name must not overwrite it.
-        file_key, file_url = await upload_invoice_file(org_id, invoice.id, file, versioned=True)
+        file_key, file_url, file_sha256 = await upload_invoice_file(
+            org_id, invoice.id, file, versioned=True
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=upload_refusal_detail(exc))
 
     invoice.file_key = file_key
     invoice.file_url = file_url
+    invoice.file_sha256 = file_sha256
     stamp_entry_editor(user, invoice)
     await dispatch_audit(
         db,
@@ -1789,12 +1792,15 @@ async def replace_invoice_file(
     try:
         # Versioned, so the new object never lands on the key of the one it
         # supersedes (or of any earlier version) when the filenames match.
-        file_key, file_url = await upload_invoice_file(org_id, invoice.id, file, versioned=True)
+        file_key, file_url, file_sha256 = await upload_invoice_file(
+            org_id, invoice.id, file, versioned=True
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=upload_refusal_detail(exc))
 
     invoice.file_key = file_key
     invoice.file_url = file_url
+    invoice.file_sha256 = file_sha256
     stamp_entry_editor(user, invoice)
     await dispatch_audit(
         db,

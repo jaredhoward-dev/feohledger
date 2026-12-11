@@ -336,9 +336,10 @@ async def upload_invoice(
         await db.flush()
 
         # Upload file to S3
-        file_key, file_url = await upload_invoice_file(org_id, invoice.id, file)
+        file_key, file_url, file_sha256 = await upload_invoice_file(org_id, invoice.id, file)
         invoice.file_key = file_key
         invoice.file_url = file_url
+        invoice.file_sha256 = file_sha256
 
         # Create workflow instance
         instance = await create_workflow_instance(db, invoice)

@@ -653,11 +653,14 @@ async def submit_invoice(
     await db.flush()
 
     try:
-        file_key, file_url = await upload_invoice_file(vendor.organization_id, invoice.id, file)
+        file_key, file_url, file_sha256 = await upload_invoice_file(
+            vendor.organization_id, invoice.id, file
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=upload_refusal_detail(exc)) from exc
     invoice.file_key = file_key
     invoice.file_url = file_url
+    invoice.file_sha256 = file_sha256
 
     instance = await create_workflow_instance(db, invoice)
 
@@ -785,13 +788,14 @@ async def resubmit_invoice(
     try:
         # Versioned: the rejected document is KEPT (decisions §363), so the
         # corrected one must not land on its key when the filenames match.
-        file_key, file_url = await upload_invoice_file(
+        file_key, file_url, file_sha256 = await upload_invoice_file(
             vendor.organization_id, inv.id, file, versioned=True
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=upload_refusal_detail(exc)) from exc
     inv.file_key = file_key
     inv.file_url = file_url
+    inv.file_sha256 = file_sha256
 
     source_details = {
         "actor_type": "vendor_user",

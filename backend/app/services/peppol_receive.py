@@ -295,7 +295,7 @@ async def receive_peppol_message(
             #    worker thread so this public webhook path never parks the event
             #    loop on an S3 round trip.
             file_key = f"{org.id}/{invoice_id}/peppol-inbound.xml"
-            await _put_object(file_key, message.payload, "application/xml")
+            invoice.file_sha256 = await _put_object(file_key, message.payload, "application/xml")
             invoice.file_key = file_key
             invoice.file_url = invoice_file_url(file_key)
 

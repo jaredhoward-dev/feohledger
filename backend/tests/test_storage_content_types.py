@@ -40,7 +40,7 @@ async def test_xml_content_type_accepted():
         patch.object(storage, "_get_client", MagicMock(return_value=client)),
         patch.object(storage, "_ensure_bucket", MagicMock()),
     ):
-        key, url = await upload_invoice_file(uuid.uuid4(), uuid.uuid4(), up)
+        key, url, _digest = await upload_invoice_file(uuid.uuid4(), uuid.uuid4(), up)
     assert key.endswith("invoice.xml")
     client.put_object.assert_called_once()
     # The stored object preserves the XML content type.
