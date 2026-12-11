@@ -9,7 +9,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'A [[workflow]] is the series of steps an invoice follows from capture to your ERP. Open [[page:/workflows]] under {ui:nav.group.automation}.'
+				text: 'A [[workflow]] is the series of steps an invoice follows from capture to your accounting system. Open [[page:/workflows]] under {ui:nav.group.automation}.'
 			},
 			{
 				type: 'steps',

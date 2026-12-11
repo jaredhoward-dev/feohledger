@@ -49,7 +49,7 @@ const sections: GuideSection[] = [
 			{
 				type: 'note',
 				tone: 'caution',
-				text: '**Recalling counts you as involved in the invoice.** Like whoever entered it, you can\'t then approve it yourself ([[segregation-of-duties]]). The button is disabled, with the reason, while the invoice is in a payment run or has a virtual card (cancel those first), and once the bill may already be in your ERP, where it can be paid. In that case, {ui:invoices.modal.voidErp.open} on the invoice voids the bill in the ERP and takes the invoice back to {ui:invoices.status.approved}; then recall it. Voiding a bill needs the payment-void permission.'
+				text: '**Recalling counts you as involved in the invoice.** Like whoever entered it, you can\'t then approve it yourself ([[segregation-of-duties]]). The button is disabled, with the reason, while the invoice is in a payment run or has a virtual card (cancel those first), and once the bill may already be in your accounting system, where it can be paid. In that case, {ui:invoices.modal.voidErp.open} on the invoice voids the bill there and takes the invoice back to {ui:invoices.status.approved}; then recall it. Voiding a bill needs the payment-void permission.'
 			}
 		]
 	},

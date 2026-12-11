@@ -48,7 +48,7 @@ const sections: GuideSection[] = [
 				items: [
 					'The payment shows {ui:payments.status.voided}. If it had settled, the original settlement date is kept. The void is recorded separately.',
 					'The invoice returns to {ui:invoices.status.approved} and reappears in the payment queue. If the payment had settled, or was still in flight and the processor did not confirm the reversal, a {ui:exceptions.type.paymentReconciliation} exception holds the invoice out of every run until someone other than you resolves it on [[page:/exceptions]], once the money is confirmed back or never left.',
-					'If the payment processor supports reversals, FeohLedger asks it to reverse the payment. If it doesn\'t, the void is recorded in FeohLedger only, and someone has to recover the money from the bank or the vendor. If the payment had been recorded in your ERP, FeohLedger voids it there too.',
+					'If the payment processor supports reversals, FeohLedger asks it to reverse the payment. If it doesn\'t, the void is recorded in FeohLedger only, and someone has to recover the money from the bank or the vendor. If the payment had been recorded in your accounting system, FeohLedger voids it there too.',
 					'If an early-payment discount was recorded as captured by this payment, it goes back to {ui:discounts.status.accepted}. Nothing was paid, so nothing was saved.'
 				]
 			},

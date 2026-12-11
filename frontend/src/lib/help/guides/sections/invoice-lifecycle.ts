@@ -14,7 +14,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'Which stages an invoice actually passes through depends on your organization\'s [[workflow]]. If your admin has turned off a step (for example, there is no ERP export), the invoice simply skips that stage. The workflow is frozen onto each invoice when it is created, so editing the workflow later never changes the rules for invoices already in flight.'
+				text: 'Which stages an invoice actually passes through depends on your organization\'s [[workflow]]. If your admin has turned off a step (for example, there is no accounting system to send to), the invoice simply skips that stage. The workflow is frozen onto each invoice when it is created, so editing the workflow later never changes the rules for invoices already in flight.'
 			}
 		]
 	},
@@ -53,11 +53,11 @@ const sections: GuideSection[] = [
 		]
 	},
 	{
-		heading: 'Sending to the ERP, failures and retries',
+		heading: 'Sending to your accounting system, failures and retries',
 		blocks: [
 			{
 				type: 'p',
-				text: 'If your organization exports invoices to an ERP, an approved invoice moves to {ui:invoices.status.sendingToErp} while it is being sent, then {ui:invoices.status.sentToErp} once the ERP confirms it arrived, and {ui:invoices.status.postedInErp} once the ERP reports it has been booked. Each send carries a unique reference, so the ERP can recognize a retry instead of booking a second bill.'
+				text: 'If your organization sends invoices to an accounting system, an approved invoice moves to {ui:invoices.status.sendingToErp} while it is being sent, then {ui:invoices.status.sentToErp} once the accounting system confirms it arrived, and {ui:invoices.status.postedInErp} once it reports it has been booked. Each send carries a unique reference, so the accounting system can recognize a retry instead of booking a second bill.'
 			},
 			{
 				type: 'p',
@@ -67,7 +67,7 @@ const sections: GuideSection[] = [
 				type: 'list',
 				items: [
 					'If extraction failed, open the invoice and click {ui:invoices.modal.reExtract} to try again. You can also correct the fields by hand.',
-					'If the ERP send failed on an invoice that was already approved, click {ui:invoices.modal.erp.retrySend}. Short network hiccups are retried automatically first; you only see this when the ERP refused the invoice or kept failing.'
+					'If the send to your accounting system failed on an invoice that was already approved, click {ui:invoices.modal.erp.retrySend}. Short network hiccups are retried automatically first; you only see this when the accounting system refused the invoice or kept failing.'
 				]
 			}
 		]
@@ -85,7 +85,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'You do not need an ERP to pay. Without one, an invoice goes straight from {ui:invoices.status.approved} to {ui:invoices.status.paymentScheduled}, and is still marked {ui:invoices.status.paid} when the payment settles.'
+				text: 'You do not need an accounting system connected to pay. Without one, an invoice goes straight from {ui:invoices.status.approved} to {ui:invoices.status.paymentScheduled}, and is still marked {ui:invoices.status.paid} when the payment settles.'
 			},
 			{
 				type: 'p',

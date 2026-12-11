@@ -9,7 +9,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'Every invoice that is approved (or already posted to your ERP) and not yet paid appears on the {ui:payments.tab.queue} tab of [[page:/payments]], soonest due date first. Overdue invoices are highlighted, and invoices with an early-payment discount show what you save by paying before the discount date.'
+				text: 'Every invoice that is approved (or already posted to your accounting system) and not yet paid appears on the {ui:payments.tab.queue} tab of [[page:/payments]], soonest due date first. Overdue invoices are highlighted, and invoices with an early-payment discount show what you save by paying before the discount date.'
 			},
 			{
 				type: 'steps',
@@ -106,7 +106,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'After execution each payment moves through {ui:payments.status.submitted} and {ui:payments.status.processing} to {ui:payments.status.completed}. A payment is only marked {ui:payments.status.completed} when the payment processor confirms it. FeohLedger never assumes money moved. The invoice shows {ui:invoices.status.paymentScheduled} and moves to {ui:invoices.status.paid} when its payment settles. If you have an ERP connected, the payment is also sent to the ERP at that point.'
+				text: 'After execution each payment moves through {ui:payments.status.submitted} and {ui:payments.status.processing} to {ui:payments.status.completed}. A payment is only marked {ui:payments.status.completed} when the payment processor confirms it. FeohLedger never assumes money moved. The invoice shows {ui:invoices.status.paymentScheduled} and moves to {ui:invoices.status.paid} when its payment settles. If you have an accounting system connected, the payment is also sent to it at that point.'
 			},
 			{
 				type: 'list',

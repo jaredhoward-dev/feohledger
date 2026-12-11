@@ -55,14 +55,14 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'A payment is {ui:payments.status.submitted} or {ui:payments.status.processing} until the processor confirms it, then {ui:payments.status.completed}. On completion FeohLedger checks the [[settlement]] amount and currency against what you authorized, then marks the invoice {ui:invoices.status.paid} and, if you have an ERP connected, records the payment there.'
+				text: 'A payment is {ui:payments.status.submitted} or {ui:payments.status.processing} until the processor confirms it, then {ui:payments.status.completed}. On completion FeohLedger checks the [[settlement]] amount and currency against what you authorized, then marks the invoice {ui:invoices.status.paid} and, if you have an accounting system connected, records the payment there.'
 			},
 			{
 				type: 'list',
 				items: [
 					'If the processor reports a different amount or currency, a fraud flag is raised.',
 					'If it reports less than the invoice needed, the invoice stays at {ui:invoices.status.paymentScheduled} until someone accepts the settlement or voids the payment.',
-					'Without an ERP, invoices are still marked paid; there is just nothing to send.'
+					'Without an accounting system connected, invoices are still marked paid; there is just nothing to send.'
 				]
 			}
 		]
