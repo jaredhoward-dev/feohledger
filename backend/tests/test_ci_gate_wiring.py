@@ -18,6 +18,8 @@ merging red:
 - each reusable check is called from ci.yml.
 """
 
+import json
+import re
 from pathlib import Path
 
 import pytest
@@ -115,9 +117,9 @@ def test_no_other_workflow_runs_on_pull_requests():
 
 # --- the e2e shard split and the nightly live contract check ---------------
 #
-# Two settings a reader cannot check by eye. `PWTEST_SHARD_WEIGHTS` must hold
-# exactly one weight per Playwright shard or every shard throws before a test
-# runs (decisions §775). The nightly workflow must pass `--require-real`, or a
+# Two settings a reader cannot check by eye. Each e2e shard must take its spec
+# files from the committed map for its own matrix shard, or a failed lookup
+# runs the whole suite on every shard (decisions §781). The nightly workflow must pass `--require-real`, or a
 # missing key resolves platform extraction to the `mock` adapter and the check
 # passes on fabricated fields, the one outcome it exists to refuse (§776).
 
@@ -126,14 +128,33 @@ def _e2e_job(ci: dict) -> dict:
     return ci["jobs"]["e2e"]
 
 
-def test_e2e_shard_weights_match_the_shard_count():
+def test_e2e_shards_run_from_the_committed_map():
+    """Each e2e shard runs its spec files from tests-e2e/shards.json (decisions §781).
+
+    The matrix, the script's SHARD_COUNT and the map must agree on the number of
+    shards, the run step must take its file list from `e2e_shards.mjs args` for
+    its own matrix shard and refuse an empty list, and the hand-fitted weights
+    and `--shard=` split §781 replaced must not come back beside it.
+    """
     job = _e2e_job(_load(WORKFLOWS / "ci.yml"))
     shards = job["strategy"]["matrix"]["shard"]
-    run_step = next(s for s in job["steps"] if "--shard=" in str(s.get("run", "")))
-    weights = run_step["env"]["PWTEST_SHARD_WEIGHTS"].split(":")
-    assert len(weights) == len(shards), (len(weights), len(shards))
-    assert all(w.isdigit() and int(w) > 0 for w in weights), weights
-    assert f"--shard=${{{{ matrix.shard }}}}/{len(shards)}" in run_step["run"]
+    run_step = next(s for s in job["steps"] if "e2e_shards.mjs args" in str(s.get("run", "")))
+    assert run_step["env"]["SHARD"] == "${{ matrix.shard }}"
+    assert 'e2e_shards.mjs args "$SHARD"' in run_step["run"]
+    assert '[ -n "$specs" ]' in run_step["run"]
+    for step in job["steps"]:
+        assert "--shard=" not in str(step.get("run", "")), step.get("name")
+        assert "PWTEST_SHARD_WEIGHTS" not in (step.get("env") or {}), step.get("name")
+
+    script = (REPO_ROOT / "scripts" / "e2e_shards.mjs").read_text()
+    match = re.search(r"export const SHARD_COUNT = (\d+);", script)
+    assert match, "scripts/e2e_shards.mjs no longer exports SHARD_COUNT"
+    assert int(match.group(1)) == len(shards), (match.group(1), len(shards))
+    assert sorted(shards) == list(range(1, len(shards) + 1)), shards
+
+    shard_map = json.loads((REPO_ROOT / "frontend" / "tests-e2e" / "shards.json").read_text())
+    assert set(shard_map["shards"].values()) == set(range(1, len(shards) + 1))
+    assert len(shard_map["predictedSeconds"]) == len(shards)
 
 
 def test_live_contracts_requires_a_real_read_and_elevates_only_its_job():
