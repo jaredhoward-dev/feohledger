@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show IOException;
+import 'dart:ui' show AppLifecycleState;
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -10,6 +11,7 @@ import 'package:feohledger_mobile/config.dart';
 import 'package:feohledger_mobile/l10n/ambient_localizations.dart';
 import 'package:feohledger_mobile/models/push_device.dart';
 import 'package:feohledger_mobile/services/session.dart';
+import 'package:feohledger_mobile/utils/session_clock.dart';
 
 class ApiException implements Exception {
   final int statusCode;
@@ -106,6 +108,12 @@ class ApiClient {
   static const _tokenKey = 'auth_token';
   static const _tenantKey = 'tenant_slug';
 
+  /// Local clock minus server clock, in seconds, measured when the token
+  /// arrived (`utils/session_clock.dart::clockOffsetFor`). Kept beside the
+  /// token so a restored session still times its deadlines on the server's
+  /// clock, not a phone's that may be minutes off.
+  static const _clockKey = 'auth_token_clock';
+
   /// Request timeout applied by [get], [post], [getList], [patch] and
   /// [delete] (the JSON/no-body calls — [getBytes]/[postBytes] set their own
   /// longer timeout for file transfers). Overridable only via
@@ -117,10 +125,35 @@ class ApiClient {
   String? _token;
   String? _tenantSlug;
 
+  int _clockOffsetSeconds = 0;
+
+  /// The local clock the renewal reads. Replaceable through [debugConfigure]
+  /// so a test can age a token without waiting five real minutes.
+  static int _systemNowMs() => DateTime.now().millisecondsSinceEpoch;
+  int Function() _nowMs = _systemNowMs;
+
+  /// Local epoch ms the current token arrived (or was restored): its mint
+  /// time when it carries no `rat`.
+  int _tokenSeenAtMs = 0;
+
+  /// The token whose session the server refused to renew
+  /// (`session_renewal_refused`): it is left to expire, never asked again.
+  String? _refusedToken;
+
+  /// When the last renewal failed for another reason (the network, a 5xx),
+  /// or null; the next is sent no sooner than [renewalRetryAfter] later.
+  int? _lastRenewalFailureMs;
+
+  /// The one renewal in flight, if any.
+  Future<void>? _renewal;
+
   // Called on app start to restore session
   Future<void> init() async {
     _token = await _storage.read(key: _tokenKey);
     _tenantSlug = await _storage.read(key: _tenantKey);
+    _clockOffsetSeconds =
+        int.tryParse(await _storage.read(key: _clockKey) ?? '') ?? 0;
+    _tokenSeenAtMs = _nowMs();
     if (_tenantSlug != null) {
       AppConfig.tenantSlug = _tenantSlug;
     }
@@ -132,19 +165,46 @@ class ApiClient {
   /// the request [timeout] (defaults back to the real 10s when omitted so
   /// tests don't leak a short timeout into each other), and reset the
   /// in-memory session so each test starts from a clean singleton. Not used
-  /// by production code — guarded by [visibleForTesting].
+  /// by production code — guarded by [visibleForTesting]. [nowMs] replaces
+  /// the local clock the session renewal reads (decisions §779).
   @visibleForTesting
-  void debugConfigure({http.Client? client, Duration? timeout}) {
+  void debugConfigure({
+    http.Client? client,
+    Duration? timeout,
+    int Function()? nowMs,
+  }) {
     if (client != null) _http = client;
     _timeout = timeout ?? _defaultTimeout;
+    _nowMs = nowMs ?? _systemNowMs;
     _token = null;
     _tenantSlug = null;
     AppConfig.tenantSlug = null;
+    _lifecycleState = null;
+    _resetRenewal();
   }
 
+  /// Store [token] as the session's credential. Every token the session
+  /// holds comes through here — sign-in, the post-MFA verify, and each
+  /// renewal — so this is where its arrival is timed for the renewal clock.
   Future<void> setToken(String token) async {
+    final now = _nowMs();
     _token = token;
+    _tokenSeenAtMs = now;
+    _clockOffsetSeconds = clockOffsetFor(token, now);
+    _refusedToken = null;
+    _lastRenewalFailureMs = null;
     await _storage.write(key: _tokenKey, value: token);
+    await _storage.write(key: _clockKey, value: '$_clockOffsetSeconds');
+  }
+
+  void _resetRenewal() {
+    _clockOffsetSeconds = 0;
+    _tokenSeenAtMs = 0;
+    _refusedToken = null;
+    _lastRenewalFailureMs = null;
+    // A renewal still on its way finds a different token when it lands and
+    // stores nothing ([_renew]); the next session may start its own.
+    _renewal = null;
   }
 
   Future<void> setTenant(String slug) async {
@@ -168,10 +228,143 @@ class ApiClient {
     _token = null;
     _tenantSlug = null;
     AppConfig.tenantSlug = null;
+    _resetRenewal();
     await _storage.delete(key: _tokenKey);
     await _storage.delete(key: _tenantKey);
+    await _storage.delete(key: _clockKey);
     await SessionManager.endSession();
   }
+
+  // ---------------------------------------------------------------------
+  // Session renewal (decisions §681, §779)
+  // ---------------------------------------------------------------------
+
+  /// `POST /api/auth/session/renew`: re-mints the same session for another
+  /// idle window, never past its absolute deadline.
+  static const sessionRenewPath = '/auth/session/renew';
+
+  /// `backend/app/api/refusals.py::SESSION_RENEWAL_REFUSED`: a sign-in now
+  /// would not grant this session, so it is left to run out its own `exp`.
+  static const sessionRenewalRefusedCode = 'session_renewal_refused';
+
+  /// A renewal that failed for another reason (the network, a 5xx) is tried
+  /// again no sooner than this, on the next foreground request.
+  static const renewalRetryAfter = Duration(seconds: 30);
+
+  /// The app's lifecycle as `AuthGate`'s [WidgetsBindingObserver] last
+  /// reported it ([noteLifecycleState]), or null before the first report.
+  AppLifecycleState? _lifecycleState;
+
+  /// `AuthGate.didChangeAppLifecycleState` reports every lifecycle change
+  /// here, so the renewal can tell the user working from a request answered
+  /// in the background. Kept on the client rather than read from the binding,
+  /// so the client stays usable (and testable) without one.
+  void noteLifecycleState(AppLifecycleState state) => _lifecycleState = state;
+
+  /// Whether the app is in front of its user. The phone's activity signal is
+  /// a request made while it is: one made from the background (a push
+  /// handler, a fetch finishing after the screen locked) is not the user
+  /// working, and must not stretch the idle lock. Before the first lifecycle
+  /// event the state is unknown and the request itself is the evidence.
+  bool get _inForeground {
+    final state = _lifecycleState;
+    return state == null ||
+        state == AppLifecycleState.resumed ||
+        state == AppLifecycleState.inactive;
+  }
+
+  /// A request carrying [sent] has just been answered (not with a 401):
+  /// renew the session if that token is still the one held, the app is in
+  /// the foreground and the token is old enough
+  /// (`utils/session_clock.dart::sessionState`). Fire-and-forget, after the
+  /// response: the request that triggered it is not made to wait, and one
+  /// renewal at a time — a burst of requests costs one call.
+  void _renewAfter(String? sent) {
+    final token = _token;
+    if (token == null || sent != token || _renewal != null) return;
+    final times = readTokenTimes(token);
+    if (times == null || !_inForeground) return;
+    final now = _nowMs();
+    final failedAt = _lastRenewalFailureMs;
+    if (failedAt != null && now - failedAt < renewalRetryAfter.inMilliseconds) {
+      return;
+    }
+    final state = sessionState(
+      times: times,
+      offsetSeconds: _clockOffsetSeconds,
+      nowMs: now,
+      tokenSeenAtMs: _tokenSeenAtMs,
+      refused: _refusedToken == token,
+    );
+    if (!state.renew) return;
+    final renewal = _renew(token);
+    _renewal = renewal;
+    unawaited(
+      renewal.whenComplete(() {
+        if (identical(_renewal, renewal)) _renewal = null;
+      }),
+    );
+  }
+
+  /// Renew now. A new token is stored through [setToken]; a 403
+  /// [sessionRenewalRefusedCode] marks THIS token's session as not renewable
+  /// (it expires on its own, and nothing here signs the person out); a 401
+  /// is the session already over, ended by [post]'s own handling; anything
+  /// else is retried after [renewalRetryAfter].
+  Future<void> _renew(String presented) async {
+    try {
+      final data = await post(sessionRenewPath, const {});
+      // Signed out (or in again) while the renewal was on its way.
+      if (_token != presented) return;
+      final fresh = data['access_token'];
+      if (fresh is! String || fresh.isEmpty) {
+        _lastRenewalFailureMs = _nowMs();
+        return;
+      }
+      await setToken(fresh);
+    } on ApiException catch (e) {
+      if (_token != presented) return;
+      final detail = e.detail;
+      if (e.statusCode == 403 &&
+          detail is Map &&
+          detail['code'] == sessionRenewalRefusedCode) {
+        _refusedToken = presented;
+      } else if (e.statusCode != 401) {
+        _lastRenewalFailureMs = _nowMs();
+      }
+    } catch (e) {
+      if (_token != presented) return;
+      _lastRenewalFailureMs = _nowMs();
+      debugPrint('[API] Session renewal failed: ${e.runtimeType}');
+    }
+  }
+
+  /// Back in the foreground: a token past its `exp` ends the session here
+  /// and now, with no renewal attempt and no request — a phone that sat in
+  /// the background past the idle window goes straight to sign-in instead of
+  /// showing stale screens until the next 401. Returns whether it did.
+  ///
+  /// The expired token names no push registration to the server: an expired
+  /// token's sign-out is refused anyway ([_nameDeviceOfRefusedSession]).
+  Future<bool> endExpiredSession() async {
+    final token = _token;
+    final times = readTokenTimes(token);
+    if (token == null || times == null) return false;
+    final state = sessionState(
+      times: times,
+      offsetSeconds: _clockOffsetSeconds,
+      nowMs: _nowMs(),
+      tokenSeenAtMs: _tokenSeenAtMs,
+      refused: _refusedToken == token,
+    );
+    if (!state.expired) return false;
+    await clearSession();
+    return true;
+  }
+
+  /// Whether a renewal is in flight. Test seam.
+  @visibleForTesting
+  bool get debugRenewing => _renewal != null;
 
   /// Handle a 401 uniformly across every verb.
   ///
@@ -444,6 +637,8 @@ class ApiClient {
         response,
         sent,
         wasSignOut: path == logoutPath,
+        // The sign-out's own answer, and the renewal's, are not activity.
+        renewable: path != logoutPath && path != sessionRenewPath,
       );
     } catch (e) {
       debugPrint('[API] POST $path FAILED: $e');
@@ -481,6 +676,7 @@ class ApiClient {
       await _handleUnauthorized(sent);
       throw ApiException(401, 'Unauthorized');
     }
+    _renewAfter(sent);
     if (response.statusCode >= 400) {
       // Through [_failure] for its legal-gate hand-off; the message stays
       // this file viewer's own.
@@ -520,6 +716,7 @@ class ApiClient {
       await _handleUnauthorized(sent);
       throw ApiException(401, 'Unauthorized');
     }
+    _renewAfter(sent);
     if (response.statusCode >= 400) {
       throw _failure(response);
     }
@@ -551,6 +748,7 @@ class ApiClient {
       await _handleUnauthorized(sent);
       throw ApiException(401, 'Unauthorized');
     }
+    _renewAfter(sent);
     if (response.statusCode >= 400) {
       throw _failure(response);
     }
@@ -560,15 +758,21 @@ class ApiClient {
   /// teardown (cache + stores) has finished by the time a caller's `catch`
   /// runs — otherwise an offline-fallback `catch` could still read the cache
   /// of the session being torn down.
+  ///
+  /// Every answer that is not a 401 counts as the user's activity for the
+  /// session renewal ([_renewAfter]) unless [renewable] says otherwise: a
+  /// refused request was still the person working.
   Future<Map<String, dynamic>> _handleResponse(
     http.Response response,
     String? sent, {
     bool wasSignOut = false,
+    bool renewable = true,
   }) async {
     if (response.statusCode == 401) {
       await _handleUnauthorized(sent, wasSignOut: wasSignOut);
       throw ApiException(401, 'Unauthorized');
     }
+    if (renewable) _renewAfter(sent);
     if (response.statusCode >= 400) {
       throw _failure(response);
     }
@@ -584,6 +788,7 @@ class ApiClient {
       await _handleUnauthorized(sent);
       throw ApiException(401, 'Unauthorized');
     }
+    _renewAfter(sent);
     if (response.statusCode >= 400) {
       throw _failure(response);
     }

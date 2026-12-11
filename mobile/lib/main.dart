@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter/scheduler.dart';
 
+import 'package:feohledger_mobile/api/api_client.dart';
 import 'package:feohledger_mobile/l10n/app_localizations_delegates.dart';
 import 'package:feohledger_mobile/l10n/gen/app_localizations.dart';
 import 'package:feohledger_mobile/screens/home_screen.dart';
@@ -172,17 +173,29 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
     SchedulerBinding.instance.ensureVisualUpdate();
   }
 
-  /// Back in the foreground: re-read the profile, so a Terms / Privacy version
-  /// bump while the app sat in the background puts the accept step in front
-  /// of the shell (decisions §498). The website build also re-checks for a
-  /// newer APK (throttled inside the store; decisions §707).
+  /// Every lifecycle change reaches the API client, whose session renewal
+  /// counts only requests made in the foreground (decisions §779).
+  ///
+  /// Back in the foreground: a session whose token expired while the app sat
+  /// in the background ends at once, with no renewal attempt, and the gate
+  /// shows sign-in (decisions §779). Otherwise re-read the profile, so a
+  /// Terms / Privacy version bump while the app sat in the background puts
+  /// the accept step in front of the shell (decisions §498). The website
+  /// build also re-checks for a newer APK (throttled inside the store;
+  /// decisions §707).
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    ApiClient().noteLifecycleState(state);
     if (state != AppLifecycleState.resumed) return;
     unawaited(AppUpdateStore.instance.checkIfDue());
     if (_booting) return;
     if (!AuthStore.instance.loggedIn) return;
-    unawaited(AuthStore.instance.refreshProfile());
+    unawaited(_resumeSession());
+  }
+
+  Future<void> _resumeSession() async {
+    if (await ApiClient().endExpiredSession()) return;
+    await AuthStore.instance.refreshProfile();
   }
 
   Future<void> _boot() async {

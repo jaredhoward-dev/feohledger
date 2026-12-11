@@ -17,7 +17,7 @@ mobile/
 │   │   ├── load_error_messages.dart # describeLoadError: a failed read as a localized sentence (the server's detail inside the screen's own words, or the connection sentence) — never an exception toString()
 │   │   └── gen/                 # committed AppLocalizations (flutter gen-l10n; non-synthetic)
 │   ├── api/
-│   │   ├── api_client.dart      # HTTP client (JWT + X-Tenant-Slug header, timeout, debug logs); `getPage` → `PagedResult` (a list page's items + the server's `total`; an envelope with no total counts its own rows). `getList` is the items alone
+│   │   ├── api_client.dart      # HTTP client (JWT + X-Tenant-Slug header, timeout, debug logs); renews the session after a foreground request once the token is 5 min old, one renewal in flight, and `endExpiredSession` on resume (decisions §779); `getPage` → `PagedResult` (a list page's items + the server's `total`; an envelope with no total counts its own rows). `getList` is the items alone
 │   │   └── endpoints.dart       # Typed API methods (auth, invoices, dashboard, payments)
 │   ├── models/
 │   │   ├── user.dart            # User model with role helpers
@@ -71,6 +71,7 @@ mobile/
 │   │   ├── money.dart           # THE money formatter — formatMoney (num) / formatMoneyString (exact decimal) / formatMoneyCompact + normalizeCurrencyCode; a figure is formatted with the currency its own payload names, and renders BARE when none can be proven (never a substituted `$`)
 │   │   ├── a11y.dart            # A11y.announce — screen-reader live-region announcements (SemanticsService, Directionality-aware)
 │   │   ├── debouncer.dart       # Trailing-edge debounce for search-as-you-type
+│   │   ├── session_clock.dart # Pure session-renewal timing: readTokenTimes (exp / sxp / rat, unverified), clockOffsetFor, sessionState (renew from 5 min or a third of the token's life; expired; final at sxp or once refused) (decisions §779; twin of the web's sessionClock.ts)
 │   │   ├── sensitive_step_up.dart # runWithStepUp — send once with no proof; on `sensitive_step_up_required` ask for a code and resend, asking again on `sensitive_step_up_failed`; StepUpCancelled on cancel (decisions §678; twin of the web's sensitiveStepUp.ts)
 │   │   ├── review_assignment.dart # assignedElsewhere — whose an invoice is, for the note above Approve / Reject; routing, never authority (decisions §564; twin of the web's reviewAssignment.ts)
 │   │   ├── sequenced_fetch.dart # SequencedFetch mixin — per-store request sequence so a slow response can't overwrite a newer one. `RequestSequence.reset()` moves the counter on, never back to zero: a store's `reset()` supersedes what is in flight, and the next session's first request can never reuse a token the ended session still holds
