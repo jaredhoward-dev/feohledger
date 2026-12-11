@@ -830,6 +830,22 @@ async def test_post_commit_failure_keeps_the_dedup_claim_so_a_retry_cannot_dupli
 # ---------------------------------------------------------------------------
 
 
+class _NoRows:
+    """An empty SQLAlchemy result, as far as the code under test reads it."""
+
+    def all(self):
+        return []
+
+    def scalars(self):
+        return self
+
+    def first(self):
+        return None
+
+    def scalar_one_or_none(self):
+        return None
+
+
 class _FakeTenantDB:
     """Tenant session that assigns a real id on flush (mirrors the PK default)."""
 
@@ -843,6 +859,12 @@ class _FakeTenantDB:
         for obj in self.added:
             if getattr(obj, "id", None) is None:
                 obj.id = uuid.uuid4()
+
+    async def execute(self, _stmt):
+        # The one read this door makes after storing: the document gate's
+        # look-up of earlier bills with the same digest (decisions §772). An
+        # empty tenant has none.
+        return _NoRows()
 
 
 async def test_create_invoice_is_pending_zero_decimal_and_org_prefixed_key():

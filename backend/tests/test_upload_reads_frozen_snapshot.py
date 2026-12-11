@@ -58,7 +58,8 @@ def stub_upload(monkeypatch):
     dispatched: list[uuid.UUID] = []
 
     async def _fake_upload(org_id, invoice_id, file):
-        return f"{org_id}/{invoice_id}/inv.pdf", "http://example.invalid/inv.pdf"
+        # Key, URL and the stored bytes' digest (decisions §772).
+        return f"{org_id}/{invoice_id}/inv.pdf", "http://example.invalid/inv.pdf", "0" * 64
 
     async def _fake_dispatch(
         invoice_id,

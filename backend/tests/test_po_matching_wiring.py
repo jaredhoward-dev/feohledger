@@ -95,6 +95,8 @@ def _fake_invoice(
         # reads these — None falls through to the org/hardcoded default.
         vendor_id=None,
         gl_account=None,
+        # The document gate reads the digest first (decisions §772); none here.
+        file_sha256=None,
         status=SimpleNamespace(value=status_value),
     )
 
