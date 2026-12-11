@@ -264,10 +264,10 @@ async def test_forbidden_void_while_advanced_opens_reconciliation_exception(fake
     # raw ERP `details` payload (no bank/tax/address).
     assert "voided or cancelled" in exc.description
     assert "/api/" not in exc.description and "doc_1" not in exc.description
-    # "generic" has no product name, so the `_unnamed` twin ("Your ERP").
+    # "generic" has no product name, so the `_unnamed` twin ("Your accounting system").
     assert exc.description_code == "exception.erp_voided_after_post_unnamed"
     assert exc.description_params == {}
-    assert exc.description.startswith("Your ERP reports")
+    assert exc.description.startswith("Your accounting system reports")
     assert exc.erp_report == {
         "kind": "voided_after_post",
         "erp_type": "generic",

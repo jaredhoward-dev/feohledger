@@ -251,8 +251,8 @@ def refuse_record_only(org: Organization) -> None:
             detail=coded_refusal(
                 PAYMENTS_RECORD_ONLY,
                 "FeohLedger does not send payments for this organization. Pay the "
-                "supplier from your bank or ERP, then record the payment as paid "
-                "outside FeohLedger (or let your ERP report it paid).",
+                "supplier from your bank or accounting system, then record the payment as paid "
+                "outside FeohLedger (or let your accounting system report it paid).",
                 reason=resolved.reason,
             ),
         )

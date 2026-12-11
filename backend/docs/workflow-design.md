@@ -656,7 +656,8 @@ invoice-level void door is tracked in `docs/followups.md`.
 
 **Endpoint:** `POST /api/invoices/{id}/send-to-erp`
 
-Triggered by a person ("Send to ERP": this endpoint, or `POST /complete` on an
+Triggered by a person ("Send to accounting system" in the UI, decisions §778:
+this endpoint, or `POST /complete` on an
 approved invoice) or by approval itself when the workflow says so. Every
 trigger runs one sequence, `services/erp_send.start_erp_send`:
 
