@@ -312,6 +312,8 @@ export const enAudit = {
 	'audit.action.portal.password.changed': "Supplier portal password changed",
 	'audit.action.portal.password_reset.requested': "Supplier portal password reset requested",
 	'audit.action.portal.session.revoked': "Supplier portal session revoked",
+	'audit.action.portal.session.renewed': "Supplier portal session renewed",
+	'audit.action.portal.session.renewal_refused': "Supplier portal session renewal refused",
 	'audit.action.positive_pay.ach_authorization_generated': "ACH authorization file generated",
 	'audit.action.positive_pay.check_issue_generated': "Check issue file generated",
 	'audit.action.positive_pay.deleted': "Positive Pay file deleted",

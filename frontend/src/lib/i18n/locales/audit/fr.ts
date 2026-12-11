@@ -309,6 +309,8 @@ export const messages = {
 	'audit.action.portal.password.changed': "Mot de passe du portail fournisseur modifié",
 	'audit.action.portal.password_reset.requested': "Réinitialisation du mot de passe du portail demandée",
 	'audit.action.portal.session.revoked': "Session du portail fournisseur révoquée",
+	'audit.action.portal.session.renewed': "Session du portail fournisseur prolongée",
+	'audit.action.portal.session.renewal_refused': "Prolongation de la session du portail fournisseur refusée",
 	'audit.action.positive_pay.ach_authorization_generated': "Fichier d'autorisation ACH généré",
 	'audit.action.positive_pay.check_issue_generated': "Fichier d'émission de chèques généré",
 	'audit.action.positive_pay.deleted': "Fichier Positive Pay supprimé",

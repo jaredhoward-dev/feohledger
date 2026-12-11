@@ -124,7 +124,7 @@ export { CONTACT } from './contact.ts';
  * commit as any substantive change to the text — a stale effective date on a
  * changed policy defeats the Art 12 transparency the date exists to provide.
  */
-export const LAST_UPDATED = '2026-12-05';
+export const LAST_UPDATED = '2026-12-11';
 
 /**
  * The live operator facts.

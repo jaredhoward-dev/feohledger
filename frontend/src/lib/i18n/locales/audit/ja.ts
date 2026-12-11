@@ -309,6 +309,8 @@ export const messages = {
 	'audit.action.portal.password.changed': "サプライヤーポータルのパスワード変更",
 	'audit.action.portal.password_reset.requested': "サプライヤーポータルのパスワード再設定を要求",
 	'audit.action.portal.session.revoked': "サプライヤーポータルのセッション失効",
+	'audit.action.portal.session.renewed': "サプライヤーポータルのセッション延長",
+	'audit.action.portal.session.renewal_refused': "サプライヤーポータルのセッション延長拒否",
 	'audit.action.positive_pay.ach_authorization_generated': "ACH承認ファイルを生成",
 	'audit.action.positive_pay.check_issue_generated': "小切手発行ファイルを生成",
 	'audit.action.positive_pay.deleted': "Positive Payファイルを削除",

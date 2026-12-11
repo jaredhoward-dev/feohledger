@@ -309,6 +309,8 @@ export const messages = {
 	'audit.action.portal.password.changed': "Lieferantenportal-Passwort geändert",
 	'audit.action.portal.password_reset.requested': "Lieferantenportal-Passwortzurücksetzung angefordert",
 	'audit.action.portal.session.revoked': "Lieferantenportal-Sitzung widerrufen",
+	'audit.action.portal.session.renewed': "Lieferantenportal-Sitzung verlängert",
+	'audit.action.portal.session.renewal_refused': "Verlängerung der Lieferantenportal-Sitzung abgelehnt",
 	'audit.action.positive_pay.ach_authorization_generated': "ACH-Autorisierungsdatei erstellt",
 	'audit.action.positive_pay.check_issue_generated': "Scheckausgabedatei erstellt",
 	'audit.action.positive_pay.deleted': "Positive-Pay-Datei gelöscht",
