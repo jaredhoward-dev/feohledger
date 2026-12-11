@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**172 open: 133 (c) · 13 (a) · 26 (b)** — re-derived from the file, never carried
+**170 open: 131 (c) · 13 (a) · 26 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -992,33 +992,6 @@ and that is the bug to chase, not the assertion.
       bills in review, kept out of the AP-balance reconciliation, rather than
       widening the population both figures share. **Trigger:** an operator
       decision that an owner wants pre-approval exposure on the dashboard.
-### Surfaced by session renewal (2026-12-05, issue #808, decisions §681)
-
-- [ ] **(c) Supplier-portal sessions still end hard at 30 minutes.** Employee
-      sessions renew while their user works; portal tokens (`typ=vendor`) are
-      not renewable, so a supplier filling a long submission is signed out
-      mid-form (the portal's own 401 handling returns them to its sign-in
-      page). **Durable fix:** a `POST /api/portal/auth/session/renew` on the
-      same `session_management.renewable_session` / `record_renewal` helpers
-      (the portal already tracks its sessions in the same keyspace), a vendor
-      token carrying `sxp` / `rat`, the same no-more-than-a-sign-in rule (a
-      password-only session once the vendor user has a factor), and the
-      session keeper mounted in `/portal/+layout.svelte` against
-      `portalApi.ts`'s token. **Trigger:** a supplier reports losing a
-      submission, or the first tenant whose suppliers key invoices by hand in
-      the portal.
-- [ ] **(c) The mobile app does not renew its session.** Its tokens gain `sxp`
-      / `rat` but it never calls `POST /api/auth/session/renew`, so a phone
-      session still ends 30 minutes after sign-in and the next request's 401
-      sends the user back to sign-in (cached data is torn down, nothing
-      half-entered is kept). **Durable fix:** `ApiClient` renews after a
-      request made while the app is in the foreground once the token is five
-      minutes old, stores the new token through `setToken`, and a resume from
-      the background past `exp` goes straight to sign-in; the 403
-      `session_renewal_refused` leaves the token to expire. **Trigger:** the
-      first mobile release after this merges, or a report of a phone session
-      ending mid-task.
-
 ### The published legal set has loose ends
 
 - [ ] **The sub-processor notice has no privacy / DPO contact to reach.**

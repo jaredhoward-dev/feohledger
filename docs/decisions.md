@@ -41419,3 +41419,341 @@ an accepted key for an old bookmark.
 `frontend/src/routes/payments/+page.svelte`,
 `backend/tests/test_list_sorting.py`, `backend/tests/test_payment_run_recorded.py`,
 `frontend/tests-e2e/payments/run-recorded.spec.ts`, `backend/docs/payments.md`.
+
+## 778. The invoice's trip to the books says "accounting system" too: status chips, the modal, the exceptions catalogue and mobile (amends §771)
+
+**Decision (amending §771).** §771 renamed the setup vocabulary and left one
+shared vocabulary as "ERP" so that it could move in one piece. It now has: in
+customer-facing UI, on web and mobile and in all six locales, the system
+FeohLedger posts bills to is the **accounting system** wherever an invoice
+travels to it or comes back from it (German *Buchhaltungssystem*, Spanish
+*sistema contable*, French *système comptable*, Japanese 会計システム,
+Brazilian Portuguese *sistema contábil*). Values only: no message key,
+identifier, status value, API field, adapter name, settings key or exception
+type changed, so `sent_to_erp`, `invoices.status.sentToErp`,
+`exception.erp_*_unnamed` and `erp_reconciliation` all stay as they are.
+
+**Why.** §771's own reasoning: the customer is a bookkeeping firm on
+QuickBooks Online and its clients' owners, and "ERP" means nothing to them.
+After §771 the setup step said "accounting system" while the invoice the step
+connected said "Sent to ERP", so the same system had two names one click
+apart. The deferral was only ever about doing the whole vocabulary at once.
+
+**Inventory renamed (values only).**
+- Invoice status chips `invoices.status.sendingToErp` / `sentToErp` /
+  `postedInErp`: "Sending to accounting system" / "Sent to accounting system" /
+  "Posted in accounting system", on web, in the mobile ARBs, and through the
+  help centre's lifecycle page and glossary, which name them by `{ui:key}`.
+  The audit-trail labels for the same steps (`audit.action.invoice.erp_submitted`,
+  `…erp_status_posted_in_erp`) match them.
+- The invoice modal: "Send to accounting system" (`invoices.modal.submit.toErp`),
+  its "Accounting system status" panel (`invoices.modal.erp.title`, mobile
+  `erpStatusTitle`), reference, retry, void, orphan-bill and bill-confirmation
+  strings, and the workflow builder's no-auto-send warning that names the button.
+- The exceptions catalogue's `exceptions.description.erp*` sentences and the
+  type label `exceptions.type.erpReconciliation` ("Accounting system
+  reconciliation"); the refusal slice's ERP-push refusals (`erpRefusal.*`) and
+  the bill-void, recall and payment refusals that name the books.
+- The backend's English templates in `invoice_warning_catalog.py`: the
+  `_unnamed` twins now open "Your accounting system", and every customer
+  sentence there says "the accounting system" (re-generated with
+  `pnpm gen:warning-messages`). Also the record-only refusal, the
+  bill-flagged notification and the starter workflow templates' export step
+  name ("Send to accounting system").
+- `payments.recordOutside.yourErp` and the `paymentRuns.runDetail.nachaVerify*`
+  sentences; the notification preference `profile.notifications.event.erpBillFlagged`,
+  aligned with mobile's `notificationEventErpBillFlagged`.
+- All seven mobile ARBs, regenerated with `flutter gen-l10n`.
+- Counts of changed values: web main catalogue 113 (en, de, es) to 116 (ja),
+  refusal slice 51 to 52, audit slice 2 per locale; mobile 107 to 110 per ARB.
+  The spread is the named `{erp}` sentences whose translation said "the ERP"
+  where the English did not.
+
+**Left as "ERP" on purpose.** Everything §771 keeps (developer API and docs,
+adapter ids, settings keys, message keys, the glossary's *ERP sync* entry,
+the workflow builder's parenthetical). Also kept, because each is a different
+vocabulary this item does not own and renaming one string of it would name a
+section two ways: the vendor modal's "ERP links" panel and the vendor
+link/unlink/search refusals that name it ("ERP company"); the GL accounts'
+ERP-account link decision; the purchase-order "the ERP could not confirm"
+sentences outside the invoice warnings; the plan and pricing features; the
+notification events for an expiring connection and API allowance; the
+workflow step type label "ERP Export". The backend's own English `message`
+fields on coded refusals keep "ERP": every client localizes on the code, so
+those are a fallback only, and their tests assert them.
+
+**Rejected: shortening the chips.** "Sent to accounting system" is longer than
+"Sent to ERP"; the status badge may wrap to two lines in a fixed table
+(§773–§774) and `tests-e2e/reactivity/layout-stability.spec.ts` guards that
+cap. A shorter "Sent to books" would introduce a third name for the system.
+The full phrase is kept; if the layout guard proves it breaks the cap, the
+badge's width is the thing to change.
+
+**Rejected: renaming keys** — as §771.
+
+**Where.** `frontend/src/lib/i18n/locales/{,refusal/,audit/}*.ts`,
+`mobile/lib/l10n/*.arb` + `gen/`, `backend/app/services/invoice_warning_catalog.py`,
+the generated `invoiceWarningMessages.generated.ts` /
+`invoice_warning_messages.generated.dart`, `backend/app/services/{notification_templates,workflow_templates,erp_status_sync,exception_lifecycle}.py`,
+`backend/app/api/{payments,workflow}.py`, the Playwright, vitest, pytest and
+flutter tests asserting the old words, `backend/docs/{invoice-warnings,erp-integration,workflow-design}.md`,
+`frontend/docs/ui-patterns.md`, `mobile/docs/feature-status.md`.
+
+## 779. The mobile app renews its session after a foreground request once the token is five minutes old; a resume past `exp` goes straight to sign-in (amends §681)
+
+**Context.** §681 made a session renew while its user works, but left the
+mobile app out ("Not changed: the supplier portal and the mobile app"): the
+phone kept its token until the first 401, so every phone session still ended
+30 minutes after sign-in however busy its holder was, and a phone left in the
+background showed stale screens until its next request was refused.
+
+**Decision.** The phone renews on its user's own activity, as the web keeper
+does, with a request standing in for input:
+
+* **Activity is a request answered while the app is in the foreground.**
+  `AuthGate`'s `WidgetsBindingObserver` reports every `AppLifecycleState` to
+  `ApiClient.noteLifecycleState`; `resumed` and `inactive` (a system sheet over
+  the app) count, `paused` / `hidden` / `detached` do not, and before the first
+  report the request itself is the evidence. A refused answer (4xx other than
+  401) still counts: the person was working. The sign-out's answer and the
+  renewal's own do not.
+* **Timing is the web's** (`mobile/lib/utils/session_clock.dart`, a port of
+  `frontend/src/lib/utils/sessionClock.ts`): renew once the token is five
+  minutes old, or a third of its life if that is sooner, aged from its `rat`
+  (from its arrival on a token with none); never at `sxp`; deadlines on the
+  phone's clock, shifted by the offset measured when each token arrived and
+  kept in secure storage (`auth_token_clock`) so a restored session keeps it.
+* **After the response, one at a time.** The renewal is fire-and-forget,
+  started after the triggering response is handed back, so that request gains
+  no latency; a second trigger while one is in flight sends nothing. The new
+  token is stored through `setToken`, the one door every token already uses,
+  and only if the token it renewed is still the one held (a sign-out or
+  workspace switch meanwhile wins).
+* **A 403 `session_renewal_refused` is final for that token**: it runs out its
+  own `exp`, with no retry and no sign-out. Any other failure (the network, a
+  5xx) is tried again no sooner than 30 seconds later, on the next foreground
+  request; a 401 is the session already over and ends through the usual 401
+  handling.
+* **A resume past `exp` ends the session on the phone** (`ApiClient
+  .endExpiredSession`, from `AuthGate` on `resumed`): no renewal attempt, no
+  request, straight to sign-in. Before `exp` the resume carries on to the
+  profile re-read (§498).
+
+**Why.** A phone is used in short bursts of requests, not continuous input, so
+the request is the honest activity signal; counting only foreground requests
+keeps §681's guarantee that an unattended device locks one idle window after
+its last use (a push handler or a fetch finishing behind a locked screen must
+not stretch it). Renewing after the response keeps the cost off the user's
+path, and one-in-flight keeps a screen that fires five reads at once to one
+call against the 12-a-minute renewal limit.
+
+**Rejected.**
+
+* **A periodic timer while the app is open.** A phone left unlocked on a desk
+  with the app in front would stay signed in for the whole absolute limit —
+  the failure §681 rejected for the web.
+* **Renewing before the request (awaiting it).** Adds a round trip to the
+  request that happens to cross the five-minute mark, for nothing: the old
+  token is still valid for at least another 25 minutes.
+* **Retrying a refused renewal, or signing out on one.** The server has said
+  a sign-in now would not grant this session (§681); asking again only spends
+  the rate limit, and signing out early takes the remaining minutes from a
+  user who may be mid-task.
+* **Letting the first request after a resume discover the expiry by its 401.**
+  It works, but shows a screen of stale data first and makes a request with a
+  token the phone already knows is dead.
+* **An expiry warning dialog, as on the web, in this change.** The item was
+  renewal; a warning needs its own strings in all seven locales and a timer
+  while the app is open. Until then the resume check covers the commonest
+  case, a phone coming back to a dead session.
+
+**Where.** `mobile/lib/api/api_client.dart` (`_renewAfter`, `_renew`,
+`endExpiredSession`, `noteLifecycleState`), `mobile/lib/utils/session_clock.dart`,
+`mobile/lib/main.dart` (`AuthGate.didChangeAppLifecycleState`). Tests:
+`mobile/test/utils/session_clock_test.dart`,
+`mobile/test/api/session_renewal_test.dart`. Docs: `docs/authentication.md`
+§ Session renewal, `mobile/docs/feature-status.md`.
+
+## 780. A supplier-portal session renews on the employee rules, through the same helpers, and never more than a portal sign-in would grant now (amends §681)
+
+**Context.** §681 made employee sessions slide (a 30-minute idle window under
+a 12-hour absolute limit) and left the supplier portal out: a `typ=vendor`
+token kept its hard 30 minutes, tracked in `docs/followups.md` ("Supplier-portal
+sessions still end hard at 30 minutes"). A supplier keying a long submission,
+answering a chat thread or filling in bank and tax details was sent to
+`/portal/login` mid-form. Portal sessions have been tracked in the same Redis
+keyspace as employee ones since session management reached the portal
+(`_mint_portal_session` → `register_session`), so the renewal machinery
+already had everything it needed.
+
+**Decision.** `POST /api/portal/auth/session/renew`, the portal twin of
+`POST /api/auth/session/renew`, on the SAME `session_management` helpers
+(`renewable_session`, `record_renewal`, `user_agent_digest`):
+
+* **The vendor token carries `rat` and `sxp` from sign-in onward**
+  (`deps.create_vendor_access_token`). The deadline is the general
+  `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` (720): the portal has no SSO, so the
+  shorter SSO limit never applies.
+* **A renewal re-mints the same session and widens nothing.** Same `jti`,
+  `sub`, `ven`, `typ=vendor` and `sxp`; `exp` is one idle window from now,
+  capped at `sxp`. A token with no `jti` or no `sxp`, or whose `ven` is not the
+  supplier's own vendor, is a 401 rather than repaired.
+* **The old token is handled exactly as on the employee path.** It is not
+  blocklisted on renewal (it shares the `jti`, and dies at its own `exp`); the
+  renewal is recorded in the session's metadata, re-arming its TTL, before the
+  token is returned and only while the session is still tracked, so a
+  revocation that won the race leaves nothing to renew.
+* **Same limits, same refusals.** 30-minute idle window, 12-hour absolute
+  limit, the earliest of the token's `sxp`, the recorded one and sign-in + the
+  limit in force now. `401` once untracked, logged out, revoked, evicted or
+  past the deadline. `403` coded `session_renewal_refused` from any other
+  client (`client_changed` / `client_unverifiable`) and when a sign-in now
+  would not grant the session. Same per-account and per-IP budgets; the
+  account budget is keyed `tenant:vendor_user`, as every portal bucket is.
+* **No more than a sign-in would grant: the portal's one rule.** A portal
+  sign-in asks for a second factor exactly when `FEOH_MFA_ENABLED` is on and
+  the supplier has a verified factor (`portal_login`). So a session recorded as
+  `password` is refused `second_factor_required` once that holds, and a
+  session recorded as `mfa` renews. Any other recorded method, an absent one
+  included, is read as password-only (fail closed). The employee rules about
+  `sso_only` and an org-wide MFA requirement have no portal counterpart: the
+  portal has neither.
+* **The tenant is resolved exactly as on every portal route.** The route
+  depends on `get_current_vendor_user`, so it runs `get_tenant` on
+  `X-Tenant-Slug`, requires `typ=vendor`, checks the blocklist, binds the
+  supplier's `organization_id` to the tenant, and sits behind the Privacy
+  acknowledgement gate (§505). An employee token is a 401 there, and a vendor
+  token is a 401 on every employee route, the employee renew included.
+* **The portal logout blocklists to `sxp`.** It used the presented token's
+  `exp`, which was right only while nothing renewed: a renewed token in another
+  tab, or a renewal racing the logout, shares the `jti` and could outlive an
+  entry sized to the old token. The employee computation moved to
+  `session_management.logout_blocklist_ttl` and both logouts call it.
+* **Audit.** `portal.session.renewed` and `portal.session.renewal_refused`
+  `{reason, ip, device}` in the tenant's auth trail: IP and the coarse device
+  label only, never the token or the raw User-Agent.
+* **Web.** `stores/sessionKeeper.svelte.ts` is now `createSessionKeeper(client)`
+  over a `SessionKeeperClient` (token get/set/clear, clock offset, POST, renew
+  path, storage key, sign-in path). The employee `sessionKeeper` is that
+  factory over `#lib/api.ts` and `/api/auth/session/renew`, with its behaviour
+  unchanged. `stores/portalSessionKeeper.svelte.ts` is the same factory over
+  `portalApi.ts` (which now records `portal_auth_token_clock` beside the token)
+  and `/api/portal/auth/session/renew`, ending at `/portal/login?next=…`. The
+  portal layout starts it while a supplier is signed in and mounts the shared
+  `SessionExpiryDialog` with `keeper` / `onSignOut` props.
+
+**Why.** The idle window is what an inactivity lock is for. Ending an active
+supplier's session at 30 minutes protects nothing and costs their work. Using
+the employee helpers, rather than a portal copy, keeps one implementation of
+the session record, the client check and the deadline arithmetic, so a later
+fix to either surface reaches both. The same 403 code lets one keeper read
+both routes.
+
+**Rejected.**
+
+* **A copied keeper for the portal.** Two copies of the timing, warning and
+  refusal handling would drift. The first difference to land in one and not
+  the other would be a security or accessibility bug on one surface.
+* **Longer portal tokens instead of renewal.** This lengthens the window a
+  stolen token is useful, whether or not the supplier is active, and still
+  ends an active session at the new hard limit.
+* **Re-checking an org-wide MFA requirement on portal renewals.** The portal
+  has no such setting, and a renewal must ask for exactly what a sign-in asks
+  for, no less and no more. Inventing a stricter renewal rule would sign
+  suppliers out for a reason their next sign-in does not apply.
+* **Blocklisting the old token on each renewal.** As in §681: it shares the
+  `jti`, so blocklisting it would kill the renewed one too. A per-token id
+  would cost a blocklist entry per renewal to close a gap the old token's own
+  30-minute `exp` already bounds.
+* **Keeping the portal logout on the token's `exp`.** Once renewal exists that
+  under-blocks, and a logout that a renewed tab survives is a revocation
+  bypass. Over-blocking costs one Redis key for at most twelve hours.
+
+**Where.** `backend/app/api/portal_auth.py` (`portal_renew_session`,
+`_portal_renewal_refusal`, `portal_logout`), `backend/app/api/deps.py`
+(`create_vendor_access_token`), `backend/app/api/portal_deps.py` (the session
+`jti` / claims stash), `backend/app/services/session_management.py`
+(`logout_blocklist_ttl`), `frontend/src/lib/stores/sessionKeeper.svelte.ts`,
+`frontend/src/lib/stores/portalSessionKeeper.svelte.ts`,
+`frontend/src/lib/portalApi.ts`, `frontend/src/routes/portal/+layout.svelte`,
+`frontend/src/lib/components/layout/SessionExpiryDialog.svelte`. Tests:
+`backend/tests/test_portal_session_renewal.py`,
+`frontend/src/lib/stores/sessionKeeper.svelte.test.ts`,
+`frontend/src/lib/stores/portalSessionKeeper.svelte.test.ts`. Closes the
+`docs/followups.md` item "Supplier-portal sessions still end hard at 30
+minutes".
+
+## 781. The e2e shards run a committed, duration-packed map of spec files (amends §775)
+
+**Decided** on #800 Q5 (§775's Not done) · `scripts/e2e_shards.mjs` ·
+`frontend/tests-e2e/shards.json`, `shard-durations.json` ·
+`.github/workflows/ci.yml` (the `e2e` job's Run step, the Frontend job's guard) ·
+`frontend/tests-e2e/README.md` § CI
+
+**The problem.** §775's `PWTEST_SHARD_WEIGHTS` resized Playwright's 14
+contiguous, path-ordered slices. Its first run, 48830601156 on
+`feat/round-2026-12-11-2`, still spread the shard jobs from 3.8 to 11.2
+minutes. The Playwright step took 90 s on shard 12 and 501 s on shard 11,
+against a 241 s mean, and shards 11 and 13 were past §775's 1.5× refit line
+on the first try. Weights are first order: moving one boundary hands part of
+a neighbour's cost to the next slice. Path order also keeps the expensive
+directories together, and the weights drift with every spec file added.
+
+**Decision.** Each shard runs a fixed list of spec files from a committed
+map, `frontend/tests-e2e/shards.json` (file → shard 1–14).
+`scripts/e2e_shards.mjs` (`pnpm gen:e2e-shards`) writes it by greedy
+longest-first packing of `shard-durations.json`, the measured seconds per
+file. Files go longest first, ties in path order, each onto the lightest
+shard so far, ties to the lowest id. The same durations therefore always
+give the same map. The Run step passes its files as anchored filters
+(`/tests-e2e/<file>$`, since Playwright reads a positional argument as an
+unanchored regex over the absolute path), and refuses an empty list rather
+than run the whole suite. The weights env is gone.
+
+The first baseline comes from the list reporter's timestamps in that run's
+14 job logs. No JSON report was uploaded then. Each result line's gap from
+the previous one is charged to its file, so hooks and fixtures count, while
+the per-shard boot before "Running N tests" does not. The per-shard sums
+match the Playwright step times within 7–13 s (the gap is webServer boot and globalSetup). Each shard now uploads a JSON
+report (`e2e-durations-shard-N`), which `gen:e2e-shards refit
+--from-reports` reads for the next refit.
+
+`pnpm check:e2e-shards` runs in CI's Frontend job beside the other drift
+guards. It fails when a collected spec is in no shard or two, when the map
+or the durations name a file the config no longer collects, when an id is
+outside 1–14, when a filter matches more than its own file, or when the map
+differs from what the generator packs from the committed durations. Its
+message says how to refit. A spec with no measured duration is left out of
+the map. At run time it goes to the lightest shard at the median file
+weight, so adding a spec never fails the guard and never moves another file.
+
+**Why not keep refitting the weights.** They size slices, not files. A
+slice's cost depends on which files sit at its edges, so each refit moves the
+boundaries and the error with them. §775 said a committed map was the next
+step if the weights needed refitting more than once a quarter. They needed
+it after one run.
+
+**Why not Playwright's own sharding.** 1.65.1 has no duration-aware mode.
+`--shard` is equal test counts, and `PWTEST_SHARD_WEIGHTS` is an
+undocumented internal that §775 already noted could vanish silently.
+Positional file filters are documented and stable.
+
+**Why not re-pack on every run from the latest durations.** It would move
+files between shards with no review and change which specs share a tenant
+from one run to the next. The map changes only through a committed refit,
+and that refit is where an ordering bug surfaces. A spec that fails only in
+its new neighbourhood is that bug, to be fixed in the spec, not a reason to
+revert the map. `known-issues.md` has two cases from earlier boundary moves.
+
+**Expected effect.** Predicted Playwright step seconds per shard: 268 for
+shard 1, which holds only `reactivity/layout-stability.spec.ts` (the longest
+file, 268 s), and 233 for each of the other 13. In run 48830601156 the
+slowest shard took 501 s, so the e2e critical path should drop by about
+4 minutes. Runner minutes are unchanged, plus a few seconds a shard for
+`playwright --list`. This is measured on the round PR's first run; nothing
+here runs locally.
+
+**Not done.** `layout-stability.spec.ts` sets the floor. Splitting it would
+take the slowest shard to the ~233 s mean. The first baseline is one run's
+timing, so a slow or flaky test in that run is in it. Refit from the JSON
+reports of a green run once they exist.
