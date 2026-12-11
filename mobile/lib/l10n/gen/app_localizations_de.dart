@@ -3150,6 +3150,15 @@ class AppLocalizationsDe extends AppLocalizations {
       'Doppelte Rechnungsnummer für diesen Lieferanten';
 
   @override
+  String invoiceWarningDuplicateDocument(String invoiceNumber) {
+    return 'Diese Datei wurde bereits als Rechnung $invoiceNumber hochgeladen';
+  }
+
+  @override
+  String get invoiceWarningDuplicateDocumentUnnumbered =>
+      'Diese Datei wurde bereits als eine andere Rechnung hochgeladen';
+
+  @override
   String get invoiceWarningPossibleDuplicateInvoiceNumber =>
       'Mögliches Duplikat: Eine andere Rechnung dieses Lieferanten hat eine fast identische Nummer';
 

@@ -40,7 +40,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
 		guide: 'work-exceptions'
 	},
 	'/purchase-orders': {
-		summary: 'Purchase orders synced from your ERP or created from requisitions and contracts: the documents invoices are matched against.',
+		summary: 'Purchase orders synced from your accounting system or created from requisitions and contracts: the documents invoices are matched against.',
 		guide: 'purchase-orders-receipts'
 	},
 	'/goods-receipts': {
@@ -60,7 +60,7 @@ export const PAGE_HELP: Record<string, PageHelp> = {
 		guide: 'raise-requisition'
 	},
 	'/gl-accounts': {
-		summary: 'Your chart of accounts: the GL codes invoices, expenses and budgets are coded to, kept in step with your ERP.',
+		summary: 'Your chart of accounts: the GL codes invoices, expenses and budgets are coded to, kept in step with your accounting system.',
 		guide: 'review-invoice'
 	},
 	'/budgets': {

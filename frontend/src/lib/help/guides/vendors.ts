@@ -8,7 +8,7 @@ export const VENDOR_GUIDES: GuideMeta[] = [
 	{
 		id: 'add-vendor',
 		title: 'Add and verify a vendor',
-		summary: 'Create a vendor, bring vendors in from your ERP or a CSV, verify the ones found on invoices, and invite a supplier to the portal.',
+		summary: 'Create a vendor, bring vendors in from your accounting system or a CSV, verify the ones found on invoices, and invite a supplier to the portal.',
 		kind: 'howto',
 		roles: ['admin', 'ap_manager'],
 		route: '/vendors',

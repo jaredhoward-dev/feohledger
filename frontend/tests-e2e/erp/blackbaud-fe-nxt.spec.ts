@@ -49,7 +49,7 @@ import {
  *      approved invoice posts through the SKY background process; the invoice read back FROM THE FAKE carries the exact amount
  *      and the synced vendor (the fake refuses distributions whose debits and
  *      credits do not both equal the amount).
- *   2b. Connect in the browser — Organization → ERP → Connect: the page's
+ *   2b. Connect in the browser — Organization → Accounting system → Connect: the page's
  *      consent redirect, the callback, the panel naming the environment, with the AP
  *      account and ledger currency typed into the panel,
  *      then the same send (`connectOAuthThroughPanel`).

@@ -17,6 +17,7 @@ reaches around them.
 from __future__ import annotations
 
 import ast
+import hashlib
 import inspect
 import io
 import pathlib
@@ -86,13 +87,17 @@ async def test_put_get_delete_all_run_off_the_event_loop_thread():
     key = f"{uuid.uuid4()}/invoices/{uuid.uuid4()}/x.pdf"
 
     with patch.object(storage, "_get_client", return_value=_recording_client(calls)):
-        await storage._put_object(key, b"BYTES", "application/pdf")
+        digest = await storage._put_object(key, b"BYTES", "application/pdf")
         content, content_type = await storage._get_object(key)
         await storage._delete_object(key)
         await storage.delete_prefix("org/")
 
     assert content == b"BYTES"
     assert content_type == "application/pdf"
+    # The put returns the SHA-256 of exactly the bytes it stored, so every
+    # upload door records one digest without reading the body again (§772).
+    assert digest == hashlib.sha256(b"BYTES").hexdigest()
+    assert len(digest) == 64
     assert calls, "no S3 operation was issued"
     assert all(tid != loop_thread for tid in calls), (
         "a boto3 call ran on the event loop thread — every request on the worker "
@@ -115,10 +120,14 @@ async def test_public_upload_helper_offloads_too():
     )
 
     with patch.object(storage, "_get_client", return_value=_recording_client(calls)):
-        file_key, file_url = await storage.upload_invoice_file(uuid.uuid4(), uuid.uuid4(), upload)
+        file_key, file_url, file_sha256 = await storage.upload_invoice_file(
+            uuid.uuid4(), uuid.uuid4(), upload
+        )
 
     assert file_key.endswith("invoice.pdf")
     assert file_url.startswith("/api/invoices/file/")
+    # The helper hands its caller the digest `_put_object` took of the body.
+    assert file_sha256 == hashlib.sha256(b"%PDF-1.4").hexdigest()
     assert calls and all(tid != loop_thread for tid in calls)
 
 

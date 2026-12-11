@@ -77,7 +77,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'Vendors, purchase orders and the chart of accounts can be pulled from the ERP. Each page has its own {ui:vendors.action.syncErp} button: [[page:/vendors]], [[page:/purchase-orders]] and [[page:/gl-accounts]]. The {ui:org.section.dataSync} section of the organization settings links to all three.'
+				text: 'Vendors, purchase orders and the chart of accounts can be pulled from the accounting system. Each page has its own {ui:vendors.action.syncErp} button: [[page:/vendors]], [[page:/purchase-orders]] and [[page:/gl-accounts]]. The {ui:org.section.dataSync} section of the organization settings links to all three.'
 			}
 		]
 	}

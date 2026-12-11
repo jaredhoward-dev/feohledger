@@ -1664,13 +1664,9 @@
 		// Deliberately its own effect rather than a line in the page's main
 		// loader: this one depends on the auth store, and folding it in would
 		// make every other panel re-fetch the moment `/me` resolves.
-		// The non-admin branch clears `loadingIntake` for the same reason the
-		// chat one does — otherwise the panel never leaves its loading hint.
+		// Every employee role may read the address (#797): a non-admin loads it
+		// too, and the panel withholds only the create / rotate controls.
 		if (section !== 'email-intake' || !userLoaded) return;
-		if (!auth.isAdmin) {
-			loadingIntake = false;
-			return;
-		}
 		once('email-intake', loadEmailIntake);
 	});
 
@@ -1848,15 +1844,20 @@
 				<p class="card-hint">{m('org.residency.hint')}</p>
 			{/snippet}
 
-			<!-- A failed panel READ renders here, OUTSIDE the lock below. Retry
-			     only re-reads, and a disabled <fieldset> disables every
-			     descendant control with no per-control opt-out, so inside it a
-			     non-admin was shown a Retry they could not press. Only the
-			     panels a non-admin actually loads are listed: chat, email
-			     intake, SSO and the close panel make no read for a non-admin
-			     (they show their admin-only note instead), so their LoadError
-			     can never meet the lock. A new panel a non-admin loads joins
-			     this chain, not the fieldset. -->
+			<!-- A panel a non-admin READS renders here, OUTSIDE the lock below.
+			     A disabled <fieldset> disables every descendant control with no
+			     per-control opt-out, so inside it a non-admin was shown a Retry
+			     they could not press. Retry only re-reads, so custom domains
+			     and residency lift just their LoadError out. Email intake lifts
+			     the WHOLE panel out: every employee role loads the address
+			     (#797) and its copy button is part of that read, while the
+			     panel itself withholds create / rotate on `readOnly` — inside
+			     the lock a non-admin saw a copy button and a Retry that looked
+			     live but were disabled and out of the tab order. Chat, SSO and
+			     the close panel make no read for a non-admin (they show their
+			     admin-only note instead), so their LoadError can never meet
+			     the lock. A new panel a non-admin loads joins this chain, not
+			     the fieldset. -->
 			{#if section === 'custom-domains' && !loadingDomains && domainsError}
 				<div class="sections">
 					<section class="card">
@@ -1870,6 +1871,26 @@
 						{@render residencyIntro()}
 						<LoadError message={residencyError} onretry={loadResidency} testId="residency-load-error" />
 					</section>
+				</div>
+			{:else if section === 'email-intake'}
+				<div class="sections">
+					{#if intakePaused && PausedMarker}<PausedMarker testId="paused-marker-email-intake" />{/if}
+					<EmailIntakePanel
+						{readOnly}
+						{userLoaded}
+						loading={loadingIntake}
+						loadError={intakeError}
+						onretry={loadEmailIntake}
+						unavailable={intakeUnavailable}
+						unprovisioned={intakeUnprovisioned}
+						address={intakeAddress}
+						copied={intakeCopied}
+						oncopy={copyIntakeAddress}
+						rotating={rotatingIntake}
+						confirmRotate={confirmRotateIntake}
+						ongenerate={generateIntakeAddress}
+						onrotate={rotateIntakeAddress}
+					/>
 				</div>
 			{:else}
 			<!-- A single disabled <fieldset> is the whole read-only mode: the
@@ -1946,25 +1967,7 @@
 					/>
 				{/if}
 
-				{#if section === 'email-intake'}
-					{#if intakePaused && PausedMarker}<PausedMarker testId="paused-marker-email-intake" />{/if}
-					<EmailIntakePanel
-						{readOnly}
-						{userLoaded}
-						loading={loadingIntake}
-						loadError={intakeError}
-						onretry={loadEmailIntake}
-						unavailable={intakeUnavailable}
-						unprovisioned={intakeUnprovisioned}
-						address={intakeAddress}
-						copied={intakeCopied}
-						oncopy={copyIntakeAddress}
-						rotating={rotatingIntake}
-						confirmRotate={confirmRotateIntake}
-						ongenerate={generateIntakeAddress}
-						onrotate={rotateIntakeAddress}
-					/>
-				{/if}
+				<!-- Email intake renders ABOVE this fieldset: see the chain's note. -->
 
 				{#if section === 'residency'}
 					{#await import('#lib/components/organization/ResidencyPanel.svelte') then { default: Panel }}

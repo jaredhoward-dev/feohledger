@@ -9,9 +9,13 @@ an append-only audit row. Before the lock a replaced or removed document is
 KEPT in storage under its own key, and the audit row names it.
 """
 
+import hashlib
+import uuid
+
 import pytest
 from sqlalchemy import select
 
+from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.invoice_status import FINANCIALLY_LOCKED_STATUSES
 from app.models.workflow import AuditLog
@@ -393,3 +397,130 @@ async def test_the_document_verdict_matches_the_door(realdb, role):
                 role,
                 status,
             )
+
+
+# ---------------------------------------------------------------------------
+# The document itself is a duplicate signal (decisions §772)
+#
+# Every door that stores a document stamps `Invoice.file_sha256` and runs the
+# narrow document check, so a second copy of a stored file is flagged before
+# anyone has read it. The service is covered in test_duplicate_normalization;
+# this pins the three HTTP doors this module owns — attach stamps and flags,
+# replace re-derives on the new bytes, detach clears the digest and the flag —
+# since reverting either the stamp or the refresh at a door leaves the service
+# tests green.
+# ---------------------------------------------------------------------------
+
+DOCUMENT_CODES = {"duplicate_document", "duplicate_document_unnumbered"}
+
+
+def _unique_pdf() -> bytes:
+    # Unique per run: the tenant keeps every earlier test's `original.pdf`
+    # bytes, and a repeated digest would match one of those rows instead.
+    return b"%PDF-1.4 " + uuid.uuid4().hex.encode()
+
+
+async def _create_bill(c, invoice_number: str) -> str:
+    create = await c.post(
+        "/api/invoices",
+        json={
+            "currency": "USD",
+            "vendor": "Document Dup Vendor Co",
+            "invoice_number": invoice_number,
+            "amount": "250.00",
+        },
+    )
+    assert create.status_code == 201, create.text
+    return create.json()["id"]
+
+
+async def _document_findings(c, invoice_id: str) -> list[dict]:
+    resp = await c.get(f"/api/invoices/{invoice_id}")
+    assert resp.status_code == 200, resp.text
+    return [w for w in (resp.json().get("warnings") or []) if w.get("code") in DOCUMENT_CODES]
+
+
+async def _open_duplicate_rows(realdb, invoice_id: str) -> list[APException]:
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        return (
+            (
+                await s.execute(
+                    select(APException).where(
+                        APException.invoice_id == uuid.UUID(invoice_id),
+                        APException.exception_type == "duplicate",
+                        APException.status.in_(("open", "escalated")),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+async def test_attach_replace_and_detach_derive_the_document_duplicate(realdb):
+    """Attach: the second bill holding the same bytes is flagged against the
+    first (which has a number, so `duplicate_document`), opens ONE
+    payment-blocking `duplicate` row on the second only, and both rows carry the
+    digest of the bytes. Replace with different bytes: the flag retires and the
+    digest moves. A third copy is flagged; detaching its document clears the
+    digest and leaves no document code behind."""
+    same = _unique_pdf()
+    digest = hashlib.sha256(same).hexdigest()
+    run = uuid.uuid4().hex[:8]
+
+    async with realdb.client(key="a", role="admin") as c:
+        first = await _create_bill(c, f"DOC-DUP-{run}-1")
+        second = await _create_bill(c, f"DOC-DUP-{run}-2")
+        for inv in (first, second):
+            attach = await c.post(
+                f"/api/invoices/{inv}/file",
+                files={"file": ("copy.pdf", same, "application/pdf")},
+            )
+            assert attach.status_code == 201, attach.text
+
+        # The first copy duplicates nothing; the second names the first.
+        assert await _document_findings(c, first) == []
+        findings = await _document_findings(c, second)
+        assert [w["code"] for w in findings] == ["duplicate_document"]
+        assert findings[0]["params"]["invoiceNumber"] == f"DOC-DUP-{run}-1"
+        assert [r["invoice_id"] for r in findings[0]["related_invoices"]] == [first]
+
+        first_row = await _get_invoice_row(realdb, first)
+        second_row = await _get_invoice_row(realdb, second)
+        assert first_row.file_sha256 == digest
+        assert second_row.file_sha256 == digest
+        assert first_row.entity_id is not None and first_row.entity_id == second_row.entity_id
+        assert await _open_duplicate_rows(realdb, first) == []
+        assert len(await _open_duplicate_rows(realdb, second)) == 1
+
+        # Replace: different bytes retire the finding and move the digest.
+        different = _unique_pdf()
+        replace = await c.put(
+            f"/api/invoices/{second}/file",
+            files={"file": ("other.pdf", different, "application/pdf")},
+        )
+        assert replace.status_code == 200, replace.text
+        assert await _document_findings(c, second) == []
+        second_row = await _get_invoice_row(realdb, second)
+        assert second_row.file_sha256 == hashlib.sha256(different).hexdigest()
+        assert second_row.file_sha256 != digest
+
+        # A third copy of the first document is flagged ...
+        third = await _create_bill(c, f"DOC-DUP-{run}-3")
+        attach = await c.post(
+            f"/api/invoices/{third}/file",
+            files={"file": ("copy.pdf", same, "application/pdf")},
+        )
+        assert attach.status_code == 201, attach.text
+        assert [w["code"] for w in await _document_findings(c, third)] == ["duplicate_document"]
+        assert (await _get_invoice_row(realdb, third)).file_sha256 == digest
+        assert len(await _open_duplicate_rows(realdb, third)) == 1
+
+        # ... and detaching it clears the digest and the document code (§772).
+        detach = await c.delete(f"/api/invoices/{third}/file")
+        assert detach.status_code == 200, detach.text
+        assert await _document_findings(c, third) == []
+        third_row = await _get_invoice_row(realdb, third)
+        assert third_row.file_key is None
+        assert third_row.file_sha256 is None

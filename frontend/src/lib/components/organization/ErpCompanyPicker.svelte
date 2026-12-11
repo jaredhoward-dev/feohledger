@@ -1,6 +1,6 @@
 <script lang="ts">
 	/**
-	 * Organization → ERP: choose which company a consent connects.
+	 * Organization → Accounting system: choose which company a consent connects.
 	 *
 	 * Shown by `ErpConnectionPanel` when the OAuth callback returns with
 	 * `?erp_choose_company=` — the consent reached several companies (a Xero

@@ -3135,6 +3135,15 @@ class AppLocalizationsEn extends AppLocalizations {
       'Duplicate invoice number for this vendor';
 
   @override
+  String invoiceWarningDuplicateDocument(String invoiceNumber) {
+    return 'This file was already uploaded as bill $invoiceNumber';
+  }
+
+  @override
+  String get invoiceWarningDuplicateDocumentUnnumbered =>
+      'This file was already uploaded as another bill';
+
+  @override
   String get invoiceWarningPossibleDuplicateInvoiceNumber =>
       'Possible duplicate: another invoice from this vendor has a near-identical number';
 

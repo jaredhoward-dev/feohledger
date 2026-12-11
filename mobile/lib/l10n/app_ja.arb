@@ -977,6 +977,8 @@
   "invoiceWarningMissingInvoiceNumber": "請求書番号がありません",
   "invoiceWarningMissingAmount": "金額が未入力またはゼロです",
   "invoiceWarningDuplicateInvoiceNumber": "この仕入先で請求書番号が重複しています",
+  "invoiceWarningDuplicateDocument": "このファイルは請求書 {invoiceNumber} としてすでにアップロードされています",
+  "invoiceWarningDuplicateDocumentUnnumbered": "このファイルは別の請求書としてすでにアップロードされています",
   "invoiceWarningPossibleDuplicateInvoiceNumber": "重複の可能性: この仕入先の別の請求書の番号がほぼ同一です",
   "invoiceWarningPossibleDuplicateSameAmountAndDate": "重複の可能性: この仕入先の別の請求書の金額と日付が同じです",
   "invoiceWarningDuplicateSimilar": "重複の可能性: {invoiceNumber}（{vendorName}）と{similarity}一致{crossEntityCount, plural, =0 {} other {（別エンティティにほぼ同一の請求書が{crossEntityCount}件あります）}}",

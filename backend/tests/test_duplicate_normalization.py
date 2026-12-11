@@ -9,11 +9,12 @@ genuinely different invoice number is NOT a false positive.
 
 from __future__ import annotations
 
+import uuid
 from datetime import date
 from decimal import Decimal
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.models.invoice import Invoice, InvoiceStatus
 from app.services.invoice_warnings import refresh_warnings
@@ -574,3 +575,412 @@ async def test_a_possible_duplicate_is_never_approved_unattended(realdb):
             s, inv, approver_id=None, org_settings=None
         )
     assert refusal == invoice_warnings.UNATTENDED_APPROVAL_DUPLICATE
+
+
+# ---------------------------------------------------------------------------
+# Document-level duplicate: the same stored bytes on two bills (decisions §772)
+#
+# The number gate above has nothing to key on until a document is read; the
+# digest `storage._put_object` records on `Invoice.file_sha256` does. Same
+# entity only; a bill with no digest is never matched.
+# ---------------------------------------------------------------------------
+
+_DIGEST_A = "a" * 64
+_DIGEST_B = "b" * 64
+
+
+async def _add_document(mk, org_id, *, digest, number="", entity_id=None, refresh=False):
+    """Adds a bill holding ``digest`` (blank fields, as an unread upload has) and
+    returns ``(id, warnings)``; ``refresh`` runs the narrow document check on it."""
+    from app.services.invoice_warnings import refresh_document_duplicate
+
+    async with mk() as s:
+        ent = entity_id if entity_id is not None else await _default_entity_id(s)
+        inv = Invoice(
+            organization_id=org_id,
+            entity_id=ent,
+            vendor_name="",
+            invoice_number=number,
+            amount=Decimal("0"),
+            currency=None,
+            status=InvoiceStatus.new,
+            file_key=f"{org_id}/{uuid.uuid4()}/copy.pdf",
+            file_sha256=digest,
+        )
+        s.add(inv)
+        await s.flush()
+        flag = await refresh_document_duplicate(s, inv) if refresh else None
+        await s.commit()
+        return inv.id, (list(inv.warnings or []) if refresh else flag)
+
+
+async def _open_duplicate_rows(mk, invoice_id):
+    from app.models.exception import Exception as APException
+
+    async with mk() as s:
+        return (
+            (
+                await s.execute(
+                    select(APException).where(
+                        APException.invoice_id == invoice_id,
+                        APException.exception_type == "duplicate",
+                        APException.status.in_(("open", "escalated")),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+@pytest.mark.asyncio
+async def test_the_same_bytes_twice_in_one_entity_is_a_duplicate_document(realdb):
+    """Neither bill has been read: no vendor, no number. The second upload is
+    still flagged, names and links the first, and opens the payment-blocking
+    `duplicate` exception (sandbox journey F05)."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    first_id, _ = await _add_document(mk, org_id, digest=_DIGEST_A)
+    second_id, warnings = await _add_document(mk, org_id, digest=_DIGEST_A, refresh=True)
+
+    docs = [w for w in warnings if w["code"] == "duplicate_document_unnumbered"]
+    assert len(docs) == 1, warnings
+    assert docs[0]["type"] == "duplicate"
+    # The earlier bill nobody has read has no number: the sentence names none,
+    # the link beside it is the pointer.
+    assert docs[0]["related_invoices"] == [
+        {
+            "invoice_id": str(first_id),
+            "invoice_number": "",
+            "status": "new",
+            "cross_entity": False,
+        }
+    ]
+    rows = await _open_duplicate_rows(mk, second_id)
+    assert len(rows) == 1
+    assert rows[0].description_code == "duplicate_document_unnumbered"
+    assert rows[0].finding_fingerprint not in (None, "stale")
+    # The first bill is the original, not a duplicate of anything.
+    assert await _open_duplicate_rows(mk, first_id) == []
+
+
+@pytest.mark.asyncio
+async def test_a_detached_document_is_neither_a_duplicate_nor_an_original(realdb):
+    """Detaching a bill's file clears its digest and re-derives the finding
+    (`DELETE /invoices/{id}/file` does the same three steps): the detached bill
+    drops its document flag, and a later copy of the same bytes is flagged
+    against the bill that still holds the document, not the empty one."""
+    from app.services.invoice_warnings import refresh_document_duplicate
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    first_id, _ = await _add_document(mk, org_id, digest=_DIGEST_A)
+    second_id, warnings = await _add_document(mk, org_id, digest=_DIGEST_A, refresh=True)
+    assert [w["code"] for w in warnings] == ["duplicate_document_unnumbered"]
+
+    async with mk() as s:
+        second = await s.get(Invoice, second_id)
+        second.file_key = None
+        second.file_url = None
+        second.file_sha256 = None
+        flag = await refresh_document_duplicate(s, second)
+        await s.commit()
+        assert flag is None
+        assert not [
+            w for w in (second.warnings or []) if w.get("code", "").startswith("duplicate_document")
+        ]
+    # The row raised on the second bill no longer binds to anything it holds.
+    assert all(r.finding_fingerprint == "stale" for r in await _open_duplicate_rows(mk, second_id))
+
+    third_id, warnings = await _add_document(mk, org_id, digest=_DIGEST_A, refresh=True)
+    docs = [w for w in warnings if w["code"] == "duplicate_document_unnumbered"]
+    assert len(docs) == 1, warnings
+    assert [r["invoice_id"] for r in docs[0]["related_invoices"]] == [str(first_id)]
+    assert await _open_duplicate_rows(mk, first_id) == []
+    assert len(await _open_duplicate_rows(mk, third_id)) == 1
+
+
+@pytest.mark.asyncio
+async def test_a_read_original_is_named_by_its_number(realdb):
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    await _add_document(mk, org_id, digest=_DIGEST_B, number="ZZ-DOC-ORIGINAL")
+    _, warnings = await _add_document(mk, org_id, digest=_DIGEST_B, refresh=True)
+
+    docs = [w for w in warnings if w["code"] == "duplicate_document"]
+    assert len(docs) == 1, warnings
+    assert docs[0]["params"] == {"invoiceNumber": "ZZ-DOC-ORIGINAL"}
+    assert "ZZ-DOC-ORIGINAL" in docs[0]["message"]
+
+
+@pytest.mark.asyncio
+async def test_the_full_refresh_derives_the_document_duplicate_too(realdb):
+    """`refresh_warnings` rebuilds its categories from scratch; the document
+    finding is one of them, so the read's own refresh keeps it."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    digest = "c" * 64
+    await _add_document(mk, org_id, digest=digest)
+    async with mk() as s:
+        ent = await _default_entity_id(s)
+        inv = Invoice(
+            organization_id=org_id,
+            entity_id=ent,
+            vendor_name="ZZ Doc Vendor",
+            invoice_number="ZZ-DOC-FULL",
+            amount=Decimal("10.00"),
+            currency="USD",
+            status=InvoiceStatus.ready_for_review,
+            file_key=f"{org_id}/{uuid.uuid4()}/copy.pdf",
+            file_sha256=digest,
+        )
+        s.add(inv)
+        await s.flush()
+        warnings = await refresh_warnings(s, inv)
+        await s.commit()
+    assert any(w["code"] == "duplicate_document_unnumbered" for w in warnings), warnings
+
+
+@pytest.mark.asyncio
+async def test_the_same_bytes_in_another_entity_is_not_a_duplicate_document(realdb):
+    """Another entity's identical document is that entity's own payable
+    (decisions §40): no finding, no exception."""
+    from app.models.entity import Entity
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    async with mk() as s:
+        other = Entity(
+            organization_id=org_id,
+            name=f"ZZ Doc Entity {uuid.uuid4().hex[:6]}",
+            slug=f"zd{uuid.uuid4().hex[:6]}",
+            is_default=False,
+        )
+        s.add(other)
+        await s.commit()
+        other_id = other.id
+    digest = "d" * 64
+    await _add_document(mk, org_id, digest=digest, entity_id=other_id)
+    second_id, warnings = await _add_document(mk, org_id, digest=digest, refresh=True)
+
+    assert not any(w["type"] == "duplicate" for w in warnings), warnings
+    assert await _open_duplicate_rows(mk, second_id) == []
+
+
+@pytest.mark.asyncio
+async def test_a_bill_with_no_digest_is_never_matched(realdb):
+    """NULL on either side: a bill stored before migration 0179, or one with no
+    document, accuses nothing and is accused of nothing."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    await _add_document(mk, org_id, digest=None)
+    second_id, warnings = await _add_document(mk, org_id, digest=None, refresh=True)
+
+    assert not any(w["type"] == "duplicate" for w in warnings), warnings
+    assert await _open_duplicate_rows(mk, second_id) == []
+
+
+@pytest.mark.asyncio
+async def test_both_gates_share_one_duplicate_row(realdb):
+    """A bill the number gate AND the document gate flag carries two warnings
+    and ONE open `duplicate` exception, and the second gate does not retire the
+    first's row (its facts still hold)."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    digest = "e" * 64
+    await _add_document(mk, org_id, digest=digest, number="ZZ-DOC-BOTH")
+    async with mk() as s:
+        ent = await _default_entity_id(s)
+        inv = Invoice(
+            organization_id=org_id,
+            entity_id=ent,
+            vendor_name="",
+            invoice_number="ZZ-DOC-BOTH",
+            amount=Decimal("0"),
+            currency=None,
+            status=InvoiceStatus.new,
+            file_key=f"{org_id}/{uuid.uuid4()}/copy.pdf",
+            file_sha256=digest,
+        )
+        s.add(inv)
+        await s.flush()
+        # Blank vendor: the number gate needs one, so key it as a read would.
+        inv.vendor_name = "ZZ Doc Both Vendor"
+        async with mk() as s2:
+            await s2.execute(
+                update(Invoice)
+                .where(Invoice.file_sha256 == digest, Invoice.id != inv.id)
+                .values(vendor_name="ZZ Doc Both Vendor")
+            )
+            await s2.commit()
+        warnings = await refresh_warnings(s, inv)
+        await s.commit()
+        inv_id = inv.id
+
+    codes = {w["code"] for w in warnings if w["type"] == "duplicate"}
+    assert codes == {"duplicate_invoice_number", "duplicate_document"}, warnings
+    rows = await _open_duplicate_rows(mk, inv_id)
+    assert len(rows) == 1
+    assert rows[0].description_code == "duplicate_invoice_number"
+
+
+@pytest.mark.asyncio
+async def test_one_verdict_covers_both_duplicate_gates(realdb):
+    """Both gates flag a bill and share one row. A person dismisses that row;
+    the next refresh must not open a second `duplicate` row from the document
+    gate's own stamp (the re-raise after clearance §366 stops)."""
+    from app.models.exception import Exception as APException
+    from app.services.exception_lifecycle import record_decision
+
+    org_id = realdb.info(TENANT).org_id
+    actor_id = realdb.info(TENANT).users["admin"]
+    mk = realdb.sessionmaker(TENANT)
+    digest = "f" * 64
+    await _add_document(mk, org_id, digest=digest, number="ZZ-DOC-VERDICT")
+    async with mk() as s:
+        ent = await _default_entity_id(s)
+        inv = Invoice(
+            organization_id=org_id,
+            entity_id=ent,
+            vendor_name="ZZ Doc Verdict Vendor",
+            invoice_number="ZZ-DOC-VERDICT",
+            amount=Decimal("0"),
+            currency=None,
+            status=InvoiceStatus.new,
+            file_key=f"{org_id}/{uuid.uuid4()}/copy.pdf",
+            file_sha256=digest,
+        )
+        s.add(inv)
+        await s.flush()
+        async with mk() as s2:
+            await s2.execute(
+                update(Invoice)
+                .where(Invoice.file_sha256 == digest, Invoice.id != inv.id)
+                .values(vendor_name="ZZ Doc Verdict Vendor")
+            )
+            await s2.commit()
+        warnings = await refresh_warnings(s, inv)
+        await s.commit()
+        inv_id = inv.id
+    assert {w["code"] for w in warnings if w["type"] == "duplicate"} == {
+        "duplicate_invoice_number",
+        "duplicate_document",
+    }
+    rows = await _open_duplicate_rows(mk, inv_id)
+    assert len(rows) == 1
+
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        exc = await s.get(APException, rows[0].id)
+        await record_decision(
+            s,
+            exception=exc,
+            action="dismiss",
+            resolution="One order, one bill; the copy was re-sent.",
+            actor_id=actor_id,
+            actor_name="Admin",
+            invoice=inv,
+        )
+        await s.commit()
+
+    async with mk() as s:
+        inv = await s.get(Invoice, inv_id)
+        warnings = await refresh_warnings(s, inv)
+        await s.commit()
+    # Both sentences still stand on the bill (the facts have not moved)...
+    assert {w["code"] for w in warnings if w["type"] == "duplicate"} == {
+        "duplicate_invoice_number",
+        "duplicate_document",
+    }
+    # ...and nothing re-blocks it: the person judged these two bills once.
+    assert await _open_duplicate_rows(mk, inv_id) == []
+
+
+@pytest.mark.asyncio
+async def test_two_concurrent_stores_of_one_document_do_not_both_miss(realdb):
+    """Two bills store the same bytes at the same moment. Without the advisory
+    lock each look-up ran before the other's commit and neither was flagged;
+    with it the second waits on the first and sees it."""
+    import asyncio
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    digest = "0" * 63 + "1"
+
+    async def _store(hold: asyncio.Event | None, go: asyncio.Event | None):
+        async with mk() as s:
+            ent = await _default_entity_id(s)
+            inv = Invoice(
+                organization_id=org_id,
+                entity_id=ent,
+                vendor_name="",
+                invoice_number="",
+                amount=Decimal("0"),
+                currency=None,
+                status=InvoiceStatus.new,
+                file_key=f"{org_id}/{uuid.uuid4()}/copy.pdf",
+                file_sha256=digest,
+            )
+            s.add(inv)
+            await s.flush()
+            from app.services.invoice_warnings import refresh_document_duplicate
+
+            flag = await refresh_document_duplicate(s, inv)
+            if hold is not None:
+                hold.set()  # looked, and holding the lock uncommitted
+                await go.wait()
+            await s.commit()
+            return inv.id, flag
+
+    first_looked = asyncio.Event()
+    release_first = asyncio.Event()
+    first = asyncio.create_task(_store(first_looked, release_first))
+    await first_looked.wait()
+    # The second store must block on the lock, not run its look-up past the
+    # uncommitted first; `pg_stat_activity` is the signal, never a sleep.
+    second = asyncio.create_task(_store(None, None))
+    from tests.test_portal_resubmit import _wait_for_lock_waiter_or_done
+
+    assert await _wait_for_lock_waiter_or_done(mk, second), "second store did not wait"
+    release_first.set()
+    first_id, first_flag = await first
+    second_id, second_flag = await second
+
+    assert first_flag is None
+    assert second_flag is not None and second_flag["code"] == "duplicate_document_unnumbered"
+    assert [r["invoice_id"] for r in second_flag["related_invoices"]] == [str(first_id)]
+    assert len(await _open_duplicate_rows(mk, second_id)) == 1
+
+
+def test_the_document_fingerprint_follows_the_file_and_no_other_stamp_moves():
+    """DB-free. The document codes hash `file_sha256` (a replaced file is a new
+    finding); `duplicate_invoice_number`'s payload is unchanged, so no stamp
+    written before §772 is judged stale by it. The two document codes share
+    ONE stamp: which of them is used depends on the other bill (read yet or
+    not), so a verdict given while the original was unread holds once its
+    number is keyed in."""
+    from app.services.invoice_warnings import finding_fingerprint
+
+    shared = Invoice(invoice_number="", vendor_name="", currency=None, file_sha256="c" * 64)
+    assert finding_fingerprint(shared, "duplicate_document_unnumbered") == finding_fingerprint(
+        shared, "duplicate_document"
+    )
+
+    inv = Invoice(
+        invoice_number="X-1",
+        vendor_name="V",
+        amount=Decimal("1.00"),
+        currency="USD",
+        status=InvoiceStatus.new,
+        file_sha256=_DIGEST_A,
+    )
+    doc_a = finding_fingerprint(inv, "duplicate_document", {"invoiceNumber": "X-0"})
+    number_a = finding_fingerprint(inv, "duplicate_invoice_number")
+    inv.file_sha256 = _DIGEST_B
+    assert finding_fingerprint(inv, "duplicate_document", {"invoiceNumber": "X-0"}) != doc_a
+    assert finding_fingerprint(inv, "duplicate_invoice_number") == number_a
+    # The displayed number is not a fact of the finding (an edit to the
+    # original's number must not re-raise it): only the file is.
+    assert finding_fingerprint(inv, "duplicate_document", {"invoiceNumber": "X-9"}) == (
+        finding_fingerprint(inv, "duplicate_document", {"invoiceNumber": "X-0"})
+    )

@@ -23,6 +23,8 @@ const Map<String, Map<String, String>> invoiceWarningParamKinds = {
   'missing_invoice_number': {},
   'missing_amount': {},
   'duplicate_invoice_number': {},
+  'duplicate_document': {'invoiceNumber': 'text'},
+  'duplicate_document_unnumbered': {},
   'possible_duplicate_invoice_number': {},
   'possible_duplicate_same_amount_and_date': {},
   'duplicate_similar': {
@@ -468,6 +470,14 @@ String? _localizeWarningCode(
     // Duplicate invoice number for this vendor
     case 'duplicate_invoice_number':
       return l.invoiceWarningDuplicateInvoiceNumber;
+    // This file was already uploaded as bill {invoiceNumber}
+    case 'duplicate_document':
+      final invoiceNumber = _text(p['invoiceNumber'], currency);
+      if (invoiceNumber == null) return null;
+      return l.invoiceWarningDuplicateDocument(invoiceNumber);
+    // This file was already uploaded as another bill
+    case 'duplicate_document_unnumbered':
+      return l.invoiceWarningDuplicateDocumentUnnumbered;
     // Possible duplicate: another invoice from this vendor has a near-identical number
     case 'possible_duplicate_invoice_number':
       return l.invoiceWarningPossibleDuplicateInvoiceNumber;

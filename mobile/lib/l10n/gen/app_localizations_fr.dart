@@ -3165,6 +3165,15 @@ class AppLocalizationsFr extends AppLocalizations {
       'Numéro de facture en doublon pour ce fournisseur';
 
   @override
+  String invoiceWarningDuplicateDocument(String invoiceNumber) {
+    return 'Ce fichier a déjà été importé comme facture $invoiceNumber';
+  }
+
+  @override
+  String get invoiceWarningDuplicateDocumentUnnumbered =>
+      'Ce fichier a déjà été importé comme une autre facture';
+
+  @override
   String get invoiceWarningPossibleDuplicateInvoiceNumber =>
       'Doublon possible : une autre facture de ce fournisseur porte un numéro presque identique';
 

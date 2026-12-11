@@ -17,7 +17,9 @@ Every sibling call in `api/workflow.py` passes `invoice_id` (see
 
 from __future__ import annotations
 
+import hashlib
 import uuid
+from unittest.mock import patch
 
 import pytest
 from sqlalchemy import func, select
@@ -58,7 +60,8 @@ def stub_upload(monkeypatch):
     dispatched: list[uuid.UUID] = []
 
     async def _fake_upload(org_id, invoice_id, file):
-        return f"{org_id}/{invoice_id}/inv.pdf", "http://example.invalid/inv.pdf"
+        # Key, URL and the stored bytes' digest (decisions §772).
+        return f"{org_id}/{invoice_id}/inv.pdf", "http://example.invalid/inv.pdf", "0" * 64
 
     async def _fake_dispatch(
         invoice_id,
@@ -249,3 +252,94 @@ async def test_upload_records_the_currency_as_unknown_not_usd(realdb, stub_uploa
     rows = listing.json()
     rows = rows["items"] if isinstance(rows, dict) else rows
     assert [r["currency"] for r in rows if r["id"] == inv_id] == [None]
+
+
+# ---------------------------------------------------------------------------
+# The upload stamps the document's digest and flags a second copy before the
+# read (decisions §772). Pinned at this door — not only in the service — since
+# dropping the stamp or the `refresh_document_duplicate` call here leaves the
+# service tests green.
+# ---------------------------------------------------------------------------
+
+
+def _document_codes(warnings) -> list[str]:
+    return [
+        w["code"]
+        for w in (warnings or [])
+        if w.get("code") in ("duplicate_document", "duplicate_document_unnumbered")
+    ]
+
+
+async def test_upload_stamps_the_digest_and_flags_a_second_copy_before_the_read(realdb):
+    """Two uploads of the same bytes, with extraction ON and the dispatcher
+    stubbed (so no read lands between the 202 and the asserts): both rows carry
+    the bytes' sha256; the second is flagged `duplicate_document_unnumbered`
+    (neither copy has a number yet) naming the first, and holds the one open
+    payment-blocking `duplicate` row; the first holds none."""
+    from unittest.mock import AsyncMock
+
+    from app.api import workflow as workflow_api
+    from app.models.exception import Exception as APException
+    from app.services.tenant_provisioning import PROVISIONED_STEPS_CONFIG
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    async with mk() as s:
+        s.add(
+            WorkflowDefinition(
+                name="Default (extraction ON)",
+                steps_config=PROVISIONED_STEPS_CONFIG,
+                is_active=True,
+                is_default=True,
+                organization_id=org_id,
+            )
+        )
+        await s.commit()
+
+    same = b"%PDF-1.4 " + uuid.uuid4().hex.encode()
+    digest = hashlib.sha256(same).hexdigest()
+    dispatch = AsyncMock()
+    ids: list[uuid.UUID] = []
+    with patch.object(workflow_api, "dispatch_extraction", dispatch):
+        async with realdb.client(key=TENANT, role="admin") as c:
+            for _ in range(2):
+                resp = await c.post(
+                    "/api/invoices/upload",
+                    files={"file": ("copy.pdf", same, "application/pdf")},
+                )
+                assert resp.status_code == 202, resp.text
+                assert resp.json()["status"] == "pending", resp.json()
+                ids.append(uuid.UUID(resp.json()["id"]))
+    assert dispatch.await_count == 2
+    first, second = ids
+
+    async with mk() as s:
+        rows = {
+            r.id: r for r in (await s.execute(select(Invoice).where(Invoice.id.in_(ids)))).scalars()
+        }
+        assert rows[first].file_sha256 == digest
+        assert rows[second].file_sha256 == digest
+        assert rows[first].entity_id is not None
+        assert rows[first].entity_id == rows[second].entity_id
+
+        assert _document_codes(rows[first].warnings) == []
+        assert _document_codes(rows[second].warnings) == ["duplicate_document_unnumbered"]
+        flag = next(
+            w for w in rows[second].warnings if w["code"] == "duplicate_document_unnumbered"
+        )
+        assert [r["invoice_id"] for r in flag["related_invoices"]] == [str(first)]
+
+        open_rows = (
+            (
+                await s.execute(
+                    select(APException).where(
+                        APException.invoice_id.in_(ids),
+                        APException.exception_type == "duplicate",
+                        APException.status.in_(("open", "escalated")),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert [r.invoice_id for r in open_rows] == [second]

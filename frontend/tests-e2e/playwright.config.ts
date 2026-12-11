@@ -195,10 +195,48 @@ export default defineConfig({
 		timezoneId: 'UTC'
 	},
 
+	// Three projects, two populations of specs:
+	//
+	//   - `chromium` runs every spec EXCEPT `journeys/**`, at Playwright's
+	//     Desktop Chrome default, as the 14 CI shards always have.
+	//   - `phone` and `laptop` run ONLY `journeys/**`: the customer's path, at
+	//     the two widths the customer uses it at. The 2026-12-06 production
+	//     run found the PDF preview covering the invoice form on a 390 px
+	//     phone (F10), the invoice table losing its last columns at a laptop
+	//     width (F15) and an empty search's message off-screen (F16); the one
+	//     desktop viewport the suite ran at saw none of them. The journey asserts
+	//     the key control of each step is visible and uncovered
+	//     (`fixtures/usable.ts`), so a regression names the control and the
+	//     width.
+	//
+	// The journey is kept OUT of `chromium`, rather than run at three widths:
+	// a third width is one no finding came from, and the shards never ran it
+	// for real anyway (it skips in `beforeAll` without Mailpit + fake-erp,
+	// which only the erp-e2e job starts; a shard, which names no project, now
+	// lists it twice and skips it twice, at the cost of the reachability probe).
+	// So `pnpm test:journey` runs exactly phone + laptop. Everything else is
+	// unchanged for `chromium`. Reasoning: docs/decisions.md §769.
+	//
+	// `phone` is a mobile Chrome profile (mobile user agent, touch, device
+	// scale factor, `isMobile` so the viewport meta tag applies) at 390×844,
+	// the iPhone 14 / 15 logical size the findings came from; Pixel 7 is the
+	// nearest Chromium device, so the suite needs no second browser install.
+	// `laptop` is Desktop Chrome at 1280×800, the width F15 was found at.
 	projects: [
 		{
 			name: 'chromium',
+			testIgnore: ['**/journeys/**'],
 			use: { ...devices['Desktop Chrome'] }
+		},
+		{
+			name: 'phone',
+			testMatch: ['**/journeys/**/*.spec.ts'],
+			use: { ...devices['Pixel 7'], viewport: { width: 390, height: 844 } }
+		},
+		{
+			name: 'laptop',
+			testMatch: ['**/journeys/**/*.spec.ts'],
+			use: { ...devices['Desktop Chrome'], viewport: { width: 1280, height: 800 } }
 		}
 	]
 });

@@ -17,7 +17,7 @@ const sections: GuideSection[] = [
 			},
 			{
 				type: 'p',
-				text: 'Until your organization has its first invoice, the [[page:/]] shows {ui:dashboard.setup.heading}: the steps below, in this order, ending with {ui:dashboard.setup.step.firstInvoice}. A step is ticked only once the setting it names is saved, for example when a second person has an account or a real ERP is selected, and the list goes away when the first invoice arrives. {ui:org.gettingStarted.title} ticks the same steps.'
+				text: 'Until your organization has its first invoice, the [[page:/]] shows {ui:dashboard.setup.heading}: the steps below, in this order, ending with {ui:dashboard.setup.step.firstInvoice}. A step is ticked only once the setting it names is saved, for example when a second person has an account or a real accounting system is selected, and the list goes away when the first invoice arrives. {ui:org.gettingStarted.title} ticks the same steps.'
 			}
 		]
 	},
@@ -41,7 +41,7 @@ const sections: GuideSection[] = [
 			{
 				type: 'steps',
 				items: [
-					'Connect your accounting system under {ui:org.section.erp}: [[guide:connect-erp|Connect your ERP]].',
+					'Connect your accounting system under {ui:org.section.erp}: [[guide:connect-erp|Connect your accounting system]].',
 					'Bring in reference data: use {ui:glAccounts.action.syncErp} on [[page:/gl-accounts]], then load suppliers on [[page:/vendors]] with {ui:vendors.action.syncErp} or {ui:vendors.action.importCsv}. See [[guide:add-vendor|Add a vendor]].',
 					'Choose how payments go out under {ui:org.rail.payments}, including the CFO sign-off threshold for large payment runs.',
 					'Optionally set up {ui:org.section.emailIntake} so suppliers can email invoices straight in, and review {ui:org.section.extraction} and {ui:org.section.fraud}.'

@@ -693,3 +693,78 @@ async def test_a_currency_code_no_reader_can_use_is_recorded_as_unknown(realdb):
         inv = (await s.execute(select(Invoice))).scalar_one()
     assert inv.currency is None
     assert inv.amount == Decimal("119.00")
+
+
+# ---------------------------------------------------------------------------
+# Inbound PEPPOL stamps the stored document's digest and derives the
+# document-level duplicate (decisions §772): the same UBL delivered twice under
+# two AS4 message ids (so the message-id dedupe does not catch it) is flagged
+# on the second copy. Pinned at the door — dropping the stamp or the refresh in
+# `receive_peppol_message` leaves the service tests green.
+# ---------------------------------------------------------------------------
+
+_DOCUMENT_CODES = {"duplicate_document", "duplicate_document_unnumbered"}
+
+
+def _document_codes(warnings) -> list[str]:
+    return [w["code"] for w in (warnings or []) if w.get("code") in _DOCUMENT_CODES]
+
+
+@pytest.mark.asyncio
+async def test_the_same_ubl_under_two_message_ids_is_stamped_and_flagged(realdb):
+    from app.models.exception import Exception as APException
+
+    mk = realdb.sessionmaker("a")
+    ref = realdb.info("a").org_id
+    number = f"SUP-DOC-{uuid.uuid4().hex[:10]}"
+    payload = _ubl_bytes(invoice_number=number)
+    digest = hashlib.sha256(payload).hexdigest()
+
+    async with realdb.client(key="a", role=None) as c:
+        for _ in range(2):
+            body = _envelope(message_id=f"as4-{uuid.uuid4().hex}", payload=payload)
+            resp = await c.post(
+                f"/api/peppol/inbound/{ref}",
+                content=body,
+                headers={"X-Peppol-Signature": _sign(body)},
+            )
+            assert resp.status_code == 204
+
+    async with mk() as s:
+        rows = (
+            (
+                await s.execute(
+                    select(Invoice)
+                    .where(Invoice.invoice_number == number)
+                    .order_by(Invoice.created_at, Invoice.id)
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert len(rows) == 2
+        first, second = rows
+        assert first.file_sha256 == digest
+        assert second.file_sha256 == digest
+        assert first.entity_id is not None and first.entity_id == second.entity_id
+        assert _document_codes(first.warnings) == []
+        # The earlier copy was parsed, so it has a number for the sentence.
+        assert _document_codes(second.warnings) == ["duplicate_document"]
+        flag = next(w for w in second.warnings if w["code"] == "duplicate_document")
+        assert flag["params"]["invoiceNumber"] == number
+        assert [r["invoice_id"] for r in flag["related_invoices"]] == [str(first.id)]
+
+        open_rows = (
+            (
+                await s.execute(
+                    select(APException).where(
+                        APException.invoice_id.in_([first.id, second.id]),
+                        APException.exception_type == "duplicate",
+                        APException.status.in_(("open", "escalated")),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+        assert [r.invoice_id for r in open_rows] == [second.id]

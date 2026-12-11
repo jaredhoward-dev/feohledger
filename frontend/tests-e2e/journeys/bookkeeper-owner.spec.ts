@@ -14,6 +14,7 @@ import {
 	test
 } from '../fixtures/helpers';
 import { SERVICES, skipUnlessReachable } from '../fixtures/services';
+import { expectUsable } from '../fixtures/usable';
 import { FAKE_ERP_BASE, connectOAuthThroughPanel } from '../erp/helpers';
 import { awaitEmail, inboxIds } from '../day-one/fixtures';
 
@@ -41,6 +42,14 @@ import { awaitEmail, inboxIds } from '../day-one/fixtures';
  * `docs/followups.md` entry: when the fix lands, removing the `fixme` is the
  * proof. Nothing here waits on time — every wait is a DOM state, a response,
  * a delivered email or a status the server reports.
+ *
+ * Two widths: the `phone` (390×844) and `laptop` (1280×800) projects in
+ * `playwright.config.ts` each run this whole story, and `expectUsable`
+ * (`fixtures/usable.ts`) asserts, on the key control of each step, that it is
+ * in the viewport and nothing is drawn over it — F10 was the PDF preview
+ * covering Save and Approve on a phone, and a timed-out click does not say so.
+ * The path is the same at both widths today; a step that differs by viewport
+ * branches on `test.info().project.name` and asserts on both sides.
  *
  * Services: Mailpit (the approval and invitation emails), fake-erp (QuickBooks
  * Online), MinIO (uploads), and a backend started with
@@ -93,9 +102,30 @@ let totalBeforeDuplicate = '';
 test.describe.configure({ mode: 'serial' });
 
 async function person(browser: Browser) {
-	const context = await browser.newContext({ baseURL: tenantBase(slug) });
+	// A context built by hand gets NOTHING from the project's `use` block: the
+	// `page` fixture applies it, `browser.newContext` does not. The journey
+	// shares contexts across its serial steps, so the phone and laptop profiles
+	// (viewport, touch, user agent, locale) are passed through here by hand.
+	// Without this both projects ran the whole story at Playwright's default
+	// 1280×720 desktop context and `expectUsable` never saw a phone.
+	const { viewport, userAgent, deviceScaleFactor, isMobile, hasTouch, locale, timezoneId } =
+		test.info().project.use;
+	const context = await browser.newContext({
+		baseURL: tenantBase(slug),
+		viewport,
+		userAgent,
+		deviceScaleFactor,
+		isMobile,
+		hasTouch,
+		locale,
+		timezoneId
+	});
 	contexts.push(context);
-	return context.newPage();
+	const page = await context.newPage();
+	expect(page.viewportSize(), `the journey runs at the ${test.info().project.name} width`).toEqual(
+		viewport
+	);
+	return page;
 }
 
 async function headers(page: Page): Promise<Record<string, string>> {
@@ -136,7 +166,9 @@ async function openInvoice(page: Page, id: string): Promise<Locator> {
 async function upload(page: Page, file: ReturnType<typeof pdf>): Promise<string> {
 	await page.goto('/invoices');
 	const chooser = page.waitForEvent('filechooser');
-	await page.getByRole('button', { name: '+ Upload Invoices' }).click();
+	const uploadButton = page.getByRole('button', { name: '+ Upload Invoices' });
+	await expectUsable(uploadButton, 'Upload Invoices');
+	await uploadButton.click();
 	const uploaded = page.waitForResponse(
 		(r) => r.url().endsWith('/api/invoices/upload') && r.request().method() === 'POST'
 	);
@@ -430,11 +462,15 @@ test('3b. the bookkeeper keys the unreadable bill by hand and submits it for app
 	const saved = bookkeeper.waitForResponse(
 		(r) => r.request().method() === 'PATCH' && r.url().endsWith(`/api/invoices/${unreadableId}`)
 	);
-	await modal.getByRole('button', { name: 'Save', exact: true }).click();
+	// F10: on a phone the PDF preview once sat over the form, so Save could not
+	// be reached; the assertion names the covering element if it comes back.
+	const save = modal.getByRole('button', { name: 'Save', exact: true });
+	await expectUsable(save, 'Save');
+	await save.click();
 	expect((await saved).status()).toBe(200);
 
 	const submit = modal.getByRole('button', { name: 'Submit for Review' });
-	await expect(submit).toBeVisible();
+	await expectUsable(submit, 'Submit for Review');
 	const picker = modal.getByLabel('Assign approver');
 	if (await picker.isVisible()) await picker.selectOption({ label: ownerName });
 	await submit.click();
@@ -457,12 +493,17 @@ test('4a. the bookkeeper corrects the vendor, cannot approve their own bill, and
 	const saved = bookkeeper.waitForResponse(
 		(r) => r.request().method() === 'PATCH' && r.url().endsWith(`/api/invoices/${billId}`)
 	);
-	await modal.getByRole('button', { name: 'Save', exact: true }).click();
+	const save = modal.getByRole('button', { name: 'Save', exact: true });
+	await expectUsable(save, 'Save');
+	await save.click();
 	expect((await saved).status()).toBe(200);
 
 	const reopened = await openInvoice(bookkeeper, billId);
 	const approve = reopened.getByRole('button', { name: 'Approve', exact: true });
+	// Disabled, and the reason is beside it: both must be on screen to be read.
+	await expectUsable(approve, 'Approve');
 	await expect(approve).toBeDisabled();
+	await expectUsable(reopened.getByTestId('approve-refusal'), 'the approval refusal');
 	await expect(reopened.getByTestId('approve-refusal')).toHaveText(
 		'You created or changed this invoice, so someone else must approve it.'
 	);
@@ -484,11 +525,15 @@ test('4b. the bookkeeper assigns the bill to the owner, who is emailed', async (
 
 	const modal = await openInvoice(bookkeeper, billId);
 	const before = await inboxIds(bookkeeper, MAILPIT);
-	await modal.getByLabel('Assign for review').selectOption({ label: ownerName });
+	const assignPicker = modal.getByLabel('Assign for review');
+	await expectUsable(assignPicker, 'Assign for review');
+	await assignPicker.selectOption({ label: ownerName });
 	const assigned = bookkeeper.waitForResponse(
 		(r) => r.url().endsWith(`/api/invoices/${billId}/assign`) && r.request().method() === 'POST'
 	);
-	await modal.getByTestId('review-assign-submit').click();
+	const assignSubmit = modal.getByTestId('review-assign-submit');
+	await expectUsable(assignSubmit, 'Assign');
+	await assignSubmit.click();
 	expect((await assigned).status()).toBe(200);
 
 	const mail = await awaitEmail(bookkeeper, MAILPIT, ownerEmail, new RegExp(billNumber), before);
@@ -515,13 +560,18 @@ test('4d. the owner opens the emailed link, reads the bill and approves it', asy
 	await owner.goto(openLink);
 	const modal = owner.locator('div.modal[role="dialog"]');
 	await expect(modal.locator('header h2')).toContainText(billNumber);
-	await expect(modal.getByRole('button', { name: 'Approve', exact: true })).toBeEnabled();
+	const approve = modal.getByRole('button', { name: 'Approve', exact: true });
+	await expect(approve).toBeEnabled();
+	// The owner usually approves from a phone: this is the control F10 hid.
+	await expectUsable(approve, 'Approve');
 
 	// "Approve" asks once, then approves — no sign-in, the link is the credential.
 	await owner.goto(approveLink);
 	await expect(owner.getByRole('heading', { name: 'Approve invoice?' })).toBeVisible();
 	await expect(owner.locator('body')).toContainText(billNumber);
-	await owner.getByRole('button', { name: 'Confirm approve' }).click();
+	const confirm = owner.getByRole('button', { name: 'Confirm approve' });
+	await expectUsable(confirm, 'Confirm approve');
+	await confirm.click();
 	await expect(owner.getByRole('heading')).toContainText(/approved/i);
 	expect((await invoice(bookkeeper, billId)).status).toBe('approved');
 });
@@ -530,7 +580,10 @@ test('4d. the owner opens the emailed link, reads the bill and approves it', asy
 // "To do today" list, decisions §702).
 test('4e. the owner\'s dashboard says what is waiting for them (F07)', async () => {
 	await owner.goto('/');
-	await expect(owner.getByTestId('dashboard-todo')).toBeVisible();
+	const todo = owner.getByTestId('dashboard-todo');
+	await expectUsable(todo, 'the dashboard "To do today" list');
+	// Each item is a link the owner taps; the first must be reachable too.
+	await expectUsable(todo.getByRole('link').first(), 'the first "To do today" item');
 });
 
 test('4f. the round-amount flag holds the push until someone else clears it', async () => {
@@ -538,7 +591,9 @@ test('4f. the round-amount flag holds the push until someone else clears it', as
 	// approved, but it does not go to QuickBooks while the flag is open. The
 	// bookkeeper is told why, and cannot clear a flag on their own bill.
 	const modal = await openInvoice(bookkeeper, billId);
-	await expect(modal.getByRole('button', { name: 'Send to ERP' })).toBeDisabled();
+	const sendToErp = modal.getByRole('button', { name: 'Send to ERP' });
+	await expectUsable(sendToErp, 'Send to ERP');
+	await expect(sendToErp).toBeDisabled();
 	await expect(modal).toContainText(
 		'This invoice has an open Fraud Flag exception. Resolve or dismiss it in Exceptions, then send it to the ERP.'
 	);
@@ -612,7 +667,9 @@ test('6a. the same bill keyed again is flagged where the bookkeeper sees it', as
 	totalBeforeDuplicate = (await totalKpi(bookkeeper).textContent())!.trim();
 
 	await bookkeeper.goto('/invoices');
-	await bookkeeper.getByRole('button', { name: '+ Create Invoice' }).click();
+	const createButton = bookkeeper.getByRole('button', { name: '+ Create Invoice' });
+	await expectUsable(createButton, 'Create Invoice');
+	await createButton.click();
 	const form = bookkeeper.locator('div.modal[role="dialog"][aria-label="Create Invoice"]');
 	await form.locator('label', { hasText: 'Vendor' }).locator('input').first().fill(QBO_VENDOR);
 	await form.locator('label', { hasText: 'Invoice #' }).locator('input').fill(billNumber);
@@ -620,7 +677,9 @@ test('6a. the same bill keyed again is flagged where the bookkeeper sees it', as
 	const made = bookkeeper.waitForResponse(
 		(r) => r.url().endsWith('/api/invoices') && r.request().method() === 'POST'
 	);
-	await form.getByRole('button', { name: 'Create', exact: true }).click();
+	const create = form.getByRole('button', { name: 'Create', exact: true });
+	await expectUsable(create, 'Create');
+	await create.click();
 	const resp = await made;
 	expect(resp.status()).toBe(201);
 	duplicateId = ((await resp.json()) as { id: string }).id;
@@ -659,7 +718,9 @@ test('7. a vendor bank-detail change waits for a second approver', async () => {
 	await bank.getByLabel('Bank name').fill(`Journey Bank ${RUN}`);
 	await bank.getByLabel('Routing number (ACH)').fill('021000021');
 	await bank.getByLabel('Account number').fill('987654321');
-	await bank.getByRole('button', { name: 'Save' }).click();
+	const bankSave = bank.getByRole('button', { name: 'Save' });
+	await expectUsable(bankSave, 'Save (bank details)');
+	await bankSave.click();
 	await expect(bookkeeper.locator('.toast', { hasText: 'Bank-detail change submitted' })).toBeVisible();
 
 	// The requester cannot sign their own change off, and is told so.
@@ -671,8 +732,12 @@ test('7. a vendor bank-detail change waits for a second approver', async () => {
 	// The second person at the firm approves it.
 	await reviewer.goto('/vendors/change-requests');
 	const theirs = reviewer.locator('tr[data-testid="change-request-row"]', { hasText: QBO_VENDOR });
-	await theirs.getByRole('button', { name: 'Approve', exact: true }).click();
-	await theirs.getByRole('button', { name: 'Confirm approve' }).click();
+	const bankApprove = theirs.getByRole('button', { name: 'Approve', exact: true });
+	await expectUsable(bankApprove, 'Approve (bank change)');
+	await bankApprove.click();
+	const bankConfirm = theirs.getByRole('button', { name: 'Confirm approve' });
+	await expectUsable(bankConfirm, 'Confirm approve (bank change)');
+	await bankConfirm.click();
 	await expect(reviewer.locator('.toast', { hasText: 'Change approved' })).toBeVisible();
 
 	// What is on file now is the account just entered, shown by its last 4.
@@ -739,7 +804,9 @@ test('8c. the supplier sets a password, signs in and uploads their W-9', async (
 	const uploaded = supplier.waitForResponse(
 		(r) => r.url().includes('/tax-form') && r.request().method() === 'POST'
 	);
-	await card.getByRole('button', { name: /Upload/ }).click();
+	const uploadW9 = card.getByRole('button', { name: /Upload/ });
+	await expectUsable(uploadW9, 'Upload (W-9)');
+	await uploadW9.click();
 	expect((await uploaded).ok()).toBe(true);
 	await expect(card.getByRole('status')).toContainText(/uploaded/i);
 });

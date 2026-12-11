@@ -295,9 +295,15 @@ async def receive_peppol_message(
             #    worker thread so this public webhook path never parks the event
             #    loop on an S3 round trip.
             file_key = f"{org.id}/{invoice_id}/peppol-inbound.xml"
-            await _put_object(file_key, message.payload, "application/xml")
+            invoice.file_sha256 = await _put_object(file_key, message.payload, "application/xml")
             invoice.file_key = file_key
             invoice.file_url = invoice_file_url(file_key)
+
+            from app.services.invoice_warnings import refresh_document_duplicate
+
+            # A second copy of a document already stored on a bill in this
+            # entity is flagged now, before the read (F05, decisions §772).
+            await refresh_document_duplicate(tenant_db, invoice, org_settings=org.settings)
 
             # 7. Audit — PII-free details only (scheme/message-id/doc-type).
             await dispatch_audit(

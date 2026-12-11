@@ -39,7 +39,8 @@ const sections: GuideSection[] = [
 				items: [
 					'An admin opens [[page:/organization]] and finds the {ui:org.section.emailIntake} section.',
 					'If there is no address yet, click {ui:org.emailIntake.generate}.',
-					'Copy the {ui:org.emailIntake.addressLabel} and give it to your vendors.'
+					'Copy the {ui:org.emailIntake.addressLabel} and give it to your vendors.',
+					'Anyone who enters invoices also finds the address on [[page:/invoices]], beside {ui:invoices.action.upload}, so a clerk forwarding a client’s bills never has to open settings.'
 				]
 			},
 			{

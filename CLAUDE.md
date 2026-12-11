@@ -65,6 +65,7 @@ pnpm commerce:up              # fake commerce platforms (fake-commerce :12113, o
 pnpm test:commerce            # commerce e2e (tests-e2e/commerce/) — mock path always; provider specs skip if fake-commerce is down
 pnpm day-one:up               # day-one rehearsal (#575): EMPTY Postgres → deploy's own migration step → production-shaped API → add-tenant → re-run must be a no-op (own ports; day-one:down / day-one:logs)
 pnpm test:day-one             # the day-one Playwright journey (tests-e2e/day-one/, own config) against that stack
+pnpm test:journey             # the bookkeeper + owner journey (tests-e2e/journeys/) at BOTH widths; test:journey:phone (390 px) / test:journey:laptop (1280 px) for one (decisions §769)
 pnpm services:up              # everything at once: core + IdPs + LocalStack + Ollama + stripe-mock + Mailpit + fake-erp + fake-commerce (services:down / services:logs / services:reset too)
 pnpm seed                     # python scripts/seed.py
 pnpm dev                      # backend (:8000) + frontend (:7777) together, one Ctrl-C stops both
@@ -217,7 +218,7 @@ before changing any router; the summaries below are only an index.
 | `/commerce` | Commerce platform connection (admin), location + SKU mapping, per-receipt inventory push status + retry |
 | `/erp`, `/email-intake`, `/peppol` | Inbound webhooks — ERP status (incl. QuickBooks CloudEvents, `/erp/webhook/quickbooks`, Xero invoices, `/erp/webhook/xero`, and Merge.dev per tenant, `/erp/webhook/merge_dev/{slug}`), email-to-invoice, PEPPOL AS4 receive |
 | `/approvals/slack`, `/approvals/teams` | Interactive approval from a chat message — public, HMAC + single-use action token |
-| `/organization/email-intake`, `/signup`, `/workspace-lookup` | Per-tenant intake address; self-service tenant signup (requires Terms / Privacy acceptance; an address that already has an account continues signed in as it, `POST /signup/continue`, §703); public "email me my workspace address" (same answer for every address, sent after the response, decisions §518) |
+| `/organization/email-intake`, `/signup`, `/workspace-lookup` | Per-tenant intake address (read by every employee role and shown on the Invoices page beside Upload; rotated by an admin only, decisions §770); self-service tenant signup (requires Terms / Privacy acceptance; an address that already has an account continues signed in as it, `POST /signup/continue`, §703); public "email me my workspace address" (same answer for every address, sent after the response, decisions §518) |
 | `/public/mobile` | Public: the website APK's current release (`GET /android-latest`), read from GitHub by the server so no visitor's device contacts GitHub (decisions §708) |
 | `/v1`, `/api-keys`, `/webhooks` | Public Developer API (`X-API-Key`) + published OpenAPI; API-key mgmt; outbound webhooks |
 | `/platform-support/ownership-disputes` | Platform support decides ownership disputes in the app (admins of the `FEOH_PLATFORM_SUPPORT_ORG_SLUG` workspace only; decisions §709) |
@@ -232,7 +233,7 @@ worth knowing before you touch anything money-adjacent:
 - `review.py` — approve/reject with field corrections; segregation of duties and the CFO gate.
 - `payment_runs.py` / `payment_erp_sync.py` / `payment_settlement.py` — run creation, the ERP sync-back that flips to `paid`, and settlement-amount verification.
 - `payment_methods.py` — the single source of truth for what a payment rail means (tax-reportable? international?). Adding a rail means editing one frozenset.
-- `invoice_warnings.py` — duplicates, fraud flags, line-total reconciliation. The header `amount` is never recomputed from line items. Every finding is built by `invoice_warning_catalog.warning(code, severity, **params)`, never a dict literal, so it carries the `{code, params}` the browser localizes on (`backend/docs/invoice-warnings.md`).
+- `invoice_warnings.py` — duplicates (vendor + number, and the same stored document by `file_sha256`, decisions §772), fraud flags, line-total reconciliation. The header `amount` is never recomputed from line items. Every finding is built by `invoice_warning_catalog.warning(code, severity, **params)`, never a dict literal, so it carries the `{code, params}` the browser localizes on (`backend/docs/invoice-warnings.md`).
 - `po_matching.py` + `matching_rules.py` — 2/3/4-way matching and the per-vendor/per-commodity rule resolver.
 - `vendor_matching.py` — fuzzy vendor resolution, scoped to the invoice's own entity.
 - `post_commit.py` — best-effort side effects run **after** the caller's transaction commits, so no third party's latency is charged to an open transaction holding row locks.

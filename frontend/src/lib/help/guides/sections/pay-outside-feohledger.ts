@@ -9,7 +9,7 @@ const sections: GuideSection[] = [
 		blocks: [
 			{
 				type: 'p',
-				text: 'FeohLedger can work in two ways. Either it sends your payments through a connected payment processor, or your organization pays suppliers itself, from its own bank or ERP, and FeohLedger only records each payment ([[record-only]]). In record-only mode FeohLedger never moves money, and **Execute** is not offered anywhere.'
+				text: 'FeohLedger can work in two ways. Either it sends your payments through a connected payment processor, or your organization pays suppliers itself, from its own bank or accounting system, and FeohLedger only records each payment ([[record-only]]). In record-only mode FeohLedger never moves money, and **Execute** is not offered anywhere.'
 			},
 			{
 				type: 'steps',

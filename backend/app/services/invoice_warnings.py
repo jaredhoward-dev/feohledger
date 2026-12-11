@@ -10,7 +10,7 @@ from datetime import datetime, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 from typing import NamedTuple
 
-from sqlalchemy import and_, func, or_, select, update
+from sqlalchemy import and_, func, or_, select, text, update
 from sqlalchemy.dialects.postgresql import array
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -191,6 +191,116 @@ def _duplicate_originals(invoice: Invoice, originals) -> list[dict]:
     return rows
 
 
+#: The two sentences the document-level duplicate speaks, both of type
+#: ``duplicate`` (decisions §772). Their fingerprint hashes ``file_sha256`` too
+#: (:func:`finding_fingerprint`), since the file is the fact a person judges.
+DOCUMENT_DUPLICATE_CODES = frozenset({"duplicate_document", "duplicate_document_unnumbered"})
+
+
+async def _document_duplicate_finding(
+    db: AsyncSession,
+    invoice: Invoice,
+    *,
+    org_settings: dict | None,
+    row_held_by_number_gate: bool = False,
+) -> dict | None:
+    """The same stored bytes on another bill in this entity, or ``None``.
+
+    ``row_held_by_number_gate``: the caller's number gate found the same two
+    bills duplicates in this refresh, so the one ``duplicate`` row is that
+    gate's — open, or cleared by a person on its stamp. This gate then adds
+    its sentence to the bill and opens NOTHING: a second row with its own
+    stamp would come back blocking after the person's dismissal of the first,
+    which is the re-raise §366 was written to stop. The two findings name one
+    fact (these two bills), judged once.
+
+    Keyed on ``Invoice.file_sha256`` (the digest ``storage._put_object`` takes
+    of every document it stores), so it fires the moment a second copy of a
+    document lands — before either has been read, which is when the vendor +
+    number gate has nothing to key on (sandbox journey F05; decisions §772).
+
+    Same entity only, and only when both sides are stamped: an unstamped bill
+    is in no entity, and another entity's identical document is that entity's
+    own payable (decisions §40), so neither is named here. A bill with no
+    digest (no document, or one stored before migration 0179) never matches.
+    Status is not filtered, as the number gate's query does not: a copy of a
+    bill already paid is the duplicate most worth stopping.
+
+    Opens the payment-blocking ``duplicate`` exception — the same type the
+    number gate opens, deduped against an open row the same way, so a bill
+    both gates flag carries ONE row (`_ensure_exception`, one per type) and no
+    new type had to join `PAYMENT_BLOCKING_EXCEPTION_TYPES`.
+    """
+    if not invoice.file_sha256 or invoice.entity_id is None:
+        return None
+    # Two stores of the same bytes in one entity at the same moment would each
+    # look before the other committed, and both miss; nothing on a hand-keyed
+    # bill's way to a run is guaranteed to look again. The lock serialises the
+    # look-up per (entity, digest) until the transaction ends, so the second
+    # store sees the first's commit. Transaction-scoped: nothing to release.
+    await db.execute(
+        text("SELECT pg_advisory_xact_lock(hashtext(:key))"),
+        {"key": f"{invoice.entity_id}:{invoice.file_sha256}"},
+    )
+    originals = (
+        await db.execute(
+            select(Invoice.id, Invoice.invoice_number, Invoice.entity_id, Invoice.status)
+            .where(
+                Invoice.file_sha256 == invoice.file_sha256,
+                Invoice.entity_id == invoice.entity_id,
+                Invoice.id != invoice.id,
+            )
+            .order_by(Invoice.created_at, Invoice.id)
+            .limit(DUPLICATE_ORIGINALS_SHOWN)
+        )
+    ).all()
+    if not originals:
+        return None
+    first_number = (originals[0][1] or "").strip()
+    if first_number:
+        flag = warning("duplicate_document", "warning", invoiceNumber=first_number)
+    else:
+        # The earlier copy has not been read either: the sentence names no
+        # number, and the link beside it (`related_invoices`) is the pointer.
+        flag = warning("duplicate_document_unnumbered", "warning")
+    if not row_held_by_number_gate:
+        await _ensure_exception(
+            db, invoice, "duplicate", "warning", flag, org_settings=org_settings
+        )
+    return {**flag, "related_invoices": _duplicate_originals(invoice, originals)}
+
+
+async def refresh_document_duplicate(
+    db: AsyncSession, invoice: Invoice, *, org_settings: dict | None = None
+) -> dict | None:
+    """Re-derive ONLY the document-level duplicate on ``invoice`` and persist it.
+
+    For the doors that store a document before anything has read it — the
+    upload that dispatches extraction, attach / replace, the supplier portal's
+    submit and resubmit, email intake and inbound PEPPOL. A full
+    :func:`refresh_warnings` there would also write ``missing_field`` errors
+    onto a bill the AI is still reading, which is noise, and would run the
+    vendor and fraud rules on fields that are blank; this writes the one finding
+    the file alone can support, and the extraction's own refresh rebuilds the
+    whole set afterwards (the finding is re-derived there too). Stale stamps are
+    voided first, as a refresh does, so a replaced file retires a verdict on the
+    file it replaced (decisions §705).
+
+    Returns the finding, or ``None`` when the document duplicates nothing.
+    """
+    await _void_stale_finding_stamps(db, invoice)
+    flag = await _document_duplicate_finding(db, invoice, org_settings=org_settings)
+    kept = [
+        w
+        for w in (invoice.warnings or [])
+        if not (isinstance(w, dict) and w.get("code") in DOCUMENT_DUPLICATE_CODES)
+    ]
+    if flag is not None:
+        kept.append(flag)
+    invoice.warnings = kept or None
+    return flag
+
+
 def _fraud_config(org_settings: dict | None) -> dict:
     """Merge org overrides over the defaults. Org settings.fraud_rules
     can omit keys to inherit; unknown keys are dropped silently."""
@@ -355,6 +465,7 @@ async def refresh_warnings(
     # — only if that missed — through `normalize_invoice_number`, which is what
     # makes "INV-001" and "INV-1" the same payable. See
     # `find_normalized_number_match` for the scope and the bound.
+    number_duplicate_found = False
     if invoice.vendor_name and invoice.vendor_name.strip() and invoice.invoice_number:
         vendor_match = func.lower(func.trim(Invoice.vendor_name)) == (
             invoice.vendor_name.strip().lower()
@@ -385,6 +496,7 @@ async def refresh_warnings(
             if normalized is not None:
                 originals = [(normalized.id, normalized.invoice_number, normalized.entity_id, None)]
         if originals:
+            number_duplicate_found = True
             flag = warning("duplicate_invoice_number", "warning")
             # Shown on the bill itself, beside the warning, as a link to the
             # earlier bill (sandbox journey F05). The exception row is built
@@ -404,6 +516,20 @@ async def refresh_warnings(
             possible = await find_possible_duplicate(db, invoice, vendor_match)
             if possible is not None:
                 warnings.append(warning(possible, "info"))
+
+    # Document duplicate — the same stored bytes on another bill in this entity,
+    # whatever either bill's fields say (or do not say yet). After the number
+    # gate on purpose: when both fire, the one `duplicate` row they share
+    # carries the number gate's sentence, as it always has, and a person's
+    # verdict on that row covers both sentences.
+    document_flag = await _document_duplicate_finding(
+        db,
+        invoice,
+        org_settings=org_settings,
+        row_held_by_number_gate=number_duplicate_found,
+    )
+    if document_flag is not None:
+        warnings.append(document_flag)
 
     # Fraud: round amounts (configurable threshold). "Round" = no fractional
     # cents and an even multiple of 100 (…00) — catches the classic fabricated
@@ -2430,6 +2556,16 @@ def finding_fingerprint(invoice: Invoice, code: str, params: dict | None = None)
         "code": code,
         **{f: _plain(getattr(invoice, f, None)) for f in _FINDING_INPUT_FIELDS},
     }
+    if code in DOCUMENT_DUPLICATE_CODES:
+        # The file is the fact a person judges here: a replaced document is a
+        # new finding, and a verdict on the old file must not cover it. Added
+        # for these two codes only, so no stamp written before them moves.
+        payload["file_sha256"] = invoice.file_sha256
+        # Which of the two codes was used depends on the OTHER bill (has the
+        # original been read yet?), not on this one, so a verdict given while
+        # the original was unread must hold once its number is keyed in. One
+        # stamp for both codes.
+        payload["code"] = "duplicate_document"
     for name in _EXTERNAL_FINDING_PARAMS.get(code, ()):
         payload[f"param:{name}"] = (params or {}).get(name)
     return _digest(payload)

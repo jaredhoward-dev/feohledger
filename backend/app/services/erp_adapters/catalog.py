@@ -437,7 +437,7 @@ ERP_PROVIDERS: list[dict[str, Any]] = [
 #: only (decisions §256): Merge bills per linked account above our Growth price.
 MERGE_DEV_PROVIDER: dict[str, Any] = {
     "key": METHOD_MERGE_DEV,
-    "label": "Other ERP via Merge.dev",
+    "label": "Other accounting system via Merge.dev",
     "regions": [],
     "auth": "credentials",
     "plan": "scale",

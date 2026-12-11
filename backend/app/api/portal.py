@@ -94,7 +94,7 @@ from app.services import discount_offers as offers_svc
 from app.services.audit_dispatch import dispatch_audit
 from app.services.exception_lifecycle import record_decision
 from app.services.extraction_dispatch import dispatch_extraction
-from app.services.invoice_warnings import refresh_warnings
+from app.services.invoice_warnings import refresh_document_duplicate, refresh_warnings
 from app.services.payment_schedules import LATEST_SCHEDULE_ORDER
 from app.services.storage import (
     get_file,
@@ -617,6 +617,7 @@ async def get_my_invoice_file(
 async def submit_invoice(
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_tenant_db),
+    ctrl_db: AsyncSession = Depends(get_control_db),
     vu: VendorUser = Depends(get_current_vendor_user),
 ):
     """Supplier-side invoice submission. Routes straight into the existing
@@ -653,11 +654,14 @@ async def submit_invoice(
     await db.flush()
 
     try:
-        file_key, file_url = await upload_invoice_file(vendor.organization_id, invoice.id, file)
+        file_key, file_url, file_sha256 = await upload_invoice_file(
+            vendor.organization_id, invoice.id, file
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=upload_refusal_detail(exc)) from exc
     invoice.file_key = file_key
     invoice.file_url = file_url
+    invoice.file_sha256 = file_sha256
 
     instance = await create_workflow_instance(db, invoice)
 
@@ -671,7 +675,15 @@ async def submit_invoice(
         "content_type": file.content_type,
     }
 
+    # The organization's exception routing (auto-assign, SLA) and clearance
+    # rules apply to a row a supplier's submission opens as to any other; the
+    # portal session is tenant-only, so the settings are read from the control
+    # plane here (decisions §772).
+    org_settings = await _portal_org_settings(ctrl_db, vendor.organization_id)
     if extraction_enabled:
+        # A copy of a document already stored on a bill in this entity is
+        # flagged before the read (sandbox journey F05, decisions §772).
+        await refresh_document_duplicate(db, invoice, org_settings=org_settings)
         await transition_invoice(
             db,
             invoice,
@@ -700,7 +712,7 @@ async def submit_invoice(
         message = "Invoice submitted. Processing in progress."
     else:
         await create_workflow_step(db, instance, "upload")
-        await refresh_warnings(db, invoice)
+        await refresh_warnings(db, invoice, org_settings=org_settings)
         await dispatch_audit(
             db,
             correlation_id=invoice.correlation_id,
@@ -728,6 +740,7 @@ async def resubmit_invoice(
     invoice_id: uuid.UUID,
     file: UploadFile = File(...),
     db: AsyncSession = Depends(get_tenant_db),
+    ctrl_db: AsyncSession = Depends(get_control_db),
     vu: VendorUser = Depends(get_current_vendor_user),
 ):
     """Revise & resubmit a REJECTED invoice with a corrected document.
@@ -780,18 +793,20 @@ async def resubmit_invoice(
     ).scalar_one_or_none()
     if not vendor:
         raise HTTPException(status_code=404, detail="Vendor not found")
+    org_settings = await _portal_org_settings(ctrl_db, vendor.organization_id)
 
     old_file_key = inv.file_key
     try:
         # Versioned: the rejected document is KEPT (decisions §363), so the
         # corrected one must not land on its key when the filenames match.
-        file_key, file_url = await upload_invoice_file(
+        file_key, file_url, file_sha256 = await upload_invoice_file(
             vendor.organization_id, inv.id, file, versioned=True
         )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=upload_refusal_detail(exc)) from exc
     inv.file_key = file_key
     inv.file_url = file_url
+    inv.file_sha256 = file_sha256
 
     source_details = {
         "actor_type": "vendor_user",
@@ -862,6 +877,9 @@ async def resubmit_invoice(
             details={"trigger": "supplier_portal_resubmit", **source_details},
         )
         await create_workflow_step(db, instance, "upload")
+        # The corrected file alone may be a copy of a stored document (F05);
+        # only that finding is derived now.
+        await refresh_document_duplicate(db, inv, org_settings=org_settings)
         # `refresh_warnings` is deliberately NOT called here: `run_extraction`
         # runs it as its own last step, against the re-read fields, so calling
         # it now would only recompute warnings for the version being replaced.
@@ -888,7 +906,7 @@ async def resubmit_invoice(
             details=source_details,
         )
         await create_workflow_step(db, instance, "review")
-        await refresh_warnings(db, inv)
+        await refresh_warnings(db, inv, org_settings=org_settings)
         await db.commit()
         await db.refresh(inv)
         message = "Invoice resubmitted. Awaiting AP review."
@@ -2620,6 +2638,14 @@ async def _portal_invoice_or_404(
     if not inv:
         raise HTTPException(status_code=404, detail="Invoice not found")
     return inv
+
+
+async def _portal_org_settings(ctrl_db: AsyncSession, organization_id: uuid.UUID) -> dict | None:
+    """The organization's settings for a finding a portal door raises, or
+    ``None`` when the row cannot be read (the finding is still raised; only
+    its routing falls back to the defaults)."""
+    org = await _portal_org(ctrl_db, organization_id)
+    return dict(org.settings or {}) if org is not None else None
 
 
 async def _portal_org(ctrl_db: AsyncSession, organization_id: uuid.UUID):

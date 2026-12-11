@@ -162,7 +162,7 @@ test.describe('/organization ERP connection', () => {
 
 			const first = saved(page);
 			const firstPut = credentialsPut(page);
-			await card.getByRole('button', { name: 'Save ERP Settings' }).click();
+			await card.getByRole('button', { name: 'Save accounting system settings' }).click();
 			const patch = await first;
 			// The configuration PATCH carries no secret; the PUT does, and answers names.
 			expect(JSON.stringify(patch.request().postDataJSON())).not.toContain(CONSUMER_SECRET);
@@ -200,7 +200,7 @@ test.describe('/organization ERP connection', () => {
 				'data-secret-saved',
 				'false'
 			);
-			await card.getByRole('button', { name: 'Save ERP Settings' }).click();
+			await card.getByRole('button', { name: 'Save accounting system settings' }).click();
 			await expect(card.getByLabel('Consumer Secret', { exact: true })).toHaveAttribute(
 				'aria-invalid',
 				'true'
@@ -211,7 +211,7 @@ test.describe('/organization ERP connection', () => {
 			// no credentials request at all.
 			await card.getByLabel('Token ID', { exact: true }).fill('tid-e2e-2');
 			const second = saved(page);
-			await card.getByRole('button', { name: 'Save ERP Settings' }).click();
+			await card.getByRole('button', { name: 'Save accounting system settings' }).click();
 			const erp = ((await (await second).json()) as { settings: { erp: Record<string, string> } })
 				.settings.erp;
 			expect(erp.token_id).toBe('tid-e2e-2');
@@ -223,7 +223,7 @@ test.describe('/organization ERP connection', () => {
 			const tokenSecret = card.getByLabel('Token Secret', { exact: true });
 			const remove = card.getByTestId('erp-secret-token_secret-clear');
 			await remove.check();
-			await card.getByRole('button', { name: 'Save ERP Settings' }).click();
+			await card.getByRole('button', { name: 'Save accounting system settings' }).click();
 			await expect(card.getByTestId('erp-status')).toHaveText('Fill in: Token Secret.');
 			await expect(tokenSecret).toHaveAttribute('aria-invalid', 'true');
 			await expect(tokenSecret).toBeFocused();
@@ -247,12 +247,12 @@ test.describe('/organization ERP connection', () => {
 			await card.getByLabel('Company ID', { exact: true }).fill('EDU1');
 			await card.getByLabel('Company password (optional)', { exact: true }).fill('co-pass');
 			const firstPut = credentialsPut(page);
-			await card.getByRole('button', { name: 'Save ERP Settings' }).click();
+			await card.getByRole('button', { name: 'Save accounting system settings' }).click();
 			await firstPut;
 
 			await card.getByTestId('erp-secret-company_password-clear').check();
 			const secondPut = credentialsPut(page);
-			await card.getByRole('button', { name: 'Save ERP Settings' }).click();
+			await card.getByRole('button', { name: 'Save accounting system settings' }).click();
 			const put = await secondPut;
 			expect(put.request().postDataJSON()).toEqual({ clear: ['company_password'] });
 			// The required secret was left blank, so it is kept.
@@ -282,7 +282,7 @@ test.describe('/organization ERP connection', () => {
 			await expect(card.getByLabel('Account Token', { exact: true })).toBeVisible();
 			// A required field left empty is named in the live region, marked
 			// invalid and focused, not sent.
-			await card.getByRole('button', { name: 'Save ERP Settings' }).click();
+			await card.getByRole('button', { name: 'Save accounting system settings' }).click();
 			await expect(card.getByTestId('erp-status')).toHaveText(
 				'Fill in: Merge.dev API Key, Account Token.'
 			);
@@ -335,7 +335,7 @@ test.describe('/organization ERP connection', () => {
 			// One primary action: Connect. No separate Save, no Test.
 			const connect = card.getByRole('button', { name: 'Connect to QuickBooks Online' });
 			await expect(connect).toBeVisible();
-			await expect(card.getByRole('button', { name: 'Save ERP Settings' })).toHaveCount(0);
+			await expect(card.getByRole('button', { name: 'Save accounting system settings' })).toHaveCount(0);
 			// The platform has an app, so the own-app section starts collapsed and
 			// its client id is optional.
 			const byo = card.getByTestId('erp-byo-app');
@@ -380,7 +380,7 @@ test.describe('/organization ERP connection', () => {
 			);
 			await expect(next.getByRole('link', { name: 'Open vendors' })).toHaveAttribute('href', '/vendors');
 			// Connected: settings are saved with Save; Connect is gone.
-			await expect(card.getByRole('button', { name: 'Save ERP Settings' })).toBeVisible();
+			await expect(card.getByRole('button', { name: 'Save accounting system settings' })).toBeVisible();
 			await expect(connect).toHaveCount(0);
 
 			// Disconnect is armed by the first click, and disarmed by a click elsewhere.
@@ -436,7 +436,7 @@ test.describe('/organization ERP connection', () => {
 				'Connecting QuickBooks Online has to start from your FeohLedger address, not a custom domain. Open this page there and connect again:'
 			);
 			const link = card.getByRole('link', {
-				name: 'Open Organization → ERP at your FeohLedger address'
+				name: 'Open Organization → Accounting system at your FeohLedger address'
 			});
 			await expect(link).toHaveAttribute('href', platformUrl);
 			// Still on this page: nothing navigated to a consent screen.
@@ -464,7 +464,7 @@ test.describe('/organization ERP connection', () => {
 		await page.goto('/organization?section=erp');
 		const card = panel(page);
 		try {
-			await expect(card.getByText('Loading the ERP list…')).toBeVisible();
+			await expect(card.getByText('Loading the list of accounting systems…')).toBeVisible();
 			await expect(card.getByTestId('erp-provider-select')).toHaveCount(0);
 			release();
 			const select = card.getByTestId('erp-provider-select');
@@ -485,7 +485,7 @@ test.describe('/organization ERP connection', () => {
 		const card = panel(page);
 		const status = card.getByTestId('erp-status');
 		await expect(status).toHaveText(
-			'You declined access in your ERP. Connect again and approve access to finish.'
+			'You declined access in your accounting system. Connect again and approve access to finish.'
 		);
 		await expect(page).not.toHaveURL(/erp_error/);
 		await expect(page).toHaveURL(/section=erp/);
@@ -700,7 +700,7 @@ test.describe('/organization ERP connection', () => {
 		await page.goto('/organization?section=erp');
 		const card = panel(page);
 		const failed = card.getByTestId('erp-load-failed');
-		await expect(failed).toContainText("Couldn't load the ERP list.");
+		await expect(failed).toContainText("Couldn't load the list of accounting systems.");
 		await failed.getByRole('button', { name: 'Retry', exact: true }).click();
 		await expect(card.getByTestId('erp-provider-select')).toBeVisible();
 		await expect(failed).toHaveCount(0);

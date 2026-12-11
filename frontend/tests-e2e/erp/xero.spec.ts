@@ -54,7 +54,7 @@ import type { Invoice } from '#lib/types/invoice.ts';
  *   2. Full send — after the contact + account syncs, an approved invoice
  *      posts as an ACCPAY bill; the bill read back FROM THE FAKE carries the
  *      exact gross, the synced contact, our invoice number and currency.
- *   2b. Connect in the browser — Organization → ERP → Connect: the page's
+ *   2b. Connect in the browser — Organization → Accounting system → Connect: the page's
  *      consent redirect, the callback, the panel naming the organisation,
  *      then the same send (`connectOAuthThroughPanel`).
  *   3. Fail closed — an unlinked vendor, and a bill with no invoice / due

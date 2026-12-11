@@ -830,6 +830,22 @@ async def test_post_commit_failure_keeps_the_dedup_claim_so_a_retry_cannot_dupli
 # ---------------------------------------------------------------------------
 
 
+class _NoRows:
+    """An empty SQLAlchemy result, as far as the code under test reads it."""
+
+    def all(self):
+        return []
+
+    def scalars(self):
+        return self
+
+    def first(self):
+        return None
+
+    def scalar_one_or_none(self):
+        return None
+
+
 class _FakeTenantDB:
     """Tenant session that assigns a real id on flush (mirrors the PK default)."""
 
@@ -843,6 +859,12 @@ class _FakeTenantDB:
         for obj in self.added:
             if getattr(obj, "id", None) is None:
                 obj.id = uuid.uuid4()
+
+    async def execute(self, _stmt, _params=None):
+        # What this door runs after storing: the document gate's advisory lock
+        # and its look-up of earlier bills with the same digest (decisions
+        # §772). An empty tenant has none.
+        return _NoRows()
 
 
 async def test_create_invoice_is_pending_zero_decimal_and_org_prefixed_key():
@@ -1116,3 +1138,129 @@ async def test_identical_attachments_in_one_message_create_one_invoice(
         )
     assert len(result.invoices_created) == 1
     assert len(processed_events_in_memory) == 1
+
+
+# ---------------------------------------------------------------------------
+# Intake stamps the document's digest and derives the document-level duplicate
+# (decisions §772): the same attachment arriving twice, under two message ids,
+# is flagged before either copy is read. Pinned at the door — dropping the
+# stamp or the refresh in `_create_invoice_from_attachment` leaves the service
+# tests green — and `_process_for_org` must hand the org's settings down, since
+# that is what routes the opened `duplicate` row (auto-assignment, SLA).
+# ---------------------------------------------------------------------------
+
+_DOCUMENT_CODES = {"duplicate_document", "duplicate_document_unnumbered"}
+
+
+def _document_codes(warnings) -> list[str]:
+    return [w["code"] for w in (warnings or []) if w.get("code") in _DOCUMENT_CODES]
+
+
+@pytest.mark.asyncio
+async def test_the_same_attachment_twice_is_stamped_and_flagged_at_intake(realdb):
+    import hashlib
+
+    from sqlalchemy import select
+
+    from app.models.entity import Entity
+    from app.models.exception import Exception as APException
+    from app.models.invoice import Invoice
+
+    org_id = realdb.info("a").org_id
+    admin_id = realdb.info("a").users["admin"]
+    mk = realdb.sessionmaker("a")
+    content = b"%PDF-1.4 " + uuid.uuid4().hex.encode()
+    digest = hashlib.sha256(content).hexdigest()
+    # The handler passes `org.settings`; an auto-assignment entry is the cheap
+    # observable that the settings reached the exception opener.
+    org_settings = {"exceptions": {"auto_assign_by_type": {"duplicate": str(admin_id)}}}
+
+    ids: list[uuid.UUID] = []
+    async with mk() as s:
+        entity_id = (await s.execute(select(Entity.id).where(Entity.is_default))).scalar_one()
+        for n in range(2):
+            ids.append(
+                await _create_invoice_from_attachment(
+                    tenant_db=s,
+                    invoice_id=uuid.uuid4(),
+                    org_id=org_id,
+                    entity_id=entity_id,
+                    sender="vendor@supplier.test",
+                    subject=f"Statement {n}",
+                    attachment=InboundAttachment(
+                        filename="statement.pdf", content_type="application/pdf", content=content
+                    ),
+                    org_settings=org_settings,
+                )
+            )
+        await s.commit()
+    first, second = ids
+
+    async with mk() as s:
+        rows = {
+            r.id: r for r in (await s.execute(select(Invoice).where(Invoice.id.in_(ids)))).scalars()
+        }
+        open_rows = (
+            (
+                await s.execute(
+                    select(APException).where(
+                        APException.invoice_id.in_(ids),
+                        APException.exception_type == "duplicate",
+                        APException.status.in_(("open", "escalated")),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert rows[first].file_sha256 == digest
+    assert rows[second].file_sha256 == digest
+    assert rows[first].status == InvoiceStatus.pending
+    assert _document_codes(rows[first].warnings) == []
+    assert _document_codes(rows[second].warnings) == ["duplicate_document_unnumbered"]
+    flag = next(w for w in rows[second].warnings if w["code"] in _DOCUMENT_CODES)
+    assert [r["invoice_id"] for r in flag["related_invoices"]] == [str(first)]
+    assert [r.invoice_id for r in open_rows] == [second]
+    assert open_rows[0].assigned_to_user_id == admin_id
+
+
+@pytest.mark.asyncio
+async def test_process_hands_the_orgs_settings_to_the_attachment_creator():
+    """`_process_for_org` passes `org.settings` into every
+    `_create_invoice_from_attachment` call, which is how the document check's
+    opened exception picks up the tenant's routing."""
+    org = _org(token="aaa", enabled=True, slug="acme")
+    org.settings = {
+        **org.settings,
+        "exceptions": {"auto_assign_by_type": {"duplicate": str(uuid.uuid4())}},
+    }
+    create = AsyncMock(side_effect=[uuid.uuid4(), uuid.uuid4()])
+    session = _FakeSession()
+    engine = MagicMock(dispose=AsyncMock())
+    with (
+        patch.object(email_intake, "resolve_tenants_from_recipient", AsyncMock(return_value=[org])),
+        patch.object(email_intake, "_create_invoice_from_attachment", create),
+        patch(
+            "app.database._make_tenant_url",
+            MagicMock(return_value="postgresql+asyncpg://x/feoh_acme"),
+        ),
+        patch("sqlalchemy.ext.asyncio.create_async_engine", MagicMock(return_value=engine)),
+        patch("sqlalchemy.ext.asyncio.async_sessionmaker", MagicMock(return_value=lambda: session)),
+        patch("app.services.storage._get_client", MagicMock(return_value=MagicMock())),
+        patch("app.services.storage._ensure_bucket", MagicMock()),
+        patch("app.services.extraction_dispatch.dispatch_extraction", AsyncMock()),
+    ):
+        result = await email_intake.process_inbound_email(
+            MagicMock(),
+            InboundEmail(
+                to="invoices+aaa@ap.co",
+                sender="v@x.com",
+                message_id="<settings@v>",
+                attachments=[_pdf("a.pdf"), _pdf("b.pdf")],
+            ),
+        )
+
+    assert result.error is None, result.error
+    assert create.await_count == 2
+    for call in create.await_args_list:
+        assert call.kwargs["org_settings"] is org.settings

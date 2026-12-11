@@ -483,6 +483,7 @@ async def _process_for_org(org: Organization, payload: InboundEmail) -> IntakeRe
                         sender=payload.sender,
                         subject=payload.subject,
                         attachment=att,
+                        org_settings=org.settings,
                     )
                     result.invoices_created.append(invoice_id)
                 await tenant_db.commit()
@@ -568,6 +569,7 @@ async def _create_invoice_from_attachment(
     sender: str,
     subject: str,
     attachment: InboundAttachment,
+    org_settings: dict | None = None,
 ) -> uuid.UUID:
     """Create one ``pending`` invoice for one attachment, under ``invoice_id``.
     The caller has already claimed the attachment's dedupe record."""
@@ -606,7 +608,13 @@ async def _create_invoice_from_attachment(
     file_key = f"{org_id}/{invoice.id}/{_safe_filename(attachment.filename)}"
     # boto3 is blocking; `_put_object` hands it to a worker thread so this
     # public webhook path never parks the event loop on an S3 round trip.
-    await _put_object(file_key, attachment.content, attachment.content_type)
+    invoice.file_sha256 = await _put_object(file_key, attachment.content, attachment.content_type)
     invoice.file_key = file_key
     invoice.file_url = invoice_file_url(file_key)
+
+    from app.services.invoice_warnings import refresh_document_duplicate
+
+    # A second copy of a document already stored on a bill in this entity is
+    # flagged now, before the read (sandbox journey F05, decisions §772).
+    await refresh_document_duplicate(tenant_db, invoice, org_settings=org_settings)
     return invoice.id

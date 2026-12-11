@@ -3164,6 +3164,15 @@ class AppLocalizationsEs extends AppLocalizations {
       'Número de factura duplicado para este proveedor';
 
   @override
+  String invoiceWarningDuplicateDocument(String invoiceNumber) {
+    return 'Este archivo ya se subió como la factura $invoiceNumber';
+  }
+
+  @override
+  String get invoiceWarningDuplicateDocumentUnnumbered =>
+      'Este archivo ya se subió como otra factura';
+
+  @override
   String get invoiceWarningPossibleDuplicateInvoiceNumber =>
       'Posible duplicado: otra factura de este proveedor tiene un número casi idéntico';
 

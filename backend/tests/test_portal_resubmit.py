@@ -25,7 +25,7 @@ from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
 import pytest
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from app.api.deps import create_vendor_access_token
 from app.models.exception import Exception as APException
@@ -38,7 +38,7 @@ TENANT = "a"
 PDF = ("fix.pdf", b"%PDF-1.4\n corrected invoice \n%%EOF", "application/pdf")
 
 
-async def _seed(mk, org_id):
+async def _seed(mk, org_id, *, entity_id=None):
     vendor_id, vu_id = uuid.uuid4(), uuid.uuid4()
     async with mk() as s:
         s.add(
@@ -46,6 +46,7 @@ async def _seed(mk, org_id):
                 id=vendor_id,
                 name="Resubmit Co",
                 organization_id=org_id,
+                entity_id=entity_id,
                 status="active",
                 source="manual",
             )
@@ -377,10 +378,10 @@ async def test_concurrent_resubmits_apply_once(realdb):
         return result
 
     async def _fake_upload(org, invoice_id, file, *, versioned=False):
-        return f"{org}/{invoice_id}/{uuid.uuid4()}-fix.pdf", "/unused"
+        return f"{org}/{invoice_id}/{uuid.uuid4()}-fix.pdf", "/unused", "0" * 64
 
     async def _resubmit():
-        async with mk() as db:
+        async with mk() as db, realdb.control_sessionmaker()() as ctrl_db:
             vu = (await db.execute(select(VendorUser).where(VendorUser.id == vu_id))).scalar_one()
             upload = UploadFile(
                 file=io.BytesIO(PDF[1]),
@@ -388,7 +389,12 @@ async def test_concurrent_resubmits_apply_once(realdb):
                 headers=Headers({"content-type": PDF[2]}),
             )
             try:
-                return ("ok", await portal_api.resubmit_invoice(inv_id, upload, db=db, vu=vu))
+                return (
+                    "ok",
+                    await portal_api.resubmit_invoice(
+                        inv_id, upload, db=db, ctrl_db=ctrl_db, vu=vu
+                    ),
+                )
             except HTTPException as exc:
                 await db.rollback()
                 return ("http", exc.status_code, exc.detail)
@@ -427,3 +433,111 @@ async def test_concurrent_resubmits_apply_once(realdb):
     assert second_queued, "the second resubmit did not wait on the invoice's row lock"
     assert results[0][0] == "ok", results[0]
     assert results[1] == ("http", 409, "Only a rejected invoice can be resubmitted.")
+
+
+# ---------------------------------------------------------------------------
+# The portal's submit and resubmit stamp the document's digest and derive the
+# document-level duplicate (decisions §772): a supplier sending the same PDF
+# twice is flagged before either copy is read, and a resubmission with a
+# corrected document retires the flag. Pinned at the doors, not only in the
+# service — dropping the stamp or the refresh here leaves the service tests green.
+# ---------------------------------------------------------------------------
+
+DOCUMENT_CODES = {"duplicate_document", "duplicate_document_unnumbered"}
+
+
+def _document_codes(warnings) -> list[str]:
+    return [w["code"] for w in (warnings or []) if w.get("code") in DOCUMENT_CODES]
+
+
+async def _default_entity_id(mk) -> uuid.UUID:
+    from app.models.entity import Entity
+
+    async with mk() as s:
+        return (await s.execute(select(Entity.id).where(Entity.is_default))).scalar_one()
+
+
+async def _open_duplicate_rows(mk, inv_id) -> list[APException]:
+    async with mk() as s:
+        return (
+            (
+                await s.execute(
+                    select(APException).where(
+                        APException.invoice_id == inv_id,
+                        APException.exception_type == "duplicate",
+                        APException.status.in_(("open", "escalated")),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+
+
+@pytest.mark.asyncio
+async def test_submitting_the_same_document_twice_is_flagged_and_a_resubmission_retires_it(realdb):
+    """Submit the same bytes twice (extraction ON, dispatcher stubbed): both rows
+    carry the bytes' sha256; the second is `duplicate_document_unnumbered`
+    (neither has been read) naming the first and holds the one open `duplicate`
+    row. Resubmitting the second with different bytes moves its digest and
+    retires the flag."""
+    import hashlib
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    # The vendor sits in the default entity: the gate compares bills within one
+    # entity, and a portal bill inherits its vendor's.
+    vendor_id, vu_id = await _seed(mk, org_id, entity_id=await _default_entity_id(mk))
+    await _enable_extraction(mk, org_id)
+
+    same = b"%PDF-1.4 " + uuid.uuid4().hex.encode()
+    digest = hashlib.sha256(same).hexdigest()
+    ids: list[uuid.UUID] = []
+    dispatch = AsyncMock()
+    with patch("app.api.portal.dispatch_extraction", dispatch):
+        async with _client(realdb, vu_id, vendor_id) as client:
+            for _ in range(2):
+                resp = await client.post(
+                    "/api/portal/invoices",
+                    files={"file": ("statement.pdf", same, "application/pdf")},
+                )
+                assert resp.status_code == 202, resp.text
+                assert resp.json()["status"] == "pending"
+                ids.append(uuid.UUID(resp.json()["id"]))
+    assert dispatch.await_count == 2
+    first, second = ids
+
+    async with mk() as s:
+        rows = {
+            r.id: r for r in (await s.execute(select(Invoice).where(Invoice.id.in_(ids)))).scalars()
+        }
+    assert rows[first].file_sha256 == digest
+    assert rows[second].file_sha256 == digest
+    assert rows[first].entity_id is not None
+    assert _document_codes(rows[first].warnings) == []
+    assert _document_codes(rows[second].warnings) == ["duplicate_document_unnumbered"]
+    flag = next(w for w in rows[second].warnings if w["code"] in DOCUMENT_CODES)
+    assert [r["invoice_id"] for r in flag["related_invoices"]] == [str(first)]
+    assert await _open_duplicate_rows(mk, first) == []
+    assert len(await _open_duplicate_rows(mk, second)) == 1
+
+    # AP rejects the copy; the supplier resubmits a different document.
+    async with mk() as s:
+        await s.execute(
+            update(Invoice).where(Invoice.id == second).values(status=InvoiceStatus.rejected)
+        )
+        await s.commit()
+    different = b"%PDF-1.4 " + uuid.uuid4().hex.encode()
+    with patch("app.api.portal.dispatch_extraction", AsyncMock()):
+        async with _client(realdb, vu_id, vendor_id) as client:
+            resp = await client.post(
+                f"/api/portal/invoices/{second}/resubmit",
+                files={"file": ("corrected.pdf", different, "application/pdf")},
+            )
+    assert resp.status_code == 202, resp.text
+
+    async with mk() as s:
+        inv = (await s.execute(select(Invoice).where(Invoice.id == second))).scalar_one()
+    assert inv.file_sha256 == hashlib.sha256(different).hexdigest()
+    assert inv.file_sha256 != digest
+    assert _document_codes(inv.warnings) == []

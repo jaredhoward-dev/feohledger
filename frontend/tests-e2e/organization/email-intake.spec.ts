@@ -24,7 +24,8 @@ import { API_BASE, authedTenantHeaders, expect, signInAndWait, test } from '../f
  *     assertion is that the panel renders whatever the backend said, which is
  *     the contract this spec exists to hold.
  *
- * The non-admin case is real end to end — it is about the page's own gate.
+ * The non-admin case's read-only page is real end to end — it is about the
+ * page's own gate; its address state is replayed like the admin's.
  *
  * `?section=email-intake` because the route shows one panel at a time now (the
  * slug is part of its URL contract), and this panel's read only fires once it
@@ -183,11 +184,11 @@ test.describe('/organization email intake', () => {
 		tenantClerk
 	}) => {
 		await signInAndWait(page, tenantClerk);
-		await page.goto('/organization?section=email-intake');
+		await page.goto('/organization?section=company');
 
 		await expect(page.getByTestId('org-readonly-banner')).toBeVisible();
 
-		// The whole settings stack is inside one disabled <fieldset>, so every
+		// The settings stack is inside one disabled <fieldset>, so every
 		// control below it is inert. Assert the mechanism, then spot-check
 		// fields from two unrelated panels — that is what proves the mode is
 		// page-level rather than this panel's own gate.
@@ -200,21 +201,63 @@ test.describe('/organization email intake', () => {
 		// since the fieldset has to still be disabled on arrival at a panel that
 		// was never on screen when the role resolved.
 		await expect(page.locator('fieldset.sections')).toHaveAttribute('disabled', '');
-
-		await page.goto('/organization?section=company');
 		await expect(page.getByLabel('Company Name')).toBeDisabled();
 
 		await page.goto('/organization?section=custom-domains');
 		await expect(page.getByLabel('New custom domain')).toBeDisabled();
 
+		// The read is open to every employee role (#797): a clerk sees the
+		// address, and the panel withholds only the create / rotate controls,
+		// saying an admin does those. Replayed as a configured deployment, since
+		// the dev backend has no intake domain and would show the unavailable
+		// state to every role alike.
+		await mockIntake(page, { address: CONFIGURED, enabled: true });
 		await page.goto('/organization?section=email-intake');
+		await expect(page.getByTestId('org-readonly-banner')).toBeVisible();
 		const card = panel(page);
-		// GET is admin-only; the panel says so instead of rendering a 403 as a
-		// load failure the reader cannot act on.
+		await expect(card.getByTestId('email-intake-address')).toHaveText(CONFIGURED);
 		await expect(card.getByTestId('email-intake-admin-only')).toBeVisible();
-		await expect(card.getByTestId('email-intake-address')).toHaveCount(0);
 		await expect(card.getByRole('button', { name: 'Rotate address for email intake' })).toHaveCount(
 			0
 		);
+		// The address is theirs to copy, so the panel renders OUTSIDE the
+		// disabled fieldset (which has no per-control opt-out): the copy button
+		// is live and in the tab order, not a control that looks live and is not.
+		await expect(page.locator('fieldset.sections')).toHaveCount(0);
+		const copy = card.getByRole('button', { name: 'Copy the email intake address' });
+		await expect(copy).toBeEnabled();
+		await copy.focus();
+		await expect(copy).toBeFocused();
+	});
+
+	test('a non-admin can press Retry on a failed intake read', async ({ page, tenantClerk }) => {
+		await signInAndWait(page, tenantClerk);
+		let failed = false;
+		await page.route('**/api/organization/email-intake', (route) => {
+			if (!failed) {
+				failed = true;
+				return route.fulfill({
+					status: 500,
+					contentType: 'application/json',
+					body: JSON.stringify({ detail: 'boom' })
+				});
+			}
+			return route.fulfill({
+				status: 200,
+				contentType: 'application/json',
+				body: JSON.stringify({ domain_configured: true, address: CONFIGURED, enabled: true })
+			});
+		});
+		await page.goto('/organization?section=email-intake');
+		await expect(page.getByTestId('org-readonly-banner')).toBeVisible();
+
+		const error = page.getByTestId('email-intake-error');
+		await expect(error).toContainText('Failed to load the email intake address');
+		const retry = error.getByRole('button', { name: 'Retry' });
+		// Inside the read-only fieldset this was disabled: a Retry a clerk could
+		// see and not press.
+		await expect(retry).toBeEnabled();
+		await retry.click();
+		await expect(panel(page).getByTestId('email-intake-address')).toHaveText(CONFIGURED);
 	});
 });

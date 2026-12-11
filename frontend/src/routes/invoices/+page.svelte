@@ -38,6 +38,7 @@
 	import { pruneSelection } from '#lib/utils/selection.ts';
 	import SearchBox from '#lib/components/ui/SearchBox.svelte';
 	import PageHeader from '#lib/components/ui/PageHeader.svelte';
+	import EmailIntakeLine from '#lib/components/invoices/EmailIntakeLine.svelte';
 	import DataTable from '#lib/components/ui/DataTable.svelte';
 	import EmptyState from '#lib/components/ui/EmptyState.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
@@ -1664,6 +1665,13 @@
 	/>
 </PageHeader>
 
+{#if canEnterInvoices}
+	<!-- The other way in: the address a clerk or manager forwards a client's
+	     bills to, beside Upload (#797). Same gate as Upload, because it is the
+	     same capability — mail to it creates an invoice. -->
+	<EmailIntakeLine />
+{/if}
+
 {#if editing}
 	<!-- Keyed: "Approve and next" swaps the open invoice, and the modal holds a
 	     snapshot of the one it was opened with, so the next one gets a fresh
@@ -1861,8 +1869,13 @@
 	   sized to their widest content in the six locales: a header to its
 	   longest word
 	   plus the sort arrow (de "RECHNUNGS-NR.", "FÄLLIGKEITSDATUM"), the status
-	   column to its longest badge (fr "COMPTABILISÉE DANS L'ERP", which CI's
-	   font renders at 254px, so 270px rather than a local measurement), the actions
+	   column to the longest single WORD of a badge, since a badge wraps in a
+	   fixed table (DataTable; decisions §773): de "FEHLGESCHLAGEN", ≈121px
+	   locally and ≈156px in CI's wider font, plus the badge's 20px and the
+	   cell's 20px of padding, so 210px (it was 270px, the whole of fr
+	   "COMPTABILISÉE DANS L'ERP" on one line). The longest labels (fr, es
+	   "CONTABILIZADA EN EL ERP", de "WIRD AN ERP GESENDET") wrap onto two
+	   lines inside the pill; none needs a third. The actions
 	   column to de "Bestätigen". Vendor and Description carry no width and
 	   share the rest (a long vendor name wraps, `td.vendor-cell`); past the
 	   `min-width` the table scrolls inside its region
@@ -1876,7 +1889,12 @@
 	   PO #. At a 1280-1440px laptop the region is ~1000-1170px, narrower than
 	   the table's floor, and the columns past it scroll; Status and Assigned
 	   to used to be the 8th and 9th, so they were the ones scrolled away.
-	   Every column is kept (decisions §590). */
+	   Every column is kept (decisions §590). The columns through Assigned to
+	   must END inside the ~1004px region a 1280px window gives: at 270px of
+	   Status they summed to ~1026px and Assigned to was cut off; at 210px
+	   they sum to ~961px (Vendor's share of the floor included). Guard:
+	   tests-e2e/reactivity/layout-stability.spec.ts, "Status and Assigned To
+	   are in view at a 1280px window", in all six locales. */
 	.inv-table { min-width: 0; }
 	.inv-table :global(table) { min-width: 1380px; }
 	.inv-table :global(th),
@@ -1885,7 +1903,7 @@
 	.inv-table :global(th:nth-child(2)) { width: 150px; }
 	.inv-table :global(th:nth-child(4)) { width: 132px; }
 	.inv-table :global(th:nth-child(5)) { width: 170px; }
-	.inv-table :global(th:nth-child(6)) { width: 270px; }
+	.inv-table :global(th:nth-child(6)) { width: 210px; }
 	.inv-table :global(th:nth-child(7)) { width: 140px; }
 	.inv-table :global(th:nth-child(9)) { width: 110px; }
 	.inv-table :global(th:nth-child(10)) { width: 120px; }

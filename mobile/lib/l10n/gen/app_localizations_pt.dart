@@ -3161,6 +3161,15 @@ class AppLocalizationsPt extends AppLocalizations {
       'Número de nota duplicado para este fornecedor';
 
   @override
+  String invoiceWarningDuplicateDocument(String invoiceNumber) {
+    return 'Este arquivo já foi enviado como a nota $invoiceNumber';
+  }
+
+  @override
+  String get invoiceWarningDuplicateDocumentUnnumbered =>
+      'Este arquivo já foi enviado como outra nota';
+
+  @override
   String get invoiceWarningPossibleDuplicateInvoiceNumber =>
       'Possível duplicata: outra nota deste fornecedor tem um número quase idêntico';
 
@@ -9006,6 +9015,15 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get invoiceWarningDuplicateInvoiceNumber =>
       'Número de nota duplicado para este fornecedor';
+
+  @override
+  String invoiceWarningDuplicateDocument(String invoiceNumber) {
+    return 'Este arquivo já foi enviado como a nota $invoiceNumber';
+  }
+
+  @override
+  String get invoiceWarningDuplicateDocumentUnnumbered =>
+      'Este arquivo já foi enviado como outra nota';
 
   @override
   String get invoiceWarningPossibleDuplicateInvoiceNumber =>

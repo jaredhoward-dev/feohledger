@@ -30,6 +30,9 @@ import pytest
 
 def _invoice(**overrides):
     base = dict(
+        # `refresh_warnings` reads the stored document's digest (decisions §772);
+        # None, as a bill with no document has.
+        file_sha256=None,
         id=uuid.uuid4(),
         organization_id=uuid.uuid4(),
         entity_id=uuid.uuid4(),  # multi-entity P2: exception inherits invoice entity

@@ -97,7 +97,7 @@ export const SETUP_GUIDES: GuideMeta[] = [
 	// -------------------------------------------------------------------------
 	{
 		id: 'connect-erp',
-		title: 'Connect your ERP',
+		title: 'Connect your accounting system',
 		summary:
 			'Link FeohLedger to your accounting system so approved invoices post there, payments sync back, and master data stays in step.',
 		kind: 'howto',

@@ -42,7 +42,7 @@ export const GLOSSARY: GlossaryEntry[] = [
 	{
 		id: 'gl-coding',
 		category: 'invoices',
-		long: 'Assigning each invoice, or each of its [[line-item|line items]], to a general-ledger account so the spend is booked to the right place in your accounts. FeohLedger suggests GL codes during [[extraction]] and fills them in automatically only when it is reasonably confident. You can correct the coding while you review, or re-code invoices in bulk.\n\nThe accounts come from your {ui:nav.glAccounts}, which is usually synced from your ERP. If your organization has several [[entity|entities]], each one sees the shared accounts plus its own.',
+		long: 'Assigning each invoice, or each of its [[line-item|line items]], to a general-ledger account so the spend is booked to the right place in your accounts. FeohLedger suggests GL codes during [[extraction]] and fills them in automatically only when it is reasonably confident. You can correct the coding while you review, or re-code invoices in bulk.\n\nThe accounts come from your {ui:nav.glAccounts}, which is usually synced from your accounting system. If your organization has several [[entity|entities]], each one sees the shared accounts plus its own.',
 		aliases: ['GL code', 'account coding', 'general ledger account', 'cost coding', 'nominal code'],
 		related: ['line-item', 'erp-sync', 'entity', 'extraction']
 	},
@@ -116,7 +116,7 @@ export const GLOSSARY: GlossaryEntry[] = [
 	{
 		id: 'purchase-order',
 		category: 'matching',
-		long: "Your organization's formal order to a supplier, stating what you are buying, how many and at what price. A PO can come from an approved [[requisition]], from a [[contract]], or be synced from your ERP.\n\nWhen an invoice quotes a PO number, FeohLedger looks that PO up and compares the two, which is [[two-way-match|two-way matching]]. If your organization has several [[entity|entities]], the lookup stays inside the invoice's own entity, so two subsidiaries using the same PO numbers can never match each other's orders.",
+		long: "Your organization's formal order to a supplier, stating what you are buying, how many and at what price. A PO can come from an approved [[requisition]], from a [[contract]], or be synced from your accounting system.\n\nWhen an invoice quotes a PO number, FeohLedger looks that PO up and compares the two, which is [[two-way-match|two-way matching]]. If your organization has several [[entity|entities]], the lookup stays inside the invoice's own entity, so two subsidiaries using the same PO numbers can never match each other's orders.",
 		aliases: ['PO', 'order', 'purchase order number'],
 		related: ['two-way-match', 'goods-receipt', 'requisition', 'three-way-match']
 	},
@@ -169,7 +169,7 @@ export const GLOSSARY: GlossaryEntry[] = [
 	{
 		id: 'workflow',
 		category: 'approvals',
-		long: 'The route an invoice takes from arrival to done: [[extraction]], approval, export to your ERP, and completion. An admin designs workflows in {ui:nav.workflows}, including who approves (a picked approver, named approvers, an [[approval-chain]], or automatic approval) and the [[approval-threshold|approval thresholds]].\n\nEach invoice keeps a snapshot of the workflow as it was when the invoice arrived. Editing a workflow changes how *new* invoices are handled, never invoices already on their way. With several [[entity|entities]], each can have its own default workflow.',
+		long: 'The route an invoice takes from arrival to done: [[extraction]], approval, export to your accounting system, and completion. An admin designs workflows in {ui:nav.workflows}, including who approves (a picked approver, named approvers, an [[approval-chain]], or automatic approval) and the [[approval-threshold|approval thresholds]].\n\nEach invoice keeps a snapshot of the workflow as it was when the invoice arrived. Editing a workflow changes how *new* invoices are handled, never invoices already on their way. With several [[entity|entities]], each can have its own default workflow.',
 		aliases: ['approval workflow', 'routing', 'invoice workflow', 'workflow definition'],
 		related: ['approval-chain', 'approval-threshold', 'adaptive-workflow', 'workflow-experiment']
 	},
@@ -264,7 +264,7 @@ export const GLOSSARY: GlossaryEntry[] = [
 	{
 		id: 'record-only',
 		category: 'payments',
-		long: "A way of running FeohLedger where you pay suppliers yourself, from your own bank or ERP, and FeohLedger records each payment. It never sends money. An admin chooses it under {ui:org.payments.mode} on the Payments section of [[page:/organization|organization settings]].\n\nIn this mode **Execute** is not offered. Instead you use {ui:payments.recordOutside.action} on an invoice in the payment queue, or build a [[payment-run]], download its [[nacha-file]] and record the whole run as paid. The payment shows {ui:payments.provider.external} and its invoice moves to {ui:invoices.status.paid}, so [[bank-reconciliation]], 1099 totals and aging treat it like any other payment. Segregation of duties and [[payment-blocking-exception|payment-blocking exceptions]] still apply.\n\nAn organization that does send payments through FeohLedger can still record a single invoice it paid another way, such as by cheque.",
+		long: "A way of running FeohLedger where you pay suppliers yourself, from your own bank or accounting system, and FeohLedger records each payment. It never sends money. An admin chooses it under {ui:org.payments.mode} on the Payments section of [[page:/organization|organization settings]].\n\nIn this mode **Execute** is not offered. Instead you use {ui:payments.recordOutside.action} on an invoice in the payment queue, or build a [[payment-run]], download its [[nacha-file]] and record the whole run as paid. The payment shows {ui:payments.provider.external} and its invoice moves to {ui:invoices.status.paid}, so [[bank-reconciliation]], 1099 totals and aging treat it like any other payment. Segregation of duties and [[payment-blocking-exception|payment-blocking exceptions]] still apply.\n\nAn organization that does send payments through FeohLedger can still record a single invoice it paid another way, such as by cheque.",
 		aliases: ['paid outside', 'record payment', 'manual payment', 'external payment', 'no-rail', 'mark as paid'],
 		related: ['nacha-file', 'payment-run', 'bank-reconciliation', 'settlement']
 	},
@@ -352,7 +352,7 @@ export const GLOSSARY: GlossaryEntry[] = [
 	{
 		id: 'vendor',
 		category: 'vendors',
-		long: "A supplier you pay. A vendor record holds the name, contact details, tax ID, bank details, payment terms, tax classification and screening history, in {ui:nav.vendors}.\n\nVendors come from your ERP, are added by an admin or AP manager, or are created automatically when [[extraction]] finds an invoice from a supplier you don't have yet. Those automatic ones start unverified and can't be paid until someone reviews them, because a fake vendor is a classic fraud.",
+		long: "A supplier you pay. A vendor record holds the name, contact details, tax ID, bank details, payment terms, tax classification and screening history, in {ui:nav.vendors}.\n\nVendors come from your accounting system, are added by an admin or AP manager, or are created automatically when [[extraction]] finds an invoice from a supplier you don't have yet. Those automatic ones start unverified and can't be paid until someone reviews them, because a fake vendor is a classic fraud.",
 		aliases: ['supplier', 'payee', 'vendor master', 'creditor'],
 		related: ['bank-change-request', 'sanctions-screening', 'vendor-risk', 'supplier-portal']
 	},
@@ -479,7 +479,7 @@ export const GLOSSARY: GlossaryEntry[] = [
 	{
 		id: 'organization',
 		category: 'platform',
-		long: "Your company's own FeohLedger account, which the app also calls your *workspace*. It is reached at its own web address, where you sign in, and its data is held in its own separate database, apart from every other customer.\n\nAn admin manages its settings in {ui:nav.organization}: company details, [[reporting-currency]], ERP and payment connections, sign-in and single sign-on, branding and more. One organization can contain several [[entity|entities]]. One person can belong to several workspaces with the same sign-in, through a [[membership]] in each; see [[guide:work-in-several-workspaces|Work in more than one workspace]]. Every workspace has one [[workspace-owner|owner]].",
+		long: "Your company's own FeohLedger account, which the app also calls your *workspace*. It is reached at its own web address, where you sign in, and its data is held in its own separate database, apart from every other customer.\n\nAn admin manages its settings in {ui:nav.organization}: company details, [[reporting-currency]], accounting system and payment connections, sign-in and single sign-on, branding and more. One organization can contain several [[entity|entities]]. One person can belong to several workspaces with the same sign-in, through a [[membership]] in each; see [[guide:work-in-several-workspaces|Work in more than one workspace]]. Every workspace has one [[workspace-owner|owner]].",
 		aliases: ['tenant', 'account', 'company', 'workspace', 'workspace address', 'sign-in page'],
 		related: ['entity', 'membership', 'workspace-owner', 'role', 'reporting-currency', 'data-residency']
 	},
@@ -556,7 +556,7 @@ export const GLOSSARY: GlossaryEntry[] = [
 	{
 		id: 'erp-sync',
 		category: 'platform',
-		long: 'Keeping FeohLedger and your ERP (your main accounting system) in step. Approved invoices are sent to the ERP, showing {ui:invoices.status.sendingToErp}, {ui:invoices.status.sentToErp} and then {ui:invoices.status.postedInErp}. Payments are written back after they are made, and vendors, GL accounts and POs can be brought in from the ERP.\n\nWhich ERP you use, and how, is set by an admin. If a sync step fails, the invoice shows it so it can be retried rather than silently missed.',
+		long: 'Keeping FeohLedger and your accounting system (what the app sometimes calls your ERP) in step. Approved invoices are sent to it, showing {ui:invoices.status.sendingToErp}, {ui:invoices.status.sentToErp} and then {ui:invoices.status.postedInErp}. Payments are written back after they are made, and vendors, GL accounts and POs can be brought in from it.\n\nWhich accounting system you use, and how, is set by an admin. If a sync step fails, the invoice shows it so it can be retried rather than silently missed.',
 		aliases: ['ERP integration', 'ERP export', 'accounting sync', 'posting'],
 		related: ['gl-coding', 'purchase-order', 'workflow']
 	},

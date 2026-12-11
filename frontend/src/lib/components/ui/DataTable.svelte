@@ -180,6 +180,16 @@
 	table.fixed :global(td.actions) {
 		white-space: normal;
 	}
+	/* A badge wraps here too, onto a second line inside its one pill, so a
+	   status column is sized to the longest single WORD of any badge label in
+	   the six locales rather than the whole label — /invoices' Status column
+	   went from 270px (fr "COMPTABILISÉE DANS L'ERP" on one line) to 210px,
+	   which is what brings its Assigned To column into a 1280px window
+	   (decisions §773). Outside a fixed table `<Badge>` stays `nowrap`: a
+	   dashboard card or an inline badge is never width-constrained this way. */
+	table.fixed :global(td .badge) {
+		white-space: normal;
+	}
 	table.fixed :global(td.actions > *) {
 		margin-block: 2px;
 	}

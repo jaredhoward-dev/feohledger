@@ -121,7 +121,7 @@ const syspro: ErpProvider = { ...netsuite, key: 'syspro', label: 'SYSPRO', regio
 
 const merge: ErpProvider = {
 	key: 'merge_dev',
-	label: 'Other ERP via Merge.dev',
+	label: 'Other accounting system via Merge.dev',
 	regions: [],
 	auth: 'credentials',
 	docs_url: 'https://example.invalid/merge',
