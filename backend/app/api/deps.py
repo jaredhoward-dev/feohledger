@@ -5,7 +5,7 @@ import time
 import uuid
 from collections.abc import AsyncGenerator
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, datetime
 
 from fastapi import Depends, Header, HTTPException, Request, status
 from sqlalchemy import select, update
@@ -108,17 +108,37 @@ def create_access_token_with_jti(
     return jwt_hs256.encode(payload), payload["jti"]
 
 
-def create_vendor_access_token(vendor_user_id: uuid.UUID, vendor_id: uuid.UUID) -> str:
+def create_vendor_access_token(
+    vendor_user_id: uuid.UUID,
+    vendor_id: uuid.UUID,
+    *,
+    jti: str | None = None,
+    session_expires_at: int | None = None,
+    issued_at: int | None = None,
+) -> str:
     """Mint a supplier-portal JWT. `typ=vendor` is the gate that stops a vendor
-    JWT from resolving through `get_current_user` (and vice versa)."""
-    jti = str(uuid.uuid4())
-    expire = datetime.now(UTC) + timedelta(minutes=settings.access_token_expire_minutes)
+    JWT from resolving through `get_current_user` (and vice versa).
+
+    Carries the same session claims as an employee token (`sxp`, the absolute
+    deadline fixed at sign-in; `rat`, when this token was minted) so the portal
+    renews a session on the employee rules (`POST /api/portal/auth/session/renew`,
+    decisions §780): a renewal passes the session's ``jti`` and
+    ``session_expires_at`` back in and gets a token for the SAME session
+    expiring one idle window from now, never past the deadline. A supplier
+    session always takes the general limit: there is no SSO on the portal.
+    """
+    now = issued_at if issued_at is not None else int(time.time())
+    deadline = (
+        session_expires_at if session_expires_at is not None else now + absolute_session_seconds()
+    )
     payload = {
         "sub": str(vendor_user_id),
         "ven": str(vendor_id),
         "typ": "vendor",
-        "jti": jti,
-        "exp": expire,
+        "jti": jti or str(uuid.uuid4()),
+        "exp": min(now + int(settings.access_token_expire_minutes * 60), deadline),
+        "rat": now,
+        "sxp": deadline,
     }
     return jwt_hs256.encode(payload)
 

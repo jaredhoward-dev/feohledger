@@ -7,6 +7,7 @@ import { localizedApiError, oversizeUploadRefusal } from '#lib/api.ts';
 import type { ActionRefusal } from '#lib/api/actionVerdicts.ts';
 import { portalAcceptanceRefusal } from '#lib/api/acceptanceRefusal.ts';
 import { apiErrorCode } from '#lib/utils/apiError.ts';
+import { clockOffsetFor } from '#lib/utils/sessionClock.ts';
 import { getApiBase, getTenantSlug } from '#lib/tenant.ts';
 import { storageGet, storageRemove, storageSet } from '#lib/utils/safeStorage.ts';
 
@@ -14,7 +15,13 @@ import { storageGet, storageRemove, storageSet } from '#lib/utils/safeStorage.ts
 // `#lib/api.ts`. The supplier portal is served from the SAME hosts as the AP
 // app (including a tenant's vanity custom domain), so it must resolve its API
 // origin through the same owner rather than keeping a second spelling.
-const TOKEN_KEY = 'portal_auth_token';
+export const PORTAL_TOKEN_KEY = 'portal_auth_token';
+const TOKEN_KEY = PORTAL_TOKEN_KEY;
+/** The portal twin of `#lib/api.ts`'s `auth_token_clock`: local minus server
+ *  seconds measured as the stored token arrived, so the portal's session
+ *  keeper (`stores/portalSessionKeeper.svelte.ts`, decisions §780) times its
+ *  renewals and warnings on this machine's clock. */
+const TOKEN_CLOCK_KEY = 'portal_auth_token_clock';
 
 // Guarded like `#lib/api.ts`'s: blocked site storage reads as signed out
 // rather than throwing out of the portal layout's boot (decisions §514).
@@ -22,12 +29,25 @@ function getToken(): string | null {
 	return storageGet(TOKEN_KEY);
 }
 
+/** The stored supplier token, or `null` — for the session keeper only. */
+export function getPortalToken(): string | null {
+	return getToken();
+}
+
 export function setPortalToken(token: string) {
 	storageSet(TOKEN_KEY, token);
+	storageSet(TOKEN_CLOCK_KEY, String(clockOffsetFor(token, Date.now())));
 }
 
 export function clearPortalToken() {
 	storageRemove(TOKEN_KEY);
+	storageRemove(TOKEN_CLOCK_KEY);
+}
+
+/** Seconds the local clock runs ahead of the server's (0 when unknown). */
+export function getPortalTokenClockOffset(): number {
+	const raw = Number(storageGet(TOKEN_CLOCK_KEY));
+	return Number.isFinite(raw) ? raw : 0;
 }
 
 export function hasPortalToken(): boolean {

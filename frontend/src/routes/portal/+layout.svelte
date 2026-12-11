@@ -1,6 +1,8 @@
 <script lang="ts">
 	import { portalAuth } from '#lib/stores/portalAuth.svelte.ts';
 	import { portalBrand } from '#lib/stores/portalBrand.svelte.ts';
+	import { portalSessionKeeper } from '#lib/stores/portalSessionKeeper.svelte.ts';
+	import SessionExpiryDialog from '#lib/components/layout/SessionExpiryDialog.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
 	import LegalAcceptStep from '#lib/components/layout/LegalAcceptStep.svelte';
 	import { page } from '$app/state';
@@ -78,6 +80,18 @@
 					? page.url.searchParams.get('next')
 					: `${path}${page.url.search}`;
 			goto(withPortalNext('/portal/change-password', next));
+		}
+	});
+
+	// Keep the supplier's session alive while they work, warn before it ends,
+	// and end it on this page when it has (decisions §780): the employee
+	// keeper over the portal's token and `POST /api/portal/auth/session/renew`.
+	// The root layout's employee keeper never runs on `/portal`.
+	$effect(() => {
+		if (hasTenant === true && portalAuth.loggedIn) {
+			portalSessionKeeper.start();
+		} else {
+			portalSessionKeeper.stop();
 		}
 	});
 
@@ -279,6 +293,9 @@
 		</footer>
 	</div>
 {/if}
+
+<!-- The warning before the supplier's session ends (`stores/portalSessionKeeper.svelte.ts`). -->
+<SessionExpiryDialog keeper={portalSessionKeeper} onSignOut={handleLogout} />
 
 <style>
 	.no-tenant {
