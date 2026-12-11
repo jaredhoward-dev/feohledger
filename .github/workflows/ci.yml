@@ -73,6 +73,8 @@ jobs:
               - 'frontend/**'
               - 'scripts/playwright_flaky_report.mjs'
               - 'scripts/playwright_flaky_report.test.mjs'
+              - 'scripts/e2e_shards.mjs'
+              - 'scripts/e2e_shards.test.mjs'
               - 'package.json'
               - 'pnpm-lock.yaml'
               - '.github/workflows/ci.yml'
@@ -91,6 +93,8 @@ jobs:
               # The CI reporter tests-e2e/playwright.config.ts loads (flaky tests
               # fail the run and are annotated, #800 C3).
               - 'scripts/playwright_flaky_report.mjs'
+              # Picks each shard's spec files (tests-e2e/shards.json, §781).
+              - 'scripts/e2e_shards.mjs'
               - 'package.json'
               - 'pnpm-lock.yaml'
               - '.github/workflows/ci.yml'
@@ -560,6 +564,17 @@ jobs:
       - name: Root package.json scripts resolve
         working-directory: .
         run: node scripts/check_root_scripts.mjs
+
+      # Every spec file the e2e config collects is in exactly one of the 14
+      # shards, tests-e2e/shards.json has no stale entry, and it is exactly what
+      # `pnpm gen:e2e-shards` packs from tests-e2e/shard-durations.json
+      # (docs/decisions.md §781). Lists the suite (`playwright test --list`),
+      # runs nothing. Its tests first, as with the guards above.
+      - name: The e2e shard map matches the suite
+        working-directory: .
+        run: |
+          node --test scripts/e2e_shards.test.mjs
+          node scripts/e2e_shards.mjs check
 
       # The reporter every Playwright job loads on CI (tests-e2e/playwright.config.ts)
       # to annotate and summarise flaky tests (#800 C3). Its tests run here, not in
@@ -1134,30 +1149,35 @@ jobs:
           # math; the short version: shards do the parallelism,
           # workers do not.
           PLAYWRIGHT_WORKERS: "1"
-          # How much of the suite each shard takes. `--shard=N/14` cuts the
-          # file list (one test group per spec file under `fullyParallel:
-          # false`), in path order, into 14 CONTIGUOUS slices holding equal
-          # numbers of tests (playwright 1.65.1, `filterForShard` in
-          # lib/runner/index.js) — equal counts, not equal time. Path order
-          # puts `a11y/` and `admin/` first, and an axe scan costs several
-          # ordinary tests, so on run 48726568964 (main, 2026-12-11) the
-          # Playwright step ranged from 160 s (shard 6) to 390 s (shard 1)
-          # against a 251 s mean: shard 1 alone set the e2e wall time, 2.3
-          # minutes past the mean. These colon-separated weights (the only
-          # knob the runner offers) size each slice in proportion, first
-          # order: round(10000 / that run's seconds for the shard), so a
-          # slow region gets fewer tests and a fast one more. Expected:
-          # every shard near the 251 s mean, so the slowest shard — and the
-          # CI gate — finishes about 2 minutes earlier. The boundaries move
-          # when weights change, exactly as they move whenever a spec file is
-          # added, so a test that only passed because of its neighbour shows
-          # up here as the bug it is, not as a reason to revert. Refit the
-          # list from the Playwright step's durations whenever one shard
-          # drifts past about 1.5× the mean; it must hold 14 numbers.
-          PWTEST_SHARD_WEIGHTS: "26:47:31:41:45:63:40:32:50:45:42:44:44:36"
-        # Inline the Playwright invocation rather than calling
-        # `pnpm test:e2e` so the `--shard=N/14` flag flows through.
-        run: pnpm exec playwright test --config=tests-e2e/playwright.config.ts --shard=${{ matrix.shard }}/14
+          # Per-spec timings for the next refit of tests-e2e/shards.json,
+          # uploaded below whatever the outcome. The config adds the json
+          # reporter only when this is set.
+          PLAYWRIGHT_JSON_OUTPUT_FILE: ${{ github.workspace }}/frontend/e2e-durations/shard-${{ matrix.shard }}.json
+          SHARD: ${{ matrix.shard }}
+        # Which spec files this shard runs comes from the committed map
+        # tests-e2e/shards.json, packed longest-first from measured per-file
+        # seconds (scripts/e2e_shards.mjs; docs/decisions.md §781, which
+        # replaced §775's PWTEST_SHARD_WEIGHTS). `args` prints one anchored
+        # file filter per spec (a spec no run has timed yet goes to the
+        # lightest shard); the assignment and the empty check keep a failed
+        # lookup from running the whole suite. A spec that fails only in its
+        # new neighbourhood after a refit is an ordering bug to fix, not a
+        # reason to revert the map (tests-e2e/README.md § CI).
+        run: |
+          specs="$(node ../scripts/e2e_shards.mjs args "$SHARD")"
+          [ -n "$specs" ] || { echo "::error::shard $SHARD has no spec files"; exit 1; }
+          mapfile -t spec_args <<<"$specs"
+          pnpm exec playwright test --config=tests-e2e/playwright.config.ts "${spec_args[@]}"
+
+      - name: Upload per-spec durations
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          # `pnpm gen:e2e-shards refit --from-reports <dir>` reads all 14.
+          name: e2e-durations-shard-${{ matrix.shard }}
+          path: frontend/e2e-durations
+          if-no-files-found: warn
+          retention-days: 30
 
       - name: Upload Playwright report on failure
         if: failure()

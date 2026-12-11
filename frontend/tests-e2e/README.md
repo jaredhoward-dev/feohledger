@@ -7,7 +7,8 @@ Playwright end-to-end tests for the frontend.
 Two modes:
 
 **CI: 14 shards × 1 worker.** `.github/workflows/ci.yml` fans the
-suite out across 14 GitHub runners via Playwright's `--shard=N/14`.
+suite out across 14 GitHub runners, each running the spec files the
+committed map `shards.json` gives it (§ CI → How the 14 shards are cut).
 Each shard is its own job with its own Postgres + Redis + seeded
 backend (1 tenant: `e2e1`). Inside a shard, `workers=1` means the
 shard's slice of the suite runs sequentially — no within-shard
@@ -792,8 +793,8 @@ domain. In the 14 shards the suite skips, as `erp/` does.
 ## CI
 
 `.github/workflows/ci.yml`'s `e2e` job runs the same flow on every
-push/PR to main, **sharded across 14 parallel GitHub runners** via
-Playwright's `--shard=N/14` flag. Each shard:
+push/PR to main, **sharded across 14 parallel GitHub runners**, each
+running the spec files `shards.json` assigns it. Each shard:
 
 - pgvector (Postgres 16) + Redis 7 as services (per-shard, isolated), on
   the digest-pinned refs the `compose-images` job reads from
@@ -813,7 +814,10 @@ Playwright's `--shard=N/14` flag. Each shard:
   the `~/.cache/ms-playwright` cache) →
   `pnpm exec playwright install-deps chromium` as a **separate, bounded,
   non-blocking** step (see *Why the font deps are best-effort* below)
-- `PLAYWRIGHT_WORKERS=1 PWTEST_SHARD_WEIGHTS=… pnpm exec playwright test --config=… --shard=${{ matrix.shard }}/14`
+- `PLAYWRIGHT_WORKERS=1 pnpm exec playwright test --config=… <shard N's files>`,
+  the files from `node ../scripts/e2e_shards.mjs args N`
+- `e2e-durations-shard-${N}`: the shard's JSON report of per-test times,
+  uploaded whatever the outcome, for the next refit
 - Playwright report + backend log uploaded as
   `playwright-report-shard-${N}` / `backend-log-shard-${N}` on failure
 
@@ -843,27 +847,56 @@ processes spread across 14 separate runner VMs. `fail-fast: false`
 keeps the other shards going when one fails, so a flake in shard 2
 doesn't hide a real regression in shard 4.
 
-### How the 14 slices are cut
+### How the 14 shards are cut
 
-`--shard=N/14` does not pick files at random or round-robin. Playwright
-(1.65.1, `filterForShard` in `lib/runner/index.js`) lists the test groups —
-one per spec file per project under `fullyParallel: false` — in path order
-and cuts that list into 14 **contiguous** slices holding equal numbers of
-tests. Equal counts, not equal time: path order puts `a11y/` and `admin/`
-first, and an axe scan costs several ordinary tests, so on main run
-48726568964 the Playwright step took 160 s on shard 6 and 390 s on shard 1
-against a 251 s mean, and shard 1 alone set the e2e wall time.
+Each shard runs a fixed list of spec files from **`shards.json`**, a
+committed map of spec file → shard (1–14), written by `pnpm gen:e2e-shards`
+(`scripts/e2e_shards.mjs`; docs/decisions.md §781). The generator packs the
+measured seconds per file in **`shard-durations.json`** greedily, longest
+first (ties in path order), each file onto the shard with the least time so
+far. The map also records the predicted seconds per shard. A shard's Run
+step passes its files to Playwright as anchored file filters
+(`e2e_shards.mjs args N`); the Frontend job's **`pnpm check:e2e-shards`**
+fails if a collected spec is in no shard or two, if the map names a file the
+config no longer collects, if an id is outside 1–14, or if the map differs
+from what the generator packs from the committed durations.
 
-The runner's one knob is `PWTEST_SHARD_WEIGHTS`, colon-separated
-non-negative numbers, one per shard, that size each slice in proportion.
-`ci.yml`'s Run step sets it to `round(10000 / seconds)` from that run, so a
-slow region takes fewer tests and a fast one more. It is first order (the
-boundaries move, so a slice inherits part of its neighbour's cost) and it
-drifts as spec files are added, the way every slice already did; refit the
-list from the Playwright step's durations when one shard passes about 1.5×
-the mean. Anything that moves a file between shards — a new spec, a new
-weight — also changes which specs share a tenant, so a spec that only
-passed after a particular neighbour shows up as the ordering bug it is.
+**Adding a spec never fails the guard.** A spec with no measured duration is
+not in the map. At run time `args` puts it on the lightest shard at the
+median file weight, and no other file moves. The next refit measures it.
+
+**Refit** when the shards drift apart (one past ~1.5× the mean) or after
+many new specs:
+
+```bash
+gh run download <green run id> -p 'e2e-durations-shard-*' -D ~/.cache/e2e-durations
+pnpm gen:e2e-shards refit --from-reports ~/.cache/e2e-durations   # rewrites both JSON files
+pnpm check:e2e-shards
+```
+
+After removing a spec, `pnpm gen:e2e-shards` alone drops it and repacks.
+`refit --from-logs <dir>` reads `gh run view --job <id> --log` output
+instead; it is how the first baseline was taken.
+
+**A refit moves files between shards, so it changes which specs share a
+tenant.** A spec that fails only in its new neighbourhood is an ordering
+bug, and the fix belongs in that spec. Do not revert the map to avoid it.
+`docs/known-issues.md` has two such cases from earlier boundary moves.
+
+The floor is the longest single file: `reactivity/layout-stability.spec.ts`
+measured 268 s, alone on its shard, against ~233 s for the other 13.
+Splitting that file is the next lever.
+
+History. Until §781 the shards were Playwright's `--shard=N/14`, which
+lists the test groups (one per spec file per project under
+`fullyParallel: false`) in path order and cuts them into 14 **contiguous**
+slices of equal test counts, not equal time (1.65.1, `filterForShard`). On
+main run 48726568964 that meant 160 s on shard 6 and 390 s on shard 1
+against a 251 s mean. §775 then set `PWTEST_SHARD_WEIGHTS` (an undocumented
+runner internal sizing each slice) to `round(10000 / seconds)` per shard.
+Being first order, it still spread run 48830601156 from 3.8 to 11.2
+minutes a shard job, with shards 11 and 13 at about 1.6× the mean; packing
+whole files by measured time replaced it.
 
 Wall-clock per shard is the per-shard stack (backend deps, MinIO, seed,
 browser: 2–3 min) plus its slice of specs; the frontend build itself is
