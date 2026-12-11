@@ -117,11 +117,12 @@ def test_no_other_workflow_runs_on_pull_requests():
 
 # --- the e2e shard split and the nightly live contract check ---------------
 #
-# Two settings a reader cannot check by eye. Each e2e shard must take its spec
-# files from the committed map for its own matrix shard, or a failed lookup
-# runs the whole suite on every shard (decisions §781). The nightly workflow must pass `--require-real`, or a
-# missing key resolves platform extraction to the `mock` adapter and the check
-# passes on fabricated fields, the one outcome it exists to refuse (§776).
+# Two settings a reader cannot check by eye. Each e2e shard must take its
+# spec files from the committed map for its own matrix shard, or a failed
+# lookup runs the whole suite on every shard (decisions §781). The nightly
+# workflow must pass `--require-real`, or a missing key resolves platform
+# extraction to the `mock` adapter and the check passes on fabricated fields,
+# the one outcome it exists to refuse (§776).
 
 
 def _e2e_job(ci: dict) -> dict:
