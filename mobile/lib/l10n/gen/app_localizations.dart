@@ -5809,13 +5809,13 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionErpPaymentWritebackFailed.
   ///
   /// In en, this message translates to:
-  /// **'{erp} did not record this invoice\'s payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry recording in accounting system on the payment\'s run in Payments.'**
+  /// **'{erp} did not record this invoice\'s payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use “Retry recording in accounting system” on the payment\'s run in Payments.'**
   String exceptionDescriptionErpPaymentWritebackFailed(String erp);
 
   /// No description provided for @exceptionDescriptionErpPaymentWritebackFailedUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP did not record this invoice\'s payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use Retry recording in accounting system on the payment\'s run in Payments.'**
+  /// **'Your ERP did not record this invoice\'s payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use “Retry recording in accounting system” on the payment\'s run in Payments.'**
   String get exceptionDescriptionErpPaymentWritebackFailedUnnamed;
 
   /// No description provided for @exceptionDescriptionErpPaymentWritebackUnconfirmed.
@@ -5929,7 +5929,7 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionErpSyncBackFailed.
   ///
   /// In en, this message translates to:
-  /// **'This invoice\'s payment settled, but FeohLedger could not finish recording it, so the invoice has not moved to Paid although the money has gone. Nothing retries this automatically: use Retry recording in accounting system on the payment\'s run in Payments.'**
+  /// **'This invoice\'s payment settled, but FeohLedger could not finish recording it, so the invoice has not moved to Paid although the money has gone. Nothing retries this automatically: use “Retry recording in accounting system” on the payment\'s run in Payments.'**
   String get exceptionDescriptionErpSyncBackFailed;
 
   /// No description provided for @exceptionDescriptionExtractionFailed.
