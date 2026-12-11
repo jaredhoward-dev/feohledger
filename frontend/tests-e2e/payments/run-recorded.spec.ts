@@ -21,10 +21,11 @@ type TenantCreds = Parameters<typeof signInAndWait>[1];
  */
 
 const RUNS_LIST_PATH = '/api/payments/runs/';
-const RUN_A = 'f777ed00-0000-4000-8000-0000000000a1';
-const RUN_B = 'f777ed00-0000-4000-8000-0000000000b2';
-const RUN_C = 'f777ed00-0000-4000-8000-0000000000c3';
-const RUN_D = 'f777ed00-0000-4000-8000-0000000000d4';
+// The row prints the id's first 8 characters, so the four must differ THERE.
+const RUN_A = 'a1f777ed-0000-4000-8000-000000000001';
+const RUN_B = 'b2f777ed-0000-4000-8000-000000000002';
+const RUN_C = 'c3f777ed-0000-4000-8000-000000000003';
+const RUN_D = 'd4f777ed-0000-4000-8000-000000000004';
 
 /** `recorded` is `null` for a tenant with no accounting system configured;
  *  `recordable` is the settled payments FeohLedger itself made. */
@@ -194,8 +195,9 @@ test.describe('/payments History — the Date column is the paid day', () => {
 		// Terminal, unpaid: the created day with a neutral qualifier — never
 		// the failure day as a paid day, never "not yet paid".
 		const failedRow = page.locator('table tbody tr', { hasText: 'DATE-c3' });
-		await expect(failedRow.getByTestId('payment-date')).toContainText('1');
-		await expect(failedRow.getByTestId('payment-date')).not.toContainText('20');
+		// Its created day, not the day it failed (the year contains "20" too).
+		await expect(failedRow.getByTestId('payment-date')).toContainText('Jun 1, 2026');
+		await expect(failedRow.getByTestId('payment-date')).not.toContainText('Jun 20');
 		await expect(failedRow.getByTestId('payment-created-on')).toHaveText('Created');
 		const cancelledRow = page.locator('table tbody tr', { hasText: 'DATE-d4' });
 		await expect(cancelledRow.getByTestId('payment-created-on')).toHaveText('Created');
