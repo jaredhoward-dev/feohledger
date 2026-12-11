@@ -13,7 +13,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import case, exists, func, not_, or_, select, true
+from sqlalchemy import case, exists, func, literal, not_, or_, select, true
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -474,8 +474,16 @@ PAYMENT_SORTABLE_COLUMNS: dict[str, object] = {
     # STATUS, not on `completed_at` being set: failed, refused, voided and
     # card-minted legs carry a `completed_at` too (`models/payment.py`), and
     # none of those is a paid day. One expression, so header, cell and sort agree.
+    # The status is rendered INLINE (`literal_execute`), not sent as a bind
+    # parameter: `ix_payments_date_id` (migration 0180) indexes the expression
+    # with the constant, and a parameter only matches it in a custom plan —
+    # once Postgres switches a prepared statement to its generic plan, `$1`
+    # no longer equals `'completed'` and the page falls back to a full sort.
     "date": case(
-        (Payment.status == PaymentStatus.completed.value, Payment.completed_at),
+        (
+            Payment.status == literal(PaymentStatus.completed.value, literal_execute=True),
+            Payment.completed_at,
+        ),
         else_=Payment.created_at,
     ),
     "amount": Payment.amount,

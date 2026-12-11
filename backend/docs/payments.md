@@ -175,7 +175,7 @@ All payments across all methods in one table.
 | Amount | Payment amount |
 | Status | pending / processing / completed / failed / cancelled |
 | Reference | Check number, wire ref, ACH trace, or card last-4 |
-| Date | The day the payment was **paid** (`completed_at`) once settled; for one still in flight, the day it was created, marked "Created, not yet paid". Sorts on the same fact: `sort=date` is `COALESCE(completed_at, created_at)` in `PAYMENT_SORTABLE_COLUMNS` (decisions §777) |
+| Date | The day the payment was **paid** (`completed_at`) once settled; for one still in flight, the day it was created, marked "Created, not yet paid". Sorts on the same fact: `sort=date` is `CASE WHEN status = 'completed' THEN completed_at ELSE created_at END` in `PAYMENT_SORTABLE_COLUMNS` (decisions §777), served by the expression index `ix_payments_date_id` (`… DESC, id DESC`, migration 0180 + the model's `Index`, so the default page is an index scan). The `'completed'` constant is rendered into the SQL, not bound as a parameter, so the index matches in a prepared statement's generic plan too. The tab's default request is `sort=date&order=desc`; the header's × returns to it; `sort=created_at` is still accepted for an old bookmark |
 
 Search and status filter chips available on this tab.
 

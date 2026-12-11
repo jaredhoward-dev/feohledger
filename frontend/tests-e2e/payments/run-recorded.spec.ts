@@ -203,7 +203,8 @@ test.describe('/payments History — the Date column is the paid day', () => {
 		await expect(cancelledRow.getByTestId('payment-created-on')).toHaveText('Created');
 
 		// The header names the fact it sorts on, and the sort key it sends is
-		// the backend's `date` (COALESCE(completed_at, created_at)).
+		// the backend's `date` (a CASE on the status: a completed payment's
+		// `completed_at`, else `created_at` — decisions §777).
 		const header = page.getByRole('columnheader', { name: /^Date/ });
 		await expect(header).toBeVisible();
 		// Clicking the already-descending header flips it ascending — still `date`.
@@ -215,5 +216,87 @@ test.describe('/payments History — the Date column is the paid day', () => {
 		await sorted;
 		expect(sortSeen).toBe('date');
 		await expect(page).toHaveURL(/sort=date&order=asc/);
+	});
+
+	test('the × on the Date header returns to newest paid first, never to an unsorted list', async ({
+		page
+	}) => {
+		const sortsSent: string[] = [];
+		await page.route(
+			(url) => url.pathname === '/api/payments' || url.pathname === '/api/payments/',
+			(route) => {
+				const q = new URL(route.request().url()).searchParams;
+				sortsSent.push(`${q.get('sort')}:${q.get('order')}`);
+				return json(route, {
+					items: [payment('a1', 'completed', '2026-06-15T00:00:00Z')],
+					total: 1,
+					page: 1,
+					page_size: 20
+				});
+			}
+		);
+		await page.route(
+			(url) => url.pathname === '/api/payments/counts',
+			(route) => json(route, { total: 1, by_status: { completed: 1 } })
+		);
+		// A shared link holding the flipped order: the header reads it back,
+		// and with the Date column active its × is offered.
+		await page.goto('/payments?tab=history&sort=date&order=asc');
+		await expect.poll(() => sortsSent.length).toBeGreaterThan(0);
+		expect(sortsSent[0]).toBe('date:asc');
+		const header = page.getByRole('columnheader', { name: /^Date/ });
+		await expect(header).toHaveAttribute('aria-sort', 'ascending');
+
+		// × is the tab's DEFAULT, not "no sort": the request carries
+		// `sort=date&order=desc` again and the URL says so, so a reload or the
+		// back button lands on the same order.
+		await header.getByRole('button', { name: 'Clear sort by Date', exact: true }).click();
+		await expect.poll(() => sortsSent.at(-1)).toBe('date:desc');
+		await expect(page).toHaveURL(/sort=date&order=desc/);
+		await expect(header).toHaveAttribute('aria-sort', 'descending');
+		// The default order is still an active sort on the Date column, so its ×
+		// stays offered (the page never asks for an unsorted list).
+		await expect(header.getByRole('button', { name: 'Clear sort by Date', exact: true })).toBeVisible();
+	});
+
+	test('an old ?sort=created_at bookmark still loads by created day, and no header claims it', async ({
+		page
+	}) => {
+		const sortsSent: string[] = [];
+		await page.route(
+			(url) => url.pathname === '/api/payments' || url.pathname === '/api/payments/',
+			(route) => {
+				const q = new URL(route.request().url()).searchParams;
+				sortsSent.push(`${q.get('sort')}:${q.get('order')}`);
+				return json(route, {
+					items: [payment('a1', 'completed', '2026-06-15T00:00:00Z')],
+					total: 1,
+					page: 1,
+					page_size: 20
+				});
+			}
+		);
+		await page.route(
+			(url) => url.pathname === '/api/payments/counts',
+			(route) => json(route, { total: 1, by_status: { completed: 1 } })
+		);
+		// `created_at` is accepted for a bookmark saved before the Date column
+		// (decisions §777): the very first request sends it unchanged, rather
+		// than silently re-sorting the reader's link.
+		await page.goto('/payments?tab=history&sort=created_at&order=desc');
+		await expect.poll(() => sortsSent.length).toBeGreaterThan(0);
+		expect(sortsSent[0]).toBe('created_at:desc');
+		await expect(page).toHaveURL(/sort=created_at&order=desc/);
+		// No column renders `created_at`, so no header may claim the order: the
+		// Date header is inactive and offers no ×.
+		const header = page.getByRole('columnheader', { name: /^Date/ });
+		await expect(header).toHaveAttribute('aria-sort', 'none');
+		await expect(header.getByRole('button', { name: /^Clear sort/ })).toHaveCount(0);
+		for (const field of ['Method', 'Amount', 'Status']) {
+			await expect(page.getByRole('columnheader', { name: new RegExp(`^${field}`) })).toHaveAttribute(
+				'aria-sort',
+				'none'
+			);
+		}
 	});
 });
