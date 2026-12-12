@@ -446,9 +446,11 @@ def _render_run_notice(
     return RenderedNotification(title=title, body_text=body, body_html=_html(body))
 
 
-def render_open_runs_link(url: str, brand, *, locale: str | None = None) -> tuple[str, str]:
-    """The (plaintext, html) "Open payment runs" block a payment-run email ends
-    with — the run counterpart of :func:`render_open_invoice_link`."""
+def render_open_run_link(url: str, brand, *, locale: str | None = None) -> tuple[str, str]:
+    """The (plaintext, html) "Open payment run" block a payment-run email ends
+    with — the run counterpart of :func:`render_open_invoice_link`. ``url``
+    opens the one run (its dialog over the Runs tab, decisions §691), so the
+    wording is singular in every locale."""
     from app.services.email_adapters.email_catalogue import translate
     from app.services.email_adapters.layout import email_button
 
