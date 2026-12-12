@@ -108,7 +108,11 @@
 		spansSeveralRails,
 		type QueueErpReportedPayment
 	} from '#lib/types/erpReport.ts';
-	import { codedRefusalText } from '#lib/api/codedRefusals.ts';
+	// The shell-loaded registry's reader, not the registry itself: a static
+	// import of `codedRefusals.ts` bundles all of it into this route again
+	// (web-bundle-budget.yml, 2026-12-12 entry). `null` until it lands, and
+	// it is `$state`, so the row re-renders in the reader's language then.
+	import { codedRefusalText } from '#lib/api/refusalRegistry.svelte.ts';
 	import RecordPaymentFields from '#lib/components/payments/RecordPaymentFields.svelte';
 	import ErpPaymentSplit from '#lib/components/payments/ErpPaymentSplit.svelte';
 	import {

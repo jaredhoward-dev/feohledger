@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { tick, type Component } from 'svelte';
-	import { WORKSPACE_NAME_INVALID } from '#lib/api/codedRefusals.ts';
+	import { WORKSPACE_NAME_INVALID } from '#lib/api/refusalCodes.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import { page } from '$app/state';
 	import { api, ApiError } from '#lib/api.ts';
@@ -41,9 +41,7 @@
 	import { errorMessage } from '#lib/utils/apiError.ts';
 	import { setupStepDone, setupStepHref, type SetupStepId } from '#lib/utils/onboarding.ts';
 	import type { OnboardingResponse } from '#lib/types/analytics.ts';
-	import ErpConnectionPanel from '#lib/components/organization/ErpConnectionPanel.svelte';
 	import LineTotalCheckPanel from '#lib/components/organization/LineTotalCheckPanel.svelte';
-	import MatchRulesPanel from '#lib/components/organization/MatchRulesPanel.svelte';
 	import AgentAutonomyPanel from '#lib/components/organization/AgentAutonomyPanel.svelte';
 	import CompanyProfilePanel from '#lib/components/organization/CompanyProfilePanel.svelte';
 	import EmailIntakePanel from '#lib/components/organization/EmailIntakePanel.svelte';
@@ -2173,16 +2171,20 @@
 					{#if creds?.paused_blocks?.includes('erp')}
 						{#if PausedMarker}<PausedMarker testId="paused-marker-credential" />{/if}
 					{/if}
-					<ErpConnectionPanel
-						stored={org?.settings.erp}
-						{readOnly}
-						{userLoaded}
-						entitled={erpEntitled}
-						mergeEntitled={erpMergeEntitled}
-						onsaved={(data) => {
-							if (org) org = { ...org, settings: data.settings as unknown as OrgSettings };
-						}}
-					/>
+					<!-- Lazy: the route's largest panel, kept off its budgeted static
+					     weight (web-bundle-budget.yml, 2026-12-12 entry). -->
+					{#await import('#lib/components/organization/ErpConnectionPanel.svelte') then { default: Panel }}
+						<Panel
+							stored={org?.settings.erp}
+							{readOnly}
+							{userLoaded}
+							entitled={erpEntitled}
+							mergeEntitled={erpMergeEntitled}
+							onsaved={(data) => {
+								if (org) org = { ...org, settings: data.settings as unknown as OrgSettings };
+							}}
+						/>
+					{/await}
 				{/if}
 
 				{#if section === 'commerce'}
@@ -2295,7 +2297,9 @@
 				{/if}
 
 				{#if section === 'match-rules'}
-					<MatchRulesPanel {readOnly} {userLoaded} />
+					{#await import('#lib/components/organization/MatchRulesPanel.svelte') then { default: Panel }}
+						<Panel {readOnly} {userLoaded} />
+					{/await}
 				{/if}
 
 				{#if section === 'line-total-check'}

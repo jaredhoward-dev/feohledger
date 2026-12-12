@@ -37,3 +37,10 @@ export const SIGNUP_EMAIL_HAS_WORKSPACE = 'signup_email_has_workspace';
 /** `POST /api/invoices/{id}/complete` refused for blank required fields
  *  (`backend/app/api/workflow.py::INVOICE_REQUIRED_FIELDS_MISSING`). */
 export const INVOICE_REQUIRED_FIELDS_MISSING = 'invoice_required_fields_missing';
+
+/**
+ * A workspace name the backend's rule refused (`services/workspace_names.py`,
+ * decisions §808): signup, the organization settings page and partner
+ * provisioning each put it on their name field.
+ */
+export const WORKSPACE_NAME_INVALID = 'workspace_name_invalid';

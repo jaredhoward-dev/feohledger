@@ -14,7 +14,7 @@
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import { tick } from 'svelte';
 	import { ApiError } from '#lib/api.ts';
-	import { WORKSPACE_NAME_INVALID } from '#lib/api/codedRefusals.ts';
+	import { WORKSPACE_NAME_INVALID } from '#lib/api/refusalCodes.ts';
 	import { planCodeLabel } from '#lib/types/planFeatures.ts';
 	import { ROLE_LABEL_KEYS, roleLabelKey } from '#lib/types/admin.ts';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
