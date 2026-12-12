@@ -165,3 +165,158 @@ def test_every_owner_model_email_runs_its_names_through_the_filter():
     ]
     for message in messages:
         _assert_email_clean(message)
+
+
+# --- Every mail that names a workspace to someone outside it (decisions §808) ---
+
+from types import SimpleNamespace  # noqa: E402
+
+from app.services.email_text import (  # noqa: E402
+    EmailName,
+    as_email_name,
+    org_name_for_email,
+    workspace_label_for_email,
+)
+
+
+def _assert_whole_email_clean(subject: str, body: str) -> None:
+    """Stricter than the first-line check: the hostile name appears nowhere
+    as markup, a link, an extra header line or a live domain."""
+    _clean(subject)
+    assert "\r" not in body
+    assert "<" not in body and ">" not in body
+    assert "evil.test" not in body
+    assert not any(line.startswith("Bcc:") for line in body.split("\n"))
+
+
+def test_an_email_name_is_only_made_by_the_filter_and_passes_through_unchanged():
+    filtered = name_for_email(HOSTILE)
+    assert isinstance(filtered, EmailName)
+    assert as_email_name(filtered) is filtered
+    raw = as_email_name(HOSTILE)
+    assert isinstance(raw, EmailName) and raw == filtered
+    assert as_email_name("", fallback="your customer") == "your customer"
+
+
+def test_the_workspace_label_carries_the_address_nobody_but_us_chose():
+    assert (
+        workspace_label_for_email("Acme", "https://acme.feohledger.example")
+        == "Acme (acme.feohledger.example)"
+    )
+    assert workspace_label_for_email("Acme", None) == "Acme"
+    assert workspace_label_for_email("", "https://acme.example") == "acme.example"
+    # A host that is not plain ASCII DNS is not printed.
+    assert workspace_label_for_email("Acme", "https://ev il‮.example") == "Acme"
+    label = workspace_label_for_email(HOSTILE, "https://acme.example")
+    _clean(label.replace("(acme.example)", ""))
+
+
+def test_org_name_for_email_prefers_the_company_name_and_filters_it():
+    org = SimpleNamespace(name="acme", settings={"company": {"name": HOSTILE}})
+    _clean(org_name_for_email(org))
+    assert org_name_for_email(SimpleNamespace(name="Acme Ltd", settings=None)) == "Acme Ltd"
+    assert org_name_for_email(SimpleNamespace(name="", settings={})) == "your customer"
+
+
+def _hostile_org():
+    return SimpleNamespace(name=HOSTILE, slug="acme", settings={"company": {"name": HOSTILE}})
+
+
+def test_the_supplier_portal_invitation_and_reset_notice_filter_and_address_the_name():
+    from app.api.vendors import portal_invitation_email, portal_reset_notice_email
+
+    for build in (portal_invitation_email, portal_reset_notice_email):
+        message = build(
+            to="s@example.test",
+            full_name=HOSTILE,
+            org=_hostile_org(),
+            vendor_name=HOSTILE,
+            link="https://acme.app.test/portal/set?t=x",
+            portal_url="https://acme.app.test/portal",
+        )
+        _assert_whole_email_clean(message.subject, message.body_text)
+        # The address the supplier can trust sits beside the typed name.
+        assert "acme." in message.subject and ")" in message.subject
+
+
+def test_the_supplier_portal_password_reset_filters_and_addresses_the_name():
+    from app.api.portal_auth import portal_reset_email
+
+    message = portal_reset_email(
+        to="s@example.test",
+        full_name=HOSTILE,
+        org_name=HOSTILE,
+        base_url="https://acme.app.test",
+        reset_url="https://acme.app.test/portal/reset?t=x",
+    )
+    _assert_whole_email_clean(message.subject, message.body_text)
+    assert "(acme.app.test)" in message.subject
+
+
+def test_the_subprocessor_notice_filters_the_workspace_and_recipient_names():
+    from datetime import date
+
+    from app.services import subprocessor_notices as sn
+    from app.services.subprocessor_changelog import ChangelogEntry
+
+    entry = ChangelogEntry(
+        id="2026-12-12-tname",
+        published_on=date(2026, 12, 12),
+        change="ExampleCo is added to § 2 for invoice extraction.",
+        notice=True,
+        effective_on=date(2027, 1, 20),
+        urgent_reason=None,
+    )
+    subject, body = sn.render_notice(
+        entry, org_name=HOSTILE, recipient_name=HOSTILE, sent_on=date(2026, 12, 12)
+    )
+    _assert_whole_email_clean(subject, body)
+
+
+class _Rows:
+    def __init__(self, rows):
+        self._rows = rows
+
+    def all(self):
+        return self._rows
+
+
+class _FakeDb:
+    async def execute(self, _stmt):
+        return _Rows([("s@example.test", "en")])
+
+
+async def test_the_vendor_notices_filter_the_customer_name(monkeypatch):
+    from app.services import vendor_notifications as vn
+
+    queued: list = []
+    sent: list = []
+    monkeypatch.setattr(vn, "enqueue_post_commit", lambda db, fn, name: queued.append(fn))
+
+    async def _capture(to, subject, body_text, body_html, *, event_type, brand=None):
+        sent.append((subject, body_text))
+
+    monkeypatch.setattr(vn, "_send_vendor_email_best_effort", _capture)
+
+    vn.notify_old_vendor_email_of_change_request(
+        _FakeDb(),
+        old_email="old@example.test",
+        org_name=HOSTILE,
+        org_settings=None,
+        locale="en",
+        base_url="https://acme.app.test",
+    )
+    req = SimpleNamespace(
+        change_type="bank_details",
+        status="rejected",
+        requested_by_vendor_user_id="vu",
+        vendor_id="v",
+        supplier_message=None,
+    )
+    await vn.notify_vendor_of_change_request_outcome(_FakeDb(), org=_hostile_org(), req=req)
+    for fn in queued:
+        await fn()
+    assert len(sent) == 2
+    for subject, body in sent:
+        _assert_whole_email_clean(subject, body)
+        assert "(acme." in subject

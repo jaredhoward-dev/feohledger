@@ -147,6 +147,21 @@ export function parseMemberships(raw: unknown, linkHost?: LinkHostCheck): Worksp
 }
 
 /**
+ * The host a workspace's sign-in link points at, shown beside its name to a
+ * reader outside it: the name is whatever its admin typed, the address is the
+ * part nobody but FeohLedger chose (decisions §808). Empty for anything that
+ * is not an http(s) URL.
+ */
+export function workspaceHost(url: string): string {
+	try {
+		const parsed = new URL(url);
+		return parsed.protocol === 'https:' || parsed.protocol === 'http:' ? parsed.host : '';
+	} catch {
+		return '';
+	}
+}
+
+/**
  * The workspaces a `wrong_workspace` refusal names (`params.workspaces`), each
  * with a usable sign-in link. A row without one is dropped: the picker is a
  * list of places to go, and a name with nowhere to go only says the account

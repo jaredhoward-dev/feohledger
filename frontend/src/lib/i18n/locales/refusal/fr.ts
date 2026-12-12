@@ -242,6 +242,7 @@ export const messages = {
 	'refusal.captchaFailed': "La vérification de sécurité n'a pas abouti. Réessayez.",
 	'refusal.signupEmailSendFailed': "Nous n'avons pas pu envoyer l'e-mail de vérification. Réessayez.",
 	'refusal.signupLinkInvalid': "Ce lien de vérification est invalide ou a expiré. Inscrivez-vous à nouveau.",
+	'refusal.workspaceNameInvalid': "Le nom de l’espace de travail doit tenir sur une ligne de 80 caractères au plus, sans saut de ligne ni caractère de mise en forme caché.",
 	'refusal.signupUnavailable': "La création d'espaces de travail est temporairement indisponible. Réessayez plus tard.",
 	'refusal.signupProvisioningFailed': "Un problème est survenu lors de la création de votre espace de travail. Contactez le support ({supportEmail}).",
 	'refusal.legalAcceptanceRequired': "Veuillez accepter les conditions d'utilisation et la politique de confidentialité en vigueur pour continuer.",

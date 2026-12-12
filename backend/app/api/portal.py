@@ -129,6 +129,7 @@ from app.utils.dates import utc_today
 from app.utils.emails import email_domain, looks_like_email, normalize_email
 from app.utils.http import content_disposition_attachment
 from app.utils.search import ilike_contains
+from app.utils.tenant_urls import tenant_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -1716,6 +1717,7 @@ async def update_my_company(
             old_email=old_email,
             org_name=company.get("name") or org.name,
             org_settings=org.settings,
+            base_url=tenant_base_url(org.slug, org.settings),
             locale=await vendor_notice_locale(
                 db, vendor.id, old_email, exclude_vendor_user_id=vu.id
             ),

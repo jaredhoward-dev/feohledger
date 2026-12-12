@@ -534,6 +534,27 @@ nobody validated for control characters — an organisation name, a vendor name.
 line break can neither inject a header nor make the SMTP adapter's `email`
 policy refuse the message. Guard: `tests/test_smtp_email_adapter.py`.
 
+**A workspace's name reaches a mail only as an `EmailName`** (decisions §808).
+`services/email_text.name_for_email` is the one filter (one line, no control or
+direction characters, no markup, no link, at most 80 characters), and what it
+returns is an `EmailName`, a `str` subclass nothing else makes. A builder that
+takes a name from its caller passes it through `as_email_name`, which keeps an
+`EmailName` as it is and filters anything else, so no caller can hand a builder
+a raw name: the owner-model, invitation, set-password and workspace-lookup mails,
+the supplier-portal invitation, reset notice and forgot-password mail
+(`api/vendors.portal_invitation_email` / `portal_reset_notice_email`,
+`api/portal_auth.portal_reset_email`), the vendor notices that name the customer
+(`services/vendor_notifications`) and the sub-processor notice
+(`subprocessor_notices.render_notice`). `org_name_for_email(org)` reads the name
+a workspace goes by in mail (its settings' company name, else its own) already
+filtered. **A reader outside the workspace also gets its address:** the supplier
+mails print `workspace_label_for_email(name, base_url)`, `Acme
+(acme.example.com)`, since the host is the part nobody but FeohLedger chose; the
+workspace-lookup mail already pairs every name with its sign-in link. Stored
+names are bounded too (`services/workspace_names`, below in
+`docs/self-service-signup.md`). Guard: `tests/test_email_text.py` builds every
+one of those mails with a hostile name.
+
 ## Localized email
 
 Outbound transactional email renders server-side, so the recipient's language is

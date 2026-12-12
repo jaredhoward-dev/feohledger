@@ -242,6 +242,7 @@ export const messages = {
 	'refusal.captchaFailed': "La verificación de seguridad no se superó. Inténtalo de nuevo.",
 	'refusal.signupEmailSendFailed': "No pudimos enviar el correo de verificación. Inténtalo de nuevo.",
 	'refusal.signupLinkInvalid': "Este enlace de verificación no es válido o ha caducado. Regístrate de nuevo.",
+	'refusal.workspaceNameInvalid': "El nombre del espacio de trabajo debe ser una sola línea de 80 caracteres como máximo, sin saltos de línea ni caracteres de formato ocultos.",
 	'refusal.signupUnavailable': "La creación de espacios de trabajo no está disponible temporalmente. Inténtalo de nuevo más tarde.",
 	'refusal.signupProvisioningFailed': "Algo salió mal al crear tu espacio de trabajo. Ponte en contacto con soporte ({supportEmail}).",
 	'refusal.legalAcceptanceRequired': "Acepte los términos del servicio y la política de privacidad vigentes para continuar.",

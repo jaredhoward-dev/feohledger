@@ -34,6 +34,7 @@ from app.services.billing.plan_catalog import ensure_plan_catalog, ensure_subscr
 from app.services.member_names import is_erased_account
 from app.services.memberships import add_home_membership, add_membership, load_member
 from app.services.schema_version import head_revision, record_head
+from app.services.workspace_names import clean_workspace_name
 from app.services.workspace_owner import set_owner
 from app.utils.emails import email_matches, exact_email_first, normalize_email
 from app.utils.passwords import hash_password
@@ -526,8 +527,14 @@ async def provision_tenant(
     passes an operator-typed slug straight through, and with tenants on
     ``<slug>.<platform domain>`` a reserved one such as ``api`` would claim an
     infrastructure host.
+
+    Raises ``WorkspaceNameError`` the same way, before any database work,
+    when ``company_name`` breaks the workspace-name rule
+    (``services/workspace_names``, decisions §808); the HTTP doors refuse
+    first with a coded 422, so this stops the script or a door that forgot.
     """
     validate_slug_format(slug)
+    company_name = clean_workspace_name(company_name)
     # A closed workspace's slug is held here, at the one chokepoint every
     # provisioning path shares — signup, partner, and the operator CLI behind
     # `deploy/add-tenant.sh` alike (decisions §306).

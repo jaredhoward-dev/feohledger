@@ -1300,6 +1300,10 @@ const BUILDERS: Record<string, Builder> = {
 	signup_slug_held: fixed('refusal.signupSlugHeld'),
 	signup_email_invalid: fixed('refusal.signupEmailInvalid'),
 	signup_name_has_link: fixed('refusal.signupNameHasLink'),
+	// `services/workspace_names.py` (decisions §808) — signup, the
+	// organization settings page and partner provisioning: one line of at
+	// most 80 visible characters.
+	workspace_name_invalid: fixed('refusal.workspaceNameInvalid'),
 	captcha_required: fixed('refusal.captchaRequired'),
 	captcha_unavailable: fixed('refusal.captchaUnavailable'),
 	captcha_failed: fixed('refusal.captchaFailed'),

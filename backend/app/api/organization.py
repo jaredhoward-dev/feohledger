@@ -76,6 +76,7 @@ from app.services.provider_credentials import (
 )
 from app.services.sso import generate_scim_token, set_scim_hash
 from app.services.sso_settings import SCIM_BEARER_HASH_KEY
+from app.services.workspace_names import require_workspace_name
 from app.tenant import get_tenant, lock_organization, normalize_custom_domain
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.tenant_urls import is_under_platform_domain
@@ -455,8 +456,10 @@ async def update_organization(
     # row lock (`tenant.lock_organization`) or a concurrent audited writer —
     # `PUT /organization/sso`, the SCIM group writes — is silently reverted.
     org = await lock_organization(db, org)
-    if body.name is not None:
-        org.name = body.name
+    if body.name is not None and body.name != org.name:
+        # A stored name from before the rule re-saves untouched; a new one
+        # must meet it (decisions §808).
+        org.name = require_workspace_name(body.name)
     credential_changes: dict[str, list[str]] = {}
     nacha_changes: dict[str, list[str]] = {}
     # Sealed secrets a save leaves pointing somewhere new, per block, with the

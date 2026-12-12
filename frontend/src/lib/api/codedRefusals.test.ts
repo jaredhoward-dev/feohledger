@@ -1552,6 +1552,7 @@ describe('the self-service signup refusals (issue #635 finding 18)', () => {
 		['captcha_failed', 'refusal.captchaFailed'],
 		['signup_email_send_failed', 'refusal.signupEmailSendFailed'],
 		['signup_link_invalid', 'refusal.signupLinkInvalid'],
+		['workspace_name_invalid', 'refusal.workspaceNameInvalid'],
 		['signup_unavailable', 'refusal.signupUnavailable'],
 		['signup_provisioning_failed', 'refusal.signupProvisioningFailed'],
 		['legal_acceptance_required', 'refusal.legalAcceptanceRequired'],

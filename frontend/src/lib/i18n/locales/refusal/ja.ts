@@ -242,6 +242,7 @@ export const messages = {
 	'refusal.captchaFailed': "セキュリティチェックに合格しませんでした。もう一度お試しください。",
 	'refusal.signupEmailSendFailed': "確認メールを送信できませんでした。もう一度お試しください。",
 	'refusal.signupLinkInvalid': "この確認リンクは無効か、有効期限が切れています。もう一度サインアップしてください。",
+	'refusal.workspaceNameInvalid': "ワークスペース名は改行や非表示の書式文字を含まない、80文字以内の1行にしてください。",
 	'refusal.signupUnavailable': "ワークスペースの作成は一時的に利用できません。しばらくしてからもう一度お試しください。",
 	'refusal.signupProvisioningFailed': "ワークスペースの作成中に問題が発生しました。サポート（{supportEmail}）にお問い合わせください。",
 	'refusal.legalAcceptanceRequired': "続行するには、現行の利用規約とプライバシーポリシーに同意してください。",

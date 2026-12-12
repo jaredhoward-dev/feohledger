@@ -13,7 +13,7 @@
 	 * the links are workspace names and wait for nothing.
 	 */
 	import { ensureSlices, m } from '#lib/i18n/store.svelte.ts';
-	import type { PickerWorkspace } from '#lib/utils/workspaces.ts';
+	import { workspaceHost, type PickerWorkspace } from '#lib/utils/workspaces.ts';
 
 	let {
 		workspaces,
@@ -30,7 +30,12 @@
 
 <ul class="workspace-picker" data-testid="workspace-picker">
 	{#each workspaces as w (w.sign_in_url)}
-		<li><a href={w.sign_in_url}>{w.name}</a></li>
+		{@const host = workspaceHost(w.sign_in_url)}
+		<!-- The address beside the typed name says which workspace this is,
+		     whatever the name claims (decisions §808). -->
+		<li>
+			<a href={w.sign_in_url}>{w.name}{#if host}<span class="host"> ({host})</span>{/if}</a>
+		</li>
 	{/each}
 </ul>
 {#if lookupUrl && ready}
@@ -57,5 +62,8 @@
 	.workspace-picker a {
 		display: inline-block;
 		padding: 4px 0;
+	}
+	.host {
+		font-weight: 400;
 	}
 </style>

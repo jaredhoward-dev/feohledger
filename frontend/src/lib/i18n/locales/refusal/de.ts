@@ -242,6 +242,7 @@ export const messages = {
 	'refusal.captchaFailed': "Die Sicherheitsprüfung war nicht erfolgreich. Versuchen Sie es erneut.",
 	'refusal.signupEmailSendFailed': "Die Bestätigungs-E-Mail konnte nicht gesendet werden. Versuchen Sie es erneut.",
 	'refusal.signupLinkInvalid': "Dieser Bestätigungslink ist ungültig oder abgelaufen. Registrieren Sie sich erneut.",
+	'refusal.workspaceNameInvalid': "Ein Workspace-Name muss aus einer Zeile mit höchstens 80 Zeichen bestehen, ohne Zeilenumbrüche oder versteckte Formatierungszeichen.",
 	'refusal.signupUnavailable': "Das Erstellen von Arbeitsbereichen ist vorübergehend nicht möglich. Versuchen Sie es später erneut.",
 	'refusal.signupProvisioningFailed': "Beim Erstellen Ihres Arbeitsbereichs ist ein Fehler aufgetreten. Wenden Sie sich an den Support ({supportEmail}).",
 	'refusal.legalAcceptanceRequired': "Bitte akzeptieren Sie die aktuellen Nutzungsbedingungen und die Datenschutzerklärung, um fortzufahren.",
