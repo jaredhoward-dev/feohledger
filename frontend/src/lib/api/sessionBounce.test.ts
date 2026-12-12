@@ -164,4 +164,50 @@ describe('the session-expiry bounce', () => {
 		expect(goto).not.toHaveBeenCalled();
 		expect(replace).not.toHaveBeenCalled();
 	});
+
+	it.each([
+		'/api/auth/login',
+		'/api/auth/mfa/verify',
+		'/api/auth/sso/callback'
+	])('leaves a sign-in 401 to the caller even with a stale token stored: %s', async (path) => {
+		const { api } = await freshApi();
+		// A step under /login, where a real session expiry would still bounce.
+		location.pathname = '/login/mfa';
+		location.search = '';
+		fetchMock.mockResolvedValueOnce(refuse(401, 'Invalid credentials'));
+
+		const err = await api.post(path, {}).catch((e: unknown) => e);
+
+		expect(err).toMatchObject({ status: 401, message: 'Invalid credentials' });
+		expect(goto).not.toHaveBeenCalled();
+		// The stale token is not this request's to forget; signing in replaces it.
+		expect(stored.get('auth_token')).toBe('jwt-dead');
+	});
+});
+
+
+const { forgetsEndedSessionAt } = await import('#lib/api/signInBounce.ts');
+const { isSignInPath } = await import('#lib/api/sessionRejection.ts');
+
+describe('forgetsEndedSessionAt — where a layout signs an ended session out', () => {
+	it('on a sign-in page, always: the bounce has arrived', () => {
+		expect(forgetsEndedSessionAt('/login', '/invoices', isSignInPath)).toBe(true);
+		expect(forgetsEndedSessionAt('/login/mfa', null, isSignInPath)).toBe(true);
+	});
+
+	it('never on the page an unsaved-changes prompt kept open (the reader chose Stay)', () => {
+		expect(forgetsEndedSessionAt('/invoices', '/invoices', isSignInPath)).toBe(false);
+		expect(forgetsEndedSessionAt('/invoices', null, isSignInPath)).toBe(false);
+	});
+
+	it('once the reader leaves that page for any other', () => {
+		expect(forgetsEndedSessionAt('/vendors', '/invoices', isSignInPath)).toBe(true);
+	});
+
+	it('reads the portal sign-in page it is given', () => {
+		const portalSignIn = (p: string) => p === '/portal/login';
+		expect(forgetsEndedSessionAt('/portal/login', '/portal/invoices', portalSignIn)).toBe(true);
+		expect(forgetsEndedSessionAt('/portal/invoices', '/portal/invoices', portalSignIn)).toBe(false);
+		expect(forgetsEndedSessionAt('/portal/payments', '/portal/invoices', portalSignIn)).toBe(true);
+	});
 });

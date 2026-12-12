@@ -8,6 +8,7 @@
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
 	import { portalLoginPath, withPortalNext } from '#lib/utils/postLoginRedirect.ts';
+	import { forgetsEndedSessionAt } from '#lib/api/signInBounce.ts';
 	import { browser } from '$app/env';
 	import { hasTenantContext } from '#lib/tenant.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
@@ -36,9 +37,26 @@
 		if (hasTenant) portalBrand.ensureLoadedAndApply();
 	});
 
+	// The path the auth effect below last ran on. Not reactive: it is read
+	// and written by that effect only.
+	let lastPath: string | null = null;
+
 	$effect(() => {
 		if (!hasTenant) return;
 		const path = page.url.pathname;
+
+		// Where the last run of this effect was (`forgetsEndedSessionAt`).
+		const previousPath = lastPath;
+		lastPath = path;
+
+		// A session that ended on a portal page (a refused call's bounce,
+		// decisions §782) is signed out of the portal's state once the sign-in
+		// page shows — the bounce is a client-side navigation, so no reload
+		// does it — or once the supplier leaves the page an unsaved-changes
+		// prompt held it on; the auth wall below then takes them to sign-in.
+		if (forgetsEndedSessionAt(path, previousPath, (p) => p === '/portal/login')) {
+			portalAuth.forgetEndedSession();
+		}
 
 		// `/portal/cards/<token>` is the email-emitted single-use reveal
 		// link. The URL token is the credential — vendors don't need a

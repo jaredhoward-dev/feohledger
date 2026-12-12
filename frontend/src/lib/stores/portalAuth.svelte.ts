@@ -1,6 +1,7 @@
 import { portalApi, setPortalToken, clearPortalToken, hasPortalToken } from '#lib/portalApi.ts';
 import { ACKNOWLEDGED_PORTAL_VERSIONS } from '#lib/legal/acceptance.ts';
 import { portalAcceptanceRefusal } from '#lib/api/acceptanceRefusal.ts';
+import { goto } from '$app/navigation';
 
 interface PortalUser {
 	id: string;
@@ -50,6 +51,8 @@ function isChallenge(
 function createPortalAuth() {
 	let user = $state<PortalUser | null>(null);
 	let loggedIn = $state(hasPortalToken());
+	// A session ended in this document without a reload (`forgetEndedSession`).
+	let sessionEndedHere = false;
 
 	async function login(email: string, password: string): Promise<LoginResult> {
 		const res = await portalApi.post<PortalTokenResponse | PortalMFAChallengeResponse>(
@@ -151,6 +154,33 @@ function createPortalAuth() {
 		if (typeof window !== 'undefined') window.location.href = '/portal/login';
 	}
 
+	/**
+	 * Sign the portal's state out of a session the server ended in this
+	 * document: the 401 bounce (`portalApi.ts`, decisions §782) clears the
+	 * token and navigates client-side, so no reload resets `loggedIn` / `user`.
+	 * The portal layout calls this once `/portal/login` shows. A no-op unless
+	 * the token is gone while the state still reads signed in.
+	 */
+	function forgetEndedSession(): void {
+		if (!loggedIn || hasPortalToken()) return;
+		user = null;
+		loggedIn = false;
+		sessionEndedHere = true;
+	}
+
+	/**
+	 * Open the portal at `target` once a sign-in completes. Normally a `goto`;
+	 * but after a session ended in THIS document (`forgetEndedSession`) the
+	 * next one starts in a fresh document, as it did when every expiry
+	 * reloaded the page: the portal's list pages and stores still hold what
+	 * the ended session loaded, and the supplier signing in now — perhaps
+	 * another one, on a shared machine — must not see it (decisions §783).
+	 */
+	function openApp(target: string): void {
+		if (sessionEndedHere) window.location.assign(target);
+		else void goto(target);
+	}
+
 	return {
 		get user() {
 			return user;
@@ -162,6 +192,8 @@ function createPortalAuth() {
 		completeMfa,
 		requestEmailMfa,
 		logout,
+		forgetEndedSession,
+		openApp,
 		fetchUser,
 		changePassword,
 		acknowledgeLegal,
