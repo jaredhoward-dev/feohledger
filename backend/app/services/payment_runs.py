@@ -1002,6 +1002,16 @@ def payable_currency_code(value: str | None) -> str | None:
     return trimmed.upper()
 
 
+def payable_currency_matches(column, code: str):
+    """SQL predicate: ``column`` records ``code`` as :func:`payable_currency_code`
+    reads it (same trim set, upper-cased). ``code`` must be a value that
+    function returned, so a row matches only if it holds a payable code equal
+    to it; NULL, blank and malformed rows never match. Lets a history query
+    read only same-currency rows, so an unknown-currency row cannot take a
+    place in a bounded window."""
+    return func.upper(func.btrim(column, CURRENCY_TRIM_CHARS)) == code
+
+
 #: The single rail a card-claimed invoice CAN still be paid on, derived from
 #: ``CARD_CONVERGING_METHODS`` rather than restated, so the two cannot drift.
 #: ``None`` if a second converging rail is ever added — the refusal then reads

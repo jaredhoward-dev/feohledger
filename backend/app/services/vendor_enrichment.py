@@ -245,14 +245,18 @@ def _item_key(item_code: str | None, description: str | None) -> str | None:
     return None
 
 
-def _currency_of(row: dict) -> str:
-    """Normalize a row's ``currency`` to an upper-case code, defaulting to the
-    same fallback the ``Invoice.currency`` column uses (``USD``). Keeps the
-    baseline keyed consistently whether or not the caller threaded currency."""
-    cur = row.get("currency")
-    if cur is None or not str(cur).strip():
-        return "USD"
-    return str(cur).strip().upper()
+def _currency_of(row: dict) -> str | None:
+    """A row's ``currency`` as the code a payment run would pay it in, or
+    ``None`` when it records none it could: NULL, blank, whitespace-only or
+    malformed. ``None`` never compares — a currency-less price is unknown, not
+    USD (decisions §160, §196, §473; the billing-drift checks do the same,
+    §686). Judged by ``payment_runs.payable_currency_code``, the one predicate
+    every money path uses, so price variance cannot read a code as known that a
+    run would refuse as ``currency_unknown``. Imported here, not at module top,
+    to keep this module's import light (it is pure computation)."""
+    from app.services.payment_runs import payable_currency_code
+
+    return payable_currency_code(row.get("currency"))
 
 
 def detect_price_variance(
@@ -268,7 +272,7 @@ def detect_price_variance(
 
     ``draft_lines``: ``[{"item_code", "description", "currency", "unit_price"}]``
     in line order (index becomes ``line_index``). ``unit_price`` is
-    ``Decimal|None``; ``currency`` an ISO code (defaults to ``USD``).
+    ``Decimal|None``; ``currency`` an ISO code.
     ``history_lines``: same shape, from the vendor's approved-or-beyond invoice
     line items (``unit_price is None`` rows are dropped).
 
@@ -278,6 +282,11 @@ def detect_price_variance(
     pooled comparison produced a bogus ``delta_pct`` and a false over/under
     flag). A line with no same-currency history is skipped (N/A), exactly like
     a line with too little history.
+
+    A row whose currency is unknown (see ``_currency_of``) is compared with
+    nothing, on either side: a draft line with no currency is never flagged,
+    and a history price with no currency never joins a baseline. Reading it as
+    USD compared amounts across currencies nobody could name.
 
     Median baseline (not mean) — robust to a single outlier historical price.
     All math ``Decimal``; div-by-zero baselines are skipped.
@@ -291,7 +300,10 @@ def detect_price_variance(
         item = _item_key(row.get("item_code"), row.get("description"))
         if item is None:
             continue
-        baseline.setdefault((item, _currency_of(row)), []).append(Decimal(str(price)))
+        cur = _currency_of(row)
+        if cur is None:
+            continue
+        baseline.setdefault((item, cur), []).append(Decimal(str(price)))
 
     flags: list[PriceVarianceFlag] = []
     for idx, line in enumerate(draft_lines):
@@ -301,8 +313,10 @@ def detect_price_variance(
         item = _item_key(line.get("item_code"), line.get("description"))
         if item is None:
             continue
-        key = (item, _currency_of(line))
-        hist = baseline.get(key)
+        cur = _currency_of(line)
+        if cur is None:
+            continue
+        hist = baseline.get((item, cur))
         if hist is None or len(hist) < min_history:
             continue
         baseline_price = _median(hist)

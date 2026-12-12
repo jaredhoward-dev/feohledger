@@ -283,6 +283,67 @@ async def test_price_variance_skipped_without_enough_history():
     assert "price_variance" not in _types(warnings)
 
 
+def _history_queries(db) -> list[str]:
+    """The price-variance history reads, by their select list (other rules
+    join line items to invoices too)."""
+    shape = (
+        "select invoice_line_items.item_code, invoice_line_items.description, "
+        "invoice_line_items.unit_price, invoices.currency"
+    )
+    return [
+        q
+        for q in (str(c.args[0]).lower() for c in db.execute.call_args_list if c.args)
+        if q.startswith(shape) and "join invoices" in q
+    ]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("unknown", [None, "", "   ", "US", "EURO"])
+async def test_price_variance_skipped_for_an_invoice_with_no_currency(unknown):
+    """An invoice recording no payable currency is compared with nothing: its
+    15.00 would be +50% against USD history if it were read as USD (decisions
+    §787). No warning, no exception, and the history is never read."""
+    from app.services.invoice_warnings import refresh_warnings
+
+    draft = [_line(item_code="WIDGET-A", unit_price=Decimal("15.00"))]
+    history = [
+        _line(item_code="WIDGET-A", unit_price=Decimal("10.00"), currency="USD"),
+        _line(item_code="WIDGET-A", unit_price=Decimal("10.00"), currency="USD"),
+    ]
+    db = _make_db(vendor=_vendor(), draft_lines=draft, history_lines=history)
+    warnings = await refresh_warnings(db, _invoice(currency=unknown))
+
+    assert "price_variance" not in _types(warnings)
+    assert "price_variance" not in _added_exception_types(db)
+    assert _history_queries(db) == []
+
+
+@pytest.mark.asyncio
+async def test_price_variance_history_with_no_currency_is_not_a_baseline():
+    """History lines whose invoice records no currency never join the
+    baseline: the query reads only the invoice's own currency, and the pure
+    check drops any that reach it. Two USD prices at 10 and two currency-less
+    at 100 leave a baseline of 10, so a 15.00 line is +50%."""
+    from app.services.invoice_warnings import refresh_warnings
+
+    draft = [_line(item_code="WIDGET-A", unit_price=Decimal("15.00"))]
+    history = [
+        _line(item_code="WIDGET-A", unit_price=Decimal("10.00"), currency="USD"),
+        _line(item_code="WIDGET-A", unit_price=Decimal("10.00"), currency="USD"),
+        {**_line(item_code="WIDGET-A", unit_price=Decimal("100.00")), "currency": None},
+        {**_line(item_code="WIDGET-A", unit_price=Decimal("100.00")), "currency": " "},
+    ]
+    db = _make_db(vendor=_vendor(), draft_lines=draft, history_lines=history)
+    warnings = await refresh_warnings(db, _invoice(currency=" usd "))
+
+    pv = [w for w in warnings if w["type"] == "price_variance"]
+    assert len(pv) == 1
+    assert pv[0]["severity"] == "warning"
+    assert pv[0]["params"]["baselineUnitPrice"] == "10.00"
+    (hist_sql,) = _history_queries(db)
+    assert "upper(btrim(invoices.currency" in hist_sql
+
+
 # ---------- Gating / idempotency -------------------------------------------
 
 

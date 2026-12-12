@@ -67,6 +67,7 @@ from app.services.enrichment_adapters import (
     list_available_providers,
 )
 from app.services.gl_chart import load_invoice_chart
+from app.services.payment_runs import payable_currency_code, payable_currency_matches
 from app.services.vendor_card_revocation import revoke_vendor_cards
 from app.services.vendor_consolidation import (
     VendorRecord,
@@ -227,11 +228,18 @@ async def invoice_suggestions(
             if chart.judge(gl_codes):
                 field_suggestions = [f for f in field_suggestions if f.field != "gl_account"]
 
-        # --- Price-variance history (this vendor's approved line items) ---
+    # --- Price variance (this vendor's approved line items) ---
+    # Only for a draft recording a payable currency: one with none has prices
+    # in a currency nobody can name, so no history is "the same currency" and
+    # nothing is compared (decisions §473, §787).
+    currency = payable_currency_code(inv.currency)
+    if inv.vendor_id is not None and currency is not None:
         # Pull each line's invoice currency so the baseline is keyed per
         # currency — a vendor billing in multiple currencies must not have a
         # USD line compared against an EUR median (that pooled comparison
-        # yields a bogus delta_pct + a false over/under flag).
+        # yields a bogus delta_pct + a false over/under flag). Only the
+        # draft's currency is read, so other currencies' lines and
+        # currency-less ones take no place in the bounded window.
         line_q = apply_entity_scope(
             select(
                 InvoiceLineItem.item_code,
@@ -245,6 +253,7 @@ async def invoice_suggestions(
                 Invoice.id != inv.id,
                 Invoice.status.in_(APPROVED_OR_BEYOND_STATUSES),
                 InvoiceLineItem.unit_price.is_not(None),
+                payable_currency_matches(Invoice.currency, currency),
             )
             .order_by(Invoice.created_at.desc())
             .limit(PRICE_HISTORY_LIMIT),
@@ -265,7 +274,7 @@ async def invoice_suggestions(
             .order_by(InvoiceLineItem.line_number.asc().nulls_last(), InvoiceLineItem.id.asc())
         )
         draft_lines = [
-            {**dict(r._mapping), "currency": inv.currency}
+            {**dict(r._mapping), "currency": currency}
             for r in (await db.execute(draft_lines_q)).all()
         ]
 
