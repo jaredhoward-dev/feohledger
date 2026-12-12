@@ -208,3 +208,14 @@ export function withPortalNext(path: string, next: string | null | undefined): s
 	const sep = path.includes('?') ? '&' : '?';
 	return `${path}${sep}${new URLSearchParams({ [NEXT_PARAM]: safe }).toString()}`;
 }
+
+/**
+ * Where a supplier whose session ended signs in again: `/portal/login`, with
+ * `?next=` naming the portal page they were on so the sign-in returns them
+ * there. A non-portal or unsafe `next` adds nothing. One owner for the two
+ * places a portal session ends — `portalApi`'s refused-token bounce and the
+ * portal session keeper (decisions §780, §782).
+ */
+export function portalLoginPath(next: string | null | undefined): string {
+	return withPortalNext(PORTAL_LOGIN, next);
+}

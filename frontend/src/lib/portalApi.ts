@@ -7,6 +7,7 @@ import { localizedApiError, oversizeUploadRefusal } from '#lib/api.ts';
 import type { ActionRefusal } from '#lib/api/actionVerdicts.ts';
 import { portalAcceptanceRefusal } from '#lib/api/acceptanceRefusal.ts';
 import { apiErrorCode } from '#lib/utils/apiError.ts';
+import { portalLoginPath } from '#lib/utils/postLoginRedirect.ts';
 import { clockOffsetFor } from '#lib/utils/sessionClock.ts';
 import { getApiBase, getTenantSlug } from '#lib/tenant.ts';
 import { storageGet, storageRemove, storageSet } from '#lib/utils/safeStorage.ts';
@@ -54,6 +55,22 @@ export function hasPortalToken(): boolean {
 	return !!getToken();
 }
 
+/**
+ * End a supplier session the server refused (a 401 on a request that carried
+ * the token): forget the token and go to `/portal/login`, with `?next=` naming
+ * the portal page and query the supplier was on, so signing in again returns
+ * them there (`utils/postLoginRedirect.ts::portalLoginPath` — portal pages
+ * only, validated again by the sign-in that follows it). The caller then throws
+ * an `ApiError` with status 401, as `#lib/api.ts` does for an employee, so the
+ * portal session keeper reads the failure as "session already over" rather
+ * than a renewal it should retry (decisions §782).
+ */
+function endPortalSession(): void {
+	clearPortalToken();
+	if (typeof window === 'undefined') return;
+	window.location.href = portalLoginPath(window.location.pathname + window.location.search);
+}
+
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
 	const token = getToken();
 	const inHeaders = (init?.headers ?? {}) as Record<string, string>;
@@ -68,17 +85,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 	const res = await fetch(`${getApiBase()}${path}`, { ...init, headers });
 
 	if (res.status === 401) {
-		// Only treat a 401 as a session expiry — clear the token and bounce to
-		// the portal login — when we actually sent one. A 401 on an
-		// unauthenticated request (the login POST with bad credentials) must
-		// surface to the caller so the login page can render the error, not
-		// silently full-page-reload it away.
-		if (token) {
-			clearPortalToken();
-			if (typeof window !== 'undefined') window.location.href = '/portal/login';
-			throw new Error('Unauthorized');
-		}
 		const body = await res.json().catch(() => ({}));
+		// Only a 401 on a request that CARRIED a token is a session expiry. A
+		// 401 on an unauthenticated request (the login POST with bad
+		// credentials) must surface to the caller so the login page can render
+		// the error, not silently full-page-reload it away.
+		if (token) {
+			endPortalSession();
+			throw await localizedApiError(body, 'Unauthorized', 401);
+		}
 		throw await localizedApiError(body, 'Invalid credentials', res.status);
 	}
 
@@ -106,9 +121,9 @@ async function download(path: string): Promise<Blob> {
 
 	const res = await fetch(`${getApiBase()}${path}`, { headers });
 	if (res.status === 401 && token) {
-		clearPortalToken();
-		if (typeof window !== 'undefined') window.location.href = '/portal/login';
-		throw new Error('Unauthorized');
+		const body = await res.json().catch(() => ({}));
+		endPortalSession();
+		throw await localizedApiError(body, 'Unauthorized', 401);
 	}
 	if (!res.ok) {
 		const body = await res.json().catch(() => ({}));
