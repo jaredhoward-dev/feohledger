@@ -486,7 +486,10 @@
 	let queueCurrency = $state(queueCurrencyFromUrl(page.url.searchParams));
 	let queueCurrencyRoster = $state<QueueCurrencySlice[]>([]);
 	let currencyChips = $derived(
-		queueCurrencyChips(queueCurrencyRoster, queueCurrency, m('common.all'))
+		queueCurrencyChips(queueCurrencyRoster, queueCurrency, {
+			all: m('common.all'),
+			none: m('payments.queue.currencyNone')
+		})
 	);
 	/** The queue request's `currency=` leg, or '' — read untracked: callers run
 	 *  inside the tab effect, which depends on the filter explicitly. */

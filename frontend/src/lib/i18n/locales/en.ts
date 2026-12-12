@@ -1200,6 +1200,7 @@ export const en = {
 	'payments.runs.needsCfo': 'Needs CFO',
 	'payments.queue.keepCurrencyOnly': "Keep {currency} only",
 	'payments.queue.currencyFilterAria': 'Filter the queue by currency',
+	'payments.queue.currencyNone': 'No currency',
 	'payments.queue.railGap.bankMissing': "No usable bank details on file for this rail.",
 	'payments.queue.railGap.addressMissing': "No address on file to mail a check to.",
 	'payments.queue.railGap.cardsNotAccepted': "This vendor isn’t marked as accepting card payments.",

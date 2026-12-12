@@ -172,6 +172,49 @@ test.describe('/payments queue — mixed-currency selection', () => {
 		}
 	});
 
+	test('a No currency chip selects the rows that record no currency', async ({ page }) => {
+		// Rows with no recorded currency (decisions §473) count toward "All";
+		// their own chip, `?currency=none`, is how to reach them, since no ISO
+		// code can name them. `none` is four letters, so it never reads as one.
+		const stamp = Date.now();
+		const usdNumber = `E2E-FXNONE-${stamp}-USD`;
+		const noneNumber = `E2E-FXNONE-${stamp}-NONE`;
+		const created: string[] = [];
+		try {
+			created.push(await createApprovedInvoice(page, usdNumber, 'USD'));
+			const unknownId = await createApprovedInvoice(page, noneNumber, 'USD');
+			created.push(unknownId);
+			tenantPsql(`UPDATE invoices SET currency=NULL WHERE id='${unknownId}'`);
+
+			await page.goto('/payments');
+			const chips = page.getByRole('navigation', { name: 'Filter the queue by currency' });
+			const noneChip = chips.locator('.filter-chip', { hasText: /^No currency\s/ });
+			await expect(noneChip).toBeVisible();
+
+			const narrowed = page.waitForResponse(
+				(r) => r.url().includes('/api/payments/queue?') && r.url().includes('currency=none')
+			);
+			await noneChip.click();
+			await narrowed;
+			await expect(page).toHaveURL(/[?&]currency=none(&|$)/);
+
+			const noneRow = page.locator('table tbody tr', { hasText: noneNumber });
+			await loadMoreUntilRow(page, noneRow);
+			await expect(noneRow).toBeVisible();
+			await expect(page.locator('table tbody tr', { hasText: usdNumber })).toHaveCount(0);
+
+			// A reload restores the filter from the URL.
+			const restored = page.waitForResponse(
+				(r) => r.url().includes('/api/payments/queue?') && r.url().includes('currency=none')
+			);
+			await page.reload();
+			await restored;
+			await expect(noneChip).toHaveClass(/active/);
+		} finally {
+			for (const id of created) hardDeleteInvoice(id);
+		}
+	});
+
 	test('the review panel keeps the row currency the queue above it renders', async ({ page }) => {
 		// The last screen before a payment run is staged. The queue row renders
 		// `item.currency`; the review table below dropped it and formatted the
