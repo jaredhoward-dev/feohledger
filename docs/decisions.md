@@ -43193,6 +43193,42 @@ Tests: `test_notify_event_outcome.py`, `test_assign_reviewer_scope.py`,
 `test_session_management.py`, `test_membership_preferences.py`,
 `test_logout_push_device.py`.
 
+## 807. The phone's "Needs you" carries the web's "To do today" rules; "Total billed" is its own row
+
+**Decided** on the `docs/followups.md` (c) entry "Mobile's dashboard still reads like the old web one" ·
+`mobile/lib/screens/dashboard_screen.dart` · `mobile/lib/stores/invoice_store.dart` (`showStatus`) ·
+`mobile/lib/screens/home_screen.dart` · `mobile/test/screens/dashboard_screen_test.dart` ·
+`mobile/test/screens/home_screen_test.dart`
+
+**The problem.** Since §702 `total_amount` is the billed book (no rejected bill, no failed read nobody
+approved, no suspected duplicate), but the Home tab printed it as the money beside "All invoices · N
+invoices", whose N is every invoice. And the phone's "Needs you" list (to approve, open exceptions,
+overdue) had no row for bills in review that are not the reader's to decide, nor for failed bills,
+which the web's "To do today" (`frontend/src/lib/utils/dashboardTodos.ts`) shows.
+
+**Decided.**
+- The overview is two rows: **Total billed** (the money, with a second line naming what it leaves out)
+  and **All invoices** (the count, every status). A count and a sum over different populations never
+  share one row.
+- "Needs you" was not duplicated by a second "To do today" list: it already was the phone's to-do
+  surface. It gains the web's missing lines, with the web's rules:
+  - a reader holding `invoice.approve` whose own queue (`/api/invoices/counts?awaiting_my_decision=true`)
+    has been read sees "to approve" (that count) and "waiting for another approver"
+    (`pipeline.ready_for_review` − that count, only when > 0);
+  - anyone else, or an approver whose queue has not landed, sees the plain "waiting for review" count —
+    never a split the screen cannot vouch for;
+  - "need fixing" (`pipeline.failed`) is for every role;
+  - exceptions stay behind admin / AP manager (the web's `canSeeExceptions`); a zero count adds no row.
+- Order: to approve, another approver / waiting for review, need fixing, exceptions, overdue (the web's
+  order, with the phone's overdue row last).
+- The review and failed rows open the Invoices tab filtered to that one status with every other filter
+  cleared (`InvoiceStore.showStatus`), as the overdue row does, so the list holds exactly what was
+  counted.
+
+**Not done.** The phone keeps its own exception count (`/exceptions/summary`, open + escalated, the
+Approvals badge's number) rather than the dashboard's `open_exceptions`, so the row and the badge never
+disagree.
+
 ## 808. A workspace's name reaches a mail only through the filter, is bounded when stored, and carries its address for outsiders (follow-up from §703)
 
 **Decided** on the follow-up "Some mails still print a workspace's name as typed, and a name can be a sentence" · `backend/app/services/email_text.py`, `backend/app/services/workspace_names.py`, `backend/app/api/vendors.py`, `backend/app/api/portal_auth.py`, `backend/app/api/portal.py`, `backend/app/services/vendor_notifications.py`, `backend/app/services/subprocessor_notices.py`, `backend/app/api/signup.py`, `backend/app/api/organization.py`, `backend/app/api/partner.py`, `backend/app/services/tenant_provisioning.py`, `backend/scripts/create_tenant.py`, `frontend/src/lib/api/codedRefusals.ts`, `frontend/src/routes/signup/+page.svelte`, `backend/tests/test_email_text.py`, `backend/tests/test_workspace_names.py`
