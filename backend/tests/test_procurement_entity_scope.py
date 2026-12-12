@@ -331,6 +331,90 @@ async def test_catalog_links_refuse_another_entitys_vendor_and_gl(realdb):
         assert r.status_code == 404, r.text
 
 
+async def test_catalog_item_with_no_entity_is_coded_to_the_shared_chart_only(realdb):
+    """A catalog item with no entity takes a GL account from the shared chart
+    only — `services/gl_chart.resolve_gl_account_id`, the one GL resolver
+    (docs/decisions.md §800).
+
+    The catalogs router had its own resolver that ran `apply_entity_scope`,
+    which reads a NULL entity as "no filter": an entity-less item accepted
+    ANY entity's account. But such an item belongs to no subsidiary, and a
+    requisition line in every entity may order it (lines admit unstamped
+    catalog items), so an account private to one entity was wrong for all the
+    others. An entity-stamped item still takes its own entity's accounts.
+    """
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    async with realdb.client(key=TENANT, role="admin") as c:
+        default_id, other_id = await two_entities(c, slug=f"nul-{_tag()}")
+        dflt, other = uuid.UUID(default_id), uuid.UUID(other_id)
+        unstamped = await _add(mk, Catalog(name="Legacy", organization_id=org_id, entity_id=None))
+        stamped = await _add(mk, Catalog(name="US", organization_id=org_id, entity_id=dflt))
+        own_gl = await _add(
+            mk,
+            GLAccount(
+                code=f"7{_tag()[:4]}", name="US only", organization_id=org_id, entity_id=dflt
+            ),
+        )
+        foreign_gl = await _add(
+            mk,
+            GLAccount(
+                code=f"9{_tag()[:4]}", name="UK only", organization_id=org_id, entity_id=other
+            ),
+        )
+        shared_gl = await _add(
+            mk,
+            GLAccount(code=f"8{_tag()[:4]}", name="Shared", organization_id=org_id, entity_id=None),
+        )
+
+        # The consolidated view (no X-Entity-ID) reaches the entity-less catalog.
+        path = f"/api/catalogs/{unstamped}/items"
+        for gl in (own_gl, foreign_gl):
+            r = await c.post(path, json={"name": "x", "gl_account_id": str(gl)})
+            assert r.status_code == 404, r.text
+            assert r.json()["detail"] == "GL account not found"
+        r = await c.post(path, json={"name": "ok", "gl_account_id": str(shared_gl)})
+        assert r.status_code == 201, r.text
+        item_id = r.json()["id"]
+        assert r.json()["gl_account_id"] == str(shared_gl)
+
+        r = await c.patch(f"/api/catalogs/items/{item_id}", json={"gl_account_id": str(own_gl)})
+        assert r.status_code == 404, r.text
+        assert (await _reload(mk, CatalogItem, uuid.UUID(item_id))).gl_account_id == shared_gl
+
+        # An entity-stamped item: its own entity's account and a shared one,
+        # never a sibling's.
+        path = f"/api/catalogs/{stamped}/items"
+        r = await c.post(path, json={"name": "own", "gl_account_id": str(own_gl)})
+        assert r.status_code == 201, r.text
+        r = await c.post(path, json={"name": "x", "gl_account_id": str(foreign_gl)})
+        assert r.status_code == 404, r.text
+
+        # A row coded before this rule is not re-judged on an unchanged
+        # re-send (the §651 expense rule), only on a change.
+        legacy = await _add(
+            mk,
+            CatalogItem(
+                catalog_id=unstamped,
+                name="Coded before §800",
+                unit_price=Decimal("1.00"),
+                gl_account_id=foreign_gl,
+                organization_id=org_id,
+                entity_id=None,
+            ),
+        )
+        r = await c.patch(
+            f"/api/catalogs/items/{legacy}",
+            json={"name": "Renamed", "gl_account_id": str(foreign_gl)},
+        )
+        assert r.status_code == 200, r.text
+        r = await c.patch(f"/api/catalogs/items/{legacy}", json={"gl_account_id": str(own_gl)})
+        assert r.status_code == 404, r.text
+        r = await c.patch(f"/api/catalogs/items/{legacy}", json={"gl_account_id": None})
+        assert r.status_code == 200, r.text
+        assert (await _reload(mk, CatalogItem, legacy)).gl_account_id is None
+
+
 async def test_requisition_line_links_are_validated_and_entity_scoped(realdb):
     """A requisition LINE's `gl_account_id` / `catalog_item_id` were stored
     verbatim: an unknown id reached the FK at flush as a 500, and a sibling

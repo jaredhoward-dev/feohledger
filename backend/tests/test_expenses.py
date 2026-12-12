@@ -797,7 +797,8 @@ async def test_gl_coding_refuses_another_entitys_account_and_an_unknown_id(reald
     and an id naming no account at all reached the FK at commit as an
     unhandled IntegrityError — a bare 500. `/bulk-gl-code` checked the org
     only, so it took the other entity's account too. The catalog item writer
-    (`api/catalogs._resolve_gl_id`) already held its GL to this rule.
+    (`api/catalogs.py`) already held its GL to this rule, and since §800 calls
+    the same `services/gl_chart.resolve_gl_account_id`.
     """
     from app.models.gl_account import GLAccount
     from tests.entity_scope_probe import two_entities

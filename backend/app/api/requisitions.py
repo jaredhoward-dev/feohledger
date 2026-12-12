@@ -960,7 +960,7 @@ async def _validate_line_links(
     at flush as a 500, and a sibling subsidiary's GL account or catalog item
     was accepted — ``convert_requisition_to_po`` copies ``catalog_item_id``
     onto the PO line, which the commerce sync pushes received stock by. Same
-    rule as the header links and ``api/catalogs._resolve_gl_id``: the
+    rule as the header links and ``services/gl_chart.resolve_gl_account_id``: the
     requisition's entity ∪ unstamped (shared) rows; an out-of-entity id is the
     same opaque 404 as an unknown one. One query per kind for the whole set.
     """

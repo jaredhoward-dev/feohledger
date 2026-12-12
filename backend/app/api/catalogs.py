@@ -40,7 +40,6 @@ from app.api.deps import (
 from app.api.pagination import PaginationParams, pagination_params
 from app.config import settings
 from app.database import get_control_db
-from app.models.gl_account import GLAccount
 from app.models.organization import Organization
 from app.models.procurement import (
     Catalog,
@@ -74,6 +73,7 @@ from app.services.catalog_service import (
     resolve_punchout_adapter,
     start_punchout_session,
 )
+from app.services.gl_chart import resolve_gl_account_id
 from app.services.provider_credentials import settings_with_adapter_secrets
 from app.services.punchout_adapters import PunchoutError
 from app.services.requisition_service import next_requisition_number, recompute_total
@@ -254,35 +254,6 @@ async def _resolve_vendor_id(
         raise HTTPException(status_code=400, detail="Invalid vendor_id")
     await get_vendor_in_scope(db, vendor_uuid, org_id=org_id, entity_id=entity_id)
     return vendor_uuid
-
-
-async def _resolve_gl_id(
-    db: AsyncSession, raw: str | None, org_id: uuid.UUID, entity_id: uuid.UUID | None
-) -> uuid.UUID | None:
-    """Coerce + validate an optional gl_account_id against the item's own chart
-    — shared (NULL) ∪ its entity's accounts, the ``GET /api/gl-accounts`` rule.
-    Another subsidiary's account is the same opaque 404 as an unknown one."""
-    if not raw:
-        return None
-    try:
-        gl_uuid = uuid.UUID(raw)
-    except ValueError:
-        raise HTTPException(status_code=400, detail="Invalid gl_account_id")
-    exists = (
-        await db.execute(
-            apply_entity_scope(
-                select(GLAccount.id).where(
-                    GLAccount.id == gl_uuid, GLAccount.organization_id == org_id
-                ),
-                GLAccount,
-                entity_id,
-                include_shared=True,
-            )
-        )
-    ).scalar_one_or_none()
-    if exists is None:
-        raise HTTPException(status_code=404, detail="GL account not found")
-    return gl_uuid
 
 
 # ---------------------------------------------------------------------------
@@ -677,7 +648,16 @@ async def update_item(
             item.vendor_id = new_vendor
             changed.append("vendor_id")
     if "gl_account_id" in payload:
-        new_gl = await _resolve_gl_id(db, payload.pop("gl_account_id"), org_id, item.entity_id)
+        raw_gl = payload.pop("gl_account_id")
+        # An unchanged id is not re-judged (the expense rule, decisions §651):
+        # re-sending the stored value is not a coding decision. A change is
+        # judged against the item's own chart — `gl_chart.resolve_gl_account_id`,
+        # where an item with no entity sees the shared chart only (§800).
+        new_gl = (
+            item.gl_account_id
+            if raw_gl and item.gl_account_id and str(item.gl_account_id) == str(raw_gl)
+            else await resolve_gl_account_id(db, raw_gl, org_id, item.entity_id)
+        )
         if item.gl_account_id != new_gl:
             item.gl_account_id = new_gl
             changed.append("gl_account_id")
@@ -847,7 +827,7 @@ async def create_item(
 ):
     catalog = await _get_catalog_or_404(db, catalog_id, entity_id)
     vendor_uuid = await _resolve_vendor_id(db, body.vendor_id, org_id, catalog.entity_id)
-    gl_uuid = await _resolve_gl_id(db, body.gl_account_id, org_id, catalog.entity_id)
+    gl_uuid = await resolve_gl_account_id(db, body.gl_account_id, org_id, catalog.entity_id)
 
     item = CatalogItem(
         catalog_id=catalog.id,
