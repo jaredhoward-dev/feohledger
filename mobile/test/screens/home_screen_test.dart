@@ -1196,10 +1196,10 @@ void main() {
   // Each opens the Invoices tab filtered to the one status its count is
   // read from (`pipeline`), every other filter cleared, so the list holds
   // exactly the rows the row counted.
-  for (final (role, key, status) in [
-    ('ap_clerk', 'home-needs-awaiting-review', 'ready_for_review'),
-    ('ap_clerk', 'home-needs-failed', 'failed'),
-    ('admin', 'home-needs-awaiting-others', 'ready_for_review'),
+  for (final (role, key, status, chip) in [
+    ('ap_clerk', 'home-needs-awaiting-review', 'ready_for_review', 'Review'),
+    ('ap_clerk', 'home-needs-failed', 'failed', 'Failed'),
+    ('admin', 'home-needs-awaiting-others', 'ready_for_review', 'Review'),
   ]) {
     testWidgets('$role: tapping $key opens the Invoices tab on $status', (
       tester,
@@ -1218,6 +1218,12 @@ void main() {
       expect(InvoiceStore.instance.statusFilter, status);
       expect(InvoiceStore.instance.overdueOnly, isFalse);
       expect(InvoiceStore.instance.searchQuery, isNull);
+      // The filter it set is on screen as a selected chip, so it can be seen
+      // and cleared.
+      expect(
+        tester.widget<FilterChip>(find.widgetWithText(FilterChip, chip)).selected,
+        isTrue,
+      );
     });
   }
 }
