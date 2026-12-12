@@ -3220,7 +3220,10 @@ One server fakes three provider surfaces by path prefix:
 | NetSuite | SuiteTalk REST records + SuiteQL, OAuth 2.0 token endpoint, TBA `revoketoken` | `/netsuite/services/rest/record/v1` (token at `/netsuite/services/rest/auth/oauth2/v1/token`, revoke at `/netsuite/rest/revoketoken`) |
 | Dynamics 365 BC | OData + OAuth token endpoint | `/d365` (token at `/d365/oauth2/token`) |
 
-`GET /health` reports liveness; `POST /__reset` restores the fixture state.
+`GET /health` reports liveness; `POST /__reset` restores the fixture state,
+keeping what belongs to QuickBooks realms other than `?realm=` (default
+`fake-realm-1`), so a spec's reset never revokes another run's connection
+(`tools/fake-erp/README.md` § Test hooks; decisions §798).
 Fixture data: purchase orders `PO-FAKE-301` (1250.00), `PO-FAKE-302` (980.50),
 `PO-FAKE-303` (4400.00) — cursor-paginated — GL accounts `6100 Fake Office
 Supplies`, `6200 Fake Software`, `6300 Fake Consulting` (Merge.dev also an

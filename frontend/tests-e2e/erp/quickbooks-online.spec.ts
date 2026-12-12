@@ -18,6 +18,7 @@ import {
 	erpFailureFromAudit,
 	erpReferenceFromAudit,
 	qboPushLanding,
+	QBO_SHARED_REALM,
 	resetFakeErp,
 	sendToErpAndAwaitTerminal,
 	syncAndListGlAccounts,
@@ -63,7 +64,7 @@ import {
  */
 
 const PROVIDER = 'quickbooks_online';
-const REALM = 'fake-realm-1';
+const REALM = QBO_SHARED_REALM;
 
 /** Run the whole OAuth connect chain the way a browser would. */
 async function connectQbo(page: Page): Promise<void> {
