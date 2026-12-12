@@ -118,3 +118,88 @@ if (
  * because the worker's tenant slug varies.
  */
 export const TENANT_ROOT_URL = new RegExp(`^${WEB_PROTOCOL}//[^/]+${WEB_PORT_SUFFIX}/?$`);
+
+/**
+ * Where the suite's own database connections go — the `psql` calls the
+ * fixtures and a handful of specs make to set up or tear down state the API
+ * does not expose.
+ *
+ * Every one of them used to spell `-h localhost -U postgres -p 5432 -d …`, so a
+ * second stack on its own Postgres (a worktree whose backend runs against a
+ * private database, because the shared one is behind the branch's migration)
+ * had its browser on one database and its fixtures on another, unless a shim on
+ * `PATH` rewrote the port. Now the connection comes from one URL, resolved
+ * here like the two origins above:
+ *
+ *   E2E_DATABASE_URL  →  FEOH_DATABASE_URL  →  today's local default
+ *
+ * `FEOH_DATABASE_URL` is the backend's own variable, so a shell that points the
+ * backend under test at a database points the fixtures at the same one with no
+ * second setting; `E2E_DATABASE_URL` overrides it when the two must differ. The
+ * backend's `postgresql+asyncpg://` driver suffix is accepted and ignored. The
+ * URL's path names the CONTROL-plane database; tenant databases live on the
+ * same server as `<FEOH_TENANT_DB_PREFIX><slug>`, as the backend names them.
+ *
+ * CI sets `FEOH_DATABASE_URL` to exactly the default, so it is unchanged. The
+ * password is the local container's `postgres`, not a secret — a deployed
+ * database is never the target of this suite.
+ */
+const DEFAULT_DATABASE_URL = 'postgresql://postgres:postgres@localhost:5432/feohledger';
+const DEFAULT_PG_PORT = '5432';
+const DEFAULT_TENANT_DB_PREFIX = 'feoh_';
+
+/** The resolved connection URL. Exported for the guard and for error messages. */
+export const DATABASE_URL: string =
+	process.env.E2E_DATABASE_URL || process.env.FEOH_DATABASE_URL || DEFAULT_DATABASE_URL;
+
+/** Parse a Postgres URL, tolerating a SQLAlchemy `+driver` scheme suffix. */
+export function parseDatabaseUrl(url: string): {
+	host: string;
+	port: string;
+	user: string;
+	password: string;
+	database: string;
+} {
+	const parsed = new URL(url.replace(/^postgres(ql)?\+[a-z0-9_]+:/i, 'postgresql:'));
+	if (!/^postgres(ql)?:$/.test(parsed.protocol)) {
+		throw new Error(`E2E database URL must be postgresql://…, got ${parsed.protocol}`);
+	}
+	const database = decodeURIComponent(parsed.pathname.replace(/^\//, ''));
+	if (!database) throw new Error('E2E database URL names no database (the control plane)');
+	return {
+		// `URL.hostname` keeps an IPv6 literal's brackets; psql wants it bare.
+		host: parsed.hostname.replace(/^\[|\]$/g, '') || 'localhost',
+		port: parsed.port || DEFAULT_PG_PORT,
+		user: decodeURIComponent(parsed.username) || 'postgres',
+		password: decodeURIComponent(parsed.password),
+		database
+	};
+}
+
+const _db = parseDatabaseUrl(DATABASE_URL);
+
+/** Host, port and role every suite `psql` connects with. */
+export const PG_HOST = _db.host;
+export const PG_PORT = _db.port;
+export const PG_USER = _db.user;
+
+/** The control-plane database (`feohledger` by default). */
+export const CONTROL_DB = _db.database;
+
+/** Tenant databases are `<prefix><slug>`; the prefix is the backend's setting. */
+export const TENANT_DB_PREFIX = process.env.FEOH_TENANT_DB_PREFIX || DEFAULT_TENANT_DB_PREFIX;
+
+/** One tenant's database name, as the backend derives it. */
+export function tenantDatabase(slug: string): string {
+	return `${TENANT_DB_PREFIX}${slug}`;
+}
+
+/** `psql` connection flags for `db` — spread before the call's own flags. */
+export function psqlArgs(db: string): string[] {
+	return ['-h', PG_HOST, '-U', PG_USER, '-p', PG_PORT, '-d', db];
+}
+
+/** The child-process env for a `psql` call: the caller's env plus the password. */
+export function psqlEnv(): NodeJS.ProcessEnv {
+	return _db.password ? { ...process.env, PGPASSWORD: _db.password } : { ...process.env };
+}

@@ -361,13 +361,17 @@ happily while the browser is pointed somewhere else entirely.
 the per-tenant subdomain origins (`tenantOrigin(slug)`, and the `ACME_BASE` /
 `TECHFLOW_BASE` / `NO_TENANT_BASE` constants), the post-login landing pattern
 (`TENANT_ROOT_URL`), and the `--port` the `webServer` block passes to
-`vite dev` / `vite preview`. Nothing else should read a port.
+`vite dev` / `vite preview`. Nothing else should read a port — and the same
+file owns the database connection (*The database* below).
 
 `meta/origin-guard.spec.ts` is what keeps that true. It scans every `.ts` file
 under `tests-e2e/` (comments stripped, `fixtures/env.ts` exempt as the owner)
-and fails on four shapes: a literal `:7777`, a literal `:8000`, a hand-built
-``http://${slug}.localhost``, and a direct read of `E2E_WEB_ORIGIN` /
-`PUBLIC_API_URL`. One re-introduced literal is enough to pin a single spec to
+and fails on four web shapes — a literal `:7777`, a literal `:8000`, a
+hand-built ``http://${slug}.localhost``, and a direct read of `E2E_WEB_ORIGIN` /
+`PUBLIC_API_URL` — and four database ones: a literal `5432`, a hand-spelled
+`psql` `-h` / `-p` / `-U` flag, a database named by hand (`'feohledger'`,
+``feoh_${slug}``), and a direct read of the database variables or a hand-set
+`PGPASSWORD`. One re-introduced literal is enough to pin a single spec to
 the wrong port and have it cross servers mid-suite, which is a green run against
 a tree you did not edit — so the guard treats all four as the same defect. It
 also pins the behaviour the derivation depends on: that `TENANT_ROOT_URL` is
@@ -405,9 +409,10 @@ bounce every signed-in spec to `/login`:
 
 Three things stay shared and are NOT covered by these variables:
 
-- **The databases.** Every session still shares one Postgres, so pin a distinct
-  tenant with `E2E_TENANT_OFFSET` (above) and give the second backend its own
-  `FEOH_DATABASE_URL` if you want full isolation.
+- **The databases**, unless you move them. Every session shares one Postgres by
+  default, so pin a distinct tenant with `E2E_TENANT_OFFSET` (above), or give
+  the second backend its own `FEOH_DATABASE_URL` for full isolation — the
+  suite's `psql` fixtures follow it (see *The database* below; the source guard above holds it).
 - **The opt-in Docker services** in `fixtures/services.ts` (Keycloak :8088,
   Mailpit :8025, LocalStack :4566, stripe-mock :12111, fake-erp :12112). They
   are one compose stack per machine, like Postgres — a second suite reuses them
@@ -423,6 +428,36 @@ Three things stay shared and are NOT covered by these variables:
   the browser OAuth connects in `erp/` (`connectOAuthThroughPanel`): the
   callback 302s to that template's origin, so with a mismatched template the
   browser lands on another session's server.
+
+#### The database (`E2E_DATABASE_URL`)
+
+The suite's own `psql` calls — `tenantPsql`, `tenantPsqlTransaction`,
+`controlPsql`, the migration preflight in `fixtures/globalSetup.ts`, and the few
+specs that seed or tear down control-plane rows — connect through
+`psqlArgs(db)` / `psqlEnv()` from `fixtures/env.ts`, which resolve one URL:
+
+| Variable            | Default                                                       |
+| ------------------- | ------------------------------------------------------------- |
+| `E2E_DATABASE_URL`  | `FEOH_DATABASE_URL`, else `postgresql://postgres:postgres@localhost:5432/feohledger` |
+
+The URL's host, port, role and password are the connection; its path is the
+control-plane database (`CONTROL_DB`), and a tenant's is
+`tenantDatabase(slug)` — `<FEOH_TENANT_DB_PREFIX><slug>`, `feoh_<slug>` by
+default — on the same server. Falling back to `FEOH_DATABASE_URL` is the point:
+a shell that starts a second backend against a private Postgres points the
+fixtures at the same database without a second setting (the backend's
+`postgresql+asyncpg://` driver suffix is accepted). Set `E2E_DATABASE_URL` only
+when the two must differ. CI sets `FEOH_DATABASE_URL` to the default, so it
+needs nothing.
+
+```bash
+FEOH_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5544/feohledger \
+  E2E_WEB_ORIGIN=http://localhost:7801 PUBLIC_API_URL=http://localhost:8001 pnpm test:e2e
+```
+
+Before this, every helper spelled `-h localhost -U postgres -p 5432 -d …`, so a
+stack on its own database had its browser on one Postgres and its fixtures
+writing to another, unless a shim on `PATH` rewrote the port.
 
 ### The backend's Python imports (`backend/.venv` is the primary checkout's)
 
@@ -1052,7 +1087,7 @@ Reach for these instead of duplicating boilerplate per spec:
   — compose the `Authorization` + `X-Tenant-Slug` headers for an
   authenticated, tenant-scoped API request. Default to the
   worker's slug.
-- `tenantPsql(query, slug?)` — `psql -d feoh_<slug>` for the half
+- `tenantPsql(query, slug?)` — `psql` against `tenantDatabase(slug)` for the half
   dozen specs that need to clobber DB state the API doesn't expose
   (hard-delete an approved invoice, force-fail a settled payment,
   etc.). Defaults to the worker's DB.
