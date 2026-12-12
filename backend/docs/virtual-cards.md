@@ -936,8 +936,8 @@ mid-mint.
 
 #### One lock order: payment, invoice, card
 
-Every path that locks a card together with the payment or invoice it pays takes
-them in one order: **the payment, then the invoice, then the card**
+Every card path that locks a card together with the payment or invoice it pays
+takes them in one order: **the payment, then the invoice, then the card**
 (`services/card_locks.py`, `docs/decisions.md` §799).
 
 - **The payment void** (and its `retry-card-cancel`) locks the payment, then the
@@ -959,11 +959,24 @@ them in one order: **the payment, then the invoice, then the card**
   holding the invoice and the card.
 - **Paths that hold only the card** (the hand cancel, vendor card revocation)
   take the last lock in the order and need nothing more.
+- **Two invoice paths lock the invoice, then the payment:** recording a payment
+  made outside FeohLedger (`POST /api/payments/record-outside`, which locks the
+  invoice's live payments) and the invoice delete (which deletes its payments
+  and cards). Against them the webhook can still meet a cycle, as the void
+  already could. Its whole wait is therefore bounded by
+  `payment_invoice_lock_timeout_ms`, the void's bound: whether Postgres'
+  deadlock check or the bound ends it, a webhook that loses answers 503 (step 5
+  below) and the processor redelivers. The delete only reaches a card with no
+  live claim (a live payment or card refuses it), so the event at stake is a
+  late clearing on a cancelled card; once the delete commits, its redelivery
+  finds no card and is dropped like any unknown token (a follow-up).
 
 Pinned by `tests/test_card_lock_order.py`: real concurrent sessions run the
-webhook's locks against a void's in both orders and through the mid-lock
-relink, waiting on `pg_locks` rather than sleeping, and a static guard keeps
-the webhook from locking anything itself.
+webhook's locks against the void's own lock helpers in both orders and through
+the mid-lock relink (which must take two passes), and against an invoice-first
+lock (the webhook gives up within the bound and lets go of the payment), all
+waiting on `pg_locks` rather than sleeping. A static guard keeps the webhook,
+and every helper it calls while it holds the card, from locking anything itself.
 
 #### Why an invoice got no card
 
@@ -1209,7 +1222,13 @@ with no provider, `cards.region`) drops the sealed card secrets, audited
    transaction. If that transaction fails once the delivery has verified (a
    lock timeout, a deadlock, a lost connection), the claim is released and
    the answer is **503**, so the processor redelivers; a 204 there read as
-   delivered and the event was lost (decisions §799),
+   delivered and the event was lost (decisions §799). That holds for every
+   failure, a defect included: an event that can never apply is bounded by the
+   processor's own retry schedule and then sits in its failed-delivery log,
+   replayable once the defect is fixed, where a 204 would have discarded it.
+   Once the transaction has **committed**, nothing asks for a redelivery: the
+   payment-sync re-dispatch (step 6) runs after the try, and its failure is
+   logged with the claim kept and a 204,
 6. on the **settlement** of a card a run's `virtual_card` payment owns, writes
    the settled figure onto that payment's `settled_amount` /
    `settled_currency` in the same transaction and, after the commit,

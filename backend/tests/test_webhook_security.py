@@ -1691,3 +1691,75 @@ async def test_card_webhook_an_unverified_delivery_is_still_a_silent_204(fake_re
     result, db = await _deliver("lithic", "whsec_" + "A" * 32, body, headers, card)
     assert result is None
     db.commit.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_card_webhook_lock_exhaustion_answers_503_with_no_claim_held(fake_redis):
+    """`lock_card_in_order` giving up (the ids moved on every pass, or its
+    bounded wait expired) fails the verified event before its dedup claim: 503,
+    and a redelivery is not deduped (§799)."""
+    from app.services import card_locks
+    from app.services.webhook_security import (
+        is_event_already_processed,
+        tenant_scoped_event_id,
+    )
+
+    body = _lithic_body("SETTLED")
+    headers = _lithic_headers(body, msg_id="evt_lock_exhausted")
+    card = _card_row("card_token_abc")
+    card.status = "charged"
+    card.amount_charged = 5000
+    org = _org_with_card_secret(_LITHIC_SECRET)
+    with patch.object(
+        card_locks,
+        "lock_card_in_order",
+        AsyncMock(side_effect=card_locks.CardLockIdsMoved("moved")),
+    ):
+        result, db = await _deliver("lithic", _LITHIC_SECRET, body, headers, card, org=org)
+    assert result is not None and result.status_code == 503
+    db.commit.assert_not_called()
+    assert card.status == "charged"
+    assert not await is_event_already_processed(
+        "lithic", tenant_scoped_event_id(org.id, "evt_lock_exhausted")
+    )
+
+
+@pytest.mark.asyncio
+async def test_card_webhook_a_failure_after_commit_keeps_the_claim_and_answers_204(fake_redis):
+    """Once the event's transaction commits it is applied: a failure in the
+    post-commit payment-sync re-dispatch neither releases the dedup claim nor
+    asks for a redelivery, which would re-run a committed event (§799)."""
+    from app.services import payment_settlement_record
+
+    body = _lithic_body("SETTLED")
+    headers = _lithic_headers(body, msg_id="evt_post_commit_fail")
+    org = _org_with_card_secret(_LITHIC_SECRET)
+    run_payment = SimpleNamespace(payment_run_id=uuid.uuid4(), amount=None)
+
+    def _charged_card():
+        card = _card_row("card_token_abc")
+        card.status = "charged"
+        card.amount_charged = 5000
+        return card
+
+    card = _charged_card()
+    with (
+        patch.object(
+            payment_settlement_record, "record_card_spend", AsyncMock(return_value=run_payment)
+        ),
+        patch(
+            "app.services.payment_erp_sync.dispatch_payment_sync",
+            AsyncMock(side_effect=RuntimeError("scheduler down")),
+        ) as dispatch,
+    ):
+        result, db = await _deliver("lithic", _LITHIC_SECRET, body, headers, card, org=org)
+    dispatch.assert_awaited_once()
+    assert result is None  # 204: applied
+    db.commit.assert_awaited_once()
+    db.rollback.assert_not_called()
+    assert card.status == "completed"
+
+    again = _charged_card()
+    _result, db_2 = await _deliver("lithic", _LITHIC_SECRET, body, headers, again, org=org)
+    assert again.status == "charged", "the redelivery must be deduped, not re-applied"
+    db_2.commit.assert_not_called()

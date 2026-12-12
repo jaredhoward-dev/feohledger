@@ -33,7 +33,9 @@ from app.models.invoice import Invoice, InvoiceStatus
 from app.models.payment import Payment, PaymentRun
 from app.models.vendor import Vendor
 from app.models.virtual_card import VirtualCard
+from app.services import card_locks
 from app.services.card_locks import lock_card_in_order
+from app.utils.db_locks import LockWaitTimeout
 
 TENANT = "a"
 
@@ -127,9 +129,15 @@ async def _seed(mk, org_id, *, link_card_to_payment: bool = True):
 
 
 async def _lock_payment_then_invoice(s, pay_id, inv_id) -> None:
-    """The void's and the dispatch's first two locks, in their modes."""
-    await s.execute(select(Payment.id).where(Payment.id == pay_id).with_for_update())
-    await s.execute(select(Invoice.id).where(Invoice.id == inv_id).with_for_update(key_share=True))
+    """The void's first two locks, through the void's own helpers: the payment
+    via `_get_scoped_payment(for_update=True)`, then `_lock_payment_invoice`
+    (the dispatch takes the same two). `inv_id` is what the invoice lock must
+    land on."""
+    from app.api.payments import _get_scoped_payment, _lock_payment_invoice
+
+    payment = await _get_scoped_payment(s, pay_id, None, for_update=True)
+    invoice = await _lock_payment_invoice(s, payment)
+    assert invoice is not None and invoice.id == inv_id
 
 
 async def _lock_card(s, card_id) -> VirtualCard:
@@ -210,7 +218,7 @@ async def test_a_void_queues_behind_a_card_event_holding_all_three(realdb):
     assert await asyncio.wait_for(voiding, timeout=15) == "charged"
 
 
-async def test_a_card_linked_to_its_payment_mid_lock_is_relocked_in_order(realdb):
+async def test_a_card_linked_to_its_payment_mid_lock_is_relocked_in_order(realdb, monkeypatch):
     """Converge first, on a card no payment owns yet (`/cards/generate`). The
     card event read `payment_id = NULL`, so it queues on the invoice; the
     converge links the card and commits. The event must not then hold the
@@ -221,6 +229,16 @@ async def test_a_card_linked_to_its_payment_mid_lock_is_relocked_in_order(realdb
     inv_id, pay_id, card_id = await _seed(
         mk, realdb.info(TENANT).org_id, link_card_to_payment=False
     )
+
+    passes = 0
+    real_bound = card_locks.bounded_lock_wait
+
+    def counting_bound(db, timeout_ms):
+        nonlocal passes
+        passes += 1
+        return real_bound(db, timeout_ms)
+
+    monkeypatch.setattr(card_locks, "bounded_lock_wait", counting_bound)
 
     async with mk() as converge_side:
         await _lock_payment_then_invoice(converge_side, pay_id, inv_id)
@@ -238,6 +256,7 @@ async def test_a_card_linked_to_its_payment_mid_lock_is_relocked_in_order(realdb
         try:
             waiting = await _await_lock_wait(mk)
             assert waiting is not None and "invoices" in waiting, waiting
+            assert passes == 1
             card = await _lock_card(converge_side, card_id)
             card.payment_id = pay_id
             await converge_side.commit()
@@ -269,13 +288,59 @@ async def test_a_card_linked_to_its_payment_mid_lock_is_relocked_in_order(realdb
     locked = await asyncio.wait_for(event, timeout=15)
     assert payment_locked, "the event did not lock the payment the card now names"
     assert locked is not None and locked.payment_id == pay_id
+    # Relocked, not chased: the first pass (no payment) was rolled back and a
+    # second one took payment, invoice, card. A helper that took the newly
+    # named payment while holding the invoice and the card makes one pass.
+    assert passes == 2
 
 
 def test_the_card_webhook_takes_its_locks_through_the_one_order():
-    """Static guard: the webhook locks nothing itself; `lock_card_in_order` is
-    its only lock, so it cannot drift back to card-first."""
+    """Static guard: the webhook, and every helper it calls while it holds the
+    card, locks nothing itself; `lock_card_in_order` is its only lock, so it
+    cannot drift back to card-first."""
     from app.api import cards
+    from app.services import card_transaction_memory, payment_settlement_record
+    from app.services.erp_status_sync import open_erp_reconciliation_exception
 
     src = inspect.getsource(cards.card_webhook)
     assert "lock_card_in_order(db, card_id)" in src
-    assert "with_for_update" not in src
+    held = [
+        cards.card_webhook,
+        cards._record_further_clearing,
+        cards._record_settlement_after_cancel,
+        cards._record_settlement_refusal,
+        cards._open_card_reconciliation_flag,
+        payment_settlement_record.record_card_spend,
+        payment_settlement_record.flag_card_over_settlement,
+        open_erp_reconciliation_exception,
+        card_transaction_memory,
+    ]
+    for obj in held:
+        body = inspect.getsource(obj)
+        for marker in ("with_for_update", "FOR UPDATE", "FOR SHARE", "with_lockmode"):
+            assert marker not in body, f"{getattr(obj, '__name__', obj)} takes a lock: {marker}"
+
+
+async def test_the_webhooks_wait_is_bounded_against_an_invoice_first_path(realdb, monkeypatch):
+    """Recording an outside payment and the invoice delete lock the invoice,
+    then the payment: the other way round. The webhook's wait is bounded, so it
+    gives up (the handler answers 503 and the processor redelivers) and lets go
+    of the payment it took, instead of holding it until Postgres picks a side."""
+    from app.config import settings
+
+    monkeypatch.setattr(settings, "payment_invoice_lock_timeout_ms", 300)
+    mk = realdb.sessionmaker(TENANT)
+    inv_id, pay_id, card_id = await _seed(mk, realdb.info(TENANT).org_id)
+
+    async with mk() as invoice_side:
+        await invoice_side.execute(select(Invoice.id).where(Invoice.id == inv_id).with_for_update())
+        async with mk() as event_side:
+            with pytest.raises(LockWaitTimeout):
+                await lock_card_in_order(event_side, card_id)
+            # The savepoint's rollback released the payment lock: the
+            # invoice-first path can take it at once.
+            await invoice_side.execute(
+                select(Payment.id).where(Payment.id == pay_id).with_for_update(nowait=True)
+            )
+            await event_side.rollback()
+        await invoice_side.rollback()
