@@ -37,6 +37,7 @@ from sqlalchemy import select
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.organization import Organization
+from tests.coordinator_lock_stub import one_statement_coordinator_lock  # noqa: F401 — opt-in fixture
 
 # ---------------------------------------------------------------------------
 # Behaviour — a disabled fraud rule stays disabled through the approve endpoint
@@ -198,6 +199,7 @@ def test_the_drift_guard_can_actually_fail(tmp_path):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_coordinator_lock")
 async def test_coordinator_threads_org_settings_into_resolver_apply():
     """`ExceptionResolver.apply` receives the org's OWN settings.
 
@@ -286,7 +288,8 @@ async def test_coordinator_threads_org_settings_into_resolver_apply():
     db = AsyncMock()
     db.add = MagicMock()
     # The invoice lock the coordinator takes before the row comes first
-    # (decisions §705: the invoice, then the exception); its result is unread.
+    # (decisions §705, §802: its payments and the invoice, then the exception;
+    # one statement here, `one_statement_coordinator_lock`); its result is unread.
     invoice_lock = MagicMock()
     db.execute = AsyncMock(side_effect=[invoice_lock, locked_result, invoice_result, no_chain])
     db.flush = AsyncMock()

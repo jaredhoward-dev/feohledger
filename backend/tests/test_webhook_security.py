@@ -29,6 +29,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.services.webhook_security import DEDUP_PREFIX
+from tests.erp_webhook_lock_stub import one_statement_invoice_lock  # noqa: F401 — opt-in fixture
 
 # The fake org's settings carry the webhook secrets; see the fixture.
 pytestmark = pytest.mark.usefixtures("provider_store_from_settings", "processed_events_in_memory")
@@ -1217,6 +1218,7 @@ async def test_erp_webhook_silently_returns_for_unknown_tenant(fake_redis):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_erp_webhook_whitelists_audit_details_no_pii(fake_redis):
     """A signed ERP webhook whose `details` block carries vendor PII (bank
     account / tax id / address) must NOT splat that into the append-only audit
