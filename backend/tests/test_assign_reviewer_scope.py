@@ -171,12 +171,12 @@ async def test_notification_recipients_are_org_scoped(realdb):
     ctrl_mk = realdb.control_sessionmaker()
     async with dispatch_engine_scope(control_sessionmaker=ctrl_mk):
         scoped = await _load_recipients([own, foreign], info_a.org_id)
-        unscoped = await _load_recipients([own, foreign])
+        foreign_scoped = await _load_recipients([own, foreign], realdb.info("b").org_id)
 
     assert set(scoped) == {own}, "a foreign-org recipient resolved for this tenant's dispatch"
-    # The unscoped call is what every non-`notify_event` caller would get; both
-    # ids exist, so the scoped result above is a real filter, not an empty DB.
-    assert set(unscoped) == {own, foreign}
+    # Both ids exist, so the scoped result above is a real filter, not an
+    # empty DB: the other workspace's load finds only its own member.
+    assert set(foreign_scoped) == {foreign}
 
 
 # ---------------------------------------------------------------------------

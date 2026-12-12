@@ -138,3 +138,53 @@ async def test_in_app_only_recipient_still_counts():
         n = await _notify(db, [uid])
     assert n == 1
     db.add.assert_called_once()
+
+
+# --- The workspace is required (decisions §806) ------------------------------
+
+
+@pytest.mark.asyncio
+async def test_no_workspace_reaches_nobody_and_loads_nobody():
+    """Without a workspace there is no membership to read preferences or
+    devices from, so `notify_event` refuses before loading anyone: it used to
+    load accounts by id alone and give each the default channels (§724)."""
+    uid = uuid.uuid4()
+    load = AsyncMock(return_value={uid: _user(uid)})
+    db = _session()
+    with patch.object(nd, "_load_recipients", load):
+        n = await nd.notify_event(
+            db,
+            correlation_id=uuid.uuid4(),
+            organization_id=None,
+            event_type=EVENT_INVOICE_APPROVED,
+            entity_id=uuid.uuid4(),
+            recipient_user_ids=[uid],
+            rendered=_rendered(),
+            entity_type="contract",
+        )
+    assert n == 0
+    load.assert_not_awaited()
+    db.add.assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_load_recipients_refuses_a_missing_workspace():
+    """The loader itself has no unscoped branch left: a direct caller that
+    forgets the workspace fails loudly instead of reading every workspace."""
+    with pytest.raises(ValueError):
+        await nd._load_recipients([uuid.uuid4()], None)
+    with pytest.raises(TypeError):
+        await nd._load_recipients([uuid.uuid4()])  # type: ignore[call-arg]
+
+
+@pytest.mark.asyncio
+async def test_no_template_and_no_context_reports_zero_not_none():
+    n = await nd.notify_event(
+        _session(),
+        correlation_id=uuid.uuid4(),
+        organization_id=uuid.uuid4(),
+        event_type=EVENT_INVOICE_APPROVED,
+        entity_id=uuid.uuid4(),
+        recipient_user_ids=[uuid.uuid4()],
+    )
+    assert n == 0

@@ -111,7 +111,7 @@ async def test_notification_dispatch_picks_up_the_ambient_sessionmaker():
         async with database.dispatch_engine_scope(
             control_sessionmaker=_fake_sessionmaker("worker", log)
         ):
-            await notification_dispatch._load_recipients([uuid.uuid4()])
+            await notification_dispatch._load_recipients([uuid.uuid4()], uuid.uuid4())
     assert log == ["worker"], "the notification hook still used the app-loop engine"
 
 

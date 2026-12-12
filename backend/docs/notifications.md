@@ -407,6 +407,14 @@ route did, and stamped a foreign tenant's user onto `Invoice.assigned_to_id`);
 without it, the `invoice_assigned` email — invoice number, vendor name and
 amount — would have been addressed outside the tenant it belongs to.
 
+**The workspace is required** (decisions §806). `_load_recipients` raises on a
+missing `organization_id`, and `notify_event` refuses one (logs, returns `0`)
+before loading anyone. There used to be an unscoped branch that loaded accounts
+by id alone, bound to no membership, so each got the default channels whatever
+they had muted; no caller used it. Each of `notify_event`'s call sites passes a
+NOT NULL `organization_id` column (invoice, contract, exception) or the
+workspace id its own caller resolved.
+
 ## Preferences
 
 **Per membership** (#614 Phase 5, decisions §724): stored on the

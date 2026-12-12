@@ -471,7 +471,8 @@ async def test_a_stale_device_is_dropped_from_the_membership_it_was_sent_for(
 
 
 async def test_a_recipient_with_no_membership_bound_gets_defaults_and_no_push():
-    """The unscoped load binds no workspace, so no workspace's devices apply."""
+    """A recipient bound to no workspace (none reaches here since §806) gets
+    no workspace's devices."""
     from types import SimpleNamespace
 
     assert nd.membership_settings(SimpleNamespace(id=uuid.uuid4())) == (None, {}, {})

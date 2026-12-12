@@ -93,11 +93,13 @@ def membership_settings(user) -> tuple[uuid.UUID | None, dict, dict]:
     membership ``user`` is bound to: the settings of the workspace the event
     happened in.
 
-    A recipient with NO membership bound (only the unscoped
-    ``_load_recipients`` call, which no production caller makes) has no
-    workspace, so no workspace's settings apply: default channels, and no
-    push at all. Falling back to "some membership of the account" would send
-    one workspace's notice to a phone signed in to another.
+    ``_load_recipients`` binds every user it returns to their membership in
+    the event's workspace and refuses to load without one (decisions §806),
+    so a recipient with no membership bound does not reach the dispatcher.
+    Should one ever be passed here anyway, no workspace's settings apply:
+    default channels and no push at all. Falling back to "some membership of
+    the account" would send one workspace's notice to a phone signed in to
+    another.
     """
     membership = getattr(user, "membership", None)
     if membership is None:
@@ -111,7 +113,7 @@ def membership_settings(user) -> tuple[uuid.UUID | None, dict, dict]:
 
 async def _load_recipients(
     recipient_user_ids: list[uuid.UUID],
-    organization_id: uuid.UUID | None = None,
+    organization_id: uuid.UUID,
 ) -> dict[uuid.UUID, object]:
     """Load control-plane User rows for the given ids, keyed by id.
 
@@ -125,9 +127,17 @@ async def _load_recipients(
     reaches here from a caller that failed to scope its own lookup (the
     invoice-assign route did) is simply not found, so the notification — an
     email carrying this tenant's invoice number, vendor and amount — is never
-    addressed outside the tenant it belongs to. ``None`` (the default) keeps the
-    old unscoped behaviour for callers with no org in hand; every production
-    caller goes through ``notify_event``, which always has one.
+    addressed outside the tenant it belongs to.
+
+    **The workspace is required; ``None`` raises ``ValueError``** (decisions
+    §806). There used to be an unscoped branch for "callers with no org in
+    hand": it loaded accounts by id alone, in every workspace, bound to no
+    membership, so each got the default channels whatever they had muted
+    (§724). No production caller used it (every one goes through
+    ``notify_event``, whose fourteen call sites each pass a NOT NULL
+    ``organization_id`` column or a workspace id they were handed), so it
+    was a door with nobody behind it, and the next caller to forget the
+    workspace would have walked through it silently.
 
     "In the org" means an ACTIVE MEMBER of it (#614 Phase 2, decisions §698),
     each returned bound to that membership: an account whose home is
@@ -138,18 +148,16 @@ async def _load_recipients(
     from app.models.user import User
     from app.services.memberships import bound_members, members_query
 
+    if organization_id is None:
+        raise ValueError("notification recipients are loaded for one workspace; none was given")
     unique_ids = list({uid for uid in recipient_user_ids if uid is not None})
     if not unique_ids:
         return {}
 
     async with control_session_factory() as ctrl_db:
-        if organization_id is not None:
-            users = await bound_members(
-                ctrl_db, members_query(organization_id).where(User.id.in_(unique_ids))
-            )
-        else:
-            result = await ctrl_db.execute(select(User).where(User.id.in_(unique_ids)))
-            users = result.scalars().all()
+        users = await bound_members(
+            ctrl_db, members_query(organization_id).where(User.id.in_(unique_ids))
+        )
     return {u.id: u for u in users}
 
 
@@ -353,6 +361,12 @@ async def notify_event(
     if not settings.notifications_enabled:
         return 0
 
+    if organization_id is None:
+        # Every channel is the workspace's: its preferences, its devices, its
+        # brand. Without one there is nobody it is right to address (§806).
+        logger.error("notify_event: no workspace given for event_type=%s — skipping", event_type)
+        return 0
+
     if event_type not in NOTIFICATION_EVENT_TYPES:
         logger.warning("notify_event: unknown event_type=%s — skipping", event_type)
         return 0
@@ -360,7 +374,7 @@ async def notify_event(
     if rendered is None:
         if invoice_ctx is None:
             logger.warning("notify_event: no invoice_ctx or rendered for %s — skipping", event_type)
-            return
+            return 0
         try:
             rendered = render(event_type, invoice_ctx)
         except Exception:  # noqa: BLE001 — never let a template bug break a transition
