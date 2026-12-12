@@ -58,6 +58,7 @@ from app.services.tenant_provisioning import (
     provision_tenant,
     resend_link_target,
 )
+from app.services.workspace_names import WorkspaceNameError
 from app.utils.emails import mask_address
 from app.utils.slug import SlugError
 from app.utils.tenant_urls import tenant_base_url
@@ -276,6 +277,11 @@ async def main():
         # argparse's own code for bad arguments, so wrappers such as
         # deploy/add-tenant.sh stop before touching Caddy.
         print(f"error: invalid slug '{args.slug}': {exc}", file=sys.stderr)
+        await control_engine.dispose()
+        raise SystemExit(EXIT_BAD_ARGS) from None
+    except WorkspaceNameError as exc:
+        # Also refused before any database work (decisions §808).
+        print(f"error: invalid workspace name: {exc}", file=sys.stderr)
         await control_engine.dispose()
         raise SystemExit(EXIT_BAD_ARGS) from None
 

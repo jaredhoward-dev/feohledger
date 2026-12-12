@@ -88,6 +88,7 @@ from app.services.email_adapters.layout import (
 from app.services.memberships import active_memberships, membership_in
 from app.services.rate_limit import check_rate_limit, resolve_client_ip
 from app.services.tenant_provisioning import AccountUnavailable, provision_tenant
+from app.services.workspace_names import require_workspace_name
 from app.tenant import get_tenant
 from app.utils.emails import email_matches, exact_email_first, looks_like_email
 from app.utils.hcaptcha import CaptchaError, verify_captcha
@@ -294,6 +295,10 @@ async def signup_start(
     except CaptchaError as exc:
         raise HTTPException(status_code=400, detail=coded_refusal(exc.code, str(exc))) from exc
 
+    # The workspace's name, checked before anything is stored or mailed
+    # (decisions §808).
+    company_name = require_workspace_name(body.company_name, field="company_name")
+
     # 4. Availability check at start-time (best-effort; re-checked at complete).
     try:
         await ensure_slug_available(body.slug, db)
@@ -320,7 +325,7 @@ async def signup_start(
     verification = EmailVerification(
         token=token,
         email=body.admin_email,
-        company_name=body.company_name,
+        company_name=company_name,
         slug=body.slug,
         admin_name=body.admin_name,
         expires_at=expires_at,
@@ -470,9 +475,12 @@ async def signup_complete(
     # 3. Provision the tenant. The admin gets NO password: they choose their
     #    own through the set-password link minted below (decisions §283), so
     #    there is no credential to email and nothing to force-change.
+    # A link minted before the workspace-name rule can carry a name it
+    # refuses: a coded 422 here, never the provisioning error (decisions §808).
+    company_name = require_workspace_name(verification.company_name, field="company_name")
     try:
         provisioned = await provision_tenant(
-            company_name=verification.company_name,
+            company_name=company_name,
             slug=verification.slug,
             admin_email=verification.email,
             admin_name=verification.admin_name,
@@ -710,9 +718,12 @@ async def continue_signup(
             ),
         )
 
+    # A link minted before the workspace-name rule can carry a name it
+    # refuses: a coded 422 here, never the provisioning error (decisions §808).
+    company_name = require_workspace_name(verification.company_name, field="company_name")
     try:
         provisioned = await provision_tenant(
-            company_name=verification.company_name,
+            company_name=company_name,
             slug=verification.slug,
             admin_email=verification.email,
             admin_name=verification.admin_name,

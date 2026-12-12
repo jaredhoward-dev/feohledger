@@ -238,6 +238,7 @@ export const enRefusal = {
 	'refusal.captchaFailed': "The security check didn't pass. Try it again.",
 	'refusal.signupEmailSendFailed': "We couldn't send the verification email. Try again.",
 	'refusal.signupLinkInvalid': "This verification link is invalid or has expired. Sign up again.",
+	'refusal.workspaceNameInvalid': "A workspace name must be one line of at most 80 characters, with no line breaks or hidden formatting characters.",
 	'refusal.signupUnavailable': "Workspace creation is temporarily unavailable. Try again later.",
 	'refusal.signupProvisioningFailed': "Something went wrong while creating your workspace. Contact support ({supportEmail}).",
 	'refusal.legalAcceptanceRequired': "Please accept the current Terms of Service and Privacy Policy to continue.",
