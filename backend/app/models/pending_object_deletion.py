@@ -7,7 +7,8 @@ row here per folder the invoice owned (``{org}/{invoice}/`` and
 ``{org}/chat/{invoice}/``), and the objects are removed only after that
 transaction commits — by a ``post_commit`` job straight away, and by the
 retention sweep for anything that job could not finish. Deleting an expense line
-queues its receipt folder ``{org}/expenses/{expense}/`` the same way (§793). A
+that was never submitted queues its receipt folder ``{org}/expenses/{expense}/``
+the same way (§793). A
 row leaves this table
 only when its folder has been emptied, so a storage outage, a crashed worker or
 a restart between the commit and the delete leaves a durable to-do, never a

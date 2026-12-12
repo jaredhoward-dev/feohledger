@@ -296,6 +296,16 @@ class Expense(Base, EntityMixin, TimestampMixin):
     )
     preapproval_drawn_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
 
+    # Set by `submit_report` on every line it submits, never cleared (migration
+    # 0181, decisions §793). A line once in front of an approver keeps its
+    # receipts when it is deleted, even after a reject handed it back to draft
+    # and a detach took it off the report: the receipts (and the replaced ones
+    # §652 keeps) are what the reviewer saw. Rows that predate the column are
+    # TRUE, since their history is unknown and unknown deletes nothing (§141).
+    keep_receipts_on_delete: Mapped[bool] = mapped_column(
+        Boolean, default=False, server_default=text("false"), nullable=False
+    )
+
     organization_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), nullable=False, index=True
     )

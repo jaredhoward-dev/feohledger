@@ -17,7 +17,6 @@ from pathlib import Path
 
 import pytest
 from alembic.config import Config
-from pydantic import ValidationError
 
 from alembic import command
 from app.config import Settings, settings
@@ -120,14 +119,35 @@ def test_anything_else_is_refused_before_it_reaches_a_set(value):
         timeout_statements(lock_timeout=value, statement_timeout=None)
 
 
-def test_a_bad_setting_fails_at_boot(monkeypatch):
-    monkeypatch.setenv("FEOH_MIGRATION_LOCK_TIMEOUT", "10s'; DROP TABLE x; --")
-    with pytest.raises(ValidationError, match="FEOH_MIGRATION_LOCK_TIMEOUT"):
-        Settings()
-    monkeypatch.setenv("FEOH_MIGRATION_LOCK_TIMEOUT", "10s")
-    monkeypatch.setenv("FEOH_MIGRATION_STATEMENT_TIMEOUT", "forever")
-    with pytest.raises(ValidationError, match="FEOH_MIGRATION_STATEMENT_TIMEOUT"):
-        Settings()
+@pytest.mark.parametrize(
+    ("variable", "attribute"),
+    [
+        ("FEOH_MIGRATION_LOCK_TIMEOUT", "migration_lock_timeout"),
+        ("FEOH_MIGRATION_STATEMENT_TIMEOUT", "migration_statement_timeout"),
+    ],
+)
+def test_a_bad_setting_refuses_the_migration_run_not_the_apps_boot(
+    tmp_path, monkeypatch, variable, attribute
+):
+    """Validating these in ``Settings`` failed the boot of every API and Lambda
+    process over a variable only a migration reads. The app still loads; the
+    migration run refuses, naming the variable, before it sends any SQL."""
+    bad = "10s'; DROP TABLE x; --"
+    monkeypatch.setenv(variable, bad)
+    assert getattr(Settings(), attribute) == bad
+
+    monkeypatch.setattr(settings, attribute, bad)
+    scripts = tmp_path / "alembic"
+    (scripts / "versions").mkdir(parents=True)
+    shutil.copy(BACKEND / "alembic" / "env.py", scripts / "env.py")
+    shutil.copy(BACKEND / "alembic" / "script.py.mako", scripts / "script.py.mako")
+    (scripts / "versions" / "t1_long_backfill.py").write_text(REVISION)
+    out = io.StringIO()
+    cfg = Config(str(BACKEND / "alembic.ini"), output_buffer=out)
+    cfg.set_main_option("script_location", str(scripts))
+    with pytest.raises(ValueError, match=variable):
+        command.upgrade(cfg, "head", sql=True)
+    assert out.getvalue() == ""
 
 
 def test_the_squawk_capture_keeps_the_timeout_sets_and_no_other():

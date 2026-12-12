@@ -22,10 +22,13 @@ folder per upload (``storage.upload_expense_receipt``), every replaced upload
 kept beside the current one while the line exists (§652), and receipts written
 before the per-upload folder as ``{org}/expenses/{expense}/{name}``. The line's
 folder holds all of them, so :func:`queue_expense_objects` queues that one
-folder, owner type ``expense``, on the same outbox and the same drain. A line
-can only be deleted while it is loose or on an unlocked report
-(``api/expenses.delete_expense``), never once its claim is submitted, approved
-or reimbursed. The orphan scan below stays invoice-only.
+folder, owner type ``expense``, on the same outbox and the same drain. Only a
+line that was NEVER on a submitted report is queued
+(``api/expenses.delete_expense``): a line can be deleted from a rejected or
+cancelled report, or loose after a detach from one, and an approver has seen
+its receipts then, so ``expenses.keep_receipts_on_delete`` (set at submit,
+never cleared, migration 0181) keeps them. The orphan scan below stays
+invoice-only.
 
 **Why folders, not keys.** The keys an invoice held are not all on its row: a
 superseded version is named only by an ``audit_log`` row, which in ``lambda``
