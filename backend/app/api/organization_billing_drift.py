@@ -63,15 +63,17 @@ ThresholdValue = StrictInt | StrictFloat | StrictStr | None
 
 
 class BillingDriftThresholdsBody(BaseModel):
-    """All three thresholds. `null` clears the override: the engine's default
-    applies, and a later change to that default reaches this tenant. A field
-    left out is refused (422), never read as "clear": a PUT names every key."""
+    """The thresholds to change. A key left out is left as stored, so a client
+    sends only what its user changed and never writes back a value it read
+    before another admin's save; `null` clears the override (the engine's
+    default applies, and a later change to that default reaches this tenant).
+    An unknown key is refused."""
 
     model_config = ConfigDict(extra="forbid")
 
-    new_charge_min_prior_invoices: ThresholdValue
-    charge_match_similarity: ThresholdValue
-    fee_increase_tolerance_pct: ThresholdValue
+    new_charge_min_prior_invoices: ThresholdValue = None
+    charge_match_similarity: ThresholdValue = None
+    fee_increase_tolerance_pct: ThresholdValue = None
 
 
 class BillingDriftThresholdsOut(BaseModel):
@@ -102,15 +104,22 @@ def _stored(org_settings: dict | None) -> dict:
 
 
 def _same(a: object, b: object) -> bool:
-    """Equal values of the same kind: a stored `"6"` is not the `6` a save
-    writes, and `True` is not `1` (bool is an int subclass)."""
-    return type(a) is type(b) and a == b
+    """Equal as stored values: numbers by value (a stored `8` is the `8.0` a
+    save writes), but a stored `"6"` is not `6`, and `True` is not `1` (bool
+    is an int subclass)."""
+
+    def kind(v: object) -> str:
+        if isinstance(v, bool):
+            return "bool"
+        return "number" if isinstance(v, int | float) else type(v).__name__
+
+    return kind(a) == kind(b) and a == b
 
 
 def _validated(body: BillingDriftThresholdsBody) -> dict:
-    """The body as it will be stored (a count an int, a ratio or percent a JSON
-    number), or the coded 422 naming the first refused field."""
-    values = body.model_dump()
+    """The keys the body names, as they will be stored (a count an int, a ratio
+    or percent a JSON number), or the coded 422 naming the first refused one."""
+    values = body.model_dump(include=body.model_fields_set)
     problem = billing_drift_threshold_problem(values)
     if problem is not None:
         field, low, high = problem
@@ -128,17 +137,20 @@ def _validated(body: BillingDriftThresholdsBody) -> dict:
 
 
 async def _write(db: AsyncSession, org: Organization, user: User, new: dict) -> Organization:
-    """Under the org row lock: compare the three keys with the stored ones, and
-    when any differs write the audit row FIRST (only the changed keys, old and
-    new), then merge just those keys into the block as it stands now. A save
-    that changes nothing writes nothing."""
+    """Under the org row lock: compare the keys the save names with the stored
+    ones, and when any differs write the audit row FIRST (only the changed
+    keys, old and new), then merge just those keys into the block as it stands
+    now. A save that changes nothing writes nothing."""
     org = await lock_organization(db, org)
     block = dict(_block(org.settings))
     # A stored `null` is no override, the same as an absent key.
     changed = [
         key
         for key in THRESHOLD_KEYS
-        if (block.get(key) is not None if new[key] is None else not _same(block.get(key), new[key]))
+        if key in new
+        and (
+            block.get(key) is not None if new[key] is None else not _same(block.get(key), new[key])
+        )
     ]
     if not changed:
         return org
@@ -232,15 +244,16 @@ async def get_billing_drift_thresholds(
     return BillingDriftThresholdsOut(**_stored(org.settings))
 
 
-@router.put("/billing-drift-thresholds", response_model=BillingDriftThresholdsOut)
-async def put_billing_drift_thresholds(
+@router.patch("/billing-drift-thresholds", response_model=BillingDriftThresholdsOut)
+async def patch_billing_drift_thresholds(
     body: BillingDriftThresholdsBody,
     org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(ROLE_ADMIN)),
     db: AsyncSession = Depends(get_control_db),
 ):
-    """Set the three thresholds. Admin only, like the defaults route (§502:
-    every `/organization` writer is admin-only); audited
+    """Set the thresholds the body names; the others are left as stored. Admin
+    only, like the defaults route (§502: every `/organization` writer is
+    admin-only); audited
     (`organization.billing_drift_thresholds_updated`, the changed keys with old
     and new values). The rest of `settings.enrichment` is left as stored.
     Takes effect on each invoice's next warning refresh."""

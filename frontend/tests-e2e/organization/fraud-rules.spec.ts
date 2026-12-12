@@ -67,7 +67,7 @@ async function clearFraudOverrides(page: import('@playwright/test').Page): Promi
 	});
 	// The billing-drift thresholds have their own writer, which clears only
 	// those three keys of `settings.enrichment` (§803).
-	await page.request.put(`${API_BASE}/api/organization/billing-drift-thresholds`, {
+	await page.request.patch(`${API_BASE}/api/organization/billing-drift-thresholds`, {
 		headers: await authedTenantHeaders(page),
 		data: Object.fromEntries(DRIFT_THRESHOLD_KEYS.map((key) => [key, null]))
 	});
@@ -283,7 +283,7 @@ test.describe('/organization — fraud rules', () => {
 		let writes = 0;
 		page.on('request', (r) => {
 			if (r.method() === 'PATCH' && r.url().endsWith('/api/organization')) writes += 1;
-			if (r.method() === 'PUT' && r.url().endsWith(THRESHOLDS_PATH)) writes += 1;
+			if (r.method() === 'PATCH' && r.url().endsWith(THRESHOLDS_PATH)) writes += 1;
 		});
 		await input('charge_match_similarity').fill('1.5');
 		await card.getByRole('button', { name: 'Save' }).click();
@@ -309,18 +309,18 @@ test.describe('/organization — fraud rules', () => {
 			data: { settings: { enrichment: before } }
 		});
 		const thresholdsSaved = page.waitForResponse(
-			(r) => r.url().endsWith(THRESHOLDS_PATH) && r.request().method() === 'PUT'
+			(r) => r.url().endsWith(THRESHOLDS_PATH) && r.request().method() === 'PATCH'
 		);
 		const rulesSaved = page.waitForResponse(
 			(r) => r.url().endsWith('/api/organization') && r.request().method() === 'PATCH'
 		);
 		await card.getByRole('button', { name: 'Save' }).click();
-		const put = await thresholdsSaved;
-		expect(put.ok()).toBe(true);
-		// Every key is sent; one equal to its default as null (no override).
-		expect(put.request().postDataJSON()).toEqual({
+		const thresholdsResp = await thresholdsSaved;
+		expect(thresholdsResp.ok()).toBe(true);
+		// Only the changed keys are sent; the match ratio was put back to its
+		// loaded default, so it is not.
+		expect(thresholdsResp.request().postDataJSON()).toEqual({
 			new_charge_min_prior_invoices: 6,
-			charge_match_similarity: null,
 			fee_increase_tolerance_pct: 7.5
 		});
 		const patch = await rulesSaved;

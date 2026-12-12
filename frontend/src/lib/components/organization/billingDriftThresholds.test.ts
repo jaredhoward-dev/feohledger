@@ -69,27 +69,34 @@ describe('billing-drift thresholds (decisions §797)', () => {
 		).toEqual([]);
 	});
 
-	it('sends every key, null where cleared or equal to its default', () => {
+	it('sends only the keys the admin changed, null where cleared or equal to its default', () => {
+		const loaded = {
+			new_charge_min_prior_invoices: 6,
+			charge_match_similarity: 0.85,
+			fee_increase_tolerance_pct: 7.5
+		};
+		// Untouched: nothing to send, so a value another admin saved since
+		// this page loaded is never written back over (§803).
+		expect(thresholdsForSave({ ...loaded }, SPECS, loaded)).toBeNull();
 		expect(
 			thresholdsForSave(
 				{ new_charge_min_prior_invoices: 3, charge_match_similarity: 0.85, fee_increase_tolerance_pct: 8 },
-				SPECS
+				SPECS,
+				loaded
 			)
-		).toEqual({
-			new_charge_min_prior_invoices: null,
-			charge_match_similarity: null,
-			fee_increase_tolerance_pct: 8
-		});
+		).toEqual({ new_charge_min_prior_invoices: null, fee_increase_tolerance_pct: 8 });
 		expect(
-			thresholdsForSave(
-				{ new_charge_min_prior_invoices: null, charge_match_similarity: 0.9, fee_increase_tolerance_pct: 5 },
-				SPECS
-			)
-		).toEqual({
-			new_charge_min_prior_invoices: null,
-			charge_match_similarity: 0.9,
-			fee_increase_tolerance_pct: null
-		});
+			thresholdsForSave({ ...loaded, charge_match_similarity: 0.9, new_charge_min_prior_invoices: null }, SPECS, loaded)
+		).toEqual({ charge_match_similarity: 0.9, new_charge_min_prior_invoices: null });
+	});
+
+	it('checks only the fields being sent when asked to', () => {
+		// A stored count of 150 predates the range; untouched, it does not block.
+		const values = { new_charge_min_prior_invoices: 150, charge_match_similarity: 1.5, fee_increase_tolerance_pct: 5 };
+		expect(thresholdProblems(values, SPECS, ['charge_match_similarity'])).toEqual([
+			'charge_match_similarity'
+		]);
+		expect(thresholdProblems(values, SPECS, [])).toEqual([]);
 	});
 
 	it('knows the same keys the warning engine reads', () => {
@@ -108,16 +115,12 @@ describe('billing-drift thresholds (decisions §797)', () => {
 });
 
 describe('the Fraud Detection save (decisions §803)', () => {
-	const THRESHOLDS = {
-		new_charge_min_prior_invoices: 6,
-		charge_match_similarity: null,
-		fee_increase_tolerance_pct: null
-	};
+	const THRESHOLDS = { new_charge_min_prior_invoices: 6, fee_increase_tolerance_pct: null };
 
 	function recorder(opts: { putFails?: unknown; patchFails?: unknown } = {}) {
 		const calls: string[] = [];
 		const io = {
-			putThresholds: async (body: unknown) => {
+			saveThresholds: async (body: unknown) => {
 				calls.push(`put ${JSON.stringify(body)}`);
 				if (opts.putFails) throw opts.putFails;
 			},
@@ -151,7 +154,7 @@ describe('the Fraud Detection save (decisions §803)', () => {
 		expect((err as FraudRulesNotSavedError).cause).toBe(cause);
 	});
 
-	it('sends only the rules when the thresholds group did not load', async () => {
+	it('sends only the rules when no threshold changed or the group did not load', async () => {
 		const { calls, io } = recorder();
 		await saveFraudDetection(io, null);
 		expect(calls).toEqual(['patch']);

@@ -220,7 +220,7 @@ value stored before that check is read as it always was):
 
 None of the three is an amount (a count, a ratio, a percent), so none names a
 currency. The ranges are `billing_drift.BILLING_DRIFT_THRESHOLD_BOUNDS`, and
-they bind the SAVE: the thresholds' one writer, `PUT
+they bind the SAVE: the thresholds' one writer, `PATCH
 /api/organization/billing-drift-thresholds` (admin, `api/organization_billing_drift.py`,
 decisions §803), refuses a value outside them with the coded 422
 `billing_drift_threshold_invalid` (`params`: `field`, `min`, `max`). The engine's reader, `billing_drift_settings`, is deliberately wider
@@ -228,8 +228,8 @@ and unchanged from §686: a count goes through `int()` (`2.7` reads as `2`), the
 count and the percent have no upper bound, and only an unreadable value, a
 negative one or a ratio outside `0 < x ≤ 1` falls back to its default. So a
 tenant that stored, say, a count of `150` before the save check keeps the
-warnings it had; the panel shows that stored value and asks for an in-range one
-on the next save (decisions §797). `GET
+warnings it had; the panel shows that stored value, and asks for an in-range
+one only when the admin changes that field (decisions §797, §803). `GET
 /api/organization/billing-drift-thresholds/defaults` (admin) serves each
 default and range from the same table.
 
@@ -242,10 +242,10 @@ switches that read them, each with its default shown. The panel stores a
 threshold only when it differs from its default, so a later change to a default
 reaches every tenant that kept it.
 
-**The thresholds have their own audited writer** (decisions §803). `PUT
-/api/organization/billing-drift-thresholds` takes all three keys (`null` clears
-an override; a missing or unknown key is a 422), validates them, and merges only
-them into `settings.enrichment` under the organization row lock, so every other
+**The thresholds have their own audited writer** (decisions §803). `PATCH
+/api/organization/billing-drift-thresholds` takes the keys to change (one left
+out is left as stored; `null` clears an override; an unknown key is a 422),
+validates them, and merges only them into `settings.enrichment` under the organization row lock, so every other
 key of the block (the price-variance knobs, the enrichment provider) is the one
 stored when the write runs, including one another admin committed a moment
 before. It records `organization.billing_drift_thresholds_updated` FIRST, with
@@ -256,8 +256,9 @@ nothing saved. `GET` on the same path returns the stored overrides. The generic
 block that leaves them out has the stored values carried across, one that names
 a different value is the coded 422 `billing_drift_threshold_owned` (`params`:
 `field`, `path`), and `enrichment: null` is refused while a threshold is stored.
-The Fraud Detection save sends the thresholds through the PUT first, then the
-rules through the PATCH without `enrichment`; if the rules fail after the
+The Fraud Detection save sends only the thresholds the admin changed since the
+form loaded (so it never writes back a value another admin saved meanwhile)
+through that writer first, then the rules through the PATCH without `enrichment`; if the rules fail after the
 thresholds landed, the panel says the thresholds were saved and the rules were
 not (`org.fraud.rulesNotSaved`). An out-of-range value is marked on its field, by the panel's own
 check before the save and by the server's refusal after it. What the

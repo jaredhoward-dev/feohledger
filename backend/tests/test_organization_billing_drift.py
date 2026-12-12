@@ -3,10 +3,11 @@ billing-drift thresholds in `settings.enrichment` (decisions §803).
 
 Covers:
 
-  * RBAC — admin-only on GET and PUT; every other role is 403.
+  * RBAC — admin-only on GET and PATCH; every other role is 403.
   * Validation — a value outside `BILLING_DRIFT_THRESHOLD_BOUNDS` is the coded
-    422 `billing_drift_threshold_invalid` naming the field, nothing saved; a
-    missing key or an unknown one is a 422 too.
+    422 `billing_drift_threshold_invalid` naming the field, nothing saved; an
+    unknown key is a 422 too. A key left out is left as stored, so a panel
+    sends only what its user changed and never writes back a stale value.
   * The write merges only the three keys: every other `enrichment` key is the
     one stored at the moment of the write — including one a concurrent writer
     committed while this one waited on the org row lock.
@@ -144,7 +145,7 @@ async def test_admin_only(realdb, role):
     async with realdb.client(key="a", role=role) as c:
         assert (await c.get(URL)).status_code == 403
         body = {**CLEARED, "charge_match_similarity": 0.7}
-        assert (await c.put(URL, json=body)).status_code == 403
+        assert (await c.patch(URL, json=body)).status_code == 403
     assert "charge_match_similarity" not in ((await _settings(realdb)).get("enrichment") or {})
 
 
@@ -173,7 +174,7 @@ async def test_admin_only(realdb, role):
 async def test_out_of_range_is_a_coded_field_error_and_saves_nothing(realdb, body, params):
     await _seed(realdb, {"enrichment": {"fee_increase_tolerance_pct": 7.5}})
     async with realdb.client(key="a", role="admin") as c:
-        resp = await c.put(URL, json=body)
+        resp = await c.patch(URL, json=body)
     assert resp.status_code == 422, resp.text
     assert resp.json()["detail"]["code"] == "billing_drift_threshold_invalid"
     assert resp.json()["detail"]["params"] == params
@@ -185,7 +186,6 @@ async def test_out_of_range_is_a_coded_field_error_and_saves_nothing(realdb, bod
 @pytest.mark.parametrize(
     "body",
     [
-        {"charge_match_similarity": 0.7},  # a PUT names every key
         {**CLEARED, "price_tolerance_pct": 10},  # not this writer's key
         {**CLEARED, "charge_match_similarity": True},
         {**CLEARED, "charge_match_similarity": [0.7]},
@@ -193,7 +193,7 @@ async def test_out_of_range_is_a_coded_field_error_and_saves_nothing(realdb, bod
 )
 async def test_a_malformed_body_is_refused(realdb, body):
     async with realdb.client(key="a", role="admin") as c:
-        assert (await c.put(URL, json=body)).status_code == 422
+        assert (await c.patch(URL, json=body)).status_code == 422
     assert await _rows(realdb) == []
 
 
@@ -211,7 +211,7 @@ async def test_put_merges_only_the_thresholds_and_audits_the_changed_keys(realdb
         },
     )
     async with realdb.client(key="a", role="admin") as c:
-        resp = await c.put(
+        resp = await c.patch(
             URL,
             json={
                 "new_charge_min_prior_invoices": "6",
@@ -227,7 +227,7 @@ async def test_put_merges_only_the_thresholds_and_audits_the_changed_keys(realdb
         }
         assert (await c.get(URL)).json() == resp.json()
         # The same save again changes nothing and records nothing.
-        again = await c.put(
+        again = await c.patch(
             URL,
             json={
                 "new_charge_min_prior_invoices": 6,
@@ -253,6 +253,40 @@ async def test_put_merges_only_the_thresholds_and_audits_the_changed_keys(realdb
 
 
 @pytest.mark.asyncio
+async def test_a_key_left_out_keeps_the_value_another_admin_saved(realdb):
+    """Admin B saved the fee tolerance after admin A's page loaded; A changes
+    only the match ratio. A's save names only that key, so B's value stays."""
+    await _seed(realdb, {"enrichment": {"fee_increase_tolerance_pct": 7.5}})
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.patch(URL, json={"charge_match_similarity": 0.7})
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {
+        "new_charge_min_prior_invoices": None,
+        "charge_match_similarity": 0.7,
+        "fee_increase_tolerance_pct": 7.5,
+    }
+    rows = await _rows(realdb)
+    assert len(rows) == 1
+    assert rows[0].details["changed"] == ["charge_match_similarity"]
+
+
+@pytest.mark.asyncio
+async def test_an_equal_number_of_another_json_type_is_no_change(realdb):
+    """A count stored as `8.0` (or a percent as `8`) by the old PATCH path is
+    the same threshold: re-saving it records nothing."""
+    await _seed(
+        realdb,
+        {"enrichment": {"new_charge_min_prior_invoices": 8.0, "fee_increase_tolerance_pct": 8}},
+    )
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.patch(
+            URL, json={"new_charge_min_prior_invoices": 8, "fee_increase_tolerance_pct": 8.0}
+        )
+    assert resp.status_code == 200, resp.text
+    assert await _rows(realdb) == []
+
+
+@pytest.mark.asyncio
 async def test_no_audit_row_means_no_save(realdb, monkeypatch):
     from app.services import audit_dispatch
 
@@ -261,7 +295,7 @@ async def test_no_audit_row_means_no_save(realdb, monkeypatch):
 
     monkeypatch.setattr(audit_dispatch, "_write_auth_audit", _fail)
     async with realdb.client(key="a", role="admin") as c:
-        resp = await c.put(URL, json={**CLEARED, "charge_match_similarity": 0.7})
+        resp = await c.patch(URL, json={**CLEARED, "charge_match_similarity": 0.7})
     assert resp.status_code == 503
     assert "charge_match_similarity" not in ((await _settings(realdb)).get("enrichment") or {})
 
@@ -293,8 +327,8 @@ async def _wait_for_lock_waiter(mk, *, timeout: float = 15.0) -> bool:
 async def test_a_concurrent_enrichment_write_survives_the_threshold_save(realdb):
     """The §797 gap: the panel re-read `enrichment`, then PATCHed the whole
     block, so a write landing in between was reverted. Here another session
-    holds the org row and changes `price_tolerance_pct` while the PUT waits on
-    the lock; the PUT then merges its key into the block as committed."""
+    holds the org row and changes `price_tolerance_pct` while the save waits on
+    the lock; the save then merges its key into the block as committed."""
     await _seed(realdb, {"enrichment": {"price_tolerance_pct": 10, "provider": "mock"}})
     mk = realdb.control_sessionmaker()
     org_id = realdb.info("a").org_id
@@ -305,15 +339,15 @@ async def test_a_concurrent_enrichment_write_survives_the_threshold_save(realdb)
             )
         ).scalar_one()
         async with realdb.client(key="a", role="admin") as c:
-            put = asyncio.create_task(c.put(URL, json={**CLEARED, "charge_match_similarity": 0.7}))
-            assert await _wait_for_lock_waiter(mk), "the PUT never queued behind the lock"
+            save = asyncio.create_task(c.patch(URL, json={"charge_match_similarity": 0.7}))
+            assert await _wait_for_lock_waiter(mk), "the save never queued behind the lock"
             org.settings = {
                 **(org.settings or {}),
                 "enrichment": {"price_tolerance_pct": 25, "provider": "mock"},
             }
             flag_modified(org, "settings")
             await held.commit()
-            resp = await put
+            resp = await save
     assert resp.status_code == 200, resp.text
     assert (await _settings(realdb))["enrichment"] == {
         "price_tolerance_pct": 25,
