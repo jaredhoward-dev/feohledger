@@ -518,7 +518,9 @@
 									variant="danger" trash
 									armed={confirmDeleteId === s.id}
 									disabled={busyId === s.id}
-									ariaLabel={m('scheduledReports.deleteAria', { name: s.name })}
+									ariaLabel={confirmDeleteId === s.id
+										? m('common.rowActionAria', { action: m('scheduledReports.row.confirm'), name: s.name })
+										: m('scheduledReports.deleteAria', { name: s.name })}
 									onclick={(e) => {
 										e.stopPropagation();
 										if (confirmDeleteId === s.id) handleDelete(s.id);

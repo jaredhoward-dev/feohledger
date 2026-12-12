@@ -289,11 +289,15 @@ test.describe('/cfo scheduled reports', () => {
 
 		await page.goto('/cfo');
 		const doomed = panel(page).locator('tbody tr', { hasText: 'Doomed' });
-		const del = doomed.getByRole('button', { name: 'Delete schedule Doomed' });
+		// One button whose name follows its state: "Delete schedule Doomed" at
+		// rest, "Confirm for Doomed" armed, so the visible "Confirm" is in it.
+		const del = doomed.getByRole('button', { name: /^(Delete schedule|Confirm for) Doomed$/ });
+		await expect(del).toHaveAccessibleName('Delete schedule Doomed');
 
 		// First click arms rather than deletes.
 		await del.click();
 		await expect(del).toHaveText('Confirm');
+		await expect(del).toHaveAccessibleName('Confirm for Doomed');
 		expect(deletes).toHaveLength(0);
 
 		// A click anywhere outside the row action un-arms it.

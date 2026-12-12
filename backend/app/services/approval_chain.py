@@ -177,7 +177,8 @@ def violates_segregation(
     the rule and the opt-out stay shared; each answers with its own code
     (``expense_report_approval_segregation``,
     ``requisition_approval_segregation``, ``expense_preapproval_segregation``),
-    since ``approval_segregation``'s sentence names an invoice. Each shim passes the attribute explicitly. The requisition shim
+    since ``approval_segregation``'s sentence names an invoice. Each shim passes
+    the attribute explicitly. The requisition shim
     passes the draft's material editors
     (``purchase_requisitions.material_editor_ids``, migration 0102 —
     ``PATCH`` lets another user rewrite a draft's lines, vendor, currency and
