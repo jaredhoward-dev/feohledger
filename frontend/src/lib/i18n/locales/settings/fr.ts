@@ -685,6 +685,7 @@ export const messages = {
 	'org.fraud.thresholdRange': "Saisissez un nombre de {min} à {max}.",
 	'org.fraud.thresholdRangeWhole': "Saisissez un nombre entier de {min} à {max}.",
 	'org.fraud.thresholdRangeAbove': "Saisissez un nombre supérieur à {min}, jusqu’à {max}.",
+	'org.fraud.rulesNotSaved': "Les seuils de dérive de facturation ont été enregistrés, mais pas les autres règles de fraude : {reason}",
 	'org.fraud.chargeNotInContract': "Frais absents du contrat",
 	'org.fraud.chargeNotInContractHint': "Signale une ligne qui ne correspond à aucune ligne ni à aucuns frais autorisés du contrat lié. Ne s’exécute que si ce contrat a des lignes dans la devise de la facture.",
 	'org.fraud.resetDefaults': 'Réinitialiser aux valeurs par défaut',

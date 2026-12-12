@@ -249,6 +249,7 @@ export const messages = {
 	'audit.action.organization.exception_agent_autonomy_updated': "Autonomia dos agentes de exceções alterada",
 	'audit.action.organization.fraud_rule_updated': "Verificação de fraude alterada",
 	'audit.action.organization.match_rule_updated': "Regra de conciliação com PC alterada",
+	'audit.action.organization.billing_drift_thresholds_updated': "Limites de desvio de cobrança alterados",
 	'audit.action.organization.match_rule_removed': "Regra de conciliação com PC removida",
 	'audit.action.organization.provider_config_updated': "Configurações do provedor atualizadas",
 	'audit.action.organization.residency_updated': "Residência de dados atualizada",

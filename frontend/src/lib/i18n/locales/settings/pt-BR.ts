@@ -685,6 +685,7 @@ export const messages = {
 	'org.fraud.thresholdRange': "Informe um número de {min} a {max}.",
 	'org.fraud.thresholdRangeWhole': "Informe um número inteiro de {min} a {max}.",
 	'org.fraud.thresholdRangeAbove': "Informe um número acima de {min}, até {max}.",
+	'org.fraud.rulesNotSaved': "Os limites de desvio de cobrança foram salvos, mas as demais regras de fraude não: {reason}",
 	'org.fraud.chargeNotInContract': "Cobrança fora do contrato",
 	'org.fraud.chargeNotInContractHint': "Sinaliza uma linha que não corresponde a nenhum item nem cobrança permitida do contrato vinculado. Só é executada quando esse contrato tem itens na moeda da fatura.",
 	'org.fraud.resetDefaults': 'Restaurar padrões',

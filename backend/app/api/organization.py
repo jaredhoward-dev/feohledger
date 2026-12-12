@@ -17,6 +17,7 @@ from app.api.deps import (
     require_entitlement,
     require_roles,
 )
+from app.api.organization_billing_drift import guard_billing_drift_thresholds
 from app.api.organization_controls import AUDIT_UNWRITABLE_DETAIL, guard_owned_keys
 from app.api.organization_match_rules import guard_matching_block
 from app.api.refusals import coded_refusal, credential_block_unopenable_detail
@@ -253,10 +254,6 @@ async def get_billing_drift_threshold_defaults(
 #: `PATCH /api/organization` with a `payments.home_currency` that is not a
 #: three-letter code (decisions §473, amended).
 HOME_CURRENCY_SETTING_INVALID = "organization_home_currency_invalid"
-#: `PATCH /api/organization` with a billing-drift threshold in
-#: `settings.enrichment` outside its range (decisions §797). `params.field`
-#: names the key, so the Fraud Detection panel marks that field.
-BILLING_DRIFT_THRESHOLD_INVALID = "billing_drift_threshold_invalid"
 
 
 def _validate_settings_patch(incoming: dict) -> None:
@@ -286,32 +283,9 @@ def _validate_settings_patch(incoming: dict) -> None:
       make that comparison raise or silently misbehave at the worst possible
       moment.
 
-    * `enrichment`'s billing-drift thresholds — each inside its range
-      (`billing_drift.BILLING_DRIFT_THRESHOLD_BOUNDS`), else the coded 422
-      `billing_drift_threshold_invalid` naming the field; the warning engine
-      would otherwise ignore the value silently and keep the default
-      (decisions §797).
-
     Raises `HTTPException(422)` naming the offending field; returns `None`
     when everything present is well-typed.
     """
-    enrichment_cfg = incoming.get("enrichment")
-    if isinstance(enrichment_cfg, dict):
-        from app.services.billing_drift import billing_drift_threshold_problem
-
-        problem = billing_drift_threshold_problem(enrichment_cfg)
-        if problem is not None:
-            field, low, high = problem
-            raise HTTPException(
-                status_code=422,
-                detail=coded_refusal(
-                    BILLING_DRIFT_THRESHOLD_INVALID,
-                    f"enrichment.{field} must be a number from {low} to {high}.",
-                    field=field,
-                    min=float(low),
-                    max=float(high),
-                ),
-            )
     invoice_defaults = incoming.get("invoice_defaults")
     if isinstance(invoice_defaults, dict) and "currency" in invoice_defaults:
         # The one shape rule (decisions §381), stored uppercased: a lowercase
@@ -521,6 +495,10 @@ async def update_organization(
         guard_owned_keys(body.settings, org.settings)
         # `settings.matching` has its own audited writer (decisions §512).
         guard_matching_block(body.settings, org.settings)
+        # So do the three billing-drift thresholds in `settings.enrichment`
+        # (decisions §803): carried across an `enrichment` save, a different
+        # value refused. Their range is checked by that writer.
+        guard_billing_drift_thresholds(body.settings, org.settings)
         # A nested credential block (`compliance.sanctions`) the body's parent
         # omits is carried, not reset: merge semantics below the top level.
         body.settings = _carry_omitted_nested_blocks(body.settings, org.settings)

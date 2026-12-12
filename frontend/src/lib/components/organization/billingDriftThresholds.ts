@@ -10,6 +10,11 @@
  * here, so the panel cannot show a default the warning engine does not use.
  * A value equal to its default is not stored: a later change to a default
  * reaches every tenant that kept it.
+ *
+ * They have their own audited writer, `PATCH /api/organization/billing-drift-thresholds`
+ * (decisions §803), which merges only these three keys into the block under
+ * the organization row lock. The generic `PATCH /api/organization` carries
+ * them and refuses a change, so the panel never sends `enrichment` there.
  */
 import { getActiveFormatLocale } from '#lib/i18n/formatLocale.ts';
 
@@ -36,7 +41,7 @@ export type BillingDriftThresholds = Record<BillingDriftThresholdKey, number | n
 
 export type BillingDriftThresholdErrors = Partial<Record<BillingDriftThresholdKey, string>>;
 
-/** The refusal code `PATCH /api/organization` answers an out-of-range one with. */
+/** The refusal code the thresholds' writer answers an out-of-range one with. */
 export const BILLING_DRIFT_THRESHOLD_INVALID = 'billing_drift_threshold_invalid';
 
 const INTEGER_KEYS: ReadonlySet<BillingDriftThresholdKey> = new Set([
@@ -101,37 +106,93 @@ function engineReads(key: BillingDriftThresholdKey, value: number): boolean {
 	return value >= 0;
 }
 
-/** The out-of-range fields, before a save is sent. */
+/**
+ * The out-of-range fields, before a save is sent. With `only`, just those
+ * keys: the save checks the fields it sends, so a stored value from before
+ * the range existed, left untouched, does not block saving the rules.
+ */
 export function thresholdProblems(
 	values: BillingDriftThresholds,
-	specs: BillingDriftThresholdSpecs
+	specs: BillingDriftThresholdSpecs,
+	only?: Iterable<string>
 ): BillingDriftThresholdKey[] {
+	const keys = only ? new Set(only) : null;
 	return BILLING_DRIFT_THRESHOLD_KEYS.filter(
-		(key) => !thresholdInRange(key, asNumber(values[key]), specs[key])
+		(key) =>
+			(!keys || keys.has(key)) && !thresholdInRange(key, asNumber(values[key]), specs[key])
 	);
 }
 
+/** The partial body of `PATCH /api/organization/billing-drift-thresholds`. */
+export type BillingDriftThresholdChanges = Partial<BillingDriftThresholds>;
+
+/** A field as it would be stored: `null` when cleared or equal to its default. */
+function storedForm(key: BillingDriftThresholdKey, raw: unknown, specs: BillingDriftThresholdSpecs) {
+	const n = asNumber(raw);
+	return n !== null && n !== specs[key].default ? n : null;
+}
+
 /**
- * The whole `settings.enrichment` block to send: `PATCH /api/organization`
- * replaces a top-level key whole, so the stored block's other keys (the
- * price-variance knobs, the enrichment provider) go back unchanged, and each
- * threshold is stored only when it differs from its default.
+ * The body of `PATCH /api/organization/billing-drift-thresholds`: only the
+ * keys whose stored form differs from what the form was loaded with, `null`
+ * where the field is cleared or equal to its default (no override is stored,
+ * so a later change to a default reaches this tenant). `null` when nothing
+ * changed. A key the admin did not touch is never sent, so a value another
+ * admin saved after this page loaded is not written back over (decisions §803).
  */
-export function enrichmentForSave(
-	storedEnrichment: unknown,
+export function thresholdsForSave(
 	values: BillingDriftThresholds,
-	specs: BillingDriftThresholdSpecs
-): Record<string, unknown> {
-	const out: Record<string, unknown> =
-		storedEnrichment && typeof storedEnrichment === 'object'
-			? { ...(storedEnrichment as Record<string, unknown>) }
-			: {};
+	specs: BillingDriftThresholdSpecs,
+	loaded: BillingDriftThresholds
+): BillingDriftThresholdChanges | null {
+	const out: BillingDriftThresholdChanges = {};
 	for (const key of BILLING_DRIFT_THRESHOLD_KEYS) {
-		delete out[key];
-		const n = asNumber(values[key]);
-		if (n !== null && n !== specs[key].default) out[key] = n;
+		const now = storedForm(key, values[key], specs);
+		if (now !== storedForm(key, loaded[key], specs)) out[key] = now;
 	}
-	return out;
+	return Object.keys(out).length ? out : null;
+}
+
+/**
+ * The thresholds were saved but the rules after them were not: the caller
+ * says which half landed instead of a bare "save failed". `cause` is the
+ * rules save's own error.
+ */
+export class FraudRulesNotSavedError extends Error {
+	readonly cause: unknown;
+	constructor(cause: unknown) {
+		super('The billing-drift thresholds were saved; the fraud rules were not.');
+		this.name = 'FraudRulesNotSavedError';
+		this.cause = cause;
+	}
+}
+
+/**
+ * The Fraud Detection save: two writers, one after the other (decisions §803).
+ *
+ * The changed thresholds go first, through their own audited writer. The panel has
+ * already range-checked them with the server's rule, so the one refusal a user
+ * can cause there is rare, and when it happens nothing at all is saved: the
+ * field is marked and the rules are untouched. The rules follow through the
+ * generic PATCH; if that fails, the thresholds stay saved (they are a complete,
+ * audited change on their own) and a `FraudRulesNotSavedError` says so. With
+ * no `thresholds` (none changed, or the group did not load) only the rules
+ * are sent.
+ */
+export async function saveFraudDetection<T>(
+	io: {
+		saveThresholds: (body: BillingDriftThresholdChanges) => Promise<unknown>;
+		patchRules: () => Promise<T>;
+	},
+	thresholds: BillingDriftThresholdChanges | null
+): Promise<T> {
+	if (thresholds === null) return io.patchRules();
+	await io.saveThresholds(thresholds);
+	try {
+		return await io.patchRules();
+	} catch (err) {
+		throw new FraudRulesNotSavedError(err);
+	}
 }
 
 /** A threshold or default for display, in the in-app locale's digits ("0,85" in German). */

@@ -136,6 +136,7 @@ export const messages = {
 	'refusal.workflowSuggestionNotDismissable': "ステータスが {status} の提案は却下できません。",
 	'refusal.organizationHomeCurrencyInvalid': "基準通貨は USD や EUR のような3文字の通貨コードで指定してください。",
 	'refusal.billingDriftThresholdInvalid': "請求ドリフトのしきい値が許容範囲（{min}〜{max}）外です。",
+	'refusal.billingDriftThresholdOwned': "請求ドリフトのしきい値は変更が記録される「不正検知」で変更します。この保存には含めないでください。",
 	'refusal.billingProviderUnavailable': "請求プロバイダーを利用できません。もう一度お試しください。",
 	'refusal.paymentMethodRequired': "有料プランに変更する前にカードを追加してください。",
 	'refusal.billingPaymentDeclined': "カードが拒否されたため、プランは変更されませんでした。カードを更新して、もう一度お試しください。",

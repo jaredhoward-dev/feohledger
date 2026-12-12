@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
 	composeThresholds,
-	enrichmentForSave,
+	FraudRulesNotSavedError,
+	saveFraudDetection,
+	thresholdsForSave,
 	isBillingDriftThresholdKey,
 	thresholdProblems,
 	type BillingDriftThresholdSpecs
@@ -67,23 +69,34 @@ describe('billing-drift thresholds (decisions §797)', () => {
 		).toEqual([]);
 	});
 
-	it('sends the rest of the stored block back and stores only what differs from a default', () => {
-		const stored = { price_tolerance_pct: 20, provider: 'mock', charge_match_similarity: 0.9 };
+	it('sends only the keys the admin changed, null where cleared or equal to its default', () => {
+		const loaded = {
+			new_charge_min_prior_invoices: 6,
+			charge_match_similarity: 0.85,
+			fee_increase_tolerance_pct: 7.5
+		};
+		// Untouched: nothing to send, so a value another admin saved since
+		// this page loaded is never written back over (§803).
+		expect(thresholdsForSave({ ...loaded }, SPECS, loaded)).toBeNull();
 		expect(
-			enrichmentForSave(
-				stored,
+			thresholdsForSave(
 				{ new_charge_min_prior_invoices: 3, charge_match_similarity: 0.85, fee_increase_tolerance_pct: 8 },
-				SPECS
+				SPECS,
+				loaded
 			)
-		).toEqual({ price_tolerance_pct: 20, provider: 'mock', fee_increase_tolerance_pct: 8 });
-		// a cleared field drops its override
+		).toEqual({ new_charge_min_prior_invoices: null, fee_increase_tolerance_pct: 8 });
 		expect(
-			enrichmentForSave(
-				{ new_charge_min_prior_invoices: 6 },
-				{ new_charge_min_prior_invoices: null, charge_match_similarity: 0.85, fee_increase_tolerance_pct: 5 },
-				SPECS
-			)
-		).toEqual({});
+			thresholdsForSave({ ...loaded, charge_match_similarity: 0.9, new_charge_min_prior_invoices: null }, SPECS, loaded)
+		).toEqual({ charge_match_similarity: 0.9, new_charge_min_prior_invoices: null });
+	});
+
+	it('checks only the fields being sent when asked to', () => {
+		// A stored count of 150 predates the range; untouched, it does not block.
+		const values = { new_charge_min_prior_invoices: 150, charge_match_similarity: 1.5, fee_increase_tolerance_pct: 5 };
+		expect(thresholdProblems(values, SPECS, ['charge_match_similarity'])).toEqual([
+			'charge_match_similarity'
+		]);
+		expect(thresholdProblems(values, SPECS, [])).toEqual([]);
 	});
 
 	it('knows the same keys the warning engine reads', () => {
@@ -98,5 +111,52 @@ describe('billing-drift thresholds (decisions §797)', () => {
 			'fee_increase_tolerance_pct'
 		]);
 		expect(keys.every(isBillingDriftThresholdKey)).toBe(true);
+	});
+});
+
+describe('the Fraud Detection save (decisions §803)', () => {
+	const THRESHOLDS = { new_charge_min_prior_invoices: 6, fee_increase_tolerance_pct: null };
+
+	function recorder(opts: { putFails?: unknown; patchFails?: unknown } = {}) {
+		const calls: string[] = [];
+		const io = {
+			saveThresholds: async (body: unknown) => {
+				calls.push(`put ${JSON.stringify(body)}`);
+				if (opts.putFails) throw opts.putFails;
+			},
+			patchRules: async () => {
+				calls.push('patch');
+				if (opts.patchFails) throw opts.patchFails;
+				return 'org';
+			}
+		};
+		return { calls, io };
+	}
+
+	it('writes the thresholds through their own writer first, then the rules', async () => {
+		const { calls, io } = recorder();
+		await expect(saveFraudDetection(io, THRESHOLDS)).resolves.toBe('org');
+		expect(calls).toEqual([`put ${JSON.stringify(THRESHOLDS)}`, 'patch']);
+	});
+
+	it('saves nothing else when the thresholds are refused', async () => {
+		const refused = new Error('billing_drift_threshold_invalid');
+		const { calls, io } = recorder({ putFails: refused });
+		await expect(saveFraudDetection(io, THRESHOLDS)).rejects.toBe(refused);
+		expect(calls).toEqual([`put ${JSON.stringify(THRESHOLDS)}`]);
+	});
+
+	it('says the thresholds landed when the rules save fails after them', async () => {
+		const cause = new Error('rules refused');
+		const { io } = recorder({ patchFails: cause });
+		const err = await saveFraudDetection(io, THRESHOLDS).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(FraudRulesNotSavedError);
+		expect((err as FraudRulesNotSavedError).cause).toBe(cause);
+	});
+
+	it('sends only the rules when no threshold changed or the group did not load', async () => {
+		const { calls, io } = recorder();
+		await saveFraudDetection(io, null);
+		expect(calls).toEqual(['patch']);
 	});
 });

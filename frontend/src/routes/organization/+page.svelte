@@ -691,6 +691,9 @@
 		null;
 	let driftSpecs = $state<BillingDriftThresholdSpecs | null>(null);
 	let driftThresholds = $state<BillingDriftThresholds | null>(null);
+	// What the form was composed from (or last saved): the save sends only the
+	// thresholds that differ from it, never one the admin did not touch (§803).
+	let driftLoaded: BillingDriftThresholds | null = null;
 	let driftErrors = $state<BillingDriftThresholdErrors>({});
 
 	function storedEnrichment(): unknown {
@@ -702,8 +705,10 @@
 		if (!fraudDefaults || fraudOverrides === null) return;
 		fraud = { ...fraudDefaults, ...fraudOverrides };
 		personalEmailDomainsText = fraud.personal_email_domains.join('\n');
-		if (drift && driftSpecs)
+		if (drift && driftSpecs) {
 			driftThresholds = drift.composeThresholds(driftSpecs, storedEnrichment());
+			driftLoaded = { ...driftThresholds };
+		}
 	}
 
 	$effect(() => {
@@ -1055,8 +1060,13 @@
 		driftErrors = {};
 		// Refuse here with the server's own rule, beside the field; the
 		// server's 422 is mapped onto the same field below.
-		if (drift && driftSpecs && driftThresholds) {
-			const bad = drift.thresholdProblems(driftThresholds, driftSpecs);
+		// Only the thresholds the admin changed are sent (and checked).
+		const thresholds =
+			drift && driftSpecs && driftThresholds && driftLoaded
+				? drift.thresholdsForSave(driftThresholds, driftSpecs, driftLoaded)
+				: null;
+		if (drift && driftSpecs && driftThresholds && thresholds) {
+			const bad = drift.thresholdProblems(driftThresholds, driftSpecs, Object.keys(thresholds));
 			if (bad.length) {
 				driftErrors = Object.fromEntries(bad.map((k) => [k, driftRangeMessage(k)]));
 				toast(m('org.toast.saveFailed'), 'error');
@@ -1070,28 +1080,39 @@
 				.map((d) => d.trim().toLowerCase())
 				.filter((d) => d.length > 0);
 			const payload: FraudRules = { ...fraud, personal_email_domains: domains };
-			// The line-total switch has its own panel and writer; the server
-			// carries its stored value across this save (decisions §502).
-			// `enrichment` is replaced whole by the merge, so its other keys
-			// (price variance, the enrichment provider) are sent back as stored
-			// NOW, re-read just before the save rather than taken from the page's
-			// load: another admin may have changed them while this panel was
-			// open (decisions §797).
-			let enrichment: Record<string, unknown> | undefined;
-			if (drift && driftSpecs && driftThresholds) {
-				const current = await api.get<OrgResponse>('/api/organization');
-				enrichment = drift.enrichmentForSave(
-					(current.settings as unknown as Record<string, unknown>).enrichment,
-					driftThresholds,
-					driftSpecs
+			// Two writers (decisions §803): the changed thresholds through their own
+			// audited one, which merges only those keys into
+			// `settings.enrichment` under the org row lock, then the rules
+			// through the PATCH. The line-total switch has its own panel and
+			// writer; the server carries its stored value across this save
+			// (decisions §502), and carries the thresholds the same way.
+			const patchRules = () =>
+				patchSettings(m('org.section.fraudSaved'), {
+					fraud_rules: withoutOwnedFraudKeys(payload)
+				});
+			if (drift)
+				await drift.saveFraudDetection(
+					{
+						saveThresholds: async (body) => {
+							await api.patch('/api/organization/billing-drift-thresholds', body);
+							if (driftThresholds) driftLoaded = { ...driftThresholds };
+						},
+						patchRules
+					},
+					thresholds
 				);
-			}
-			await patchSettings(m('org.section.fraudSaved'), {
-				fraud_rules: withoutOwnedFraudKeys(payload),
-				...(enrichment ? { enrichment } : {})
-			});
+			else await patchRules();
 			fraud = payload;
 		} catch (err) {
+			if (drift && err instanceof drift.FraudRulesNotSavedError) {
+				toast(
+					m('org.fraud.rulesNotSaved', {
+						reason: errorMessage(err.cause, m('org.toast.saveFailed'))
+					}),
+					'error'
+				);
+				return;
+			}
 			if (
 				drift &&
 				driftSpecs &&

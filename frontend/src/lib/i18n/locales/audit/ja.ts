@@ -249,6 +249,7 @@ export const messages = {
 	'audit.action.organization.exception_agent_autonomy_updated': "例外エージェントの自律レベルを変更",
 	'audit.action.organization.fraud_rule_updated': "不正チェックを切り替え",
 	'audit.action.organization.match_rule_updated': "発注書照合ルールを変更",
+	'audit.action.organization.billing_drift_thresholds_updated': "請求ドリフトのしきい値を変更",
 	'audit.action.organization.match_rule_removed': "発注書照合ルールを削除",
 	'audit.action.organization.provider_config_updated': "プロバイダー設定を更新",
 	'audit.action.organization.residency_updated': "データ所在地を更新",
