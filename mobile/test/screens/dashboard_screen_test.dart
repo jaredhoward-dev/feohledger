@@ -868,8 +868,11 @@ void main() {
 
     testWidgets('a payload without the counts shows no Overdue figure, and '
         'does not claim nothing needs the user', (tester) async {
+      // Nothing in review or failed, so the overdue count is the unknown.
       ApiClient().debugConfigure(
-        client: MockClient((req) async => _json(_dashboardJson())),
+        client: MockClient(
+          (req) async => _json(_dashboardJson(pipeline: {'approved': 5})),
+        ),
       );
 
       await tester.pumpWidget(_localized(const DashboardScreen()));
