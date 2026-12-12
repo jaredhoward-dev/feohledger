@@ -2,7 +2,6 @@ import {
 	API_BASE,
 	currentTenantSlug,
 	expect,
-	parkOutsideApp,
 	signInAndWait,
 	test
 } from '../fixtures/helpers';
@@ -71,17 +70,12 @@ test.describe('token tampering', () => {
 		const tampered = [parts[0], parts[1], (parts[2][0] === 'A' ? 'B' : 'A') + parts[2].slice(1)].join(
 			'.'
 		);
-		// Off the app first: a live page would 401 on the bad token and race the
-		// goto below to /login (`parkOutsideApp`).
-		await parkOutsideApp(page);
 		await page.evaluate((t) => localStorage.setItem('auth_token', t), tampered);
 
 		// Force a fresh API request — invoices page boot calls
-		// /api/invoices. api.ts catches the 401 and reroutes.
-		// `commit`, not `load`: /invoices' first API call 401s and api.ts hard-navigates
-		// to /login (`window.location.href`), which aborts this document's load when
-		// it wins the race; the bounce itself is what the next line asserts.
-		await page.goto('/invoices', { waitUntil: 'commit' });
+		// /api/invoices. api.ts catches the 401 and reroutes, with a client-side
+		// `goto` that cannot abort this load or the one before it (decisions §783).
+		await page.goto('/invoices');
 		await page.waitForURL(/\/login/, { timeout: 10_000 });
 
 		// auth.ts.clearToken() runs on 401, so the tampered token must
@@ -92,29 +86,17 @@ test.describe('token tampering', () => {
 
 	test('non-JWT garbage in localStorage → /login', async ({ page }) => {
 		await signInAndWait(page);
-		// Off the app first: a live page would 401 on the bad token and race the
-		// goto below to /login (`parkOutsideApp`).
-		await parkOutsideApp(page);
 		await page.evaluate(() => localStorage.setItem('auth_token', 'not-a-jwt-at-all'));
 
-		// `commit`, not `load`: /invoices' first API call 401s and api.ts hard-navigates
-		// to /login (`window.location.href`), which aborts this document's load when
-		// it wins the race; the bounce itself is what the next line asserts.
-		await page.goto('/invoices', { waitUntil: 'commit' });
+		await page.goto('/invoices');
 		await page.waitForURL(/\/login/, { timeout: 10_000 });
 	});
 
 	test('empty token string in localStorage → /login', async ({ page }) => {
 		await signInAndWait(page);
-		// Off the app first: a live page would 401 on the bad token and race the
-		// goto below to /login (`parkOutsideApp`).
-		await parkOutsideApp(page);
 		await page.evaluate(() => localStorage.setItem('auth_token', ''));
 
-		// `commit`, not `load`: /invoices' first API call 401s and api.ts hard-navigates
-		// to /login (`window.location.href`), which aborts this document's load when
-		// it wins the race; the bounce itself is what the next line asserts.
-		await page.goto('/invoices', { waitUntil: 'commit' });
+		await page.goto('/invoices');
 		await page.waitForURL(/\/login/, { timeout: 10_000 });
 	});
 

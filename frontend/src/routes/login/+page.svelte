@@ -219,7 +219,8 @@
 				goto(withNext('/login/mfa', next));
 				return;
 			}
-			goto(postLoginTarget(next));
+			// A fresh document when a session ended here (`auth.openApp`, §783).
+			auth.openApp(postLoginTarget(next));
 		} catch (err) {
 			error = apiErrorMessage(err, m('auth.login.failed'));
 			const wrongWorkspace = err instanceof ApiError && err.code === 'wrong_workspace';

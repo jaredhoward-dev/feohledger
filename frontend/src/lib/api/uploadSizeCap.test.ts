@@ -4,6 +4,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // `api.upload` refuses a file over the server's per-file cap before sending:
 // the server's own 413 for an over-ceiling body carries no CORS headers, so
 // the browser would report it as a network failure (decisions §658).
+// `api.ts` bounces an ended session with SvelteKit's `goto` (decisions §783).
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('#lib/tenant.ts', () => ({
 	getApiBase: () => 'http://api.test',
 	getTenantSlug: () => 'acme'
