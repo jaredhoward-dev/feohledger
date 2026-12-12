@@ -5775,6 +5775,59 @@ class AppLocalizationsEs extends AppLocalizations {
   String get homeAllInvoices => 'Todas las facturas';
 
   @override
+  String get homeTotalBilled => 'Total facturado';
+
+  @override
+  String get homeTotalBilledDetail =>
+      'Sin facturas rechazadas, sin leer ni posibles duplicados';
+
+  @override
+  String get homeAllInvoicesDetail => 'Todos los estados, rechazadas incluidas';
+
+  @override
+  String homeAwaitingOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count facturas esperan a otro aprobador',
+      one: '1 factura espera a otro aprobador',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingOthersDetail =>
+      'En revisión, pero no le corresponde decidir';
+
+  @override
+  String homeAwaitingReview(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count facturas esperan revisión',
+      one: '1 factura espera revisión',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingReviewDetail => 'Lista para un aprobador';
+
+  @override
+  String homeFailedInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count facturas necesitan corrección',
+      one: '1 factura necesita corrección',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeFailedDetail => 'No se pudo leer o enviar';
+
+  @override
   String actionRowLabel(String title, String detail) {
     return '$title, $detail';
   }

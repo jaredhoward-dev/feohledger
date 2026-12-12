@@ -5782,6 +5782,59 @@ class AppLocalizationsDe extends AppLocalizations {
   String get homeAllInvoices => 'Alle Rechnungen';
 
   @override
+  String get homeTotalBilled => 'Rechnungssumme';
+
+  @override
+  String get homeTotalBilledDetail =>
+      'Ohne abgelehnte, ungelesene und vermutlich doppelte Rechnungen';
+
+  @override
+  String get homeAllInvoicesDetail => 'Jeder Status, abgelehnte eingeschlossen';
+
+  @override
+  String homeAwaitingOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Rechnungen warten auf eine andere genehmigende Person',
+      one: '1 Rechnung wartet auf eine andere genehmigende Person',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingOthersDetail =>
+      'In Prüfung, aber nicht Ihre Entscheidung';
+
+  @override
+  String homeAwaitingReview(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Rechnungen warten auf Prüfung',
+      one: '1 Rechnung wartet auf Prüfung',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingReviewDetail => 'Bereit für die Genehmigung';
+
+  @override
+  String homeFailedInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Rechnungen müssen korrigiert werden',
+      one: '1 Rechnung muss korrigiert werden',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeFailedDetail => 'Konnte nicht gelesen oder übermittelt werden';
+
+  @override
   String actionRowLabel(String title, String detail) {
     return '$title, $detail';
   }

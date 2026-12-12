@@ -5773,6 +5773,58 @@ class AppLocalizationsPt extends AppLocalizations {
   String get homeAllInvoices => 'Todas as faturas';
 
   @override
+  String get homeTotalBilled => 'Total faturado';
+
+  @override
+  String get homeTotalBilledDetail =>
+      'Sem faturas rejeitadas, não lidas ou suspeitas de duplicidade';
+
+  @override
+  String get homeAllInvoicesDetail => 'Todos os estados, rejeitadas incluídas';
+
+  @override
+  String homeAwaitingOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count faturas aguardam outro aprovador',
+      one: '1 fatura aguarda outro aprovador',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingOthersDetail => 'Em revisão, mas a decisão não é sua';
+
+  @override
+  String homeAwaitingReview(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count faturas aguardam revisão',
+      one: '1 fatura aguarda revisão',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingReviewDetail => 'Pronta para um aprovador';
+
+  @override
+  String homeFailedInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count faturas precisam de correção',
+      one: '1 fatura precisa de correção',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeFailedDetail => 'Não pôde ser lida ou enviada';
+
+  @override
   String actionRowLabel(String title, String detail) {
     return '$title, $detail';
   }
@@ -11637,6 +11689,58 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get homeAllInvoices => 'Todas as faturas';
+
+  @override
+  String get homeTotalBilled => 'Total faturado';
+
+  @override
+  String get homeTotalBilledDetail =>
+      'Sem faturas rejeitadas, não lidas ou suspeitas de duplicidade';
+
+  @override
+  String get homeAllInvoicesDetail => 'Todos os status, rejeitadas incluídas';
+
+  @override
+  String homeAwaitingOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count faturas aguardam outro aprovador',
+      one: '1 fatura aguarda outro aprovador',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingOthersDetail => 'Em revisão, mas a decisão não é sua';
+
+  @override
+  String homeAwaitingReview(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count faturas aguardam revisão',
+      one: '1 fatura aguarda revisão',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingReviewDetail => 'Pronta para um aprovador';
+
+  @override
+  String homeFailedInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count faturas precisam de correção',
+      one: '1 fatura precisa de correção',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeFailedDetail => 'Não pôde ser lida ou enviada';
 
   @override
   String actionRowLabel(String title, String detail) {

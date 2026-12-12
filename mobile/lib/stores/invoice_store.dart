@@ -288,6 +288,19 @@ class InvoiceStore extends ChangeNotifier
     fetch();
   }
 
+  /// A Home "Needs you" status row's tap-through (the invoices waiting for
+  /// review, the failed ones): the list must hold exactly the rows the
+  /// dashboard's `pipeline` counted for [status], so every other filter
+  /// clears with it, as [showOverdue] does.
+  void showStatus(String status) {
+    _statusFilter = status;
+    _searchQuery = null;
+    _searchClearedExternally++;
+    _filters = InvoiceSearchFilters.empty;
+    _overdueOnly = false;
+    fetch();
+  }
+
   void setSearch(String? query) {
     _searchQuery = query;
     fetch();

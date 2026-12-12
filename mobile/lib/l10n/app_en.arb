@@ -5419,6 +5419,57 @@
   "@homeAllInvoices": {
     "description": "Home tab total row: every invoice in the workspace."
   },
+  "homeTotalBilled": "Total billed",
+  "@homeTotalBilled": {
+    "description": "Home tab overview row label: the billed total (decisions §702), which leaves out rejected invoices, failed reads nobody approved and suspected duplicates. Not every invoice."
+  },
+  "homeTotalBilledDetail": "Leaves out rejected, unread and suspected duplicate invoices",
+  "@homeTotalBilledDetail": {
+    "description": "Second line of the Home 'Total billed' row: which invoices the figure leaves out."
+  },
+  "homeAllInvoicesDetail": "Every status, rejected included",
+  "@homeAllInvoicesDetail": {
+    "description": "Second line of the Home 'All invoices' count row: the count covers every status, unlike the billed total above it."
+  },
+  "homeAwaitingOthers": "{count, plural, =1{1 invoice waiting for another approver} other{{count} invoices waiting for another approver}}",
+  "@homeAwaitingOthers": {
+    "description": "Home tab 'Needs you' row title: invoices in review that the reader may not decide (entered by them, over their limit, or held by a named approver).",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "homeAwaitingOthersDetail": "In review, but not yours to decide",
+  "@homeAwaitingOthersDetail": {
+    "description": "Second line of the Home 'waiting for another approver' row."
+  },
+  "homeAwaitingReview": "{count, plural, =1{1 invoice waiting for review} other{{count} invoices waiting for review}}",
+  "@homeAwaitingReview": {
+    "description": "Home tab 'Needs you' row title: invoices ready for review, for a reader who cannot approve or whose own queue is not known.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "homeAwaitingReviewDetail": "Ready for an approver",
+  "@homeAwaitingReviewDetail": {
+    "description": "Second line of the Home 'waiting for review' row."
+  },
+  "homeFailedInvoices": "{count, plural, =1{1 invoice needs fixing} other{{count} invoices need fixing}}",
+  "@homeFailedInvoices": {
+    "description": "Home tab 'Needs you' row title: invoices whose read or ERP send failed and need fixing.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "homeFailedDetail": "Couldn't be read or sent",
+  "@homeFailedDetail": {
+    "description": "Second line of the Home 'invoices need fixing' row."
+  },
   "actionRowLabel": "{title}, {detail}",
   "@actionRowLabel": {
     "description": "Screen-reader label of a Home row: its title, then its second line.",
