@@ -88,6 +88,14 @@ MockClientHandler _homeHandler({bool Function()? legalRequired}) =>
 MockClient _homeClient({bool Function()? legalRequired}) =>
     MockClient(_homeHandler(legalRequired: legalRequired));
 
+/// A JWT the session clock can read (`utils/session_clock.dart`); the
+/// signature is never checked on the phone.
+String _jwt(Map<String, Object?> payload) {
+  String part(Object o) =>
+      base64Url.encode(utf8.encode(jsonEncode(o))).replaceAll('=', '');
+  return '${part({'alg': 'HS256', 'typ': 'JWT'})}.${part(payload)}.sig';
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   final messenger =
@@ -338,6 +346,108 @@ void main() {
     expect(find.text('pushed detail'), findsNothing);
     expect(find.byType(LegalAcceptScreen), findsOneWidget);
     expect(find.byType(HomeScreen), findsNothing);
+  });
+
+  // Decisions §779: a phone that sat in the background past the token's
+  // `exp` goes straight to sign-in on resume, with no renewal and no request;
+  // one back before `exp` stays signed in and re-reads its profile.
+  group('resume and the session clock', () {
+    const t0 = 1800000000; // server epoch seconds the token was minted
+    const idle = 30 * 60;
+    final token = _jwt({
+      'sub': 'u1',
+      'jti': 's1',
+      'rat': t0,
+      'exp': t0 + idle,
+      'sxp': t0 + 12 * 60 * 60,
+    });
+
+    /// Boots the gate signed in with [token] at `t0` on a fake clock and
+    /// returns the clock's setter and the requests made from then on.
+    Future<(void Function(int), List<String>)> bootSignedIn(
+      WidgetTester tester,
+    ) async {
+      FlutterSecureStorage.setMockInitialValues({
+        'auth_token': token,
+        'tenant_slug': 'acme',
+        'auth_token_clock': '0', // the phone's clock agrees with the server's
+      });
+      var nowMs = t0 * 1000;
+      final calls = <String>[];
+      final home = _homeHandler();
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          calls.add('${req.method} ${req.url.path}');
+          return home(req);
+        }),
+        nowMs: () => nowMs,
+      );
+
+      await tester.pumpWidget(const APApp());
+      await pumpFrames(tester);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(ApiClient().hasToken, isTrue);
+      calls.clear();
+      return ((int ms) => nowMs = ms, calls);
+    }
+
+    // The order the framework itself walks (AppLifecycleListener asserts it).
+    void background(WidgetTester tester) {
+      for (final state in const [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+    }
+
+    void resume(WidgetTester tester) {
+      for (final state in const [
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+    }
+
+    testWidgets('a resume past exp signs out to the login screen with no '
+        'request', (tester) async {
+      final (setNow, calls) = await bootSignedIn(tester);
+
+      background(tester);
+      setNow((t0 + idle) * 1000);
+      resume(tester);
+      await pumpFrames(tester);
+
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.byType(HomeScreen), findsNothing);
+      expect(ApiClient().hasToken, isFalse);
+      expect(AuthStore.instance.loggedIn, isFalse);
+      expect(
+        await const FlutterSecureStorage().read(key: 'auth_token'),
+        isNull,
+      );
+      // No renewal attempt, no profile read: the expiry is decided locally.
+      expect(calls, isEmpty);
+    });
+
+    testWidgets('a resume before exp keeps the user signed in and re-reads '
+        'the profile', (tester) async {
+      final (setNow, calls) = await bootSignedIn(tester);
+
+      background(tester);
+      setNow((t0 + idle - 1) * 1000);
+      resume(tester);
+      await pumpFrames(tester);
+
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(LoginScreen), findsNothing);
+      expect(ApiClient().hasToken, isTrue);
+      expect(AuthStore.instance.loggedIn, isTrue);
+      expect(calls, contains('GET /api/auth/me'));
+    });
   });
 
   // A notification tap is an entry point from outside the tree. It used to

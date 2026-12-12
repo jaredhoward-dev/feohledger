@@ -307,7 +307,10 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   to run out its own `exp` (no retry, no sign-out); another failure is retried
   no sooner than 30 s later. Back from the background past `exp`, the session
   ends at once and the gate shows sign-in, with no renewal attempt
-  (`AuthGate.didChangeAppLifecycleState` → `ApiClient.endExpiredSession`).
+  (`AuthGate.didChangeAppLifecycleState` → `ApiClient.endExpiredSession`);
+  back before `exp` it stays signed in and re-reads the profile. Pinned by
+  `test/api/session_renewal_test.dart` (the client) and
+  `test/auth_gate_test.dart` § resume and the session clock (the gate).
   Timing is `lib/utils/session_clock.dart`, the web `sessionClock.ts`'s twin;
   no expiry warning yet. See `docs/authentication.md` § Session renewal
 - MFA challenge login — when `POST /api/auth/login` returns an MFA challenge
