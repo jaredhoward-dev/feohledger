@@ -37,8 +37,11 @@
 			<!-- <bdi> isolates the typed name's direction, so a right-to-left
 			     name (or one stored with a direction character before the
 			     rule) cannot reorder the address after it. -->
+			<!-- The space is an expression: Svelte drops whitespace at the start of
+			     an element, so a space inside the span would vanish and the link
+			     would read "Acme Corp(host)". -->
 			<a href={w.sign_in_url}
-				><bdi>{w.name}</bdi>{#if host}<span class="host"> ({host})</span>{/if}</a
+				><bdi>{w.name}</bdi>{#if host}{' '}<span class="host">({host})</span>{/if}</a
 			>
 		</li>
 	{/each}
