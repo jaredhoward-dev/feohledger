@@ -41954,3 +41954,28 @@ and no bounce for an anonymous 401. `stores/auth.svelte.test.ts` covers
 signout, sessions) are back on Playwright's default `waitUntil`, and
 `parkOutsideApp()` is gone: the hard navigation it worked around no longer
 exists.
+
+## 784. German and French status chips use short forms so every chip fits two lines (amends §778)
+
+**Decided** by the operator on the §773 badge guard · `frontend/src/lib/i18n/locales/{de,fr}.ts`,
+`mobile/lib/l10n/app_{de,fr}.arb`
+
+§778 put "accounting system" into the invoice status chips. In German the
+compound "Buchhaltungssystem" takes a line of its own, and French
+"Comptabilisée dans le système comptable" is long, so three chips took a third
+line in the fixed invoice and payment tables, which the two-line cap (§773,
+§774) refuses. Three directions were on the table: shorter chip wording, a
+re-laid table, or a German and French exception to the cap. The operator chose
+the shorter wording.
+
+- German: "Übertragung an Buchhaltung", "An Buchhaltung gesendet", "In
+  Buchhaltung gebucht". "Buchhaltung" (the accounting) stands for the system,
+  and the progressive "Wird an … gesendet" became a noun so no line holds more
+  than one long word.
+- French: "Comptabilisée" alone. The word already means "entered in the
+  books"; the two other French chips already fit.
+- Only the chip labels change, on web and phone alike. Sentences elsewhere (the
+  toast, refusals, the audit timeline) keep the full "Buchhaltungssystem" /
+  "système comptable", where wrapping costs nothing.
+- The cap is unchanged; `layout-stability.spec.ts` still picks each locale's
+  longest status by character count and requires it to fit two lines.

@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**170 open: 131 (c) · 13 (a) · 26 (b)** — re-derived from the file, never carried
+**171 open: 132 (c) · 13 (a) · 26 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -360,6 +360,20 @@ mirrors routed before it following as migration 0100 (§198). A standing note
 nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
+
+### Surfaced by the client-side sign-in bounce (2026-12-11, PR #869, decisions §783)
+
+- [ ] **(c) The session keeper's own expiry is still a full-page
+      redirect.** A 401 now bounces with a client-side `goto` (§783), but
+      when the keeper itself ends an idle or 12-hour session
+      (`sessionKeeper.svelte.ts` `endHere`, shared by the portal keeper)
+      it still sets `window.location`, so at that moment it can cancel a
+      navigation already in flight, the race #868 hit. It was kept
+      because it uses the browser's leave prompt for unsaved edits.
+      **Durable fix:** route `endHere` through the same once-only bounce,
+      with the app's own unsaved-changes dialog, for both keepers.
+      **Trigger:** the next change to either keeper, or any e2e abort at a
+      keeper expiry.
 
 ### Surfaced by multi-workspace membership, phases 4 and 5 (2026-12-10, #614, PR #864, decisions §717–§752)
 
