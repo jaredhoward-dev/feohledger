@@ -788,13 +788,20 @@ def _queue_fully_credited():
     return (func.coalesce(Invoice.amount, 0) - applied) <= 0
 
 
+# The `currency` filter value that selects the rows recording NO currency
+# (decisions §473). Four letters and lower-case, so it can never be read as an
+# ISO 4217 code, which the filter otherwise takes upper-cased.
+QUEUE_CURRENCY_NONE = "none"
+
+
 def _queue_base_where(currency: str | None = None) -> list:
     """What makes an invoice a queue ROW at all: payable, and not already being
     paid. Rows a run would REFUSE are still listed (marked `blocked`) — an
     operator has to see what to go clear — except a live payment, which is not a
     refusal to act on but a payment already in flight.
 
-    ``currency`` (an upper-cased ISO code, or ``None`` for all) narrows the
+    ``currency`` (an upper-cased ISO code, ``QUEUE_CURRENCY_NONE`` for the rows
+    recording none, or ``None`` for all) narrows the
     queue to the rows one run could carry: a run pays exactly one currency, so
     a mixed "select all" is narrowed by asking for one. Compared on the same
     trimmed key the rollups group by (``invoice_currency_key_sql``)."""
@@ -802,7 +809,12 @@ def _queue_base_where(currency: str | None = None) -> list:
         Invoice.status.in_(PAYABLE_INVOICE_STATUSES),
         Invoice.id.notin_(_live_payment_invoice_ids()),
     ]
-    if currency is not None:
+    if currency == QUEUE_CURRENCY_NONE:
+        # The rows the rollups group under `None`: the SAME predicate the run
+        # builder refuses as `currency_unknown`, so the "No currency" chip's
+        # count and the rows it lists are one set.
+        where.append(_queue_currency_unknown())
+    elif currency is not None:
         where.append(invoice_currency_key_sql(Invoice.currency) == currency)
     return where
 
@@ -810,13 +822,22 @@ def _queue_base_where(currency: str | None = None) -> list:
 def _queue_currency_param(
     currency: str | None = Query(
         None,
-        pattern=r"^\s*[A-Za-z]{3}\s*$",
-        description="Only rows in this ISO 4217 currency (case-insensitive).",
+        pattern=r"^\s*(?:[A-Za-z]{3}|none)\s*$",
+        description=(
+            "Only rows in this ISO 4217 currency (case-insensitive), or `none` "
+            "for the rows that record no currency."
+        ),
     ),
 ) -> str | None:
     """The queue's optional ``currency`` filter, normalised once for both
-    `/queue` and `/queue/ids` so they narrow to the same rows."""
-    return iso_currency_or_none(currency.strip()) if currency else None
+    `/queue` and `/queue/ids` so they narrow to the same rows: an upper-cased
+    ISO code, ``QUEUE_CURRENCY_NONE``, or ``None`` for every row."""
+    if not currency:
+        return None
+    value = currency.strip()
+    if value == QUEUE_CURRENCY_NONE:
+        return QUEUE_CURRENCY_NONE
+    return iso_currency_or_none(value)
 
 
 def _queue_selectable_where(currency: str | None = None) -> list:

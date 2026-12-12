@@ -124,7 +124,12 @@ Shows invoices in payable statuses (`approved`, `sent_to_erp`, `posted_in_erp`, 
   optional `currency` (ISO code, case-insensitive) that narrows rows, counts
   and slices to that currency. A run pays one currency, so the mixed-currency
   warning offers "Keep {currency} only", which re-resolves a "select all N"
-  selection with `/queue/ids?currency=` (decisions §675).
+  selection with `/queue/ids?currency=` (decisions §675). `currency=none`
+  (four letters, so never an ISO code) selects the rows that record no
+  currency, the `null` slice of `by_currency` (decisions §473); a run refuses
+  every one of them (`currency_unknown`), so `/queue/ids?currency=none` is
+  empty. The page's currency chips are "All", one per code, then "No
+  currency" with that slice's count, and write the filter to `?currency=`.
 - **Each row starts on its vendor's rail.** `services/payee_rails` reads the
   vendor's `bank_details`, address, `accepts_virtual_cards` and the invoice's
   remit-to address: a row starts on the first of ACH, wire, virtual card, check

@@ -32,7 +32,9 @@ async def _default_entity_id(s) -> uuid.UUID:
     return (await s.execute(select(Entity.id).where(Entity.is_default))).scalar_one()
 
 
-async def _seed_queue(mk, org_id, *, prefix: str, n: int, currency: str = "USD") -> list[str]:
+async def _seed_queue(
+    mk, org_id, *, prefix: str, n: int, currency: str | None = "USD"
+) -> list[str]:
     numbers = [f"{prefix}-{i:03d}" for i in range(n)]
     async with mk() as s:
         ent = await _default_entity_id(s)
@@ -307,6 +309,47 @@ async def test_queue_and_ids_narrow_to_one_currency(realdb):
     assert [s["currency"] for s in listed["by_currency"]] == ["EUR"]
     # Every id carries the rail it starts on.
     assert set(body["suggested_methods"]) == set(body["ids"])
+
+
+async def test_queue_filters_to_the_rows_that_record_no_currency(realdb):
+    """`currency=none` selects the rows the rollups group under `None` (NULL,
+    blank or malformed, decisions §473), so the "No currency" chip's count and
+    the rows it lists are one set. None of them can join a run, so the
+    selectable set under that filter is empty and every row is blocked."""
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    unknown = [
+        *await _seed_queue(mk, org_id, prefix="QNONE-NULL", n=2, currency=None),
+        *await _seed_queue(mk, org_id, prefix="QNONE-BLANK", n=1, currency="  "),
+        *await _seed_queue(mk, org_id, prefix="QNONE-BAD", n=1, currency="1AB"),
+    ]
+    coded = await _seed_queue(mk, org_id, prefix="QNONE-EUR", n=2, currency="EUR")
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        everything = (await c.get("/api/payments/queue", params={"page_size": 1})).json()
+        page = await c.get("/api/payments/queue", params={"currency": "none", "page_size": 100})
+        ids_resp = await c.get("/api/payments/queue/ids", params={"currency": "none"})
+        # Only the exact sentinel: a four-letter look-alike is no ISO code and
+        # no sentinel either.
+        upper = await c.get("/api/payments/queue", params={"currency": "NONE"})
+    assert page.status_code == 200, page.text
+    assert ids_resp.status_code == 200, ids_resp.text
+    assert upper.status_code == 422, upper.text
+
+    listed = page.json()
+    numbers = {i["invoice_number"] for i in listed["items"]}
+    assert set(unknown) <= numbers
+    assert not numbers & set(coded)
+    assert listed["total"] == len(listed["items"])
+    assert [s["currency"] for s in listed["by_currency"]] == [None]
+    # The unfiltered roster's `None` slice is the count the chip shows.
+    [none_slice] = [s for s in everything["by_currency"] if s["currency"] is None]
+    assert none_slice["count"] == listed["total"]
+    # A run refuses every one of them (`currency_unknown`).
+    assert all(i["blocked"] for i in listed["items"])
+    assert listed["blocked_total"] == listed["total"]
+    assert listed["selectable_total"] == 0
+    assert ids_resp.json()["ids"] == []
 
 
 async def test_queue_net_reads_only_the_filtered_currencys_rows(realdb, monkeypatch):
