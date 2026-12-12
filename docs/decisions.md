@@ -42750,3 +42750,206 @@ A vendor re-sent unchanged on PATCH is not re-judged. A requisition's
 `contract_id` / `budget_id` stay a passthrough for a NULL entity: neither is a
 payee, and a currency change re-checks the stored budget, so a refusal there
 would block legacy rows on a link the user did not touch.
+
+## 801. A card run never converges onto a card that names another payment; it fails `card_linked_to_other_payment` until that card is closed (closes the PR #873 converge follow-up)
+
+A payment P1 mints card C (`virtual_cards.payment_id = P1`). P1 is voided, but
+the void's card leg cannot confirm the close (`not_closed_retryable`), so C
+stays live naming P1. Once the settled-void hold (§646) is cleared, a later
+`virtual_card` run's P2 met C: `find_live_card_for_invoice` deliberately
+ignores `payment_id` (it mirrors the live-card index), `card_settlement_block`
+passed, and `_execute_single_payment` links only a card with no `payment_id`.
+P2 was booked `completed` and the invoice `payment_scheduled` while C still
+named P1. A settlement on C then landed on voided P1 (`record_card_spend`
+returns `None`), P2's leg never found C (`card_leg_card`) and stayed in flight,
+the invoice never reached `paid`, and the Cards tab offered Cancel on the card
+P2 was relying on. Reproduced against Postgres before the fix: P2 came out
+`completed`.
+
+**Decision.** After `card_settlement_block` passes, the converge refuses a card
+whose `payment_id` names a different payment: P2 fails
+`card_linked_to_other_payment` before anything moves, with no `card.reused`
+row and no second card minted. The reason is retry-safe
+(`payment_runs._RETRY_SAFE_FAILURE_PREFIXES`) and classifies as `card`
+(`payment_failure_codes`). The remedy already exists and needs no new
+control: P1's `retry-card-cancel`, or the Cards tab's Cancel, which §712 offers
+because no live payment names C. With the slot empty, the next run mints a
+fresh card at P2's figure that names P2.
+
+- **Why not re-point C to P2.** The close P1's void asked for was
+  *unconfirmed*, not refused: it may have gone through, so C may be dead at the
+  provider, and booking P2 `completed` on it is the §712 outcome (the vendor
+  never paid). The void's intent was that C die, and the vendor already holds
+  its reveal link from P1's mint; reviving it under P2 overrides that silently.
+  `services/card_locks.lock_card_in_order` relies on `payment_id` moving at
+  most once, from `NULL` (§799): a second move would need its relock loop
+  re-argued. And a re-point leaves P1's trail (the `card.generated` row, the
+  void's outcome) describing a card that now belongs to someone else.
+- **Why after `card_settlement_block`.** A spent card still reports
+  `card_already_charged` (not retry-safe), an expired one `card_expired`,
+  and so on: the more specific, and for a spent card the safer, reason wins.
+- **Lock order unchanged.** The check reads only the card row the converge
+  already holds `FOR UPDATE` (payment, invoice, card); P1 is not read or locked.
+- **A card naming THIS payment still converges** (a re-dispatch of the same
+  payment), and a `/cards/generate` card with no `payment_id` is still linked
+  to the converging payment, as before.
+
+**Accepted cost.** An invoice whose card the void could not close cannot be
+paid by card until someone closes it; a run fails it each time until then. That
+is the correct pressure: a live card behind a voided payment is already the
+open item the void dialog reports.
+
+**Rejected.** Re-pointing the card (above). Refusing at run build time only: the
+dispatch is where the card is read under lock, and a card leg can be reached
+by `/compliance/release` too, which goes through the same dispatch. Narrowing
+`find_live_card_for_invoice` to ignore such a card: it mirrors
+`uq_virtual_cards_one_live_per_invoice`, and a narrower pre-check would mint a
+second real card the index then refuses (an orphan).
+
+Pinned in
+`test_payment_card_duplicate_recovery.py::test_a_run_never_converges_onto_a_card_its_voided_payment_left_open`
+(the refusal, the card still naming P1, Cancel still offered, `retry-card-cancel`
+closing it, the next run minting a card its leg finds) and
+`test_payment_failure_codes.py`.
+
+## 802. Every invoice path that holds payments locks payment, then invoice (extends §799)
+
+**Problem.** §799 put every card path on one lock order (payment, invoice,
+card) but named two invoice paths that still took the invoice and then its
+payments: recording a payment made outside FeohLedger (`POST
+/api/payments/record-outside`, whose `external_payment._live_payments` locks
+the live payments after the route locked the invoice) and the invoice delete
+(single and bulk; the cascade deletes the invoice's payments and cards).
+Against the void, a `virtual_card` dispatch or the card webhook on the same
+invoice, each side held what the other wanted next; when Postgres' deadlock
+check picked the record or the delete, the operator saw a 500.
+
+**Decision.** Both paths lock through `card_locks.lock_payments_then_invoices`,
+a second helper beside `lock_card_in_order` with the same shape: read the
+payment ids unlocked, lock them `FOR UPDATE` in id order, lock the invoices
+`FOR UPDATE` in id order (re-read with `populate_existing`), then read the ids
+again. A payment booked in between (run creation inserts one without the
+invoice lock) is not among those locked, so the pass's savepoint is rolled
+back, which releases every lock taken in it, and the pass repeats with the new
+set; three passes, then `PaymentLockIdsMoved` fails the transaction. A payment
+that stopped being live meanwhile stays locked, which is harmless. Record-
+outside locks the live payments (the ones it reads and may complete); the
+delete locks every payment, since the cascade deletes terminal ones too, and
+the card webhook's late clearing on a cancelled card locks a terminal payment.
+The delete's cards are taken last by the cascade, the order's last lock.
+
+The waits stay unbounded, as the invoice lock these paths took before always
+was: they are operator requests with no redelivery, and with one order the
+wait ends when the holder commits. The webhook keeps its bound.
+
+**Rejected.** Bounding the invoice paths' wait with
+`payment_invoice_lock_timeout_ms`: once the order is one, a wait is a queue,
+not a cycle, and a bound would turn a busy invoice into a refusal the operator
+must retry. A third hand-written copy of the read-lock-recheck loop inside each
+route: the helper keeps one statement of the order. Locking the newly booked
+payment while holding the invoice instead of restarting the pass: that is the
+cycle itself (a void of that payment holds it and waits for the invoice).
+
+**Same order for the ERP's payment records.** The exception queue's
+one-click record of an ERP-reported payment
+(`api/exceptions.record_erp_payment`) and the ERP status sync's two writers
+(`erp_status_sync.apply_bill_report`, and `retry_erp_reported_payments`, the
+re-attempt once a blocker clears) record through
+`external_payment.record_invoice_paid_outside` too, whose `_live_payments`
+locks the live payments after the invoice. All three now take the invoice
+through `lock_payments_then_invoices(live_only=True)`; the one-click still
+takes its exception row after the invoice, the order every ERP writer shares,
+so a click racing a sweep tick still queues. The sweep keeps its contention
+behaviour: its invoice wait was unbounded and stays so, because with one order
+the wait ends when the holder commits; the re-attempt keeps its own savepoint,
+so a failure there still never undoes the decision that triggered it. An
+invoice deleted between `apply_bill_report`'s match and its lock now reads as
+`unmatched` (the delete won) instead of raising a 404 inside the sweep.
+
+Pinned by `backend/tests/test_invoice_payment_lock_order.py`: real concurrent
+sessions run the record-outside and delete locks against the void's own lock
+helpers and the webhook's `lock_card_in_order` in both orders, through a
+payment booked mid-lock (the path must end up holding it), and the ERP
+re-attempt against a void holding the payment (the re-attempt must queue on
+the payment, so the void's invoice lock is granted at once; the old code fails
+this), all waiting on `pg_locks` rather than sleeping; a static guard keeps
+the six entry points on the helper and the one-click's exception lock after
+it.
+
+## 803. The billing-drift thresholds get their own audited writer; the generic PATCH carries them (follow-up from §797)
+
+**Decided** on the follow-up "The billing-drift thresholds save can still lose a concurrent `enrichment` change" · `backend/app/api/organization_billing_drift.py`, `backend/app/api/organization.py`, `frontend/src/lib/components/organization/billingDriftThresholds.ts`, `frontend/src/routes/organization/+page.svelte`, `backend/tests/test_organization_billing_drift.py`, `frontend/tests-e2e/organization/fraud-rules.spec.ts`
+
+§797's panel re-read `settings.enrichment` and PATCHed the whole block back
+with its three thresholds changed, because the PATCH merge replaces a
+top-level key whole. A save of another `enrichment` key (a price-variance
+knob, the enrichment provider) landing between that read and the PATCH was
+reverted, with no audit row for either.
+
+- **Shape:** `GET` / `PATCH /api/organization/billing-drift-thresholds`,
+  admin only like its `/defaults` sibling (§502: every `/organization` writer
+  is admin-only). The PATCH takes the keys to change: one left out is left as
+  stored, `null` clears an override, an unknown key is a 422. It is a PATCH,
+  not a PUT naming all three, because a PUT built from the page's load would
+  write back a threshold the admin never touched over a value another admin
+  saved meanwhile, the same lost update this entry closes, one level down
+  (found in review). Each value is checked by `billing_drift_threshold_problem`
+  against `BILLING_DRIFT_THRESHOLD_BOUNDS` (coded 422
+  `billing_drift_threshold_invalid`, `field`, `min`, `max`, unchanged from
+  §797) and normalized as before.
+- **Merge under the lock.** The writer takes `lock_organization`, then merges
+  only the changed thresholds into the block as it stands at that moment, so
+  every other `enrichment` key is the stored one, including one another session
+  committed while this write waited. The race is pinned by a realdb test that
+  holds the org row from a second session, changes `price_tolerance_pct`, and
+  commits while the save is queued on the lock.
+- **Audit first.** `organization.billing_drift_thresholds_updated`, with
+  `details.changed` (the keys) and their `old` / `new` values only; a save that
+  changes nothing writes no row; an unwritable row is a 503 with nothing saved
+  (`record_auth_audit_or_raise`). "Changed" compares numbers by value (a stored
+  `8.0` re-saved as `8` is no change), but a stored `"6"` rewritten as `6` is
+  recorded, a bool is never a number, and a stored `null` is the same as no
+  override.
+- **The generic PATCH stops writing the three keys**
+  (`guard_billing_drift_thresholds`, the `guard_owned_keys` pattern of §502):
+  an `enrichment` block that leaves them out has the stored values carried
+  across; one that names a value must equal the stored one (absent reads as
+  `null`; loose number equality, never a bool for a number), else the coded
+  422 `billing_drift_threshold_owned` (`field`, `path`), localized in the six
+  locales; `enrichment: null` is refused only while a threshold is stored.
+  The range check left `_validate_settings_patch`: with the keys carried, it
+  would have refused an unrelated `enrichment` save over a value stored before
+  §797's range existed, which the engine still applies.
+  *Back-compat:* an API caller that set the thresholds through the PATCH now
+  gets a 422 naming the new path. Accepted: `/api/organization` is the app's
+  own API, not the published `/api/v1` contract, the keys were settable there
+  only since §797, and a PATCH that kept writing them would keep the
+  whole-block race open for every other `enrichment` writer, which is the
+  defect being closed. Keeping them writable "for back-compat" was therefore
+  rejected; so was refusing any `enrichment` PATCH that omits them (it would
+  break every provider or price-variance save that does not know they exist).
+- **The panel: changed thresholds first, then the rules.** The page keeps the
+  values the form was composed from; `thresholdsForSave` sends only the keys
+  whose stored form (`null` when cleared or equal to the default) differs from
+  them, and nothing when none does. `saveFraudDetection` sends that PATCH, then
+  `PATCH /api/organization` with `fraud_rules` only; the re-read is gone. The
+  client range check covers only the keys being sent, so a value stored before
+  §797's range existed, left untouched, no longer blocks saving the rules (it
+  is still shown as the engine reads it, and refused if the admin edits it to
+  another out-of-range value). Thresholds first because the panel has already
+  range-checked them with the server's rule, so the one refusal a user can
+  cause there leaves nothing saved and marks the field, as §797's did. If the
+  rules PATCH fails after the thresholds landed, the thresholds stay saved (a
+  complete, audited change on its own) and the panel says which half landed
+  (`org.fraud.rulesNotSaved`, with the PATCH's own reason) rather than a bare
+  "save failed". Rejected: rules first (a field-level threshold refusal would
+  then arrive after the rules had already changed, the harder case to
+  explain); sending both in parallel (two independent outcomes to report for
+  no gain); rolling the thresholds back on a rules failure (a second audited
+  write that can itself fail, to undo a change the admin asked for).
+- **Rejected overall:** a server-side deep merge of `enrichment` in the PATCH
+  (§797's reason: it changes that endpoint's top-level-replace semantics for
+  every client); an optimistic version check on the block (a refusal the admin
+  must resolve by hand, where a key-scoped merge has nothing to conflict on;
+  two admins editing the SAME threshold at once still resolve last-write-wins,
+  each write audited).
