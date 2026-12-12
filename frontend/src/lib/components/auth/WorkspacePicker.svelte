@@ -34,7 +34,12 @@
 		<!-- The address beside the typed name says which workspace this is,
 		     whatever the name claims (decisions §808). -->
 		<li>
-			<a href={w.sign_in_url}>{w.name}{#if host}<span class="host"> ({host})</span>{/if}</a>
+			<!-- <bdi> isolates the typed name's direction, so a right-to-left
+			     name (or one stored with a direction character before the
+			     rule) cannot reorder the address after it. -->
+			<a href={w.sign_in_url}
+				><bdi>{w.name}</bdi>{#if host}<span class="host"> ({host})</span>{/if}</a
+			>
 		</li>
 	{/each}
 </ul>
@@ -62,6 +67,9 @@
 	.workspace-picker a {
 		display: inline-block;
 		padding: 4px 0;
+		/* A long name or host wraps anywhere rather than widening a 320px
+		   viewport (WCAG 1.4.10). */
+		overflow-wrap: anywhere;
 	}
 	.host {
 		font-weight: 400;

@@ -13,11 +13,14 @@
 	let {
 		fields = $bindable(),
 		saving,
-		onsave
+		onsave,
+		nameError = $bindable('')
 	}: {
 		fields: CompanyFields;
 		saving: boolean;
 		onsave: () => void;
+		/** The server's refusal of the name (decisions §808), shown under it. */
+		nameError?: string;
 	} = $props();
 </script>
 
@@ -26,7 +29,19 @@
 	<div class="form-grid">
 		<label>
 			<span>{m('org.company.name')}</span>
-			<input type="text" bind:value={fields.name} />
+			<!-- The workspace-name rule's bound (decisions §808). -->
+			<input
+				id="org-company-name"
+				type="text"
+				bind:value={fields.name}
+				maxlength="80"
+				oninput={() => (nameError = '')}
+				aria-invalid={nameError ? 'true' : undefined}
+				aria-describedby={nameError ? 'org-company-name-error' : undefined}
+			/>
+			{#if nameError}
+				<small id="org-company-name-error" class="field-error">{nameError}</small>
+			{/if}
 		</label>
 		<label>
 			<span>{m('org.company.taxId')}</span>
@@ -61,6 +76,9 @@
 </section>
 
 <style>
+	.field-error {
+		color: var(--danger);
+	}
 	/* The page's panel recipe, copied: Svelte scopes a page's <style> to the
 	   page, so a panel carries the rules its own markup needs. The form layout
 	   (`.form-grid`, `.full-width`, `.section-footer`) is shared instead, from

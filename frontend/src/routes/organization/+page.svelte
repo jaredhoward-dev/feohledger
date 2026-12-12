@@ -1,5 +1,6 @@
 <script lang="ts">
-	import type { Component } from 'svelte';
+	import { tick, type Component } from 'svelte';
+	import { WORKSPACE_NAME_INVALID } from '#lib/api/codedRefusals.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import { page } from '$app/state';
 	import { api, ApiError } from '#lib/api.ts';
@@ -653,6 +654,8 @@
 	}
 
 	let savingProfile = $state(false);
+	/** The server's refusal of the workspace name, shown under the field (decisions §808). */
+	let companyNameError = $state('');
 	let savingDefaults = $state(false);
 
 	// Security
@@ -888,6 +891,7 @@
 
 	async function saveProfile() {
 		savingProfile = true;
+		companyNameError = '';
 		try {
 			await patchSettings(m('org.section.companySaved'), {
 				company: {
@@ -901,6 +905,13 @@
 				},
 			});
 		} catch (err) {
+			if (err instanceof ApiError && err.code === WORKSPACE_NAME_INVALID) {
+				// On the field it is about, announced by focusing it (WCAG 3.3.1).
+				companyNameError = errorMessage(err, m('org.toast.saveFailed'));
+				await tick();
+				document.getElementById('org-company-name')?.focus();
+				return;
+			}
 			toast(errorMessage(err, m('org.toast.saveFailed')), 'error');
 		} finally {
 			savingProfile = false;
@@ -2022,7 +2033,12 @@
 				{/if}
 
 				{#if section === 'company'}
-					<CompanyProfilePanel bind:fields={company} saving={savingProfile} onsave={saveProfile} />
+					<CompanyProfilePanel
+						bind:fields={company}
+						bind:nameError={companyNameError}
+						saving={savingProfile}
+						onsave={saveProfile}
+					/>
 				{/if}
 
 				{#if section === 'defaults'}

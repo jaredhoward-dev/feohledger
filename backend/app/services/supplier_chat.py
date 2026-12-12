@@ -251,7 +251,16 @@ async def notify_supplier_of_ap_message(
     link = f"{base}{portal_chat_path(invoice.id)}"
 
     inv_ref = invoice.invoice_number or str(invoice.id)
-    org_name = (org.settings or {}).get("company", {}).get("name") or org.name
+    # Filtered, with the workspace's address beside it: the supplier is
+    # outside that workspace (decisions §808).
+    from app.services.email_text import (
+        name_for_email,
+        org_name_for_email,
+        workspace_label_for_email,
+    )
+
+    org_name = workspace_label_for_email(org_name_for_email(org), base)
+    vendor_name = name_for_email(vendor.name, fallback="there")
 
     # The direct portal-link email targets the Vendor's generic contact address
     # (not an identified VendorUser), so there's no per-user locale to read here
@@ -263,7 +272,7 @@ async def notify_supplier_of_ap_message(
     from app.services.email_adapters import EmailMessage, get_email_adapter, translate
 
     subject = translate("chat.portal_link.subject", None, org=org_name, ref=inv_ref)
-    greeting = translate("chat.portal_link.greeting", None, name=vendor.name)
+    greeting = translate("chat.portal_link.greeting", None, name=vendor_name)
     line = translate("chat.portal_link.body", None, org=org_name, ref=inv_ref)
     cta = translate("chat.portal_link.cta", None)
     body_text = f"{greeting}\n\n{line}\n\n{cta}\n  {link}\n"

@@ -236,6 +236,21 @@ describe('pickerWorkspaces', () => {
 	});
 });
 
+describe('a picker name', () => {
+	it('drops control, direction and separator characters a stored name may carry', () => {
+		// A trailing U+202E would reverse the "(host)" printed after the name.
+		expect(
+			pickerWorkspaces({
+				workspaces: [
+					{ name: 'Acme\u202e', sign_in_url: 'https://acme.example.com/login' },
+					{ name: 'Glo\u200bbex\r\nCo\u2028Ltd', sign_in_url: 'https://globex.example.com/login' },
+					{ name: '\u202e\u200b', sign_in_url: 'https://x.example.com/login' }
+				]
+			}).map((w) => w.name)
+		).toEqual(['Acme', 'Glo bex Co Ltd']);
+	});
+});
+
 describe('workspaceHost', () => {
 	it('is the address a picker prints beside a typed name', () => {
 		expect(workspaceHost('https://acme.example.com/login?resume=1')).toBe('acme.example.com');
