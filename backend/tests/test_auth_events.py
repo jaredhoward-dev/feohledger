@@ -345,6 +345,7 @@ async def test_logout_writes_audit_and_untracks_session():
 
     async def _fake_end(user_id, jti, ttl):
         calls.append(("end_session", user_id, jti, ttl))
+        return True  # this call ended the session
 
     async def _fake_audit(**kwargs):
         calls.append(("audit", kwargs["action"]))
@@ -362,6 +363,34 @@ async def test_logout_writes_audit_and_untracks_session():
     assert end_calls[0][2] == jti
     # audit event logged
     assert ("audit", "auth.logout") in calls
+
+
+@pytest.mark.asyncio
+async def test_logout_of_a_session_already_ended_writes_no_audit_row():
+    """`end_session` reports the jti was already blocklisted (a revocation, or
+    an earlier sign-out): the call still ends cleanly, records nothing
+    (decisions §786)."""
+    from app.api import auth as auth_mod
+    from app.api.deps import create_access_token_with_jti
+
+    token, _jti = create_access_token_with_jti(
+        uuid.uuid4(), uuid.uuid4(), membership_id=uuid.uuid4()
+    )
+    audits: list = []
+
+    async def _already_ended(user_id, jti, ttl):
+        return False
+
+    async def _fake_audit(**kwargs):
+        audits.append(kwargs["action"])
+
+    with (
+        patch.object(auth_mod, "end_session", _already_ended),
+        patch.object(auth_mod, "dispatch_auth_audit", _fake_audit),
+    ):
+        await auth_mod.logout(_fake_request(), authorization=f"Bearer {token}")
+
+    assert audits == []
 
 
 # ---------------------------------------------------------------------------

@@ -2832,9 +2832,10 @@ async def logout(request: Request, authorization: str = Header()):
         import uuid as _uuid
 
         ttl = logout_blocklist_ttl(payload)
+        ended_here = False
         try:
             user_id = _uuid.UUID(sub)
-            await end_session(user_id, jti, ttl)
+            ended_here = await end_session(user_id, jti, ttl)
         except (ValueError, TypeError):
             # Fallback: at minimum blocklist the token even if the sub is malformed
             from app.redis import block_token as _block_token
@@ -2842,7 +2843,13 @@ async def logout(request: Request, authorization: str = Header()):
             await _block_token(jti, ttl)
             user_id = None
 
-        if user_id and org_raw:
+        # One sign-out, one row. A token already blocklisted names a session
+        # that had already ended: signed out before, or revoked (the session
+        # list, an admin, a role change, the session cap). The phone replays
+        # exactly such a token after its 401 so the device below is still
+        # removed (decisions §752); that replay ends nothing, so it is not a
+        # sign-out and writes nothing to the trail (decisions §786).
+        if user_id and org_raw and ended_here:
             try:
                 await dispatch_auth_audit(
                     organization_id=_uuid.UUID(org_raw),

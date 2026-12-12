@@ -214,6 +214,64 @@ async def test_signing_out_is_recorded_in_the_sessions_own_workspace(
     assert {r.id for r in await _rows(realdb, "a", actor_id=uid)} == seen_a
 
 
+async def _sign_outs(realdb, key: str, uid) -> list[AuditLog]:
+    return await _rows(realdb, key, actor_id=uid, action="auth.logout")
+
+
+async def test_signing_out_twice_records_one_sign_out(realdb, bookkeeper, session_redis):
+    """The second call with the same token ends nothing; it is answered like
+    the first and leaves the trail as the first left it (decisions §786)."""
+    uid = bookkeeper["user_id"]
+    token_b = await _sign_in(realdb, "b", bookkeeper)
+    before = {r.id for r in await _sign_outs(realdb, "b", uid)}
+    async with _client_with(realdb, "b", token_b) as c:
+        assert (await c.post("/api/auth/logout")).status_code == 204
+        first = [r for r in await _sign_outs(realdb, "b", uid) if r.id not in before]
+        assert (await c.post("/api/auth/logout")).status_code == 204
+    after = [r for r in await _sign_outs(realdb, "b", uid) if r.id not in before]
+    assert len(first) == 1
+    assert [r.id for r in after] == [first[0].id]
+
+
+async def test_two_sign_outs_racing_on_one_token_record_one(realdb, bookkeeper, session_redis):
+    """Both pass the same blocklist state; the atomic claim lets one only."""
+    import asyncio
+
+    uid = bookkeeper["user_id"]
+    token_b = await _sign_in(realdb, "b", bookkeeper)
+    before = {r.id for r in await _sign_outs(realdb, "b", uid)}
+    async with _client_with(realdb, "b", token_b) as c1, _client_with(realdb, "b", token_b) as c2:
+        r1, r2 = await asyncio.gather(c1.post("/api/auth/logout"), c2.post("/api/auth/logout"))
+    assert (r1.status_code, r2.status_code) == (204, 204)
+    assert len([r for r in await _sign_outs(realdb, "b", uid) if r.id not in before]) == 1
+
+
+async def test_a_sign_out_replayed_after_a_revocation_records_nothing(
+    realdb, bookkeeper, session_redis
+):
+    """The phone sends its refused token to logout after a 401, to take its
+    push device with it (decisions §752). The session had already been ended
+    by the revocation, so the replay is not a sign-out: 204, the token stays
+    refused, and no `auth.logout` row in either workspace (decisions §786)."""
+    from app.api.deps import decode_token
+    from app.redis import is_token_blocked
+    from app.services.session_management import revoke_membership_sessions
+
+    uid = bookkeeper["user_id"]
+    token_b = await _sign_in(realdb, "b", bookkeeper)
+    jti = decode_token(token_b)["jti"]
+    before = {key: {r.id for r in await _sign_outs(realdb, key, uid)} for key in ("a", "b")}
+
+    assert jti in await revoke_membership_sessions(uid, realdb.info("b").org_id)
+    async with _client_with(realdb, "b", token_b) as c:
+        assert (await c.get("/api/auth/me")).status_code == 401
+        assert (await c.post("/api/auth/logout")).status_code == 204
+
+    assert await is_token_blocked(jti)
+    for key in ("a", "b"):
+        assert {r.id for r in await _sign_outs(realdb, key, uid)} == before[key], key
+
+
 async def test_removing_a_shared_person_reads_like_removing_anyone(
     realdb, bookkeeper, sole_twin, session_redis
 ):
