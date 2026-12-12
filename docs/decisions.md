@@ -42867,14 +42867,31 @@ The paths on it:
 - **Every record of a payment made outside FeohLedger.** All reach
   `external_payment.record_invoice_paid_outside`, whose `_live_payments`
   locks the live payments, so each takes the invoice through the helper with
-  `live_only=True` first: `POST /api/payments/record-outside`; the exception
+  `live_only=True` first: `POST /api/payments/record-outside` (its id resolved
+  in the caller's entity scope first, unlocked, so an out-of-scope 404 holds
+  no one's payments); the exception
   queue's one-click `record_erp_payment` (then its exception row); the ERP
   status sync's `apply_bill_report`; the generic ERP webhook; the status poll
   sweep's `_apply_one`; and every exception decision, through
   `api/exceptions.lock_invoice_then_exception` / `lock_invoices_then_exceptions`
-  (payments, invoice, then the row), because `record_decision` re-attempts a
-  kept ERP payment once a blocker clears (`retry_erp_reported_payments`, which
-  also locks through the helper, re-taking locks its caller holds).
+  (payments, invoice, then the row), and the exception agents' coordinator
+  (`exception_agents/coordinator.run_agent`, the same order), because
+  `record_decision` re-attempts a kept ERP payment once a blocker clears
+  (`retry_erp_reported_payments`, which also locks through the helper,
+  re-taking locks its caller holds).
+- **The re-attempt locks its payments `NOWAIT`.** One caller cannot take
+  payments first: a PO-match refresh (`invoice_warnings.refresh_warnings` /
+  `refresh_po_match_only`, called from many paths, typically under the
+  invoice lock their caller took) auto-closes a cleared `po_mismatch` / `quality_hold`
+  through `record_decision`, both payment-blocking, so the re-attempt runs
+  under an invoice lock taken without the payments. Reordering every refresh
+  caller was out of proportion; instead `lock_payments_then_invoices(...,
+  payments_nowait=True)` makes the re-attempt never wait on a payment while
+  it may hold the invoice. A payment another transaction holds raises
+  `LockWaitTimeout` at once; the re-attempt's own savepoint rolls back, the
+  decision stands, and `_mark_retry_failed` points the kept row at the
+  one-click record. On every other path the re-attempt's caller already holds
+  the payments, so `NOWAIT` re-takes its own locks and never fails.
 - **The invoice delete, single and bulk,** with `live_only=False`: the cascade
   deletes terminal payments too, and the card webhook's late clearing on a
   cancelled card locks a voided payment and then its invoice. Its cards are
@@ -42889,9 +42906,21 @@ The paths on it:
   payments, so the two can't deadlock", was true only while record-outside
   took invoice first.
 
+  The void and the compliance release / dismiss go the other way: holding
+  payment and invoice, they update the payment's run
+  (`_recompute_parent_run_status`). That closes no cycle with the run routes
+  because of two facts, pinned by a test: those routes act only on `draft` /
+  `exported` runs (`RECORDABLE_RUN_STATUSES`, the NACHA gates), which are
+  claim states `derive_run_status` returns untouched, so the recompute assigns
+  the value already stored and flushes no UPDATE of such a run; and a
+  `pending` run leg cannot be voided (`payment_controls.payment_void_refusal`)
+  while a compliance hold arises only at dispatch, never on a draft or
+  exported run.
+
 Paths that lock invoices and never wait on a payment lock (approval, the ERP
 push, the run builder's `lock_run_invoices`, which inserts new payments) close
-no cycle with this order and are unchanged.
+no cycle with this order and are unchanged. Bulk delete and record-outside
+lock only in-scope invoices' payments.
 
 The waits stay as they were: the operator and sweep paths unbounded, as their
 invoice lock always was (with one order a wait ends when the holder commits),
@@ -42916,9 +42945,14 @@ payment booked mid-lock; a dismissal through `POST
 /api/exceptions/{id}/resolve` that re-attempts a kept ERP payment, against a
 void holding the payment and then taking the invoice through its own
 `_lock_payment_invoice` (the dismissal must queue on the payment); and
-`apply_bill_report` on an invoice deleted before its lock. All wait on
-`pg_locks`, never a sleep. A static guard keeps every entry point above on the
-helper, and the run routes' run lock before it. `test_invoice_delete_cascade.py`
+`apply_bill_report` on an invoice deleted before its lock; and a `NOWAIT`
+pass against a held payment (fails at once, transaction still usable). All
+wait on `pg_locks`, never a sleep. A static guard keeps every entry point
+above on the helper with any other lock after it, the run routes' run lock
+before it, and the re-attempt on `NOWAIT`; a DB-free test pins the two run
+facts. The ERP webhook's mocked-session tests stand the helper in with one
+statement (opt-in fixture, asserting one invoice id and live payments only);
+its realdb tests run the real helper. `test_invoice_delete_cascade.py`
 pins that locking terminal payments leaves the delete's refusals unchanged.
 
 ## 803. The billing-drift thresholds get their own audited writer; the generic PATCH carries them (follow-up from §797)
@@ -43101,6 +43135,14 @@ row and an outbound `exception.raised` webhook.
   judges are current rather than those of before the rollback. It holds no
   other lock at that point, so it cannot deadlock against the invoice-then-
   instance order of the doors.
+- **The sweep ends the transaction after every conflict check.** When the
+  check finds the row already open (a dedupe hit: the steady state of a stuck
+  chain), the instance is no longer active, or there is no conflict, the sweep
+  rolls back before the next instance; only an opened row commits. Left open,
+  the invoice lock rode into the next instance's `FOR UPDATE` wait, holding
+  invoice A (and every approval, payment and ERP push on it) while waiting on
+  instance B, and on the tenant's last instance until the session ended
+  (found in review).
 - **Why not the partial unique index the follow-up offered.** A unique index
   on the live row per invoice would also stop a future writer that bypasses
   this function, but `surface_segregation_conflict` is the only place that
@@ -43124,7 +43166,12 @@ one webhook emit. With the lock line removed the test fails (the second call
 does not wait). `test_the_sweep_opens_the_conflict_once_under_the_invoice_lock`
 (realdb) drives `_escalate_tenant` twice over a stranded chain: one row.
 `test_approval_escalation.py`'s fake session answers the new locked invoice
-read with no row, as its `get(Invoice)` did.
+read with no row, as its `get(Invoice)` did, and counts the second rollback.
+`test_a_dedupe_hit_releases_the_invoice_lock_before_the_next_instance`
+(realdb): two stranded chains already reported; the test holds the later
+instance's lock, and while the second pass waits on it the sweep's backend
+holds no lock on `invoices` and another transaction takes the earlier
+invoice `FOR UPDATE` within a 2 s `lock_timeout`.
 
 ## 806. Notification recipients load only for a named workspace, and a push registration lives only as long as the session that made it (#614 Phase 5; closes two `docs/followups.md` (c) entries)
 
@@ -43197,7 +43244,7 @@ Tests: `test_notify_event_outcome.py`, `test_assign_reviewer_scope.py`,
 
 **Decided** on the `docs/followups.md` (c) entry "Mobile's dashboard still reads like the old web one" ·
 `mobile/lib/screens/dashboard_screen.dart` · `mobile/lib/stores/invoice_store.dart` (`showStatus`) ·
-`mobile/lib/screens/home_screen.dart` · `mobile/test/screens/dashboard_screen_test.dart` ·
+`mobile/lib/screens/home_screen.dart` · `mobile/lib/screens/invoices_screen.dart` · `mobile/test/screens/dashboard_screen_test.dart` ·
 `mobile/test/screens/home_screen_test.dart`
 
 **The problem.** Since §702 `total_amount` is the billed book (no rejected bill, no failed read nobody
@@ -43223,7 +43270,8 @@ which the web's "To do today" (`frontend/src/lib/utils/dashboardTodos.ts`) shows
   order, with the phone's overdue row last).
 - The review and failed rows open the Invoices tab filtered to that one status with every other filter
   cleared (`InvoiceStore.showStatus`), as the overdue row does, so the list holds exactly what was
-  counted.
+  counted. Each of those statuses has its own chip on the Invoices tab (a Failed chip was added for
+  this), so the filter a Home row sets is always visible and can be cleared.
 
 **Not done.** The phone keeps its own exception count (`/exceptions/summary`, open + escalated, the
 Approvals badge's number) rather than the dashboard's `open_exceptions`, so the row and the badge never
@@ -43231,14 +43279,16 @@ disagree.
 
 ## 808. A workspace's name reaches a mail only through the filter, is bounded when stored, and carries its address for outsiders (follow-up from §703)
 
-**Decided** on the follow-up "Some mails still print a workspace's name as typed, and a name can be a sentence" · `backend/app/services/email_text.py`, `backend/app/services/workspace_names.py`, `backend/app/api/vendors.py`, `backend/app/api/portal_auth.py`, `backend/app/api/portal.py`, `backend/app/services/vendor_notifications.py`, `backend/app/services/subprocessor_notices.py`, `backend/app/api/signup.py`, `backend/app/api/organization.py`, `backend/app/api/partner.py`, `backend/app/services/tenant_provisioning.py`, `backend/scripts/create_tenant.py`, `frontend/src/lib/api/codedRefusals.ts`, `frontend/src/routes/signup/+page.svelte`, `backend/tests/test_email_text.py`, `backend/tests/test_workspace_names.py`
+**Decided** on the follow-up "Some mails still print a workspace's name as typed, and a name can be a sentence" · `backend/app/services/email_text.py`, `backend/app/services/workspace_names.py`, `backend/app/api/vendors.py`, `backend/app/api/portal_auth.py`, `backend/app/api/portal.py`, `backend/app/services/vendor_notifications.py`, `backend/app/services/card_issuance.py`, `backend/app/services/supplier_chat.py`, `backend/app/services/subprocessor_notices.py`, `backend/app/api/signup.py`, `backend/app/api/organization.py`, `backend/app/api/partner.py`, `backend/app/services/tenant_provisioning.py`, `backend/scripts/create_tenant.py`, `frontend/src/lib/api/codedRefusals.ts`, `frontend/src/lib/utils/workspaces.ts`, `frontend/src/lib/components/auth/WorkspacePicker.svelte`, `frontend/src/lib/components/organization/CompanyProfilePanel.svelte`, `frontend/src/routes/organization/+page.svelte`, `frontend/src/routes/admin/partner/+page.svelte`, `frontend/src/routes/signup/+page.svelte`, `backend/tests/test_email_text.py`, `backend/tests/test_email_names_static.py`, `backend/tests/test_workspace_names.py`, `backend/tests/test_partner_provision.py`
 
 §703 put the owner-model, invitation, set-password and workspace-lookup mails
-through `email_text.name_for_email`. Four other families still interpolated a
+through `email_text.name_for_email`. Six other mails still interpolated a
 workspace's name as typed: the supplier-portal forgot-password mail, the
 supplier-portal invitation and reset notice, the vendor notices that name the
-customer, and the sub-processor notice. Nothing stopped a name carrying a
-line break or a direction override from being stored in the first place.
+customer, the virtual-card mail (which carries the card-reveal link), the
+supplier-chat portal-link mail, and the sub-processor notice. Nothing stopped
+a name carrying a line break or a direction override from being stored in
+the first place, and the sign-in page printed stored names as they were.
 
 - **A wrapper type, not a convention.** `name_for_email` now returns an
   `EmailName`, a `str` subclass nothing else constructs. Every builder that
@@ -43247,26 +43297,59 @@ line break or a direction override from being stored in the first place.
   a raw name, and a name already filtered upstream (with its address added)
   is not filtered twice. `org_name_for_email(org)` is the one reader of the
   name a workspace goes by in mail (settings' company name, else
-  `organizations.name`). The four families are now builders of their own
+  `organizations.name`). The mails above are builders of their own
   (`vendors.portal_invitation_email` / `portal_reset_notice_email`,
-  `portal_auth.portal_reset_email`; `vendor_notifications` and
-  `subprocessor_notices.render_notice` filter at entry), each tested with a
-  hostile name. Rejected: a check inside `EmailMessage.__post_init__` (the
-  message cannot tell which substring of a body was a name, so it could only
-  re-run a heuristic over prose it did not write); making the builders raise
-  on a plain `str` (a caller in a file this change does not own would fail at
+  `portal_auth.portal_reset_email`) or filter at entry
+  (`vendor_notifications`, `card_issuance.notify_vendor_of_card`,
+  `supplier_chat.notify_supplier_of_ap_message`,
+  `subprocessor_notices.render_notice`), each tested with a hostile name.
+  Rejected: a check inside `EmailMessage.__post_init__` (the message cannot
+  tell which substring of a body was a name, so it could only re-run a
+  heuristic over prose it did not write); making the builders raise on a
+  plain `str` (a caller in a file this change does not own would fail at
   send time in production, where filtering is always the safe answer).
+- **A static guard, because the type alone did not find the card mail.** The
+  first pass missed `card_issuance`: a builder that never calls
+  `as_email_name` is not stopped by a type it never sees.
+  `tests/test_email_names_static.py` walks every module under `app/` that
+  builds mail and fails on an f-string, or an email-catalogue `org=` /
+  `workspace=` keyword, printing a workspace-name variable (`org_name`,
+  `company_name`, `child_name`, ...) that the same function has not first
+  bound from the filter or declared an `EmailName`, or printing `org.name` /
+  `child.name` directly. It is shown the old card mail and must flag it. It
+  found one more miss on its first run, the supplier-chat portal-link mail,
+  fixed here. Two stored admin display names in `api/partner.py` (`"<child>
+  Admin"`) are exempted by name with the reason; they are never mail text.
+  Rejected: a runtime check (only reaches the paths a test happens to send);
+  matching on every `.name` attribute (a vendor's or a person's name is the
+  same risk, but the false-positive rate made the guard unreadable; those
+  names are filtered where these builders print them, and the guard is about
+  the workspace's name, the one shown as the sender's identity).
 - **The address beside the name, for a reader outside the workspace.** The
-  supplier mails print `workspace_label_for_email(name, base_url)`, `Acme
-  (acme.example.com)`: the host comes from `tenant_base_url`, which nobody but
-  FeohLedger chose, so it says which customer this is whatever the name
-  claims. Only a plain ASCII DNS host is printed. The workspace-lookup mail
-  already pairs every name with its sign-in link. Admin-facing mails (the
-  sub-processor notice, owner-model mails) go to people inside the workspace
-  and get the filter only. The vendor email-change notice gets the address on
-  all three of its doors: the portal and staff doors pass `base_url`, and the
-  ERP vendor sync hands down a label already built (an `EmailName`, which
-  `as_email_name` passes through unchanged).
+  supplier mails (portal invitation, reset notice and forgot-password, the
+  vendor notices, the virtual-card mail, the supplier-chat mail) print
+  `workspace_label_for_email(name, base_url)`, `Acme (acme.example.com)`: the
+  host comes from `tenant_base_url`, which nobody but FeohLedger chose, so it
+  says which customer this is whatever the name claims. Only a plain ASCII
+  DNS host is printed. The vendor email-change notice gets it on all three of
+  its doors: the portal and staff doors pass `base_url`, and the ERP vendor
+  sync hands down a label already built (an `EmailName`, which
+  `as_email_name` passes through unchanged). The workspace-lookup mail already
+  pairs every name with its sign-in link, and the sign-in page's
+  wrong-workspace picker now prints `Name (host)` inside each link. Mails to
+  people inside the workspace (the sub-processor notice, owner-model mails)
+  get the filter only.
+- **The sign-in picker isolates the name's direction.** A name stored before
+  the rule can end in a right-to-left override (U+202E), which would reverse
+  the `(host)` printed after it. The picker renders the name in `<bdi>`, and
+  the browser's `utils/workspaces.ts` name reader replaces control, format and
+  line / paragraph separator characters (Cc, Cf, Zl, Zp) with a space, the
+  same set the stored-name rule refuses, for every list it reads (the picker
+  and the workspace switcher). Both are needed: `<bdi>` alone still lets a
+  name's own characters reorder within it, and stripping alone would not stop
+  a legitimately right-to-left name from pulling the host into its run. The
+  links wrap anywhere (`overflow-wrap: anywhere`) so a long name or host does
+  not widen a 320px viewport.
 - **The stored-name rule.** `services/workspace_names.clean_workspace_name`:
   trimmed, not blank, at most 80 characters (the filter's own bound, so a
   stored name is never cut with an ellipsis), no character of Unicode
@@ -43274,19 +43357,25 @@ line break or a direction override from being stored in the first place.
   `organizations.name`: `/signup/start`, `/signup/complete` and the signed-in
   continue (a link minted before the rule can carry a refused name; it gets
   the coded 422, never the provisioning error), `PATCH /api/organization`
-  (only when the name changes), partner provisioning, and
-  `provision_tenant` itself before any database work, which covers
-  `scripts/create_tenant.py` (exit 2). HTTP doors answer 422
-  `workspace_name_invalid` with `params.field` and `params.max_length`,
-  localized in all six locales; the signup form places it on the company-name
-  field and its `maxlength` is now 80. It does not judge wording (a name that
-  reads as an instruction): no rule can tell a legitimate trading name from a
-  sentence, and the address beside the name is what makes a misleading one
-  harmless.
-- **Names stored before the rule are left as they are.** They still render
-  safely, since every mail filters them; sign-in never reads a name; and the
-  settings PATCH refuses only a changed name, so a page re-saving an old one
-  is not blocked. Rejected: a migration that rewrites them (it would rename
-  customers' workspaces without their act, and the filter already makes them
-  safe in mail); refusing the settings save until the name is fixed (it would
-  block unrelated settings changes for an admin who never touched the name).
+  (only when the name changes), partner provisioning (before the second-factor
+  step-up, so a refused name does not spend the proof), and `provision_tenant`
+  itself before any database work, which covers `scripts/create_tenant.py`
+  (exit 2). HTTP doors answer 422 `workspace_name_invalid` with
+  `params.field` and `params.max_length`, localized in all six locales. Each
+  web form that sets a name (signup, the organization page's company profile,
+  partner provisioning) caps its input at 80 and puts the refusal on that
+  field (`aria-invalid`, `aria-describedby`, focus moved there). It does not
+  judge wording (a name that reads as an instruction): no rule can tell a
+  legitimate trading name from a sentence, and the address beside the name
+  is what makes a misleading one harmless.
+- **Names stored before the rule are left as they are.** Every mail prints
+  them through the filter, and every screen that shows one to a reader
+  outside the workspace reads it through `utils/workspaces.ts`, which drops
+  the characters the rule refuses and isolates its direction. Sign-in still
+  works for such a workspace: the name is shown in the wrong-workspace list,
+  safely as above, but no sign-in decision depends on it. The settings PATCH
+  refuses only a changed name, so a page re-saving an old one is not blocked.
+  Rejected: a migration that rewrites them (it would rename customers'
+  workspaces without their act, and the readers above already make them
+  safe); refusing the settings save until the name is fixed (it would block
+  unrelated settings changes for an admin who never touched the name).
