@@ -1217,6 +1217,38 @@ void main() {
     expect(checkbox.onChanged, isNull);
   });
 
+  // An earlier payment that was voided, failed or cancelled left its card
+  // live (`card_left_by_closed_payment`). The row names all three closings,
+  // sends the reader to the web (the phone cannot close a card), and is
+  // announced with its reason.
+  testWidgets('a row held by a card from a closed payment says how to free it',
+      (tester) async {
+    final semantics = tester.ensureSemantics();
+    await loginThen(
+      ['ap_manager'],
+      _screenClient(queue: [
+        _queueItem('1',
+            blocked: true, blockedReason: 'card_left_by_closed_payment'),
+      ]),
+    );
+
+    await tester.pumpWidget(_localized(const PaymentQueueScreen()));
+    await _pumpUntil(tester, find.text('Vendor 1'));
+
+    const reason = 'A live card from an earlier payment that was voided, '
+        'failed or cancelled is still open on this invoice — close it on the '
+        'web (or reconcile it, if spent) first';
+    expect(find.text(reason), findsOneWidget);
+    expect(find.text('Unresolved exception blocks payment'), findsNothing);
+    expect(
+      find.bySemanticsLabel(RegExp('Vendor 1.*${RegExp.escape(reason)}')),
+      findsOneWidget,
+    );
+    final checkbox = tester.widget<Checkbox>(find.byType(Checkbox));
+    expect(checkbox.onChanged, isNull);
+    semantics.dispose();
+  });
+
   // A live virtual card already claims the invoice: every rail BUT
   // `virtual_card` is refused, because that one converges onto the existing
   // card instead of opening a second outflow. The row stays selectable, pinned.
