@@ -73,15 +73,13 @@ import { fillSignupForm } from '../signup/captchaStub';
  */
 
 const MAILPIT = 'http://localhost:8025';
-/** fake-erp's QuickBooks company, and the vendor this client's bills are
- *  posted against: it exists in QuickBooks, as the client's vendors do. */
-const QBO_REALM = 'fake-realm-1';
+/** The vendor this client's bills are posted against: it exists in
+ *  fake-erp's QuickBooks company, as the client's vendors do. */
 const QBO_VENDOR = 'Fake ERP Vendor B';
 /** backend/.env.development's FEOH_ERP_QBO_WEBHOOK_VERIFIER_TOKEN. */
 const QBO_VERIFIER = process.env.E2E_QBO_WEBHOOK_VERIFIER_TOKEN ?? 'dev-qbo-webhook-verifier';
 
 const RUN = `${Date.now().toString(36)}`.toUpperCase();
-const SUPPLIER_EMAIL = `supplier-${RUN.toLowerCase()}@vendor-b.example.test`;
 const SUPPLIER_PASSWORD = `Journey-Supplier-${RUN}-9`;
 
 /** A scanned bill, as a photo or PDF arrives. The mock reader fills its fields;
@@ -97,6 +95,16 @@ let reviewer: Page;
 let supplier: Page;
 const contexts: BrowserContext[] = [];
 let slug = '';
+/** The QuickBooks company this run's client keeps its books in, under a
+ *  realm id of its own (set in beforeAll, from the workspace's slug). A
+ *  company is connected to one FeohLedger workspace at a time, and the
+ *  product refuses a second (`already_linked`): a run that dies before its
+ *  afterAll would otherwise leave the shared `fake-realm-1` held by a
+ *  workspace nobody uses, and every later connect of it would be refused. */
+let qboRealm = '';
+/** The supplier's portal address, per workspace like the firm's people, so
+ *  the phone and laptop runs never read each other's mail in Mailpit. */
+let supplierEmail = '';
 let ownerEmail = '';
 let ownerName = '';
 
@@ -252,7 +260,7 @@ async function deliverQboWebhook(page: Page, id: string): Promise<void> {
 			type: 'qbo.bill.updated.v1',
 			time: new Date().toISOString(),
 			intuitentityid: id,
-			intuitaccountid: QBO_REALM,
+			intuitaccountid: qboRealm,
 			data: {}
 		}
 	]);
@@ -322,12 +330,20 @@ test.beforeAll(async ({ browser, playwright, tenantSlug, tenantAdmin }) => {
 	}
 	ownerEmail = people.owner.email;
 	ownerName = people.owner.name;
+	supplierEmail = `supplier-${slug}@vendor-b.example.test`;
+	qboRealm = `fake-realm-${slug}`;
 
 	// One browser context per person for the whole story.
 	bookkeeper = await person(browser);
 	owner = await person(browser);
 	reviewer = await person(browser);
 	supplier = await person(browser);
+	// The company the bookkeeper picks on QuickBooks' consent screen: the
+	// fake reads it from this cookie on its own origin (tools/fake-erp
+	// README § QuickBooks Online).
+	await bookkeeper
+		.context()
+		.addCookies([{ name: 'fake_qbo_realm', value: qboRealm, url: FAKE_ERP_BASE }]);
 });
 
 /** Sign `who` in, as they would at the start of their first step. */
@@ -398,8 +414,9 @@ async function invite(who: Who, role: 'CFO' | 'AP Manager'): Promise<string> {
 test.afterAll(async () => {
 	if (bookkeeper && slug) {
 		const h = await headers(bookkeeper).catch(() => null);
-		// fake-erp's QuickBooks company is shared by every run on the stack:
-		// let go of it, as a client leaving would.
+		// Let go of the QuickBooks company, as a client leaving would. Its
+		// realm is this run's own, so a run that dies before here strands
+		// nothing another run connects.
 		if (h) {
 			await bookkeeper.request.post(`${API_BASE}/api/organization/erp/oauth/disconnect`, {
 				headers: h
@@ -511,7 +528,7 @@ test('setup: the bookkeeper connects the client QuickBooks company', async () =>
 		provider: 'quickbooks_online',
 		label: 'QuickBooks Online',
 		consentPath: '/qbo/oauth2/authorize',
-		company: QBO_REALM,
+		company: qboRealm,
 		slug
 	});
 	// The client's vendors and chart come from QuickBooks: a bill is posted
@@ -912,25 +929,25 @@ test('8a. the bookkeeper invites the supplier to the portal', async () => {
 	await row.getByRole('button', { name: 'Invite' }).click();
 	const invite = bookkeeper.getByRole('dialog', { name: 'Invite vendor to the supplier portal' });
 	await invite.getByLabel('Contact name').fill('Bea Supplier');
-	await invite.getByLabel('Email').fill(SUPPLIER_EMAIL);
+	await invite.getByLabel('Email').fill(supplierEmail);
 	const sent = bookkeeper.waitForResponse(
 		(r) => r.url().includes('/portal-users') && r.request().method() === 'POST'
 	);
 	await invite.getByRole('button', { name: 'Send invite' }).click();
 	expect((await sent).status()).toBe(201);
-	await expect(bookkeeper.getByTestId('vendor-invite-sent')).toContainText(SUPPLIER_EMAIL);
-	await awaitEmail(bookkeeper, MAILPIT, SUPPLIER_EMAIL, /supplier portal/, before);
+	await expect(bookkeeper.getByTestId('vendor-invite-sent')).toContainText(supplierEmail);
+	await awaitEmail(bookkeeper, MAILPIT, supplierEmail, /supplier portal/, before);
 });
 
 // F12: the invitation once never said the supplier would be asked for a W-9
 // (fixed by PR #829, decisions §701).
 test('8b. the invitation tells the supplier a W-9 is needed (F12)', async () => {
-	const mail = await awaitEmail(supplier, MAILPIT, SUPPLIER_EMAIL, /supplier portal/);
+	const mail = await awaitEmail(supplier, MAILPIT, supplierEmail, /supplier portal/);
 	expect(mail.text).toMatch(/W-9/);
 });
 
 test('8c. the supplier sets a password, signs in and uploads their W-9', async () => {
-	const mail = await awaitEmail(supplier, MAILPIT, SUPPLIER_EMAIL, /supplier portal/);
+	const mail = await awaitEmail(supplier, MAILPIT, supplierEmail, /supplier portal/);
 	const link = /https?:\/\/\S+\/portal\/reset-password\?\S+/.exec(mail.text)![0];
 	await supplier.goto(link);
 	await supplier.getByLabel('New password', { exact: true }).fill(SUPPLIER_PASSWORD);
@@ -941,7 +958,7 @@ test('8c. the supplier sets a password, signs in and uploads their W-9', async (
 	await expect(supplier.getByText(/your password is set/i)).toBeVisible();
 
 	await supplier.goto('/portal/login');
-	await supplier.locator('input[type="email"]').fill(SUPPLIER_EMAIL);
+	await supplier.locator('input[type="email"]').fill(supplierEmail);
 	await supplier.locator('input[type="password"]').fill(SUPPLIER_PASSWORD);
 	await supplier.locator('button[type="submit"]').click();
 	await expect(supplier).toHaveURL(/\/portal\/?$/);

@@ -4951,6 +4951,17 @@ QBO_CLIENT_ID = "fake-qbo-client"
 QBO_CLIENT_SECRET = "fake-qbo-secret"
 QBO_REALM = "fake-realm-1"
 
+#: A browser can reach this same company under a realm id of its own: the
+#: cookie below, set on the fake's origin, is the company picked on the
+#: consent screen. A run that signs up its own workspace (the customer
+#: journey) uses one, so a run that died before disconnecting leaves only ITS
+#: realm linked, not the one every other run connects — FeohLedger refuses a
+#: company already connected to another workspace (`already_linked`), and must.
+#: The company's records are shared; its grants are not: a token works on the
+#: realm it was issued for only, and each realm's refresh token rotates alone.
+QBO_REALM_COOKIE = "fake_qbo_realm"
+_QBO_REALM_ALIAS = re.compile(r"^fake-realm-[A-Za-z0-9-]{1,48}$")
+
 # QuickBooks never reuses a transaction Id within a company, so this sequence
 # lives outside STATE and survives `/__reset`, and starts from the clock so it
 # survives a restarted container too. An e2e tenant keeps the invoices earlier
@@ -4965,9 +4976,9 @@ _QBO_TXN_IDS = itertools.count(int(time.time() * 1000))
 def _qbo() -> dict[str, Any]:
     if "qbo" not in STATE:
         STATE["qbo"] = {
-            "codes": set(),
-            "access_tokens": set(),
-            "refresh_token": None,  # only the latest is valid (rotation)
+            "codes": {},  # code -> the realm it was granted for
+            "access_tokens": {},  # token -> its realm
+            "refresh_tokens": {},  # realm -> its latest (rotation, per realm)
             "bills": {},
             "requestids": {},
             "counter": 0,
@@ -5001,13 +5012,13 @@ def _qbo_client_ok(request: Request) -> bool:
     return cid == QBO_CLIENT_ID and secret == QBO_CLIENT_SECRET
 
 
-def _qbo_issue() -> dict:
+def _qbo_issue(realm: str) -> dict:
     st = _qbo()
     st["token_counter"] += 1
     n = st["token_counter"]
     access, refresh = f"fake-qbo-access-{n}", f"fake-qbo-refresh-{n}"
-    st["access_tokens"].add(access)
-    st["refresh_token"] = refresh
+    st["access_tokens"][access] = realm
+    st["refresh_tokens"][realm] = refresh
     return {
         "access_token": access,
         "refresh_token": refresh,
@@ -5019,9 +5030,20 @@ def _qbo_issue() -> dict:
     }
 
 
+def _qbo_refresh_realm(token: str | None) -> str | None:
+    """The realm whose live refresh token ``token`` is, if any."""
+    if not token:
+        return None
+    return next((r for r, t in _qbo()["refresh_tokens"].items() if t == token), None)
+
+
 @qbo.get("/oauth2/authorize")
 async def qbo_authorize(
-    redirect_uri: str, state: str, client_id: str = "", fake_company: str = ""
+    request: Request,
+    redirect_uri: str,
+    state: str,
+    client_id: str = "",
+    fake_company: str = "",
 ) -> Response:
     from urllib.parse import urlencode
 
@@ -5039,12 +5061,15 @@ async def qbo_authorize(
         return qbo_sandbox.authorize(registered, state)
     if fake_company:
         raise ProviderError(400, {"error": "invalid_request", "error_description": "fake_company"})
+    realm = request.cookies.get(QBO_REALM_COOKIE) or QBO_REALM
+    if not _QBO_REALM_ALIAS.match(realm):
+        raise ProviderError(400, {"error": "invalid_request", "error_description": "realm"})
     st = _qbo()
     st["counter"] += 1
     code = f"fake-qbo-code-{st['counter']}"
-    st["codes"].add(code)
+    st["codes"][code] = realm
     sep = "&" if "?" in registered else "?"
-    query = urlencode({"code": code, "state": state, "realmId": QBO_REALM})
+    query = urlencode({"code": code, "state": state, "realmId": realm})
     return RedirectResponse(f"{registered}{sep}{query}", status_code=302)
 
 
@@ -5058,15 +5083,15 @@ async def qbo_token(request: Request) -> dict:
         return qbo_sandbox.token(form)
     st = _qbo()
     if form.get("grant_type") == "authorization_code":
-        code = form.get("code", "")
-        if code not in st["codes"]:
+        realm = st["codes"].pop(form.get("code", ""), None)  # single use
+        if realm is None:
             raise ProviderError(400, {"error": "invalid_grant"})
-        st["codes"].discard(code)  # single use
-        return _qbo_issue()
+        return _qbo_issue(realm)
     if form.get("grant_type") == "refresh_token":
-        if not form.get("refresh_token") or form.get("refresh_token") != st["refresh_token"]:
+        realm = _qbo_refresh_realm(form.get("refresh_token"))
+        if realm is None:
             raise ProviderError(400, {"error": "invalid_grant"})
-        return _qbo_issue()
+        return _qbo_issue(realm)
     raise ProviderError(400, {"error": "unsupported_grant_type"})
 
 
@@ -5077,9 +5102,14 @@ async def qbo_revoke(request: Request) -> Response:
     revoked = _revoked_token(await request.body())
     if qbo_sandbox.owns(revoked):
         return qbo_sandbox.revoke(revoked)
+    # Ends that realm's grant (its refresh and access tokens), not another
+    # realm's: each is a different company's connection.
     st = _qbo()
-    st["refresh_token"] = None
-    st["access_tokens"].clear()
+    realm = _qbo_refresh_realm(revoked) or st["access_tokens"].get(revoked)
+    if realm is not None:
+        st["refresh_tokens"].pop(realm, None)
+        for token in [t for t, r in st["access_tokens"].items() if r == realm]:
+            del st["access_tokens"][token]
     return Response(status_code=200)
 
 
@@ -5098,9 +5128,10 @@ def _revoked_token(raw: bytes) -> str:
 
 def _require_qbo_auth(request: Request, realm: str) -> None:
     token = request.headers.get("authorization", "").removeprefix("Bearer ")
-    if token not in _qbo()["access_tokens"]:
+    granted = _qbo()["access_tokens"].get(token)
+    if granted is None:
         raise _qbo_fault(401, "3200", "AuthenticationFailed")
-    if realm != QBO_REALM:
+    if realm != granted:
         raise _qbo_fault(403, "3100", "ApplicationAuthorizationFailed")
 
 

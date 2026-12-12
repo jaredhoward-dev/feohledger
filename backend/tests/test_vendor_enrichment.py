@@ -585,6 +585,54 @@ async def test_suggestions_currency_less_history_takes_no_place_in_the_window(re
     assert pvs[0]["sample_size"] == 3
 
 
+@pytest.mark.parametrize("draft_currency", ["USD", "usd"])
+async def test_suggestions_history_currency_is_read_as_the_run_reads_it(
+    realdb, monkeypatch, draft_currency
+):
+    """The history predicate runs in SQL (``payable_currency_matches``): a
+    stored 'usd' is USD, so those three prices at 10 are the baseline,
+    while NULL, empty, blank, 'US' and ' US' rows (newer, at 100) name no code and
+    take no place in the bounded window (decisions §787)."""
+    import app.api.enrichment as enrichment_api
+
+    monkeypatch.setattr(enrichment_api, "PRICE_HISTORY_LIMIT", 3)
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    actor_id = realdb.info("a").users["ap_manager"]
+    vid = await _seed_vendor_with_history(mk, org_id, actor_id, n_approved=0)
+    await _seed_history_lines(
+        mk,
+        org_id,
+        vendor_id=vid,
+        n=3,
+        currency="usd",
+        unit_price="10.00",
+        newer_than=datetime.now(UTC) - timedelta(days=1),
+    )
+    for unknown in (None, "", "   ", "US", " US"):
+        await _seed_history_lines(
+            mk,
+            org_id,
+            vendor_id=vid,
+            n=1,
+            currency=unknown,
+            unit_price="100.00",
+            newer_than=datetime.now(UTC),
+        )
+    draft_id = await _seed_draft(
+        mk, org_id, vendor_id=vid, vendor_name="Acme Supplies", currency=draft_currency
+    )
+
+    async with realdb.client(key="a", role="ap_clerk") as client:
+        r = await client.get(f"/api/enrichment/invoices/{draft_id}/suggestions")
+    assert r.status_code == 200, r.text
+    pvs = r.json()["price_variances"]
+    assert len(pvs) == 1
+    assert pvs[0]["baseline_unit_price"] == "10.00"
+    assert pvs[0]["delta_pct"] == "30.0"
+    assert pvs[0]["sample_size"] == 3
+
+
 @pytest.mark.parametrize(
     ("dominant", "chart", "suggested"),
     [

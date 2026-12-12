@@ -537,6 +537,18 @@ passes straight through to the backend callback: `connectOAuthThroughPanel`
 (`frontend/tests-e2e/erp/helpers.ts`) clicks Connect on the Organization page
 and follows exactly that chain for each of the three.
 
+The QuickBooks `realmId` is `fake-realm-1` unless the browser at authorize
+carries a `fake_qbo_realm` cookie on the fake's origin naming another
+(`fake-realm-<letters, digits, hyphens>`, else 400): the same company, reached
+under a realm id of its own, as picking a company on Intuit's consent screen
+would. FeohLedger connects a company to one workspace only (`already_linked`),
+so a run that signs up its own workspace (the customer journey) takes its own
+realm: one that dies before disconnecting then strands only its realm, never
+the one every other spec connects. The company's records are shared; its
+grants are not: an access token works on the realm it was issued for only
+(403 Fault `3100` elsewhere), each realm's refresh token rotates on its own,
+and a revoke ends only its own realm's grant.
+
 **Status sync-back and BillPayment write-back** (decisions §295): bills carry
 `LinkedTxn` and `MetaData.LastUpdatedTime` like QuickBooks'. A payment is
 linked on its bill with the `TxnType` real QuickBooks uses — `BillPaymentCheck`

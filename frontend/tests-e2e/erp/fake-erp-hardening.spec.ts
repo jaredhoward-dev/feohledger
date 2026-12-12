@@ -408,6 +408,67 @@ test.describe('fake-erp request hardening', () => {
 		expect((await other.json()).Fault.Error[0].code).toBe('3100');
 	});
 
+	test('QBO realm picked by cookie: its own grant, refresh rotation and revoke', async ({
+		request
+	}) => {
+		const basic = `Basic ${Buffer.from(`${QBO_CLIENT_ID}:fake-qbo-secret`).toString('base64')}`;
+		const token = (data: string) =>
+			request.post(`${QBO}/oauth2/token`, {
+				headers: { Authorization: basic, 'Content-Type': 'application/x-www-form-urlencoded' },
+				data
+			});
+		const grant = async (realmCookie?: string) => {
+			const authorize = await request.get(`${QBO}/oauth2/authorize`, {
+				params: { redirect_uri: ERP_OAUTH_CALLBACK, state: 's', client_id: QBO_CLIENT_ID },
+				headers: realmCookie ? { Cookie: `fake_qbo_realm=${realmCookie}` } : {},
+				maxRedirects: 0
+			});
+			expect(authorize.status()).toBe(302);
+			const back = new URL(authorize.headers()['location']).searchParams;
+			const issued = await token(`grant_type=authorization_code&code=${back.get('code')}`);
+			expect(issued.status()).toBe(200);
+			return { realm: back.get('realmId') ?? '', tokens: await issued.json() };
+		};
+		const company = (realm: string, access: string) =>
+			request.get(`${QBO}/v3/company/${realm}/companyinfo/${realm}`, {
+				headers: { Authorization: `Bearer ${access}` }
+			});
+
+		const own = `fake-realm-hardening-${Date.now().toString(36)}`;
+		const mine = await grant(own);
+		const shared = await grant();
+		expect(mine.realm).toBe(own);
+		expect(shared.realm).toBe('fake-realm-1');
+
+		// Each token opens its own realm only.
+		expect((await company(own, mine.tokens.access_token)).status()).toBe(200);
+		expect((await company('fake-realm-1', mine.tokens.access_token)).status()).toBe(403);
+		expect((await company(own, shared.tokens.access_token)).status()).toBe(403);
+
+		// Refreshing one realm does not spend the other's refresh token.
+		const rotated = await token(`grant_type=refresh_token&refresh_token=${mine.tokens.refresh_token}`);
+		expect(rotated.status()).toBe(200);
+		const next = await rotated.json();
+		expect(
+			(await token(`grant_type=refresh_token&refresh_token=${shared.tokens.refresh_token}`)).status()
+		).toBe(200);
+
+		// A revoke ends that realm's grant only.
+		await request.post(`${QBO}/oauth2/revoke`, {
+			headers: { Authorization: basic },
+			data: { token: next.refresh_token }
+		});
+		expect((await company(own, next.access_token)).status()).toBe(401);
+
+		// A realm id outside the fake's own names is refused, not echoed back.
+		const hostile = await request.get(`${QBO}/oauth2/authorize`, {
+			params: { redirect_uri: ERP_OAUTH_CALLBACK, state: 's', client_id: QBO_CLIENT_ID },
+			headers: { Cookie: 'fake_qbo_realm=someone-elses-realm' },
+			maxRedirects: 0
+		});
+		expect(hostile.status()).toBe(400);
+	});
+
 	test('QBO bill create is idempotent on requestid', async ({ request }) => {
 		const auth = { Authorization: await qboBearer(request) };
 		const url = `${QBO}/v3/company/fake-realm-1/bill`;
