@@ -110,6 +110,10 @@
   "@invoicesFilterOverdue": {
     "description": "Invoices list quick-view chip: owed and past due, across statuses (the set the dashboard Overdue figure counts)."
   },
+  "invoicesFilterFailed": "Failed",
+  "@invoicesFilterFailed": {
+    "description": "Invoices list status chip: invoices whose read or accounting-system send failed (status `failed`). Home's 'need fixing' row opens the list on it."
+  },
   "invoicesColInvoiceNumber": "Invoice #",
   "invoicesColVendor": "Vendor",
   "invoicesColAmount": "Amount",
@@ -602,6 +606,10 @@
   "@codedRefusalErpVoidInProgress": {
     "description": "Coded refusal `erp_void_in_progress`: resolving or dismissing the duplicate / fraud flag a void of the invoice's accounting system bill was started from, while that void is calling the accounting system."
   },
+  "codedRefusalPaymentLockContended": "Payments on this invoice changed while it was being updated. Nothing was saved. Try again.",
+  "@codedRefusalPaymentLockContended": {
+    "description": "Coded refusal `payment_lock_contended`: the invoice's payments or cards changed while the request was updating them; nothing was written."
+  },
   "codedRefusalPartnerCapabilityRequired": "This workspace does not have partner access. An admin can turn it on on the web, in Organization settings → Partner access.",
   "@codedRefusalPartnerCapabilityRequired": {
     "description": "Coded refusal `partner_capability_required`: an admin of a workspace without partner access opened a Partner Admin action."
@@ -960,7 +968,10 @@
   "payQueueBlockedAppliedCreditMismatch": "An applied credit memo no longer matches this invoice's vendor or currency — correct the invoice first",
   "payQueueBlockedFullyCredited": "Fully covered by credit memos — nothing to pay",
   "payQueueBlockedLiveVirtualCard": "A live virtual card claims this invoice — pay it by card",
-  "payQueueBlockedCardLeftByClosedPayment": "A live card from an earlier, voided payment is still open on this invoice — close it (or reconcile it, if spent) first",
+  "payQueueBlockedCardLeftByClosedPayment": "A live card from an earlier payment that was voided, failed or cancelled is still open on this invoice — close it on the web (or reconcile it, if spent) first",
+  "@payQueueBlockedCardLeftByClosedPayment": {
+    "description": "Payment queue block reason `card_left_by_closed_payment`: a live virtual card from an earlier payment that was voided, failed or cancelled is still open on the invoice. The phone cannot close a card, so it points to the web."
+  },
   "payQueueBlockedErpVoidInProgress": "Its bill is being voided in the accounting system right now — wait for the void to finish",
   "payQueueBlockedGeneric": "Unresolved exception blocks payment",
   "payQueueBlockedAnnounce": "can’t be paid: {reason}",
@@ -5423,7 +5434,7 @@
   "@homeTotalBilled": {
     "description": "Home tab overview row label: the billed total (decisions §702), which leaves out rejected invoices, failed reads nobody approved and suspected duplicates. Not every invoice."
   },
-  "homeTotalBilledDetail": "Leaves out rejected, unread and suspected duplicate invoices",
+  "homeTotalBilledDetail": "Leaves out rejected invoices, ones that couldn't be read and suspected duplicates",
   "@homeTotalBilledDetail": {
     "description": "Second line of the Home 'Total billed' row: which invoices the figure leaves out."
   },

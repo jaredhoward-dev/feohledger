@@ -326,8 +326,8 @@ void main() {
     // count of every invoice is its own row, never the money's subtitle.
     expect(
       find.bySemanticsLabel(
-        r'Total billed, Leaves out rejected, unread and suspected duplicate '
-        r'invoices, $45,000.00',
+        r"Total billed, Leaves out rejected invoices, ones that couldn't be "
+        r'read and suspected duplicates, $45,000.00',
       ),
       findsOneWidget,
     );
@@ -579,7 +579,11 @@ void main() {
       expect(find.text('No vendor spend yet.'), findsOneWidget);
     });
 
-    testWidgets('survives a 200% text scale on a phone without overflow', (
+    // English, and German (the longest of the six), with the Needs you
+    // review and failed rows present.
+    for (final locale in [const Locale('en'), const Locale('de')]) {
+    testWidgets('survives a 200% text scale on a phone without overflow '
+        '(${locale.languageCode})', (
       tester,
     ) async {
       tester.view.physicalSize = const Size(390 * 3, 844 * 3);
@@ -590,6 +594,7 @@ void main() {
           (req) async => _json(
             _dashboardJson(
               reportingCurrency: 'ZAR',
+              pipeline: {'ready_for_review': 3, 'failed': 2},
               unconverted: 2,
               agingUnconverted: 1,
               aging: {
@@ -606,6 +611,7 @@ void main() {
 
       await tester.pumpWidget(
         MaterialApp(
+          locale: locale,
           localizationsDelegates: appLocalizationsDelegates,
           supportedLocales: AppLocalizations.supportedLocales,
           builder: (context, child) => MediaQuery(
@@ -618,17 +624,25 @@ void main() {
       );
       await _pumpUntil(tester, find.byType(TotalRow));
       expect(tester.takeException(), isNull);
-
-      // At this scale the legend goes one band to a row, so "1 to 30 days
-      // late" starts below "Not yet due" rather than beside it.
-      await tester.scrollUntilVisible(find.text('1 to 30 days late'), 200);
+      expect(find.byKey(const ValueKey('home-needs-failed')), findsOneWidget);
       expect(
-        tester.getTopLeft(find.text('1 to 30 days late')).dy,
-        greaterThan(tester.getTopLeft(find.text('Not yet due')).dy),
+        find.byKey(const ValueKey('home-needs-awaiting-review')),
+        findsOneWidget,
       );
+
+      if (locale.languageCode == 'en') {
+        // At this scale the legend goes one band to a row, so "1 to 30 days
+        // late" starts below "Not yet due" rather than beside it.
+        await tester.scrollUntilVisible(find.text('1 to 30 days late'), 200);
+        expect(
+          tester.getTopLeft(find.text('1 to 30 days late')).dy,
+          greaterThan(tester.getTopLeft(find.text('Not yet due')).dy),
+        );
+      }
       await tester.scrollUntilVisible(find.text('Acme Corp'), 200);
       expect(tester.takeException(), isNull);
     });
+    }
   });
 
   group('part-converted rollups are disclosed beside their figures', () {

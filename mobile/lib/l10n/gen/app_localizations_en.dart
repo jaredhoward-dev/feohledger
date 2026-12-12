@@ -232,6 +232,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get invoicesFilterOverdue => 'Overdue';
 
   @override
+  String get invoicesFilterFailed => 'Failed';
+
+  @override
   String get invoicesColInvoiceNumber => 'Invoice #';
 
   @override
@@ -865,6 +868,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'This bill is being voided in the accounting system right now. Wait a few minutes, then check again.';
 
   @override
+  String get codedRefusalPaymentLockContended =>
+      'Payments on this invoice changed while it was being updated. Nothing was saved. Try again.';
+
+  @override
   String get codedRefusalPartnerCapabilityRequired =>
       'This workspace does not have partner access. An admin can turn it on on the web, in Organization settings → Partner access.';
 
@@ -1351,7 +1358,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get payQueueBlockedCardLeftByClosedPayment =>
-      'A live card from an earlier, voided payment is still open on this invoice — close it (or reconcile it, if spent) first';
+      'A live card from an earlier payment that was voided, failed or cancelled is still open on this invoice — close it on the web (or reconcile it, if spent) first';
 
   @override
   String get payQueueBlockedErpVoidInProgress =>
@@ -5745,7 +5752,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get homeTotalBilledDetail =>
-      'Leaves out rejected, unread and suspected duplicate invoices';
+      'Leaves out rejected invoices, ones that couldn\'t be read and suspected duplicates';
 
   @override
   String get homeAllInvoicesDetail => 'Every status, rejected included';

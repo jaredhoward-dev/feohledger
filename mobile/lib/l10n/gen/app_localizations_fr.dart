@@ -234,6 +234,9 @@ class AppLocalizationsFr extends AppLocalizations {
   String get invoicesFilterOverdue => 'En retard';
 
   @override
+  String get invoicesFilterFailed => 'Échouées';
+
+  @override
   String get invoicesColInvoiceNumber => 'N° de facture';
 
   @override
@@ -874,6 +877,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'Cette facture est en cours d\'annulation dans le système comptable. Patientez quelques minutes, puis vérifiez de nouveau.';
 
   @override
+  String get codedRefusalPaymentLockContended =>
+      'Les paiements de cette facture ont changé pendant sa mise à jour. Rien n’a été enregistré. Réessayez.';
+
+  @override
   String get codedRefusalPartnerCapabilityRequired =>
       'Cet espace de travail n\'a pas l\'accès partenaire. Un administrateur peut l\'activer sur le web, dans Paramètres de l\'organisation → Accès partenaire.';
 
@@ -1362,7 +1369,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get payQueueBlockedCardLeftByClosedPayment =>
-      'Une carte active issue d\'un paiement antérieur annulé reste ouverte sur cette facture — clôturez-la (ou rapprochez-la, si elle a été utilisée) d\'abord';
+      'Une carte active issue d\'un paiement antérieur annulé, échoué ou abandonné reste ouverte sur cette facture — clôturez-la sur le web (ou rapprochez-la, si elle a été utilisée) d\'abord';
 
   @override
   String get payQueueBlockedErpVoidInProgress =>
@@ -5793,7 +5800,7 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get homeTotalBilledDetail =>
-      'Hors factures rejetées, non lues et doublons présumés';
+      'Hors factures rejetées, illisibles et doublons présumés';
 
   @override
   String get homeAllInvoicesDetail => 'Tous les statuts, rejetées comprises';
