@@ -20,9 +20,9 @@ fake = load_fake_erp()
 
 SHARED = fake.QBO_REALM
 OWN = "fake-realm-journey-test"
-BASIC = "Basic " + base64.b64encode(
-    f"{fake.QBO_CLIENT_ID}:{fake.QBO_CLIENT_SECRET}".encode()
-).decode()
+BASIC = (
+    "Basic " + base64.b64encode(f"{fake.QBO_CLIENT_ID}:{fake.QBO_CLIENT_SECRET}".encode()).decode()
+)
 BILL = {
     "VendorRef": {"value": "56"},
     "DocNumber": "RESET-1",
@@ -47,8 +47,9 @@ async def client():
 
 
 async def _grant(client: httpx.AsyncClient, realm: str | None = None) -> dict:
-    cookies = {fake.QBO_REALM_COOKIE: realm} if realm else None
     client.cookies.clear()
+    if realm:
+        client.cookies.set(fake.QBO_REALM_COOKIE, realm)
     authorize = await client.get(
         "/qbo/oauth2/authorize",
         params={
@@ -56,7 +57,6 @@ async def _grant(client: httpx.AsyncClient, realm: str | None = None) -> dict:
             "state": "s",
             "client_id": fake.QBO_CLIENT_ID,
         },
-        cookies=cookies,
     )
     client.cookies.clear()
     assert authorize.status_code == 302
