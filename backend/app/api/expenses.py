@@ -2045,7 +2045,8 @@ async def approve_report(
     """Approve a submitted report: ``submitted → approved``.
 
     Segregation of duties: the approver must differ from the report's submitting
-    employee (reuses ``check_segregation`` → 403). CFO gate: when the report
+    employee (``expense_controls.report_segregation_refusal`` → 403
+    ``expense_report_approval_segregation``). CFO gate: when the report
     total exceeds ``Organization.settings.expense_approval.cfo_threshold``
     (default ``5000``), only ``cfo`` / ``admin`` may approve. On success the
     report is stamped ``approved_at`` / ``approved_by`` and every child expense
@@ -2055,7 +2056,7 @@ async def approve_report(
     )
     report = await _get_report_or_404(db, report_id, for_update=True)
     # The gates the row's `actions.approve` is read from, in this order: the
-    # report must be submitted; approver ≠ owner (`check_segregation`, shared
+    # report must be submitted; approver ≠ owner (`violates_segregation`, shared
     # with the invoice path); above the CFO threshold only cfo / admin
     # (`expense_controls.report_cfo_gate` — Decimal math in the org REPORTING
     # currency, fail-closed on a missing rate or a malformed threshold).

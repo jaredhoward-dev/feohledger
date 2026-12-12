@@ -2825,9 +2825,12 @@ Edits made **before** that migration implicate nobody, for the same reason
 authors are not backfilled — `updated_at` records *that* someone edited, never
 who, and inferring an editor manufactures either a refusal or an absolution.
 
-`check_segregation` is reused for expense reports, requisitions and expense
-pre-approvals through a `SimpleNamespace` attribute shim, so one rule and one
-403 string serve every "decider ≠ requester" surface. Each shim passes
+`violates_segregation` is reused for expense reports, requisitions and expense
+pre-approvals through a `SimpleNamespace` attribute shim, so one rule serves
+every "decider ≠ requester" surface. Each refuses under its own code
+(`expense_report_approval_segregation`, `requisition_approval_segregation`,
+`expense_preapproval_segregation`): `approval_segregation`'s sentence names an
+invoice, and web and mobile state it in those words. Each shim passes
 `segregation_actor_ids` explicitly rather than relying on the predicate's
 `getattr` default, which exists only so a future subject that forgets cannot
 raise `AttributeError` on the approval path. **Requisitions pass their material

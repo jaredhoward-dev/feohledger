@@ -372,7 +372,7 @@ def test_the_segregation_fallback_is_the_clients_english_sentence():
 def test_every_segregation_shim_states_both_attributes():
     """Drift guard on the non-invoice subjects.
 
-    ``check_segregation`` is reused for expense reports, requisitions and expense
+    ``violates_segregation`` is reused for expense reports, requisitions and expense
     pre-approvals via a ``SimpleNamespace`` attribute shim. The predicate reads
     ``segregation_actor_ids`` with a ``getattr`` default, so a shim that omits it
     still *works* — which is exactly the failure mode

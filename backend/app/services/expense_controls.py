@@ -22,7 +22,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 from types import SimpleNamespace
 
-from fastapi import HTTPException, status
+from fastapi import status
 
 from app.api.refusals import ActionRefusal, coded_refusal
 from app.models.expense import (
@@ -49,6 +49,14 @@ EXPENSE_REPORT_NOT_DRAFT = "expense_report_not_draft"
 EXPENSE_REPORT_NOT_SUBMITTED = "expense_report_not_submitted"
 #: The report's owner deciding to reject their own report.
 EXPENSE_REPORT_SELF_REJECT = "expense_report_self_reject"
+#: The report's owner, or another author of one of its lines, approving it.
+#: Its own code and sentence, as ``requisition_approval_segregation`` has: the
+#: shared ``approval_segregation`` names an invoice, which the web then printed
+#: under an expense report.
+EXPENSE_REPORT_APPROVAL_SEGREGATION = "expense_report_approval_segregation"
+#: The requester approving or rejecting their own spend pre-approval request
+#: (`api/expense_preapprovals._decide`), for the same reason.
+EXPENSE_PREAPPROVAL_SEGREGATION = "expense_preapproval_segregation"
 #: The report CFO gate — the report-side sibling of
 #: `services/review.APPROVAL_CFO_REQUIRED`.
 EXPENSE_CFO_REQUIRED = "expense_cfo_required"
@@ -289,19 +297,17 @@ def _segregation_subject(report: ExpenseReport) -> SimpleNamespace:
 
 
 def report_segregation_refusal(report: ExpenseReport, actor_id: uuid.UUID) -> ActionRefusal | None:
-    """Approver ≠ the report's owner, through the shared invoice helper so the
-    rule and its coded 403 stay one (``approval_chain.check_segregation``)."""
-    from app.services.approval_chain import check_segregation
+    """Approver ≠ the report's owner or a line's author: the shared rule
+    (``approval_chain.violates_segregation``), with the report's own code
+    (``expense_report_approval_segregation``)."""
+    from app.services.approval_chain import violates_segregation
 
-    try:
-        check_segregation(_segregation_subject(report), actor_id, {"require_segregation": True})
-    except HTTPException as exc:
-        detail = exc.detail
+    if violates_segregation(_segregation_subject(report), actor_id, {"require_segregation": True}):
         return ActionRefusal(
-            detail["code"],
-            detail["message"],
-            exc.status_code,
-            params=detail.get("params") or None,
+            EXPENSE_REPORT_APPROVAL_SEGREGATION,
+            "Segregation of duties: you submitted this expense report or added a "
+            "line to it, so someone else must approve it.",
+            status.HTTP_403_FORBIDDEN,
             coded=True,
         )
     return None
@@ -382,8 +388,9 @@ def report_approve_check(
     report: ExpenseReport, actor_id: uuid.UUID, role_names, org_settings: dict | None
 ) -> tuple[ActionRefusal | None, CfoGate | None]:
     """Why ``POST /expense-reports/{id}/approve`` would refuse: not submitted
-    (422), the owner approving their own report (403 ``approval_segregation``),
-    then the CFO gate (403 ``expense_cfo_required``).
+    (422), the owner or a line's author approving the report (403
+    ``expense_report_approval_segregation``), then the CFO gate (403
+    ``expense_cfo_required``).
 
     Returns the refusal and, once the CFO gate has run, its :class:`CfoGate`
     — the endpoint records that figure on the audit row, so the gate runs once

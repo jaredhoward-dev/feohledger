@@ -154,7 +154,7 @@ async def test_the_owner_is_refused_approval_of_their_own_report(realdb, role):
     async with realdb.client(key=TENANT, role=role) as c:
         verdict = (await c.get(f"/api/expense-reports/{report_id}")).json()["actions"]["approve"]
         resp = await c.post(f"/api/expense-reports/{report_id}/approve")
-    assert verdict["code"] == "approval_segregation"
+    assert verdict["code"] == "expense_report_approval_segregation"
     _assert_parity(verdict, resp, role)
 
 

@@ -434,8 +434,8 @@ async def test_a_line_creator_on_the_report_is_refused_as_its_approver(realdb):
         verdict = (await c.get(f"/api/expense-reports/{rid}")).json()["actions"]["approve"]
         resp = await c.post(f"/api/expense-reports/{rid}/approve")
     assert resp.status_code == 403, resp.text
-    assert resp.json()["detail"]["code"] == "approval_segregation"
-    assert verdict["code"] == "approval_segregation"
+    assert resp.json()["detail"]["code"] == "expense_report_approval_segregation"
+    assert verdict["code"] == "expense_report_approval_segregation"
     assert (await _report(realdb, rid))["status"] == "submitted"
     async with realdb.client(key="a", role="admin") as c:
         approved = await c.post(f"/api/expense-reports/{rid}/approve")

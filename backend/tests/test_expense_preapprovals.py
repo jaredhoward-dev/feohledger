@@ -102,7 +102,7 @@ async def test_self_approval_blocked_by_segregation(realdb):
         ).json()["id"]
         resp = await c.post(f"/api/expense-preapprovals/{pid}/approve")
     assert resp.status_code == 403
-    assert resp.json()["detail"]["code"] == "approval_segregation"
+    assert resp.json()["detail"]["code"] == "expense_preapproval_segregation"
 
 
 async def test_reject_path(realdb):
