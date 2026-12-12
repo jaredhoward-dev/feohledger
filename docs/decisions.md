@@ -42636,6 +42636,21 @@ and Postgres aborted one of them.
 - **Paths that hold only the card need nothing:** the hand cancel
   (`POST /api/cards/{id}/cancel`) and vendor card revocation read the payment
   unlocked and take only the card, the last lock in the order.
+- **Not every path that takes both rows is in the order, so the wait is
+  bounded.** Recording a payment made outside FeohLedger
+  (`POST /api/payments/record-outside` → `external_payment._live_payments`)
+  and the invoice delete (`api/invoices.delete_invoice` →
+  `_delete_invoice_cascade`, which deletes the payments and cards) lock the
+  invoice, then the payment, the reverse of the void and the webhook. Against
+  them a cycle is still possible, as it already was for the void. The
+  helper's whole pass therefore runs under `bounded_lock_wait` with
+  `payment_invoice_lock_timeout_ms`, the void's bound: whether Postgres'
+  deadlock check or the bound ends the wait, a webhook that loses answers 503,
+  lets go of what it took, and is redelivered. Reordering those two paths is
+  a follow-up. The delete reaches only a card with no live claim, so the event
+  at stake is a late clearing on a cancelled card; once the delete commits,
+  the redelivery finds no card and is dropped like an unknown token (also a
+  follow-up: the cascade should keep the card).
 - **A verified event that fails to apply answers 503.** The follow-up assumed
   a deadlock-aborted webhook "is retried by the provider". It was not: the
   handler rolled back, released its dedup claim and answered the same silent
@@ -42645,15 +42660,37 @@ and Postgres aborted one of them.
   (as an unopenable credential already was); before verification the silent
   204 is unchanged, so the response still tells an unsigned caller nothing.
   The log line carries the exception's type only.
+- **Every failure before the commit, not only the transient ones.** Splitting
+  transient errors (deadlock, lock timeout, a lost connection: 503) from
+  deterministic ones (a defect: the old 204, logged) was considered and
+  rejected. A 204 tells the processor the event was delivered, so a
+  settlement hitting a defect would be discarded for good, the money-losing
+  direction. A 503 is bounded by the processor's own retry schedule, after
+  which the delivery sits in its failed-delivery log and can be replayed once
+  the defect is fixed. The residual risk is a processor that disables the
+  shared endpoint for one message's repeated failures; that is unverified for
+  Lithic and Nium, and the per-delivery attempt count that would bound it is a
+  follow-up, triggered by wiring a live card credential.
+- **Never after the commit.** Once the transaction commits, the event is
+  applied and its dedup claim stands. The payment-sync re-dispatch now runs
+  after the `try`, as the payment webhook's does; a failure there is logged
+  and answered 204 with the claim kept, so a redelivery is deduped instead of
+  re-running a committed event.
 
 Pinned by `tests/test_card_lock_order.py`: real concurrent sessions hold a
 void's payment and invoice locks while the webhook's helper starts (it queues
 on the payment holding nothing, and the void's card lock is granted at once),
 the reverse, and the mid-lock relink, each waiting on `pg_locks` rather than
 sleeping; with the card locked first, two of the three cases fail with
-`deadlock detected`. A static guard keeps `card_webhook` from taking any lock
-itself. `tests/test_webhook_security.py` pins the 503 and that its redelivery
-applies. Docs: `backend/docs/virtual-cards.md` § One lock order: payment,
+`deadlock detected`. The void side runs through the void's own
+`_get_scoped_payment` and `_lock_payment_invoice`; the relink must take exactly
+two passes (a helper that chased the new payment takes one); and against an
+invoice-first lock the helper gives up within the bound and releases the
+payment. A static guard keeps `card_webhook`, and every helper it calls while
+it holds the card, from taking any lock itself. `tests/test_webhook_security.py`
+pins the 503 and that its redelivery applies, the 503 with no claim held when
+the locks cannot be taken, and the 204 with the claim kept when a failure
+follows the commit. Docs: `backend/docs/virtual-cards.md` § One lock order: payment,
 invoice, card; `backend/docs/payments.md` § Voiding a card payment cancels the
 card; `backend/docs/services-map.md`.
 

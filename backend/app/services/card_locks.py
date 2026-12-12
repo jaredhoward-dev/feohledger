@@ -1,7 +1,7 @@
 """One lock order for a virtual card and the money rows it pays (decisions §799).
 
-Every path that locks a ``VirtualCard`` row together with its ``Payment`` or
-``Invoice`` row takes them in ONE order: **payment, then invoice, then card.**
+The card paths lock a ``VirtualCard`` row together with its ``Payment`` or
+``Invoice`` row in ONE order: **payment, then invoice, then card.**
 
 That is the order the paths which find the card last already use, and they
 cannot easily change it:
@@ -14,22 +14,32 @@ cannot easily change it:
   onto the invoice's live card (§712), which it can only name after the
   invoice is locked.
 
-The card webhook was the one path in the other order: it found its tenant by
-locking the card, then wrote the run payment (``record_card_spend``, a row
-lock) and inserted exceptions naming the invoice (an FK ``FOR KEY SHARE``).
-Run against a void or a converge on the same invoice, each held what the other
+The card webhook was the one card path in the other order: it found its tenant
+by locking the card, then wrote the run payment (``record_card_spend``, a row
+lock) and inserted exceptions naming the invoice (an FK ``FOR KEY SHARE``). Run
+against a void or a converge on the same invoice, each held what the other
 wanted next and Postgres aborted one of them. The webhook now takes its locks
 through :func:`lock_card_in_order`, so the card is always the LAST of the three
-rows locked, and no path holds the card while it waits for the payment or the
-invoice.
+rows locked, and no card path holds the card while it waits for the payment or
+the invoice.
 
 The webhook is the one to change because it already knows every id before it
 needs any lock (the card row names its payment and invoice), while the void and
 the converge discover the card only after their invoice lock. A path that holds
 only the card (the hand cancel, ``POST /api/cards/{id}/cancel``; vendor card
 revocation) takes the last lock in the order and so needs no change.
-``tests/test_card_lock_order.py`` runs both orders concurrently on one invoice
-and pins every site with a static guard.
+
+**Two invoice paths still lock invoice, then payment:** recording a payment made
+outside FeohLedger (``POST /api/payments/record-outside`` →
+``external_payment._live_payments``) and the invoice delete
+(``api/invoices.delete_invoice`` → ``_delete_invoice_cascade``, which deletes
+the payments and cards). Against them the webhook (payment, then invoice) can
+still meet a cycle, as the void already could. So the whole pass is bounded by
+``settings.payment_invoice_lock_timeout_ms`` (``utils/db_locks``, the void's
+bound): whichever of Postgres' deadlock check or the bound ends the wait, a
+webhook that loses answers 503 and the processor redelivers it.
+``tests/test_card_lock_order.py`` runs the card paths concurrently on one
+invoice and pins every site with a static guard.
 """
 
 from __future__ import annotations
@@ -39,9 +49,11 @@ import uuid
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.config import settings
 from app.models.invoice import Invoice
 from app.models.payment import Payment
 from app.models.virtual_card import VirtualCard
+from app.utils.db_locks import bounded_lock_wait
 
 # A card's `payment_id` moves at most once (unset → the payment a converge
 # links, never re-pointed: `_dispatch_payment_attempt`), and its `invoice_id`
@@ -65,7 +77,9 @@ async def lock_card_in_order(db: AsyncSession, card_id: uuid.UUID) -> VirtualCar
     field the caller reads is current. ``None`` when the card no longer exists.
 
     The ids are read unlocked first, so a converge can link the card to a
-    payment between that read and the card lock. Each pass runs in a savepoint:
+    payment between that read and the card lock. Each pass runs in the
+    savepoint ``bounded_lock_wait`` opens (bounded by
+    ``payment_invoice_lock_timeout_ms``; past it ``LockWaitTimeout`` is raised):
     when the locked card names a payment or invoice this pass did not lock, the
     savepoint is rolled back, which releases the row locks taken inside it
     (Postgres releases a lock taken after a savepoint when it is rolled back
@@ -91,7 +105,7 @@ async def lock_card_in_order(db: AsyncSession, card_id: uuid.UUID) -> VirtualCar
             return None
         payment_id, invoice_id = ids
         try:
-            async with db.begin_nested():
+            async with bounded_lock_wait(db, settings.payment_invoice_lock_timeout_ms):
                 if payment_id is not None:
                     await db.execute(
                         select(Payment.id).where(Payment.id == payment_id).with_for_update()

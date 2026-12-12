@@ -1617,9 +1617,10 @@ async def _open_card_reconciliation_flag(
     )
     from app.services.invoice_warning_catalog import exception_finding
 
-    # Read, not locked: the card row is held, and the void path takes the
-    # invoice before the card, so locking it here could deadlock. The flag's
-    # dedupe is by kind; a concurrent duplicate is the worst case.
+    # Already locked: the webhook took the card's payment and invoice before the
+    # card (`services/card_locks`, decisions §799), so this read is of a row
+    # this transaction holds and the flag's insert cannot race another writer
+    # of the invoice. The flag's dedupe is by kind.
     invoice = await db.get(Invoice, card.invoice_id)
     if invoice is None:
         return
@@ -2401,20 +2402,7 @@ async def card_webhook(provider: str, request: Request):
                     )
 
                 await db.commit()
-                if spent_payment is not None and spent_payment.payment_run_id is not None:
-                    # The payment sync skipped this leg while its card was
-                    # unsettled; now that money moved, run it again so the
-                    # invoice reaches `paid` (or the short-settlement hold).
-                    # Idempotent per leg, as the ACH webhook's re-dispatch is.
-                    # Bounded: it only schedules the pass on this loop
-                    # (`asyncio.create_task`), so no ERP latency reaches the
-                    # provider's response, and it runs after the commit.
-                    from app.services.payment_erp_sync import dispatch_payment_sync
-
-                    await dispatch_payment_sync(
-                        spent_payment.payment_run_id, uuid.UUID(str(org_obj.id))
-                    )
-                return
+                sync_run_id = spent_payment.payment_run_id if spent_payment is not None else None
 
             except Exception as exc:
                 await db.rollback()
@@ -2429,13 +2417,43 @@ async def card_webhook(provider: str, request: Request):
                     # answered 204 here, so the processor never redelivered it
                     # and a settlement could be lost. 503 asks for the retry,
                     # as an unopenable credential does above; it tells nothing
-                    # to a caller who could not sign (decisions §799).
+                    # to a caller who could not sign (decisions §799). Every
+                    # failure, not only the transient ones: an event that can
+                    # never apply (a defect) is bounded by the processor's own
+                    # retry schedule and then sits in its failed-delivery log,
+                    # replayable once fixed, where a 204 discarded it for good.
                     # The exception's type only: its text can carry row values.
                     logger.error(
                         "Card webhook: a verified event failed to apply (%s)", type(exc).__name__
                     )
                     return Response(status_code=503)
                 continue
+
+            # Committed: the event is applied and its dedup claim stands. Nothing
+            # from here on may release the claim or ask for a redelivery, which
+            # would re-run a committed event (decisions §799), so the re-dispatch
+            # runs outside the try above, as the payment webhook's does.
+            if sync_run_id is not None:
+                # The payment sync skipped this leg while its card was
+                # unsettled; now that money moved, run it again so the
+                # invoice reaches `paid` (or the short-settlement hold).
+                # Idempotent per leg, as the ACH webhook's re-dispatch is.
+                # Bounded: it only schedules the pass on this loop
+                # (`asyncio.create_task`), so no ERP latency reaches the
+                # provider's response, and it runs after the commit.
+                from app.services.payment_erp_sync import dispatch_payment_sync
+
+                try:
+                    await dispatch_payment_sync(sync_run_id, uuid.UUID(str(org_obj.id)))
+                except Exception as exc:
+                    # The event stands. The run's sync is re-run from its
+                    # manual retry (`POST /api/payments/runs/{id}/sync-erp`),
+                    # never by a redelivery of this event.
+                    logger.error(
+                        "Card webhook: the payment sync re-dispatch failed after commit (%s)",
+                        type(exc).__name__,
+                    )
+            return
 
     return
 

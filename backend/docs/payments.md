@@ -1219,9 +1219,11 @@ Without that, the void only moved our books: the card stayed live and
 bearer-spendable with no payment behind it, and — still occupying the invoice's
 live-card slot — it was rediscovered by the next payment run.
 
-The void locks the payment, then the invoice, then the card, the one order every
-path that locks a card with its payment or invoice follows; the card webhook
-takes its locks in the same order, so the two queue instead of deadlocking
+The void locks the payment, then the invoice, then the card, the one order the
+card paths follow; the card webhook takes its locks in the same order, so the
+two queue instead of deadlocking. (Recording an outside payment and the invoice
+delete lock the invoice before the payment; against those the webhook's wait is
+bounded and it answers 503 for a redelivery.)
 ([virtual-cards.md](virtual-cards.md) § One lock order: payment, invoice, card;
 `docs/decisions.md` §799).
 
