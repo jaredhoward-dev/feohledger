@@ -373,7 +373,7 @@ a push through it records `erp_link_realm.MOCK_BILL_REALM`
 (`"mock:mock-company"`, `bill_realm`), so its route matches them like a real
 ERP's, and it never trusts a NULL-realm bill (decisions §538). Two or more candidates are refused rather than guessed between, a
 silent 204 like no match at all. The match is re-checked under the
-`get_invoice_for_update` row lock, so a confirmed re-push that replaced the bill
+invoice row lock (taken after its live payments, decisions §802), so a confirmed re-push that replaced the bill
 in between is not acted on. A correlation id that is present still decides
 alone, as before.
 

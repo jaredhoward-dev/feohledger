@@ -950,6 +950,7 @@ async def record_erp_payment(
     )
     from app.api.refusals import coded_refusal
     from app.schemas.payment import PaymentResponse
+    from app.services.card_locks import lock_payments_then_invoices
     from app.services.erp_status_sync import (
         ERP_PAID_AMOUNT_UNCONFIRMED,
         hold_unconfirmed_erp_payment,
@@ -974,17 +975,18 @@ async def record_erp_payment(
         raise HTTPException(status_code=404, detail="Exception not found")
     invoice = None
     if found.invoice_id is not None:
-        # The INVOICE first, then the row: the order every ERP writer
-        # (`apply_bill_report`, the webhook, the re-attempt) takes them in, so
-        # a click racing a sweep tick waits rather than deadlocks.
-        invoice = (
-            await db.execute(
-                select(Invoice)
-                .where(Invoice.id == found.invoice_id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
+        # The invoice's live payments, then the INVOICE, then the row: the
+        # order every ERP writer (`apply_bill_report`, the webhook, the
+        # re-attempt) takes them in, so a click racing a sweep tick waits
+        # rather than deadlocks; and payment before invoice, as the void,
+        # dispatch and card webhook take them (§799, §802).
+        locked = await lock_payments_then_invoices(
+            db,
+            select(Invoice).where(Invoice.id == found.invoice_id),
+            [found.invoice_id],
+            live_only=True,
+        )
+        invoice = locked[0] if locked else None
     # Then the row, locked and RE-READ, so a second click that waited on the
     # first judges it as the first left it (resolved → 409), not as it was.
     row = (

@@ -961,7 +961,11 @@ takes them in one order: **the payment, then the invoice, then the card**
   take the last lock in the order and need nothing more.
 - **The invoice paths that hold payments take the same order** (§802):
   recording a payment made outside FeohLedger (`POST
-  /api/payments/record-outside`, its live payments) and the invoice delete,
+  /api/payments/record-outside`, its live payments), the exception queue's
+  one-click record of an ERP-reported payment (`POST
+  /api/exceptions/{id}/record-erp-payment`, before its exception row), the ERP
+  status sync's bill report and its re-attempt once a blocker clears (both
+  record through the same service), and the invoice delete,
   single and bulk (every payment the cascade deletes), lock through
   `card_locks.lock_payments_then_invoices`. It reads the payment ids unlocked,
   locks them in id order, then the invoice, and reads the ids again: a payment
@@ -970,9 +974,8 @@ takes them in one order: **the payment, then the invoice, then the card**
   while a payment is awaited. The delete's cards come last, as the cascade
   deletes them after the invoice lock. The webhook's whole wait stays bounded
   by `payment_invoice_lock_timeout_ms`, the void's bound, so a slow holder
-  makes it answer 503 (step 5 below) and the processor redelivers. The
-  exception queue's one-click record of an ERP-reported payment and the ERP
-  status sync still lock the invoice before its payments (a follow-up). The
+  makes it answer 503 (step 5 below) and the processor redelivers; the
+  invoice paths wait unbounded, as their invoice lock always did. The
   delete only reaches a card with no live claim (a live payment or card
   refuses it), so the event at stake is a late clearing on a cancelled card;
   once the delete commits, its redelivery finds no card and is dropped like

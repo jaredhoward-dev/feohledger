@@ -74,6 +74,7 @@ from app.models.organization import Organization
 from app.models.payment import Payment
 from app.models.workflow import WorkflowInstance
 from app.services import config_suspension
+from app.services.card_locks import lock_payments_then_invoices
 from app.services.erp_adapters.base import (
     ErpAdapter,
     ErpBillReport,
@@ -87,7 +88,7 @@ from app.services.invoice_warning_catalog import (
     exception_finding,
 )
 from app.services.payment_methods import RailPart, rail_breakdown_json, rail_parts_from_json
-from app.services.workflow_engine import get_invoice_for_update, transition_invoice
+from app.services.workflow_engine import transition_invoice
 from app.utils.dates import utc_today
 
 logger = logging.getLogger(__name__)
@@ -840,14 +841,13 @@ async def retry_erp_reported_payments(
     # failure: `record_erp_reported_payment` turns it into the refreshed row.
     try:
         async with db.begin_nested():
-            invoice = (
-                await db.execute(
-                    select(Invoice)
-                    .where(Invoice.id == invoice_id)
-                    .with_for_update()
-                    .execution_options(populate_existing=True)
-                )
-            ).scalar_one_or_none()
+            # Its live payments first, then the invoice: the order the void,
+            # dispatch and card webhook take (§799, §802), since the record
+            # below locks those payments.
+            locked = await lock_payments_then_invoices(
+                db, select(Invoice).where(Invoice.id == invoice_id), [invoice_id], live_only=True
+            )
+            invoice = locked[0] if locked else None
             if invoice is None or invoice.status not in ERP_PAID_RECORDABLE:
                 # Paid some other way, voided back, or not posted yet: no longer
                 # the question the row asked, so a person reads it as it stands.
@@ -1214,7 +1214,18 @@ async def apply_bill_report(
     if invoice_id is None:
         await db.rollback()
         return SyncOutcome("unmatched")
-    invoice = await get_invoice_for_update(db, invoice_id)
+    # Its live payments first, then the invoice: the order the void, dispatch
+    # and card webhook take (§799, §802); a cash report records a payment
+    # through `record_invoice_paid_outside`, which locks those payments.
+    # Unbounded, as this wait always was: one order makes it a queue.
+    locked = await lock_payments_then_invoices(
+        db, select(Invoice).where(Invoice.id == invoice_id), [invoice_id], live_only=True
+    )
+    if not locked:
+        # Deleted between the match and the lock.
+        await db.rollback()
+        return SyncOutcome("unmatched")
+    invoice = locked[0]
     status = invoice.status
     detail = _bill_report_detail(report, erp_type, event_id)
     action = "unchanged"
