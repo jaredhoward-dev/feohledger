@@ -4,9 +4,10 @@ import type { Browser, BrowserContext, Locator, Page } from '@playwright/test';
 
 import {
 	API_BASE,
+	NO_TENANT_BASE,
 	TENANT_ROOT_URL,
-	controlPsql,
-	deleteInvoicesWhere,
+	acceptConsent,
+	escapeRegExp,
 	expect,
 	signIn,
 	tenantBase,
@@ -17,6 +18,7 @@ import { SERVICES, skipUnlessReachable } from '../fixtures/services';
 import { expectUsable } from '../fixtures/usable';
 import { FAKE_ERP_BASE, connectOAuthThroughPanel } from '../erp/helpers';
 import { awaitEmail, inboxIds } from '../day-one/fixtures';
+import { fillSignupForm } from '../signup/captchaStub';
 
 /**
  * The customer's whole path, end to end, through the real UI (production
@@ -30,11 +32,20 @@ import { awaitEmail, inboxIds } from '../day-one/fixtures';
  * target customer makes it:
  *
  *   - the BOOKKEEPER (a small US bookkeeping firm, entering and coding bills
- *     for a client; the tenant admin here) and
+ *     for a client), who signs the client up through self-service signup and
+ *     so is the new workspace's admin, and
  *   - the client's OWNER (approves, from the approval email, usually on a
- *     phone; the tenant CFO here — a different person with approval rights),
- *   - a second person at the firm (the AP manager) for the bank-change
- *     sign-off, and the SUPPLIER on the portal.
+ *     phone; a CFO the bookkeeper invites — a different person with approval
+ *     rights),
+ *   - a second person at the firm (an AP manager the bookkeeper invites) for
+ *     the bank-change sign-off, and the SUPPLIER on the portal.
+ *
+ * The story starts where a customer does, at signup: no seeded workspace, no
+ * seeded people. Each run signs up a workspace of its own and the whole walk
+ * happens in it, so the first-run path (verify email, set a password, an empty
+ * dashboard's setup checklist, inviting the team, connecting QuickBooks, a
+ * first intake address) is walked too, and a run never inherits another's
+ * state.
  *
  * One ordered story, one test per chapter, each person in their own browser
  * context the whole way. A step that is broken on `main` today is a
@@ -51,10 +62,12 @@ import { awaitEmail, inboxIds } from '../day-one/fixtures';
  * The path is the same at both widths today; a step that differs by viewport
  * branches on `test.info().project.name` and asserts on both sides.
  *
- * Services: Mailpit (the approval and invitation emails), fake-erp (QuickBooks
- * Online), MinIO (uploads), and a backend started with
+ * Services: Mailpit (the signup, invitation and approval emails), fake-erp
+ * (QuickBooks Online), MinIO (uploads), and a backend started with
  * `FEOH_EMAIL_PROVIDER=smtp`, `FEOH_ERP_STATUS_SYNC_ENABLED=true` and an
- * intake domain (`FEOH_EMAIL_INTAKE_DOMAIN`). CI runs it in the `erp-e2e` job,
+ * intake domain (`FEOH_EMAIL_INTAKE_DOMAIN`), with signup on (the default) and
+ * MFA off (the local default: granting CFO and AP Manager then needs no
+ * second factor, decisions §678). CI runs it in the `erp-e2e` job,
  * which starts all of them; `tests-e2e/README.md` § The journey suite has the
  * local commands. Without them it skips, saying which is missing.
  */
@@ -88,7 +101,6 @@ let ownerEmail = '';
 let ownerName = '';
 
 // Carried from chapter to chapter.
-const created = new Set<string>();
 let emailedId = '';
 let emailedNumber = '';
 let billId = '';
@@ -122,6 +134,10 @@ async function person(browser: Browser) {
 	});
 	contexts.push(context);
 	const page = await context.newPage();
+	// A cookie choice is recorded before the first paint: the banner is fixed
+	// over the bottom of the screen, and signup and the set-password pages are
+	// reached here without `signIn`, which records one for its own path.
+	await acceptConsent(page);
 	expect(page.viewportSize(), `the journey runs at the ${test.info().project.name} width`).toEqual(
 		viewport
 	);
@@ -176,7 +192,6 @@ async function upload(page: Page, file: ReturnType<typeof pdf>): Promise<string>
 	const resp = await uploaded;
 	expect(resp.status()).toBe(202);
 	const id = ((await resp.json()) as { id: string }).id;
-	created.add(id);
 	return id;
 }
 
@@ -251,26 +266,36 @@ async function deliverQboWebhook(page: Page, id: string): Promise<void> {
 	expect(resp.status()).toBe(204);
 }
 
-let creds: Record<'bookkeeper' | 'owner' | 'reviewer', { email: string; password: string }>;
+/** The firm's people, as the journey creates them: the bookkeeper through
+ *  signup, the owner and the reviewer through the bookkeeper's invitations. */
+type Who = 'bookkeeper' | 'owner' | 'reviewer';
+const people: Record<Who, { name: string; email: string; password: string }> = {
+	bookkeeper: { name: 'Bianca Bookkeeper', email: '', password: `Journey-Bookkeeper-${RUN}-9` },
+	owner: { name: 'Olivia Owner', email: '', password: `Journey-Owner-${RUN}-9` },
+	reviewer: { name: 'Rafael Reviewer', email: '', password: `Journey-Reviewer-${RUN}-9` }
+};
+/** The emailed verification link, carried from the signup form to its use. */
+let verifyLink = '';
 
-test.beforeAll(async ({ browser, playwright, tenantSlug, tenantAdmin, tenantCfo, tenantManager }) => {
+test.beforeAll(async ({ browser, playwright, tenantSlug, tenantAdmin }) => {
 	await skipUnlessReachable(SERVICES.mailpit);
 	await skipUnlessReachable(SERVICES.fakeErp);
-	slug = tenantSlug;
-	ownerEmail = tenantCfo.email;
-	creds = { bookkeeper: tenantAdmin, owner: tenantCfo, reviewer: tenantManager };
 
-	// The backend must run QuickBooks status sync (the paid-back webhook),
-	// read off the admin sweep report with a plain API sign-in.
+	// The backend must run QuickBooks status sync (the paid-back webhook). The
+	// sweep report says so, and only to an admin: before the client's workspace
+	// exists that is the seeded e2e tenant's, read here with a plain API
+	// sign-in and never used again. It is a question about the stack, asked
+	// before signup so a stack without the services skips instead of leaving a
+	// half-made workspace behind.
 	const api = await playwright.request.newContext();
 	const login = await api.post(`${API_BASE}/api/auth/login`, {
-		headers: { 'X-Tenant-Slug': slug, 'Content-Type': 'application/json' },
+		headers: { 'X-Tenant-Slug': tenantSlug, 'Content-Type': 'application/json' },
 		data: tenantAdmin
 	});
 	expect(login.ok(), `admin sign-in (${login.status()})`).toBe(true);
 	const { access_token } = (await login.json()) as { access_token: string };
 	const sweeps = await api.get(`${API_BASE}/api/health/sweeps`, {
-		headers: { Authorization: `Bearer ${access_token}`, 'X-Tenant-Slug': slug }
+		headers: { Authorization: `Bearer ${access_token}`, 'X-Tenant-Slug': tenantSlug }
 	});
 	// Read the status first: a refusal (a stale local seed's fixture account
 	// that has not accepted the current Terms answers 403
@@ -280,19 +305,6 @@ test.beforeAll(async ({ browser, playwright, tenantSlug, tenantAdmin, tenantCfo,
 	const statusSync = ((await sweeps.json()) as { sweeps: { name: string; enabled: boolean }[] }).sweeps.some(
 		(w) => w.name === 'erp-status-sync' && w.enabled
 	);
-	// The owner's name, as the approver pickers list them: the bookkeeper
-	// assigns bills to the owner from step 3b, before the owner first signs in.
-	const ownerLogin = await api.post(`${API_BASE}/api/auth/login`, {
-		headers: { 'X-Tenant-Slug': slug, 'Content-Type': 'application/json' },
-		data: tenantCfo
-	});
-	expect(ownerLogin.ok(), `owner sign-in (${ownerLogin.status()})`).toBe(true);
-	const ownerToken = ((await ownerLogin.json()) as { access_token: string }).access_token;
-	const me = await api.get(`${API_BASE}/api/auth/me`, {
-		headers: { Authorization: `Bearer ${ownerToken}`, 'X-Tenant-Slug': slug }
-	});
-	ownerName = ((await me.json()) as { full_name: string }).full_name;
-	expect(ownerName).toBeTruthy();
 	await api.dispose();
 	if (!statusSync) {
 		const hint =
@@ -301,8 +313,17 @@ test.beforeAll(async ({ browser, playwright, tenantSlug, tenantAdmin, tenantCfo,
 		test.skip(true, hint);
 	}
 
-	// One browser context per person for the whole story; each signs in at
-	// their first step.
+	// The client's own workspace, new on every run: each width signs up its
+	// own (`journeyphone…`, `journeylaptop…`), so nothing is shared with
+	// another run or another suite and nothing needs resetting afterwards.
+	slug = `journey${test.info().project.name}${RUN.toLowerCase()}`.slice(0, 30);
+	for (const who of Object.keys(people) as Who[]) {
+		people[who].email = `${who}-${slug}@example.com`;
+	}
+	ownerEmail = people.owner.email;
+	ownerName = people.owner.name;
+
+	// One browser context per person for the whole story.
 	bookkeeper = await person(browser);
 	owner = await person(browser);
 	reviewer = await person(browser);
@@ -310,44 +331,179 @@ test.beforeAll(async ({ browser, playwright, tenantSlug, tenantAdmin, tenantCfo,
 });
 
 /** Sign `who` in, as they would at the start of their first step. */
-async function signInAs(page: Page, who: keyof typeof creds): Promise<void> {
-	await signIn(page, creds[who]);
+async function signInAs(page: Page, who: Who): Promise<void> {
+	await signIn(page, people[who]);
 	await page.waitForURL(TENANT_ROOT_URL);
+}
+
+/** Choose a first password from an emailed set-password link, as an invited
+ *  person does: they have not accepted the Terms yet, so the page asks. */
+async function setPasswordFromInvite(page: Page, link: string, who: Who): Promise<void> {
+	await page.goto(link);
+	await expect(page.getByRole('heading', { name: 'Set your password' })).toBeVisible();
+	await expect(page.locator('form input[autocomplete="username"]')).toHaveValue(people[who].email);
+	await page.getByLabel('New password', { exact: true }).fill(people[who].password);
+	await page.getByLabel('Confirm new password').fill(people[who].password);
+	await page.getByRole('checkbox', { name: /I agree to the Terms of Service/ }).check();
+	const redeemed = page.waitForResponse(
+		(r) => r.url().endsWith('/api/auth/reset-password') && r.request().method() === 'POST'
+	);
+	const submit = page.getByRole('button', { name: 'Set password' });
+	await expectUsable(submit, 'Set password');
+	await submit.click();
+	expect((await redeemed).status()).toBe(200);
+	await expect(page.getByText('Your password is set. You can now sign in.')).toBeVisible();
+}
+
+/** The bookkeeper invites one person from Admin → Users, with one role, and
+ *  returns the set-password link from the email the person receives. */
+async function invite(who: Who, role: 'CFO' | 'AP Manager'): Promise<string> {
+	await bookkeeper.goto('/admin');
+	const before = await inboxIds(bookkeeper, MAILPIT);
+	const open = bookkeeper.getByRole('button', { name: '+ Invite User' });
+	await expectUsable(open, 'Invite User');
+	await open.click();
+	const modal = bookkeeper.locator('div.modal[role="dialog"][aria-label="Invite user"]');
+	await expect(modal).toBeVisible();
+	await modal.locator('input[type="text"]').fill(people[who].name);
+	await modal.locator('input[type="email"]').fill(people[who].email);
+	await modal.locator('.check-label', { hasText: role }).locator('input').check();
+	// Granting CFO or AP Manager asks for a second factor where MFA is on
+	// (decisions §678); the journey's stack runs with it off, as local dev and
+	// CI do, so the first send is the one that lands.
+	const createdUser = bookkeeper.waitForResponse(
+		(r) => new URL(r.url()).pathname === '/api/admin/users' && r.request().method() === 'POST'
+	);
+	const send = modal.getByRole('button', { name: /Send invite/ });
+	await expectUsable(send, 'Send invite');
+	await send.click();
+	const resp = await createdUser;
+	expect(resp.status(), await resp.text()).toBe(201);
+	const sent = bookkeeper.locator('div.modal[role="dialog"][aria-label="Invitation sent"]');
+	await expect(sent).toContainText(people[who].email);
+	await sent.getByRole('button', { name: /^Done$/ }).click();
+	await expect(
+		bookkeeper.locator('table tbody td.email-cell', { hasText: people[who].email })
+	).toBeVisible();
+
+	const mail = await awaitEmail(bookkeeper, MAILPIT, people[who].email, /invited/i, before);
+	expect(mail.text).not.toMatch(/Password:/);
+	const link = /https?:\/\/\S+\/login\/reset-password\?\S+/.exec(mail.text)?.[0] ?? '';
+	expect(link, 'a set-password link in the invitation').not.toBe('');
+	// On the client's own workspace host.
+	expect(new URL(link).origin).toBe(tenantBase(slug));
+	return link;
 }
 
 test.afterAll(async () => {
 	if (bookkeeper && slug) {
 		const h = await headers(bookkeeper).catch(() => null);
+		// fake-erp's QuickBooks company is shared by every run on the stack:
+		// let go of it, as a client leaving would.
 		if (h) {
-			// Other suites assume no ERP is configured on the tenant.
 			await bookkeeper.request.post(`${API_BASE}/api/organization/erp/oauth/disconnect`, {
 				headers: h
 			});
-			await bookkeeper.request.patch(`${API_BASE}/api/organization`, {
-				headers: { ...h, 'Content-Type': 'application/json' },
-				data: { settings: { erp: null } }
-			});
-		}
-		if (created.size) {
-			deleteInvoicesWhere(`id IN (${[...created].map((id) => `'${id}'`).join(',')})`, slug);
-		}
-		tenantPsql(`DELETE FROM vendor_users WHERE email = '${SUPPLIER_EMAIL}'`, slug);
-		// Step 8c expects the supplier to be asked for a W-9, so a rerun on the
-		// same tenant needs the vendor back without one on file.
-		if (vendorId) {
-			tenantPsql(
-				`UPDATE vendors SET w9_file_key = NULL, w9_received_date = NULL WHERE id = '${vendorId}'`,
-				slug
-			);
 		}
 	}
 	for (const context of contexts) await context.close();
 });
 
-test('1. the bookkeeper signs in to the client workspace and the dashboard loads', async () => {
-	await signInAs(bookkeeper, 'bookkeeper');
-	await expect(totalKpi(bookkeeper)).toBeVisible();
+test('0a. the bookkeeper signs the client up and is sent a verification email', async () => {
+	const before = await inboxIds(bookkeeper, MAILPIT);
+	// Signup lives on the product's own address, not on a workspace's.
+	await bookkeeper.goto(`${NO_TENANT_BASE}/signup`);
+	await expect(bookkeeper.getByRole('heading', { name: 'Create your workspace' })).toBeVisible();
+	// The client's workspace, made for them by their bookkeeper; the firm's
+	// own multi-client workspace ("I manage the books for other businesses")
+	// is a different journey.
+	await fillSignupForm(bookkeeper, {
+		company: `Harbor Dental ${RUN}`,
+		slug,
+		name: people.bookkeeper.name,
+		email: people.bookkeeper.email
+	});
+	// The address check answers before the form can be sent.
+	await expect(bookkeeper.locator('small.hint.ok')).toBeVisible();
+	const send = bookkeeper.getByRole('button', { name: 'Send verification email' });
+	await expectUsable(send, 'Send verification email');
+	const started = bookkeeper.waitForResponse(
+		(r) => new URL(r.url()).pathname === '/api/signup/start' && r.request().method() === 'POST'
+	);
+	await send.click();
+	expect((await started).status()).toBe(200);
+	await expect(bookkeeper.getByRole('heading', { name: 'Check your email' })).toBeVisible();
+
+	const mail = await awaitEmail(
+		bookkeeper,
+		MAILPIT,
+		people.bookkeeper.email,
+		/^Verify your FeohLedger/,
+		before
+	);
+	const verify = /\/verify\?token=[A-Za-z0-9_-]+/.exec(mail.text)?.[0] ?? '';
+	expect(verify, 'a verification link in the email').not.toBe('');
+	verifyLink = `${NO_TENANT_BASE}${verify}`;
+});
+
+test('0b. the verification link creates the workspace and the bookkeeper sets a password', async () => {
+	// Opening the link provisions the workspace: its answer is the signal.
+	const completed = bookkeeper.waitForResponse(
+		(r) => new URL(r.url()).pathname === '/api/signup/complete' && r.request().method() === 'POST'
+	);
+	await bookkeeper.goto(verifyLink);
+	expect((await completed).status()).toBe(200);
+	await expect(bookkeeper.getByRole('heading', { name: 'Your workspace is ready' })).toBeVisible();
+
+	// "Set your password" goes to the new workspace's own set-password page.
+	const setPassword = bookkeeper.getByRole('link', { name: 'Set your password' });
+	await expectUsable(setPassword, 'Set your password');
+	await setPassword.click();
+	await expect(bookkeeper).toHaveURL(
+		new RegExp(`^${escapeRegExp(tenantBase(slug))}/login/reset-password\\?`)
+	);
+	await expect(bookkeeper.locator('form input[autocomplete="username"]')).toHaveValue(
+		people.bookkeeper.email
+	);
+	// Terms and Privacy were accepted on the signup form, so not asked again.
+	await expect(
+		bookkeeper.getByRole('checkbox', { name: /I agree to the Terms of Service/ })
+	).toHaveCount(0);
+	await bookkeeper.getByLabel('New password', { exact: true }).fill(people.bookkeeper.password);
+	await bookkeeper.getByLabel('Confirm new password').fill(people.bookkeeper.password);
+	const submit = bookkeeper.getByRole('button', { name: 'Set password' });
+	await expectUsable(submit, 'Set password');
+	await submit.click();
+	await expect(bookkeeper.getByText('Your password is set. You can now sign in.')).toBeVisible();
+	await expect(bookkeeper.getByRole('link', { name: 'Go to sign in' })).toBeVisible();
+});
+
+test('1. the bookkeeper signs in to the new workspace and is shown how to set it up', async () => {
+	await bookkeeper.getByRole('link', { name: 'Go to sign in' }).click();
+	await expect(bookkeeper.locator('input[type="email"]')).toHaveValue(people.bookkeeper.email);
+	await bookkeeper.locator('input[type="password"]').fill(people.bookkeeper.password);
+	await bookkeeper.locator('form button[type="submit"]').click();
+	await bookkeeper.waitForURL(TENANT_ROOT_URL);
+	expect(new URL(bookkeeper.url()).origin).toBe(tenantBase(slug));
+
+	// An empty workspace: the dashboard is the setup checklist, not KPIs of nothing.
+	const setup = bookkeeper.getByTestId('dashboard-setup');
+	await expect(setup.getByRole('heading', { name: 'Set up your workspace' })).toBeVisible();
 	await expect(bookkeeper.getByTestId('dashboard-error')).toHaveCount(0);
+	const inviteStep = setup.getByRole('link', { name: 'Invite your team' });
+	await expectUsable(inviteStep, 'Invite your team');
+	await inviteStep.click();
+	await expect(bookkeeper).toHaveURL(/\/admin(\?|$)/);
+});
+
+test('1b. the bookkeeper invites the client owner, who sets a password from the email', async () => {
+	const link = await invite('owner', 'CFO');
+	await setPasswordFromInvite(owner, link, 'owner');
+});
+
+test('1c. the bookkeeper invites the firm reviewer, who sets a password from the email', async () => {
+	const link = await invite('reviewer', 'AP Manager');
+	await setPasswordFromInvite(reviewer, link, 'reviewer');
 });
 
 test('setup: the bookkeeper connects the client QuickBooks company', async () => {
@@ -355,7 +511,8 @@ test('setup: the bookkeeper connects the client QuickBooks company', async () =>
 		provider: 'quickbooks_online',
 		label: 'QuickBooks Online',
 		consentPath: '/qbo/oauth2/authorize',
-		company: QBO_REALM
+		company: QBO_REALM,
+		slug
 	});
 	// The client's vendors and chart come from QuickBooks: a bill is posted
 	// against the vendor and account QuickBooks already has.
@@ -410,7 +567,6 @@ test('2a. a bill arrives by email at the client intake address and is read', asy
 		slug
 	).trim();
 	expect(emailedId).toMatch(/^[0-9a-f-]{36}$/);
-	created.add(emailedId);
 	// Opened once read, as from the queue: a dialog opened mid-read keeps an
 	// empty title after the read lands (docs/known-issues.md, "The invoice
 	// dialog's title stays empty...").
@@ -683,7 +839,6 @@ test('6a. the same bill keyed again is flagged where the bookkeeper sees it', as
 	const resp = await made;
 	expect(resp.status()).toBe(201);
 	duplicateId = ((await resp.json()) as { id: string }).id;
-	created.add(duplicateId);
 
 	const modal = await openInvoice(bookkeeper, duplicateId);
 	await expect(modal).toContainText('Duplicate invoice number for this vendor');

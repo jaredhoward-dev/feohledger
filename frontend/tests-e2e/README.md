@@ -101,7 +101,7 @@ tests-e2e/
 ├── workflows/                       lifecycle, step config, approval matrix, etc.
 ├── exceptions/                      queue, assign, filter, resolve
 ├── erp/                             merge-dev / netsuite (+ its status sync-back) / dynamics / quickbooks-online (+ the recorded QBO sandbox company) / xero / sage-accounting / blackbaud-fe-nxt / sage-intacct / syspro / sage-accounting-za adapter e2e + inbound ERP webhook + fake-erp request hardening (gated — needs fake-erp)
-├── journeys/                        the bookkeeper-and-owner journey, end to end, at a phone and a laptop width (gated — needs Mailpit + fake-erp; see "The journey suite")
+├── journeys/                        the bookkeeper-and-owner journey, from signup to the 1099, at a phone and a laptop width (gated — needs Mailpit + fake-erp; see "The journey suite")
 ├── commerce/                        receipt → commerce platform push: mock.spec.ts (no extra service) + one spec per provider (gated — needs fake-commerce, `pnpm commerce:up`)
 ├── credit-memos/                    list, pagination, the invoice pickers
 ├── organization/                    settings, fraud rules, GL accounts sync
@@ -667,15 +667,31 @@ the dashboard counted failed and duplicate bills, and the approver panel
 contradicted itself.
 
 The people are the target customer's: the **bookkeeper** at a small US
-bookkeeping firm (the tenant admin) enters and codes bills for a client; the
-client's **owner** (the tenant CFO, a different person with approval rights)
-approves from the emailed link; a second person at the firm (the AP manager)
-signs off a bank change; and the **supplier** uses the portal. Each has their
-own browser context for the whole run.
+bookkeeping firm signs the client up and enters and codes their bills (the new
+workspace's admin); the client's **owner** (a CFO the bookkeeper invites, a
+different person with approval rights) approves from the emailed link; a second
+person at the firm (an AP manager the bookkeeper invites) signs off a bank
+change; and the **supplier** uses the portal. Each has their own browser
+context for the whole run.
+
+**It starts at signup, in a workspace of its own.** Nothing is seeded: each run
+signs up a new workspace (`journey<project><run>`, so the phone and laptop runs
+each have one) through the real self-service flow, and every later step happens
+in it. CI's stack provisions one as any customer's would: no captcha sitekey (the
+local default, so no captcha), the smtp adapter delivering the verification
+and invitation emails to Mailpit, and a Postgres role that creates the
+workspace's database. MFA is off there, as in local dev, so granting CFO and AP
+Manager needs no second factor (decisions §678). The only seeded account the
+suite touches is the worker tenant's admin, in `beforeAll`, to read the sweep
+report (is QuickBooks status sync on?) before anything is created.
 
 | Step | What the customer sees |
 |---|---|
-| 1 | The bookkeeper signs in; the dashboard loads |
+| 0a | The bookkeeper fills in the signup form for the client's workspace; the verification email arrives (Mailpit) |
+| 0b | The emailed link creates the workspace, and its "Set your password" link sets the bookkeeper's password (Terms already accepted on the form, so not asked again) |
+| 1 | The bookkeeper signs in with the address prefilled; the empty workspace's dashboard is the setup checklist, whose "Invite your team" leads to Admin |
+| 1b | The bookkeeper invites the owner as CFO; the owner sets a password from the invitation, accepting the Terms |
+| 1c | The bookkeeper invites the firm's reviewer as AP Manager, who does the same |
 | setup | QuickBooks Online is connected through Organization → Accounting system (fake-erp), and its vendors and chart are pulled |
 | 2a | A bill emailed to the intake address shown on Organization → Email Intake is read and waits for review |
 | 2b | A scanned bill uploaded from the invoice list is read and waits for review |
@@ -725,7 +741,9 @@ scrolled to (as a click would scroll), and **not covered** —
 descendant. Playwright's click already refuses a covered element, but as a
 timeout with the overlapping element buried in the log; this fails at once and
 reads "Save is covered at 390×844 (phone): expected '' received
-'div.pdf-preview'". The journey calls it on: Upload Invoices, Save and Submit for
+'div.pdf-preview'". The journey calls it on: Send verification email, Set your
+password and Set password (the bookkeeper's and each invitee's), the setup
+checklist's Invite your team, Invite User and Send invite, Upload Invoices, Save and Submit for
 Review on the hand-keyed bill, Save and the disabled Approve with its refusal
 text, the Assign-for-review picker and its Assign button, the owner's Approve
 and Confirm approve, the dashboard "To do today" list and its first item, the
@@ -745,8 +763,7 @@ pnpm exec playwright test --config=tests-e2e/playwright.config.ts --project=lapt
 or `pnpm test:journey:phone` / `pnpm test:journey:laptop` from the repo root
 (`pnpm test:journey` runs both). CI's erp-e2e job passes
 `--project=phone --project=laptop`; with one worker the two runs follow each
-other on the job's single tenant, which the suite's teardown already resets for
-a rerun.
+other, each in the workspace it signed up.
 
 **A broken step is a `test.fixme`, never a weakened assertion.** Each names the
 finding, the PR and branch fixing it (or, for one this suite found, that no branch exists yet), and its entry in `docs/followups.md`
@@ -782,9 +799,13 @@ hostname an `/etc/hosts` line (`127.0.0.1 <output of hostname>`); never raise
 the wait. CI's Linux runners resolve it at once.
 
 It shares fake-erp with anything else running, so it never calls fake-erp's
-`/__reset`. It removes the invoices it made and its supplier login, and leaves
-the tenant with no ERP configured, as the other suites expect. The bank change
-it approves and the W-9 it uploads stay on `Fake ERP Vendor B`.
+`/__reset`; its teardown disconnects the workspace from QuickBooks. The
+workspace it signed up stays, as `signup/flow.spec.ts`'s do: a rerun signs up a
+new one, so nothing needs resetting. Locally, signup's per-IP limit
+(`FEOH_SIGNUP_RATE_LIMIT_PER_HOUR`, 5) allows two full runs an hour, which is
+one more reason for the `FEOH_RATE_LIMIT_ENABLED=false` above. The bank change
+it approves and the W-9 it uploads belong to that workspace's own copy of
+`Fake ERP Vendor B`.
 
 **CI** runs it in the `erp-e2e` job, after the `erp/` specs: that job starts
 fake-erp, Mailpit and MinIO and turns on status sync, smtp and the intake
