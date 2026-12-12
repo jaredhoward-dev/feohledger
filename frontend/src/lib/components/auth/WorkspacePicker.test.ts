@@ -15,17 +15,22 @@ import WorkspacePicker from './WorkspacePicker.svelte';
  * without a browser.
  */
 /**
- * The text of a rendered fragment: comments and tags removed, repeated until
- * nothing changes, so a removal that joins two fragments into a new tag or
- * comment is removed too.
+ * The text of a rendered fragment: every tag and comment dropped by scanning
+ * from each `<` to the next `>`. Svelte's server markup carries no `>` inside
+ * a tag's attributes or its `<!--[-->` block comments, so nothing is left.
  */
 function textContent(html: string): string {
-	let previous: string;
-	let text = html;
-	do {
-		previous = text;
-		text = text.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, '');
-	} while (text !== previous);
+	let text = '';
+	let inTag = false;
+	for (const ch of html) {
+		if (inTag) {
+			if (ch === '>') inTag = false;
+		} else if (ch === '<') {
+			inTag = true;
+		} else {
+			text += ch;
+		}
+	}
 	return text;
 }
 
