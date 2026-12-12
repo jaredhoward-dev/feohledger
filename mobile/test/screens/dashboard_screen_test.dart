@@ -322,8 +322,19 @@ void main() {
 
     // The book as a whole, then the top vendors.
     await tester.scrollUntilVisible(_loaded, 200);
+    // The money is the billed book (decisions §702), named as such; the
+    // count of every invoice is its own row, never the money's subtitle.
     expect(
-      find.bySemanticsLabel(r'All invoices, 12 invoices, $45,000.00'),
+      find.bySemanticsLabel(
+        r'Total billed, Leaves out rejected, unread and suspected duplicate '
+        r'invoices, $45,000.00',
+      ),
+      findsOneWidget,
+    );
+    expect(
+      find.bySemanticsLabel(
+        'All invoices, Every status, rejected included, 12 invoices',
+      ),
       findsOneWidget,
     );
     await tester.scrollUntilVisible(find.text('Globex'), 200);
@@ -674,7 +685,7 @@ void main() {
       await tester.scrollUntilVisible(agingNote, 200);
       expect(agingNote, findsOneWidget);
       final bookNote = find.text(
-        'All invoices: partial — 3 invoices with no exchange rate '
+        'Total billed: partial — 3 invoices with no exchange rate '
         'into EUR, counted at face value, so the total mixes currencies '
         'by that much.',
       );
@@ -828,6 +839,8 @@ void main() {
         client: MockClient(
           (req) async => _json(
             _dashboardJson(
+              // Nothing in review and nothing failed either.
+              pipeline: {'approved': 5},
               due: {
                 'overdue_count': 0,
                 'overdue_total': <Object>[],
@@ -1093,6 +1106,255 @@ void main() {
 /// The "Needs you" rows' second lines, from the figures the server sends
 /// beside each count — and the generic line when it sends none.
 void _secondLines() {
+  // The web dashboard's "To do today" rules (dashboardTodos.ts), on the
+  // phone's "Needs you": the review count is split into "yours" and
+  // "another approver's" only when the reader approves and their own queue
+  // is known; otherwise it is the plain count. Failed reads are for everyone.
+  // A zero count adds no row.
+  group('Needs you: review and failed rows', () {
+    const toApprove = ValueKey('home-needs-to-approve');
+    const others = ValueKey('home-needs-awaiting-others');
+    const review = ValueKey('home-needs-awaiting-review');
+    const failed = ValueKey('home-needs-failed');
+    final noneDue = {
+      'overdue_count': 0,
+      'overdue_total': <Object>[],
+      'due_soon_count': 0,
+      'due_soon_total': <Object>[],
+    };
+
+    Map<String, dynamic> queueOf(int n) => {
+      'counts': {'ready_for_review': n},
+      'total': n,
+      'totals': <Object>[],
+    };
+
+    Future<void> pumpNeeds(WidgetTester tester) async {
+      await tester.pumpWidget(_localized(const DashboardScreen()));
+      await _pumpUntil(tester, _loaded);
+    }
+
+    String labelOf(WidgetTester tester, Key key) =>
+        tester.getSemantics(find.byKey(key)).label;
+
+    testWidgets('a reader who cannot approve sees the plain review count '
+        'and the failed count', (tester) async {
+      final semantics = tester.ensureSemantics();
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => _json(
+            _dashboardJson(
+              pipeline: {'ready_for_review': 3, 'failed': 2},
+              due: noneDue,
+            ),
+          ),
+        ),
+      );
+      await pumpNeeds(tester);
+
+      expect(find.byKey(toApprove), findsNothing);
+      expect(find.byKey(others), findsNothing);
+      expect(
+        labelOf(tester, review),
+        '3 invoices waiting for review, Ready for an approver',
+      );
+      expect(
+        labelOf(tester, failed),
+        "2 invoices need fixing, Couldn't be read or sent",
+      );
+      // Review before failed, as on the web.
+      expect(
+        tester.getTopLeft(find.byKey(review)).dy,
+        lessThan(tester.getTopLeft(find.byKey(failed)).dy),
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('one of each: singular words', (tester) async {
+      final semantics = tester.ensureSemantics();
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => _json(
+            _dashboardJson(
+              pipeline: {'ready_for_review': 1, 'failed': 1},
+              due: noneDue,
+            ),
+          ),
+        ),
+      );
+      await pumpNeeds(tester);
+
+      expect(
+        labelOf(tester, review),
+        '1 invoice waiting for review, Ready for an approver',
+      );
+      expect(
+        labelOf(tester, failed),
+        "1 invoice needs fixing, Couldn't be read or sent",
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('zero in review and zero failed add no row', (tester) async {
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => _json(
+            _dashboardJson(
+              pipeline: {'ready_for_review': 0, 'failed': 0, 'approved': 4},
+              due: noneDue,
+            ),
+          ),
+        ),
+      );
+      await pumpNeeds(tester);
+
+      for (final key in [toApprove, others, review, failed]) {
+        expect(find.byKey(key), findsNothing);
+      }
+      expect(find.text('Nothing needs you right now.'), findsOneWidget);
+    });
+
+    testWidgets('an approver: their own queue, then the rest of the review '
+        'count as another approver\'s', (tester) async {
+      final semantics = tester.ensureSemantics();
+      await _signInAdmin(
+        _adminClient(
+          dashboard: _dashboardJson(
+            pipeline: {'ready_for_review': 3},
+            due: noneDue,
+          ),
+          counts: queueOf(1),
+          summary: {'open': 0, 'escalated': 0},
+        ),
+      );
+      await pumpNeeds(tester);
+
+      expect(find.byKey(toApprove), findsOneWidget);
+      expect(
+        labelOf(tester, others),
+        '2 invoices waiting for another approver, In review, but not yours '
+        'to decide',
+      );
+      expect(find.byKey(review), findsNothing);
+      expect(find.byKey(failed), findsNothing);
+      semantics.dispose();
+    });
+
+    testWidgets('an approver whose queue is the whole review count sees no '
+        '"another approver" row', (tester) async {
+      await _signInAdmin(
+        _adminClient(
+          dashboard: _dashboardJson(
+            pipeline: {'ready_for_review': 3},
+            due: noneDue,
+          ),
+          counts: queueOf(3),
+          summary: {'open': 0, 'escalated': 0},
+        ),
+      );
+      await pumpNeeds(tester);
+
+      expect(find.byKey(toApprove), findsOneWidget);
+      expect(find.byKey(others), findsNothing);
+      expect(find.byKey(review), findsNothing);
+    });
+
+    testWidgets('an approver whose queue is not read yet sees the plain '
+        'review count, never a split', (tester) async {
+      final semantics = tester.ensureSemantics();
+      final client = _adminClient(
+        dashboard: _dashboardJson(
+          pipeline: {'ready_for_review': 3},
+          due: noneDue,
+        ),
+        counts: queueOf(1),
+      );
+      FlutterSecureStorage.setMockInitialValues({});
+      ApiClient().debugConfigure(client: client);
+      expect(
+        (await AuthStore.instance.login('a@acme.com', 'pw', 'acme')).isSuccess,
+        isTrue,
+      );
+      addTearDown(AuthStore.instance.reset);
+      // No fetchPending: the queue has not landed.
+      await pumpNeeds(tester);
+
+      expect(find.byKey(toApprove), findsNothing);
+      expect(find.byKey(others), findsNothing);
+      expect(
+        labelOf(tester, review),
+        '3 invoices waiting for review, Ready for an approver',
+      );
+      semantics.dispose();
+    });
+
+    testWidgets('without a tap-through the status rows are not buttons', (
+      tester,
+    ) async {
+      final semantics = tester.ensureSemantics();
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => _json(
+            _dashboardJson(
+              pipeline: {'ready_for_review': 3, 'failed': 2},
+              due: noneDue,
+            ),
+          ),
+        ),
+      );
+      await pumpNeeds(tester);
+      for (final key in [review, failed]) {
+        expect(
+          tester.getSemantics(find.byKey(key)),
+          isSemantics(isButton: false, hasTapAction: false),
+          reason: '$key',
+        );
+      }
+      semantics.dispose();
+    });
+
+    testWidgets('a tap hands the status to the shell', (tester) async {
+      final opened = <String>[];
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => _json(
+            _dashboardJson(
+              pipeline: {'ready_for_review': 3, 'failed': 2},
+              due: noneDue,
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        _localized(DashboardScreen(onShowStatus: opened.add)),
+      );
+      await _pumpUntil(tester, find.byKey(failed));
+      await tester.tap(find.byKey(review));
+      await tester.tap(find.byKey(failed));
+      expect(opened, ['ready_for_review', 'failed']);
+    });
+
+    testWidgets('the label and the rows are localized', (tester) async {
+      ApiClient().debugConfigure(
+        client: MockClient(
+          (req) async => _json(
+            _dashboardJson(pipeline: {'failed': 2}, due: noneDue),
+          ),
+        ),
+      );
+      await tester.pumpWidget(
+        _localized(const DashboardScreen(), locale: const Locale('de')),
+      );
+      await _pumpUntil(tester, find.byKey(failed));
+      expect(
+        find.text('2 Rechnungen müssen korrigiert werden'),
+        findsOneWidget,
+      );
+      await tester.scrollUntilVisible(find.text('Rechnungssumme'), 200);
+      expect(find.text('Rechnungssumme'), findsOneWidget);
+    });
+  });
+
   group('Needs you second lines', () {
     final dashboard = _dashboardJson(
       due: {

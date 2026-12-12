@@ -31,6 +31,17 @@ import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 ///   (`GET /api/invoices/counts?awaiting_my_decision=true`, count and money
 ///   from that one response), for a reader holding `invoice.approve`. Opens
 ///   the Approvals tab on To approve.
+/// * **invoices waiting for another approver** — the dashboard's
+///   `pipeline.ready_for_review` less the reader's own queue: in review, but
+///   not the reader's to decide (they entered it, it is over their limit, a
+///   named approver holds it), so "to approve" is never claimed for a bill
+///   the reader cannot approve. For a reader holding `invoice.approve` whose
+///   queue has been read. Opens the Invoices tab on Ready for review.
+/// * **invoices waiting for review** — the plain `ready_for_review` count,
+///   never split, for a reader who cannot approve or whose queue is not
+///   known yet. Opens the Invoices tab on Ready for review.
+/// * **invoices to fix** — `pipeline.failed` (a read or an ERP send that
+///   failed), for everyone. Opens the Invoices tab on Failed.
 /// * **open exceptions** — the exception tally ([ExceptionStore
 ///   .unresolvedTotal], open + escalated, `GET /api/exceptions/summary`) and
 ///   how many of them hold a payment (`payment_blocking`, same response), for
@@ -38,6 +49,10 @@ import 'package:feohledger_mobile/widgets/workspace_app_bar.dart';
 /// * **invoices overdue** — the dashboard's whole-book `overdue_count` and
 ///   how late the oldest is (`overdue_oldest_days`), for everyone. Opens the
 ///   Invoices tab on its Overdue view.
+///
+/// The review and failed rows follow the web dashboard's "To do today"
+/// (`frontend/src/lib/utils/dashboardTodos.ts`) line for line: same counts,
+/// same gates, same split; the phone adds the overdue row.
 ///
 /// A second-line figure the server does not send (an older backend, a
 /// failed read) leaves that row on its generic wording, never a `0` or a
@@ -54,11 +69,21 @@ class DashboardScreen extends StatefulWidget {
   /// tabs, so it supplies this; without it the row is not tappable.
   final VoidCallback? onShowOverdue;
 
+  /// Opens the Invoices tab filtered to one status (`ready_for_review`,
+  /// `failed`), the rows a "Needs you" status row counts. Supplied by the
+  /// home shell; without it those rows are not tappable.
+  final ValueChanged<String>? onShowStatus;
+
   /// Opens the Approvals tab on the given page. Supplied by the home shell;
   /// without it the approvals and exceptions rows are not tappable.
   final ValueChanged<ApprovalsSegment>? onOpenApprovals;
 
-  const DashboardScreen({super.key, this.onShowOverdue, this.onOpenApprovals});
+  const DashboardScreen({
+    super.key,
+    this.onShowOverdue,
+    this.onShowStatus,
+    this.onOpenApprovals,
+  });
 
   @override
   State<DashboardScreen> createState() => _DashboardScreenState();
@@ -246,19 +271,30 @@ class _DashboardScreenState extends State<DashboardScreen> {
       _SectionHeader(l.dashboardOverview),
       OutlinedListCard(
         children: [
+          // The money is the billed book (decisions §702): no rejected bill,
+          // no failed read nobody approved, no suspected duplicate. The count
+          // is every invoice, so the two are separate rows, each named for
+          // its own population, never one row reading as "N invoices worth X".
           TotalRow(
-            label: l.homeAllInvoices,
-            detail: l.dashboardInvoiceCount(data.totalInvoices),
+            key: const ValueKey('home-total-billed'),
+            label: l.homeTotalBilled,
+            detail: l.homeTotalBilledDetail,
             amounts: [
               formatMoney(data.totalAmount, currency: data.reportingCurrency),
             ],
+          ),
+          TotalRow(
+            key: const ValueKey('home-all-invoices'),
+            label: l.homeAllInvoices,
+            detail: l.homeAllInvoicesDetail,
+            amounts: [l.dashboardInvoiceCount(data.totalInvoices)],
           ),
         ],
       ),
       if (data.unconvertedCount > 0)
         PartialConversionNote(
           l.dashboardKpiUnconverted(
-            l.homeAllInvoices,
+            l.homeTotalBilled,
             data.unconvertedCount,
             disclosedCurrency,
           ),
@@ -298,6 +334,13 @@ class _DashboardScreenState extends State<DashboardScreen> {
     var unknown = false;
     final rows = <Widget>[];
 
+    final inReview = data.pipeline['ready_for_review'] ?? 0;
+    final failed = data.pipeline['failed'] ?? 0;
+    final showStatus = widget.onShowStatus;
+    // Whether the review count may be split into "yours" and "another
+    // approver's": only when the reader's own queue is known.
+    var reviewSplit = false;
+
     if (auth.canApproveInvoice) {
       final n = counts.toApprove ?? 0;
       // The queue's total is `0` until its first read lands.
@@ -318,6 +361,57 @@ class _DashboardScreenState extends State<DashboardScreen> {
           ),
         );
       }
+      if (InvoiceStore.instance.pendingLoaded) {
+        reviewSplit = true;
+        final others = inReview - n;
+        if (others > 0) {
+          rows.add(
+            ActionRow(
+              key: const ValueKey('home-needs-awaiting-others'),
+              icon: Icons.hourglass_empty,
+              iconColor: Colors.blue.shade800,
+              tint: Colors.blue.shade50,
+              title: l.homeAwaitingOthers(others),
+              subtitle: l.homeAwaitingOthersDetail,
+              onTap: showStatus == null
+                  ? null
+                  : () => showStatus('ready_for_review'),
+            ),
+          );
+        }
+      }
+    }
+
+    // A reader who cannot approve, or whose own queue is not known: the
+    // plain fact, never a split the screen cannot vouch for.
+    if (!reviewSplit && inReview > 0) {
+      rows.add(
+        ActionRow(
+          key: const ValueKey('home-needs-awaiting-review'),
+          icon: Icons.rate_review_outlined,
+          iconColor: Colors.blue.shade800,
+          tint: Colors.blue.shade50,
+          title: l.homeAwaitingReview(inReview),
+          subtitle: l.homeAwaitingReviewDetail,
+          onTap: showStatus == null
+              ? null
+              : () => showStatus('ready_for_review'),
+        ),
+      );
+    }
+
+    if (failed > 0) {
+      rows.add(
+        ActionRow(
+          key: const ValueKey('home-needs-failed'),
+          icon: Icons.report_problem_outlined,
+          iconColor: Colors.red.shade800,
+          tint: Colors.red.shade50,
+          title: l.homeFailedInvoices(failed),
+          subtitle: l.homeFailedDetail,
+          onTap: showStatus == null ? null : () => showStatus('failed'),
+        ),
+      );
     }
 
     if (auth.canApprove) {

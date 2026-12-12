@@ -106,6 +106,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     setState(() => _selected = HomeTab.invoices);
   }
 
+  /// A Home "Needs you" status row's tap-through: the Invoices tab, filtered
+  /// to [status] alone.
+  void _showInvoicesWithStatus(String status) {
+    InvoiceStore.instance.showStatus(status);
+    setState(() => _selected = HomeTab.invoices);
+  }
+
   /// A Home "Needs you" row's tap-through: the Approvals tab, on [segment].
   /// Selected the way a tap on the bar selects it, so the queue and the
   /// exception tally are re-read on arrival.
@@ -118,6 +125,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     final screen = switch (tab) {
       HomeTab.home => DashboardScreen(
         onShowOverdue: _showOverdueInvoices,
+        onShowStatus: _showInvoicesWithStatus,
         onOpenApprovals: _openApprovals,
       ),
       HomeTab.invoices => const InvoicesScreen(),
