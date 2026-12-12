@@ -328,7 +328,7 @@
 				{m('org.matchRules.edit')}
 			</RowAction>
 			<RowAction
-				variant="danger"
+				variant="danger" trash
 				armed={armed === `${kind}:${key}`}
 				busy={removing === `${kind}:${key}`}
 				ariaLabel={armed === `${kind}:${key}`

@@ -350,7 +350,7 @@
 						<RowAction onclick={() => (simulateFor = wf)}>{m('workflows.list.action.simulate')}</RowAction>
 						<RowAction onclick={() => exportWorkflowToFile(wf.id, wf.name)}>{m('workflows.list.action.export')}</RowAction>
 						{#if !wf.is_default}
-							<RowAction variant="danger" onclick={() => handleDelete(wf)}>{m('workflows.list.action.delete')}</RowAction>
+							<RowAction variant="danger" onclick={() => handleDelete(wf)} ariaLabel={m('common.rowActionAria', { action: m('workflows.list.action.delete'), name: wf.name })} trash>{m('workflows.list.action.delete')}</RowAction>
 						{/if}
 					</td>
 				</tr>

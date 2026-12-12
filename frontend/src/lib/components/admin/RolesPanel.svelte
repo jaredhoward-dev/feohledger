@@ -248,6 +248,8 @@
 									confirmDeleteId = role.id;
 								}
 							}}
+							ariaLabel={m('common.rowActionAria', { action: confirmDeleteId === role.id ? m('admin.roles.row.confirm') : m('admin.roles.row.delete'), name: role.name })}
+							trash
 						>
 							{confirmDeleteId === role.id ? m('admin.roles.row.confirm') : m('admin.roles.row.delete')}
 						</RowAction>

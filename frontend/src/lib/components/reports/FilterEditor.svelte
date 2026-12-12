@@ -197,7 +197,7 @@
 					</span>
 
 					<RowAction
-						variant="danger"
+						variant="danger" trash
 						onclick={() => remove(idx)}
 						ariaLabel={m('reports.filters.removeAria', { field: name })}
 						>{m('reports.remove')}</RowAction

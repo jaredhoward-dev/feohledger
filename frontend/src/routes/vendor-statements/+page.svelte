@@ -436,7 +436,7 @@
 						<td class="actions">
 							{#if canCreate}
 								<RowAction
-									variant="danger"
+									variant="danger" trash
 									armed={confirmDeleteId === recon.id}
 									busy={busyId === recon.id}
 									disabled={busyId !== null && busyId !== recon.id}

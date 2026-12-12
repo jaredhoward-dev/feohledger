@@ -304,7 +304,7 @@ test.describe('/admin user lifecycle', () => {
 			});
 
 			// First click only arms the action — no request yet.
-			await row.getByRole('button', { name: 'Sign out of this workspace', exact: true }).click();
+			await row.getByRole('button', { name: /^Sign out of this workspace for / }).click();
 			const armed = row.locator('button.row-action.variant-danger.armed');
 			await expect(armed).toHaveText('Confirm');
 			expect(revokeCalls).toBe(0);
@@ -325,7 +325,7 @@ test.describe('/admin user lifecycle', () => {
 			).toBeVisible();
 			// The account itself is untouched.
 			await expect(row.locator('.status-dot')).toContainText('Active');
-			await expect(row.getByRole('button', { name: 'Sign out of this workspace', exact: true })).toBeVisible();
+			await expect(row.getByRole('button', { name: /^Sign out of this workspace for / })).toBeVisible();
 		} finally {
 			await deleteUser(page, created.id);
 		}
@@ -349,7 +349,7 @@ test.describe('/admin user lifecycle', () => {
 
 			// First click arms (no DELETE issued yet). By name: an active row
 			// carries a second danger action, "Sign out of this workspace".
-			await row.getByRole('button', { name: 'Remove from workspace', exact: true }).click();
+			await row.getByRole('button', { name: /^Remove from workspace for / }).click();
 			await expect(row.locator('button.row-action.variant-danger.armed')).toHaveText('Confirm');
 
 			// Second click commits.
@@ -358,7 +358,7 @@ test.describe('/admin user lifecycle', () => {
 					r.url().includes(`/api/admin/users/${created.id}`) &&
 					r.request().method() === 'DELETE'
 			);
-			await row.getByRole('button', { name: 'Confirm', exact: true }).click();
+			await row.getByRole('button', { name: /^Confirm for / }).click();
 			const resp = await deleted;
 			expect(resp.status()).toBe(204);
 			didDelete = true;

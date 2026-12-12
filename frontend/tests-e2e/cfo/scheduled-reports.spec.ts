@@ -298,7 +298,9 @@ test.describe('/cfo scheduled reports', () => {
 
 		// A click anywhere outside the row action un-arms it.
 		await panel(page).getByRole('heading', { name: 'Scheduled Reports' }).click();
-		await expect(del).toHaveText('Delete');
+		// Un-armed, it is the quiet trash icon again: no visible label (§789).
+		await expect(del).not.toHaveClass(/\barmed\b/);
+		await expect(del).toHaveText('');
 		expect(deletes).toHaveLength(0);
 
 		// Arm again, then confirm.

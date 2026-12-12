@@ -52,23 +52,23 @@ test.describe('credit-memo void confirmation', () => {
 
 		// Scope to the row-action cell — the status filter also has a "Void" chip.
 		const table = page.getByRole('table');
-		const voidBtn = table.getByRole('button', { name: 'Void', exact: true });
+		const voidBtn = table.getByRole('button', { name: /^Void for / });
 		await expect(voidBtn).toBeVisible();
 
 		// First click arms — label flips to Confirm, no void sent yet.
 		await voidBtn.click();
-		const confirmBtn = table.getByRole('button', { name: 'Confirm', exact: true });
+		const confirmBtn = table.getByRole('button', { name: /^Confirm for / });
 		await expect(confirmBtn).toBeVisible();
 		expect(voidCalls).toBe(0);
 
 		// Clicking outside the action un-arms it (back to Void), still no call.
 		await page.locator('h1').click();
-		await expect(table.getByRole('button', { name: 'Void', exact: true })).toBeVisible();
+		await expect(table.getByRole('button', { name: /^Void for / })).toBeVisible();
 		expect(voidCalls).toBe(0);
 
 		// Re-arm and confirm → exactly one void POST.
-		await table.getByRole('button', { name: 'Void', exact: true }).click();
-		await table.getByRole('button', { name: 'Confirm', exact: true }).click();
+		await table.getByRole('button', { name: /^Void for / }).click();
+		await table.getByRole('button', { name: /^Confirm for / }).click();
 		await expect.poll(() => voidCalls).toBe(1);
 	});
 });

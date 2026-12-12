@@ -82,7 +82,7 @@ test.describe('/workflows — stale selection', () => {
 
 		// Delete B from its own row action — the store removes it in place, with
 		// no refetch, so nothing else can prune the selection.
-		await rowB.getByRole('button', { name: 'Delete', exact: true }).click();
+		await rowB.getByRole('button', { name: /^Delete for / }).click();
 		await expect(rowB).toHaveCount(0);
 
 		// The bar must now count only the row still on screen, and the button it

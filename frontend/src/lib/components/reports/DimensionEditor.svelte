@@ -73,7 +73,7 @@
 						</select>
 					{/if}
 					<RowAction
-						variant="danger"
+						variant="danger" trash
 						onclick={() => remove(dim.key)}
 						ariaLabel={m('reports.dims.removeAria', { field: label(dim.key) })}
 						>{m('reports.remove')}</RowAction

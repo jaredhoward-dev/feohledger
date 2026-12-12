@@ -174,6 +174,7 @@
 										armed
 										onclick={() => doMerge(c)}
 										disabled={mergingId !== null}
+										ariaLabel={m('common.rowActionAria', { action: mergingId === c.cluster_id ? m('vendors.consolidation.merging') : m('vendors.consolidation.confirm'), name: canon.name })}
 									>
 										{mergingId === c.cluster_id
 											? m('vendors.consolidation.merging')
