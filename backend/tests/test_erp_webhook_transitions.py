@@ -34,7 +34,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.models.invoice import InvoiceStatus
-from tests.erp_webhook_lock_stub import _one_statement_invoice_lock  # noqa: F401 — autouse
+from tests.erp_webhook_lock_stub import one_statement_invoice_lock  # noqa: F401 — opt-in fixture
 
 # The fake org's settings carry the webhook secrets; see the fixture.
 pytestmark = pytest.mark.usefixtures("provider_store_from_settings", "processed_events_in_memory")
@@ -226,6 +226,7 @@ async def _post(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_forbidden_void_while_advanced_opens_reconciliation_exception(fake_redis):
     """The reconciliation case: ERP reports `voided` (→ failed) for an invoice
     already `posted_in_erp`. VALID_TRANSITIONS forbids `posted_in_erp → failed`,
@@ -282,6 +283,7 @@ async def test_forbidden_void_while_advanced_opens_reconciliation_exception(fake
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("erp_status", ["Open", "open", "posted", "OPEN"])
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_a_bill_unpaid_again_withdraws_the_erp_payment_kept_earlier(fake_redis, erp_status):
     """A generic ERP reporting the bill back to unpaid (a voided cheque reads
     `Open`) withdraws a payment it reported earlier and FeohLedger could not
@@ -305,6 +307,7 @@ async def test_a_bill_unpaid_again_withdraws_the_erp_payment_kept_earlier(fake_r
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_a_paid_report_never_withdraws(fake_redis):
     org = _org_with_erp_secret("erp-secret")
     invoice = SimpleNamespace(
@@ -320,6 +323,7 @@ async def test_a_paid_report_never_withdraws(fake_redis):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_forbidden_void_skips_when_open_reconciliation_exists(fake_redis):
     """A DISTINCT later ERP void event (different event id, so the webhook
     event-id dedup doesn't fire) for an invoice that ALREADY has an open
@@ -348,6 +352,7 @@ async def test_forbidden_void_skips_when_open_reconciliation_exists(fake_redis):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_void_redelivery_is_event_deduped_no_second_exception(fake_redis):
     """A redelivery (SAME event id) is caught by the webhook event-id dedup
     BEFORE the invoice lookup — so the second delivery opens no exception at
@@ -375,6 +380,7 @@ async def test_void_redelivery_is_event_deduped_no_second_exception(fake_redis):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_forbidden_nonvoid_transition_is_pure_silent_204(fake_redis):
     """A stale `Open` (→ posted_in_erp) for an invoice already `paid` is NOT in
     the canonical machine. Since it is a NON-void forbidden transition it must
@@ -407,6 +413,7 @@ async def test_forbidden_nonvoid_transition_is_pure_silent_204(fake_redis):
 @pytest.mark.parametrize(
     "current", [InvoiceStatus.posted_in_erp, InvoiceStatus.sent_to_erp, InvoiceStatus.approved]
 )
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_erp_paid_for_an_invoice_feohledger_never_paid_is_recorded(fake_redis, current):
     """The ERP-led half of the no-rail pilot: `posted_in_erp → paid` is not an
     edge (a `paid` invoice needs a payment behind it), so the handler records the
@@ -444,6 +451,7 @@ def _merge_org(secret: str):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("erp_type", ["merge_dev", "generic", "netsuite"])
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_a_merge_held_key_never_unlocks_the_generic_route(fake_redis, erp_type):
     """The generic route takes the tenant from the body and records a `Paid`
     report as a payment without reading the bill back. A Merge tenant's key is
@@ -473,6 +481,7 @@ async def test_a_merge_held_key_never_unlocks_the_generic_route(fake_redis, erp_
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_an_erp_type_that_is_not_the_tenants_own_adapter_is_a_silent_204(fake_redis):
     """A tenant connected directly to one ERP is reported on only by that ERP:
     a correctly signed body posted under another `erp_type` reaches nothing."""
@@ -517,6 +526,7 @@ async def test_an_erp_type_that_is_not_the_tenants_own_adapter_is_a_silent_204(f
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_permitted_transition_sent_to_posted_applies_and_audits(fake_redis):
     """A legitimately-permitted ERP-driven transition still applies. ERP reports
     `Open` (→ posted_in_erp) for an invoice at `sent_to_erp` — a legal edge —
@@ -557,6 +567,7 @@ def _payment(*, settled_amount, amount="1000.00", settled_currency="USD"):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_scheduled_to_paid_is_held_while_our_payment_is_in_flight(fake_redis):
     """`payment_scheduled → paid` is a canonical edge, but with NO completed
     payment on file the ERP's `paid` is not ours: `payment_erp_sync` writes
@@ -600,6 +611,7 @@ async def test_scheduled_to_paid_is_held_while_our_payment_is_in_flight(fake_red
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_scheduled_paid_in_flight_does_not_pile_up_a_second_exception(fake_redis):
     """A distinct later `paid` delivery while the same kind of row is live
     changes nothing but the record of its event id (decisions §666)."""
@@ -632,6 +644,7 @@ async def test_scheduled_paid_in_flight_does_not_pile_up_a_second_exception(fake
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_scheduled_to_paid_applies_when_settlement_covers(fake_redis):
     """A completed payment whose rail settled in full → the ERP's `paid` still
     applies. The coverage check runs but does not hold."""
@@ -657,6 +670,7 @@ async def test_scheduled_to_paid_applies_when_settlement_covers(fake_redis):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_scheduled_to_paid_is_held_when_the_rail_settled_short(fake_redis):
     """The bug: a validly-signed ERP `{"status":"Paid"}` for an invoice whose
     payment settled SHORT of what AP authorized must NOT flip it to `paid` —
@@ -706,6 +720,7 @@ async def test_scheduled_to_paid_is_held_when_the_rail_settled_short(fake_redis)
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_scheduled_to_paid_short_does_not_pile_up_a_second_exception(fake_redis):
     """If an open `erp_reconciliation` exception of the same kind already
     exists for the invoice, a redelivered short-settlement `paid` must not open
@@ -755,6 +770,7 @@ async def test_scheduled_to_paid_short_does_not_pile_up_a_second_exception(fake_
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_content_length_over_cap_rejects_before_body_read(monkeypatch):
     """A declared Content-Length over the cap must reject WITHOUT ever
     awaiting `request.body()` — the whole point is bounding memory before
@@ -772,6 +788,7 @@ async def test_content_length_over_cap_rejects_before_body_read(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_content_length_malformed_rejects_before_body_read(monkeypatch):
     """A non-integer Content-Length header must also reject before reading —
     a malformed header shouldn't fall through to an unbounded read."""
@@ -788,6 +805,7 @@ async def test_content_length_malformed_rejects_before_body_read(monkeypatch):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_oversized_body_without_content_length_rejects_after_read(monkeypatch):
     """Simulates chunked transfer (no Content-Length header): the body is read
     once, then rejected by the post-read length check."""
@@ -805,6 +823,7 @@ async def test_oversized_body_without_content_length_rejects_after_read(monkeypa
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_content_length_understates_actual_size_still_rejects(monkeypatch):
     """A Content-Length header that lies (understates the real body) must
     still be caught by the post-read re-check, not trusted blindly."""
@@ -822,6 +841,7 @@ async def test_content_length_understates_actual_size_still_rejects(monkeypatch)
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_normal_signed_request_under_cap_still_succeeds(fake_redis):
     """Regression guard: the new size-cap check must not break a legitimate,
     normal-sized signed request (default cap is a few MB; this body is tiny)."""
@@ -852,6 +872,7 @@ async def test_normal_signed_request_under_cap_still_succeeds(fake_redis):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_dedup_claim_released_when_transition_raises(fake_redis):
     """A failure after the dedup claim (e.g. transition_invoice raising) must
     release the claim so the ERP's retry with the SAME event_id can
@@ -916,6 +937,7 @@ async def test_dedup_claim_released_when_transition_raises(fake_redis):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_invoice_fetch_uses_row_lock(fake_redis):
     """The invoice must be resolved via `get_invoice_for_update` (row lock),
     not a bare unlocked `select(Invoice)` — the documented convention for
@@ -965,6 +987,9 @@ async def test_invoice_fetch_uses_row_lock(fake_redis):
     # exactly what id value this flat mock's id-lookup query resolves to.
     locked_fetch.assert_awaited_once()
     assert locked_fetch.await_args.args[0] is db
+    # One invoice, the one the id lookup resolved; its live payments only.
+    assert len(locked_fetch.await_args.args[2]) == 1
+    assert locked_fetch.await_args.kwargs == {"live_only": True}
 
 
 # ---------------------------------------------------------------------------
@@ -989,6 +1014,7 @@ def _doc_only_body(document_id, *, status_value="posted", event_id=None) -> byte
 @pytest.mark.asyncio
 @pytest.mark.parametrize("signed", [False, True])
 @pytest.mark.parametrize("document_id", [{"id": "BILL-1"}, "", "   ", True, "x" * 256])
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_a_document_id_that_names_no_invoice_never_opens_the_tenant_db(
     fake_redis, signed, document_id
 ):
@@ -1011,6 +1037,7 @@ async def test_a_document_id_that_names_no_invoice_never_opens_the_tenant_db(
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_invoice_lock")
 async def test_a_document_id_is_never_looked_up_before_the_signature_verifies(fake_redis):
     """§408's order holds for the new lookup: a forged delivery naming a real
     document id never reaches the tenant database."""

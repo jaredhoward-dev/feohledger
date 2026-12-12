@@ -843,9 +843,18 @@ async def retry_erp_reported_payments(
         async with db.begin_nested():
             # Its live payments first, then the invoice: the order the void,
             # dispatch and card webhook take (§799, §802), since the record
-            # below locks those payments.
+            # below locks those payments. NOWAIT on the payments: a PO-match
+            # refresh's auto-close (`invoice_warnings._close_cleared_po_exceptions`)
+            # reaches here holding the invoice it locked itself, and waiting on
+            # a payment then would be the cycle. A payment another transaction
+            # holds fails this attempt at once (`LockWaitTimeout`, caught below:
+            # the kept row is marked for the one-click record), never the void.
             locked = await lock_payments_then_invoices(
-                db, select(Invoice).where(Invoice.id == invoice_id), [invoice_id], live_only=True
+                db,
+                select(Invoice).where(Invoice.id == invoice_id),
+                [invoice_id],
+                live_only=True,
+                payments_nowait=True,
             )
             invoice = locked[0] if locked else None
             if invoice is None or invoice.status not in ERP_PAID_RECORDABLE:

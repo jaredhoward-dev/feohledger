@@ -213,12 +213,15 @@ async def test_a_payment_booked_mid_lock_is_relocked_in_order(realdb):
 
 
 def test_the_invoice_paths_take_their_locks_through_the_one_order():
-    """Static guard: record-outside, both deletes, the exception queue's
-    one-click ERP record and the ERP status sync's two writers lock the invoice
-    through `lock_payments_then_invoices` and take no invoice lock of their own
-    (the one-click's only other lock is its exception row, taken after)."""
+    """Static guard: every path that holds an invoice and its payments
+    (record-outside, both deletes, the exception queue's one-click ERP record
+    and decision lock helpers, the exception agents' coordinator, the ERP
+    status sync, webhook and poll sweep, the run routes' helper) locks the
+    invoice through `lock_payments_then_invoices` and takes any other lock
+    (an exception row, a workflow instance) only after it."""
     from app.api import erp_webhook, exceptions, invoices, payments
     from app.services import erp_status_poll_sweep, erp_status_sync
+    from app.services.exception_agents import coordinator
 
     for fn in (
         payments.record_payment_outside,
@@ -232,6 +235,7 @@ def test_the_invoice_paths_take_their_locks_through_the_one_order():
         erp_webhook.erp_webhook,
         erp_status_poll_sweep._apply_one,
         payments._lock_run_payments_then_invoices,
+        coordinator.run_agent,
     ):
         src = inspect.getsource(fn)
         assert "lock_payments_then_invoices(" in src, fn.__name__
@@ -347,3 +351,75 @@ async def test_apply_bill_report_reads_an_invoice_deleted_before_its_lock_as_unm
             realm=None,
         )
     assert outcome.action == "unmatched"
+
+
+def test_the_erp_re_attempt_never_waits_on_a_payment():
+    """`retry_erp_reported_payments` can be reached holding the invoice (a
+    PO-match refresh's auto-close resolves a po_mismatch / quality_hold through
+    `record_decision` under the invoice lock its caller took), so it locks the
+    payments NOWAIT: it fails its own attempt rather than wait on a payment
+    while holding the invoice (§802)."""
+    from app.services import erp_status_sync
+
+    src = inspect.getsource(erp_status_sync.retry_erp_reported_payments)
+    assert "payments_nowait=True" in src
+
+
+async def test_a_held_payment_fails_a_nowait_pass_at_once(realdb):
+    """`payments_nowait=True` with the payment held elsewhere raises
+    `LockWaitTimeout` immediately and leaves the caller's transaction usable."""
+    from app.utils.db_locks import LockWaitTimeout
+
+    mk = realdb.sessionmaker(TENANT)
+    inv_id, pay_id, _card_id = await _seed(mk, realdb.info(TENANT).org_id)
+    async with mk() as holder:
+        await holder.execute(select(Payment.id).where(Payment.id == pay_id).with_for_update())
+        async with mk() as s:
+            await s.execute(select(Invoice.id).where(Invoice.id == inv_id).with_for_update())
+            try:
+                await lock_payments_then_invoices(
+                    s,
+                    select(Invoice).where(Invoice.id == inv_id),
+                    [inv_id],
+                    live_only=True,
+                    payments_nowait=True,
+                )
+            except LockWaitTimeout:
+                pass
+            else:
+                raise AssertionError("a held payment did not fail the NOWAIT pass")
+            # Still usable: the savepoint was rolled back, not the transaction.
+            assert (await s.execute(select(Invoice.id).where(Invoice.id == inv_id))).scalar_one()
+            await s.rollback()
+        await holder.rollback()
+
+
+def test_no_payment_holder_waits_on_a_run_the_helper_paths_lock():
+    """The run routes lock run → payments → invoices (§802). The void and the
+    compliance release/dismiss hold payment + invoice and then UPDATE the
+    payment's run (`_recompute_parent_run_status`), the other order. That
+    closes no cycle because of two facts, pinned here:
+
+    * the run routes act only on `draft` / `exported` runs, which are claim
+      states `derive_run_status` returns untouched, so the recompute assigns
+      the same value and flushes no UPDATE on such a run;
+    * a `pending` run leg cannot be voided (`payment_void_refusal`), and
+      compliance holds arise only at dispatch, never on a draft or exported
+      run's payments."""
+    from types import SimpleNamespace
+
+    from app.services import payment_controls
+    from app.services.payment_runs import CLAIM_RUN_STATUSES, derive_run_status
+
+    assert set(payment_controls.RECORDABLE_RUN_STATUSES) <= set(CLAIM_RUN_STATUSES)
+    assert {"draft", "exported"} <= set(CLAIM_RUN_STATUSES)
+    for status in ("draft", "exported"):
+        assert derive_run_status(status, SimpleNamespace(run_status="failed")) == status
+    leg = SimpleNamespace(
+        status="pending",
+        payment_run_id=uuid.uuid4(),
+        compliance_hold=False,
+        dispatch_attempted_at=None,
+    )
+    refusal = payment_controls.payment_void_refusal(leg)
+    assert refusal is not None and refusal.code == payment_controls.PAYMENT_VOID_NOT_SENT

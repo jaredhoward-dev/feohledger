@@ -964,11 +964,16 @@ takes them in one order: **the payment, then the invoice, then the card**
   /api/payments/record-outside`, its live payments; the exception queue's
   one-click record of an ERP-reported payment, before its exception row; the
   ERP status sync's bill report, the generic ERP webhook and the status poll
-  sweep), every exception decision (`lock_invoice_then_exception`, since a
-  cleared blocker re-attempts a kept ERP payment), the invoice delete, single
+  sweep), every exception decision (`lock_invoice_then_exception`, and the
+  exception agents' coordinator, since a cleared blocker re-attempts a kept
+  ERP payment; the re-attempt locks the payments `NOWAIT` because a PO-match
+  refresh's auto-close reaches it already holding the invoice), the invoice delete, single
   and bulk (every payment the cascade deletes), and the run routes that lock a
   run's invoices (record-as-paid, NACHA export and verify: run, then payments,
-  then invoices) lock through
+  then invoices; the void and compliance release / dismiss update a run while
+  holding payment and invoice, which closes no cycle because those routes act
+  only on `draft` / `exported` runs, whose status the recompute never
+  rewrites, and a pending run leg cannot be voided) lock through
   `card_locks.lock_payments_then_invoices`. It reads the payment ids unlocked,
   locks them in id order, then the invoice, and reads the ids again: a payment
   booked in between (a run inserts one without the invoice lock) rolls the

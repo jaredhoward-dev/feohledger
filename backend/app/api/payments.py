@@ -4043,13 +4043,18 @@ async def record_payment_outside(
     # and resolves as the idempotent replay. Its live payments are locked
     # FIRST, then the invoice: the void, dispatch and card webhook take payment
     # then invoice, and the other order deadlocks against them (§799, §802).
-    locked = await lock_payments_then_invoices(
-        db,
-        apply_entity_scope(
-            select(Invoice).where(Invoice.id == body.invoice_id), Invoice, entity_id
-        ),
-        [body.invoice_id],
-        live_only=True,
+    # The id is resolved in scope first, unlocked: an out-of-entity invoice is a
+    # 404 that must not hold another subsidiary's payments meanwhile.
+    scoped_invoice = apply_entity_scope(
+        select(Invoice).where(Invoice.id == body.invoice_id), Invoice, entity_id
+    )
+    in_scope = list(
+        (await db.execute(scoped_invoice.with_only_columns(Invoice.id))).scalars().all()
+    )
+    locked = (
+        await lock_payments_then_invoices(db, scoped_invoice, in_scope, live_only=True)
+        if in_scope
+        else []
     )
     invoice = locked[0] if locked else None
     if invoice is None:
