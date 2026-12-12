@@ -555,7 +555,8 @@ class Settings(BaseSettings):
     # The floor keeps the sweep from racing an approval whose own job is still
     # running. Neither the push nor a refusal can double (both are decided
     # under the invoice row lock), so it is about not doing redundant work, and
-    # about lambda audit mode, where a refusal row lands late.
+    # about lambda audit mode, where a refusal row lands late. It is also the
+    # lease of a stranded push's re-drive claim (decisions §804).
     erp_auto_send_sweep_delay_seconds: int = Field(default=300, ge=60)
     erp_auto_send_sweep_lookback_hours: int = Field(default=24, ge=1)
     erp_auto_send_sweep_batch_size: int = Field(default=100, ge=1)

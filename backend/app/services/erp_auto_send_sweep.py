@@ -81,7 +81,15 @@ attempt that ends ``not_posted`` drops it, so a push sleeping in its 2 s / 4 s
 backoff used to read as never attempted and be re-driven beside its own job.
 
 * **no attempt since the transition, inside the window** (the lookback, and the
-  ERP's ``configured_at`` / ``connected_at``): re-dispatched through
+  ERP's ``configured_at`` / ``connected_at``): claimed, then re-dispatched. The
+  claim (:data:`REDRIVE_CLAIMED_AT_KEY`) is committed in the transaction that
+  decided, under the row lock, before the dispatch, so a second replica that
+  reaches the same decision while the first is dispatching reads it and
+  leaves the push; without it both reached ``adapter.post_invoice``, and the
+  ERPs that look a bill up before creating it (Sage Intacct, Business Central,
+  SYSPRO, Blackbaud, Sage Accounting) could book it twice (decisions §804). A
+  claim holds for the delay; a re-drive whose dispatch died before its first
+  attempt is re-driven again after that. The dispatch goes through
   ``dispatch_erp``, which lands in ``send_to_erp_internal``: the same status
   gate, the same correlation-id idempotency key, the same possibly-posted
   state handed to the adapter. In Lambda mode the FIFO queue's per-invoice
@@ -371,6 +379,40 @@ def _attempt_started_at(state_data: dict | None, started_at: datetime) -> dateti
     return None
 
 
+#: ``WorkflowInstance.state_data`` key: an ISO time, when a re-drive of the
+#: push at ``sending_to_erp`` was decided. Written and committed by
+#: :func:`_redrive_one` in the same transaction, under the same invoice row
+#: lock, as the decision, BEFORE the dispatch; the push stamps
+#: ``erp.ATTEMPT_STARTED_AT_KEY`` only later, under its own gate, so without
+#: this a second replica deciding in between saw no attempt and dispatched the
+#: push again (decisions §804). Never cleared: a claim older than the push's
+#: entry into ``sending_to_erp`` is an earlier push's and is ignored.
+REDRIVE_CLAIMED_AT_KEY = "erp_redrive_claimed_at"
+
+
+def _claim_in_force(state_data: dict | None, started_at: datetime, *, now: datetime) -> bool:
+    """Does a re-drive claim of THIS push still hold its lease?
+
+    The lease is the sweep's delay, the same span the sweep already gives a
+    push's own job to reach its first attempt before reading it as dead. A
+    re-drive whose dispatch reached an attempt is no longer judged by its
+    claim at all (the attempt stamp leaves the push alone inside the
+    lookback); one whose dispatch died before any attempt (a crash, a deploy,
+    an SQS send that raised) is re-driven again once its lease has passed, and
+    the lookback fence still lands it at ``failed`` in the end. An unreadable
+    claim is read as in force until the lookback releases it: never a second
+    dispatch on a stamp we cannot date."""
+    raw = (state_data or {}).get(REDRIVE_CLAIMED_AT_KEY)
+    if raw is None:
+        return False
+    claimed = erp._stamp_time(raw)
+    if claimed is None:
+        return True
+    if claimed < started_at:
+        return False
+    return claimed > now - timedelta(seconds=settings.erp_auto_send_sweep_delay_seconds)
+
+
 #: :func:`_redrive_one` outcomes.
 _REDRIVEN, _INTERRUPTED, _LEFT = "redriven", "interrupted", "left"
 
@@ -419,7 +461,22 @@ async def _redrive_one(
         fence = max(floor, not_before) if not_before is not None else floor
         if started_at < fence:
             return _INTERRUPTED if await erp.fail_interrupted_erp_send(db, invoice_id) else _LEFT
-        await db.rollback()
+        if instance is None:
+            # Nowhere to record a claim, nor (in `_call_erp`) an attempt, so a
+            # second replica could not see this one's: a person decides (§804).
+            return _INTERRUPTED if await erp.fail_interrupted_erp_send(db, invoice_id) else _LEFT
+        now = datetime.now(UTC)
+        if _claim_in_force(state_data, started_at, now=now):
+            # Another replica (or an earlier tick) decided to re-drive this
+            # push and its dispatch may still be on the way to its first
+            # attempt: never a second dispatch beside it (§804).
+            await db.rollback()
+            return _LEFT
+        # Claimed in the transaction that decided, under the same row lock,
+        # and committed before the dispatch: a second replica blocked on the
+        # lock reads the claim when it gets it, and leaves the push (§804).
+        instance.state_data = {**(state_data or {}), REDRIVE_CLAIMED_AT_KEY: now.isoformat()}
+        await db.commit()
     logger.info("[erp-auto-send] re-driving the stranded ERP push of invoice %s", invoice_id)
     # Awaited, one at a time: a local send runs here to completion (its own
     # engines, retries included); in Lambda mode it is one SQS message.
