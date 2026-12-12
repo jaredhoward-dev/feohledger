@@ -124,6 +124,9 @@ def test_squawk_config_parses_and_keeps_the_lock_rules_on():
         "ban-drop-column",
         "renaming-column",
         "renaming-table",
+        # On since alembic/env.py sets both for every run (decisions §795).
+        "require-lock-timeout",
+        "require-statement-timeout",
     ):
         assert rule not in excluded, rule
 
