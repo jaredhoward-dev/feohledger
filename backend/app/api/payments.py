@@ -74,6 +74,7 @@ from app.services.applied_credit_integrity import (
 )
 from app.services.audit_access import log_access
 from app.services.card_issuance import card_cancel_disposition
+from app.services.card_locks import lock_payments_then_invoices
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.currency_conversion import (
     card_currency_sql,
@@ -4019,14 +4020,18 @@ async def record_payment_outside(
     _refuse_future_paid_on(body.paid_on)
     # Entity-scoped like every by-id money route here, and locked FOR UPDATE so
     # a double-click serializes: the second request wakes to a `paid` invoice
-    # and resolves as the idempotent replay.
-    invoice = (
-        await db.execute(
-            apply_entity_scope(
-                select(Invoice).where(Invoice.id == body.invoice_id), Invoice, entity_id
-            ).with_for_update()
-        )
-    ).scalar_one_or_none()
+    # and resolves as the idempotent replay. Its live payments are locked
+    # FIRST, then the invoice: the void, dispatch and card webhook take payment
+    # then invoice, and the other order deadlocks against them (§799, §802).
+    locked = await lock_payments_then_invoices(
+        db,
+        apply_entity_scope(
+            select(Invoice).where(Invoice.id == body.invoice_id), Invoice, entity_id
+        ),
+        [body.invoice_id],
+        live_only=True,
+    )
+    invoice = locked[0] if locked else None
     if invoice is None:
         raise HTTPException(status_code=404, detail="Invoice not found")
 
