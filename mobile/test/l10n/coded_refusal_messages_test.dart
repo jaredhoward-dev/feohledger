@@ -134,6 +134,23 @@ void main() {
     );
   });
 
+  test('a payment lock that moved under the request is stated', () {
+    // `services/card_locks.PAYMENT_LOCK_CONTENDED`; the web's
+    // `refusal.paymentLockContended`.
+    expect(codedRefusalCodes, contains('payment_lock_contended'));
+    for (final l in [en, de]) {
+      expect(
+        localizeCodedRefusal(l, refusal('payment_lock_contended')),
+        l.codedRefusalPaymentLockContended,
+      );
+    }
+    expect(
+      en.codedRefusalPaymentLockContended,
+      'Payments on this invoice changed while it was being updated. '
+      'Nothing was saved. Try again.',
+    );
+  });
+
   test('Partner Admin and the link-code mint are stated (decisions §574)', () {
     expect(codedRefusalCodes, contains('partner_capability_required'));
     expect(codedRefusalCodes, contains('partner_linking_disabled'));

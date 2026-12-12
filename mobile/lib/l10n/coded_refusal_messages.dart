@@ -271,6 +271,9 @@ const codedRefusalCodes = <String>{
   'invoice_recall_mirror_progressed',
   'invoice_recall_is_mirror',
   'erp_void_in_progress',
+  // A card / payment lock whose ids moved under the request
+  // (`services/card_locks.PAYMENT_LOCK_CONTENDED`).
+  'payment_lock_contended',
   // The invoice's own ERP bill void (`POST /api/invoices/{id}/void-erp`,
   // `erp_bill_void.invoice_void_refusal` — backend decisions §595).
   'erp_void_no_bill',
@@ -421,6 +424,10 @@ String? localizeCodedRefusal(AppLocalizations l, Object? detail) {
     // from, while that void is calling the ERP (backend decisions §545).
     case 'erp_void_in_progress':
       return l.codedRefusalErpVoidInProgress;
+    // The invoice's payments changed while the request held them; nothing
+    // was written, and trying again reads them afresh.
+    case 'payment_lock_contended':
+      return l.codedRefusalPaymentLockContended;
     // The invoice's own void (backend decisions §595): its verdict on the
     // detail screen and the refusals the void answers with.
     case 'erp_void_no_bill':
