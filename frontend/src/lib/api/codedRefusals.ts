@@ -86,7 +86,8 @@ import {
 	INVOICE_REQUIRED_FIELDS_MISSING,
 	INVOICE_STALE_APPROVAL,
 	INVOICE_STALE_EDIT,
-	SIGNUP_EMAIL_HAS_WORKSPACE
+	SIGNUP_EMAIL_HAS_WORKSPACE,
+	WORKSPACE_NAME_INVALID
 } from '#lib/api/refusalCodes.ts';
 
 // The codes a page branches on live in `refusalCodes.ts`, so a page can key on
@@ -97,7 +98,8 @@ export {
 	INVOICE_REQUIRED_FIELDS_MISSING,
 	INVOICE_STALE_APPROVAL,
 	INVOICE_STALE_EDIT,
-	SIGNUP_EMAIL_HAS_WORKSPACE
+	SIGNUP_EMAIL_HAS_WORKSPACE,
+	WORKSPACE_NAME_INVALID
 };
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -123,13 +125,6 @@ export const APPROVAL_CHAIN_SEGREGATION_CONFLICT = 'approval_chain_segregation_c
  * put the (already localized) sentence under that field
  * (`backend/app/api/signup.py`). `null` when the refusal names no field.
  */
-/**
- * A workspace name the backend's rule refused (`services/workspace_names.py`,
- * decisions §808): signup, the organization settings page and partner
- * provisioning each put it on their name field.
- */
-export const WORKSPACE_NAME_INVALID = 'workspace_name_invalid';
-
 export function refusalField(params: Record<string, unknown>): string | null {
 	const field = params.field;
 	return typeof field === 'string' && field ? field : null;
