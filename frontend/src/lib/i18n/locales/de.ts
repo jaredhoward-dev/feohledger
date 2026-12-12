@@ -1114,6 +1114,7 @@ export const messages = {
 	'payments.runs.needsCfo': 'CFO nötig',
 	'payments.queue.keepCurrencyOnly': "Nur {currency} behalten",
 	'payments.queue.currencyFilterAria': 'Warteschlange nach Währung filtern',
+	'payments.queue.currencyNone': 'Ohne Währung',
 	'payments.queue.railGap.bankMissing': "Für diese Zahlungsart sind keine verwendbaren Bankdaten hinterlegt.",
 	'payments.queue.railGap.addressMissing': "Keine Adresse hinterlegt, an die ein Scheck geschickt werden kann.",
 	'payments.queue.railGap.cardsNotAccepted': "Dieser Lieferant ist nicht als kartenakzeptierend markiert.",

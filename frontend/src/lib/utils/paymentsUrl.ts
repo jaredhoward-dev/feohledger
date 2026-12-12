@@ -17,13 +17,21 @@ export function runIdFromUrl(params: Pick<URLSearchParams, 'get'>): string | nul
 }
 
 /**
+ * The `?currency=` value that selects the invoices recording NO currency
+ * (decisions §473) — the backend's `QUEUE_CURRENCY_NONE`. Four lower-case
+ * letters, so it can never be read as an ISO 4217 code.
+ */
+export const QUEUE_CURRENCY_NONE = 'none';
+
+/**
  * The queue's currency filter from `?currency=`: an upper-cased three-letter
- * code, or `''` for every currency. The backend's `/queue?currency=` takes
- * the same shape (`^[A-Za-z]{3}$`, case-insensitive); anything else would be a
- * 422, so it reads as no filter.
+ * code, {@link QUEUE_CURRENCY_NONE}, or `''` for every currency. The backend's
+ * `/queue?currency=` takes the same shapes (`^[A-Za-z]{3}$`, case-insensitive,
+ * or exactly `none`); anything else would be a 422, so it reads as no filter.
  */
 export function queueCurrencyFromUrl(params: Pick<URLSearchParams, 'get'>): string {
 	const raw = params.get('currency')?.trim() ?? '';
+	if (raw === QUEUE_CURRENCY_NONE) return QUEUE_CURRENCY_NONE;
 	return /^[A-Za-z]{3}$/.test(raw) ? raw.toUpperCase() : '';
 }
 
@@ -40,30 +48,46 @@ export interface QueueCurrencyChip {
 	count?: number;
 }
 
+export interface QueueCurrencyChipLabels {
+	/** The chip for every row. */
+	all: string;
+	/** The chip for the rows that record no currency. */
+	none: string;
+}
+
 /**
  * The queue's currency chips: "All" with the whole queue's count, then one
- * chip per currency the queue holds, alphabetically, each with its count.
+ * chip per currency the queue holds, alphabetically, each with its count, then
+ * "No currency" for the invoices that record none (the roster's `null` slice),
+ * last as every unknown-currency group is (`currencyGroups`).
  *
- * Invoices with no recorded currency count towards "All" but get no chip of
- * their own: there is no code to filter on. An active filter whose currency
- * is not in the roster (a shared link to a currency that has since left the
- * queue) still gets its chip, without a count, so the pressed filter is never
- * invisible.
+ * An active filter missing from the roster (a shared link to a currency that
+ * has since left the queue) still gets its chip, without a count, so the
+ * pressed filter is never invisible.
  */
 export function queueCurrencyChips(
 	roster: readonly QueueCurrencyCount[],
 	active: string,
-	allLabel: string
+	labels: QueueCurrencyChipLabels
 ): QueueCurrencyChip[] {
 	const all = roster.reduce((sum, slice) => sum + slice.count, 0);
 	const coded: QueueCurrencyChip[] = roster
 		.filter((slice): slice is { currency: string; count: number } => !!slice.currency)
 		.map((slice) => ({ key: slice.currency, label: slice.currency, count: slice.count }));
-	if (active && !coded.some((chip) => chip.key === active)) {
+	if (active && active !== QUEUE_CURRENCY_NONE && !coded.some((chip) => chip.key === active)) {
 		coded.push({ key: active, label: active });
 	}
 	coded.sort((a, b) => a.key.localeCompare(b.key));
-	return [{ key: '', label: allLabel, count: all }, ...coded];
+	const unknown = roster
+		.filter((slice) => !slice.currency)
+		.reduce((sum, slice) => sum + slice.count, 0);
+	const none: QueueCurrencyChip[] =
+		unknown > 0
+			? [{ key: QUEUE_CURRENCY_NONE, label: labels.none, count: unknown }]
+			: active === QUEUE_CURRENCY_NONE
+				? [{ key: QUEUE_CURRENCY_NONE, label: labels.none }]
+				: [];
+	return [{ key: '', label: labels.all, count: all }, ...coded, ...none];
 }
 
 /**

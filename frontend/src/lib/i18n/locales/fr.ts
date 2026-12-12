@@ -1116,6 +1116,7 @@ export const messages = {
 	'payments.runs.needsCfo': 'Directeur financier requis',
 	'payments.queue.keepCurrencyOnly': "Garder uniquement {currency}",
 	'payments.queue.currencyFilterAria': 'Filtrer la file par devise',
+	'payments.queue.currencyNone': 'Sans devise',
 	'payments.queue.railGap.bankMissing': "Aucune coordonnée bancaire utilisable pour ce mode de paiement.",
 	'payments.queue.railGap.addressMissing': "Aucune adresse enregistrée pour envoyer un chèque.",
 	'payments.queue.railGap.cardsNotAccepted': "Ce fournisseur n’est pas indiqué comme acceptant les paiements par carte.",

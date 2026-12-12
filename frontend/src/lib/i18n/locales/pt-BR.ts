@@ -1117,6 +1117,7 @@ export const messages = {
 	'payments.runs.needsCfo': 'Requer CFO',
 	'payments.queue.keepCurrencyOnly': "Manter só {currency}",
 	'payments.queue.currencyFilterAria': 'Filtrar a fila por moeda',
+	'payments.queue.currencyNone': 'Sem moeda',
 	'payments.queue.railGap.bankMissing': "Não há dados bancários utilizáveis para este método.",
 	'payments.queue.railGap.addressMissing': "Não há endereço cadastrado para enviar um cheque.",
 	'payments.queue.railGap.cardsNotAccepted': "Este fornecedor não está marcado como aceitando pagamentos com cartão.",
