@@ -207,8 +207,8 @@ below decide on them; an invoice with no lines costs one line read):
   still approve it. An `info` finding (a new line that is not a fee) does not
   refuse. Tests: `backend/tests/test_billing_drift_unattended.py`.
 
-Per-tenant settings (merge-over-defaults; a stored value outside its range
-keeps the default, and a save of one is refused):
+Per-tenant settings (merge-over-defaults; the range is checked on save, and a
+value stored before that check is read as it always was):
 
 | Key | Default | Range | Meaning |
 |-----|---------|-------|---------|
@@ -219,13 +219,18 @@ keeps the default, and a save of one is refused):
 | `enrichment.fee_increase_tolerance_pct` | `5.0` | `0`–`1000` | a rise must exceed this percent (judged unrounded) |
 
 None of the three is an amount (a count, a ratio, a percent), so none names a
-currency. The ranges are one table, `billing_drift.BILLING_DRIFT_THRESHOLD_BOUNDS`,
-read by both sides: `billing_drift_settings` ignores a stored value outside it,
-and `PATCH /api/organization` refuses one with the coded 422
-`billing_drift_threshold_invalid` (`params`: `field`, `min`, `max`) rather than
-store a value the engine would silently ignore. `GET
+currency. The ranges are `billing_drift.BILLING_DRIFT_THRESHOLD_BOUNDS`, and
+they bind the SAVE: `PATCH /api/organization` refuses a value outside them with
+the coded 422 `billing_drift_threshold_invalid` (`params`: `field`, `min`,
+`max`). The engine's reader, `billing_drift_settings`, is deliberately wider
+and unchanged from §686: a count goes through `int()` (`2.7` reads as `2`), the
+count and the percent have no upper bound, and only an unreadable value, a
+negative one or a ratio outside `0 < x ≤ 1` falls back to its default. So a
+tenant that stored, say, a count of `150` before the save check keeps the
+warnings it had; the panel shows that stored value and asks for an in-range one
+on the next save (decisions §797). `GET
 /api/organization/billing-drift-thresholds/defaults` (admin) serves each
-default and range from the same table (decisions §797).
+default and range from the same table.
 
 The thresholds sit in `settings.enrichment` beside the price-variance ones; the
 switches in `settings.fraud_rules` beside `price_variance_enabled`. An admin
@@ -234,9 +239,11 @@ sets the switches (these two and the late-fee and contract ones below, with
 billing drift" (`FraudRulesPanel.svelte`), and the three thresholds beside the
 switches that read them, each with its default shown. The panel stores a
 threshold only when it differs from its default, so a later change to a default
-reaches every tenant that kept it, and it sends the rest of the stored
-`enrichment` block back unchanged, because the PATCH merge replaces a top-level
-key whole. An out-of-range value is marked on its field, by the panel's own
+reaches every tenant that kept it, and it sends the rest of the `enrichment`
+block back unchanged, because the PATCH merge replaces a top-level key whole.
+That block is re-read from `GET /api/organization` at the moment of the save,
+not taken from the page's load, so another admin's price-variance change made
+while the panel was open is kept. An out-of-range value is marked on its field, by the panel's own
 check before the save and by the server's refusal after it. What the
 checks may be claimed to do in marketing copy, with their limits, is in
 `docs/marketing-substantiation.md`.

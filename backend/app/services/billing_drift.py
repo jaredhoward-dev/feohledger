@@ -339,10 +339,10 @@ def detect_fee_increases(
     return out
 
 
-#: The range each ``settings.enrichment`` billing-drift threshold may take, one
-#: table for both sides: :func:`billing_drift_settings` falls back to the
-#: default for a stored value outside it, and :func:`billing_drift_threshold_problem`
-#: refuses one on save (``PATCH /api/organization``, decisions §797). ``(low,
+#: The range a SAVED ``settings.enrichment`` billing-drift threshold may take:
+#: :func:`billing_drift_threshold_problem` refuses one outside it on save
+#: (``PATCH /api/organization``, decisions §797). The engine's reader,
+#: :func:`billing_drift_settings`, is wider on purpose (its docstring). ``(low,
 #: low_inclusive, high)``; ``high`` is always inclusive. None is an amount:
 #: a count of invoices, a ``difflib`` ratio and a percent, so no currency.
 BILLING_DRIFT_THRESHOLD_BOUNDS: dict[str, tuple[Decimal, bool, Decimal]] = {
@@ -378,17 +378,36 @@ def _coerce_threshold(key: str, raw: object) -> int | Decimal | None:
 
 def billing_drift_settings(org_settings: dict | None) -> dict:
     """Merge ``settings.enrichment`` overrides over the defaults. A bad value
-    falls back to its default; never raises."""
+    falls back to its default; never raises.
+
+    Deliberately MORE lenient than the save (:func:`billing_drift_threshold_problem`):
+    a stored value is read as it always was (a count through ``int()``, so
+    ``2.7`` reads as ``2``; no upper bound on the count or the percent), so a
+    tenant whose value predates the save-side range keeps the warnings it had.
+    The range applies to new saves only (decisions §797)."""
     overrides = (org_settings or {}).get("enrichment") or {}
     out = dict(DEFAULT_BILLING_DRIFT_SETTINGS)
     if not isinstance(overrides, dict):
         return out
-    for key in BILLING_DRIFT_THRESHOLD_BOUNDS:
+    coerce = {
+        "new_charge_min_prior_invoices": int,
+        "charge_match_similarity": lambda v: Decimal(str(v)),
+        "fee_increase_tolerance_pct": lambda v: Decimal(str(v)),
+    }
+    for key, fn in coerce.items():
         if key not in overrides:
             continue
-        value = _coerce_threshold(key, overrides[key])
-        if value is not None:
-            out[key] = value
+        try:
+            value = fn(overrides[key])
+        except (TypeError, ValueError, ArithmeticError, OverflowError):
+            continue
+        if isinstance(value, Decimal) and not value.is_finite():
+            continue  # NaN / Infinity would raise on the comparisons below
+        if key == "charge_match_similarity" and not (Decimal("0") < value <= Decimal("1")):
+            continue
+        if key != "charge_match_similarity" and value < 0:
+            continue
+        out[key] = value
     return out
 
 

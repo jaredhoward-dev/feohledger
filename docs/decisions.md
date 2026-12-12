@@ -42493,15 +42493,21 @@ generic `PATCH /api/organization` stored any value for them, and
 who saved `1.5` as the match ratio saw it stored and got the default.
 
 **Decision.**
-- **One range table for both sides.** `billing_drift.BILLING_DRIFT_THRESHOLD_BOUNDS`
-  (count `0`–`100`, whole; ratio `0 < x ≤ 1`; percent `0`–`1000`) is read by the
-  engine (an out-of-range stored value keeps its default, as before) and by
-  `_validate_settings_patch`, which refuses one with the coded 422
+- **The range binds the save, not the engine.** `billing_drift.BILLING_DRIFT_THRESHOLD_BOUNDS`
+  (count `0`–`100`, whole; ratio `0 < x ≤ 1`; percent `0`–`1000`) is read by
+  `_validate_settings_patch`, which refuses a value outside it with the coded 422
   `billing_drift_threshold_invalid`, `params` `{field, min, max}`, so the panel
   marks the field and other clients get a localized sentence. Valid values are
   normalized on save (a count to an integer, a ratio or percent to a JSON
   number, which the reader re-reads exactly through `str()`). `null` clears an
-  override.
+  override. The engine's reader, `billing_drift_settings`, keeps its §686
+  coercion unchanged, which is wider: a count through `int()` (`2.7` reads as
+  `2`, `true` as `1`), no upper bound on the count or the percent. Narrowing
+  the reader too would have reverted any tenant that already stored such a
+  value to the default without a word, changing which of its invoices warn
+  (`test_reader_keeps_a_stored_value_the_save_would_refuse`). The panel shows
+  such a stored value as the engine reads it, not the default, and asks for an
+  in-range one on the next save.
 - **No currency.** None of the three is an amount (a count, a `difflib` ratio, a
   percent), so the inputs carry no currency label; the percent field says `%`.
 - **Defaults come from the server.** `GET /api/organization/billing-drift-thresholds/defaults`
@@ -42518,14 +42524,21 @@ who saved `1.5` as the match ratio saw it stored and got the default.
 - **The whole `enrichment` block goes back.** The PATCH merge replaces a
   top-level key whole, so the panel sends the stored block (price-variance
   knobs, the enrichment provider and host) with only the three keys changed.
+  It re-reads that block from `GET /api/organization` immediately before the
+  save, not from the page's load, so another admin's change made while the
+  panel was open is kept. Two saves landing between that read and the PATCH
+  can still lose one; closing that needs a server-side partial write (below).
   Its secret is sealed elsewhere (§659) and the provider and host are sent
   unchanged, so no destination-change drop fires.
 - **Same audited writer.** The save is the Fraud Detection save, one
   `PATCH /api/organization` carrying `fraud_rules` and `enrichment`, under the
   org-row lock that endpoint already takes.
 
-**Rejected.** A server-side deep merge of `enrichment` (changes the PATCH's
-documented top-level-replace semantics for every client); putting the
+**Rejected.** A server-side deep merge of `enrichment` inside the generic
+PATCH (changes its documented top-level-replace semantics for every client).
+The durable answer to the remaining read-then-write window is a dedicated
+writer for the three keys that merges them under the org-row lock, as
+`settings.matching` has (§512); it is a tracked follow-up, not done here; putting the
 thresholds into `fraud_rules` (moves keys the engine and docs read from
 `enrichment`, with a migration for stored overrides); hardcoded client
 defaults (the drift the `/defaults` routes exist to prevent); refusing only on
