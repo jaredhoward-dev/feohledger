@@ -191,6 +191,49 @@ test.describe("/portal — authenticated vendor", () => {
     await page.goto("/portal/invoices");
     await expect(page).toHaveURL(/\/portal\/login/, { timeout: 5_000 });
   });
+
+  test("a session that ended returns the supplier to the same page after signing in again", async ({
+    page,
+    request,
+  }) => {
+    // `portalApi`'s 401 on a request that carried the token (decisions §782):
+    // the token is dropped and the sign-in carries `?next=` with the page and
+    // query the supplier was on, so signing in again lands them back there.
+    const next = "/portal/payments?status=paid";
+    await portalSignIn(page);
+    await expect(page).toHaveURL(/\/portal\/invoices/, { timeout: 15_000 });
+    await page.goto(next);
+    await expect(page.getByRole("heading", { name: "Payments" })).toBeVisible();
+
+    // End the session on the server, as an expiry or a sign-out elsewhere
+    // would; the browser still holds the now-refused token.
+    const revoked = await request.post(`${API_BASE}/api/portal/auth/logout`, {
+      headers: {
+        Authorization: `Bearer ${await portalToken(page)}`,
+        "X-Tenant-Slug": currentTenantSlug(),
+      },
+      data: {},
+    });
+    expect(revoked.ok()).toBe(true);
+
+    await page.reload();
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === "/portal/login" && url.searchParams.get("next") === next,
+    );
+    expect(
+      await page.evaluate(() => localStorage.getItem("portal_auth_token")),
+    ).toBeNull();
+
+    await page.locator('input[type="email"]').fill(PORTAL_EMAIL);
+    await page.locator('input[type="password"]').fill(PORTAL_PASSWORD);
+    await page.locator('button[type="submit"]').click();
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === "/portal/payments" &&
+        url.searchParams.get("status") === "paid",
+    );
+  });
 });
 
 test.describe("/portal — vendor isolation", () => {
