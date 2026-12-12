@@ -49,14 +49,22 @@ class AuthApi {
     String email,
     String password,
   ) async {
-    return _api.post('/auth/login', {'email': email, 'password': password});
+    // Ask for a device session (decisions §796): the phone stays signed in
+    // past the idle window, unlocked on the device, until it goes unused for
+    // weeks. Granted to a password sign-in only.
+    return _api.post('/auth/login', {
+      'email': email,
+      'password': password,
+      'device_session': true,
+    });
   }
 
   /// `POST /api/auth/mfa/verify` — trade the login-issued challenge token + a
   /// valid code for a real access token. [method] is `totp` or `email`.
-  /// Returns the `{access_token, ...}` JWT on success; throws an [ApiException]
-  /// (401 on a bad/expired code) otherwise.
-  static Future<String> verifyMfa({
+  /// Returns the `{access_token, device_token, ...}` response on success (the
+  /// device credential, as on [login]); throws an [ApiException] (401 on a
+  /// bad/expired code) otherwise.
+  static Future<Map<String, dynamic>> verifyMfa({
     required String challengeToken,
     required String code,
     required String method,
@@ -65,8 +73,9 @@ class AuthApi {
       'challenge_token': challengeToken,
       'code': code,
       'method': method,
+      'device_session': true,
     });
-    return data['access_token'] as String;
+    return data;
   }
 
   /// `POST /api/auth/mfa/challenge/email` — ask the backend to generate + email
@@ -917,11 +926,10 @@ class AdminApi {
     String id,
     List<String> roleNames, {
     String? stepUpCode,
-  }) =>
-      updateUser(id, {
-        'role_names': roleNames,
-        if (stepUpCode != null) 'step_up': {'code': stepUpCode},
-      });
+  }) => updateUser(id, {
+    'role_names': roleNames,
+    if (stepUpCode != null) 'step_up': {'code': stepUpCode},
+  });
 
   /// Activate / deactivate the user (`PATCH .../users/{id}`).
   static Future<AdminUser> setActive(String id, bool active) =>

@@ -33,13 +33,10 @@ Future<void> main() async {
 /// copies of its background colour can be checked against it
 /// (test/screens/launch_screen_parity_test.dart).
 ThemeData buildAppTheme() => ThemeData(
-      colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
-      useMaterial3: true,
-      appBarTheme: const AppBarTheme(
-        centerTitle: false,
-        elevation: 0,
-      ),
-    );
+  colorScheme: ColorScheme.fromSeed(seedColor: Colors.blue),
+  useMaterial3: true,
+  appBarTheme: const AppBarTheme(centerTitle: false, elevation: 0),
+);
 
 class APApp extends StatelessWidget {
   const APApp({super.key});
@@ -68,9 +65,7 @@ class APApp extends StatelessWidget {
           // the signed-in shell alike; every other build renders it as
           // nothing.
           builder: (context, child) => FormatLocaleScope(
-            child: UpdateBannerHost(
-              child: child ?? const SizedBox.shrink(),
-            ),
+            child: UpdateBannerHost(child: child ?? const SizedBox.shrink()),
           ),
           theme: buildAppTheme(),
           home: const AuthGate(),
@@ -133,8 +128,9 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     AuthStore.instance.removeListener(_onAuthChanged);
-    PushService.instance.pendingInvoiceLink
-        .removeListener(_openPendingDeepLink);
+    PushService.instance.pendingInvoiceLink.removeListener(
+      _openPendingDeepLink,
+    );
     super.dispose();
   }
 
@@ -178,7 +174,10 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   ///
   /// Back in the foreground: a session whose token expired while the app sat
   /// in the background ends at once, with no renewal attempt, and the gate
-  /// shows sign-in (decisions §779). Otherwise re-read the profile, so a
+  /// shows sign-in (decisions §779) — unless it is a device session
+  /// (decisions §796), which asks for the device check when that is on and
+  /// then trades its credential for a fresh token. Otherwise re-read the
+  /// profile, so a
   /// Terms / Privacy version bump while the app sat in the background puts
   /// the accept step in front of the shell (decisions §498). The website
   /// build also re-checks for a newer APK (throttled inside the store;
@@ -194,8 +193,49 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   }
 
   Future<void> _resumeSession() async {
-    if (await ApiClient().endExpiredSession()) return;
+    final api = ApiClient();
+    if (await api.endExpiredSession()) return;
+    if (api.hasDeviceSession && api.tokenExpired) {
+      if (!await _unlockDeviceSession()) return;
+    }
     await AuthStore.instance.refreshProfile();
+  }
+
+  /// Unlock a device session whose access token expired while the app was
+  /// away (decisions §796): the device check first, when it is on, with the
+  /// credential's automatic trade held so no screen's request unlocks the
+  /// session behind the prompt; then one trade. A refused check locks the
+  /// app on the sign-in screen, as at launch, with the credentials kept. A
+  /// refused credential ends the session. No answer (offline) keeps it: the
+  /// next request in front of the person trades again. Returns whether the
+  /// resume carries on.
+  Future<bool> _unlockDeviceSession() async {
+    final api = ApiClient();
+    if (await BiometricService.instance.isEnabled) {
+      api.holdDeviceTrade(true);
+      final bool ok;
+      try {
+        ok = await BiometricService.instance.authenticate();
+      } finally {
+        api.holdDeviceTrade(false);
+      }
+      if (!mounted) return false;
+      if (!ok) {
+        setState(() => _biometricLocked = true);
+        // Nothing pushed above the gate stays readable behind the lock.
+        SchedulerBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          Navigator.maybeOf(context)?.popUntil((route) => route.isFirst);
+        });
+        return false;
+      }
+    }
+    final outcome = await api.tradeDeviceSession();
+    if (outcome == DeviceTrade.ended) {
+      await api.clearSession();
+      return false;
+    }
+    return true;
   }
 
   Future<void> _boot() async {

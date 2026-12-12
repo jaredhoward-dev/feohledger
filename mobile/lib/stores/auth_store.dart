@@ -11,6 +11,7 @@ import 'package:feohledger_mobile/models/invoice.dart';
 import 'package:feohledger_mobile/models/mfa_challenge.dart';
 import 'package:feohledger_mobile/models/user.dart';
 import 'package:feohledger_mobile/models/workspace.dart';
+import 'package:feohledger_mobile/services/biometric_service.dart';
 import 'package:feohledger_mobile/services/push_service.dart';
 import 'package:feohledger_mobile/services/session.dart';
 import 'package:feohledger_mobile/services/sign_in_prefill.dart';
@@ -262,7 +263,11 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
   /// [MFAChallenge] so the UI can route to the code-entry screen
   /// ([LoginOutcome.mfaRequired]). Errors set [error] and return
   /// [LoginOutcome.failure].
-  Future<LoginResult> login(String email, String password, String tenant) async {
+  Future<LoginResult> login(
+    String email,
+    String password,
+    String tenant,
+  ) async {
     _loading = true;
     _error = null;
     _errorDetail = null;
@@ -284,7 +289,7 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
         );
       }
 
-      await _finishAuth(data['access_token'] as String);
+      await _finishAuth(data);
       _loading = false;
       notifyListeners();
       return const LoginResult(LoginOutcome.success);
@@ -331,12 +336,12 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
     notifyListeners();
 
     try {
-      final token = await AuthApi.verifyMfa(
+      final data = await AuthApi.verifyMfa(
         challengeToken: challengeToken,
         code: code,
         method: method,
       );
-      await _finishAuth(token);
+      await _finishAuth(data);
       _loading = false;
       notifyListeners();
       return const LoginResult(LoginOutcome.success);
@@ -346,8 +351,8 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
       // transport problem. Neither leaks why (no enumeration).
       _error = e is ApiException
           ? (e.statusCode == 401
-              ? ambientLocalizations().authInvalidCode
-              : ambientLocalizations().authVerifyCodeFailed)
+                ? ambientLocalizations().authInvalidCode
+                : ambientLocalizations().authVerifyCodeFailed)
           : describeApiError(e);
       _errorDetail = e is ApiException && e.statusCode == 401 ? e.detail : null;
       notifyListeners();
@@ -374,9 +379,23 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
   }
 
   /// Shared token-storage tail for both the no-MFA login and the post-MFA
-  /// verify paths: persist the JWT to secure storage and load the profile.
-  Future<void> _finishAuth(String token) async {
-    await ApiClient().setToken(token);
+  /// verify paths: persist the JWT (and the device credential, when the
+  /// server granted a device session) to secure storage and load the profile.
+  ///
+  /// A device session turns the device check on by default (decisions §796):
+  /// a phone that stays signed in for weeks asks for Face ID, a fingerprint
+  /// or the device PIN when it is opened, unless the person has already
+  /// chosen in Settings.
+  Future<void> _finishAuth(Map<String, dynamic> data) async {
+    final api = ApiClient();
+    final deviceToken = data['device_token'];
+    if (deviceToken is String && deviceToken.isNotEmpty) {
+      await api.setDeviceToken(deviceToken);
+    }
+    await api.setToken(data['access_token'] as String);
+    if (deviceToken is String && deviceToken.isNotEmpty) {
+      await BiometricService.instance.enableByDefault();
+    }
     await _loadUser();
   }
 

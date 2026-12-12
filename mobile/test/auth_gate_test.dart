@@ -27,6 +27,7 @@ import 'package:feohledger_mobile/screens/home_screen.dart';
 import 'package:feohledger_mobile/screens/invoice_detail_screen.dart';
 import 'package:feohledger_mobile/screens/legal_accept_screen.dart';
 import 'package:feohledger_mobile/screens/login_screen.dart';
+import 'package:feohledger_mobile/services/biometric_service.dart';
 import 'package:feohledger_mobile/services/offline_store.dart';
 import 'package:feohledger_mobile/services/push_service.dart';
 import 'package:feohledger_mobile/services/sign_in_prefill.dart';
@@ -36,20 +37,20 @@ import 'package:feohledger_mobile/stores/invoice_store.dart';
 import 'package:feohledger_mobile/stores/workspace_store.dart';
 
 http.Response _json(Object body, [int status = 200]) => http.Response(
-      jsonEncode(body),
-      status,
-      headers: {'content-type': 'application/json'},
-    );
+  jsonEncode(body),
+  status,
+  headers: {'content-type': 'application/json'},
+);
 
 Map<String, dynamic> _dashboardBody() => {
-      'total_invoices': 0,
-      'total_amount': 0,
-      'pipeline': <String, int>{},
-      'vendor_spend': <Map<String, dynamic>>[],
-      'aging': {'current': 0, 'days_30': 0, 'days_60': 0, 'days_90_plus': 0},
-      'monthly_trend': <Map<String, dynamic>>[],
-      'upcoming_payments': <Map<String, dynamic>>[],
-    };
+  'total_invoices': 0,
+  'total_amount': 0,
+  'pipeline': <String, int>{},
+  'vendor_spend': <Map<String, dynamic>>[],
+  'aging': {'current': 0, 'days_30': 0, 'days_60': 0, 'days_90_plus': 0},
+  'monthly_trend': <Map<String, dynamic>>[],
+  'upcoming_payments': <Map<String, dynamic>>[],
+};
 
 /// Answers every request the clerk-role home tabs make (dashboard, invoices,
 /// contracts) plus the auth profile load.
@@ -62,13 +63,13 @@ MockClientHandler _homeHandler({bool Function()? legalRequired}) =>
     (req) async {
       final path = req.url.path;
       Map<String, dynamic> me({required bool required}) => {
-            'id': 'u1',
-            'email': 'demo@acme.com',
-            'full_name': 'Demo User',
-            'organization_id': 'org1',
-            'roles': ['ap_clerk'],
-            'legal_acceptance_required': required,
-          };
+        'id': 'u1',
+        'email': 'demo@acme.com',
+        'full_name': 'Demo User',
+        'organization_id': 'org1',
+        'roles': ['ap_clerk'],
+        'legal_acceptance_required': required,
+      };
       if (path == '/api/auth/me') {
         return _json(me(required: legalRequired?.call() ?? false));
       }
@@ -117,7 +118,8 @@ void main() {
     // Settings queries local_auth in initState; keep biometrics "unavailable".
     messenger.setMockMethodCallHandler(
       const MethodChannel('plugins.flutter.io/local_auth'),
-      (call) async => call.method == 'getAvailableBiometrics' ? <String>[] : false,
+      (call) async =>
+          call.method == 'getAvailableBiometrics' ? <String>[] : false,
     );
   });
 
@@ -135,8 +137,9 @@ void main() {
     }
   }
 
-  testWidgets('with no stored session the gate renders the login screen',
-      (tester) async {
+  testWidgets('with no stored session the gate renders the login screen', (
+    tester,
+  ) async {
     FlutterSecureStorage.setMockInitialValues({});
     ApiClient().debugConfigure(client: _homeClient());
 
@@ -262,8 +265,9 @@ void main() {
     expect(find.byType(HomeScreen), findsNothing);
   });
 
-  testWidgets('a forced logout also pops routes pushed above the gate',
-      (tester) async {
+  testWidgets('a forced logout also pops routes pushed above the gate', (
+    tester,
+  ) async {
     FlutterSecureStorage.setMockInitialValues({
       'auth_token': 'tok',
       'tenant_slug': 'acme',
@@ -450,6 +454,153 @@ void main() {
     });
   });
 
+  // Decisions §796: a device session outlives its access token. Back after
+  // the idle window, the gate asks for the device check (when it is on),
+  // then trades the device credential instead of signing the person out.
+  group('resume with a device session', () {
+    const t0 = 1800000000;
+    const idle = 30 * 60;
+    String tokenAt(int mintedAt) => _jwt({
+      'sub': 'u1',
+      'jti': 's1',
+      'rat': mintedAt,
+      'exp': mintedAt + idle,
+      'sxp': t0 + 90 * 24 * 60 * 60,
+    });
+
+    Future<(void Function(int), List<String>)> bootSignedIn(
+      WidgetTester tester, {
+      required bool biometric,
+      int tradeStatus = 200,
+    }) async {
+      FlutterSecureStorage.setMockInitialValues({
+        'auth_token': tokenAt(t0),
+        'tenant_slug': 'acme',
+        'auth_token_clock': '0',
+        'device_session_token': 'fdv1.u1.s1.first',
+        if (biometric) 'biometric_enabled': 'true',
+      });
+      var nowMs = t0 * 1000;
+      final calls = <String>[];
+      final home = _homeHandler();
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          calls.add('${req.method} ${req.url.path}');
+          if (req.url.path.endsWith(ApiClient.deviceSessionPath)) {
+            if (tradeStatus != 200) {
+              return _json({'detail': 'Session has ended'}, tradeStatus);
+            }
+            return _json({
+              'access_token': tokenAt(nowMs ~/ 1000),
+              'device_token': 'fdv1.u1.s1.rotated',
+              'expires_at': '2027-01-01T00:00:00Z',
+              'session_expires_at': '2027-03-01T00:00:00Z',
+            });
+          }
+          return home(req);
+        }),
+        nowMs: () => nowMs,
+      );
+      await tester.pumpWidget(const APApp());
+      await pumpFrames(tester);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      calls.clear();
+      return ((int ms) => nowMs = ms, calls);
+    }
+
+    void awayAndBack(WidgetTester tester) {
+      for (final state in const [
+        AppLifecycleState.inactive,
+        AppLifecycleState.hidden,
+        AppLifecycleState.paused,
+        AppLifecycleState.hidden,
+        AppLifecycleState.inactive,
+        AppLifecycleState.resumed,
+      ]) {
+        tester.binding.handleAppLifecycleStateChanged(state);
+      }
+    }
+
+    tearDown(() => BiometricService.instance.debugAuthenticate = null);
+
+    testWidgets('a day later it trades the credential and stays signed in', (
+      tester,
+    ) async {
+      final (setNow, calls) = await bootSignedIn(tester, biometric: false);
+
+      setNow((t0 + 24 * 60 * 60) * 1000);
+      awayAndBack(tester);
+      await pumpFrames(tester);
+
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(find.byType(LoginScreen), findsNothing);
+      expect(calls.first, 'POST /api${ApiClient.deviceSessionPath}');
+      expect(calls, contains('GET /api/auth/me'));
+      expect(
+        await const FlutterSecureStorage().read(key: 'device_session_token'),
+        'fdv1.u1.s1.rotated',
+      );
+    });
+
+    testWidgets('the device check comes first, and a passed one unlocks', (
+      tester,
+    ) async {
+      var prompts = 0;
+      BiometricService.instance.debugAuthenticate = () async {
+        prompts++;
+        return true;
+      };
+      final (setNow, calls) = await bootSignedIn(tester, biometric: true);
+      expect(prompts, 1); // at launch
+
+      setNow((t0 + 24 * 60 * 60) * 1000);
+      awayAndBack(tester);
+      await pumpFrames(tester);
+
+      expect(prompts, 2);
+      expect(find.byType(HomeScreen), findsOneWidget);
+      expect(calls, contains('POST /api${ApiClient.deviceSessionPath}'));
+    });
+
+    testWidgets('a failed device check locks the app and trades nothing', (
+      tester,
+    ) async {
+      var pass = true;
+      BiometricService.instance.debugAuthenticate = () async => pass;
+      final (setNow, calls) = await bootSignedIn(tester, biometric: true);
+
+      pass = false;
+      setNow((t0 + 24 * 60 * 60) * 1000);
+      awayAndBack(tester);
+      await pumpFrames(tester);
+
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(find.byType(HomeScreen), findsNothing);
+      expect(calls, isNot(contains('POST /api${ApiClient.deviceSessionPath}')));
+      // Kept: a failed Face ID says nothing about the credential.
+      expect(ApiClient().hasDeviceSession, isTrue);
+    });
+
+    testWidgets('a refused credential signs out', (tester) async {
+      final (setNow, _) = await bootSignedIn(
+        tester,
+        biometric: false,
+        tradeStatus: 401,
+      );
+
+      setNow((t0 + 24 * 60 * 60) * 1000);
+      awayAndBack(tester);
+      await pumpFrames(tester);
+
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(ApiClient().hasToken, isFalse);
+      expect(
+        await const FlutterSecureStorage().read(key: 'device_session_token'),
+        isNull,
+      );
+    });
+  });
+
   // A notification tap is an entry point from outside the tree. It used to
   // push the invoice detail straight onto the root navigator, so a user who
   // had not accepted the Terms / Privacy in force could open — and approve —
@@ -508,8 +659,9 @@ void main() {
       expect(find.byType(LegalAcceptScreen), findsNothing);
     });
 
-    testWidgets('a requirement raised on resume holds a later tap',
-        (tester) async {
+    testWidgets('a requirement raised on resume holds a later tap', (
+      tester,
+    ) async {
       FlutterSecureStorage.setMockInitialValues({
         'auth_token': 'tok',
         'tenant_slug': 'acme',
@@ -536,8 +688,9 @@ void main() {
       expect(find.byType(LegalAcceptScreen), findsOneWidget);
     });
 
-    testWidgets('a tap while signed out does not open over the login screen',
-        (tester) async {
+    testWidgets('a tap while signed out does not open over the login screen', (
+      tester,
+    ) async {
       FlutterSecureStorage.setMockInitialValues({});
       ApiClient().debugConfigure(client: _homeClient());
 
@@ -562,16 +715,18 @@ void main() {
   // registration the gate refused at sign-in is sent again once it clears.
   group('the server-side Terms / Privacy gate', () {
     http.Response legalRefusal() => _json({
-          'detail': {
-            'code': 'legal_acceptance_required',
-            'message': 'Please accept the current Terms of Service and '
-                'Privacy Policy to continue.',
-            'params': <String, dynamic>{},
-          },
-        }, 403);
+      'detail': {
+        'code': 'legal_acceptance_required',
+        'message':
+            'Please accept the current Terms of Service and '
+            'Privacy Policy to continue.',
+        'params': <String, dynamic>{},
+      },
+    }, 403);
 
-    testWidgets('a call it refuses mid-session puts the accept screen up',
-        (tester) async {
+    testWidgets('a call it refuses mid-session puts the accept screen up', (
+      tester,
+    ) async {
       FlutterSecureStorage.setMockInitialValues({
         'auth_token': 'tok',
         'tenant_slug': 'acme',
@@ -594,8 +749,9 @@ void main() {
       required = true; // the Terms were bumped while the session stayed open
       await expectLater(
         ApiClient().get('/dashboard'),
-        throwsA(isA<ApiException>()
-            .having((e) => e.statusCode, 'statusCode', 403)),
+        throwsA(
+          isA<ApiException>().having((e) => e.statusCode, 'statusCode', 403),
+        ),
       );
       await pumpFrames(tester);
 
