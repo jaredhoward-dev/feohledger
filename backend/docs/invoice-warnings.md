@@ -207,21 +207,37 @@ below decide on them; an invoice with no lines costs one line read):
   still approve it. An `info` finding (a new line that is not a fee) does not
   refuse. Tests: `backend/tests/test_billing_drift_unattended.py`.
 
-Per-tenant settings (merge-over-defaults, a bad value keeps the default):
+Per-tenant settings (merge-over-defaults; a stored value outside its range
+keeps the default, and a save of one is refused):
 
-| Key | Default | Meaning |
-|-----|---------|---------|
-| `fraud_rules.new_charge_line_enabled` | `true` | on/off |
-| `fraud_rules.fee_increase_enabled` | `true` | on/off |
-| `enrichment.new_charge_min_prior_invoices` | `3` | earlier approved invoices with lines before `new_charge_line` can fire |
-| `enrichment.charge_match_similarity` | `0.85` | `difflib` ratio, `0 < x ≤ 1` |
-| `enrichment.fee_increase_tolerance_pct` | `5.0` | a rise must exceed this percent (judged unrounded) |
+| Key | Default | Range | Meaning |
+|-----|---------|-------|---------|
+| `fraud_rules.new_charge_line_enabled` | `true` | | on/off |
+| `fraud_rules.fee_increase_enabled` | `true` | | on/off |
+| `enrichment.new_charge_min_prior_invoices` | `3` | whole number, `0`–`100` | earlier approved invoices with lines before `new_charge_line` can fire |
+| `enrichment.charge_match_similarity` | `0.85` | `0 < x ≤ 1` | `difflib` ratio; read by both checks |
+| `enrichment.fee_increase_tolerance_pct` | `5.0` | `0`–`1000` | a rise must exceed this percent (judged unrounded) |
+
+None of the three is an amount (a count, a ratio, a percent), so none names a
+currency. The ranges are one table, `billing_drift.BILLING_DRIFT_THRESHOLD_BOUNDS`,
+read by both sides: `billing_drift_settings` ignores a stored value outside it,
+and `PATCH /api/organization` refuses one with the coded 422
+`billing_drift_threshold_invalid` (`params`: `field`, `min`, `max`) rather than
+store a value the engine would silently ignore. `GET
+/api/organization/billing-drift-thresholds/defaults` (admin) serves each
+default and range from the same table (decisions §797).
 
 The thresholds sit in `settings.enrichment` beside the price-variance ones; the
 switches in `settings.fraud_rules` beside `price_variance_enabled`. An admin
 sets the switches (these two and the late-fee and contract ones below, with
 `late_fee_grace_days`) in Organization → Fraud Detection, under "Vendor
-billing drift" (`FraudRulesPanel.svelte`); the thresholds have no panel yet. What the
+billing drift" (`FraudRulesPanel.svelte`), and the three thresholds beside the
+switches that read them, each with its default shown. The panel stores a
+threshold only when it differs from its default, so a later change to a default
+reaches every tenant that kept it, and it sends the rest of the stored
+`enrichment` block back unchanged, because the PATCH merge replaces a top-level
+key whole. An out-of-range value is marked on its field, by the panel's own
+check before the save and by the server's refusal after it. What the
 checks may be claimed to do in marketing copy, with their limits, is in
 `docs/marketing-substantiation.md`.
 

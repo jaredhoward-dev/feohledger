@@ -15,6 +15,7 @@ import pytest
 from app.services.billing_drift import (
     DEFAULT_BILLING_DRIFT_SETTINGS,
     billing_drift_settings,
+    billing_drift_threshold_problem,
     detect_fee_increases,
     detect_new_charge_lines,
     is_fee_like,
@@ -370,3 +371,57 @@ def test_settings_defaults_and_overrides():
 )
 def test_settings_bad_values_fall_back(bad):
     assert billing_drift_settings({"enrichment": bad}) == DEFAULT_BILLING_DRIFT_SETTINGS
+
+
+# ---------- save-side validation (decisions §797) ---------------------------
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"new_charge_min_prior_invoices": "x"},
+        {"new_charge_min_prior_invoices": -1},
+        {"new_charge_min_prior_invoices": 2.5},
+        {"new_charge_min_prior_invoices": 101},
+        {"new_charge_min_prior_invoices": True},
+        {"charge_match_similarity": 0},
+        {"charge_match_similarity": 1.5},
+        {"charge_match_similarity": "NaN"},
+        {"fee_increase_tolerance_pct": -3},
+        {"fee_increase_tolerance_pct": 1001},
+        {"fee_increase_tolerance_pct": "Infinity"},
+        {"fee_increase_tolerance_pct": [5]},
+    ],
+)
+def test_threshold_problem_names_the_field_the_reader_would_ignore(bad):
+    """One range table for both sides: a value the save refuses is exactly one
+    `billing_drift_settings` would drop back to its default."""
+    (field,) = bad
+    problem = billing_drift_threshold_problem(dict(bad))
+    assert problem is not None and problem[0] == field
+    assert billing_drift_settings({"enrichment": bad}) == DEFAULT_BILLING_DRIFT_SETTINGS
+
+
+def test_threshold_problem_accepts_and_normalises_valid_values():
+    block = {
+        "new_charge_min_prior_invoices": "4",
+        "charge_match_similarity": "0.9",
+        "fee_increase_tolerance_pct": 0,
+        "price_tolerance_pct": "99",  # another knob: untouched
+        "provider": "mock",
+    }
+    assert billing_drift_threshold_problem(block) is None
+    assert block == {
+        "new_charge_min_prior_invoices": 4,
+        "charge_match_similarity": 0.9,
+        "fee_increase_tolerance_pct": 0,
+        "price_tolerance_pct": "99",
+        "provider": "mock",
+    }
+    # null clears an override; the bounds themselves are inside the range
+    assert billing_drift_threshold_problem({"charge_match_similarity": None}) is None
+    assert billing_drift_threshold_problem({"charge_match_similarity": 1}) is None
+    assert billing_drift_threshold_problem({"new_charge_min_prior_invoices": 100}) is None
+    assert billing_drift_settings(
+        {"enrichment": {"charge_match_similarity": 1, "new_charge_min_prior_invoices": 0}}
+    )["charge_match_similarity"] == Decimal("1")
