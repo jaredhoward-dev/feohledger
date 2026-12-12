@@ -72,7 +72,8 @@
 		isAllowed,
 		isOffered,
 		isSoleUserSegregation,
-		refusalText
+		refusalText,
+		verdictWait
 	} from '#lib/api/actionVerdicts.ts';
 	import { PERM_USER_MANAGE } from '#lib/types/admin.ts';
 	import RefusalNote from '#lib/components/ui/RefusalNote.svelte';
@@ -1074,6 +1075,12 @@
 	let fieldsEditable = $derived(canWrite && !isDone && !extractionRunning);
 	// `PUT /{id}/line-items`: the same verdict — its door is the same check.
 	let canEditLines = $derived(fieldsEditable && !financiallyLocked);
+	// Save's payload is shaped by that verdict (the money fields go only while
+	// `edit_financials` allows them), so Save waits for it: disabled and busy
+	// until it lands, and still disabled after a failed read — the LoadError
+	// above the form says why and offers Retry. It used to be pressable in that
+	// window and PATCH without the amount while reading as ready.
+	let saveWait = $derived(verdictWait(verdicts, verdictsFailed, !!invoice.id));
 
 	// Why the form is read-only, when it is and nothing else on screen says so
 	// (the extraction banner and the financial-lock note speak for themselves).
@@ -2479,7 +2486,7 @@
 			     so Save / Submit / Approve / Reject are on screen the moment the
 			     dialog opens without overlaying a focused field (decisions §181,
 			     WCAG 2.4.11). The footer stays inside the <form> so Save submits. -->
-			<form class="invoice-form" onsubmit={(e) => { e.preventDefault(); if (fieldsEditable) save(); }}>
+			<form class="invoice-form" onsubmit={(e) => { e.preventDefault(); if (fieldsEditable && !saveWait) save(); }}>
 				<div class="form-scroll" data-testid="invoice-form-scroll">
 				{#if summaryLoading && !summary}
 					<div class="audit-summary" data-testid="audit-summary">
@@ -3819,10 +3826,20 @@
 							<button
 								type="submit"
 								class="btn-save {canSubmit || resubmitOffered || (canReview && isOffered(verdicts?.approve)) ? 'btn-secondary' : 'btn-primary'}"
-								disabled={saving || extractionRunning}
+								disabled={saving || extractionRunning || saveWait !== null}
+								aria-busy={saveWait === 'loading' ? 'true' : undefined}
+								aria-describedby={saveWait ? 'save-wait-reason' : undefined}
 							>
 								{saving ? m('common.saving') : m('common.save')}
 							</button>
+							{#if saveWait}
+								<!-- Why Save is not pressable yet, for the button's
+								     description: the visible cue is the review region's
+								     loading line or the LoadError above the form. -->
+								<span id="save-wait-reason" class="visually-hidden" data-testid="save-wait-reason">
+									{saveWait === 'loading' ? m('invoices.modal.review.checking') : m('invoices.modal.verdictsLoadError')}
+								</span>
+							{/if}
 						{/if}
 						{#if canSubmit}
 							{#if needsApproverSelect && reviewerOptions.length > 0}
