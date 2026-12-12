@@ -209,6 +209,7 @@ export const messages = {
 	'refusal.wrongWorkspaceNoLink': "Ce compte appartient à un autre espace de travail. Connectez-vous sur la page de cet espace de travail.",
 	'refusal.wrongWorkspaceChoose': "Votre compte n’appartient pas à cet espace de travail, mais à ceux ci-dessous. Choisissez-en un pour vous y connecter.",
 	'refusal.accountSharedWithOtherWorkspaces': "Le compte de cette personne est aussi utilisé dans un autre espace de travail : un administrateur ne peut donc pas le modifier ici. Elle peut modifier son nom depuis son profil lorsqu’elle est connectée avec son propre mot de passe. Son adresse e-mail ne peut pas être modifiée tant que le compte est partagé.",
+	'refusal.paymentLockContended': "Les paiements de cette facture ont changé pendant sa mise à jour. Rien n’a été enregistré. Réessayez.",
 	'refusal.workspaceRequired': "Ce compte appartient à plusieurs espaces de travail. Connectez-vous sur la page de l’espace de travail concerné.",
 	'refusal.membershipEnded': "Vous n’êtes plus membre de cet espace de travail, cela n’a donc pas été enregistré.",
 	'refusal.accountProofRequired': "Cette action nécessite une session ouverte avec votre propre mot de passe, et non via le fournisseur de connexion de votre organisation. Si vous avez un mot de passe, reconnectez-vous avec celui-ci puis réessayez. Sinon, adressez-vous à un administrateur de l’espace de travail.",

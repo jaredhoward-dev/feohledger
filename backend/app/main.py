@@ -97,6 +97,7 @@ from app.api.openapi_security import install_security_schemes
 from app.api.v1 import router as public_v1_router
 from app.api.v1_openapi import router as public_v1_openapi_router
 from app.config import settings
+from app.services.card_locks import PAYMENT_LOCK_CONTENDED, PaymentLockIdsMoved
 from app.services.erp_adapters import log_redaction as erp_log_redaction
 from app.services.memberships import SHARED_ACCOUNT, SharedAccountError
 from app.services.workspace_owner import WorkspaceOwnerProtected
@@ -572,6 +573,27 @@ async def _shared_account_refusal(_request: Request, _exc: SharedAccountError):
                 SHARED_ACCOUNT,
                 "This person's sign-in is shared with another workspace, so only they "
                 "can change it.",
+            )
+        },
+    )
+
+
+@app.exception_handler(PaymentLockIdsMoved)
+async def _payment_lock_contended(_request: Request, _exc: PaymentLockIdsMoved):
+    """Payments kept being booked on the invoices while a route took its locks
+    payment-first (`card_locks.lock_payments_then_invoices`, decisions §802).
+    Nothing was written; the request can simply be sent again."""
+    from fastapi.responses import JSONResponse
+
+    from app.api.refusals import coded_refusal
+
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": coded_refusal(
+                PAYMENT_LOCK_CONTENDED,
+                "Payments on this invoice changed while it was being updated. Nothing "
+                "was saved; try again.",
             )
         },
     )
