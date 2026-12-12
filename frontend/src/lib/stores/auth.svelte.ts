@@ -81,6 +81,9 @@ export interface ActiveSession {
 	last_renewed_at?: string | null;
 	last_ip?: string | null;
 	last_device?: string | null;
+	/** The phone app's device session (decisions §796): it stays signed in
+	 *  until `expires_at`, its idle deadline, which each use moves. */
+	device_session?: boolean;
 }
 
 interface User {

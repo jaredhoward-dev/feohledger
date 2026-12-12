@@ -470,6 +470,7 @@ export const en = {
 	'profile.sessions.thisDevice': 'This device',
 	'profile.sessions.signedIn': 'Signed in {date}',
 	'profile.sessions.lastRenewed': "Last renewed {date}",
+	'profile.sessions.deviceSession': "Phone app, stays signed in until {date}",
 	'profile.sessions.signOut': 'Sign out',
 	'profile.sessions.confirmSignOut': 'Confirm sign out',
 	'profile.sessions.signOutOthers': "Sign out other sessions in this workspace",

@@ -646,6 +646,14 @@
 		];
 		if (s.ip) parts.push(s.ip);
 		if (s.method) parts.push(s.method);
+		// A phone's device session lasts weeks, not one token (decisions §796).
+		if (s.device_session) {
+			parts.push(
+				m('profile.sessions.deviceSession', {
+					date: formatDate(s.expires_at, '—', { month: 'short', day: 'numeric' }),
+				})
+			);
+		}
 		return parts.join(' · ');
 	}
 

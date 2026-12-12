@@ -427,6 +427,7 @@ export const messages = {
 	'profile.sessions.thisDevice': 'Dieses Gerät',
 	'profile.sessions.signedIn': 'Angemeldet {date}',
 	'profile.sessions.lastRenewed': "Zuletzt verlängert {date}",
+	'profile.sessions.deviceSession': "Handy-App, bleibt angemeldet bis {date}",
 	'profile.sessions.signOut': 'Abmelden',
 	'profile.sessions.confirmSignOut': 'Abmelden bestätigen',
 	'profile.sessions.signOutOthers': "Andere Sitzungen in diesem Workspace abmelden",
