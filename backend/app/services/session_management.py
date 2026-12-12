@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from app.config import settings
 from app.redis import (
     block_token,
+    claim_token_block,
     drop_sessions,
     get_active_sessions_with_scores,
     get_session_issued_at,
@@ -519,12 +520,23 @@ async def record_renewal(
     )
 
 
-async def end_session(user_id: uuid.UUID, jti: str, expires_in: int) -> None:
+async def end_session(user_id: uuid.UUID, jti: str, expires_in: int) -> bool:
     """Drop a single JTI from the user's active-session set AND add it to
-    the blocklist. Used by the logout endpoint.
+    the blocklist. Used by the logout endpoints.
+
+    True only when THIS call ended the session: False when the JTI was
+    already blocklisted (an earlier sign-out, or a revocation the client is
+    replaying its refused token after). The claim is one atomic `SET NX`, so
+    of two sign-outs racing on one token exactly one sees True; the caller
+    records the sign-out only then (decisions §786). An entry that was already
+    there is still re-armed to `expires_in`, as before, so a replay never
+    leaves the token blocklisted for less time than a first sign-out would.
     """
-    await block_token(jti, expires_in)
+    claimed = await claim_token_block(jti, expires_in)
+    if not claimed:
+        await block_token(jti, expires_in)
     await untrack_session(user_id, jti)
+    return claimed
 
 
 async def list_sessions(

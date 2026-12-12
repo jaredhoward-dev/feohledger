@@ -691,7 +691,9 @@ that is **revoked** from elsewhere (the session list, an admin force-logout,
 a password change). Nothing links a registration to the session that made
 it, so ending a session by any path other than its own sign-out cannot find
 its device. The phone's own sign-out on a refused token covers the revoked
-case when it sends `device` (the route accepts a revoked token for this).
+case when it sends `device` (the route accepts a revoked token for this,
+and writes no `auth.logout` row for it: the session had already ended, so
+the replay signs nothing out, decisions §786).
 Such a leftover lasts only until the phone registers again, anywhere (next
 paragraph); what remains open is a phone that never registers again, tracked
 in `docs/followups.md`.

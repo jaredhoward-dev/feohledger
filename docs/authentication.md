@@ -397,7 +397,9 @@ never the English (`api/sessionRejection.ts`). Before clearing it, the SPA also
 its own workspace until it expires, and clearing it from this origin's storage
 alone left a usable credential behind on a shared machine. `POST /api/auth/logout`
 needs no workspace — it reads the token's own `jti`/`sub`/`org`, blocklists it and
-audits `auth.logout` in the token's own workspace — so the call carries the token
+audits `auth.logout` in the token's own workspace (once per session: a token already
+blocklisted, by an earlier sign-out or a revocation, is still answered 204 and its
+push device still removed, but writes no second row, decisions §786) — so the call carries the token
 and deliberately not this page's `X-Tenant-Slug`, with `keepalive` because the
 page navigates away immediately, and every failure swallowed. An expired session
 (`401`) is not revoked; the server already refuses it. Tests:

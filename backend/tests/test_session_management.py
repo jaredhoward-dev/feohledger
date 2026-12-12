@@ -306,6 +306,18 @@ def test_end_session_blocklists_and_untracks(fake_redis):
     assert f"token:blocked:{jti}" in fake_redis.strings
 
 
+def test_end_session_reports_whether_it_ended_the_session(fake_redis):
+    """True for the call that blocklists the jti; False for any later one,
+    which still re-arms the entry to its own ttl (decisions §786)."""
+    from app.services import session_management
+
+    user_id = uuid.uuid4()
+    jti = str(uuid.uuid4())
+    assert asyncio.run(session_management.end_session(user_id, jti, 60)) is True
+    assert asyncio.run(session_management.end_session(user_id, jti, 1800)) is False
+    assert fake_redis.ttls[f"token:blocked:{jti}"] == 1800
+
+
 def test_revoke_user_sessions_uses_token_ttl(fake_redis):
     """Blocklist TTL should come from settings.access_token_expire_minutes."""
     from app.redis import track_session

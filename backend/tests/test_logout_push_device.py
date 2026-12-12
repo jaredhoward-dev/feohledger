@@ -24,7 +24,7 @@ import pytest
 
 from app.api.deps import create_access_token_with_jti
 from app.models.membership import Membership
-from app.redis import is_token_blocked
+from app.redis import block_token, is_token_blocked
 from app.services import mfa
 from app.services import notification_dispatch as nd
 from tests.test_membership_preferences import bookkeeper, dispatch  # noqa: F401
@@ -81,6 +81,25 @@ async def test_signing_out_stops_that_workspaces_pushes_to_the_phone(
     rows, _emails, pushes = await dispatch("b", user_id)
     assert (rows, pushes) == (1, [])
     assert (await dispatch("a", user_id))[2] == ["fid-tablet"]
+
+
+async def test_a_revoked_session_replayed_to_sign_out_still_takes_the_device(
+    realdb, bookkeeper, signed_in_to_b, dispatch
+):
+    """The session was ended elsewhere (its jti blocklisted, as every
+    revocation does) and the phone replays its refused token with the device.
+    The sign-out records nothing new (decisions §786) but still removes the
+    registration (decisions §752)."""
+    user_id, _a, _b = bookkeeper
+    client, jti = signed_in_to_b
+    async with client as c:
+        await _register(c)
+        await block_token(jti, 600)
+        r = await c.post("/api/auth/logout", json={"device": PHONE})
+        assert r.status_code == 204, r.text
+
+    assert await is_token_blocked(jti)
+    assert (await dispatch("b", user_id))[2] == []
 
 
 async def test_another_phone_registered_since_keeps_its_registration(
