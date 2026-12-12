@@ -64,6 +64,13 @@ class FakeRedis:
         self.ttls[key] = ttl
         return 1 if (key in self.zsets or key in self.strings or key in self.hashes) else 0
 
+    async def ttl(self, key) -> int:
+        # Real Redis: -2 for a missing key, -1 for one with no expiry. Time
+        # does not pass here, so a TTL reads back as it was set.
+        if not (key in self.zsets or key in self.strings or key in self.hashes):
+            return -2
+        return self.ttls.get(key, -1)
+
     async def zscore(self, key, member):
         name = member.decode() if isinstance(member, bytes) else member
         return next((s for (s, m) in self.zsets.get(key, []) if m == name), None)

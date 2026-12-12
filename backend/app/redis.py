@@ -54,10 +54,24 @@ async def is_token_blocked(jti: str) -> bool:
 #   - Enforce a concurrent-session cap: evict the lowest-scored (oldest) JTI
 #     when the set exceeds the configured max.
 #   - Revoke every session for a user on admin role change / deactivation.
-# The set itself carries a TTL equal to the access-token lifetime, re-armed on
-# every sign-in and every renewal, so stale JTIs age out naturally once a user
-# stops working.
+# The set itself carries a TTL covering the longest-lived session in it: one
+# access-token lifetime for an ordinary sign-in, the device idle window for the
+# phone's device session (`docs/decisions.md` §796). Every sign-in and renewal
+# EXTENDS it to cover its own session and never shortens it
+# (`_extend_ttl`), so stale JTIs age out naturally once a user stops working
+# and a web sign-in never cuts short the phone's record.
 # ---------------------------------------------------------------------------
+
+
+async def _extend_ttl(r, key: str, ttl_seconds: int) -> None:
+    """Make ``key`` live at least ``ttl_seconds`` more, never less than it
+    already would. The set and its metadata hash are shared by every session
+    of the account, so one session's re-arm must not cut short another's: a
+    web sign-in re-arming to 30 minutes would otherwise drop a phone's device
+    session, which lives for weeks between uses."""
+    current = await r.ttl(key)
+    if current is None or current < ttl_seconds:
+        await r.expire(key, ttl_seconds)
 
 
 def _session_key(user_id) -> str:
@@ -98,13 +112,13 @@ async def track_session(
 
     # ZADD — score = issue time so ZRANGE returns oldest-first.
     await r.zadd(key, {jti: now})
-    # Refresh TTL on the set so it doesn't outlive the token lifetime by much.
-    # Set is refreshed on every login, which is what we want — inactive users
-    # have their set evicted by Redis automatically.
-    await r.expire(key, ttl_seconds)
+    # Extend the set's TTL to cover this session. Refreshed on every login,
+    # which is what we want — inactive users have their set evicted by Redis
+    # automatically — but never shortened (`_extend_ttl`).
+    await _extend_ttl(r, key, ttl_seconds)
     if meta is not None:
         await r.hset(meta_key, jti, meta)
-        await r.expire(meta_key, ttl_seconds)
+        await _extend_ttl(r, meta_key, ttl_seconds)
 
     evicted: list[str] = []
     if max_sessions and max_sessions > 0:
@@ -134,7 +148,7 @@ async def refresh_session(user_id, jti: str, meta: str, ttl_seconds: int) -> boo
     """Record a renewal of a session that is still tracked. False when it isn't.
 
     Rewrites the session's metadata (its new expiry) and pushes both keys' TTL
-    out to ``ttl_seconds`` from now. That keeps the set's lifetime covering
+    out to at least ``ttl_seconds`` from now. That keeps the set's lifetime covering
     every token in it: each token, renewed or not, expires within one token
     lifetime of its last mint, and every mint (sign-in or renewal) re-arms the
     TTL to that same lifetime. Without the re-arm, a set last touched at
@@ -155,8 +169,8 @@ async def refresh_session(user_id, jti: str, meta: str, ttl_seconds: int) -> boo
     if await r.zscore(key, jti) is None:
         await r.hdel(meta_key, jti)
         return False
-    await r.expire(key, ttl_seconds)
-    await r.expire(meta_key, ttl_seconds)
+    await _extend_ttl(r, key, ttl_seconds)
+    await _extend_ttl(r, meta_key, ttl_seconds)
     return True
 
 
