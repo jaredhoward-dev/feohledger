@@ -960,13 +960,15 @@ takes them in one order: **the payment, then the invoice, then the card**
 - **Paths that hold only the card** (the hand cancel, vendor card revocation)
   take the last lock in the order and need nothing more.
 - **The invoice paths that hold payments take the same order** (§802):
-  recording a payment made outside FeohLedger (`POST
-  /api/payments/record-outside`, its live payments), the exception queue's
-  one-click record of an ERP-reported payment (`POST
-  /api/exceptions/{id}/record-erp-payment`, before its exception row), the ERP
-  status sync's bill report and its re-attempt once a blocker clears (both
-  record through the same service), and the invoice delete,
-  single and bulk (every payment the cascade deletes), lock through
+  every record of a payment made outside FeohLedger (`POST
+  /api/payments/record-outside`, its live payments; the exception queue's
+  one-click record of an ERP-reported payment, before its exception row; the
+  ERP status sync's bill report, the generic ERP webhook and the status poll
+  sweep), every exception decision (`lock_invoice_then_exception`, since a
+  cleared blocker re-attempts a kept ERP payment), the invoice delete, single
+  and bulk (every payment the cascade deletes), and the run routes that lock a
+  run's invoices (record-as-paid, NACHA export and verify: run, then payments,
+  then invoices) lock through
   `card_locks.lock_payments_then_invoices`. It reads the payment ids unlocked,
   locks them in id order, then the invoice, and reads the ids again: a payment
   booked in between (a run inserts one without the invoice lock) rolls the
@@ -975,7 +977,10 @@ takes them in one order: **the payment, then the invoice, then the card**
   deletes them after the invoice lock. The webhook's whole wait stays bounded
   by `payment_invoice_lock_timeout_ms`, the void's bound, so a slow holder
   makes it answer 503 (step 5 below) and the processor redelivers; the
-  invoice paths wait unbounded, as their invoice lock always did. The
+  invoice paths wait unbounded, as their invoice lock always did. If a new
+  payment is booked on every one of the helper's three passes it raises
+  `PaymentLockIdsMoved`, which an operator route answers as a coded 409
+  `payment_lock_contended` (nothing written; send it again). The
   delete only reaches a card with no live claim (a live payment or card
   refuses it), so the event at stake is a late clearing on a cancelled card;
   once the delete commits, its redelivery finds no card and is dropped like

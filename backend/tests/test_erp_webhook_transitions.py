@@ -34,6 +34,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.models.invoice import InvoiceStatus
+from tests.erp_webhook_lock_stub import _one_statement_invoice_lock  # noqa: F401 — autouse
 
 # The fake org's settings carry the webhook secrets; see the fixture.
 pytestmark = pytest.mark.usefixtures("provider_store_from_settings", "processed_events_in_memory")
@@ -948,7 +949,8 @@ async def test_invoice_fetch_uses_row_lock(fake_redis):
         patch("app.api.erp_webhook.async_sessionmaker", return_value=tenant_factory),
         patch("app.services.erp_status_report.transition_invoice", _capture),
         patch(
-            "app.api.erp_webhook.get_invoice_for_update", AsyncMock(return_value=invoice)
+            "app.api.erp_webhook.lock_payments_then_invoices",
+            AsyncMock(return_value=[invoice]),
         ) as locked_fetch,
     ):
         result = await erp_webhook(
@@ -958,7 +960,8 @@ async def test_invoice_fetch_uses_row_lock(fake_redis):
 
     assert result is None
     # The handler must route the invoice fetch through the shared row-locked
-    # helper — not build its own unlocked `select(Invoice)` — regardless of
+    # helper (payments, then the invoice: §802) — not build its own unlocked
+    # `select(Invoice)` — regardless of
     # exactly what id value this flat mock's id-lookup query resolves to.
     locked_fetch.assert_awaited_once()
     assert locked_fetch.await_args.args[0] is db

@@ -775,3 +775,57 @@ async def test_delete_waits_for_a_pending_write_on_the_instance_and_refuses(real
     assert resp.status_code == 409, resp.text
     assert resp.json()["detail"]["code"] == "invoice_delete_erp_reversal_pending"
     assert await _still_there(mk, inv_id)
+
+
+async def _with_voided_payment(mk, invoice_id: str) -> None:
+    from app.models.payment import Payment
+
+    async with mk() as s:
+        s.add(
+            Payment(
+                invoice_id=uuid.UUID(invoice_id),
+                amount=Decimal("500.00"),
+                method="ach",
+                status="voided",
+                correlation_id=uuid.uuid4(),
+            )
+        )
+        await s.commit()
+
+
+@pytest.mark.asyncio
+async def test_locking_every_payment_first_leaves_the_refusal_unchanged(realdb):
+    """The delete locks every payment of the invoice, terminal ones too, before
+    the invoice (decisions §802). A voided payment beside a live one changes
+    nothing about the answer: the live claim still refuses, nothing is deleted,
+    and an invoice with only the voided payment still deletes."""
+    from app.models.payment import Payment
+
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    claimed = await _seed_invoice(mk, org_id, number="DEL-LOCK-ORDER-1")
+    await _with_voided_payment(mk, claimed)
+    await _with_pending_payment(mk, claimed)
+    free = await _seed_invoice(mk, org_id, number="DEL-LOCK-ORDER-2")
+    await _with_voided_payment(mk, free)
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.delete(f"/api/invoices/{claimed}")
+        assert resp.status_code == 409, resp.text
+        assert resp.json()["detail"]["code"] == "invoice_delete_claimed"
+        bulk = await c.post("/api/invoices/bulk/delete", json={"ids": [claimed, free]})
+        assert bulk.status_code == 200, bulk.text
+        assert bulk.json() == {"deleted": 1, "skipped": [claimed]}
+    assert await _still_there(mk, claimed)
+    assert not await _still_there(mk, free)
+    async with mk() as s:
+        statuses = sorted(
+            (
+                await s.execute(
+                    select(Payment.status).where(Payment.invoice_id == uuid.UUID(claimed))
+                )
+            )
+            .scalars()
+            .all()
+        )
+    assert statuses == ["pending", "voided"]

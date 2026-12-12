@@ -217,38 +217,63 @@ def test_the_invoice_paths_take_their_locks_through_the_one_order():
     one-click ERP record and the ERP status sync's two writers lock the invoice
     through `lock_payments_then_invoices` and take no invoice lock of their own
     (the one-click's only other lock is its exception row, taken after)."""
-    from app.api import exceptions, invoices, payments
-    from app.services import erp_status_sync
+    from app.api import erp_webhook, exceptions, invoices, payments
+    from app.services import erp_status_poll_sweep, erp_status_sync
 
     for fn in (
         payments.record_payment_outside,
         invoices.delete_invoice,
         invoices.bulk_delete,
         exceptions.record_erp_payment,
+        exceptions.lock_invoice_then_exception,
+        exceptions.lock_invoices_then_exceptions,
         erp_status_sync.retry_erp_reported_payments,
         erp_status_sync.apply_bill_report,
+        erp_webhook.erp_webhook,
+        erp_status_poll_sweep._apply_one,
+        payments._lock_run_payments_then_invoices,
     ):
         src = inspect.getsource(fn)
         assert "lock_payments_then_invoices(" in src, fn.__name__
         assert "get_invoice_for_update" not in src, fn.__name__
+        # No invoice lock of its own: any other lock (the exception row, the
+        # poll sweep's workflow instance) comes after the helper's.
         rest = src.replace("with_for_update(of=APException)", "")
-        assert "with_for_update" not in rest, f"{fn.__name__} takes its own lock"
+        if "with_for_update" in rest:
+            assert rest.index("lock_payments_then_invoices(") < rest.index("with_for_update"), (
+                f"{fn.__name__} locks before the helper"
+            )
+    # The run routes: the run row, then payments and invoices through the
+    # helper, before any per-invoice re-read (which then re-takes a held lock).
+    for fn in (
+        payments.record_run_paid_outside,
+        payments.export_run_nacha,
+        payments.verify_run_nacha,
+    ):
+        src = inspect.getsource(fn)
+        helper = src.index("_lock_run_payments_then_invoices(")
+        assert src.index("_get_scoped_run(") < helper, fn.__name__
+        if "get_invoice_for_update(" in src:
+            assert helper < src.index("get_invoice_for_update("), fn.__name__
     one_click = inspect.getsource(exceptions.record_erp_payment)
     assert one_click.index("lock_payments_then_invoices(") < one_click.index(
         "with_for_update(of=APException)"
     )
 
 
-async def test_the_erp_re_attempt_queues_on_the_payment_not_the_invoice(realdb):
-    """The ERP status sync's re-attempt (`retry_erp_reported_payments`) records
-    through `record_invoice_paid_outside`, which locks the live payments. A
-    void holds the payment and then wants the invoice: the re-attempt must
-    queue on the payment holding nothing, so the void's invoice lock is
-    granted at once. Invoice first, the void's invoice lock would wait on the
-    re-attempt while it waits on the void's payment: a deadlock."""
-    from app.services.erp_status_sync import retry_erp_reported_payments
+async def test_a_decision_that_re_attempts_the_erp_payment_queues_on_the_payment(realdb):
+    """Dismissing a blocker (`POST /api/exceptions/{id}/resolve`) locks through
+    `lock_invoice_then_exception`, and `record_decision` then re-attempts the
+    ERP's kept payment (`retry_erp_reported_payments`), which records through
+    `record_invoice_paid_outside` and locks the live payments. A void holds the
+    payment and then wants the invoice (`_lock_payment_invoice`, the void's own
+    helper): the dismissal must queue on the payment holding nothing, so the
+    void's invoice lock is granted at once. Invoice (and exception) first, the
+    two would deadlock."""
+    from app.api.payments import _get_scoped_payment, _lock_payment_invoice
     from tests.test_erp_reported_payment_recovery import (
         _blocker,
+        _dismiss,
         _report_paid,
         _seed_invoice,
     )
@@ -256,7 +281,7 @@ async def test_the_erp_re_attempt_queues_on_the_payment_not_the_invoice(realdb):
     info = realdb.info(TENANT)
     mk = realdb.sessionmaker(TENANT)
     inv_id = await _seed_invoice(mk, info.org_id, number=f"LOCKORD-ERP-{uuid.uuid4().hex[:6]}")
-    await _blocker(mk, info.org_id, inv_id)
+    blocker_id = await _blocker(mk, info.org_id, inv_id)
     await _report_paid(realdb, inv_id)  # refused by the blocker: kept, non-blocking
     pay_id = uuid.uuid4()
     async with mk() as s:
@@ -273,29 +298,52 @@ async def test_the_erp_re_attempt_queues_on_the_payment_not_the_invoice(realdb):
         await s.commit()
 
     async with mk() as void_side:
-        await void_side.execute(select(Payment.id).where(Payment.id == pay_id).with_for_update())
+        payment = await _get_scoped_payment(void_side, pay_id, None, for_update=True)
 
-        async def re_attempt():
-            async with mk() as s:
-                recorded = await retry_erp_reported_payments(
-                    s, invoice_id=inv_id, organization_id=info.org_id
-                )
-                await s.commit()
-                return recorded
-
-        task = asyncio.create_task(re_attempt())
+        task = asyncio.create_task(_dismiss(realdb, blocker_id))
         try:
             waiting = await _await_lock_wait(mk)
-            assert waiting is not None, "the re-attempt never queued behind the void"
+            assert waiting is not None, "the dismissal never queued behind the void"
             assert "payments" in waiting, waiting
             await void_side.execute(text("SET LOCAL lock_timeout = '5s'"))
-            await void_side.execute(
-                select(Invoice.id).where(Invoice.id == inv_id).with_for_update(key_share=True)
-            )
+            invoice = await _lock_payment_invoice(void_side, payment)
+            assert invoice is not None and invoice.id == inv_id
             await void_side.commit()
         except BaseException:
             task.cancel()
             raise
 
-    # The live payment refuses the record; the re-attempt itself completes.
-    assert await asyncio.wait_for(task, timeout=15) is False
+    response = await asyncio.wait_for(task, timeout=30)
+    assert response.status_code == 200, response.text
+    # The live payment refuses the re-attempt: nothing was recorded on top of it.
+    async with mk() as s:
+        rows = (await s.execute(select(Payment).where(Payment.invoice_id == inv_id))).scalars()
+        assert [p.id for p in rows] == [pay_id]
+
+
+async def test_apply_bill_report_reads_an_invoice_deleted_before_its_lock_as_unmatched(
+    realdb, monkeypatch
+):
+    """An invoice deleted between the bill match and the lock is `unmatched`
+    (the delete won), not a 404 raised inside the sweep."""
+    from app.models.organization import Organization
+    from app.services import erp_status_sync
+    from app.services.erp_adapters.base import ErpBillReport, ErpBillState
+
+    info = realdb.info(TENANT)
+    gone = uuid.uuid4()
+
+    async def _matched(_db, _report, _realm):
+        return gone
+
+    monkeypatch.setattr(erp_status_sync, "_matching_invoice_id", _matched)
+    async with realdb.control_sessionmaker()() as c:
+        org = await c.get(Organization, info.org_id)
+    async with realdb.sessionmaker(TENANT)() as s:
+        outcome = await erp_status_sync.apply_bill_report(
+            s,
+            org=org,
+            report=ErpBillReport(bill_id="BILL-GONE", state=ErpBillState.paid),
+            realm=None,
+        )
+    assert outcome.action == "unmatched"

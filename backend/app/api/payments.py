@@ -3994,6 +3994,18 @@ def _refuse_future_paid_on(paid_on) -> None:
 EXTERNAL_PAYMENT_PAID_ON_FUTURE = "external_payment_paid_on_future"
 
 
+async def _lock_run_payments_then_invoices(db: AsyncSession, invoice_ids: set[uuid.UUID]) -> None:
+    """A run route's locks after its run row: every payment of the run's
+    invoices (terminal ones too: the card webhook's late clearing locks a voided
+    payment, then its invoice), then the invoices in ID order (§802)."""
+    if not invoice_ids:
+        return
+    ids = sorted(invoice_ids)
+    await lock_payments_then_invoices(
+        db, select(Invoice).where(Invoice.id.in_(ids)), ids, live_only=False
+    )
+
+
 @router.post("/record-outside", response_model=PaymentResponse)
 async def record_payment_outside(
     body: RecordPaymentOutsideRequest,
@@ -5802,20 +5814,19 @@ async def record_run_paid_outside(
     if refusal is not None:
         raise refusal.http()
 
-    # Lock order: run → invoices → payments, the order the per-invoice record
-    # takes (invoice → its payments), so the two can't deadlock on a shared
-    # invoice. Read the payments once unlocked to learn which invoices to lock.
-    # The invoices themselves are locked in ID order — the order `bulk/status`
-    # and `bulk/delete` take them in — or a bulk action over two invoices of
-    # this run, taken the other way round, deadlocks against it.
+    # Lock order: run → payments → invoices (§802). The run first, as every
+    # run route takes it; then every payment of the run's invoices, then the
+    # invoices in ID order, through `lock_payments_then_invoices`: the order
+    # the void, dispatch, card webhook, per-invoice record and bulk delete
+    # take, so none of them can deadlock against this on a shared invoice.
+    # Read the payments once unlocked to learn which invoices those are.
     payment_query = (
         select(Payment)
         .where(Payment.payment_run_id == run.id)
         .order_by(Payment.created_at.asc(), Payment.id.asc())
     )
     staged = (await db.execute(payment_query)).scalars().all()
-    for invoice_id in sorted({p.invoice_id for p in staged}):
-        await get_invoice_for_update(db, invoice_id)
+    await _lock_run_payments_then_invoices(db, {p.invoice_id for p in staged})
     payments = active_run_payments(
         (await db.execute(payment_query.with_for_update())).scalars().all()
     )
@@ -6148,12 +6159,11 @@ async def export_run_nacha(
     entries = []
     # Who each entry pays, stamped once the file is certain (decisions §383).
     payees: list[tuple[Payment, uuid.UUID | None, dict | None]] = []
-    # Every invoice is locked up front, in ID order — the order `bulk/status`,
-    # `bulk/delete` and record-as-paid take them in — so a bulk action over two
-    # of this run's invoices cannot deadlock against the export. The per-
-    # payment lock below is then already held.
-    for invoice_id in sorted({p.invoice_id for p in payments}):
-        await get_invoice_for_update(db, invoice_id)
+    # Every payment of the run's invoices, then every invoice in ID order, up
+    # front (run → payments → invoices, §802): the order the void, dispatch,
+    # bulk delete and record-as-paid take, so none can deadlock against the
+    # export. The per-payment invoice lock below is then already held.
+    await _lock_run_payments_then_invoices(db, {p.invoice_id for p in payments})
     checked: list[tuple[Payment, Invoice]] = []
     for payment in payments:
         # Locked like the dispatcher locks it: the checks below decide on the
@@ -6416,9 +6426,8 @@ async def verify_run_nacha(
     if refusal is not None:
         raise refusal.http()
 
-    # Locked in invoice-ID order, as the export takes them (see there).
-    for invoice_id in sorted({p.invoice_id for p in payments}):
-        await get_invoice_for_update(db, invoice_id)
+    # Payments, then invoices in ID order, as the export takes them (see there).
+    await _lock_run_payments_then_invoices(db, {p.invoice_id for p in payments})
     invoices = [await get_invoice_for_update(db, p.invoice_id) for p in payments]
 
     from app.services.erp_status_sync import (
