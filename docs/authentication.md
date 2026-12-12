@@ -981,10 +981,11 @@ the portal layout runs the same keeper (`portalSessionKeeper`, over
 `portalApi.ts` and `localStorage['portal_auth_token_clock']`) and the same
 `SessionExpiryDialog`; an ended session goes to `/portal/login?next=…`. A
 renewal or any other portal call the server answers 401 does the same from
-`portalApi.ts`: token cleared, `/portal/login?next=` naming the portal page
-and query, and the shared `ApiError` (status 401) thrown, so the keeper treats
-it as a session already over rather than a renewal failure to retry (decisions
-§782). Tests:
+`portalApi.ts`: token cleared, a client-side bounce to `/portal/login?next=`
+naming the portal page and query (§ The bounce to sign-in is a client-side
+navigation), and the shared `ApiError` (status 401) thrown, so the keeper
+treats it as a session already over rather than a renewal failure to retry
+(decisions §782). Tests:
 `backend/tests/test_portal_session_renewal.py`,
 `frontend/src/lib/stores/sessionKeeper.svelte.test.ts`,
 `frontend/src/lib/stores/portalSessionKeeper.svelte.test.ts`,
@@ -1956,6 +1957,10 @@ path and query they were opening travel as `?next=`:
 
 `api.ts::endSessionIfRejected` sends the user to `/login` with SvelteKit's
 `goto(path, { replace: true })`, not `window.location.href` (decisions §783).
+The supplier portal's client does the same to `/portal/login`: both go through
+one helper, `api/signInBounce.ts::createSignInBounce`, and the rules below hold
+for each (with `portalAuth.forgetEndedSession` / `portalAuth.openApp`, called
+by the portal layout and the portal sign-in).
 The refusal that ends a session arrives on a background call (a poll, a page's
 own load, the keeper's renewal), and a document load started from there
 cancels any navigation the browser already has in flight, so a page whose
@@ -1978,10 +1983,24 @@ The rules:
   with `loggedIn` still set and no token stored: account, `loggedIn` and
   `userStatus` reset, so the session keeper and the notification poll stop.
   Not earlier: the session's page may still be on screen behind that guard.
+  If the reader chose Stay, it stays signed in until they leave it; on the
+  next route change the layout forgets the session there too
+  (`api/signInBounce.ts::forgetsEndedSessionAt`) and the auth wall sends them
+  to sign-in with that page as `next`.
 - **The next sign-in opens a fresh document.** The list stores and caches still
   hold what the ended session loaded; `auth.openApp(target)`, the last step of
-  the password and MFA sign-ins, uses `location.assign` after a session ended in
-  this document, and `goto` otherwise. SSO already arrives in a fresh document.
+  the password, MFA and SSO / SAML sign-ins (`AuthCallback.svelte`), uses
+  `location.assign` after a session ended in this document, and `goto`
+  otherwise. SSO arrives in a fresh document today (its IdP round trip is a
+  document load), but goes through `openApp` all the same, so nothing depends
+  on that. `stores/signInOpensApp.test.ts` fails a sign-in page that navigates
+  into the app with a bare `goto`.
+- **A sign-in request's 401 never ends a session.** The login POST, the MFA
+  steps and the SSO / SAML exchanges (`api.ts::EMPLOYEE_SIGN_IN_ENDPOINTS`;
+  the portal's `PORTAL_SIGN_IN_ENDPOINTS`) answer 401 for the credentials they
+  carry. A stale token stored beside them used to turn a wrong password into a
+  cleared token, a bounce and a bare "Unauthorized"; now the form shows the
+  credentials error (`api/signInBounce.ts::isSignInRequest`).
 - **Fallback.** Where `goto` rejects (no started router, or a route chunk a
   newer deploy removed) the bounce is `location.replace(path)`.
 

@@ -4,6 +4,7 @@
  * localStorage (opening both in the same browser would otherwise clobber one).
  */
 import { localizedApiError, oversizeUploadRefusal } from '#lib/api.ts';
+import { createSignInBounce, isSignInRequest } from '#lib/api/signInBounce.ts';
 import type { ActionRefusal } from '#lib/api/actionVerdicts.ts';
 import { portalAcceptanceRefusal } from '#lib/api/acceptanceRefusal.ts';
 import { apiErrorCode } from '#lib/utils/apiError.ts';
@@ -55,20 +56,47 @@ export function hasPortalToken(): boolean {
 	return !!getToken();
 }
 
+/** The bounce to `/portal/login`: client-side, once per ended session, never
+ *  once the page is `/portal/login` itself — the employee client's mechanism
+ *  (`api/signInBounce.ts`, decisions §782, §783). */
+const bounceToPortalLogin = createSignInBounce('/portal/login');
+
+/**
+ * The requests that sign a supplier in: the password POST and its MFA steps.
+ * A 401 from one of them is about the credentials it carried (a wrong
+ * password, a stale challenge), not the stored session, so it never ends a
+ * session even when a stale token rode along (`isSignInRequest`).
+ */
+export const PORTAL_SIGN_IN_ENDPOINTS = [
+	'/api/portal/auth/login',
+	'/api/portal/auth/mfa/challenge',
+	'/api/portal/auth/mfa/challenge/email'
+] as const;
+
 /**
  * End a supplier session the server refused (a 401 on a request that carried
  * the token): forget the token and go to `/portal/login`, with `?next=` naming
  * the portal page and query the supplier was on, so signing in again returns
  * them there (`utils/postLoginRedirect.ts::portalLoginPath` — portal pages
- * only, validated again by the sign-in that follows it). The caller then throws
- * an `ApiError` with status 401, as `#lib/api.ts` does for an employee, so the
- * portal session keeper reads the failure as "session already over" rather
- * than a renewal it should retry (decisions §782).
+ * only, validated again by the sign-in that follows it). A client-side `goto`,
+ * so a background call's 401 cannot abort a navigation already in flight
+ * (`api/signInBounce.ts`). Signing the supplier out of the portal's state is
+ * the portal layout's job once `/portal/login` shows
+ * (`portalAuth.forgetEndedSession`). The caller then throws an `ApiError` with
+ * status 401, as `#lib/api.ts` does for an employee, so the portal session
+ * keeper reads the failure as "session already over" rather than a renewal it
+ * should retry (decisions §782).
  */
 function endPortalSession(): void {
 	clearPortalToken();
 	if (typeof window === 'undefined') return;
-	window.location.href = portalLoginPath(window.location.pathname + window.location.search);
+	bounceToPortalLogin(portalLoginPath(window.location.pathname + window.location.search));
+}
+
+/** Whether a 401 on `path`, sent with or without `token`, means the stored
+ *  supplier session is over. */
+function sessionEnded(token: string | null, path: string): boolean {
+	return !!token && !isSignInRequest(path, PORTAL_SIGN_IN_ENDPOINTS);
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -86,11 +114,11 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 
 	if (res.status === 401) {
 		const body = await res.json().catch(() => ({}));
-		// Only a 401 on a request that CARRIED a token is a session expiry. A
-		// 401 on an unauthenticated request (the login POST with bad
-		// credentials) must surface to the caller so the login page can render
-		// the error, not silently full-page-reload it away.
-		if (token) {
+		// Only a 401 on a request that CARRIED a token is a session expiry,
+		// and never one on a sign-in request: a wrong password at the login
+		// POST (a stale token may still ride along) must surface to the caller
+		// so the login page can render the error, not bounce it away.
+		if (sessionEnded(token, path)) {
 			endPortalSession();
 			throw await localizedApiError(body, 'Unauthorized', 401);
 		}
@@ -120,7 +148,7 @@ async function download(path: string): Promise<Blob> {
 	if (tenant) headers['X-Tenant-Slug'] = tenant;
 
 	const res = await fetch(`${getApiBase()}${path}`, { headers });
-	if (res.status === 401 && token) {
+	if (res.status === 401 && sessionEnded(token, path)) {
 		const body = await res.json().catch(() => ({}));
 		endPortalSession();
 		throw await localizedApiError(body, 'Unauthorized', 401);

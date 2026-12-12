@@ -27,6 +27,7 @@
 	import { isPublicErpPage } from '#lib/utils/erpEntryPages.ts';
 	import { isDownloadPage } from '#lib/utils/androidRelease.ts';
 	import { isSignInPath } from '#lib/api/sessionRejection.ts';
+	import { forgetsEndedSessionAt } from '#lib/api/signInBounce.ts';
 
 	import type { Snippet } from 'svelte';
 
@@ -150,12 +151,19 @@
 		}
 	});
 
+	// The path the auth effect below last ran on. Not reactive: it is read
+	// and written by that effect only.
+	let lastPath: string | null = null;
+
 	$effect(() => {
 		if (!hasTenant) return;
 		// A paused custom domain shows its own page: nowhere to send anyone.
 		if (domainStatus?.paused) return;
 
 		const path = page.url.pathname;
+		// Where the last run of this effect was (`forgetsEndedSessionAt`).
+		const previousPath = lastPath;
+		lastPath = path;
 
 		// Portal has its own auth tree — don't interleave the two.
 		if (path.startsWith(PORTAL_PREFIX)) return;
@@ -179,9 +187,12 @@
 		if (isDownloadPage(path)) return;
 
 		// A session that ended on this page (a refused call's bounce, decisions
-		// §783) is signed out of the app's state once the sign-in page shows:
-		// the bounce is a client-side navigation, so no reload does it.
-		if (isSignInPath(path)) auth.forgetEndedSession();
+		// §783) is signed out of the app's state once the sign-in page shows —
+		// the bounce is a client-side navigation, so no reload does it — or
+		// once the reader leaves the page an unsaved-changes prompt held it on
+		// (`forgetsEndedSessionAt`); the auth wall below then takes them to
+		// sign-in.
+		if (forgetsEndedSessionAt(path, previousPath, isSignInPath)) auth.forgetEndedSession();
 
 		// Every other path's destination — the auth wall (the page asked for
 		// rides through sign-in as `?next=`), the account load, the forced

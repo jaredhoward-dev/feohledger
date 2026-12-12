@@ -2,12 +2,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 // The supplier portal client's 401 handling (decisions §782). A 401 on a
 // request that CARRIED the supplier's token is a session that has ended: the
-// token is forgotten, the browser goes to `/portal/login?next=<the portal page
-// and query it was on>`, and the caller gets the shared `ApiError` with status
+// token is forgotten, the app goes to `/portal/login?next=<the portal page and
+// query it was on>` with a client-side `goto` (once per ended session, the
+// employee client's `api/signInBounce.ts`), and the caller gets the shared `ApiError` with status
 // 401 — the shape `#lib/api.ts` throws for an employee, and the one the session
 // keeper (`stores/sessionKeeper.svelte.ts`) reads as "already over" rather than
-// a renewal to retry. A 401 with no token sent (bad credentials at sign-in) is
-// not a session expiry and is left for the page to show. Driven against the
+// a renewal to retry. A 401 with no token sent, or on a sign-in request even
+// when a stale token rode along (bad credentials at sign-in), is not a session
+// expiry and is left for the page to show. Driven against the
 // REAL modules with only their SvelteKit-only seams replaced (the
 // `tokenStorage.test.ts` arrangement).
 vi.mock('#lib/tenant.ts', () => ({
@@ -16,6 +18,8 @@ vi.mock('#lib/tenant.ts', () => ({
 	getTenantStorageKey: () => 'acme'
 }));
 vi.mock('#lib/entity.ts', () => ({ getSelectedEntityId: () => null }));
+const goto = vi.fn();
+vi.mock('$app/navigation', () => ({ goto: (...args: unknown[]) => goto(...args) }));
 vi.mock('#lib/i18n/store.svelte.ts', () => ({
 	m: (key: string) => key,
 	localeReady: () => Promise.resolve()
@@ -45,7 +49,13 @@ function browserAt(pathname: string, search = '') {
 			setItem: (k: string, v: string) => void data.set(k, v),
 			removeItem: (k: string) => void data.delete(k)
 		},
-		location: { href: `http://acme.test${pathname}${search}`, pathname, search },
+		location: {
+			href: `http://acme.test${pathname}${search}`,
+			pathname,
+			search,
+			replace: vi.fn(),
+			assign: vi.fn()
+		},
 		addEventListener: vi.fn(),
 		removeEventListener: vi.fn()
 	};
@@ -60,7 +70,13 @@ function liveToken(): string {
 	return `${b64({ alg: 'HS256' })}.${b64({ exp: now + 1800, rat: now, sxp: now + 3600 })}.s`;
 }
 
-beforeEach(() => {
+/** Let a bounce's promise chain settle, so the next one may start. */
+const flush = () => new Promise((r) => setTimeout(r, 0));
+
+beforeEach(async () => {
+	await flush();
+	goto.mockReset();
+	goto.mockResolvedValue(undefined);
 	fetchMock.mockReset();
 	vi.stubGlobal('fetch', fetchMock);
 });
@@ -89,9 +105,44 @@ describe('portalApi on a 401 to a signed-in supplier', () => {
 		await portalApi.get('/api/portal/invoices').catch(() => undefined);
 
 		expect(getPortalToken()).toBeNull();
-		expect(win.location.href).toBe(
-			`/portal/login?next=${encodeURIComponent('/portal/invoices?status=paid&chat=7')}`
+		expect(goto).toHaveBeenCalledWith(
+			`/portal/login?next=${encodeURIComponent('/portal/invoices?status=paid&chat=7')}`,
+			{ replace: true }
 		);
+		// A client-side navigation: never a document load, which would abort
+		// whatever navigation the browser already had in flight (#868).
+		expect(win.location.href).toBe('http://acme.test/portal/invoices?status=paid&chat=7');
+		expect(win.location.replace).not.toHaveBeenCalled();
+	});
+
+	it('navigates once however many in-flight calls the ended session refuses', async () => {
+		const win = browserAt('/portal/invoices');
+		setPortalToken('supplier-jwt');
+		let settle = () => {};
+		goto.mockImplementationOnce(() => new Promise<void>((resolve) => (settle = resolve)));
+		fetchMock.mockImplementation(
+			async () =>
+				new Response(JSON.stringify({ detail: 'Token expired' }), {
+					status: 401,
+					headers: { 'Content-Type': 'application/json' }
+				})
+		);
+
+		// Fired together: every one of them carried the dead token.
+		await Promise.allSettled([
+			portalApi.get('/api/portal/invoices'),
+			portalApi.get('/api/portal/summary'),
+			portalApi.get('/api/portal/payments')
+		]);
+		expect(goto).toHaveBeenCalledTimes(1);
+
+		// The bounce arrives; a refusal still landing on /portal/login starts nothing.
+		win.location.pathname = '/portal/login';
+		settle();
+		await flush();
+		setPortalToken('supplier-jwt');
+		await portalApi.get('/api/portal/late').catch(() => undefined);
+		expect(goto).toHaveBeenCalledTimes(1);
 	});
 
 	it('does the same for a file download (the remittance PDF)', async () => {
@@ -104,19 +155,36 @@ describe('portalApi on a 401 to a signed-in supplier', () => {
 		expect(err).toBeInstanceOf(ApiError);
 		expect((err as InstanceType<typeof ApiError>).status).toBe(401);
 		expect(getPortalToken()).toBeNull();
-		expect(win.location.href).toBe(
-			`/portal/login?next=${encodeURIComponent('/portal/payments?page=2')}`
+		expect(goto).toHaveBeenCalledWith(
+			`/portal/login?next=${encodeURIComponent('/portal/payments?page=2')}`,
+			{ replace: true }
 		);
+		expect(win.location.replace).not.toHaveBeenCalled();
 	});
 
-	it('bounces to the bare sign-in when the page is not a portal page to return to', async () => {
-		const win = browserAt('/portal/login');
+	it('forgets the token but goes nowhere when the page is already the sign-in page', async () => {
+		browserAt('/portal/login');
 		setPortalToken('supplier-jwt');
 		respond({ detail: 'Token expired' }, 401);
 
 		await portalApi.get('/api/portal/auth/me').catch(() => undefined);
 
-		expect(win.location.href).toBe('/portal/login');
+		expect(getPortalToken()).toBeNull();
+		expect(goto).not.toHaveBeenCalled();
+	});
+
+	it('falls back to a document load only when the router cannot navigate', async () => {
+		const win = browserAt('/portal/invoices');
+		setPortalToken('supplier-jwt');
+		goto.mockRejectedValueOnce(new Error('Cannot call goto(...) before the router is started'));
+		respond({ detail: 'Token expired' }, 401);
+
+		await portalApi.get('/api/portal/invoices').catch(() => undefined);
+		await flush();
+
+		expect(win.location.replace).toHaveBeenCalledWith(
+			`/portal/login?next=${encodeURIComponent('/portal/invoices')}`
+		);
 	});
 
 	it('lets the session keeper read the 401 as an ended session, not a failed renewal', async () => {
@@ -140,7 +208,11 @@ describe('portalApi on a 401 to a signed-in supplier', () => {
 		// A bare `Error` here read as "renewal failed, retry" and raised the
 		// keeper's renew-error state over a session that was already gone.
 		expect(portalSessionKeeper.renewError).toBe(false);
-		expect(win.location.href).toBe(`/portal/login?next=${encodeURIComponent('/portal/invoices?chat=7')}`);
+		expect(goto).toHaveBeenCalledWith(
+			`/portal/login?next=${encodeURIComponent('/portal/invoices?chat=7')}`,
+			{ replace: true }
+		);
+		expect(win.location.href).toBe('http://acme.test/portal/invoices?chat=7');
 	});
 });
 
@@ -158,4 +230,25 @@ describe('portalApi on a 401 with no token sent', () => {
 		expect((err as Error).message).toBe('Invalid credentials');
 		expect(win.location.href).toBe('http://acme.test/portal/login?next=%2Fportal%2Finvoices');
 	});
+});
+
+describe('portalApi on a 401 from a sign-in request with a stale token stored', () => {
+	for (const [path, body] of [
+		['/api/portal/auth/login', { email: 'a@b.test', password: 'wrong' }],
+		['/api/portal/auth/mfa/challenge', { challenge_token: 'c', code: '000000' }]
+	] as const) {
+		it(`${path}: the credentials error reaches the form, no session ends`, async () => {
+			browserAt('/portal/login', '?next=%2Fportal%2Finvoices');
+			setPortalToken('stale-supplier-jwt');
+			respond({ detail: 'Invalid credentials' }, 401);
+
+			const err = await portalApi.post(path, body).catch((e: unknown) => e);
+
+			expect(err).toBeInstanceOf(ApiError);
+			expect((err as Error).message).toBe('Invalid credentials');
+			expect(goto).not.toHaveBeenCalled();
+			// Not this request's to forget: the next sign-in replaces it.
+			expect(getPortalToken()).toBe('stale-supplier-jwt');
+		});
+	}
 });

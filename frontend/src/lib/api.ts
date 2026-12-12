@@ -1,4 +1,4 @@
-import { goto } from '$app/navigation';
+import { createSignInBounce, isSignInRequest } from '#lib/api/signInBounce.ts';
 import { getApiBase, getTenantSlug } from '#lib/tenant.ts';
 import { getSelectedEntityId } from '#lib/entity.ts';
 import { apiErrorCode, formatApiDetail } from '#lib/utils/apiError.ts';
@@ -184,53 +184,28 @@ export function endSessionIfRejected(status: number, detail: unknown): boolean {
 	return true;
 }
 
-/** The bounce to `/login` in flight, if any: one per ended session. */
-let bounce: Promise<void> | null = null;
+/**
+ * Take the user to `path` (a `/login` URL) once the session has ended: a
+ * client-side navigation, once per ended session, never once the page is
+ * `/login` itself (`api/signInBounce.ts`, shared with the supplier portal's
+ * client; decisions §783).
+ */
+const bounceToLogin = createSignInBounce('/login');
 
 /**
- * Take the user to `path` (a `/login` URL) once the session has ended — a
- * client-side navigation, not a document load (decisions §783).
- *
- * The refusal that ends a session arrives on a background call: a poll, a
- * page's own load, the session keeper's renewal. A document load fired from
- * there (`window.location.href = …`, as this was) cancels whatever navigation
- * the browser already has in flight, so a page whose session went bad aborted
- * the very load it was in the middle of (`net::ERR_ABORTED`, PR #868). A
- * SvelteKit `goto` changes the route inside the running app, and so never
- * aborts a navigation it did not start. `replace`, because the page the
- * session died on is no place to come Back to: it would only bounce again.
- *
- * Once per ended session: every call still in flight on that page answers 401
- * too, and each would otherwise queue a navigation of its own. So nothing
- * starts while a bounce is in flight, and nothing starts once the page is
- * `/login` itself — a refusal landing after the bounce arrived has nowhere
- * further to send anyone (and would only nest `/login` in `next`). The steps
- * under `/login` still bounce: an SSO callback whose new token is refused
- * must reach the form. A later expiry, after the user signs in again,
- * bounces as the first did.
- *
- * Signing the account out of the app's state is the root layout's job once
- * `/login` is reached (`auth.forgetEndedSession`), not this function's: here
- * the session's page may still be on screen, and an unsaved-changes guard
- * (`stores/unsavedChanges.svelte.ts`) can hold this navigation so the reader
- * keeps their edits. A full reload used to reset every store as a side
- * effect; now the next sign-in in this document opens the app as a fresh
- * document instead (`auth.openApp`).
- *
- * `goto` is the SvelteKit router's, and it refuses (rejects) where there is no
- * started router to navigate with — a call made before the app has mounted, or
- * a route chunk a newer deploy has removed. Only then does this fall back to a
- * document load, `location.replace`: nothing of the app is running to abort,
- * and the user must still reach sign-in rather than sit on a dead session.
+ * The requests that sign an employee in. A 401 from one of them is about the
+ * credentials it carried, not the stored session, so it never ends a session
+ * even when a stale token rode along (`api/signInBounce.ts::isSignInRequest`).
  */
-function bounceToLogin(path: string): void {
-	if (bounce || window.location.pathname === '/login') return;
-	bounce = goto(path, { replace: true })
-		.catch(() => window.location.replace(path))
-		.finally(() => {
-			bounce = null;
-		});
-}
+export const EMPLOYEE_SIGN_IN_ENDPOINTS = [
+	'/api/auth/login',
+	'/api/auth/mfa/verify',
+	'/api/auth/mfa/challenge/email',
+	'/api/auth/mfa/passkey/authenticate',
+	'/api/auth/mfa/passkey/authenticate/verify',
+	'/api/auth/sso/callback',
+	'/api/auth/saml/exchange'
+] as const;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
 	const token = getToken();
@@ -257,11 +232,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 	if (!res.ok) {
 		const body = await res.json().catch(() => ({}));
 		// Auto-redirect only fires when an existing session is over (expired,
-		// or minted for another workspace). For anonymous requests (e.g.
-		// /api/auth/login itself), a 401 means "wrong credentials" — let the
-		// caller's catch handle it so forms can render error banners instead
-		// of being torn down mid-render by a navigation.
-		if (token) endSessionIfRejected(res.status, body.detail);
+		// or minted for another workspace). For anonymous requests, and for a
+		// sign-in request even when a stale token rode along on it (the
+		// login POST, an MFA step, an SSO exchange), a 401 means "wrong
+		// credentials" — let the caller's catch handle it so forms can render
+		// error banners instead of being torn down mid-render by a navigation.
+		if (token && !isSignInRequest(path, EMPLOYEE_SIGN_IN_ENDPOINTS)) {
+			endSessionIfRejected(res.status, body.detail);
+		}
 		throw await localizedApiError(
 			body,
 			res.status === 401 ? 'Unauthorized' : `API error ${res.status}`,

@@ -216,6 +216,11 @@ test.describe("/portal — authenticated vendor", () => {
     });
     expect(revoked.ok()).toBe(true);
 
+    // A reload is safe while the old page's calls may still be 401ing: the
+    // portal's bounce is a client-side `goto` (`api/signInBounce.ts`), so it
+    // cannot abort the reload the way a `window.location` redirect did (#868).
+    // The sign-in that follows opens the portal as a fresh document
+    // (`portalAuth.openApp`), since the session ended in this one.
     await page.reload();
     await expect(page).toHaveURL(
       (url) =>

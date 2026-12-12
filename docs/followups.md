@@ -361,7 +361,7 @@ nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
 
-### Surfaced by the client-side sign-in bounce (2026-12-11, PR #869, decisions §783)
+### Surfaced by the client-side sign-in bounce (2026-12-11, PR #869, decisions §782, §783)
 
 - [ ] **(c) The session keeper's own expiry is still a full-page
       redirect.** A 401 now bounces with a client-side `goto` (§783), but
@@ -370,8 +370,10 @@ nobody re-reads outlives the thing it describes.
       it still sets `window.location`, so at that moment it can cancel a
       navigation already in flight, the race #868 hit. It was kept
       because it uses the browser's leave prompt for unsaved edits.
-      **Durable fix:** route `endHere` through the same once-only bounce,
-      with the app's own unsaved-changes dialog, for both keepers.
+      **Durable fix:** route `endHere` through the same once-only bounce
+      both clients' 401s now share (`api/signInBounce.ts`), with the app's
+      own unsaved-changes dialog, for both keepers; the layouts already sign
+      the state out on arrival (`auth` / `portalAuth.forgetEndedSession`).
       **Trigger:** the next change to either keeper, or any e2e abort at a
       keeper expiry.
 

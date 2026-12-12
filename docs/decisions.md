@@ -41859,6 +41859,13 @@ needs; sharing the side effects would mix the two surfaces' sessions, which
 
 **Not done.** The bounce is still a full-page `window.location.href`, as the
 employee client's is; moving either to client-side navigation is separate work.
+(Since done for both, in the same PR: §783. The portal bounces through the
+employee client's helper, `api/signInBounce.ts`; the portal layout forgets the
+ended session on arrival and `portalAuth.openApp` opens the next supplier's in
+a fresh document; and a 401 from the portal's sign-in requests, the login POST
+and its MFA steps, is the credentials error even when a stale token rode along,
+where it used to be read as an expiry that cleared the token, bounced, and hid
+the wrong-password message.)
 A 403 that ends a supplier session has no portal counterpart to
 `token_tenant_mismatch` today, so only 401 ends one.
 
@@ -41875,9 +41882,10 @@ to that page.
 ## 783. An ended session bounces to sign-in with a client-side `goto`, once; the app forgets it on arrival and the next sign-in opens a fresh document (amends §288)
 
 **Decided** on the navigation abort #868 worked around · `frontend/src/lib/api.ts`
-(`endSessionIfRejected` → `bounceToLogin`) · `stores/auth.svelte.ts`
+(`endSessionIfRejected` → `bounceToLogin`) · `api/signInBounce.ts` ·
+`portalApi.ts` · `stores/auth.svelte.ts`, `stores/portalAuth.svelte.ts`
 (`forgetEndedSession`, `openApp`) · `routes/+layout.svelte` ·
-`routes/login/+page.svelte`, `routes/login/mfa/+page.svelte` ·
+`routes/login/+page.svelte`, `routes/login/mfa/+page.svelte`, `components/auth/AuthCallback.svelte` · `routes/portal/+layout.svelte`, `routes/portal/login/+page.svelte` ·
 `docs/authentication.md` § The bounce to sign-in is a client-side navigation
 
 **The problem.** §288 made a 403 `token_tenant_mismatch` end the session like
@@ -41929,7 +41937,21 @@ that work:
   must neither see that data nor have a cache skip a load their own
   permissions govern. Resetting each store by hand was rejected: every new
   store would have to remember to join the list, and a missed one fails
-  silently. SSO already arrives in a fresh document from the IdP.
+  silently. SSO arrives in a fresh document from the IdP today, but its
+  callback (`AuthCallback.svelte`) goes through `openApp` too, so nothing
+  rests on that; `stores/signInOpensApp.test.ts` fails any sign-in page that
+  navigates into the app with a bare `goto`.
+* **Stay leaves the page signed in, until it is left.** When the
+  unsaved-changes guard cancels the bounce and the reader chooses Stay, the
+  token is gone but `loggedIn` stays set: that is deliberate, since signing
+  the store out would unmount the page and the edits the reader stayed to
+  keep. Once they navigate anywhere else, the layout forgets the session there
+  too (`signInBounce.ts::forgetsEndedSessionAt`) and its auth wall takes them
+  to sign-in with that page as `next`; before, a page reached that way stayed
+  signed in with every call refused and no bounce left to fire.
+* **A sign-in request's 401 is the credentials error.** The login POST, the
+  MFA steps and the SSO / SAML exchanges (`EMPLOYEE_SIGN_IN_ENDPOINTS`) never
+  end a session, even with a stale token stored beside them.
 
 **Behaviour changes.** (1) The bounce no longer cancels an in-flight
 navigation. (2) Back after a bounce skips the dead page. (3) A page with
@@ -41944,13 +41966,18 @@ session keeper's own idle or final expiry (`endHere`, §681): it is fired by the
 keeper's tick, not by a refused call, and stays a document load so unsaved
 edits get the browser's prompt. It can in principle cancel an in-flight
 navigation the same way, at the moment of expiry only. The supplier portal's
-client (`portalApi.ts`) keeps its own hard redirect.
+client (`portalApi.ts`) now bounces the same way through the shared helper
+(`api/signInBounce.ts`), with `portalAuth.forgetEndedSession` and
+`portalAuth.openApp` in the employee store's places (§782).
 
 **Tests.** `src/lib/api/sessionBounce.test.ts`: one `goto` for concurrent
 401s, `next` kept, token and clock offset cleared, the other-workspace reason,
 none on `/login`, again for a later session, the `location.replace` fallback,
-and no bounce for an anonymous 401. `stores/auth.svelte.test.ts` covers
-`forgetEndedSession` and `openApp`. The three auth specs (token-tampering,
+and no bounce for an anonymous 401 or a sign-in request's 401 with a stale
+token stored, and `forgetsEndedSessionAt`. `stores/auth.svelte.test.ts` and
+`stores/portalAuth.svelte.test.ts` cover `forgetEndedSession` and `openApp`;
+`portalApi.test.ts` the portal's bounce; `stores/signInOpensApp.test.ts` the
+sign-in pages. The three auth specs (token-tampering,
 signout, sessions) are back on Playwright's default `waitUntil`, and
 `parkOutsideApp()` is gone: the hard navigation it worked around no longer
 exists.
