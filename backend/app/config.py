@@ -123,6 +123,16 @@ class Settings(BaseSettings):
     # at least this often. Renewal also stops the moment the org's SSO config
     # is switched off or no longer resolves (`docs/decisions.md` §681).
     sso_session_absolute_max_minutes: int = Field(default=480, ge=1)
+    # The phone app's device session (`docs/decisions.md` §796): a password
+    # sign-in from the app that asks for one keeps a device credential in the
+    # phone's secure storage, and trades it for a fresh access token after the
+    # idle window has passed. It ends after this many days without use...
+    device_session_idle_days: int = Field(default=30, ge=1)
+    # ...and this many days after sign-in however often it is used, when the
+    # phone asks for the password again. Access tokens stay one idle window
+    # long; only the device credential lives this long, and every revocation
+    # (sign-out, a password change, an admin, SCIM, erasure) ends it at once.
+    device_session_absolute_days: int = Field(default=90, ge=1)
 
     # Provider-credential envelope encryption (`services/credential_crypto`).
     # The ERP / payment-rail / card-issuer secrets an admin enters are sealed

@@ -176,7 +176,11 @@ to the session that produced them. `services/session.dart` is the chokepoint;
 The mobile app talks to the same FastAPI backend as the web frontend:
 
 - API base URL: `http://localhost:8000` (configurable in `config.dart`)
-- Auth: `POST /api/auth/login` → JWT stored in secure storage
+- Auth: `POST /api/auth/login` → JWT stored in secure storage, with the
+  device credential of a device session (`device_session: true`, decisions
+  §796): every verb goes through `ApiClient._send`, which trades an expired
+  token at `POST /api/auth/session/device` in the foreground; a 401 from the
+  background or behind the device check never signs a device session out
 - **MFA**: `POST /api/auth/login` may return an **MFA challenge**
   (`{mfa_required: true, mfa_challenge_token, methods, must_enroll}`) instead of
   a `TokenResponse` when `FEOH_MFA_ENABLED` is on and the user is enrolled /

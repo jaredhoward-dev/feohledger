@@ -378,6 +378,12 @@ ALTERNATE_AUTH: dict[tuple[str, str], AlternateGate] = {
         "decode_token is what validates it before the JTI is blocklisted.",
         symbols=("decode_token",),
     ),
+    ("POST", "/auth/session/device"): AlternateGate(
+        "The phone's device credential is the credential (decisions §796): it names its "
+        "session, and its secret must match the keyed digest the session's record holds "
+        "(checked by `redeem_device_secret` inside `_trade_locked`).",
+        symbols=("parse_device_token", "_trade_locked"),
+    ),
     ("POST", "/auth/mfa/verify"): AlternateGate(
         "The login-issued MFA challenge token (typ=mfa_challenge) is the "
         "credential — the password is already proven, the access token is not yet issued.",

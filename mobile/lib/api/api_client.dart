@@ -108,6 +108,11 @@ class ApiClient {
   static const _tokenKey = 'auth_token';
   static const _tenantKey = 'tenant_slug';
 
+  /// The device credential of a device session (decisions §796): traded at
+  /// [deviceSessionPath] for a fresh access token once the idle window has
+  /// passed. Session state, so [clearSession] deletes it with the token.
+  static const _deviceTokenKey = 'device_session_token';
+
   /// Local clock minus server clock, in seconds, measured when the token
   /// arrived (`utils/session_clock.dart::clockOffsetFor`). Kept beside the
   /// token so a restored session still times its deadlines on the server's
@@ -124,6 +129,7 @@ class ApiClient {
 
   String? _token;
   String? _tenantSlug;
+  String? _deviceToken;
 
   int _clockOffsetSeconds = 0;
 
@@ -151,6 +157,7 @@ class ApiClient {
   Future<void> init() async {
     _token = await _storage.read(key: _tokenKey);
     _tenantSlug = await _storage.read(key: _tenantKey);
+    _deviceToken = await _storage.read(key: _deviceTokenKey);
     _clockOffsetSeconds =
         int.tryParse(await _storage.read(key: _clockKey) ?? '') ?? 0;
     _tokenSeenAtMs = _nowMs();
@@ -160,6 +167,10 @@ class ApiClient {
   }
 
   bool get hasToken => _token != null;
+
+  /// Whether this sign-in holds a device session (decisions §796): it can
+  /// outlive its access token, which [tradeDeviceSession] replaces.
+  bool get hasDeviceSession => _token != null && _deviceToken != null;
 
   /// Test seam: swap the underlying HTTP client for a fake, optionally shrink
   /// the request [timeout] (defaults back to the real 10s when omitted so
@@ -178,8 +189,10 @@ class ApiClient {
     _nowMs = nowMs ?? _systemNowMs;
     _token = null;
     _tenantSlug = null;
+    _deviceToken = null;
     AppConfig.tenantSlug = null;
     _lifecycleState = null;
+    _tradeHeld = false;
     _resetRenewal();
   }
 
@@ -197,6 +210,19 @@ class ApiClient {
     await _storage.write(key: _clockKey, value: '$_clockOffsetSeconds');
   }
 
+  /// Store the device credential a sign-in or a trade answered. Every
+  /// trade rotates it, so the one held is always the newest. Null deletes it:
+  /// a sign-in that was granted none must not keep the credential of the
+  /// session before it, whose trade would answer with that session's token.
+  Future<void> setDeviceToken(String? deviceToken) async {
+    _deviceToken = deviceToken;
+    if (deviceToken == null) {
+      await _storage.delete(key: _deviceTokenKey);
+    } else {
+      await _storage.write(key: _deviceTokenKey, value: deviceToken);
+    }
+  }
+
   void _resetRenewal() {
     _clockOffsetSeconds = 0;
     _tokenSeenAtMs = 0;
@@ -205,6 +231,7 @@ class ApiClient {
     // A renewal still on its way finds a different token when it lands and
     // stores nothing ([_renew]); the next session may start its own.
     _renewal = null;
+    _trade = null;
   }
 
   Future<void> setTenant(String slug) async {
@@ -227,11 +254,13 @@ class ApiClient {
   Future<void> clearSession() async {
     _token = null;
     _tenantSlug = null;
+    _deviceToken = null;
     AppConfig.tenantSlug = null;
     _resetRenewal();
     await _storage.delete(key: _tokenKey);
     await _storage.delete(key: _tenantKey);
     await _storage.delete(key: _clockKey);
+    await _storage.delete(key: _deviceTokenKey);
     await SessionManager.endSession();
   }
 
@@ -339,28 +368,175 @@ class ApiClient {
     }
   }
 
-  /// Back in the foreground: a token past its `exp` ends the session here
-  /// and now, with no renewal attempt and no request — a phone that sat in
-  /// the background past the idle window goes straight to sign-in instead of
-  /// showing stale screens until the next 401. Returns whether it did.
-  ///
-  /// The expired token names no push registration to the server: an expired
-  /// token's sign-out is refused anyway ([_nameDeviceOfRefusedSession]).
-  Future<bool> endExpiredSession() async {
+  /// Whether the held access token is past its `exp` on the phone's clock
+  /// (shifted to the server's). False with no token, or one that carries no
+  /// `exp`.
+  bool get tokenExpired {
     final token = _token;
     final times = readTokenTimes(token);
     if (token == null || times == null) return false;
-    final state = sessionState(
+    return sessionState(
       times: times,
       offsetSeconds: _clockOffsetSeconds,
       nowMs: _nowMs(),
       tokenSeenAtMs: _tokenSeenAtMs,
       refused: _refusedToken == token,
-    );
-    if (!state.expired) return false;
+    ).expired;
+  }
+
+  /// Back in the foreground: a token past its `exp` ends the session here
+  /// and now, with no renewal attempt and no request — a phone that sat in
+  /// the background past the idle window goes straight to sign-in instead of
+  /// showing stale screens until the next 401. Returns whether it did.
+  ///
+  /// A device session is not ended here: `AuthGate` unlocks it and trades
+  /// its credential instead ([tradeDeviceSession], decisions §796).
+  ///
+  /// The expired token names no push registration to the server: an expired
+  /// token's sign-out is refused anyway ([_nameDeviceOfRefusedSession]).
+  Future<bool> endExpiredSession() async {
+    if (!tokenExpired || _deviceToken != null) return false;
     await clearSession();
     return true;
   }
+
+  // ---------------------------------------------------------------------
+  // Device session (decisions §796)
+  // ---------------------------------------------------------------------
+
+  /// `POST /api/auth/session/device`: trade the device credential for a
+  /// fresh access token and a rotated credential.
+  static const deviceSessionPath = '/auth/session/device';
+
+  /// The one trade in flight, if any.
+  Future<DeviceTrade>? _trade;
+
+  /// While true, nothing trades the credential on its own: `AuthGate` holds
+  /// it while the device check (Face ID, fingerprint, PIN) is up, so a
+  /// screen's request cannot unlock the session behind the prompt.
+  bool _tradeHeld = false;
+
+  /// Hold or release [tradeDeviceSession]'s automatic callers ([_send]).
+  void holdDeviceTrade(bool held) => _tradeHeld = held;
+
+  /// Trade the device credential for a fresh access token. One at a time: a
+  /// second caller while a trade is in flight gets the same answer.
+  ///
+  /// [DeviceTrade.renewed]: the new token and credential are stored.
+  /// [DeviceTrade.ended]: the server refused the credential (401, or 403
+  /// `session_renewal_refused`) — the session is over and the caller signs
+  /// the person out. [DeviceTrade.unavailable]: no answer, or not now
+  /// (offline, a 429, a 503 while a renewal writes the record, any 5xx);
+  /// nothing changes and a later trade may succeed. Only [DeviceTrade.ended]
+  /// ever signs a device session out.
+  Future<DeviceTrade> tradeDeviceSession() {
+    final pending = _trade;
+    if (pending != null) return pending;
+    final presented = _deviceToken;
+    if (presented == null || _token == null) {
+      return Future.value(DeviceTrade.ended);
+    }
+    final trade = _tradeDevice(presented);
+    _trade = trade;
+    unawaited(
+      trade.whenComplete(() {
+        if (identical(_trade, trade)) _trade = null;
+      }),
+    );
+    return trade;
+  }
+
+  Future<DeviceTrade> _tradeDevice(String presented) async {
+    try {
+      // No Authorization header: the access token has expired, and the
+      // credential in the body is what authenticates the trade.
+      final response = await _http
+          .post(
+            _uri(deviceSessionPath),
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Tenant-Slug': ?_tenantSlug,
+            },
+            body: jsonEncode({'device_token': presented}),
+          )
+          .timeout(_timeout);
+      // Signed out (or in again) while the trade was on its way: the answer
+      // belongs to a session this phone no longer holds. A renewal that
+      // replaced only the access token meanwhile is the same session, and the
+      // rotated credential must be kept: the server has already retired the
+      // one presented.
+      if (_deviceToken != presented || _token == null) {
+        return DeviceTrade.unavailable;
+      }
+      if (response.statusCode == 401 || response.statusCode == 403) {
+        return DeviceTrade.ended;
+      }
+      if (response.statusCode != 200) return DeviceTrade.unavailable;
+      final data = jsonDecode(response.body);
+      final token = data is Map ? data['access_token'] : null;
+      final rotated = data is Map ? data['device_token'] : null;
+      if (token is! String || token.isEmpty || rotated is! String) {
+        return DeviceTrade.unavailable;
+      }
+      await setDeviceToken(rotated);
+      await setToken(token);
+      return DeviceTrade.renewed;
+    } catch (e) {
+      debugPrint('[API] Device session trade failed: ${e.runtimeType}');
+      return DeviceTrade.unavailable;
+    }
+  }
+
+  /// Send a request through the device session: before it, trade an expired
+  /// token for a fresh one; after a 401 on the token still held, trade and
+  /// send it once more (a 401 means the server refused the credential before
+  /// doing anything, so the retry repeats nothing). Only in the foreground
+  /// and never while `AuthGate` holds trades for the device check. Without a
+  /// device session it is a plain send.
+  ///
+  /// A device session's 401 is decided here, never by [_handleUnauthorized]:
+  /// it ends only on [DeviceTrade.ended], or when a freshly traded token is
+  /// refused too. A trade with no answer leaves the session alone, as does
+  /// a 401 from the background or behind the device check, which the unlock
+  /// in front of the person decides.
+  ///
+  /// Returns the response and the token it was sent with, for the 401
+  /// handling that follows.
+  Future<(http.Response, String?)> _send(
+    Future<http.Response> Function() send, {
+    bool retry = true,
+  }) async {
+    if (_mayTrade && tokenExpired) {
+      if (await tradeDeviceSession() == DeviceTrade.ended) {
+        await clearSession();
+      }
+    }
+    var sent = _token;
+    var response = await send();
+    if (response.statusCode == 401 &&
+        retry &&
+        sent != null &&
+        sent == _token &&
+        _mayTrade) {
+      switch (await tradeDeviceSession()) {
+        case DeviceTrade.renewed:
+          sent = _token;
+          response = await send();
+          // The session's own fresh token was refused: nothing a trade can
+          // fix, so the session is over.
+          if (response.statusCode == 401 && sent == _token) {
+            await clearSession();
+          }
+        case DeviceTrade.ended:
+          await clearSession();
+        case DeviceTrade.unavailable:
+          break;
+      }
+    }
+    return (response, sent);
+  }
+
+  bool get _mayTrade => _deviceToken != null && _inForeground && !_tradeHeld;
 
   /// Whether a renewal is in flight. Test seam.
   @visibleForTesting
@@ -389,6 +565,10 @@ class ApiClient {
     bool wasSignOut = false,
   }) async {
     if (_token == null || _token != sentToken) return;
+    // A device session's 401 is decided in [_send] (decisions §796): only a
+    // refused credential ends it, never a trade that got no answer, a push
+    // handler's request in the background, or one behind the device check.
+    if (!wasSignOut && _deviceToken != null) return;
     final device = wasSignOut ? null : SessionManager.signOutDevice();
     if (device != null) {
       // Started before the teardown, which clears the credentials it is
@@ -574,11 +754,10 @@ class ApiClient {
   ]) async {
     final uri = _uri(path, params);
     debugPrint('[API] GET $uri');
-    final sent = _token;
     try {
-      final response = await _http
-          .get(uri, headers: _headers)
-          .timeout(_timeout);
+      final (response, sent) = await _send(
+        () => _http.get(uri, headers: _headers).timeout(_timeout),
+      );
       debugPrint('[API] GET $path → ${response.statusCode}');
       // `await` inside the try, not a bare `return` of the future: returning
       // it unawaited hands the future to the caller and unwinds the try
@@ -605,10 +784,9 @@ class ApiClient {
     String path, [
     Map<String, String>? params,
   ]) async {
-    final sent = _token;
-    final response = await _http
-        .get(_uri(path, params), headers: _headers)
-        .timeout(_timeout);
+    final (response, sent) = await _send(
+      () => _http.get(_uri(path, params), headers: _headers).timeout(_timeout),
+    );
     return _handleListResponse(response, sent);
   }
 
@@ -622,15 +800,18 @@ class ApiClient {
   ]) async {
     final uri = _uri(path);
     debugPrint('[API] POST $uri');
-    final sent = _token;
     try {
-      final response = await _http
-          .post(
-            uri,
-            headers: headers == null ? _headers : {...headers, ..._headers},
-            body: body != null ? jsonEncode(body) : null,
-          )
-          .timeout(_timeout);
+      final (response, sent) = await _send(
+        () => _http
+            .post(
+              uri,
+              headers: headers == null ? _headers : {...headers, ..._headers},
+              body: body != null ? jsonEncode(body) : null,
+            )
+            .timeout(_timeout),
+        // The sign-out's 401 is the session already over; nothing to trade.
+        retry: path != logoutPath,
+      );
       debugPrint('[API] POST $path → ${response.statusCode}');
       // Awaited for the same reason as [get] — see the note there.
       return await _handleResponse(
@@ -646,18 +827,43 @@ class ApiClient {
     }
   }
 
+  /// POST one file as `multipart/form-data`. [file] builds the part and is
+  /// called once per attempt: a multipart request can be sent only once, and
+  /// a device session's 401 is traded and sent again ([_send], decisions
+  /// §796), so an upload never signs the person out over an expired token.
+  Future<Map<String, dynamic>> postFile(
+    String path,
+    Future<http.MultipartFile> Function() file,
+  ) async {
+    final uri = _uri(path);
+    debugPrint('[API] POST(file) $uri');
+    final (response, sent) = await _send(() async {
+      final part = await file();
+      final request = http.MultipartRequest('POST', uri)
+        ..headers.addAll(authHeaders)
+        ..files.add(part);
+      final streamed = await _http
+          .send(request)
+          .timeout(const Duration(seconds: 30));
+      return http.Response.fromStream(streamed);
+    });
+    debugPrint('[API] POST(file) $path → ${response.statusCode}');
+    return _handleResponse(response, sent);
+  }
+
   Future<Map<String, dynamic>> patch(
     String path, [
     Map<String, dynamic>? body,
   ]) async {
-    final sent = _token;
-    final response = await _http
-        .patch(
-          _uri(path),
-          headers: _headers,
-          body: body != null ? jsonEncode(body) : null,
-        )
-        .timeout(_timeout);
+    final (response, sent) = await _send(
+      () => _http
+          .patch(
+            _uri(path),
+            headers: _headers,
+            body: body != null ? jsonEncode(body) : null,
+          )
+          .timeout(_timeout),
+    );
     return _handleResponse(response, sent);
   }
 
@@ -668,10 +874,11 @@ class ApiClient {
   /// session; any other non-2xx throws an [ApiException].
   Future<Uint8List> getBytes(String path) async {
     final uri = Uri.parse('${AppConfig.apiBaseUrl}$path');
-    final sent = _token;
-    final response = await _http
-        .get(uri, headers: authHeaders)
-        .timeout(const Duration(seconds: 30));
+    final (response, sent) = await _send(
+      () => _http
+          .get(uri, headers: authHeaders)
+          .timeout(const Duration(seconds: 30)),
+    );
     if (response.statusCode == 401) {
       await _handleUnauthorized(sent);
       throw ApiException(401, 'Unauthorized');
@@ -703,14 +910,15 @@ class ApiClient {
   ]) async {
     final uri = _uri(path);
     debugPrint('[API] POST(bytes) $uri');
-    final sent = _token;
-    final response = await _http
-        .post(
-          uri,
-          headers: _headers,
-          body: body != null ? jsonEncode(body) : null,
-        )
-        .timeout(const Duration(seconds: 30));
+    final (response, sent) = await _send(
+      () => _http
+          .post(
+            uri,
+            headers: _headers,
+            body: body != null ? jsonEncode(body) : null,
+          )
+          .timeout(const Duration(seconds: 30)),
+    );
     debugPrint('[API] POST(bytes) $path → ${response.statusCode}');
     if (response.statusCode == 401) {
       await _handleUnauthorized(sent);
@@ -738,10 +946,10 @@ class ApiClient {
   }
 
   Future<void> delete(String path, [Map<String, String>? params]) async {
-    final sent = _token;
-    final response = await _http
-        .delete(_uri(path, params), headers: _headers)
-        .timeout(_timeout);
+    final (response, sent) = await _send(
+      () =>
+          _http.delete(_uri(path, params), headers: _headers).timeout(_timeout),
+    );
     // Same forced-logout treatment as every other verb — clearSession()'s
     // "a 401 on any request lands here" is only true if this path honours it.
     if (response.statusCode == 401) {
@@ -810,4 +1018,16 @@ class ApiClient {
     }
     return const PagedResult([], 0);
   }
+}
+
+/// How a device-credential trade ended ([ApiClient.tradeDeviceSession]).
+enum DeviceTrade {
+  /// A fresh access token and a rotated credential are stored.
+  renewed,
+
+  /// The server refused the credential: the session is over.
+  ended,
+
+  /// No answer (offline, a 5xx): nothing changed.
+  unavailable,
 }

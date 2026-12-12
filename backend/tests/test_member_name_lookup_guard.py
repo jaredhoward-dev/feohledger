@@ -72,6 +72,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "passkey_authenticate_finish": (1, SELF, "the account a passkey assertion names"),
         "request_email_otp": (1, SELF, "the account of a pending second-factor challenge"),
         "reset_password": (2, SELF, "the holder of a reset link"),
+        "_trade_locked": (1, SELF, "the account whose device credential just checked out"),
         "verify_mfa": (1, SELF, "the account of a pending second-factor challenge"),
     },
     "app/api/deps.py": {

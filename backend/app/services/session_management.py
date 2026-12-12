@@ -18,14 +18,17 @@ import hashlib
 import hmac
 import json
 import logging
+import secrets
 import time
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from app.config import settings
 from app.redis import (
     block_token,
+    claim_lock,
     claim_token_block,
     drop_sessions,
     get_active_sessions_with_scores,
@@ -33,6 +36,7 @@ from app.redis import (
     get_session_meta,
     is_token_blocked,
     refresh_session,
+    release_lock,
     revoke_all_sessions,
     revoke_session,
     track_session,
@@ -78,7 +82,7 @@ def is_own_proof_method(method: str | None) -> bool:
     return method == "password" or bool(method and method.startswith("password+mfa:"))
 
 
-def absolute_session_seconds(method: str | None = None) -> int:
+def absolute_session_seconds(method: str | None = None, *, device: bool = False) -> int:
     """The absolute limit on one sign-in, never shorter than one token
     lifetime: an absolute limit below the idle timeout would only mean the
     first token could not be renewed at all, which is what the idle timeout
@@ -90,7 +94,14 @@ def absolute_session_seconds(method: str | None = None) -> int:
     SCIM deprovisioning nothing here hears about it, so its session must come
     back to the IdP sooner. Everything else takes
     `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` (720).
+
+    A phone's device session (``device``, `docs/decisions.md` §796) takes
+    `FEOH_DEVICE_SESSION_ABSOLUTE_DAYS` (90) instead, unless it signed in
+    through SSO, which keeps the SSO limit: the device session is only ever
+    granted to a password sign-in, and this is the belt to that brace.
     """
+    if device and not is_sso_method(method):
+        return max(int(settings.device_session_absolute_days * 86400), _access_token_ttl_seconds())
     minutes = settings.session_absolute_max_minutes
     if is_sso_method(method):
         minutes = min(settings.sso_session_absolute_max_minutes, minutes)
@@ -123,6 +134,79 @@ def user_agent_digest(user_agent: str | None) -> str:
     """
     label = describe_user_agent(user_agent) or ""
     return hmac.new(_client_digest_key(), label.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+# ---------------------------------------------------------------------------
+# The phone's device session (`docs/decisions.md` §796)
+#
+# A password sign-in from the phone app that asks for one gets, beside its
+# ordinary 30-minute access token, a DEVICE CREDENTIAL: an opaque string the app
+# keeps in the platform's secure storage (Keychain / Keystore) and trades at
+# `POST /api/auth/session/device` for a fresh access token once the idle window
+# has passed. It names its session (user + JTI) and carries a random secret; the
+# server keeps only a keyed digest of the secret in the session's record, and
+# every trade rotates it. A secret that was already rotated away is the mark of
+# a copy and ends the session, except the one the latest trade replaced, which
+# is a phone retrying an answer it never received (`redeem_device_secret`).
+#
+# The session itself is an ordinary tracked session — same JTI, same list
+# entry, same revocations — that lives up to `device_idle_seconds` between uses
+# and `absolute_session_seconds(device=True)` in all.
+# ---------------------------------------------------------------------------
+
+#: Version prefix of a device credential, so a future format can be told apart.
+DEVICE_TOKEN_PREFIX = "fdv1"
+#: How many superseded secret digests a session's record remembers (`dhx`).
+#: One of them presented again can only be a copy, and ends the session.
+DEVICE_SECRET_HISTORY = 8
+#: The record value marking a device session.
+_DEVICE_FLAG = "1"
+
+
+def device_idle_seconds() -> int:
+    """How long a device session lasts between uses, never shorter than one
+    token lifetime."""
+    return max(int(settings.device_session_idle_days * 86400), _access_token_ttl_seconds())
+
+
+def _device_digest_key() -> bytes:
+    """HMAC(`FEOH_SECRET_KEY`, "device-session"): the key the stored digest of
+    a device secret is made with, derived for this one purpose."""
+    return hmac.new(str(settings.secret_key).encode(), b"device-session", hashlib.sha256).digest()
+
+
+def device_secret_digest(secret: str) -> str:
+    """The keyed digest of a device secret, which is all the server stores."""
+    return hmac.new(_device_digest_key(), secret.encode(), hashlib.sha256).hexdigest()
+
+
+def new_device_secret() -> tuple[str, str]:
+    """A fresh device secret and its digest: 256 random bits, URL-safe."""
+    secret = secrets.token_urlsafe(32)
+    return secret, device_secret_digest(secret)
+
+
+def device_token(user_id: uuid.UUID, jti: str, secret: str) -> str:
+    """The device credential handed to the phone."""
+    return f"{DEVICE_TOKEN_PREFIX}.{user_id}.{jti}.{secret}"
+
+
+def parse_device_token(token: str | None) -> tuple[uuid.UUID, str, str] | None:
+    """``(user_id, jti, secret)`` of a device credential, or ``None`` when it
+    is not one. Bounded before it is split, so an oversized value costs nothing."""
+    if not token or len(token) > 256:
+        return None
+    parts = token.split(".")
+    if len(parts) != 4 or parts[0] != DEVICE_TOKEN_PREFIX:
+        return None
+    try:
+        user_id = uuid.UUID(parts[1])
+    except ValueError:
+        return None
+    jti, secret = parts[2], parts[3]
+    if not jti or not secret or len(jti) > _MAX_STORED_LEN:
+        return None
+    return user_id, jti, secret
 
 
 def logout_blocklist_ttl(payload: dict) -> int:
@@ -168,6 +252,9 @@ class SessionInfo:
     last_renewed_at: datetime | None = None
     last_ip: str | None = None
     last_device: str | None = None
+    # The phone's long-lived device session (`docs/decisions.md` §796);
+    # `expires_at` is then its idle deadline, not one token's expiry.
+    device_session: bool = False
 
 
 # ---------------------------------------------------------------------------
@@ -234,6 +321,7 @@ def _encode_meta(
     session_expires_at: int,
     ua_digest: str,
     organization_id: uuid.UUID | None = None,
+    device_record: dict[str, str] | None = None,
 ) -> str:
     payload = {k: v for k, v in (("ip", ip), ("device", device), ("method", method)) if v}
     # The workspace the session acts in (#614 Phase 2); absent on a session
@@ -258,6 +346,10 @@ def _encode_meta(
     # The client this session signed in from (`user_agent_digest`); a renewal
     # from any other is refused.
     payload["uah"] = ua_digest
+    # A device session's own fields (`register_session`): the flag, the digest
+    # of the current secret, the membership, and the idle deadline.
+    if device_record:
+        payload.update(device_record)
     return json.dumps(payload, separators=(",", ":"))
 
 
@@ -273,9 +365,19 @@ def _int_field(detail: dict[str, str], name: str) -> int | None:
     return value if value > 0 else None
 
 
+def is_device_session(detail: dict[str, str]) -> bool:
+    return detail.get("dev") == _DEVICE_FLAG
+
+
 def _expires_at(detail: dict[str, str], issued_at: float, fallback_ttl: int) -> float:
-    """When the session's current token expires: the recorded `exp` (moved by
-    each renewal), else sign-in + the lifetime recorded at sign-in."""
+    """When the session ends unless used again: for a device session its idle
+    deadline (`dlx`, which outlives any one access token, since the device
+    credential mints the next), otherwise the current token's recorded `exp`
+    (moved by each renewal), else sign-in + the lifetime recorded at sign-in."""
+    if is_device_session(detail):
+        idle_deadline = _int_field(detail, "dlx")
+        if idle_deadline is not None:
+            return float(idle_deadline)
     recorded = _int_field(detail, "exp")
     if recorded is not None:
         return float(recorded)
@@ -286,6 +388,14 @@ def _deadline(detail: dict[str, str], issued_at: float) -> int:
     """The session's absolute deadline: recorded at sign-in, else derived."""
     recorded = _int_field(detail, "sxp")
     return recorded if recorded is not None else session_deadline(issued_at)
+
+
+def _deadline_in_force(detail: dict[str, str], issued_at: float) -> int:
+    """The EARLIER of the deadline recorded at sign-in and sign-in + the limit
+    in force NOW for this kind of session, so an operator lowering a limit
+    shortens live sessions at their next renewal; raising it moves none."""
+    limit = absolute_session_seconds(detail.get("method"), device=is_device_session(detail))
+    return min(_deadline(detail, issued_at), int(issued_at) + limit)
 
 
 def _session_ttl(detail: dict[str, str], fallback: int) -> int:
@@ -330,6 +440,8 @@ async def register_session(
     user_agent: str | None = None,
     method: str | None = None,
     organization_id: uuid.UUID | None = None,
+    membership_id: uuid.UUID | None = None,
+    device_secret: str | None = None,
 ) -> list[str]:
     """Track a newly-minted JTI for the user and enforce the concurrent cap.
 
@@ -349,13 +461,39 @@ async def register_session(
     `ip` / `user_agent` / `method` are recorded alongside so the account holder
     can later tell their own sessions apart. All three are optional — a caller
     that has no request context simply records a bare session.
+
+    ``device_secret`` makes it the phone's device session (`docs/decisions.md`
+    §796): its digest, the membership (``membership_id``, which the device
+    trade re-mints tokens for) and the idle deadline are recorded, the
+    absolute deadline is the device limit, and the record is kept for the idle
+    window rather than one token lifetime. The caller must have minted the
+    token with the same deadline (`create_access_token_with_jti(device=True)`).
     """
+    # Drop the records of sessions that ended on their own. The account's
+    # keys live as long as its longest session, a device session's weeks, so
+    # without this an expired web session's IP and device label would stay
+    # stored that long too.
+    await list_sessions(user_id)
     ttl = _access_token_ttl_seconds()
     now = int(time.time())
+    is_device = device_secret is not None
+    session_expires_at = now + absolute_session_seconds(method, device=is_device)
+    device_fields = None
+    tracked_for = ttl
+    if is_device:
+        idle_deadline = min(now + device_idle_seconds(), session_expires_at)
+        device_fields = {
+            "dev": _DEVICE_FLAG,
+            "dsh": device_secret_digest(device_secret),
+            "dlx": str(idle_deadline),
+        }
+        if membership_id is not None:
+            device_fields["mid"] = str(membership_id)
+        tracked_for = max(ttl, idle_deadline - now)
     await track_session(
         user_id=user_id,
         jti=jti,
-        ttl_seconds=ttl,
+        ttl_seconds=tracked_for,
         # Uncapped here: the store's own cap counts the whole account, and the
         # cap is per membership (`_evict_over_cap` below).
         max_sessions=0,
@@ -368,9 +506,10 @@ async def register_session(
             # past the token's own claims: the list never prunes a live
             # session, and a revocation never blocklists too briefly.
             expires_at=now + ttl,
-            session_expires_at=now + absolute_session_seconds(method),
+            session_expires_at=session_expires_at,
             ua_digest=user_agent_digest(user_agent),
             organization_id=organization_id,
+            device_record=device_fields,
         ),
     )
     evicted = await _evict_over_cap(user_id, jti, organization_id)
@@ -480,6 +619,8 @@ class RenewableSession:
     # `user_agent_digest` recorded at sign-in, or ``None`` for a session
     # recorded before it was — which cannot prove its client and is not renewed.
     ua_digest: str | None
+    # The phone's device session (`docs/decisions.md` §796).
+    device: bool = False
 
 
 async def renewable_session(
@@ -504,7 +645,7 @@ async def renewable_session(
         return None
     detail = _decode_meta((await get_session_meta(user_id)).get(jti))
     method = detail.get("method")
-    deadline = min(_deadline(detail, issued_at), int(issued_at) + absolute_session_seconds(method))
+    deadline = _deadline_in_force(detail, issued_at)
     if isinstance(token_deadline, int) and not isinstance(token_deadline, bool):
         if token_deadline > 0:
             deadline = min(deadline, token_deadline)
@@ -513,7 +654,128 @@ async def renewable_session(
         session_expires_at=deadline,
         method=method,
         ua_digest=detail.get("uah"),
+        device=is_device_session(detail),
     )
+
+
+@dataclass(frozen=True)
+class DeviceSession:
+    """A device session whose credential checked out, as its record describes
+    it (`redeem_device_secret`)."""
+
+    issued_at: float
+    session_expires_at: int
+    method: str | None
+    ua_digest: str | None
+    organization_id: str | None
+    membership_id: str | None
+    # The secret presented is the one the latest trade replaced: that trade's
+    # answer never reached the phone (a tunnel, the app killed mid-request),
+    # so this is the phone retrying, and the secret the lost answer carried is
+    # the one retired instead.
+    retry: bool = False
+    # The secret presented was retired by an earlier rotation: a copy of the
+    # credential, whose session the caller must end.
+    reused: bool = False
+
+
+def _secret_history(detail: dict[str, str]) -> list[str]:
+    raw = detail.get("dhx") or ""
+    return [d for d in raw.split(",") if d]
+
+
+async def redeem_device_secret(user_id: uuid.UUID, jti: str, secret: str) -> DeviceSession | None:
+    """Check a device credential against its session's record.
+
+    Refresh-token rotation with reuse detection (decisions §796). The
+    record holds the current secret's digest (`dsh`), the one the latest
+    trade replaced (`dph`), and the ones retired before that (`dhx`):
+
+    - the current secret: a `DeviceSession`;
+    - the replaced one: a `DeviceSession` with ``retry`` set. Nothing has
+      proved the latest answer arrived (its secret has never been presented),
+      so this is the phone that lost it, however long ago; the caller rotates
+      again and the undelivered secret is retired;
+    - a retired one: a `DeviceSession` with ``reused`` set, deadlines or not.
+      Both of the session's later secrets were issued to whoever traded the
+      one before them, so a party still holding this one holds a copy; the
+      caller ends the session and records where it acted.
+
+    The first two also need the session tracked, flagged as a device session,
+    and before its absolute deadline (`_deadline_in_force`) and idle deadline
+    (`dlx`). ``None`` for everything else — not tracked, not a device session,
+    over, or a secret that matches nothing — and the caller answers all of
+    those alike.
+
+    This only reads; the caller rotates through `record_renewal`, holding
+    `session_record_lock` across both so no other write lands in between.
+    """
+    issued_at = await get_session_issued_at(user_id, jti)
+    if issued_at is None:
+        return None
+    detail = _decode_meta((await get_session_meta(user_id)).get(jti))
+    if not is_device_session(detail):
+        return None
+    presented = device_secret_digest(secret)
+    current = detail.get("dsh") or ""
+    previous = detail.get("dph") or ""
+    now = int(time.time())
+    retry = reused = False
+    if hmac.compare_digest(presented, current):
+        pass
+    elif previous and hmac.compare_digest(presented, previous):
+        retry = True
+    elif any(hmac.compare_digest(presented, old) for old in _secret_history(detail)):
+        reused = True
+    else:
+        return None
+    deadline = _deadline_in_force(detail, issued_at)
+    idle_deadline = _int_field(detail, "dlx")
+    over = now >= deadline or (idle_deadline is not None and now >= idle_deadline)
+    if over and not reused:
+        return None
+    return DeviceSession(
+        issued_at=issued_at,
+        session_expires_at=deadline,
+        method=detail.get("method"),
+        ua_digest=detail.get("uah"),
+        organization_id=detail.get("org"),
+        membership_id=detail.get("mid"),
+        retry=retry,
+        reused=reused,
+    )
+
+
+#: How long a session record's write lock lasts if its holder never releases
+#: it. A renewal or a trade holds it for a few Redis round trips.
+_RECORD_LOCK_SECONDS = 10
+
+
+class SessionRecordBusy(Exception):
+    """Another renewal or trade of the same session holds its record."""
+
+
+@asynccontextmanager
+async def session_record_lock(user_id: uuid.UUID, jti: str):
+    """Hold ``jti``'s session record for one read-modify-write.
+
+    A renewal and a device trade both rewrite the session's whole record;
+    without this, a renewal that read the record before a trade rotated the
+    credential would write the old secret back, and the phone's new
+    credential would match nothing. Never waits: a second writer gets
+    `SessionRecordBusy` and the caller answers "try again" (503), which the
+    phone treats like a dropped connection. Revocations do not take it: they
+    delete the record, and `refresh_session` already refuses to write a
+    record its session has lost.
+    """
+    key = f"session_lock:{user_id}:{jti}"
+    owner = await claim_lock(key, _RECORD_LOCK_SECONDS)
+    if owner is None:
+        raise SessionRecordBusy
+    try:
+        yield
+    finally:
+        await release_lock(key, owner)
 
 
 async def record_renewal(
@@ -524,16 +786,46 @@ async def record_renewal(
     session_expires_at: int,
     ip: str | None = None,
     user_agent: str | None = None,
+    rotated_secret: str | None = None,
+    retry: bool = False,
 ) -> bool:
     """Record that ``jti``'s session now runs to ``expires_at``, renewed now
     from ``ip`` / ``user_agent`` (kept as the coarse device label, as at
     sign-in). False when the session stopped being tracked in the meantime (a
     revocation won the race), in which case the caller must not hand out the
-    renewed token."""
+    renewed token.
+
+    A device session's idle deadline moves too, since a renewal is use; and
+    ``rotated_secret`` rotates its credential (the device trade). Normally
+    the current digest becomes the replaced one and the old replaced one is
+    retired. On a ``retry`` (`redeem_device_secret`: the replaced secret came
+    back) the replaced one stays as it is and the current one, whose answer
+    never arrived, is retired instead.
+
+    Read-modify-write of the session's record: the caller holds
+    `session_record_lock`, so a renewal and a trade cannot overwrite each
+    other's rotation.
+    """
     detail = _decode_meta((await get_session_meta(user_id)).get(jti))
+    now = int(time.time())
     detail["exp"] = str(expires_at)
     detail["sxp"] = str(session_expires_at)
-    detail["rnw"] = str(int(time.time()))
+    detail["rnw"] = str(now)
+    keep_for = _access_token_ttl_seconds()
+    if is_device_session(detail):
+        idle_deadline = min(now + device_idle_seconds(), session_expires_at)
+        detail["dlx"] = str(idle_deadline)
+        keep_for = max(keep_for, idle_deadline - now)
+        if rotated_secret is not None:
+            history = _secret_history(detail)
+            retired = detail.get("dsh") if retry else detail.get("dph")
+            if retired:
+                history.append(retired)
+            if not retry and detail.get("dsh"):
+                detail["dph"] = detail["dsh"]
+            detail["dsh"] = device_secret_digest(rotated_secret)
+            detail["dhx"] = ",".join(history[-DEVICE_SECRET_HISTORY:])
+            detail["drt"] = str(now)
     for name, value in (("rip", _clip(ip)), ("rdev", _clip(describe_user_agent(user_agent)))):
         if value:
             detail[name] = value
@@ -543,7 +835,7 @@ async def record_renewal(
         user_id,
         jti,
         json.dumps(detail, separators=(",", ":")),
-        _access_token_ttl_seconds(),
+        keep_for,
     )
 
 
@@ -620,6 +912,7 @@ async def list_sessions(
                 ),
                 last_ip=detail.get("rip"),
                 last_device=detail.get("rdev"),
+                device_session=is_device_session(detail),
             )
         )
     await drop_sessions(user_id, stale)

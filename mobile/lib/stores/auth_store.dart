@@ -11,6 +11,7 @@ import 'package:feohledger_mobile/models/invoice.dart';
 import 'package:feohledger_mobile/models/mfa_challenge.dart';
 import 'package:feohledger_mobile/models/user.dart';
 import 'package:feohledger_mobile/models/workspace.dart';
+import 'package:feohledger_mobile/services/biometric_service.dart';
 import 'package:feohledger_mobile/services/push_service.dart';
 import 'package:feohledger_mobile/services/session.dart';
 import 'package:feohledger_mobile/services/sign_in_prefill.dart';
@@ -244,9 +245,11 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
       notifyListeners();
       return true;
     } on ApiException catch (e) {
-      if (e.statusCode == 401) {
-        // The 401 handler in ApiClient already ran clearSession(); this is
-        // belt-and-braces for any other path that surfaces a 401.
+      // The 401 handler in ApiClient already ran clearSession(); this is
+      // belt-and-braces for any other path that surfaces a 401. A device
+      // session still held was not refused (decisions §796): its trade got
+      // no answer, and the session waits for the next one.
+      if (e.statusCode == 401 && !ApiClient().hasDeviceSession) {
         await ApiClient().clearSession();
       }
       return false;
@@ -284,7 +287,7 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
         );
       }
 
-      await _finishAuth(data['access_token'] as String);
+      await _finishAuth(data);
       _loading = false;
       notifyListeners();
       return const LoginResult(LoginOutcome.success);
@@ -331,12 +334,12 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
     notifyListeners();
 
     try {
-      final token = await AuthApi.verifyMfa(
+      final data = await AuthApi.verifyMfa(
         challengeToken: challengeToken,
         code: code,
         method: method,
       );
-      await _finishAuth(token);
+      await _finishAuth(data);
       _loading = false;
       notifyListeners();
       return const LoginResult(LoginOutcome.success);
@@ -374,9 +377,26 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
   }
 
   /// Shared token-storage tail for both the no-MFA login and the post-MFA
-  /// verify paths: persist the JWT to secure storage and load the profile.
-  Future<void> _finishAuth(String token) async {
-    await ApiClient().setToken(token);
+  /// verify paths: persist the JWT (and the device credential, when the
+  /// server granted a device session) to secure storage and load the profile.
+  ///
+  /// A device session turns the device check on by default (decisions §796):
+  /// a phone that stays signed in for weeks asks for Face ID, a fingerprint
+  /// or the device PIN when it is opened, unless the person has already
+  /// chosen in Settings.
+  Future<void> _finishAuth(Map<String, dynamic> data) async {
+    final api = ApiClient();
+    final answered = data['device_token'];
+    final deviceToken = answered is String && answered.isNotEmpty
+        ? answered
+        : null;
+    // Always, also with none: a sign-in through the device-check lock finds
+    // the locked session's credential still stored.
+    await api.setDeviceToken(deviceToken);
+    await api.setToken(data['access_token'] as String);
+    if (deviceToken != null) {
+      await BiometricService.instance.enableByDefault();
+    }
     await _loadUser();
   }
 

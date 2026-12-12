@@ -12,6 +12,11 @@ class BiometricService {
 
   static const _enabledKey = 'biometric_enabled';
 
+  /// Test seam: answers [authenticate] in place of the platform prompt,
+  /// which a widget test cannot drive.
+  @visibleForTesting
+  Future<bool> Function()? debugAuthenticate;
+
   /// Check if the device supports biometrics.
   Future<bool> get isAvailable async {
     try {
@@ -37,13 +42,22 @@ class BiometricService {
     await _storage.write(key: _enabledKey, value: enabled.toString());
   }
 
+  /// Turn the unlock on for a device session (decisions §796), unless the
+  /// person has already chosen either way in Settings, or the device has no
+  /// biometric and no PIN to ask for.
+  Future<void> enableByDefault() async {
+    if (await _storage.read(key: _enabledKey) != null) return;
+    if (!await isAvailable) return;
+    await setEnabled(true);
+  }
+
   /// Prompt the user to authenticate with biometrics.
   /// Returns true if authenticated successfully.
   Future<bool> authenticate() async {
+    final override = debugAuthenticate;
+    if (override != null) return override();
     try {
-      return await _auth.authenticate(
-        localizedReason: 'Unlock FeohLedger',
-      );
+      return await _auth.authenticate(localizedReason: 'Unlock FeohLedger');
     } on Exception catch (e) {
       // PlatformException on a real device, MissingPluginException when no
       // native impl is registered — either way, treat as auth failure.

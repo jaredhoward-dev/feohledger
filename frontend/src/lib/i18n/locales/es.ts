@@ -429,6 +429,7 @@ export const messages = {
 	'profile.sessions.thisDevice': 'Este dispositivo',
 	'profile.sessions.signedIn': 'Sesión iniciada {date}',
 	'profile.sessions.lastRenewed': "Última renovación {date}",
+	'profile.sessions.deviceSession': "App móvil, mantiene la sesión hasta el {date}",
 	'profile.sessions.signOut': 'Cerrar sesión',
 	'profile.sessions.confirmSignOut': 'Confirmar el cierre de sesión',
 	'profile.sessions.signOutOthers': "Cerrar las demás sesiones en este espacio de trabajo",
