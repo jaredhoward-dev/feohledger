@@ -305,10 +305,26 @@ async def health() -> dict:
 
 
 @app.post("/__reset")
-async def reset() -> dict:
+async def reset(realm: str | None = None) -> dict:
+    """Restore the fixture state for one caller, not for everyone sharing the fake.
+
+    Every provider's state starts over, except that QuickBooks keeps what
+    belongs to OTHER realms: their grants and the records posted under them.
+    ``?realm=`` names the caller's realm; left out, it is the shared default
+    company (``fake-realm-1``), which every erp/ spec connects. A run that
+    picked a realm of its own (the customer journey) therefore keeps its
+    connection and its bills while a spec resets around it (decisions §798).
+    There is no "everything" reset: a run ends its own realm's grant by
+    revoking it, and a restarted container starts empty.
+    """
     global STATE
+    realm = realm or QBO_REALM
+    if realm != QBO_REALM and not _QBO_REALM_ALIAS.match(realm):
+        raise ProviderError(400, {"detail": "unknown realm"})
+    old_qbo = STATE.get("qbo")
     STATE = _fresh_state()
-    return {"status": "reset"}
+    _qbo_keep_other_realms(old_qbo, realm)
+    return {"status": "reset", "realm": realm}
 
 
 @app.post("/__set-status")
@@ -4943,7 +4959,8 @@ app.include_router(netsuite_void)
 # the token endpoint issues and ROTATES refresh tokens the way Intuit does (a
 # spent refresh token is refused with invalid_grant), and the v3 routes cover
 # what the backend adapter calls. State lives under STATE["qbo"], created
-# lazily so the global /__reset clears it too.
+# lazily; POST /__reset clears the caller's realm's part of it and keeps every
+# other realm's (decisions §798).
 
 qbo = APIRouter(prefix="/qbo")
 
@@ -4988,8 +5005,45 @@ def _qbo() -> dict[str, Any]:
             "payment_requestids": {},
             "deleted_bills": {},  # Id -> deletion time, for CDC
             "refresh_lifetime": 8726400,
+            # Record Id -> the realm whose reset drops it: a bill or vendor
+            # credit belongs to the realm it was posted under, a payment to
+            # its bill's (POST /__reset?realm=…, decisions §798).
+            "owners": {},
         }
     return STATE["qbo"]
+
+
+def _qbo_keep_other_realms(old: dict[str, Any] | None, realm: str) -> None:
+    """Carry into the fresh QuickBooks state what belongs to realms other than
+    ``realm``: their codes, tokens and records. The code and token counters
+    carry over whole, so a token issued after the reset never repeats one a
+    kept realm still holds."""
+    if not old:
+        return
+    st = _qbo()
+    st["counter"], st["token_counter"] = old["counter"], old["token_counter"]
+    st["codes"] = {c: r for c, r in old["codes"].items() if r != realm}
+    st["access_tokens"] = {t: r for t, r in old["access_tokens"].items() if r != realm}
+    st["refresh_tokens"] = {r: t for r, t in old["refresh_tokens"].items() if r != realm}
+    kept = st["owners"] = {i: r for i, r in old["owners"].items() if r != realm}
+    for key in ("bills", "payments", "deleted_bills", "vendor_credits"):
+        if key in old:
+            st[key] = {i: v for i, v in old[key].items() if i in kept}
+    for key in ("requestids", "payment_requestids"):
+        # A replayed response names its record: {"Bill": {"Id": …}} and the like.
+        st[key] = {
+            rid: response
+            for rid, response in old[key].items()
+            if next(iter(response.values()))["Id"] in kept
+        }
+
+
+def _qbo_own(record_id: str, realm: str) -> None:
+    _qbo()["owners"][record_id] = realm
+
+
+def _qbo_owner(bill: dict) -> str:
+    return _qbo()["owners"].get(bill["Id"], QBO_REALM)
 
 
 def _qbo_fault(status: int, code: str, message: str) -> ProviderError:
@@ -5278,6 +5332,7 @@ async def qbo_create_bill(request: Request, realm: str) -> dict:
     _qbo_validate_bill(body)
     bill = qbo_records.new_bill(body, str(next(_QBO_TXN_IDS)))
     st["bills"][bill["Id"]] = bill
+    _qbo_own(bill["Id"], realm)
     response = {"Bill": copy.deepcopy(bill)}
     if request_id:
         st["requestids"][request_id] = response
@@ -5338,6 +5393,7 @@ def _qbo_apply_payment(bill: dict, amount, *, note: str, pay_type: str, txn_date
         bill, amount, payment_id=pid, note=note, pay_type=pay_type, txn_date=txn_date
     )
     _qbo()["payments"][pid] = record
+    _qbo_own(pid, _qbo_owner(bill))
     return record
 
 
@@ -5461,6 +5517,7 @@ def _qbo_apply_vendor_credit(st: dict, body: dict, request_id: str | None) -> di
     record.update({"Id": pid, "SyncToken": "0", "TotalAmt": 0})
     _qbo_touch(record)
     st["payments"][pid] = record
+    _qbo_own(pid, _qbo_owner(bill))
     bill["Balance"] = float(Decimal(str(bill["Balance"])) - amount)
     bill.setdefault("LinkedTxn", []).append({"TxnId": pid, "TxnType": "BillPaymentCheck"})
     bill["SyncToken"] = str(int(bill["SyncToken"]) + 1)
@@ -5523,6 +5580,7 @@ async def qbo_vendor_credit(request: Request, realm: str) -> dict:
     credit.update({"TotalAmt": float(total), "Balance": float(total)})
     _qbo_touch(credit)
     credits[credit["Id"]] = credit
+    _qbo_own(credit["Id"], realm)
     response = {"VendorCredit": copy.deepcopy(credit)}
     if request_id:
         st["payment_requestids"][request_id] = response
