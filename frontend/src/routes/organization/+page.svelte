@@ -1073,18 +1073,22 @@
 			// The line-total switch has its own panel and writer; the server
 			// carries its stored value across this save (decisions §502).
 			// `enrichment` is replaced whole by the merge, so its other keys
-			// (price variance, the enrichment provider) are sent back as stored.
+			// (price variance, the enrichment provider) are sent back as stored
+			// NOW, re-read just before the save rather than taken from the page's
+			// load: another admin may have changed them while this panel was
+			// open (decisions §797).
+			let enrichment: Record<string, unknown> | undefined;
+			if (drift && driftSpecs && driftThresholds) {
+				const current = await api.get<OrgResponse>('/api/organization');
+				enrichment = drift.enrichmentForSave(
+					(current.settings as unknown as Record<string, unknown>).enrichment,
+					driftThresholds,
+					driftSpecs
+				);
+			}
 			await patchSettings(m('org.section.fraudSaved'), {
 				fraud_rules: withoutOwnedFraudKeys(payload),
-				...(drift && driftSpecs && driftThresholds
-					? {
-							enrichment: drift.enrichmentForSave(
-								storedEnrichment(),
-								driftThresholds,
-								driftSpecs
-							)
-						}
-					: {})
+				...(enrichment ? { enrichment } : {})
 			});
 			fraud = payload;
 		} catch (err) {

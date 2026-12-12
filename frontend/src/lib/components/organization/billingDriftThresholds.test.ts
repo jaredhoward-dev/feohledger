@@ -39,6 +39,19 @@ describe('billing-drift thresholds (decisions §797)', () => {
 		});
 	});
 
+	it('shows a stored value the engine still reads even when a save would refuse it', () => {
+		const values = composeThresholds(SPECS, {
+			new_charge_min_prior_invoices: 150,
+			fee_increase_tolerance_pct: 2000
+		});
+		expect(values.new_charge_min_prior_invoices).toBe(150);
+		expect(values.fee_increase_tolerance_pct).toBe(2000);
+		expect(thresholdProblems(values, SPECS)).toEqual([
+			'new_charge_min_prior_invoices',
+			'fee_increase_tolerance_pct'
+		]);
+	});
+
 	it('flags exactly the values the server refuses', () => {
 		expect(
 			thresholdProblems(

@@ -67,6 +67,8 @@ async function clearFraudOverrides(page: import('@playwright/test').Page): Promi
 	// knobs: drop only those three, keep the rest of the block (§797).
 	const enrichment = { ...((await getOrg(page)).settings.enrichment ?? {}) };
 	for (const key of DRIFT_THRESHOLD_KEYS) delete enrichment[key];
+	// …and the marker value the thresholds spec plants, never a seeded one.
+	if (enrichment.price_tolerance_pct === 17) delete enrichment.price_tolerance_pct;
 	await page.request.patch(`${API_BASE}/api/organization`, {
 		headers: await authedTenantHeaders(page),
 		data: { settings: { enrichment } }
@@ -285,7 +287,17 @@ test.describe('/organization — fraud rules', () => {
 		await input('charge_match_similarity').fill('0.85');
 		await input('new_charge_min_prior_invoices').fill('6');
 		await input('fee_increase_tolerance_pct').fill('7.5');
-		const before = (await getOrg(page)).settings.enrichment ?? {};
+		// Another admin changes a price-variance knob while this panel is open:
+		// the save re-reads the block, so that change is kept, not reverted to
+		// what the page loaded (§797).
+		const before = {
+			...((await getOrg(page)).settings.enrichment ?? {}),
+			price_tolerance_pct: 17
+		};
+		await page.request.patch(`${API_BASE}/api/organization`, {
+			headers: await authedTenantHeaders(page),
+			data: { settings: { enrichment: before } }
+		});
 		const saved = page.waitForResponse(
 			(r) => r.url().endsWith('/api/organization') && r.request().method() === 'PATCH'
 		);
@@ -298,6 +310,7 @@ test.describe('/organization — fraud rules', () => {
 		expect(after.fee_increase_tolerance_pct).toBe(7.5);
 		// A value equal to its default is not stored as an override.
 		expect(after).not.toHaveProperty('charge_match_similarity');
+		expect(after.price_tolerance_pct).toBe(17);
 		// The rest of the block is sent back as it was.
 		for (const [key, value] of Object.entries(before)) {
 			if (!DRIFT_THRESHOLD_KEYS.includes(key)) expect(after[key]).toEqual(value);

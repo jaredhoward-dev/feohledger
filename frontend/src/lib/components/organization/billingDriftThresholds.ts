@@ -70,7 +70,15 @@ export function thresholdInRange(
 	return spec.min_inclusive ? value >= spec.min : value > spec.min;
 }
 
-/** The form: each stored override the engine would use, else the default. */
+/**
+ * The form: each stored override the engine reads, else the default.
+ *
+ * The engine reads stored values more leniently than a save accepts them
+ * (`billing_drift.billing_drift_settings`, decisions §797): a count of 150 or
+ * a tolerance of 2000% saved before the range check still applies. Such a
+ * value is shown as stored, not replaced by the default, so the form says
+ * what the engine does; the save then asks for an in-range one.
+ */
 export function composeThresholds(
 	specs: BillingDriftThresholdSpecs,
 	storedEnrichment: unknown
@@ -82,9 +90,15 @@ export function composeThresholds(
 	const out = {} as BillingDriftThresholds;
 	for (const key of BILLING_DRIFT_THRESHOLD_KEYS) {
 		const n = asNumber(stored[key]);
-		out[key] = n !== null && thresholdInRange(key, n, specs[key]) ? n : specs[key].default;
+		out[key] = n !== null && engineReads(key, n) ? n : specs[key].default;
 	}
 	return out;
+}
+
+/** Whether the engine's reader keeps a stored `value` (not the save's range). */
+function engineReads(key: BillingDriftThresholdKey, value: number): boolean {
+	if (key === 'charge_match_similarity') return value > 0 && value <= 1;
+	return value >= 0;
 }
 
 /** The out-of-range fields, before a save is sent. */
