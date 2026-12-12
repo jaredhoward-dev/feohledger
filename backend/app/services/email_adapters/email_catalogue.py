@@ -139,8 +139,8 @@ _EN: dict[str, str] = {
         "it by contacting support at {support}, and check who generated a link code in "
         "Settings → Join a partner."
     ),
-    "notif.open_run.label": "Open payment runs",
-    "notif.open_run.text": "Open payment runs: {url}",
+    "notif.open_run.label": "Open payment run",
+    "notif.open_run.text": "Open the payment run: {url}",
     # Supplier-chat direct portal-link email (AP posted; supplier replies).
     "chat.portal_link.subject": "{org}: new message on invoice {ref}",
     "chat.portal_link.greeting": "Hi {name},",
@@ -252,8 +252,8 @@ _DE: dict[str, str] = {
         "Verknüpfung über den Support ({support}) lösen und prüfen Sie unter Einstellungen → "
         "Partner beitreten, wer einen Verknüpfungscode erstellt hat."
     ),
-    "notif.open_run.label": "Zahlungsläufe öffnen",
-    "notif.open_run.text": "Zahlungsläufe öffnen: {url}",
+    "notif.open_run.label": "Zahlungslauf öffnen",
+    "notif.open_run.text": "Zahlungslauf öffnen: {url}",
     "chat.portal_link.subject": "{org}: neue Nachricht zu Rechnung {ref}",
     "chat.portal_link.greeting": "Hallo {name},",
     "chat.portal_link.body": "{org} hat eine neue Nachricht zu Rechnung {ref} gepostet.",
@@ -376,8 +376,8 @@ _FR: dict[str, str] = {
         "détacher en contactant le support ({support}), et vérifiez qui a généré un code de "
         "liaison dans Paramètres → Rejoindre un partenaire."
     ),
-    "notif.open_run.label": "Ouvrir les lots de paiements",
-    "notif.open_run.text": "Ouvrir les lots de paiements : {url}",
+    "notif.open_run.label": "Ouvrir le lot de paiements",
+    "notif.open_run.text": "Ouvrir le lot de paiements : {url}",
     "chat.portal_link.subject": "{org} : nouveau message sur la facture {ref}",
     "chat.portal_link.greeting": "Bonjour {name},",
     "chat.portal_link.body": "{org} a publié un nouveau message sur la facture {ref}.",
@@ -499,8 +499,8 @@ _ES: dict[str, str] = {
         "esperaba, pida a soporte ({support}) que lo desvincule y revise quién generó un "
         "código de vinculación en Configuración → Unirse a un socio."
     ),
-    "notif.open_run.label": "Abrir lotes de pago",
-    "notif.open_run.text": "Abrir los lotes de pago: {url}",
+    "notif.open_run.label": "Abrir lote de pago",
+    "notif.open_run.text": "Abrir el lote de pago: {url}",
     "chat.portal_link.subject": "{org}: nuevo mensaje en la factura {ref}",
     "chat.portal_link.greeting": "Hola {name}:",
     "chat.portal_link.body": "{org} publicó un nuevo mensaje en la factura {ref}.",
@@ -619,8 +619,8 @@ _PT_BR: dict[str, str] = {
         "quem gerou um código de vínculo em Configurações → Entrar em um "
         "parceiro."
     ),
-    "notif.open_run.label": "Abrir lotes de pagamentos",
-    "notif.open_run.text": "Abrir os lotes de pagamentos: {url}",
+    "notif.open_run.label": "Abrir lote de pagamentos",
+    "notif.open_run.text": "Abrir o lote de pagamentos: {url}",
     "chat.portal_link.subject": "{org}: nova mensagem na fatura {ref}",
     "chat.portal_link.greeting": "Olá {name},",
     "chat.portal_link.body": "{org} publicou uma nova mensagem na fatura {ref}.",

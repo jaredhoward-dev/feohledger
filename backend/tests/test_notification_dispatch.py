@@ -674,4 +674,4 @@ async def test_a_payment_run_notice_emails_each_recipient_in_their_own_locale(mo
     to, subject, text = sent[0]
     assert to == "de@x.test"
     assert subject == f"Zahlungslauf {str(run_id)[:8]} wartet auf Ihre Freigabe"
-    assert f"Zahlungsläufe öffnen: https://acme.app.test/payments?tab=runs&run={run_id}" in text
+    assert f"Zahlungslauf öffnen: https://acme.app.test/payments?tab=runs&run={run_id}" in text
