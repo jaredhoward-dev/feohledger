@@ -523,28 +523,6 @@ export async function signOut(page: Page) {
 	await expect(page).toHaveURL(/\/login/);
 }
 
-/** Same-origin path `parkOutsideApp` serves itself; the app never sees it. */
-const PARKED_PATH = '/__e2e-parked';
-
-/**
- * Move `page` off the SPA onto an empty same-origin document, so no app code
- * is running while a spec makes the stored session go bad (tampers with
- * `auth_token`, or revokes the session from another device).
- *
- * Why: a signed-in app page keeps calling the API. Once its token is dead,
- * its next call 401s and `api.ts` hard-navigates to /login, and if that lands
- * while the spec's own `page.goto('/invoices')` is in flight, the browser
- * cancels the spec's navigation before it commits (`net::ERR_ABORTED`, main
- * after #867). Parked here, localStorage is still the app's origin, but
- * nothing can navigate behind the spec's back.
- */
-export async function parkOutsideApp(page: Page) {
-	await page.route(`**${PARKED_PATH}`, (route) =>
-		route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>parked</title>' })
-	);
-	await page.goto(PARKED_PATH);
-}
-
 /** Read the current worker's tenant slug. Falls back to `acme` outside a
  *  Playwright context (e.g. unit-test imports). Use in API-request blocks
  *  that need `X-Tenant-Slug` so a spec running in worker N targets e2eN
