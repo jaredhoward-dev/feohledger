@@ -283,6 +283,7 @@ export const messages = {
 	'refusal.paymentSettlementNotHeld': "Esta factura ya no está retenida, así que no hay nada que aceptar.",
 	'refusal.paymentRunNothingSettled': "Esta remesa no tiene pagos liquidados que sincronizar con el sistema contable.",
 	'refusal.paymentRunRemittanceTooLarge': "Esta remesa tiene demasiados pagos para una sola descarga (el límite es {limit}). Descargue el aviso de cada pago desde su fila.",
+	'refusal.paymentRunNoRemittance': "Esta remesa no tiene pagos enviados, así que todavía no hay avisos de remesa que descargar.",
 	'refusal.paymentRunNotRecordable': "Solo una remesa en borrador, o una cuyo archivo bancario se exportó, puede registrarse como pagada.",
 	'refusal.paymentRunNothingToRecord': "Esta remesa no tiene pagos pendientes de registrar.",
 	'refusal.nachaRunNotExportable': "Solo un lote en borrador puede exportarse como archivo bancario.",

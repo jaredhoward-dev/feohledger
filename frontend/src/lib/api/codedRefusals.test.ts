@@ -847,6 +847,7 @@ describe('the no-rail pilot refusals (issue #517)', () => {
 		['payment_run_not_recordable', 'refusal.paymentRunNotRecordable'],
 		['payment_run_nothing_to_record', 'refusal.paymentRunNothingToRecord'],
 		['payment_run_nothing_settled', 'refusal.paymentRunNothingSettled'],
+		['payment_run_no_remittance', 'refusal.paymentRunNoRemittance'],
 		['payment_settlement_not_completed', 'refusal.paymentSettlementNotCompleted'],
 		['payment_settlement_covered', 'refusal.paymentSettlementCovered'],
 		['payment_settlement_not_held', 'refusal.paymentSettlementNotHeld']

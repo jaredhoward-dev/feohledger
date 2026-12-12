@@ -283,6 +283,7 @@ export const messages = {
 	'refusal.paymentSettlementNotHeld': "Cette facture n'est plus retenue, il n'y a donc rien à accepter.",
 	'refusal.paymentRunNothingSettled': "Ce lot n'a aucun paiement réglé à synchroniser avec le système comptable.",
 	'refusal.paymentRunRemittanceTooLarge': "Ce lot contient trop de paiements pour un seul téléchargement (la limite est de {limit}). Téléchargez plutôt l'avis de chaque paiement depuis sa ligne.",
+	'refusal.paymentRunNoRemittance': "Ce lot n'a aucun paiement envoyé : il n'y a donc pas encore d'avis de paiement à télécharger.",
 	'refusal.paymentRunNotRecordable': "Seul un lot en brouillon, ou dont le fichier bancaire a été exporté, peut être enregistré comme payé.",
 	'refusal.paymentRunNothingToRecord': "Ce lot n'a plus de paiements à enregistrer.",
 	'refusal.nachaRunNotExportable': "Seul un lot en brouillon peut être exporté comme fichier bancaire.",

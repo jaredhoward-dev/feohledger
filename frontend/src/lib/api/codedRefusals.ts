@@ -666,6 +666,8 @@ const BUILDERS: Record<string, Builder> = {
 	payment_cfo_required: fixed('refusal.paymentCfoRequired'),
 	payment_run_nothing_to_retry: fixed('refusal.paymentRunNothingToRetry'),
 	payment_run_nothing_settled: fixed('refusal.paymentRunNothingSettled'),
+	// `api/payments.py::get_run_remittance` — nothing in the run was sent yet
+	payment_run_no_remittance: fixed('refusal.paymentRunNoRemittance'),
 	payment_run_remittance_too_large: remittanceTooLarge,
 	payment_run_not_recordable: fixed('refusal.paymentRunNotRecordable'),
 	payment_run_nothing_to_record: fixed('refusal.paymentRunNothingToRecord'),

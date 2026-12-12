@@ -283,6 +283,7 @@ export const messages = {
 	'refusal.paymentSettlementNotHeld': "この請求書は保留されていないため、受け入れるものはありません。",
 	'refusal.paymentRunNothingSettled': "このランには会計システムに同期する決済済みの支払いがありません。",
 	'refusal.paymentRunRemittanceTooLarge': "このランは支払いが多すぎるため、一度にダウンロードできません(上限 {limit} 件)。各支払いの行から送金通知を個別にダウンロードしてください。",
+	'refusal.paymentRunNoRemittance': "このランには送信済みの支払いがないため、ダウンロードできる送金通知はまだありません。",
 	'refusal.paymentRunNotRecordable': "支払済みとして記録できるのは、下書きのランか、銀行ファイルをエクスポートしたランだけです。",
 	'refusal.paymentRunNothingToRecord': "このランには記録する支払いが残っていません。",
 	'refusal.nachaRunNotExportable': "銀行ファイルとしてエクスポートできるのは、下書きのバッチだけです。",
