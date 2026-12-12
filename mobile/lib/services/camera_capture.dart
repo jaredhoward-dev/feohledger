@@ -1,4 +1,3 @@
-import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
@@ -9,7 +8,6 @@ import 'package:image_picker/image_picker.dart';
 import 'package:path/path.dart' as p;
 
 import 'package:feohledger_mobile/api/api_client.dart';
-import 'package:feohledger_mobile/config.dart';
 
 /// Camera capture and invoice upload service.
 class CameraCapture {
@@ -68,15 +66,8 @@ class CameraCapture {
 
   /// Upload an invoice file (image) to the backend.
   /// Returns the response data with invoice id, status, and message.
-  static Future<Map<String, dynamic>> uploadInvoice(File file) async {
-    final api = ApiClient();
-    final uri = Uri.parse('${AppConfig.apiUrl}/invoices/upload');
+  static Future<Map<String, dynamic>> uploadInvoice(File file) {
     final filename = p.basename(file.path);
-
-    debugPrint('[camera] Uploading $filename to $uri');
-
-    final request = http.MultipartRequest('POST', uri);
-    request.headers.addAll(api.authHeaders);
     // Determine MIME type from extension — image_picker often omits it
     final ext = p.extension(filename).toLowerCase();
     final contentType = switch (ext) {
@@ -89,32 +80,14 @@ class CameraCapture {
 
     debugPrint('[camera] File: $filename, content-type: $contentType');
 
-    request.files.add(
-      await http.MultipartFile.fromPath(
+    return ApiClient().postFile(
+      '/invoices/upload',
+      () => http.MultipartFile.fromPath(
         'file',
         file.path,
         filename: filename,
         contentType: contentType,
       ),
     );
-
-    final streamedResponse =
-        await request.send().timeout(const Duration(seconds: 30));
-    final response = await http.Response.fromStream(streamedResponse);
-
-    debugPrint('[camera] Upload response: ${response.statusCode}');
-
-    if (response.statusCode == 401) {
-      await api.clearSession();
-      throw ApiException(401, 'Unauthorized');
-    }
-    if (response.statusCode >= 400) {
-      throw ApiException(response.statusCode, response.body);
-    }
-
-    if (response.body.isNotEmpty) {
-      return jsonDecode(response.body) as Map<String, dynamic>;
-    }
-    return {};
   }
 }

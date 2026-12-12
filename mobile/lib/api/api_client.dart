@@ -153,28 +153,6 @@ class ApiClient {
   /// The one renewal in flight, if any.
   Future<void>? _renewal;
 
-  int _clockOffsetSeconds = 0;
-
-  /// The local clock the renewal reads. Replaceable through [debugConfigure]
-  /// so a test can age a token without waiting five real minutes.
-  static int _systemNowMs() => DateTime.now().millisecondsSinceEpoch;
-  int Function() _nowMs = _systemNowMs;
-
-  /// Local epoch ms the current token arrived (or was restored): its mint
-  /// time when it carries no `rat`.
-  int _tokenSeenAtMs = 0;
-
-  /// The token whose session the server refused to renew
-  /// (`session_renewal_refused`): it is left to expire, never asked again.
-  String? _refusedToken;
-
-  /// When the last renewal failed for another reason (the network, a 5xx),
-  /// or null; the next is sent no sooner than [renewalRetryAfter] later.
-  int? _lastRenewalFailureMs;
-
-  /// The one renewal in flight, if any.
-  Future<void>? _renewal;
-
   // Called on app start to restore session
   Future<void> init() async {
     _token = await _storage.read(key: _tokenKey);
@@ -233,10 +211,16 @@ class ApiClient {
   }
 
   /// Store the device credential a sign-in or a trade answered. Every
-  /// trade rotates it, so the one held is always the newest.
-  Future<void> setDeviceToken(String deviceToken) async {
+  /// trade rotates it, so the one held is always the newest. Null deletes it:
+  /// a sign-in that was granted none must not keep the credential of the
+  /// session before it, whose trade would answer with that session's token.
+  Future<void> setDeviceToken(String? deviceToken) async {
     _deviceToken = deviceToken;
-    await _storage.write(key: _deviceTokenKey, value: deviceToken);
+    if (deviceToken == null) {
+      await _storage.delete(key: _deviceTokenKey);
+    } else {
+      await _storage.write(key: _deviceTokenKey, value: deviceToken);
+    }
   }
 
   void _resetRenewal() {
@@ -841,6 +825,30 @@ class ApiClient {
       debugPrint('[API] POST $path FAILED: $e');
       rethrow;
     }
+  }
+
+  /// POST one file as `multipart/form-data`. [file] builds the part and is
+  /// called once per attempt: a multipart request can be sent only once, and
+  /// a device session's 401 is traded and sent again ([_send], decisions
+  /// §796), so an upload never signs the person out over an expired token.
+  Future<Map<String, dynamic>> postFile(
+    String path,
+    Future<http.MultipartFile> Function() file,
+  ) async {
+    final uri = _uri(path);
+    debugPrint('[API] POST(file) $uri');
+    final (response, sent) = await _send(() async {
+      final part = await file();
+      final request = http.MultipartRequest('POST', uri)
+        ..headers.addAll(authHeaders)
+        ..files.add(part);
+      final streamed = await _http
+          .send(request)
+          .timeout(const Duration(seconds: 30));
+      return http.Response.fromStream(streamed);
+    });
+    debugPrint('[API] POST(file) $path → ${response.statusCode}');
+    return _handleResponse(response, sent);
   }
 
   Future<Map<String, dynamic>> patch(

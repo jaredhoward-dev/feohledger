@@ -386,12 +386,15 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
   /// chosen in Settings.
   Future<void> _finishAuth(Map<String, dynamic> data) async {
     final api = ApiClient();
-    final deviceToken = data['device_token'];
-    if (deviceToken is String && deviceToken.isNotEmpty) {
-      await api.setDeviceToken(deviceToken);
-    }
+    final answered = data['device_token'];
+    final deviceToken = answered is String && answered.isNotEmpty
+        ? answered
+        : null;
+    // Always, also with none: a sign-in through the device-check lock finds
+    // the locked session's credential still stored.
+    await api.setDeviceToken(deviceToken);
     await api.setToken(data['access_token'] as String);
-    if (deviceToken is String && deviceToken.isNotEmpty) {
+    if (deviceToken != null) {
       await BiometricService.instance.enableByDefault();
     }
     await _loadUser();

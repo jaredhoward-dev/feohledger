@@ -145,7 +145,8 @@ def user_agent_digest(user_agent: str | None) -> str:
 # has passed. It names its session (user + JTI) and carries a random secret; the
 # server keeps only a keyed digest of the secret in the session's record, and
 # every trade rotates it. A secret that was already rotated away is the mark of
-# a copy: presented outside a short grace window, it ends the session.
+# a copy and ends the session, except the one the latest trade replaced, which
+# is a phone retrying an answer it never received (`redeem_device_secret`).
 #
 # The session itself is an ordinary tracked session — same JTI, same list
 # entry, same revocations — that lives up to `device_idle_seconds` between uses

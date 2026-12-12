@@ -3254,7 +3254,7 @@ async def trade_device_session(
     401 `Session has ended` for every credential that does not open a live
     session: malformed, unknown, revoked or logged out (blocklisted), not a
     device session, past its idle or absolute deadline, a deactivated account,
-    or a membership the workspace has ended. A secret already rotated away,
+    or a membership the workspace has ended. A secret
     already retired by an earlier rotation is a copy (`redeem_device_secret`):
     the session is ended (`auth.session.revoked`, reason `device_token_reused`)
     and the answer is the same 401. 503 when a renewal of the same session is

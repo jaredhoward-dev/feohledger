@@ -71,6 +71,19 @@ void main() {
       expect(ApiClient().hasToken, isTrue);
     });
 
+    test('granted no device session, drops the one before it', () async {
+      // What a sign-in through the device-check lock finds still stored.
+      ApiClient().debugConfigure(client: _happyClient(['ap_clerk']));
+      await ApiClient().setDeviceToken('fdv1.other.s0.secret');
+      final result = await store.login('demo@acme.com', 'demo', 'acme');
+      expect(result.isSuccess, isTrue);
+      expect(ApiClient().hasDeviceSession, isFalse);
+      expect(
+        await const FlutterSecureStorage().read(key: 'device_session_token'),
+        isNull,
+      );
+    });
+
     test('invalid credentials (4xx) surface a friendly error', () async {
       ApiClient().debugConfigure(
         client: MockClient((req) async => http.Response('bad creds', 401)),

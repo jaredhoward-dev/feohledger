@@ -6,6 +6,7 @@
 // trades for the device check, and a refused credential ends the session.
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 import 'dart:ui' show AppLifecycleState;
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
@@ -14,6 +15,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 
 import 'package:feohledger_mobile/api/api_client.dart';
+import 'package:feohledger_mobile/services/camera_capture.dart';
 
 String jwt(Map<String, Object?> payload) {
   String part(Object o) =>
@@ -122,6 +124,48 @@ void main() {
       hasLength(2),
     );
     expect(ApiClient().hasDeviceSession, isTrue);
+  });
+
+  group('an invoice upload', () {
+    late Directory dir;
+    late File photo;
+
+    setUp(() {
+      dir = Directory.systemTemp.createTempSync('feoh_upload');
+      photo = File('${dir.path}/bill.jpg')..writeAsStringSync('jpeg-bytes');
+    });
+    tearDown(() => dir.deleteSync(recursive: true));
+
+    List<http.Request> uploads() =>
+        requests.where((r) => r.url.path.endsWith('/invoices/upload')).toList();
+
+    test('with an expired token trades first, then uploads once', () async {
+      nowMs = aDayLater();
+      expect(await CameraCapture.uploadInvoice(photo), {'ok': true});
+      expect(trades(), hasLength(1));
+      expect(uploads(), hasLength(1));
+      expect(ApiClient().hasDeviceSession, isTrue);
+    });
+
+    test('answered 401 trades and sends the whole file again', () async {
+      expect(await CameraCapture.uploadInvoice(photo), {'ok': true});
+      expect(trades(), hasLength(1));
+      expect(uploads(), hasLength(2));
+      for (final upload in uploads()) {
+        expect(upload.body, contains('jpeg-bytes'));
+        expect(upload.body, contains('filename="bill.jpg"'));
+        expect(upload.headers['X-Tenant-Slug'], 'acme');
+      }
+    });
+
+    test('keeps the session when the trade gets no answer', () async {
+      onTrade = (_) async => json({'detail': 'busy'}, 503);
+      await expectLater(
+        CameraCapture.uploadInvoice(photo),
+        throwsA(isA<ApiException>()),
+      );
+      expect(ApiClient().hasDeviceSession, isTrue);
+    });
   });
 
   test('a refused credential ends the session', () async {
