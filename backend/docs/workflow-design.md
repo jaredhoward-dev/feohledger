@@ -461,7 +461,8 @@ one `exception.raised` webhook: the second waits for the first to commit, then
 finds its row. It runs after an approval that leaves the chain incomplete, after a
 recall (the recaller joins the implicated set) and in the sweep for an instance
 it cannot escalate; the sweep, which has released the instance's lock by then,
-takes the invoice's lock first and re-reads the invoice under it. The refused approver's 403 keeps its code
+takes the invoice's lock first, re-reads the invoice under it, and ends that
+transaction before the next instance whether or not it opened a row. The refused approver's 403 keeps its code
 `approval_segregation` and adds `params.chain_conflict:
 "approval_chain_segregation_conflict"` and `params.level`.
 

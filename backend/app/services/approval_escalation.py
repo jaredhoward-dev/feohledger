@@ -415,10 +415,19 @@ async def _escalate_tenant(
                             # can ever clear: say so on the queue, once
                             # (decisions §606). Read after the rollback, so the
                             # inspection-only chain above never persists.
+                            # Either way the transaction ends here: the
+                            # conflict check holds the invoice row lock
+                            # (decisions §805), and a dedupe hit (the steady
+                            # state of a stuck chain) left open would carry
+                            # it into the next instance's lock wait, holding
+                            # every approval, payment and ERP push on this
+                            # invoice until the tick ended.
                             if ineligible is not None and await _surface_conflict(
                                 db, instance_id, org_settings=org_settings
                             ):
                                 await db.commit()
+                            else:
+                                await db.rollback()
                             continue
                         if org_id is not None:
                             correlation_id = inst.correlation_id or uuid.uuid4()

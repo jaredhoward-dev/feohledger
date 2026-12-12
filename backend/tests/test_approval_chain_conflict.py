@@ -783,3 +783,71 @@ async def test_the_sweep_opens_the_conflict_once_under_the_invoice_lock(realdb):
             )
         )
     assert rows == 1
+
+
+async def test_a_dedupe_hit_releases_the_invoice_lock_before_the_next_instance(realdb):
+    """The conflict check locks the invoice. When it finds the row already open
+    (the steady state of a stuck chain) the sweep must end that transaction
+    before the next instance, or it holds invoice A while it waits for
+    instance B's lock, blocking every approval, payment and ERP push on A.
+
+    Two stranded chains, both already reported by a first pass. The test holds
+    the later instance's row lock, so the second pass stops on it; while it
+    waits, the earlier invoice must not be locked by the sweep."""
+    import asyncio
+    from datetime import UTC, datetime
+
+    from sqlalchemy import select, text
+
+    from app.models.workflow import WorkflowInstance
+    from app.services.approval_escalation import _escalate_tenant
+
+    info = realdb.info("a")
+    mk = realdb.sessionmaker("a")
+    first, second = sorted(
+        [await _seed_stranded_chain(realdb), await _seed_stranded_chain(realdb)],
+        key=lambda pair: pair[1],  # the sweep walks instances in id order
+    )
+    assert await _escalate_tenant(info.db_name, datetime.now(UTC), org_id=info.org_id) == (0, 0)
+
+    async def sweep_waiting_pid(probe):
+        return await probe.scalar(
+            text(
+                "SELECT pid FROM pg_stat_activity WHERE datname = current_database() "
+                "AND pid <> pg_backend_pid() AND wait_event_type = 'Lock' LIMIT 1"
+            )
+        )
+
+    async with mk() as holder, mk() as probe:
+        await holder.execute(
+            select(WorkflowInstance.id).where(WorkflowInstance.id == second[1]).with_for_update()
+        )
+        sweep = asyncio.create_task(
+            _escalate_tenant(info.db_name, datetime.now(UTC), org_id=info.org_id)
+        )
+        deadline = asyncio.get_running_loop().time() + 30
+        pid = None
+        while pid is None:
+            assert not sweep.done(), "the sweep never reached the held instance"
+            assert asyncio.get_running_loop().time() < deadline, "the sweep never waited"
+            pid = await sweep_waiting_pid(probe)
+            if pid is None:
+                await asyncio.sleep(0.05)
+        # The waiting sweep holds no lock on the invoices table at all, so the
+        # earlier invoice is free...
+        held = await probe.scalar(
+            text(
+                "SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation "
+                "WHERE l.pid = :pid AND c.relname = 'invoices'"
+            ),
+            {"pid": pid},
+        )
+        assert held == 0
+        # ...and another transaction can take it without waiting.
+        await probe.execute(text("SET LOCAL lock_timeout = '2s'"))
+        await probe.execute(
+            text("SELECT id FROM invoices WHERE id = :id FOR UPDATE"), {"id": first[0]}
+        )
+        await probe.rollback()
+        await holder.rollback()
+    assert await asyncio.wait_for(sweep, timeout=30) == (0, 0)
