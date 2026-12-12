@@ -41805,3 +41805,152 @@ here runs locally.
 take the slowest shard to the ~233 s mean. The first baseline is one run's
 timing, so a slow or flaky test in that run is in it. Refit from the JSON
 reports of a green run once they exist.
+
+## 782. A refused supplier session ends the way an employee's does: the shared `ApiError`, and back to the same portal page after sign-in (amends §780)
+
+**Decided** on a review finding against §780 · `frontend/src/lib/portalApi.ts` ·
+`frontend/src/lib/utils/postLoginRedirect.ts` (`portalLoginPath`) ·
+`frontend/src/lib/stores/portalSessionKeeper.svelte.ts` ·
+`frontend/src/routes/portal/+layout.svelte` ·
+`backend/docs/supplier-portal.md` § Frontend, `docs/authentication.md` § Session renewal
+
+**The problem.** §780 built the portal's session keeper over `portalApi`, but
+`portalApi` did not end a refused session the way `#lib/api.ts` does. A 401 on
+a request that carried the supplier's token cleared the token, set
+`window.location.href = '/portal/login'` and threw a bare `Error`. Two things
+followed. The keeper tells "the session is already over" from "this renewal
+failed, retry it" by `err instanceof ApiError && err.status === 401`, so a
+refused portal renewal read as a failure and raised the keeper's renew-error
+state over a session that was gone. And the bounce named no `next`, so a
+supplier whose session ended mid-page signed in again to the portal home, not
+to the page and filters they were on. The portal's own auth wall and the
+keeper already carried `next`; only the client's bounce dropped it.
+
+**Decision.** On a 401 to a request that carried the token, `portalApi`'s
+`request()` and `download()` both clear the token, send the browser to
+`portalLoginPath(location.pathname + location.search)`, and throw the shared
+`ApiError` with status 401 (built by `localizedApiError` from the response
+body, so a coded `detail` keeps its code), the shape the employee client throws.
+`portalLoginPath` moved from the keeper into `utils/postLoginRedirect.ts`, beside
+`safePortalNextPath` and `withPortalNext`, and is now the one builder of the
+portal sign-in path for all three places a supplier is sent there: the client's
+bounce, the keeper's own end of session, and the layout's auth wall. The
+destination goes through the existing portal validator on both ends: written by
+`portalLoginPath`, followed by the sign-in through `safePortalNextPath`. Only a
+same-origin path under `/portal`, never the portal sign-in itself, survives.
+An absolute URL, `//host`, a backslash anywhere, a `javascript:` URL or an
+employee page adds no `next`.
+
+A 401 on a request with no token (bad credentials at sign-in) is unchanged: no
+redirect, the refusal thrown for the page to state.
+
+**Why not a second validator for the portal.** `safePortalNextPath` already
+narrows `safeNextPath` to portal pages, and it is what the sign-in reads `next`
+through. A second check written for the bounce could drift from the one the
+sign-in applies, and the weaker of the two would decide.
+
+**Why not route the portal through `api.ts`'s `endSessionIfRejected`.** That hook
+is the employee surface's: it clears `auth_token`, revokes a token minted for
+another workspace through the employee logout, and goes to `/login`. The portal
+has its own token key, its own sign-in and no `token_tenant_mismatch` case to
+revoke. Sharing the error class and the `next` contract is what the keeper
+needs; sharing the side effects would mix the two surfaces' sessions, which
+`portalApi` exists to keep apart.
+
+**Not done.** The bounce is still a full-page `window.location.href`, as the
+employee client's is; moving either to client-side navigation is separate work.
+A 403 that ends a supplier session has no portal counterpart to
+`token_tenant_mismatch` today, so only 401 ends one.
+
+**Tests.** `frontend/src/lib/portalApi.test.ts` (new: `ApiError` 401 from a
+request and a download, `next` with the query kept, no `next` from the sign-in
+page, the real keeper reading a refused renewal as ended with no renew error,
+no redirect on a token-less 401; four of its six fail against the old client),
+`frontend/src/lib/utils/postLoginRedirect.test.ts` (`portalLoginPath`, and
+backslash and `javascript:` cases for `safePortalNextPath`), and the e2e case
+in `frontend/tests-e2e/portal/portal.spec.ts`: a session revoked on the server,
+a reload to `/portal/login?next=/portal/payments?status=paid`, and sign-in back
+to that page.
+
+## 783. An ended session bounces to sign-in with a client-side `goto`, once; the app forgets it on arrival and the next sign-in opens a fresh document (amends §288)
+
+**Decided** on the navigation abort #868 worked around · `frontend/src/lib/api.ts`
+(`endSessionIfRejected` → `bounceToLogin`) · `stores/auth.svelte.ts`
+(`forgetEndedSession`, `openApp`) · `routes/+layout.svelte` ·
+`routes/login/+page.svelte`, `routes/login/mfa/+page.svelte` ·
+`docs/authentication.md` § The bounce to sign-in is a client-side navigation
+
+**The problem.** §288 made a 403 `token_tenant_mismatch` end the session like
+a 401: token cleared, then `window.location.href = /login?…&next=…`. That
+document load is fired from whichever background call was refused (a poll, a
+page's own load, the session keeper's renewal), and a document load cancels
+any navigation the browser already has in flight. PR #868 met it on main:
+token-tampering's "non-JWT garbage" case failed with `net::ERR_ABORTED`
+because the signed-in dashboard's next call 401'd while the spec was loading
+`/invoices`, and the bounce cancelled that load. The fix there was in the
+specs (`parkOutsideApp()`, `waitUntil: 'commit'`). A real user hits the same
+race when they click a link as their session dies: the link is cancelled.
+
+**Decision.** The bounce is SvelteKit's `goto(path, { replace: true })`
+(SvelteKit 3 spells it `replace`; `replaceState` is the deprecated alias).
+A route change inside the running app never aborts a navigation it did not
+start.
+
+* **Once per ended session.** All in-flight calls of a dead session answer
+  401. Nothing starts while a bounce is in flight, or once the page is
+  `/login` itself; a refusal there has nowhere further to go and would only
+  nest `/login` in `next`. The steps under `/login` still bounce: an SSO
+  callback whose new token is refused must reach the form. A later session
+  that ends bounces again.
+* **`replace`**: Back no longer returns to the page the session died on. It
+  only bounced again. The token clear, `?next=` and `?reason=other_workspace`
+  are unchanged.
+* **Fallback**: `location.replace(path)` only when `goto` rejects. That means
+  no started router (a call before the app mounted) or a route chunk a newer
+  deploy removed. Nothing of the app is running to abort then, and the user
+  must still reach sign-in.
+
+A reload used to reset all app state as a side effect. Two pieces now do
+that work:
+
+* **`auth.forgetEndedSession()`**, called by the root layout whenever a
+  sign-in page shows with `loggedIn` set and no token stored. It resets the
+  account, `loggedIn` and `userStatus` and bumps `latestLoad`, so a `/me` in
+  flight cannot sign the page back in. The keeper and the notification poll
+  stop through their existing layout effects. It runs on arrival, not at the
+  bounce: until then the session's page may be held on screen by the
+  unsaved-changes guard, and signing out the store would unmount it and lose
+  the edits the guard is protecting.
+* **`auth.openApp(target)`**, the last step of the password and MFA sign-ins.
+  After a session ended in this document it uses `location.assign`; otherwise
+  `goto`. The list stores and caches (`adminStore`'s `rolesLoaded`, the
+  invoice list, notifications, memberships) still hold what the ended session
+  loaded. Whoever signs in next may be someone else on a shared machine, and
+  must neither see that data nor have a cache skip a load their own
+  permissions govern. Resetting each store by hand was rejected: every new
+  store would have to remember to join the list, and a missed one fails
+  silently. SSO already arrives in a fresh document from the IdP.
+
+**Behaviour changes.** (1) The bounce no longer cancels an in-flight
+navigation. (2) Back after a bounce skips the dead page. (3) A page with
+unsaved edits shows the app's unsaved-changes dialog in place of the
+browser's native leave prompt; Stay keeps the page as before. (4) A late 401
+arriving on `/login` no longer reloads the page with `/login` in `next`. (5)
+After a bounce, the sign-in that follows loads its destination as a new
+document.
+
+**Unchanged.** A deliberate Log out is still a document load. So is the
+session keeper's own idle or final expiry (`endHere`, §681): it is fired by the
+keeper's tick, not by a refused call, and stays a document load so unsaved
+edits get the browser's prompt. It can in principle cancel an in-flight
+navigation the same way, at the moment of expiry only. The supplier portal's
+client (`portalApi.ts`) keeps its own hard redirect.
+
+**Tests.** `src/lib/api/sessionBounce.test.ts`: one `goto` for concurrent
+401s, `next` kept, token and clock offset cleared, the other-workspace reason,
+none on `/login`, again for a later session, the `location.replace` fallback,
+and no bounce for an anonymous 401. `stores/auth.svelte.test.ts` covers
+`forgetEndedSession` and `openApp`. The three auth specs (token-tampering,
+signout, sessions) are back on Playwright's default `waitUntil`, and
+`parkOutsideApp()` is gone: the hard navigation it worked around no longer
+exists.
