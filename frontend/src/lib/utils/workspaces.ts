@@ -105,9 +105,18 @@ function record(value: unknown): Record<string, unknown> | null {
 		: null;
 }
 
+/**
+ * Control (Cc), format (Cf: direction overrides, zero-width joiners) and
+ * line / paragraph separator (Zl, Zp) characters: the ones the backend's
+ * workspace-name rule refuses (`services/workspace_names.py`, decisions §808).
+ * A name stored before that rule can still carry one, and a trailing U+202E
+ * would reverse the address printed after it, so each becomes a space.
+ */
+const HIDDEN_CHARACTERS = /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu;
+
 function name(value: unknown): string | null {
 	if (typeof value !== 'string') return null;
-	const text = value.trim();
+	const text = value.replace(HIDDEN_CHARACTERS, ' ').replace(/\s+/g, ' ').trim();
 	if (!text) return null;
 	return text.length > MAX_NAME_LENGTH ? `${text.slice(0, MAX_NAME_LENGTH - 1)}…` : text;
 }
