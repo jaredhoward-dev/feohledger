@@ -68,6 +68,7 @@ from app.models.data_subject_request import (
 from app.models.expense import Expense, ExpenseReport
 from app.models.invoice import Invoice
 from app.models.payment import Payment
+from app.models.pending_object_deletion import OWNER_EXPENSE, PendingObjectDeletion
 from app.models.positive_pay import PositivePayFile
 from app.models.supplier_chat import ChatAuthorRole, SupplierChatMessage, SupplierChatThread
 from app.models.vendor import Vendor
@@ -102,6 +103,9 @@ _RETAIN_REASON_SUPERSEDED = (
 _RETAIN_REASON_SUPERSEDED_RECEIPT = (
     "a receipt the expense line no longer names, kept as evidence a reviewer "
     "may have seen — retained on the same legal basis as the expense records"
+)
+_RETAIN_REASON_LINE_DELETED = (
+    "a receipt of an expense line since deleted, queued for removal from storage with the line"
 )
 _RETAIN_REASON_COMPANY_RECORD = (
     "company correspondence authored by an AP user, not the subject's own document"
@@ -220,12 +224,14 @@ async def _superseded_expense_receipts(
     expense_ids: list[uuid.UUID],
     organization_id: uuid.UUID,
     current_keys: set[str],
+    deleted_ids: frozenset[uuid.UUID] = frozenset(),
 ) -> list[SubjectDocument]:
     """The receipts a line no longer names but storage still holds: every
-    upload is kept when replaced (``api/expenses.upload_receipt``), and a
-    deleted line's receipt is not removed either. Only the upload's audit row
-    names them (``file_key``, and ``previous_file_key`` on a replacement), as
-    for a superseded invoice document. Retained, as a line's own receipt is."""
+    upload is kept when replaced (``api/expenses.upload_receipt``) while the
+    line exists, and a deleted line's receipts stay until the deletion outbox
+    empties its folder (``deleted_ids``, decisions §793). Only the upload's
+    audit row names them (``file_key``, and ``previous_file_key`` on a
+    replacement), as for a superseded invoice document."""
     if not expense_ids:
         return []
     rows = (
@@ -257,7 +263,11 @@ async def _superseded_expense_receipts(
                 disposition=RETAIN,
                 record_type="expense",
                 record_id=str(row.entity_id),
-                reason=_RETAIN_REASON_SUPERSEDED_RECEIPT,
+                reason=(
+                    _RETAIN_REASON_LINE_DELETED
+                    if row.entity_id in deleted_ids
+                    else _RETAIN_REASON_SUPERSEDED_RECEIPT
+                ),
             )
         )
     return docs
@@ -518,8 +528,10 @@ async def _collect_user(
 
     # The subject's lines: those on their reports, those they created (a line
     # on no report, or one detached from a rejected report), and any line they
-    # uploaded a receipt to, which also reaches a line since deleted, whose
-    # kept receipts only its audit rows still name.
+    # uploaded a receipt to, which also reaches a line since deleted whose
+    # folder is still on the deletion outbox: storage holds those receipts
+    # until the drain empties it, and only the audit rows name them. Once it
+    # has, nothing is held and nothing is listed (decisions §793).
     on_their_reports = (
         select(Expense.id)
         .join(ExpenseReport, Expense.report_id == ExpenseReport.id)
@@ -553,6 +565,30 @@ async def _collect_user(
         .scalars()
         .all()
     )
+    live_ids = {row.id for row in expense_rows}
+    others = set(uploaded_to) - live_ids
+    if others:
+        live_ids |= set(
+            (await tenant_db.execute(select(Expense.id).where(Expense.id.in_(others))))
+            .scalars()
+            .all()
+        )
+    gone = others - live_ids
+    pending_ids: set[uuid.UUID] = set()
+    if gone:
+        pending_ids = set(
+            (
+                await tenant_db.execute(
+                    select(PendingObjectDeletion.owner_id).where(
+                        PendingObjectDeletion.organization_id == organization_id,
+                        PendingObjectDeletion.owner_type == OWNER_EXPENSE,
+                        PendingObjectDeletion.owner_id.in_(gone),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
     receipt_rows = [row for row in expense_rows if row.receipt_file_key is not None]
     for row in receipt_rows:
         docs.append(
@@ -568,9 +604,10 @@ async def _collect_user(
     docs.extend(
         await _superseded_expense_receipts(
             tenant_db,
-            expense_ids=list({row.id for row in expense_rows} | set(uploaded_to)),
+            expense_ids=list(live_ids | pending_ids),
             organization_id=organization_id,
             current_keys={row.receipt_file_key for row in receipt_rows},
+            deleted_ids=frozenset(pending_ids),
         )
     )
 

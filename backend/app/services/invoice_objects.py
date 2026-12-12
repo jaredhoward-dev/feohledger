@@ -1,4 +1,5 @@
-"""A deleted invoice's documents leave object storage too (decisions §592).
+"""A deleted invoice's documents leave object storage too (decisions §592),
+and so do a deleted expense line's receipts (§793).
 
 **Where an invoice's objects live.** Every object an invoice owns sits under one
 of two folders, by construction of every key-writing site
@@ -16,13 +17,24 @@ Nothing else is keyed by an invoice id: contracts, expenses, tax forms, vendor
 statements and Positive Pay files have their own named segment and their own
 owning row. Extraction writes no object.
 
+**An expense line's receipts** sit under ``{org}/expenses/{expense}/``: one
+folder per upload (``storage.upload_expense_receipt``), every replaced upload
+kept beside the current one while the line exists (§652), and receipts written
+before the per-upload folder as ``{org}/expenses/{expense}/{name}``. The line's
+folder holds all of them, so :func:`queue_expense_objects` queues that one
+folder, owner type ``expense``, on the same outbox and the same drain. A line
+can only be deleted while it is loose or on an unlocked report
+(``api/expenses.delete_expense``), never once its claim is submitted, approved
+or reimbursed. The orphan scan below stays invoice-only.
+
 **Why folders, not keys.** The keys an invoice held are not all on its row: a
 superseded version is named only by an ``audit_log`` row, which in ``lambda``
 audit mode is not in the tenant database at all. A folder needs no row to be
 complete, and ``storage.delete_prefix`` already refuses the two arguments that
 would make it unbounded.
 
-**Three paths, one rule — delete only a folder no live invoice owns:**
+**Three paths, one rule — delete only a folder no live owner (invoice, or
+expense line) owns:**
 
 1. :func:`queue_invoice_objects` — called from ``_delete_invoice_cascade`` in
    the delete's own transaction. It writes one ``pending_object_deletions`` row
@@ -68,8 +80,13 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
 from app.database import in_dispatch_scope
+from app.models.expense import Expense
 from app.models.invoice import Invoice
-from app.models.pending_object_deletion import OWNER_INVOICE, PendingObjectDeletion
+from app.models.pending_object_deletion import (
+    OWNER_EXPENSE,
+    OWNER_INVOICE,
+    PendingObjectDeletion,
+)
 from app.services import storage
 from app.services.audit_dispatch import dispatch_audit
 from app.services.post_commit import enqueue_post_commit, is_post_commit_queued
@@ -131,6 +148,68 @@ def _invoice_id_of(organization_id: uuid.UUID, prefix: str) -> uuid.UUID | None:
         return None
 
 
+def expense_object_prefix(organization_id: uuid.UUID, expense_id: uuid.UUID) -> str:
+    """The folder holding every receipt an expense line owns (module docstring)."""
+    return f"{organization_id}/expenses/{expense_id}/"
+
+
+def _expense_id_of(organization_id: uuid.UUID, prefix: str) -> uuid.UUID | None:
+    """The expense line a folder belongs to: exactly ``{org}/expenses/{uuid}/``.
+    A per-upload folder, another organisation's prefix or a deeper path is not
+    an expense line's folder."""
+    head = f"{organization_id}/expenses/"
+    if not prefix.startswith(head) or not prefix.endswith("/"):
+        return None
+    rest = prefix[len(head) : -1]
+    if "/" in rest:
+        return None
+    try:
+        return uuid.UUID(rest)
+    except ValueError:
+        return None
+
+
+def _owner_of(organization_id: uuid.UUID, prefix: str) -> tuple[str, uuid.UUID] | None:
+    """``(owner_type, id)`` of a queued folder, or None when it is neither an
+    invoice's nor an expense line's folder (then nothing may delete it)."""
+    if (expense_id := _expense_id_of(organization_id, prefix)) is not None:
+        return OWNER_EXPENSE, expense_id
+    if (invoice_id := _invoice_id_of(organization_id, prefix)) is not None:
+        return OWNER_INVOICE, invoice_id
+    return None
+
+
+async def _owned_by_a_live_expense(db: AsyncSession, expense_id: uuid.UUID, prefix: str) -> bool:
+    """Does the line still exist, or does any line's receipt key sit inside the
+    folder? The second half is the same belt and braces as for an invoice."""
+    return bool(
+        (
+            await db.execute(
+                select(
+                    exists().where(
+                        or_(
+                            Expense.id == expense_id,
+                            Expense.receipt_file_key.startswith(prefix, autoescape=True),
+                        )
+                    )
+                )
+            )
+        ).scalar()
+    )
+
+
+async def _refuse(db: AsyncSession, organization_id: uuid.UUID, prefix: str) -> bool:
+    """True when the folder must not be emptied: not an owner folder, or its
+    owner is still live."""
+    owner = _owner_of(organization_id, prefix)
+    if owner is None:
+        return True
+    kind, owner_id = owner
+    if kind == OWNER_EXPENSE:
+        return await _owned_by_a_live_expense(db, owner_id, prefix)
+    return await _owned_by_a_live_invoice(db, owner_id, prefix)
+
+
 async def _owned_by_a_live_invoice(db: AsyncSession, invoice_id: uuid.UUID, prefix: str) -> bool:
     """Does any live invoice still own this folder?
 
@@ -186,14 +265,51 @@ async def queue_invoice_objects(db: AsyncSession, invoice_id: uuid.UUID) -> None
     ).scalar_one_or_none()
     if organization_id is None:
         return
+    await _queue(
+        db,
+        organization_id=organization_id,
+        owner_type=OWNER_INVOICE,
+        owner_id=invoice_id,
+        prefixes=invoice_object_prefixes(organization_id, invoice_id),
+    )
+
+
+async def queue_expense_objects(db: AsyncSession, expense_id: uuid.UUID) -> None:
+    """Queue an expense line's receipt folder for deletion once this transaction
+    commits — the current receipt, every replaced upload §652 kept, and a
+    legacy four-part key alike. Same contract as :func:`queue_invoice_objects`:
+    inside the delete's transaction, before the row goes."""
+    organization_id = (
+        await db.execute(select(Expense.organization_id).where(Expense.id == expense_id))
+    ).scalar_one_or_none()
+    if organization_id is None:
+        return
+    await _queue(
+        db,
+        organization_id=organization_id,
+        owner_type=OWNER_EXPENSE,
+        owner_id=expense_id,
+        prefixes=(expense_object_prefix(organization_id, expense_id),),
+    )
+
+
+async def _queue(
+    db: AsyncSession,
+    *,
+    organization_id: uuid.UUID,
+    owner_type: str,
+    owner_id: uuid.UUID,
+    prefixes: tuple[str, ...],
+) -> None:
+    """Write the outbox rows and join (or start) this transaction's ONE drain job."""
     rows = [
         PendingObjectDeletion(
             organization_id=organization_id,
             prefix=prefix,
-            owner_type=OWNER_INVOICE,
-            owner_id=invoice_id,
+            owner_type=owner_type,
+            owner_id=owner_id,
         )
-        for prefix in invoice_object_prefixes(organization_id, invoice_id)
+        for prefix in prefixes
     ]
     db.add_all(rows)
     await db.flush()
@@ -256,7 +372,11 @@ async def _purge_folder(
 
 
 async def _audit(
-    db: AsyncSession, organization_id: uuid.UUID, trigger: str, result: PurgeResult
+    db: AsyncSession,
+    organization_id: uuid.UUID,
+    trigger: str,
+    result: PurgeResult,
+    owner_type: str = OWNER_INVOICE,
 ) -> None:
     # One row per pass that removed, refused or retook something. An empty
     # folder emptied, or a storage failure (logged, and kept on the outbox row
@@ -270,14 +390,14 @@ async def _audit(
         db,
         correlation_id=uuid.uuid4(),
         organization_id=organization_id,
-        actor_id=None,  # the deleting user is on the `invoice.deleted` row
+        actor_id=None,  # the deleting user is on the `invoice.deleted` / `expense.deleted` row
         action=AUDIT_ACTION,
         entity_type="storage",
         entity_id=organization_id,
         details={
             # Counts only: a key's last segment is a user's filename.
             "trigger": trigger,
-            "owner_type": OWNER_INVOICE,
+            "owner_type": owner_type,
             "folders_purged": result.folders_purged,
             "objects_deleted": result.objects_deleted,
             "failed": result.failed,
@@ -305,6 +425,7 @@ class _Claim:
     row_id: uuid.UUID
     prefix: str
     refused: bool
+    owner_type: str | None
 
 
 async def _claim(
@@ -376,11 +497,18 @@ async def _claim(
             # emptied the folder and lost its audit row (finishing transaction
             # failed). This pass records the deletion in its place.
             result.reclaimed += 1
-        invoice_id = _invoice_id_of(organization_id, prefix)
-        refused = invoice_id is None or await _owned_by_a_live_invoice(db, invoice_id, prefix)
+        owner = _owner_of(organization_id, prefix)
+        refused = await _refuse(db, organization_id, prefix)
         if refused:
             result.refused += 1
-        claims.append(_Claim(row_id=row_id, prefix=prefix, refused=refused))
+        claims.append(
+            _Claim(
+                row_id=row_id,
+                prefix=prefix,
+                refused=refused,
+                owner_type=owner[0] if owner else None,
+            )
+        )
     if taken:
         await db.execute(
             update(PendingObjectDeletion)
@@ -467,7 +595,13 @@ async def drain_pending(
             .where(PendingObjectDeletion.id.in_(failed))
             .values(last_error="storage_error")
         )
-    await _audit(db, organization_id, "invoice_deleted" if row_ids else "retry", result)
+    # One owner kind per pass in practice (a delete request deletes one kind);
+    # a retry pass over both kinds says so rather than naming one. A pass that
+    # claimed only unparseable rows keeps the historical "invoice" label.
+    kinds = {c.owner_type for c in claims if c.owner_type is not None}
+    owner_type = kinds.pop() if len(kinds) == 1 else ("mixed" if kinds else OWNER_INVOICE)
+    trigger = f"{owner_type}_deleted" if row_ids else "retry"
+    await _audit(db, organization_id, trigger, result, owner_type)
     if own_transactions:
         await db.commit()
     return result

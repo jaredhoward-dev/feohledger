@@ -112,6 +112,7 @@ from app.services.expense_preapproval_cover import (
 )
 from app.services.fx_adapters import UnknownFxProviderError, get_fx_adapter
 from app.services.gl_chart import resolve_gl_account_id
+from app.services.invoice_objects import queue_expense_objects
 from app.services.provider_credentials import org_adapter_config
 from app.services.storage import (
     delete_file,
@@ -931,9 +932,17 @@ async def upload_receipt(
     # The new object sits in its own upload folder, so nothing the row names
     # has been touched yet. A refusal here removes the NEW object — the
     # original receipt is the approver's evidence and stays exactly as it was.
+    # A line deleted while its upload was in flight is a 404 inside this
+    # `try`, so the just-written object is discarded: the delete already
+    # queued the line's folder and its drain may have run (decisions §793).
+    gone = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Expense not found")
     try:
-        await db.refresh(expense)
-        locked_report_id = expense.report_id
+        current = (
+            await db.execute(select(Expense.report_id).where(Expense.id == expense.id))
+        ).one_or_none()
+        if current is None:
+            raise gone
+        locked_report_id = current.report_id
         if locked_report_id:
             # Report first, then the line: the order attach / PATCH lock in.
             await _get_report_or_404(db, locked_report_id, for_update=True)
@@ -948,7 +957,9 @@ async def upload_receipt(
                 .with_for_update()
                 .execution_options(populate_existing=True)
             )
-        ).scalar_one()
+        ).scalar_one_or_none()
+        if expense is None:
+            raise gone
         if expense.report_id != locked_report_id:
             # The line moved between the unlocked read and its lock. Locking
             # its new report now would take report-after-line, the reverse of
@@ -1462,6 +1473,13 @@ async def delete_expense(
         entity_id=expense.id,
         details={"amount": str(expense.amount)},
     )
+    # The line's receipts go with it: its whole folder (the current upload, the
+    # replaced ones §652 kept while the line could still be reviewed, a legacy
+    # four-part key) is queued on the deletion outbox and emptied only after
+    # this transaction commits (decisions §793). Reaching here means the line is
+    # loose or on an unlocked report, so no submitted, approved or reimbursed
+    # claim's evidence is ever queued.
+    await queue_expense_objects(db, expense.id)
     await db.delete(expense)
     await db.flush()
     if owning_report:

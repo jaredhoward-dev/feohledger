@@ -66,6 +66,26 @@ def test_only_invoice_shaped_folders_under_the_org_parse():
     assert parse(org, f"{org}/not-a-uuid/") is None
 
 
+def test_only_an_expense_lines_own_folder_parses_as_one():
+    """Deleting a line queues ``{org}/expenses/{line}/`` (decisions §793). A
+    per-upload folder, the expenses root, another org's folder or a non-uuid is
+    no line's folder, so no queued row naming one may be emptied."""
+    org, eid = uuid.uuid4(), uuid.uuid4()
+    assert invoice_objects.expense_object_prefix(org, eid) == f"{org}/expenses/{eid}/"
+    parse = invoice_objects._expense_id_of
+    assert parse(org, f"{org}/expenses/{eid}/") == eid
+    assert parse(org, f"{org}/expenses/") is None
+    assert parse(org, f"{org}/expenses/{eid}/{uuid.uuid4().hex}/") is None
+    assert parse(org, f"{uuid.uuid4()}/expenses/{eid}/") is None
+    assert parse(org, f"{org}/expenses/not-a-uuid/") is None
+    assert parse(org, f"{org}/expenses/{eid}") is None
+    # The two shapes never overlap: an expense folder is not an invoice folder.
+    assert invoice_objects._invoice_id_of(org, f"{org}/expenses/{eid}/") is None
+    assert invoice_objects._owner_of(org, f"{org}/expenses/{eid}/") == ("expense", eid)
+    assert invoice_objects._owner_of(org, f"{org}/{eid}/") == ("invoice", eid)
+    assert invoice_objects._owner_of(org, f"{org}/contracts/{eid}/") is None
+
+
 # ---------------------------------------------------------------------------
 # Real database.
 # ---------------------------------------------------------------------------
@@ -279,6 +299,50 @@ async def test_a_folder_holding_a_live_invoices_document_is_refused(realdb, monk
         result = await invoice_objects.drain_pending(db, organization_id=org_id, limit=10)
         await db.commit()
     assert calls == [] and result.refused == 1
+
+
+@pytest.mark.asyncio
+async def test_a_queued_folder_a_live_expense_line_still_owns_is_refused(realdb, monkeypatch):
+    """Fail closed for receipts too: a row naming a live line's folder, or a
+    folder holding a live line's receipt key, is dropped and nothing is
+    deleted; a deleted line's folder goes."""
+    from app.models.expense import Expense
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    live, gone, borrowed = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    async with mk() as s:
+        s.add(
+            Expense(
+                id=live,
+                organization_id=org_id,
+                expense_date=datetime(2026, 6, 1, tzinfo=UTC).date(),
+                amount=Decimal("1.00"),
+                receipt_file_key=f"{org_id}/expenses/{borrowed}/{uuid.uuid4().hex}/r.pdf",
+            )
+        )
+        for owner in (live, borrowed, gone):
+            s.add(
+                PendingObjectDeletion(
+                    organization_id=org_id,
+                    prefix=invoice_objects.expense_object_prefix(org_id, owner),
+                    owner_type="expense",
+                    owner_id=owner,
+                )
+            )
+        await s.commit()
+    calls = _record_deletes(monkeypatch)
+
+    async with mk() as db:
+        result = await invoice_objects.drain_pending(db, organization_id=org_id, limit=10)
+        await db.commit()
+
+    assert calls == [invoice_objects.expense_object_prefix(org_id, gone)]
+    assert result.refused == 2 and result.folders_purged == 1
+    assert await _pending(mk) == []
+    (audit,) = await _purge_audits(mk)
+    assert audit.details["owner_type"] == "expense"
+    assert audit.details["trigger"] == "retry"
 
 
 @pytest.mark.asyncio

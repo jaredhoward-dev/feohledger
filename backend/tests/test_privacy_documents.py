@@ -34,7 +34,7 @@ from app.models.positive_pay import PositivePayFile
 from app.models.supplier_chat import ChatAuthorRole, SupplierChatMessage, SupplierChatThread
 from app.models.vendor import Vendor
 from app.models.vendor_statement_recon import VendorStatementReconciliation
-from app.services import privacy_documents, storage
+from app.services import invoice_objects, privacy_documents, storage
 from app.services.privacy_documents import (
     DELETE,
     RETAIN,
@@ -550,14 +550,16 @@ async def test_a_superseded_invoice_document_is_listed_and_retained(realdb):
     assert not any(k.endswith("foreign.pdf") for k in by_key)
 
 
-async def test_a_replaced_expense_receipt_is_listed_and_retained(realdb):
+async def test_a_replaced_expense_receipt_is_listed_and_retained(realdb, monkeypatch):
     """A receipt replacement KEEPS the old upload (it may be what a rejecting
     reviewer saw) and names it only on the `expense.receipt_uploaded` audit
     row. The user leg reads those rows, so the export lists every upload and
     erasure leaves them all: on a line still on the subject's report, on one
     detached from it (no report join reaches it), and on a line since deleted
-    (only its audit rows remain). A key outside the line's own receipt prefix
-    is never taken from an audit row."""
+    while its folder is still on the deletion outbox (only its audit rows name
+    those receipts). Once the outbox empties that folder nothing is held, so
+    nothing is listed (decisions §793). A key outside the line's own receipt
+    prefix is never taken from an audit row."""
     from app.models.data_subject_request import SUBJECT_USER
     from app.models.workflow import AuditLog
     from app.services.post_commit import drain_post_commit
@@ -589,9 +591,16 @@ async def test_a_replaced_expense_receipt_is_listed_and_retained(realdb):
         kept += await _upload_twice(c, deleted)
         r = await c.patch(f"/api/expenses/{detached}", json={"report_id": None})
         assert r.status_code == 200, r.text
-        r = await c.delete(f"/api/expenses/{deleted}")
-        assert r.status_code in (200, 204), r.text
-    await drain_post_commit()
+
+        # Storage down at the delete: the line's folder stays on the outbox.
+        async def _storage_down(prefix):
+            raise ConnectionError("storage down")
+
+        with monkeypatch.context() as m:
+            m.setattr(storage, "delete_prefix", _storage_down)
+            r = await c.delete(f"/api/expenses/{deleted}")
+            assert r.status_code in (200, 204), r.text
+            await drain_post_commit()
 
     async with tenant_mk() as s:
         s.add(
@@ -621,3 +630,21 @@ async def test_a_replaced_expense_receipt_is_listed_and_retained(realdb):
         assert doc.disposition == RETAIN
         assert doc.reason
     assert {by_key[k].record_id for k in kept[4:]} == {deleted}
+    assert {by_key[k].reason for k in kept[4:]} == {privacy_documents._RETAIN_REASON_LINE_DELETED}
+    assert privacy_documents._RETAIN_REASON_LINE_DELETED not in {by_key[k].reason for k in kept[:4]}
+
+    # The retry empties the folder: those receipts are no longer held or listed.
+    async with tenant_mk() as s:
+        drained = await invoice_objects.drain_pending(s, organization_id=org_id)
+        await s.commit()
+    assert drained.folders_purged == 1
+    assert await storage.newest_object_time(f"{org_id}/expenses/{deleted}/") is None
+    async with tenant_mk() as s:
+        docs = await collect_subject_documents(
+            subject_type=SUBJECT_USER,
+            subject_id=uuid.UUID(user_id),
+            organization_id=org_id,
+            tenant_db=s,
+        )
+    listed = {d.file_key for d in docs if d.kind == privacy_documents.KIND_EXPENSE_RECEIPT}
+    assert listed == set(kept[:4])
