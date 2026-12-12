@@ -17,7 +17,8 @@ const sections: GuideSection[] = [
 					'**Duplicates.** Another invoice from the same vendor with the same invoice number is flagged, even if the number is written differently (INV-001 and INV 1 count as the same). A separate check spots near-identical documents, such as a resent invoice with one field changed, including across your entities.',
 					'**Suspicious patterns.** Round amounts, unusually short payment terms, a large first invoice from a newly added vendor, an amount far above the vendor\'s normal range, a personal email address, and a remit-to address that differs from the vendor\'s last paid invoice. Your admin can tune or switch off the individual rules.',
 					'**Split invoices.** Approval limits are checked against the invoice plus the same vendor\'s other recent invoices (the last 7 days unless changed). Splitting one large bill into several small ones does not get it under the CFO threshold.',
-					'**Line totals.** If the line items openly disagree with the invoice total, that is flagged. The total is never quietly recalculated from the lines, because the total is what gets paid and what was approved.'
+					'**Line totals.** If the line items openly disagree with the invoice total, that is flagged. The total is never quietly recalculated from the lines, because the total is what gets paid and what was approved.',
+					'**Vendor billing drift.** A charge line the vendor never billed on an earlier approved invoice, a fee that went up since the last one, a late fee when the previous invoice was paid on time, and a charge the linked contract does not list. These are warnings only: they block no payment, but an invoice carrying one is sent to a person rather than approved automatically. Your admin can switch each one off under {ui:org.section.fraud}, {ui:org.fraud.billingDrift}.'
 				]
 			},
 			{

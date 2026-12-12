@@ -5,11 +5,13 @@ the tenant DB; the tenant is resolved from the `X-Tenant-Slug` header, same
 as every other tenant-scoped route.
 """
 
+import hmac
 import logging
 import time
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
+from typing import NoReturn
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
@@ -22,6 +24,8 @@ from app.api.refusals import (
     MFA_CODE_INVALID_DETAIL,
     MFA_EMAIL_CODE_INVALID_DETAIL,
     MFA_UNAVAILABLE_AUDIT_REASON,
+    SESSION_RENEWAL_REFUSED,
+    SESSION_RENEWAL_REFUSED_MESSAGE,
     coded_refusal,
     password_refusal,
     totp_store_available,
@@ -38,6 +42,7 @@ from app.schemas.auth import (
     ResetPasswordCheckResponse,
     ResetPasswordRequest,
     ResetPasswordResponse,
+    SessionRenewResponse,
 )
 from app.schemas.portal import (
     PortalChangePasswordRequest,
@@ -73,10 +78,15 @@ from app.services.rate_limit import (
     resolve_client_ip,
 )
 from app.services.session_management import (
+    describe_user_agent,
     end_session,
+    logout_blocklist_ttl,
+    record_renewal,
     register_session,
+    renewable_session,
     revoke_other_sessions,
     revoke_user_sessions,
+    user_agent_digest,
 )
 from app.tenant import get_tenant, get_tenant_db, get_tenant_slug
 from app.utils.detached_tasks import spawn_detached
@@ -347,8 +357,10 @@ async def portal_logout(authorization: str = Header()):
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid token")
     jti = payload.get("jti")
     if jti:
-        exp = payload.get("exp", 0)
-        ttl = max(int(exp - time.time()), 1)
+        # To the session's absolute deadline, not the presented token's `exp`:
+        # a renewal re-mints the same JTI (decisions §780), exactly as the
+        # employee logout does (`session_management.logout_blocklist_ttl`).
+        ttl = logout_blocklist_ttl(payload)
         try:
             vu_id = uuid.UUID(payload["sub"])
         except (KeyError, ValueError, TypeError):
@@ -358,6 +370,183 @@ async def portal_logout(authorization: str = Header()):
             # Blocklist AND drop it from the tracking set, so a signed-out
             # session can't linger in the supplier's session list.
             await end_session(vu_id, jti, ttl)
+
+
+# ---------------------------------------------------------------------------
+# Session renewal — the employee rules, on the portal (decisions §681, §780)
+#
+# A supplier's access token lives one idle window like an employee's, and until
+# §780 nothing renewed it: a supplier keying a long submission was signed out
+# mid-form. The portal tracks its sessions in the same Redis keyspace as the
+# employee surface (`_mint_portal_session`), so the renewal is the same two
+# helpers — `renewable_session` / `record_renewal` — under the same rules: the
+# same idle window and absolute limit (`sxp`, fixed at sign-in), the same JTI
+# re-minted, the same client check, the same 403 code, and no more than a
+# sign-in would grant now. What differs is only what a portal sign-in decides on:
+# the supplier's own second factor (`portal_login`), since the portal has no
+# SSO and no org-wide MFA requirement.
+# ---------------------------------------------------------------------------
+
+#: Renewals per supplier account per minute, charged only to a request from the
+#: session's own client; and refused attempts per client IP per minute. The
+#: same budgets as the employee route (`api/auth`), for the same reasons.
+PORTAL_SESSION_RENEW_RATE_LIMIT_PER_MINUTE = 12
+PORTAL_SESSION_RENEW_REFUSED_RATE_LIMIT_PER_MINUTE = 12
+
+
+def _session_ended() -> HTTPException:
+    return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has ended")
+
+
+async def _meter_refused_renewal(request: Request) -> None:
+    """Charge a refused renewal to the caller's IP (429 past the budget)."""
+    await check_rate_limit(
+        "portal_auth_session_renew_refused",
+        request,
+        limit=PORTAL_SESSION_RENEW_REFUSED_RATE_LIMIT_PER_MINUTE,
+        window_seconds=60,
+    )
+
+
+def _portal_renewal_refusal(vu: VendorUser, method: str | None) -> str | None:
+    """Why today's portal sign-in rules would not grant this session, or ``None``.
+
+    ``method`` is the sign-in method `_mint_portal_session` recorded:
+    `password`, or `mfa` for a session that completed a second factor. Any
+    other value, an unrecorded one included, reads as a bare password, the
+    most restricted case (fail closed).
+
+    A password-only session is refused once a sign-in would demand a second
+    factor — exactly the test `portal_login` applies: the platform switch is on
+    and this supplier has a verified factor. A session that completed the
+    factor renews. The portal has no SSO and no org-wide MFA rule, so those two
+    employee checks have no portal counterpart (decisions §780).
+    """
+    if method != "mfa" and settings.mfa_enabled and vu.mfa_enabled and vu.mfa_secret:
+        return "second_factor_required"
+    return None
+
+
+async def _refuse_portal_renewal(request: Request, vu: VendorUser, reason: str) -> NoReturn:
+    """Audit a refused renewal, then answer 403 `session_renewal_refused` — the
+    same code the employee route answers, so one keeper reads both. IP and the
+    coarse device label only — never a token or the raw User-Agent."""
+    if vu.organization_id:
+        await dispatch_auth_audit(
+            organization_id=vu.organization_id,
+            actor_id=vu.id,
+            action="portal.session.renewal_refused",
+            entity_id=vu.id,
+            details={
+                "reason": reason,
+                "ip": resolve_client_ip(request),
+                "device": describe_user_agent(request.headers.get("user-agent")),
+            },
+        )
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail=coded_refusal(
+            SESSION_RENEWAL_REFUSED, SESSION_RENEWAL_REFUSED_MESSAGE, reason=reason
+        ),
+    )
+
+
+@router.post("/session/renew", response_model=SessionRenewResponse)
+async def portal_renew_session(
+    request: Request,
+    vu: VendorUser = Depends(get_current_vendor_user),
+    tenant: Organization = Depends(get_tenant),
+):
+    """Extend the supplier's own session by one idle window, within its limit
+    (decisions §780; the employee twin is `api/auth.renew_session`, §681).
+
+    The tenant is resolved exactly as on every other portal route
+    (`get_current_vendor_user` → `get_tenant`, the `X-Tenant-Slug` header, and
+    the supplier's recorded `organization_id` must be that tenant's), and only
+    a `typ=vendor` token resolves here; an employee token is a 401 before this
+    runs, as a vendor token is on `/api/auth/session/renew`.
+
+    401 when there is no session to extend: a token with no JTI, a token
+    whose `ven` is not this
+    supplier's vendor, a session no longer tracked (logged out, revoked,
+    evicted), or one past its absolute deadline. 403 `session_renewal_refused`
+    from any client other than the one the session signed in from
+    (`client_changed` / `client_unverifiable`), or when today's sign-in rules
+    would not grant it (`_portal_renewal_refusal`); the current token stays
+    valid until its own `exp`.
+
+    The renewed token names the same supplier (`sub`), vendor (`ven`), type and
+    session (`jti`, `sxp`): a renewal widens nothing. Behind the Privacy
+    acknowledgement gate like every ordinary portal route.
+    """
+    jti = getattr(vu, "session_jti", None)
+    claims = getattr(vu, "session_claims", None) or {}
+    # A token minted before vendor tokens carried `sxp` still renews, exactly as
+    # on the employee route: `renewable_session` takes the deadline from the
+    # session recorded at sign-in, so the claim only ever lowers it. Refusing
+    # such a token with a 401 would make `portalApi` sign a supplier out
+    # mid-form at their first renewal after the deploy.
+    if not jti or claims.get("ven") != str(vu.vendor_id):
+        await _meter_refused_renewal(request)
+        raise _session_ended()
+    session = await renewable_session(vu.id, jti, claims.get("sxp"))
+    now = int(time.time())
+    if session is None or now >= session.session_expires_at:
+        await _meter_refused_renewal(request)
+        raise _session_ended()
+    user_agent = request.headers.get("user-agent")
+    if session.ua_digest is None:
+        await _meter_refused_renewal(request)
+        await _refuse_portal_renewal(request, vu, "client_unverifiable")
+    if not hmac.compare_digest(session.ua_digest, user_agent_digest(user_agent)):
+        await _meter_refused_renewal(request)
+        await _refuse_portal_renewal(request, vu, "client_changed")
+    # From here the caller is the session's own client: charge the account,
+    # scoped by tenant as every portal bucket is.
+    await check_rate_limit(
+        "portal_auth_session_renew",
+        limit=PORTAL_SESSION_RENEW_RATE_LIMIT_PER_MINUTE,
+        window_seconds=60,
+        subject=f"{tenant.id}:{vu.id}",
+    )
+    refusal = _portal_renewal_refusal(vu, session.method)
+    if refusal is not None:
+        await _refuse_portal_renewal(request, vu, refusal)
+    expires_at = min(
+        now + int(settings.access_token_expire_minutes * 60), session.session_expires_at
+    )
+    # Recorded BEFORE the token is handed out, and only while the session is
+    # still tracked: a revocation that won the race leaves nothing to renew.
+    ip = resolve_client_ip(request)
+    if not await record_renewal(
+        vu.id,
+        jti,
+        expires_at=expires_at,
+        session_expires_at=session.session_expires_at,
+        ip=ip,
+        user_agent=user_agent,
+    ):
+        raise _session_ended()
+    if vu.organization_id:
+        await dispatch_auth_audit(
+            organization_id=vu.organization_id,
+            actor_id=vu.id,
+            action="portal.session.renewed",
+            entity_id=vu.id,
+            details={"ip": ip, "device": describe_user_agent(user_agent)},
+        )
+    token = create_vendor_access_token(
+        vu.id,
+        vu.vendor_id,
+        jti=jti,
+        session_expires_at=session.session_expires_at,
+        issued_at=now,
+    )
+    return SessionRenewResponse(
+        access_token=token,
+        expires_at=datetime.fromtimestamp(expires_at, tz=UTC),
+        session_expires_at=datetime.fromtimestamp(session.session_expires_at, tz=UTC),
+    )
 
 
 async def _portal_me_response(

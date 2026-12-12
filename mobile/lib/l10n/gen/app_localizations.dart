@@ -804,6 +804,18 @@ abstract class AppLocalizations {
   /// **'Cancelled'**
   String get paymentStatusCancelled;
 
+  /// No description provided for @paymentStatusSubmitted.
+  ///
+  /// In en, this message translates to:
+  /// **'Submitted'**
+  String get paymentStatusSubmitted;
+
+  /// No description provided for @paymentStatusVoided.
+  ///
+  /// In en, this message translates to:
+  /// **'Voided'**
+  String get paymentStatusVoided;
+
   /// No description provided for @approvalsAllCaughtUp.
   ///
   /// In en, this message translates to:
@@ -1320,13 +1332,13 @@ abstract class AppLocalizations {
   /// Coded refusal `invoice_not_recallable` on recalling an approval.
   ///
   /// In en, this message translates to:
-  /// **'Only an approved invoice, or one whose ERP push failed after approval, can have its approval recalled.'**
+  /// **'Only an approved invoice, or one whose accounting system push failed after approval, can have its approval recalled.'**
   String get codedRefusalInvoiceNotRecallable;
 
-  /// Coded refusal `invoice_recall_in_erp`: the ERP may hold the bill.
+  /// Coded refusal `invoice_recall_in_erp`: the accounting system may hold the bill.
   ///
   /// In en, this message translates to:
-  /// **'The ERP may already hold a bill for this invoice, and a bill there can be paid there. Void that bill first, from this invoice or in the ERP; then its approval can be recalled.'**
+  /// **'The accounting system may already hold a bill for this invoice, and a bill there can be paid there. Void that bill first, from this invoice or in the accounting system; then its approval can be recalled.'**
   String get codedRefusalInvoiceRecallInErp;
 
   /// Coded refusal `invoice_recall_claimed` with claim `payment`.
@@ -1365,10 +1377,10 @@ abstract class AppLocalizations {
   /// **'This invoice is an inter-company mirror: its figures are copied from the originating invoice under the other entity. Delete this mirror and correct the original invoice, then route it again.'**
   String get codedRefusalRecallIsMirror;
 
-  /// Coded refusal `erp_void_in_progress`: resolving or dismissing the duplicate / fraud flag a void of the invoice's ERP bill was started from, while that void is calling the ERP.
+  /// Coded refusal `erp_void_in_progress`: resolving or dismissing the duplicate / fraud flag a void of the invoice's accounting system bill was started from, while that void is calling the accounting system.
   ///
   /// In en, this message translates to:
-  /// **'This bill is being voided in the ERP right now. Wait a few minutes, then check again.'**
+  /// **'This bill is being voided in the accounting system right now. Wait a few minutes, then check again.'**
   String get codedRefusalErpVoidInProgress;
 
   /// Coded refusal `partner_capability_required`: an admin of a workspace without partner access opened a Partner Admin action.
@@ -1452,7 +1464,7 @@ abstract class AppLocalizations {
   /// Body of the bulk-delete confirmation dialog.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, one {Permanently delete {count} selected invoice?} other {Permanently delete {count} selected invoices?}} Invoices already paid or sent to the ERP are skipped.'**
+  /// **'{count, plural, one {Permanently delete {count} selected invoice?} other {Permanently delete {count} selected invoices?}} Invoices already paid or sent to the accounting system are skipped.'**
   String invoicesBulkDeleteBody(int count);
 
   /// Snackbar after a bulk delete.
@@ -1548,7 +1560,7 @@ abstract class AppLocalizations {
   /// No description provided for @invoiceStatusPending.
   ///
   /// In en, this message translates to:
-  /// **'Pending'**
+  /// **'Extracting'**
   String get invoiceStatusPending;
 
   /// No description provided for @invoiceStatusReadyForReview.
@@ -1572,19 +1584,19 @@ abstract class AppLocalizations {
   /// No description provided for @invoiceStatusSendingToErp.
   ///
   /// In en, this message translates to:
-  /// **'Sending to ERP'**
+  /// **'Sending to accounting system'**
   String get invoiceStatusSendingToErp;
 
   /// No description provided for @invoiceStatusSentToErp.
   ///
   /// In en, this message translates to:
-  /// **'Sent to ERP'**
+  /// **'Sent to accounting system'**
   String get invoiceStatusSentToErp;
 
   /// No description provided for @invoiceStatusPostedInErp.
   ///
   /// In en, this message translates to:
-  /// **'Posted in ERP'**
+  /// **'Posted in accounting system'**
   String get invoiceStatusPostedInErp;
 
   /// No description provided for @invoiceStatusPaymentScheduled.
@@ -1854,13 +1866,13 @@ abstract class AppLocalizations {
   /// No description provided for @erpStatusTitle.
   ///
   /// In en, this message translates to:
-  /// **'ERP Status'**
+  /// **'Accounting system status'**
   String get erpStatusTitle;
 
   /// No description provided for @erpStatusReference.
   ///
   /// In en, this message translates to:
-  /// **'ERP Reference'**
+  /// **'Accounting system reference'**
   String get erpStatusReference;
 
   /// No description provided for @erpStatusDocumentId.
@@ -1881,7 +1893,7 @@ abstract class AppLocalizations {
   /// **'Last update'**
   String get erpStatusLastUpdate;
 
-  /// ERP panel last-update value: the audit action and who performed it.
+  /// Accounting system panel last-update value: the audit action and who performed it.
   ///
   /// In en, this message translates to:
   /// **'{action} by {actor}'**
@@ -1896,7 +1908,7 @@ abstract class AppLocalizations {
   /// No description provided for @erpStatusOpensInErp.
   ///
   /// In en, this message translates to:
-  /// **'opens the bill in the ERP'**
+  /// **'opens the bill in the accounting system'**
   String get erpStatusOpensInErp;
 
   /// No description provided for @externalLinkOpenFailed.
@@ -2106,7 +2118,7 @@ abstract class AppLocalizations {
   /// No description provided for @payQueueBlockedErpVoidInProgress.
   ///
   /// In en, this message translates to:
-  /// **'Its bill is being voided in the ERP right now — wait for the void to finish'**
+  /// **'Its bill is being voided in the accounting system right now — wait for the void to finish'**
   String get payQueueBlockedErpVoidInProgress;
 
   /// No description provided for @payQueueBlockedGeneric.
@@ -3522,7 +3534,7 @@ abstract class AppLocalizations {
   /// **'Description'**
   String get exceptionDetailSectionDescription;
 
-  /// An ERP PO sync re-check no longer finds this hold (decisions §323); the sync never clears it, so a person may now.
+  /// An accounting system PO sync re-check no longer finds this hold (decisions §323); the sync never clears it, so a person may now.
   ///
   /// In en, this message translates to:
   /// **'PO {po} changed in {erp} on {date}, and a re-check now matches. Review it to clear the hold.'**
@@ -3561,13 +3573,13 @@ abstract class AppLocalizations {
   /// No description provided for @erpRefusalNotConnected.
   ///
   /// In en, this message translates to:
-  /// **'The ERP isn\'t connected, or its connection has expired. An administrator can reconnect it under Organization, then retry.'**
+  /// **'The accounting system isn\'t connected, or its connection has expired. An administrator can reconnect it under Organization, then retry.'**
   String get erpRefusalNotConnected;
 
   /// No description provided for @erpRefusalInvoiceDueBeforeDate.
   ///
   /// In en, this message translates to:
-  /// **'This invoice is due before its invoice date, which the ERP rejects. Correct the dates, then retry.'**
+  /// **'This invoice is due before its invoice date, which the accounting system rejects. Correct the dates, then retry.'**
   String get erpRefusalInvoiceDueBeforeDate;
 
   /// No description provided for @erpRefusalAmountMismatch.
@@ -3819,13 +3831,13 @@ abstract class AppLocalizations {
   /// No description provided for @erpRefusalCredentialsUnavailable.
   ///
   /// In en, this message translates to:
-  /// **'The ERP credentials couldn\'t be opened just now. Retry in a few minutes; if it keeps failing, tell an administrator.'**
+  /// **'The accounting system credentials couldn\'t be opened just now. Retry in a few minutes; if it keeps failing, tell an administrator.'**
   String get erpRefusalCredentialsUnavailable;
 
   /// No description provided for @erpRefusalCredentialSuspended.
   ///
   /// In en, this message translates to:
-  /// **'The ERP credentials are paused because the person who last set them can no longer vouch for them, so nothing was sent. The workspace\'s owner or one of its own admins confirms them on Suspended settings, then retry.'**
+  /// **'The accounting system credentials are paused because the person who last set them can no longer vouch for them, so nothing was sent. The workspace\'s owner or one of its own admins confirms them on Suspended settings, then retry.'**
   String get erpRefusalCredentialSuspended;
 
   /// No description provided for @erpRefusalPeriodClosed.
@@ -3867,7 +3879,7 @@ abstract class AppLocalizations {
   /// No description provided for @erpRefusalPaymentAccountNotMapped.
   ///
   /// In en, this message translates to:
-  /// **'{provider} was not told about this payment: no account to record it from is set. Choose the bill-payment account under Organization → ERP integration, then retry the payment sync.'**
+  /// **'{provider} was not told about this payment: no account to record it from is set. Choose the bill-payment account under Organization → accounting system integration, then retry the payment sync.'**
   String erpRefusalPaymentAccountNotMapped(String provider);
 
   /// No description provided for @erpRefusalBillNotInErp.
@@ -3903,67 +3915,67 @@ abstract class AppLocalizations {
   /// No description provided for @erpRefusalExceptionBlocksExport.
   ///
   /// In en, this message translates to:
-  /// **'This invoice has an open {type} exception. Resolve or dismiss it in Exceptions, then send it to the ERP.'**
+  /// **'This invoice has an open {type} exception. Resolve or dismiss it in Exceptions, then send it to the accounting system.'**
   String erpRefusalExceptionBlocksExport(String type);
 
   /// No description provided for @erpRefusalExceptionBlocksExportPossiblyPosted.
   ///
   /// In en, this message translates to:
-  /// **'This invoice has an open {type} exception, and an earlier attempt may already have created the bill in the ERP. Check the ERP before anyone pays it, then resolve or dismiss the exception in Exceptions.'**
+  /// **'This invoice has an open {type} exception, and an earlier attempt may already have created the bill in the accounting system. Check the accounting system before anyone pays it, then resolve or dismiss the exception in Exceptions.'**
   String erpRefusalExceptionBlocksExportPossiblyPosted(String type);
 
   /// No description provided for @erpRefusalPaymentBlocksExport.
   ///
   /// In en, this message translates to:
-  /// **'FeohLedger is already paying this invoice: it has a live payment. Cancel its payment run or void the payment before sending the invoice to the ERP.'**
+  /// **'FeohLedger is already paying this invoice: it has a live payment. Cancel its payment run or void the payment before sending the invoice to the accounting system.'**
   String get erpRefusalPaymentBlocksExport;
 
   /// No description provided for @erpRefusalPaymentBlocksExportPossiblyPosted.
   ///
   /// In en, this message translates to:
-  /// **'FeohLedger is already paying this invoice, and an earlier attempt may already have created the bill in the ERP. Check the ERP and make sure nobody pays the bill there as well.'**
+  /// **'FeohLedger is already paying this invoice, and an earlier attempt may already have created the bill in the accounting system. Check the accounting system and make sure nobody pays the bill there as well.'**
   String get erpRefusalPaymentBlocksExportPossiblyPosted;
 
   /// No description provided for @erpRefusalVendorBlocked.
   ///
   /// In en, this message translates to:
-  /// **'This invoice\'s vendor is blocked from payment. Unblock the vendor before sending the invoice to the ERP.'**
+  /// **'This invoice\'s vendor is blocked from payment. Unblock the vendor before sending the invoice to the accounting system.'**
   String get erpRefusalVendorBlocked;
 
   /// No description provided for @erpRefusalVendorSanctionsMatch.
   ///
   /// In en, this message translates to:
-  /// **'This invoice\'s vendor matched a sanctions list. Review the vendor\'s screening before sending the invoice to the ERP.'**
+  /// **'This invoice\'s vendor matched a sanctions list. Review the vendor\'s screening before sending the invoice to the accounting system.'**
   String get erpRefusalVendorSanctionsMatch;
 
   /// No description provided for @erpRefusalVendorSanctionsReview.
   ///
   /// In en, this message translates to:
-  /// **'This invoice\'s vendor is held for sanctions screening review. Re-screen the vendor once the review is done, then send the invoice to the ERP.'**
+  /// **'This invoice\'s vendor is held for sanctions screening review. Re-screen the vendor once the review is done, then send the invoice to the accounting system.'**
   String get erpRefusalVendorSanctionsReview;
 
   /// No description provided for @erpRefusalVendorRejected.
   ///
   /// In en, this message translates to:
-  /// **'This invoice\'s vendor has been rejected. Link the invoice to the correct vendor before sending it to the ERP.'**
+  /// **'This invoice\'s vendor has been rejected. Link the invoice to the correct vendor before sending it to the accounting system.'**
   String get erpRefusalVendorRejected;
 
   /// No description provided for @erpRefusalVendorStatusUnknown.
   ///
   /// In en, this message translates to:
-  /// **'This invoice\'s vendor has a status that cannot be sent to the ERP. Set the vendor to active before sending the invoice to the ERP.'**
+  /// **'This invoice\'s vendor has a status that cannot be sent to the accounting system. Set the vendor to active before sending the invoice to the accounting system.'**
   String get erpRefusalVendorStatusUnknown;
 
   /// No description provided for @erpRefusalVendorHoldPossiblyPosted.
   ///
   /// In en, this message translates to:
-  /// **'An earlier attempt may already have created the bill in the ERP; check there before anyone pays it.'**
+  /// **'An earlier attempt may already have created the bill in the accounting system; check there before anyone pays it.'**
   String get erpRefusalVendorHoldPossiblyPosted;
 
   /// No description provided for @erpRefusalCurrencyBlocksExport.
   ///
   /// In en, this message translates to:
-  /// **'This invoice has no valid currency. Set its currency before sending it to the ERP.'**
+  /// **'This invoice has no valid currency. Set its currency before sending it to the accounting system.'**
   String get erpRefusalCurrencyBlocksExport;
 
   /// No description provided for @erpRefusalRetriesExhausted.
@@ -3975,19 +3987,19 @@ abstract class AppLocalizations {
   /// No description provided for @erpRefusalPushInterrupted.
   ///
   /// In en, this message translates to:
-  /// **'This push was interrupted and never finished. It is too old (or older than the current ERP connection) to send again without someone checking. Make sure the bill isn\'t already in the ERP, then retry.'**
+  /// **'This push was interrupted and never finished. It is too old (or older than the current accounting system connection) to send again without someone checking. Make sure the bill isn\'t already in the accounting system, then retry.'**
   String get erpRefusalPushInterrupted;
 
   /// No description provided for @erpRefusalCardBlocksExport.
   ///
   /// In en, this message translates to:
-  /// **'A virtual card has been issued to pay this invoice. Cancel the card before sending the invoice to the ERP.'**
+  /// **'A virtual card has been issued to pay this invoice. Cancel the card before sending the invoice to the accounting system.'**
   String get erpRefusalCardBlocksExport;
 
   /// No description provided for @erpRefusalCardBlocksExportPossiblyPosted.
   ///
   /// In en, this message translates to:
-  /// **'A virtual card has been issued to pay this invoice, and an earlier attempt may already have created the bill in the ERP. Check the ERP and make sure nobody pays the bill there as well.'**
+  /// **'A virtual card has been issued to pay this invoice, and an earlier attempt may already have created the bill in the accounting system. Check the accounting system and make sure nobody pays the bill there as well.'**
   String get erpRefusalCardBlocksExportPossiblyPosted;
 
   /// The exception type named by the erpRefusalExceptionBlocksExport sentences.
@@ -4002,13 +4014,13 @@ abstract class AppLocalizations {
   /// **'Fraud Flag'**
   String get erpRefusalTypeFraudFlag;
 
-  /// The card for a payment the ERP reported that FeohLedger could not record (erp_report kind paid_not_recorded, decisions §319).
+  /// The card for a payment the accounting system reported that FeohLedger could not record (erp_report kind paid_not_recorded, decisions §319).
   ///
   /// In en, this message translates to:
   /// **'Payment reported by {erp}'**
   String exceptionDetailErpPaymentTitle(String erp);
 
-  /// The cash the ERP states was paid, in the currency it stated (decisions §386, §413).
+  /// The cash the accounting system states was paid, in the currency it stated (decisions §386, §413).
   ///
   /// In en, this message translates to:
   /// **'Amount {erp} reports paid'**
@@ -4026,7 +4038,7 @@ abstract class AppLocalizations {
   /// **'Reference'**
   String get exceptionDetailErpPaymentReference;
 
-  /// A coded ERP refusal this build has no sentence for (a newer backend). Never shows the raw code.
+  /// A coded accounting system refusal this build has no sentence for (a newer backend). Never shows the raw code.
   ///
   /// In en, this message translates to:
   /// **'This was refused in {erp} for a reason this version of the app can\'t describe. Update the app, or check the record in {erp}.'**
@@ -4047,7 +4059,7 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDetailYourErp.
   ///
   /// In en, this message translates to:
-  /// **'your ERP'**
+  /// **'your accounting system'**
   String get exceptionDetailYourErp;
 
   /// No description provided for @exceptionDetailSectionInvoice.
@@ -5112,13 +5124,13 @@ abstract class AppLocalizations {
   /// No description provided for @invoiceWarningPoNotIssued.
   ///
   /// In en, this message translates to:
-  /// **'PO {poNumber} is not approved in the ERP yet — the invoice was not matched against it'**
+  /// **'PO {poNumber} is not approved in the accounting system yet — the invoice was not matched against it'**
   String invoiceWarningPoNotIssued(String poNumber);
 
   /// No description provided for @invoiceWarningPoTotalUnverifiable.
   ///
   /// In en, this message translates to:
-  /// **'The total of PO {poNumber} could not be confirmed from the ERP on its last sync — the amounts were not compared'**
+  /// **'The total of PO {poNumber} could not be confirmed from the accounting system on its last sync — the amounts were not compared'**
   String invoiceWarningPoTotalUnverifiable(String poNumber);
 
   /// No description provided for @invoiceWarningPoPartialReceipt.
@@ -5421,13 +5433,13 @@ abstract class AppLocalizations {
   /// No description provided for @invoicePoMatchIssuePoNotIssued.
   ///
   /// In en, this message translates to:
-  /// **'PO not approved in the ERP yet — amounts not compared'**
+  /// **'PO not approved in the accounting system yet — amounts not compared'**
   String get invoicePoMatchIssuePoNotIssued;
 
   /// No description provided for @invoicePoMatchIssuePoTotalUnverifiable.
   ///
   /// In en, this message translates to:
-  /// **'PO total not confirmed by the ERP on its last sync — amounts not compared'**
+  /// **'PO total not confirmed by the accounting system on its last sync — amounts not compared'**
   String get invoicePoMatchIssuePoTotalUnverifiable;
 
   /// No description provided for @invoicePoMatchIssueAmountMismatch.
@@ -5533,127 +5545,127 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedBlockingExceptionUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because another exception on this invoice is blocking payment. Clear that exception and FeohLedger records the payment automatically.'**
+  /// **'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because another exception on this invoice is blocking payment. Clear that exception and FeohLedger records the payment automatically.'**
   String get exceptionDescriptionErpPaidUnrecordedBlockingExceptionUnnamed;
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedInRun.
   ///
   /// In en, this message translates to:
-  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is also in a FeohLedger payment run, so the supplier could be paid twice. Take it out of the run or cancel the run, then record the ERP\'s payment from this exception.'**
+  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is also in a FeohLedger payment run, so the supplier could be paid twice. Take it out of the run or cancel the run, then record the accounting system\'s payment from this exception.'**
   String exceptionDescriptionErpPaidUnrecordedInRun(String erp);
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedInRunUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is also in a FeohLedger payment run, so the supplier could be paid twice. Take it out of the run or cancel the run, then record the ERP\'s payment from this exception.'**
+  /// **'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is also in a FeohLedger payment run, so the supplier could be paid twice. Take it out of the run or cancel the run, then record the accounting system\'s payment from this exception.'**
   String get exceptionDescriptionErpPaidUnrecordedInRunUnnamed;
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedPaymentLive.
   ///
   /// In en, this message translates to:
-  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger has its own payment in progress for this invoice, so the supplier could be paid twice. Void that payment if the ERP\'s payment is the real one, then record the ERP\'s payment from this exception.'**
+  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger has its own payment in progress for this invoice, so the supplier could be paid twice. Void that payment if the accounting system\'s payment is the real one, then record the accounting system\'s payment from this exception.'**
   String exceptionDescriptionErpPaidUnrecordedPaymentLive(String erp);
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedPaymentLiveUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger has its own payment in progress for this invoice, so the supplier could be paid twice. Void that payment if the ERP\'s payment is the real one, then record the ERP\'s payment from this exception.'**
+  /// **'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger has its own payment in progress for this invoice, so the supplier could be paid twice. Void that payment if the accounting system\'s payment is the real one, then record the accounting system\'s payment from this exception.'**
   String get exceptionDescriptionErpPaidUnrecordedPaymentLiveUnnamed;
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedCardLive.
   ///
   /// In en, this message translates to:
-  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because a virtual card is still live for this invoice, so the supplier could be paid twice. Cancel the card, then record the ERP\'s payment from this exception.'**
+  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because a virtual card is still live for this invoice, so the supplier could be paid twice. Cancel the card, then record the accounting system\'s payment from this exception.'**
   String exceptionDescriptionErpPaidUnrecordedCardLive(String erp);
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedCardLiveUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because a virtual card is still live for this invoice, so the supplier could be paid twice. Cancel the card, then record the ERP\'s payment from this exception.'**
+  /// **'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because a virtual card is still live for this invoice, so the supplier could be paid twice. Cancel the card, then record the accounting system\'s payment from this exception.'**
   String get exceptionDescriptionErpPaidUnrecordedCardLiveUnnamed;
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedCreditConflict.
   ///
   /// In en, this message translates to:
-  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because an applied credit memo no longer matches this invoice\'s supplier or currency, so the amount owed can\'t be stated. Correct the credit memo, then record the ERP\'s payment from this exception.'**
+  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because an applied credit memo no longer matches this invoice\'s supplier or currency, so the amount owed can\'t be stated. Correct the credit memo, then record the accounting system\'s payment from this exception.'**
   String exceptionDescriptionErpPaidUnrecordedCreditConflict(String erp);
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedCreditConflictUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because an applied credit memo no longer matches this invoice\'s supplier or currency, so the amount owed can\'t be stated. Correct the credit memo, then record the ERP\'s payment from this exception.'**
+  /// **'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because an applied credit memo no longer matches this invoice\'s supplier or currency, so the amount owed can\'t be stated. Correct the credit memo, then record the accounting system\'s payment from this exception.'**
   String get exceptionDescriptionErpPaidUnrecordedCreditConflictUnnamed;
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedNothingToPay.
   ///
   /// In en, this message translates to:
-  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because credit memos already cover the whole invoice, so there is no payment to record. Check the bill in the ERP, then resolve this exception.'**
+  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because credit memos already cover the whole invoice, so there is no payment to record. Check the bill in the accounting system, then resolve this exception.'**
   String exceptionDescriptionErpPaidUnrecordedNothingToPay(String erp);
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedNothingToPayUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because credit memos already cover the whole invoice, so there is no payment to record. Check the bill in the ERP, then resolve this exception.'**
+  /// **'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because credit memos already cover the whole invoice, so there is no payment to record. Check the bill in the accounting system, then resolve this exception.'**
   String get exceptionDescriptionErpPaidUnrecordedNothingToPayUnnamed;
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedNotPayable.
   ///
   /// In en, this message translates to:
-  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is not at a status that can be marked paid. Check the invoice, then record the ERP\'s payment from this exception or resolve it.'**
+  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is not at a status that can be marked paid. Check the invoice, then record the accounting system\'s payment from this exception or resolve it.'**
   String exceptionDescriptionErpPaidUnrecordedNotPayable(String erp);
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedNotPayableUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is not at a status that can be marked paid. Check the invoice, then record the ERP\'s payment from this exception or resolve it.'**
+  /// **'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is not at a status that can be marked paid. Check the invoice, then record the accounting system\'s payment from this exception or resolve it.'**
   String get exceptionDescriptionErpPaidUnrecordedNotPayableUnnamed;
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedAmountMismatch.
   ///
   /// In en, this message translates to:
-  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because the amount it shows paid is not what this invoice owes in FeohLedger, after credit memos and any early-payment discount. Check the bill and the invoice, correct the one that is wrong, then record the ERP\'s payment from this exception or resolve it.'**
+  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because the amount it shows paid is not what this invoice owes in FeohLedger, after credit memos and any early-payment discount. Check the bill and the invoice, correct the one that is wrong, then record the accounting system\'s payment from this exception or resolve it.'**
   String exceptionDescriptionErpPaidUnrecordedAmountMismatch(String erp);
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedAmountMismatchUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because the amount it shows paid is not what this invoice owes in FeohLedger, after credit memos and any early-payment discount. Check the bill and the invoice, correct the one that is wrong, then record the ERP\'s payment from this exception or resolve it.'**
+  /// **'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because the amount it shows paid is not what this invoice owes in FeohLedger, after credit memos and any early-payment discount. Check the bill and the invoice, correct the one that is wrong, then record the accounting system\'s payment from this exception or resolve it.'**
   String get exceptionDescriptionErpPaidUnrecordedAmountMismatchUnnamed;
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedOther.
   ///
   /// In en, this message translates to:
-  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger refused to record it. Check the invoice, then record the ERP\'s payment from this exception or resolve it.'**
+  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger refused to record it. Check the invoice, then record the accounting system\'s payment from this exception or resolve it.'**
   String exceptionDescriptionErpPaidUnrecordedOther(String erp);
 
   /// No description provided for @exceptionDescriptionErpPaidUnrecordedOtherUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger refused to record it. Check the invoice, then record the ERP\'s payment from this exception or resolve it.'**
+  /// **'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger refused to record it. Check the invoice, then record the accounting system\'s payment from this exception or resolve it.'**
   String get exceptionDescriptionErpPaidUnrecordedOtherUnnamed;
 
   /// No description provided for @exceptionDescriptionErpPaidWithdrawn.
   ///
   /// In en, this message translates to:
-  /// **'{erp} reported this bill paid, but no longer shows it paid. FeohLedger did not record that payment. Check the bill in the ERP: if it is still owed, resolve this exception and pay it as usual.'**
+  /// **'{erp} reported this bill paid, but no longer shows it paid. FeohLedger did not record that payment. Check the bill in the accounting system: if it is still owed, resolve this exception and pay it as usual.'**
   String exceptionDescriptionErpPaidWithdrawn(String erp);
 
   /// No description provided for @exceptionDescriptionErpPaidWithdrawnUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP reported this bill paid, but no longer shows it paid. FeohLedger did not record that payment. Check the bill in the ERP: if it is still owed, resolve this exception and pay it as usual.'**
+  /// **'Your accounting system reported this bill paid, but no longer shows it paid. FeohLedger did not record that payment. Check the bill in the accounting system: if it is still owed, resolve this exception and pay it as usual.'**
   String get exceptionDescriptionErpPaidWithdrawnUnnamed;
 
   /// No description provided for @exceptionDescriptionErpPaidRetryFailed.
   ///
   /// In en, this message translates to:
-  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment automatically. Check the details, then record the ERP\'s payment from this exception.'**
+  /// **'{erp} reports this bill paid, but FeohLedger couldn\'t record that payment automatically. Check the details, then record the accounting system\'s payment from this exception.'**
   String exceptionDescriptionErpPaidRetryFailed(String erp);
 
   /// No description provided for @exceptionDescriptionErpPaidRetryFailedUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment automatically. Check the details, then record the ERP\'s payment from this exception.'**
+  /// **'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment automatically. Check the details, then record the accounting system\'s payment from this exception.'**
   String get exceptionDescriptionErpPaidRetryFailedUnnamed;
 
   /// No description provided for @exceptionDescriptionErpSettledShort.
@@ -5665,7 +5677,7 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionErpSettledShortUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP reports this bill paid, but FeohLedger\'s own payment for it settled for less than AP authorized, so the invoice is held at Payment scheduled. Open the payment and either accept the settled amount or void the payment.'**
+  /// **'Your accounting system reports this bill paid, but FeohLedger\'s own payment for it settled for less than AP authorized, so the invoice is held at Payment scheduled. Open the payment and either accept the settled amount or void the payment.'**
   String get exceptionDescriptionErpSettledShortUnnamed;
 
   /// No description provided for @exceptionDescriptionErpVoidedAfterPost.
@@ -5677,7 +5689,7 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionErpVoidedAfterPostUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP reports this bill voided or cancelled, but FeohLedger had already sent it on for payment, so it was not cancelled here. Check whether a payment is on its way to the supplier, and stop or recover it if the bill is really void.'**
+  /// **'Your accounting system reports this bill voided or cancelled, but FeohLedger had already sent it on for payment, so it was not cancelled here. Check whether a payment is on its way to the supplier, and stop or recover it if the bill is really void.'**
   String get exceptionDescriptionErpVoidedAfterPostUnnamed;
 
   /// No description provided for @exceptionDescriptionErpVoidOutcomeUnknown.
@@ -5689,7 +5701,7 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionErpVoidOutcomeUnknownUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.'**
+  /// **'Your accounting system may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.'**
   String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed;
 
   /// No description provided for @exceptionDescriptionErpVoidOrphanedOutcomeUnknown.
@@ -5701,109 +5713,109 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.'**
+  /// **'Your accounting system may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.'**
   String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed;
 
   /// No description provided for @exceptionDescriptionErpCreditSettlement.
   ///
   /// In en, this message translates to:
-  /// **'The ERP shows this bill settled, at least in part by a vendor credit applied there. FeohLedger will not pay it until someone confirms what is still owed.'**
+  /// **'The accounting system shows this bill settled, at least in part by a vendor credit applied there. FeohLedger will not pay it until someone confirms what is still owed.'**
   String get exceptionDescriptionErpCreditSettlement;
 
   /// No description provided for @exceptionDescriptionErpSettledNoPayment.
   ///
   /// In en, this message translates to:
-  /// **'The ERP shows nothing owing on this bill, but no payment against it: a credit was applied or the balance written off there. FeohLedger will not pay it until someone confirms what is still owed.'**
+  /// **'The accounting system shows nothing owing on this bill, but no payment against it: a credit was applied or the balance written off there. FeohLedger will not pay it until someone confirms what is still owed.'**
   String get exceptionDescriptionErpSettledNoPayment;
 
   /// No description provided for @exceptionDescriptionErpPaidWhileScheduled.
   ///
   /// In en, this message translates to:
-  /// **'The ERP shows this bill paid by a payment FeohLedger did not make, while a FeohLedger payment is scheduled for it. Stop or void one of them before both reach the supplier.'**
+  /// **'The accounting system shows this bill paid by a payment FeohLedger did not make, while a FeohLedger payment is scheduled for it. Stop or void one of them before both reach the supplier.'**
   String get exceptionDescriptionErpPaidWhileScheduled;
 
   /// No description provided for @exceptionDescriptionErpPaidWhilePaymentInFlight.
   ///
   /// In en, this message translates to:
-  /// **'The ERP shows this bill paid while FeohLedger\'s payment for it has not completed. Confirm whether that entry is FeohLedger\'s payment or a second one before voiding anything.'**
+  /// **'The accounting system shows this bill paid while FeohLedger\'s payment for it has not completed. Confirm whether that entry is FeohLedger\'s payment or a second one before voiding anything.'**
   String get exceptionDescriptionErpPaidWhilePaymentInFlight;
 
   /// No description provided for @exceptionDescriptionErpPaidTwice.
   ///
   /// In en, this message translates to:
-  /// **'FeohLedger paid this invoice, and the ERP shows the bill also paid by a payment FeohLedger did not make — the supplier may have been paid twice. Recover one of the payments.'**
+  /// **'FeohLedger paid this invoice, and the accounting system shows the bill also paid by a payment FeohLedger did not make — the supplier may have been paid twice. Recover one of the payments.'**
   String get exceptionDescriptionErpPaidTwice;
 
   /// No description provided for @exceptionDescriptionErpPartlyPaidOutside.
   ///
   /// In en, this message translates to:
-  /// **'The ERP shows part of this bill paid or credited outside FeohLedger; a FeohLedger payment for the full amount would overpay it. Reconcile what is still owed before paying.'**
+  /// **'The accounting system shows part of this bill paid or credited outside FeohLedger; a FeohLedger payment for the full amount would overpay it. Reconcile what is still owed before paying.'**
   String get exceptionDescriptionErpPartlyPaidOutside;
 
   /// No description provided for @exceptionDescriptionErpRecordedPaymentWithdrawn.
   ///
   /// In en, this message translates to:
-  /// **'The ERP reported this bill paid, and FeohLedger recorded that payment, but the ERP no longer shows it paid (the payment was deleted or voided there). Confirm whether it is still owed.'**
+  /// **'The accounting system reported this bill paid, and FeohLedger recorded that payment, but the accounting system no longer shows it paid (the payment was deleted or voided there). Confirm whether it is still owed.'**
   String get exceptionDescriptionErpRecordedPaymentWithdrawn;
 
   /// No description provided for @exceptionDescriptionErpBillDeletedBlocking.
   ///
   /// In en, this message translates to:
-  /// **'The bill this invoice was posted as has been deleted or voided in the ERP; FeohLedger will not pay it until someone confirms it is still owed.'**
+  /// **'The bill this invoice was posted as has been deleted or voided in the accounting system; FeohLedger will not pay it until someone confirms it is still owed.'**
   String get exceptionDescriptionErpBillDeletedBlocking;
 
   /// No description provided for @exceptionDescriptionErpBillDeleted.
   ///
   /// In en, this message translates to:
-  /// **'The bill this invoice was posted as has been deleted or voided in the ERP. Confirm the books still agree.'**
+  /// **'The bill this invoice was posted as has been deleted or voided in the accounting system. Confirm the books still agree.'**
   String get exceptionDescriptionErpBillDeleted;
 
   /// No description provided for @exceptionDescriptionErpBillUnlinkedNoDocument.
   ///
   /// In en, this message translates to:
-  /// **'FeohLedger cannot check this invoice\'s bill in the ERP, because the ERP did not say which bill it created when the invoice was posted, so it will not pay it. Confirm in the ERP whether it is still owed, then record it as paid outside FeohLedger or re-post it.'**
+  /// **'FeohLedger cannot check this invoice\'s bill in the accounting system, because the accounting system did not say which bill it created when the invoice was posted, so it will not pay it. Confirm in the accounting system whether it is still owed, then record it as paid outside FeohLedger or re-post it.'**
   String get exceptionDescriptionErpBillUnlinkedNoDocument;
 
   /// No description provided for @exceptionDescriptionErpBillUnlinkedNoCompany.
   ///
   /// In en, this message translates to:
-  /// **'FeohLedger cannot check this invoice\'s bill in the ERP, because the posting did not record which ERP company it went to, so it will not pay it. Confirm in the ERP whether it is still owed, then record it as paid outside FeohLedger or re-post it.'**
+  /// **'FeohLedger cannot check this invoice\'s bill in the accounting system, because the posting did not record which accounting system company it went to, so it will not pay it. Confirm in the accounting system whether it is still owed, then record it as paid outside FeohLedger or re-post it.'**
   String get exceptionDescriptionErpBillUnlinkedNoCompany;
 
   /// No description provided for @exceptionDescriptionErpBillUnlinkedOtherCompany.
   ///
   /// In en, this message translates to:
-  /// **'FeohLedger cannot check this invoice\'s bill in the ERP, because it was posted to a different ERP company than the one now connected, so it will not pay it. Confirm in the ERP whether it is still owed, then record it as paid outside FeohLedger or re-post it.'**
+  /// **'FeohLedger cannot check this invoice\'s bill in the accounting system, because it was posted to a different accounting system company than the one now connected, so it will not pay it. Confirm in the accounting system whether it is still owed, then record it as paid outside FeohLedger or re-post it.'**
   String get exceptionDescriptionErpBillUnlinkedOtherCompany;
 
   /// No description provided for @exceptionDescriptionErpDispatchStoppedPaid.
   ///
   /// In en, this message translates to:
-  /// **'FeohLedger was about to pay this invoice, but the ERP shows its bill already paid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.'**
+  /// **'FeohLedger was about to pay this invoice, but the accounting system shows its bill already paid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.'**
   String get exceptionDescriptionErpDispatchStoppedPaid;
 
   /// No description provided for @exceptionDescriptionErpDispatchStoppedPartiallyPaid.
   ///
   /// In en, this message translates to:
-  /// **'FeohLedger was about to pay this invoice, but the ERP shows its bill partly paid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.'**
+  /// **'FeohLedger was about to pay this invoice, but the accounting system shows its bill partly paid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.'**
   String get exceptionDescriptionErpDispatchStoppedPartiallyPaid;
 
   /// No description provided for @exceptionDescriptionErpDispatchStoppedDeleted.
   ///
   /// In en, this message translates to:
-  /// **'FeohLedger was about to pay this invoice, but the ERP shows its bill deleted or voided. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.'**
+  /// **'FeohLedger was about to pay this invoice, but the accounting system shows its bill deleted or voided. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.'**
   String get exceptionDescriptionErpDispatchStoppedDeleted;
 
   /// No description provided for @exceptionDescriptionErpDispatchStoppedUnconfirmed.
   ///
   /// In en, this message translates to:
-  /// **'FeohLedger was about to pay this invoice, but the ERP could not confirm its bill is still open and unpaid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.'**
+  /// **'FeohLedger was about to pay this invoice, but the accounting system could not confirm its bill is still open and unpaid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.'**
   String get exceptionDescriptionErpDispatchStoppedUnconfirmed;
 
   /// No description provided for @exceptionDescriptionErpReportedPaymentVoided.
   ///
   /// In en, this message translates to:
-  /// **'A payment the ERP reported was voided in FeohLedger, but the ERP may still show the bill paid. FeohLedger will not pay it again until someone confirms the ERP\'s payment is undone.'**
+  /// **'A payment the accounting system reported was voided in FeohLedger, but the accounting system may still show the bill paid. FeohLedger will not pay it again until someone confirms the accounting system\'s payment is undone.'**
   String get exceptionDescriptionErpReportedPaymentVoided;
 
   /// No description provided for @exceptionDescriptionErpPaymentWritebackFailed.
@@ -5815,7 +5827,7 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionErpPaymentWritebackFailedUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP did not record this invoice\'s payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use “Retry recording in accounting system” on the payment\'s run in Payments.'**
+  /// **'Your accounting system did not record this invoice\'s payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use “Retry recording in accounting system” on the payment\'s run in Payments.'**
   String get exceptionDescriptionErpPaymentWritebackFailedUnnamed;
 
   /// No description provided for @exceptionDescriptionErpPaymentWritebackUnconfirmed.
@@ -5830,7 +5842,7 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionErpPaymentWritebackUnconfirmedUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP may already show this invoice\'s payment: FeohLedger sent it but could not confirm it was recorded. Check the bill for a payment referenced “{marker}” before recording one.'**
+  /// **'Your accounting system may already show this invoice\'s payment: FeohLedger sent it but could not confirm it was recorded. Check the bill for a payment referenced “{marker}” before recording one.'**
   String exceptionDescriptionErpPaymentWritebackUnconfirmedUnnamed(
     String marker,
   );
@@ -5838,7 +5850,7 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionErpPaymentWritebackBalanceOpen.
   ///
   /// In en, this message translates to:
-  /// **'{erp} recorded this invoice\'s payment, but the bill still shows {amount} open there (a discount or credit taken in FeohLedger). Close the difference in the ERP.'**
+  /// **'{erp} recorded this invoice\'s payment, but the bill still shows {amount} open there (a discount or credit taken in FeohLedger). Close the difference in the accounting system.'**
   String exceptionDescriptionErpPaymentWritebackBalanceOpen(
     String erp,
     String amount,
@@ -5847,7 +5859,7 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionErpPaymentWritebackBalanceOpenUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP recorded this invoice\'s payment, but the bill still shows {amount} open there (a discount or credit taken in FeohLedger). Close the difference in the ERP.'**
+  /// **'Your accounting system recorded this invoice\'s payment, but the bill still shows {amount} open there (a discount or credit taken in FeohLedger). Close the difference in the accounting system.'**
   String exceptionDescriptionErpPaymentWritebackBalanceOpenUnnamed(
     String amount,
   );
@@ -5865,7 +5877,7 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionErpDiscountCreditPendingUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP recorded this invoice\'s payment, but the bill still shows {amount} open there. FeohLedger booked credit {credit} for the early-payment discount and will apply it, so don\'t book another.'**
+  /// **'Your accounting system recorded this invoice\'s payment, but the bill still shows {amount} open there. FeohLedger booked credit {credit} for the early-payment discount and will apply it, so don\'t book another.'**
   String exceptionDescriptionErpDiscountCreditPendingUnnamed(
     String amount,
     String credit,
@@ -5884,7 +5896,7 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionErpDiscountCreditPendingUnidentifiedUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP recorded this invoice\'s payment, but the bill still shows {amount} open there. FeohLedger may have booked a credit for this discount, so check for “{marker}” before booking one.'**
+  /// **'Your accounting system recorded this invoice\'s payment, but the bill still shows {amount} open there. FeohLedger may have booked a credit for this discount, so check for “{marker}” before booking one.'**
   String exceptionDescriptionErpDiscountCreditPendingUnidentifiedUnnamed(
     String amount,
     String marker,
@@ -5899,19 +5911,19 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionErpPaymentWritebackDeferredUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.'**
+  /// **'Your accounting system has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.'**
   String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed;
 
   /// No description provided for @exceptionDescriptionErpPaymentVoidWritebackFailed.
   ///
   /// In en, this message translates to:
-  /// **'{erp} still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the ERP failed. Void that payment in the ERP so the books agree.'**
+  /// **'{erp} still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the accounting system failed. Void that payment in the accounting system so the books agree.'**
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp);
 
   /// No description provided for @exceptionDescriptionErpPaymentVoidWritebackFailedUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the ERP failed. Void that payment in the ERP so the books agree.'**
+  /// **'Your accounting system still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the accounting system failed. Void that payment in the accounting system so the books agree.'**
   String get exceptionDescriptionErpPaymentVoidWritebackFailedUnnamed;
 
   /// No description provided for @exceptionDescriptionErpDiscountCreditStalled.
@@ -5923,7 +5935,7 @@ abstract class AppLocalizations {
   /// No description provided for @exceptionDescriptionErpDiscountCreditStalledUnnamed.
   ///
   /// In en, this message translates to:
-  /// **'Your ERP may hold an early-payment discount credit FeohLedger created for this invoice\'s payment that it could not apply or reverse automatically. Find the credit marked “FeohLedger discount” with this payment\'s id there, and apply or delete it so the discount is counted once.'**
+  /// **'Your accounting system may hold an early-payment discount credit FeohLedger created for this invoice\'s payment that it could not apply or reverse automatically. Find the credit marked “FeohLedger discount” with this payment\'s id there, and apply or delete it so the discount is counted once.'**
   String get exceptionDescriptionErpDiscountCreditStalledUnnamed;
 
   /// No description provided for @exceptionDescriptionErpSyncBackFailed.
@@ -6268,7 +6280,7 @@ abstract class AppLocalizations {
   /// Pay tab banner on a tenant whose payments FeohLedger records but never sends (GET /api/payments/execution-mode = record_only).
   ///
   /// In en, this message translates to:
-  /// **'FeohLedger records payments but never sends them: pay from your bank or ERP, then record each one here (a run\'s bank file is on the web app).'**
+  /// **'FeohLedger records payments but never sends them: pay from your bank or accounting system, then record each one here (a run\'s bank file is on the web app).'**
   String get payRecordOnlyBanner;
 
   /// Record-as-paid dialog note when the queue row's erp_reported_payment pre-filled the form.
@@ -6277,25 +6289,25 @@ abstract class AppLocalizations {
   /// **'Filled in from the payment {erp} reported. Check the details before you record it.'**
   String payRecordPrefilledFromErp(String erp);
 
-  /// Label for the cash the ERP states was paid, beside the amount owed.
+  /// Label for the cash the accounting system states was paid, beside the amount owed.
   ///
   /// In en, this message translates to:
   /// **'Amount {erp} reports paid'**
   String payRecordErpAmount(String erp);
 
-  /// Heading over the ERP's rail-by-rail payment breakdown.
+  /// Heading over the accounting system's rail-by-rail payment breakdown.
   ///
   /// In en, this message translates to:
   /// **'How {erp} says it was paid'**
   String payRecordSplitTitle(String erp);
 
-  /// A breakdown part whose rail the ERP did not state (or cannot be recorded outside FeohLedger).
+  /// A breakdown part whose rail the accounting system did not state (or cannot be recorded outside FeohLedger).
   ///
   /// In en, this message translates to:
   /// **'Method not stated'**
   String get payRecordRailNotStated;
 
-  /// Stands in for the method picker when the ERP's split is the record (split_stands true).
+  /// Stands in for the method picker when the accounting system's split is the record (split_stands true).
   ///
   /// In en, this message translates to:
   /// **'Split across the methods above'**
@@ -6340,7 +6352,7 @@ abstract class AppLocalizations {
   /// No description provided for @payRecordIntro.
   ///
   /// In en, this message translates to:
-  /// **'Use this when you have already paid the supplier from your own bank or ERP. FeohLedger records the payment and marks the invoice paid. It doesn\'t send any money.'**
+  /// **'Use this when you have already paid the supplier from your own bank or accounting system. FeohLedger records the payment and marks the invoice paid. It doesn\'t send any money.'**
   String get payRecordIntro;
 
   /// No description provided for @payRecordAmountOwed.
@@ -6496,7 +6508,7 @@ abstract class AppLocalizations {
   /// No description provided for @codedRefusalPaymentsRecordOnly.
   ///
   /// In en, this message translates to:
-  /// **'FeohLedger does not send payments for this organization. Pay the supplier from your bank or ERP, then record the payment as paid outside FeohLedger.'**
+  /// **'FeohLedger does not send payments for this organization. Pay the supplier from your bank or accounting system, then record the payment as paid outside FeohLedger.'**
   String get codedRefusalPaymentsRecordOnly;
 
   /// No description provided for @codedRefusalExternalPaymentForInvoice.
@@ -6562,13 +6574,13 @@ abstract class AppLocalizations {
   /// No description provided for @codedRefusalExternalPaymentErpSplit.
   ///
   /// In en, this message translates to:
-  /// **'The ERP reports this invoice paid with more than one payment method. Record it from its exception, which keeps how the payment was split.'**
+  /// **'The accounting system reports this invoice paid with more than one payment method. Record it from its exception, which keeps how the payment was split.'**
   String get codedRefusalExternalPaymentErpSplit;
 
   /// No description provided for @codedRefusalExternalPaymentErpSplitInRun.
   ///
   /// In en, this message translates to:
-  /// **'This invoice is in payment run {run}, and the ERP reports it paid with more than one payment method, which only its exception can record. Cancel the run first, then record the invoice from its exception.'**
+  /// **'This invoice is in payment run {run}, and the accounting system reports it paid with more than one payment method, which only its exception can record. Cancel the run first, then record the invoice from its exception.'**
   String codedRefusalExternalPaymentErpSplitInRun(String run);
 
   /// No description provided for @codedRefusalExternalPaymentPaidOnFuture.
@@ -7236,7 +7248,7 @@ abstract class AppLocalizations {
   /// **'Info'**
   String get exceptionSeverityInfo;
 
-  /// Where a vendor record came from: synced from the ERP.
+  /// Where a vendor record came from: synced from the accounting system.
   ///
   /// In en, this message translates to:
   /// **'ERP'**
@@ -7296,10 +7308,10 @@ abstract class AppLocalizations {
   /// **'New message'**
   String get notificationEventChatMessage;
 
-  /// A duplicate or fraud flag raised on an invoice whose bill is already in the ERP (event erp_bill_flagged).
+  /// A duplicate or fraud flag raised on an invoice whose bill is already in the accounting system (event erp_bill_flagged).
   ///
   /// In en, this message translates to:
-  /// **'Flag on a bill already in the ERP'**
+  /// **'Flag on a bill already in the accounting system'**
   String get notificationEventErpBillFlagged;
 
   /// An event type this app version does not know.
@@ -7518,52 +7530,52 @@ abstract class AppLocalizations {
   /// **'rescheduled from {date}'**
   String payQueueRescheduledFrom(String date);
 
-  /// Invoice detail: the button that voids the invoice's own bill in the ERP (`POST /api/invoices/{id}/void-erp`, backend decisions §595).
+  /// Invoice detail: the button that voids the invoice's own bill in the accounting system (`POST /api/invoices/{id}/void-erp`, backend decisions §595).
   ///
   /// In en, this message translates to:
-  /// **'Void Bill in ERP'**
+  /// **'Void Bill in the accounting system'**
   String get invoiceDetailVoidErp;
 
-  /// Title of the reason dialog the Void Bill in ERP button opens.
+  /// Title of the reason dialog the Void Bill in the accounting system button opens.
   ///
   /// In en, this message translates to:
-  /// **'Void this bill in the ERP?'**
+  /// **'Void this bill in the accounting system?'**
   String get invoiceDetailVoidErpTitle;
 
-  /// Explanation above the reason field of the Void Bill in ERP dialog.
+  /// Explanation above the reason field of the Void Bill in the accounting system dialog.
   ///
   /// In en, this message translates to:
-  /// **'FeohLedger voids the bill in the ERP and returns the invoice to Approved, so it can be recalled and corrected, sent again, or paid here. A bill the ERP shows as paid or partly paid is not voided. The void is recorded in the audit trail.'**
+  /// **'FeohLedger voids the bill in the accounting system and returns the invoice to Approved, so it can be recalled and corrected, sent again, or paid here. A bill the accounting system shows as paid or partly paid is not voided. The void is recorded in the audit trail.'**
   String get invoiceDetailVoidErpBody;
 
-  /// Label of the required reason field of the Void Bill in ERP dialog; the reason lands on the audit row.
+  /// Label of the required reason field of the Void Bill in the accounting system dialog; the reason lands on the audit row.
   ///
   /// In en, this message translates to:
   /// **'Why are you voiding it?'**
   String get invoiceDetailVoidErpReason;
 
-  /// Confirm button of the Void Bill in ERP dialog.
+  /// Confirm button of the Void Bill in the accounting system dialog.
   ///
   /// In en, this message translates to:
   /// **'Void Bill'**
   String get invoiceDetailVoidErpConfirm;
 
-  /// Snackbar after the invoice's ERP bill was voided.
+  /// Snackbar after the invoice's accounting system bill was voided.
   ///
   /// In en, this message translates to:
-  /// **'Bill voided in the ERP. The invoice is back to Approved.'**
+  /// **'Bill voided in the accounting system. The invoice is back to Approved.'**
   String get invoiceDetailErpBillVoided;
 
   /// Snackbar when the void failed with no coded refusal this build can state.
   ///
   /// In en, this message translates to:
-  /// **'Could not void the bill in the ERP — please try again'**
+  /// **'Could not void the bill in the accounting system — please try again'**
   String get invoiceDetailErpBillVoidFailed;
 
-  /// Coded refusal `erp_void_no_bill`: the invoice holds no bill in the ERP.
+  /// Coded refusal `erp_void_no_bill`: the invoice holds no bill in the accounting system.
   ///
   /// In en, this message translates to:
-  /// **'FeohLedger has no bill in the ERP for this invoice to void.'**
+  /// **'FeohLedger has no bill in the accounting system for this invoice to void.'**
   String get codedRefusalErpVoidNoBill;
 
   /// Coded refusal `erp_void_claimed`: a live payment or virtual card already pays the invoice.
@@ -7572,52 +7584,52 @@ abstract class AppLocalizations {
   /// **'FeohLedger is already paying this invoice. Void that payment or card first.'**
   String get codedRefusalErpVoidClaimed;
 
-  /// Coded refusal `erp_void_bill_paid`: the ERP reads the bill as paid or part-paid.
+  /// Coded refusal `erp_void_bill_paid`: the accounting system reads the bill as paid or part-paid.
   ///
   /// In en, this message translates to:
-  /// **'The ERP shows this bill as paid or partly paid, so voiding it would not undo that. Reverse the payment in the ERP first.'**
+  /// **'The accounting system shows this bill as paid or partly paid, so voiding it would not undo that. Reverse the payment in the accounting system first.'**
   String get codedRefusalErpVoidBillPaid;
 
-  /// Coded refusal `erp_void_unsupported`: the connected ERP's adapter cannot void a bill.
+  /// Coded refusal `erp_void_unsupported`: the connected accounting system's adapter cannot void a bill.
   ///
   /// In en, this message translates to:
-  /// **'The connected ERP can\'t void a bill from FeohLedger. Void it there.'**
+  /// **'The connected accounting system can\'t void a bill from FeohLedger. Void it there.'**
   String get codedRefusalErpVoidUnsupported;
 
-  /// Coded refusal `erp_void_rejected`: the ERP refused the void.
+  /// Coded refusal `erp_void_rejected`: the accounting system refused the void.
   ///
   /// In en, this message translates to:
-  /// **'The ERP did not void the bill. Check it in the ERP.'**
+  /// **'The accounting system did not void the bill. Check it in the accounting system.'**
   String get codedRefusalErpVoidRejected;
 
-  /// Coded refusal `erp_void_failed`: the ERP was unreachable or gave no status.
+  /// Coded refusal `erp_void_failed`: the accounting system was unreachable or gave no status.
   ///
   /// In en, this message translates to:
-  /// **'The ERP could not be reached, or did not say where the bill stands. Nothing was changed; try again.'**
+  /// **'The accounting system could not be reached, or did not say where the bill stands. Nothing was changed; try again.'**
   String get codedRefusalErpVoidFailed;
 
-  /// Coded refusal `erp_void_unconfirmed`: the ERP did not confirm the void.
+  /// Coded refusal `erp_void_unconfirmed`: the accounting system did not confirm the void.
   ///
   /// In en, this message translates to:
-  /// **'The ERP did not confirm the void. Check the bill in the ERP before retrying.'**
+  /// **'The accounting system did not confirm the void. Check the bill in the accounting system before retrying.'**
   String get codedRefusalErpVoidUnconfirmed;
 
-  /// Coded refusal `erp_void_bill_settled`: nothing owing in the ERP but no payment either.
+  /// Coded refusal `erp_void_bill_settled`: nothing owing in the accounting system but no payment either.
   ///
   /// In en, this message translates to:
-  /// **'The ERP shows nothing owing on this bill but no payment against it (a credit or a write-off). Check it in the ERP.'**
+  /// **'The accounting system shows nothing owing on this bill but no payment against it (a credit or a write-off). Check it in the accounting system.'**
   String get codedRefusalErpVoidBillSettled;
 
-  /// Coded refusal `erp_void_draft_only`: this ERP voids only draft / awaiting-approval bills.
+  /// Coded refusal `erp_void_draft_only`: this accounting system voids only draft / awaiting-approval bills.
   ///
   /// In en, this message translates to:
-  /// **'The connected ERP can void a bill from FeohLedger only while it is a draft or awaiting approval there. Reverse this one in the ERP.'**
+  /// **'The connected accounting system can void a bill from FeohLedger only while it is a draft or awaiting approval there. Reverse this one in the accounting system.'**
   String get codedRefusalErpVoidDraftOnly;
 
   /// Coded refusal `erp_void_bill_changed`: the invoice now holds a different bill than the one the reader saw.
   ///
   /// In en, this message translates to:
-  /// **'This invoice\'s bill in the ERP has changed since you opened it. Reopen the invoice and check its bill again.'**
+  /// **'This invoice\'s bill in the accounting system has changed since you opened it. Reopen the invoice and check its bill again.'**
   String get codedRefusalErpVoidBillChanged;
 
   /// Coded refusal `approval_segregation` carrying `params.chain_conflict` (backend decisions §606): the refused approver holds a seat on a chain level (`all` or `any` mode, §612) segregation leaves unable to clear, with no escalation able to fill it. The placeholder is the level's name.
@@ -7764,10 +7776,10 @@ abstract class AppLocalizations {
   /// **'CFO approved your payment run'**
   String get notificationEventPaymentRunCfoApproved;
 
-  /// Create-user form: shown under the role checkboxes until one is chosen (Create stays disabled), and the localized `user_roles_required` refusal.
+  /// Create-user form and edit-roles sheet: shown under the role checkboxes while none is ticked (Create / Apply stays disabled), and the localized `user_roles_required` refusal (invite or role edit).
   ///
   /// In en, this message translates to:
-  /// **'Choose at least one role for the new user.'**
+  /// **'Choose at least one role.'**
   String get adminUsersRolesRequired;
 
   /// Title of the second-factor prompt a sensitive action (granting a role) asks for.

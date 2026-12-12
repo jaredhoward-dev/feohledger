@@ -1,3 +1,4 @@
+import { goto } from '$app/navigation';
 import { api, ApiError, setToken, clearToken, hasToken } from '#lib/api.ts';
 import { sessionRejection } from '#lib/api/sessionRejection.ts';
 import { employeeAcceptanceRefusal } from '#lib/api/acceptanceRefusal.ts';
@@ -225,6 +226,8 @@ function createAuthStore() {
 	// `/me`; only the most recent request's answer is applied, so an older
 	// one (sent with a token since replaced) can never land last.
 	let latestLoad = 0;
+	// A session ended in this document without a reload (`forgetEndedSession`).
+	let sessionEndedHere = false;
 
 	async function login(email: string, password: string): Promise<LoginResult> {
 		const res = await api.post<TokenResponse | MFAChallenge>('/api/auth/login', {
@@ -455,6 +458,41 @@ function createAuthStore() {
 		window.location.href = '/login';
 	}
 
+	/**
+	 * Sign this document's app state out of a session that ended without a
+	 * reload (decisions §783). `api.ts` ends a refused session with a
+	 * client-side `goto` to `/login`, not a document load, so nothing resets
+	 * the store the way a reload did: `loggedIn` and the old account would
+	 * survive onto the sign-in page, and with them the session keeper and the
+	 * notification poll the root layout runs while they are set. The layout
+	 * calls this once a sign-in page is showing, which is the earliest point
+	 * that cannot tear down a page an unsaved-changes prompt is still holding
+	 * open. A no-op while a token is held — a sign-in in progress, or another
+	 * tab's — or when nothing is signed in here.
+	 */
+	function forgetEndedSession(): void {
+		if (!loggedIn || hasToken()) return;
+		latestLoad++;
+		user = null;
+		loggedIn = false;
+		userStatus = 'idle';
+		sessionEndedHere = true;
+	}
+
+	/**
+	 * Open the app at `target` once a sign-in completes. Normally a `goto`; but
+	 * after a session ended in THIS document (`forgetEndedSession`) the next
+	 * one starts in a fresh document, as it did when every expiry reloaded the
+	 * page. The list stores, the admin caches and the rest of the app's module
+	 * state still hold what the ended session loaded, and whoever signs in now
+	 * — on a shared machine, perhaps someone else — must not see it, nor have
+	 * a cache skip the load their own permissions would govern.
+	 */
+	function openApp(target: string): void {
+		if (sessionEndedHere) window.location.assign(target);
+		else void goto(target);
+	}
+
 	function hasRole(role: string): boolean {
 		return user?.roles.includes(role) ?? false;
 	}
@@ -512,6 +550,8 @@ function createAuthStore() {
 		revokeSession,
 		revokeOtherSessions,
 		logout,
+		forgetEndedSession,
+		openApp,
 		fetchUser,
 		acceptLegal,
 		hasRole,

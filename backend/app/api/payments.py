@@ -13,7 +13,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import case, exists, func, not_, or_, select, true
+from sqlalchemy import case, exists, func, literal, not_, or_, select, true
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -251,8 +251,8 @@ def refuse_record_only(org: Organization) -> None:
             detail=coded_refusal(
                 PAYMENTS_RECORD_ONLY,
                 "FeohLedger does not send payments for this organization. Pay the "
-                "supplier from your bank or ERP, then record the payment as paid "
-                "outside FeohLedger (or let your ERP report it paid).",
+                "supplier from your bank or accounting system, then record the payment as paid "
+                "outside FeohLedger (or let your accounting system report it paid).",
                 reason=resolved.reason,
             ),
         )
@@ -474,8 +474,16 @@ PAYMENT_SORTABLE_COLUMNS: dict[str, object] = {
     # STATUS, not on `completed_at` being set: failed, refused, voided and
     # card-minted legs carry a `completed_at` too (`models/payment.py`), and
     # none of those is a paid day. One expression, so header, cell and sort agree.
+    # The status is rendered INLINE (`literal_execute`), not sent as a bind
+    # parameter: `ix_payments_date_id` (migration 0180) indexes the expression
+    # with the constant, and a parameter only matches it in a custom plan —
+    # once Postgres switches a prepared statement to its generic plan, `$1`
+    # no longer equals `'completed'` and the page falls back to a full sort.
     "date": case(
-        (Payment.status == PaymentStatus.completed.value, Payment.completed_at),
+        (
+            Payment.status == literal(PaymentStatus.completed.value, literal_execute=True),
+            Payment.completed_at,
+        ),
         else_=Payment.created_at,
     ),
     "amount": Payment.amount,
@@ -780,13 +788,20 @@ def _queue_fully_credited():
     return (func.coalesce(Invoice.amount, 0) - applied) <= 0
 
 
+# The `currency` filter value that selects the rows recording NO currency
+# (decisions §473). Four letters and lower-case, so it can never be read as an
+# ISO 4217 code, which the filter otherwise takes upper-cased.
+QUEUE_CURRENCY_NONE = "none"
+
+
 def _queue_base_where(currency: str | None = None) -> list:
     """What makes an invoice a queue ROW at all: payable, and not already being
     paid. Rows a run would REFUSE are still listed (marked `blocked`) — an
     operator has to see what to go clear — except a live payment, which is not a
     refusal to act on but a payment already in flight.
 
-    ``currency`` (an upper-cased ISO code, or ``None`` for all) narrows the
+    ``currency`` (an upper-cased ISO code, ``QUEUE_CURRENCY_NONE`` for the rows
+    recording none, or ``None`` for all) narrows the
     queue to the rows one run could carry: a run pays exactly one currency, so
     a mixed "select all" is narrowed by asking for one. Compared on the same
     trimmed key the rollups group by (``invoice_currency_key_sql``)."""
@@ -794,7 +809,12 @@ def _queue_base_where(currency: str | None = None) -> list:
         Invoice.status.in_(PAYABLE_INVOICE_STATUSES),
         Invoice.id.notin_(_live_payment_invoice_ids()),
     ]
-    if currency is not None:
+    if currency == QUEUE_CURRENCY_NONE:
+        # The rows the rollups group under `None`: the SAME predicate the run
+        # builder refuses as `currency_unknown`, so the "No currency" chip's
+        # count and the rows it lists are one set.
+        where.append(_queue_currency_unknown())
+    elif currency is not None:
         where.append(invoice_currency_key_sql(Invoice.currency) == currency)
     return where
 
@@ -802,13 +822,22 @@ def _queue_base_where(currency: str | None = None) -> list:
 def _queue_currency_param(
     currency: str | None = Query(
         None,
-        pattern=r"^\s*[A-Za-z]{3}\s*$",
-        description="Only rows in this ISO 4217 currency (case-insensitive).",
+        pattern=r"^\s*(?:[A-Za-z]{3}|none)\s*$",
+        description=(
+            "Only rows in this ISO 4217 currency (case-insensitive), or `none` "
+            "for the rows that record no currency."
+        ),
     ),
 ) -> str | None:
     """The queue's optional ``currency`` filter, normalised once for both
-    `/queue` and `/queue/ids` so they narrow to the same rows."""
-    return iso_currency_or_none(currency.strip()) if currency else None
+    `/queue` and `/queue/ids` so they narrow to the same rows: an upper-cased
+    ISO code, ``QUEUE_CURRENCY_NONE``, or ``None`` for every row."""
+    if not currency:
+        return None
+    value = currency.strip()
+    if value == QUEUE_CURRENCY_NONE:
+        return QUEUE_CURRENCY_NONE
+    return iso_currency_or_none(value)
 
 
 def _queue_selectable_where(currency: str | None = None) -> list:

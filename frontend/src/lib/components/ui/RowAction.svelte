@@ -4,9 +4,11 @@
 
 	type Variant = 'default' | 'accent' | 'success' | 'danger';
 
-	type Props = {
+	type Common = {
 		/** Color treatment. `default` = neutral border, accent on hover.
-		 *  `accent` / `success` / `danger` = colored border + matching text. */
+		 *  `accent` / `success` = colored border + matching text. `danger` is
+		 *  the QUIET destructive style (decisions §789): no box at rest, muted
+		 *  text, red on hover and keyboard focus, a red tint once armed. */
 		variant?: Variant;
 		/** When true, applies a red "armed" tint — used for two-step destructive
 		 *  confirmation (one click arms, second click commits). */
@@ -43,10 +45,25 @@
 		children: Snippet;
 	};
 
+	/**
+	 * `trash` turns a destructive row action that DELETES or REMOVES the row's
+	 * record into a quiet trash icon at rest; it widens to its label
+	 * ("Confirm", or the busy label) once armed or busy. The armed form is
+	 * exactly today's armed button, icon dropped, so the action column keeps
+	 * the width §773 sized for de "Bestätigen". With no visible
+	 * text at rest the icon needs a name, so `ariaLabel` is required here — the
+	 * row-specific `common.rowActionAria` ("Delete for INV-20419").
+	 * Actions that are not deletes (Revoke, Void, Detach…) keep their text
+	 * label in the quiet danger style instead (frontend/docs/ui-patterns.md
+	 * § Row actions).
+	 */
+	type Props = Common & ({ trash?: false } | { trash: true; ariaLabel: string });
+
 	let {
 		variant = 'default',
 		armed = false,
 		icon = false,
+		trash = false,
 		disabled = false,
 		busy = false,
 		title,
@@ -65,6 +82,10 @@
 	const describedbyIds = $derived(
 		[reason ? noteId : null, describedby ?? null].filter(Boolean).join(' ') || null
 	);
+
+	// At rest a trash action shows only its icon; armed or busy it shows
+	// its label instead, so "Confirm" is spelled out before the second click.
+	const iconOnly = $derived(trash && !armed && !busy);
 
 	function handleClick(e: MouseEvent) {
 		if (busy) {
@@ -100,7 +121,8 @@
 		class:variant-success={variant === 'success'}
 		class:variant-danger={variant === 'danger'}
 		class:armed
-		class:icon
+		class:icon={icon || iconOnly}
+		class:trash
 		class:busy
 		{type}
 		{disabled}
@@ -111,7 +133,28 @@
 		aria-disabled={busy || null}
 		aria-busy={busy || null}
 	>
-		{@render children()}
+		{#if iconOnly}
+			<svg
+				class="trash-icon"
+				width="15"
+				height="15"
+				viewBox="0 0 24 24"
+				fill="none"
+				stroke="currentColor"
+				stroke-width="2"
+				stroke-linecap="round"
+				stroke-linejoin="round"
+				aria-hidden="true"
+				focusable="false"
+			>
+				<polyline points="3 6 5 6 21 6" />
+				<path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6" />
+				<path d="M10 11v6M14 11v6" />
+				<path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2" />
+			</svg>
+		{:else}
+			{@render children()}
+		{/if}
 	</button>
 {/if}
 
@@ -169,13 +212,41 @@
 		background: color-mix(in srgb, var(--success) 10%, transparent);
 	}
 
-	/* --- danger: neutral by default, red on hover; armed = red filled */
-	.row-action.variant-danger:hover:not(:disabled) {
-		border-color: var(--danger);
+	/* --- danger: the QUIET destructive style (decisions §789). No box at
+	   rest, so a table of rows reads as data until the pointer or the
+	   keyboard reaches the control; --text-muted on --surface clears 4.5:1 in
+	   both themes (app.css), so the label / icon stays legible. Red on hover
+	   AND on :focus-visible (the global focus ring still draws), armed = a
+	   red tint with its border back. */
+	.row-action.variant-danger {
+		border-color: transparent;
+		background: transparent;
+	}
+
+	.row-action.variant-danger:hover:not(:disabled):not(.busy),
+	.row-action.variant-danger:focus-visible {
+		border-color: transparent;
 		color: var(--danger);
 	}
 
-	.row-action.variant-danger.armed {
+	/* A trash icon at rest is a 30×28 target — above WCAG 2.5.8's 24×24. */
+	.row-action.trash.icon {
+		width: 30px;
+		height: 28px;
+	}
+
+	/* The icon is never the click target. Arming swaps it out for the label, so
+	   a page's click-outside handler (which un-arms on a click whose target is
+	   not inside `.row-action`) would otherwise see a node already removed from
+	   the document and un-arm the button its own click just armed. */
+	.trash-icon {
+		flex: none;
+		pointer-events: none;
+	}
+
+	.row-action.variant-danger.armed,
+	.row-action.variant-danger.armed:hover:not(:disabled),
+	.row-action.variant-danger.armed:focus-visible {
 		border-color: var(--danger);
 		background: color-mix(in srgb, var(--danger) 10%, transparent);
 		color: var(--danger);

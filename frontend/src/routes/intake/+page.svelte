@@ -456,6 +456,7 @@
 									if (rejectArmedId === i.id) onReject(i);
 									else rejectArmedId = i.id;
 								}}
+								ariaLabel={m('common.rowActionAria', { action: rejectArmedId === i.id ? m('intake.row.confirm') : m('intake.row.reject'), name: i.request_number })}
 							>
 								{rejectArmedId === i.id ? m('intake.row.confirm') : m('intake.row.reject')}
 							</RowAction>
@@ -493,6 +494,8 @@
 									if (confirmDeleteId === i.id) onDelete(i.id);
 									else confirmDeleteId = i.id;
 								}}
+								ariaLabel={m('common.rowActionAria', { action: confirmDeleteId === i.id ? m('intake.row.confirm') : m('intake.row.delete'), name: i.request_number })}
+								trash
 							>
 								{confirmDeleteId === i.id ? m('intake.row.confirm') : m('intake.row.delete')}
 							</RowAction>

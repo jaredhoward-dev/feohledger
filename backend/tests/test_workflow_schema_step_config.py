@@ -39,7 +39,7 @@ def test_erp_export_config_resolves_to_erp_export_step_config():
         {
             "number": 3,
             "type": "erp_export",
-            "name": "Send to ERP",
+            "name": "Send to accounting system",
             "config": {"erp_system": "default"},
         }
     )

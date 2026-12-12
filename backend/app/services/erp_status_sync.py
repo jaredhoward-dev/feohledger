@@ -208,7 +208,7 @@ ERP_REPORT_PAID_WHILE_SCHEDULED = "paid_while_scheduled"
 ERP_REPORT_PARTLY_PAID = "partly_paid"
 
 #: How each ERP adapter is named to an AP user. An adapter missing here reads
-#: as "your ERP" — never its raw registry key.
+#: as "your accounting system" — never its raw registry key.
 _ERP_DISPLAY_NAMES = {
     "quickbooks_online": "QuickBooks Online",
     "netsuite": "NetSuite",
@@ -220,7 +220,7 @@ _ERP_DISPLAY_NAMES = {
 
 def erp_product_name(erp_type: str | None) -> str | None:
     """The ERP's product name (a proper noun, never translated), or None for an
-    adapter with none — a client then says "your ERP" in its own language."""
+    adapter with none — a client then says "your accounting system" in its own language."""
     return _ERP_DISPLAY_NAMES.get((erp_type or "").strip().lower())
 
 
@@ -229,7 +229,7 @@ def erp_finding(name: str, erp_type: str | None, /, **params: object) -> dict:
 
     ``name`` is the bare catalogue name (``"erp_settled_short"``). With a product
     name the ``{erp}`` code is used; without one its ``_unnamed`` twin, which
-    says "Your ERP" — a word, so a code of its own, never a spliced param
+    says "Your accounting system" — a word, so a code of its own, never a spliced param
     (``invoice_warning_catalog.ERP_UNNAMED_SUFFIX``).
     """
     product = erp_product_name(erp_type)

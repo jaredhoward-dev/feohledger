@@ -80,6 +80,23 @@ class Settings(BaseSettings):
     # (the Lambda handlers). The factory reads the same variable from the
     # environment; Settings has no env_file, so the two cannot disagree.
     database_iam_auth: bool = False
+    # The timeouts every Alembic migration session runs under, control plane
+    # and tenant (`app/migration_timeouts.py`, docs/decisions.md §795). A
+    # Postgres duration: a whole number with an optional unit (us, ms, s, min,
+    # h, d); a bare number is milliseconds and `0` means no limit. The lock wait
+    # is short because a deploy migrates while the previous release serves: a
+    # DDL statement queued behind one long transaction queues every later query
+    # on its table behind it, and a failed run rolls back whole, so a re-run is
+    # the recovery. The statement limit is long enough for the plain
+    # `CREATE INDEX` builds and backfills the revisions run (0092, 0101, 0137)
+    # at any tenant size we serve; it stops only a runaway. A revision that
+    # needs longer says so itself (`override_session_timeouts`). Validated by the
+    # migration run only (`migration_timeouts.configured_timeouts`, called first
+    # in `alembic/env.py`), never here: a typo must stop a migration before its
+    # first statement, not the boot of every API and Lambda process that never
+    # reads these.
+    migration_lock_timeout: str = "10s"
+    migration_statement_timeout: str = "30min"
 
     # Auth / JWT
     secret_key: str = "change-me-in-production"
@@ -91,8 +108,9 @@ class Settings(BaseSettings):
     # are not renewed. Thirty minutes is the inactivity lock SOC 2 auditors
     # expect of a financial application.
     access_token_expire_minutes: int = Field(default=30, ge=1)
-    # The ABSOLUTE limit on one employee sign-in, however active: renewal never
-    # carries a session past sign-in + this, so a stolen token can be kept
+    # The ABSOLUTE limit on one sign-in (employee, or supplier portal since
+    # §780), however active: renewal never carries a session past sign-in +
+    # this, so a stolen token can be kept
     # alive for at most this long and every account re-authenticates at least
     # once a working day. Twelve hours covers a long day at the desk. The
     # deadline rides in the token (`sxp`); lowering this shortens every live

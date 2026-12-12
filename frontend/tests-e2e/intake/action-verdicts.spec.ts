@@ -88,11 +88,12 @@ function row(page: Page, number: string) {
 const CONTROLS = [
 	/^Submit$/,
 	/^Approve$/,
-	/^Reject$/,
+	// The destructive two are named for their row (§789).
+	/^Reject for IN-/,
 	/^Convert to requisition$/,
 	/^Reopen/,
 	/^Cancel$/,
-	/^Delete$/
+	/^Delete for IN-/
 ] as const;
 
 test.describe('/intake — controls follow the server verdict', () => {
@@ -134,7 +135,7 @@ test.describe('/intake — controls follow the server verdict', () => {
 		await page.goto('/intake');
 
 		const r = row(page, 'IN-V-0003');
-		await expect(r.getByRole('button', { name: /^Reject$/ })).toBeVisible({ timeout: 15_000 });
+		await expect(r.getByRole('button', { name: /^Reject for IN-/ })).toBeVisible({ timeout: 15_000 });
 		await expect(r.getByRole('button', { name: /^Approve$/ })).toHaveCount(0);
 		await expect(r).not.toContainText('Refused:');
 	});

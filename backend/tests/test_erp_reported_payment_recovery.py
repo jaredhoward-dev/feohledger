@@ -398,7 +398,7 @@ async def test_a_failed_re_attempt_never_undoes_the_clear(realdb, monkeypatch):
     assert row.status == "open" and row.erp_report["method"] == "check"
     # It no longer promises an automatic record that will not come.
     assert row.erp_report["retry_failed_at"]
-    assert "record the ERP's payment from this exception" in row.description
+    assert "record the accounting system's payment from this exception" in row.description
     # The refreshed sentence moves its code with it, never English alone.
     assert row.description_code == "exception.erp_paid_retry_failed"
     assert row.description_params == {"erp": "QuickBooks Online"}

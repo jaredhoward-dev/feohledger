@@ -106,9 +106,10 @@ version, a received PEPPOL payload `peppol-inbound.xml`) and
 segment: `contracts/`, `expenses/`, `tax-forms/` and `w9/`,
 `vendor-statements/`, `positive-pay/`. An expense receipt is written to a folder of
 its own per upload, `{org}/expenses/{expense}/{upload}/{name}`, so a
-replacement never overwrites the stored key; a replaced receipt is kept, not
-deleted (`docs/decisions.md` §652). Receipts uploaded before that sit at
-`{org}/expenses/{expense}/{name}`.
+replacement never overwrites the stored key; a replaced receipt is kept while
+the line exists (`docs/decisions.md` §652). Receipts uploaded before that sit at
+`{org}/expenses/{expense}/{name}`. Either way, every receipt a line ever had is
+under its folder `{org}/expenses/{expense}/`.
 
 Objects are deleted by: the owning row's own delete path (Positive Pay,
 vendor statements); erasure (`services/privacy_documents`); the retention
@@ -116,7 +117,11 @@ sweep (Positive Pay expiry); a tenant deletion (`delete_prefix("{org}/")`); and
 an invoice delete, which queues both invoice folders in
 `pending_object_deletions` and empties them after commit, with the retention
 sweep retrying failures and paging through the bucket for invoice folders no
-live row owns (`services/invoice_objects`, `docs/decisions.md` §592). The
+live row owns (`services/invoice_objects`, `docs/decisions.md` §592). An
+expense line's delete queues its folder `{org}/expenses/{expense}/` on the same
+outbox (owner type `expense`), so its current receipt, every replaced one and a
+legacy key go after commit; the drain refuses the folder while the line, or any
+line's receipt key, is still in it (§793). The orphan scan stays invoice-only. The
 traversal helpers (`delete_prefix`, `list_child_prefixes`,
 `newest_object_time`) refuse an empty or slash-less prefix and run off the
 event loop like the three primitives.

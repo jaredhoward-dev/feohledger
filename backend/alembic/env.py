@@ -7,10 +7,16 @@ from sqlalchemy import pool
 from alembic import context
 from app.config import settings
 from app.db_engine import create_async_engine
+from app.migration_timeouts import apply_default_timeouts, configured_timeouts
 from app.models import Base
 from app.tenant_url import make_tenant_url
 
 config = context.config
+
+# Refuse a malformed FEOH_MIGRATION_LOCK_TIMEOUT / _STATEMENT_TIMEOUT here, before
+# anything connects: the values are written into a `SET`, and only a migration
+# run reads them, so the app's own Settings does not validate them (§795).
+configured_timeouts()
 
 # Support per-tenant migrations via FEOH_MIGRATE_TENANT env var. The tenant URL
 # is built by the app's one builder, which keeps the control URL's query string
@@ -35,6 +41,12 @@ if config.config_file_name is not None:
     fileConfig(config.config_file_name, disable_existing_loggers=False)
 
 target_metadata = Base.metadata
+
+# Every run, control plane and tenant, online and offline, opens with
+# `SET lock_timeout` / `SET statement_timeout` (FEOH_MIGRATION_LOCK_TIMEOUT /
+# FEOH_MIGRATION_STATEMENT_TIMEOUT) and restores them after each revision
+# (`app/migration_timeouts.py`, docs/decisions.md §795). Session-level SET,
+# issued inside the run's one transaction: it holds for every revision in it.
 
 #: Where a tenant run exposes its organization's ``settings.erp`` to revisions
 #: (``config.attributes``). A tenant database holds no organization settings,
@@ -84,6 +96,12 @@ if tenant_db:
     config.attributes[TENANT_ORGANIZATION_ERP] = _tenant_organization_erp(tenant_db)
 
 
+def _restore_default_timeouts(*, ctx, step, heads, run_args):  # noqa: ARG001
+    """After each revision: the configured timeouts again, so one revision's
+    ``override_session_timeouts`` (or its own ``SET``) ends with it."""
+    apply_default_timeouts(ctx.execute)
+
+
 def run_migrations_offline() -> None:
     url = config.get_main_option("sqlalchemy.url")
     context.configure(
@@ -91,14 +109,21 @@ def run_migrations_offline() -> None:
         target_metadata=target_metadata,
         literal_binds=True,
         dialect_opts={"paramstyle": "named"},
+        on_version_apply=_restore_default_timeouts,
     )
     with context.begin_transaction():
+        apply_default_timeouts(context.execute)
         context.run_migrations()
 
 
 def do_run_migrations(connection):
-    context.configure(connection=connection, target_metadata=target_metadata)
+    context.configure(
+        connection=connection,
+        target_metadata=target_metadata,
+        on_version_apply=_restore_default_timeouts,
+    )
     with context.begin_transaction():
+        apply_default_timeouts(context.execute)
         context.run_migrations()
 
 

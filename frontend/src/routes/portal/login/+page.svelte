@@ -4,7 +4,6 @@
 	import { portalBrand } from '#lib/stores/portalBrand.svelte.ts';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
 	import PasswordInput from '#lib/components/auth/PasswordInput.svelte';
-	import { goto } from '$app/navigation';
 	import { safePortalNextPath, withPortalNext } from '#lib/utils/postLoginRedirect.ts';
 	import { page } from '$app/state';
 	import { m } from '#lib/i18n/store.svelte.ts';
@@ -38,12 +37,14 @@
 		// Back to the page the auth wall sent them from (`?next=`, portal pages
 		// only), else the portal home — through the forced password change
 		// first when there is one, which passes it on.
+		// Through `portalAuth.openApp`: a fresh document when a session ended
+		// in this one (decisions §783).
 		const next = page.url.searchParams.get('next');
-		if (portalAuth.user?.must_change_password) {
-			goto(withPortalNext('/portal/change-password', next));
-		} else {
-			goto(safePortalNextPath(next) ?? '/portal');
-		}
+		portalAuth.openApp(
+			portalAuth.user?.must_change_password
+				? withPortalNext('/portal/change-password', next)
+				: (safePortalNextPath(next) ?? '/portal')
+		);
 	}
 
 	async function handleSubmit(e: Event) {

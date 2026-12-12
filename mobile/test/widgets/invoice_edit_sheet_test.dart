@@ -298,9 +298,9 @@ void main() {
       );
       expect(
         notice(tester),
-        'Approved — the payee, amount, invoice number and PO number are frozen. The ERP may '
+        'Approved — the payee, amount, invoice number and PO number are frozen. The accounting system may '
         'already hold a bill for this invoice, and a bill there can be paid '
-        'there. Void that bill first, from this invoice or in the ERP; then its '
+        'there. Void that bill first, from this invoice or in the accounting system; then its '
         'approval can be recalled.',
       );
       expect(notice(tester), isNot(contains('To change them')));

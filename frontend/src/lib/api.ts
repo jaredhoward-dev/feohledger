@@ -1,3 +1,4 @@
+import { createSignInBounce, isSignInRequest } from '#lib/api/signInBounce.ts';
 import { getApiBase, getTenantSlug } from '#lib/tenant.ts';
 import { getSelectedEntityId } from '#lib/entity.ts';
 import { apiErrorCode, formatApiDetail } from '#lib/utils/apiError.ts';
@@ -179,12 +180,34 @@ export function endSessionIfRejected(status: number, detail: unknown): boolean {
 	clearToken();
 	// `next` brings the user back to the page they were on once they sign in
 	// again (`#lib/utils/postLoginRedirect.ts` validates it on both ends).
-	window.location.href = loginPathFor(
-		rejection,
-		window.location.pathname + window.location.search
-	);
+	bounceToLogin(loginPathFor(rejection, window.location.pathname + window.location.search));
 	return true;
 }
+
+/**
+ * Take the user to `path` (a `/login` URL) once the session has ended: a
+ * client-side navigation, once per ended session, never once the page is
+ * `/login` itself (`api/signInBounce.ts`, shared with the supplier portal's
+ * client; decisions §783). Exported for the session keeper's own idle or
+ * 12-hour expiry (`stores/sessionKeeper.svelte.ts`, §785), so it and a 401
+ * share the one once-only bounce.
+ */
+export const bounceToLogin = createSignInBounce('/login');
+
+/**
+ * The requests that sign an employee in. A 401 from one of them is about the
+ * credentials it carried, not the stored session, so it never ends a session
+ * even when a stale token rode along (`api/signInBounce.ts::isSignInRequest`).
+ */
+export const EMPLOYEE_SIGN_IN_ENDPOINTS = [
+	'/api/auth/login',
+	'/api/auth/mfa/verify',
+	'/api/auth/mfa/challenge/email',
+	'/api/auth/mfa/passkey/authenticate',
+	'/api/auth/mfa/passkey/authenticate/verify',
+	'/api/auth/sso/callback',
+	'/api/auth/saml/exchange'
+] as const;
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
 	const token = getToken();
@@ -211,11 +234,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 	if (!res.ok) {
 		const body = await res.json().catch(() => ({}));
 		// Auto-redirect only fires when an existing session is over (expired,
-		// or minted for another workspace). For anonymous requests (e.g.
-		// /api/auth/login itself), a 401 means "wrong credentials" — let the
-		// caller's catch handle it so forms can render error banners instead
-		// of being torn down mid-render by a navigation.
-		if (token) endSessionIfRejected(res.status, body.detail);
+		// or minted for another workspace). For anonymous requests, and for a
+		// sign-in request even when a stale token rode along on it (the
+		// login POST, an MFA step, an SSO exchange), a 401 means "wrong
+		// credentials" — let the caller's catch handle it so forms can render
+		// error banners instead of being torn down mid-render by a navigation.
+		if (token && !isSignInRequest(path, EMPLOYEE_SIGN_IN_ENDPOINTS)) {
+			endSessionIfRejected(res.status, body.detail);
+		}
 		throw await localizedApiError(
 			body,
 			res.status === 401 ? 'Unauthorized' : `API error ${res.status}`,

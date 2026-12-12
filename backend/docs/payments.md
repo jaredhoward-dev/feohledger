@@ -124,7 +124,12 @@ Shows invoices in payable statuses (`approved`, `sent_to_erp`, `posted_in_erp`, 
   optional `currency` (ISO code, case-insensitive) that narrows rows, counts
   and slices to that currency. A run pays one currency, so the mixed-currency
   warning offers "Keep {currency} only", which re-resolves a "select all N"
-  selection with `/queue/ids?currency=` (decisions §675).
+  selection with `/queue/ids?currency=` (decisions §675). `currency=none`
+  (four letters, so never an ISO code) selects the rows that record no
+  currency, the `null` slice of `by_currency` (decisions §473); a run refuses
+  every one of them (`currency_unknown`), so `/queue/ids?currency=none` is
+  empty. The page's currency chips are "All", one per code, then "No
+  currency" with that slice's count, and write the filter to `?currency=`.
 - **Each row starts on its vendor's rail.** `services/payee_rails` reads the
   vendor's `bank_details`, address, `accepts_virtual_cards` and the invoice's
   remit-to address: a row starts on the first of ACH, wire, virtual card, check
@@ -175,7 +180,7 @@ All payments across all methods in one table.
 | Amount | Payment amount |
 | Status | pending / processing / completed / failed / cancelled |
 | Reference | Check number, wire ref, ACH trace, or card last-4 |
-| Date | The day the payment was **paid** (`completed_at`) once settled; for one still in flight, the day it was created, marked "Created, not yet paid". Sorts on the same fact: `sort=date` is `COALESCE(completed_at, created_at)` in `PAYMENT_SORTABLE_COLUMNS` (decisions §777) |
+| Date | The day the payment was **paid** (`completed_at`) once settled; for one still in flight, the day it was created, marked "Created, not yet paid". A run's **card leg** is `completed` from the moment its card is minted, so its `completed_at` is the day the card was *issued*: the cell keeps that date (the sort reads it) and says "Card issued, not yet charged" until the vendor's charge clears, then "Card issued" (`PaymentResponse.card_charge_settled`: `false` / `true` on a card leg, by the card's `CARD_SETTLED_STATUS`; `null` on every other rail; decisions §790). The cell's rule is `frontend/src/lib/utils/paymentDate.ts`. Sorts on the same fact: `sort=date` is `CASE WHEN status = 'completed' THEN completed_at ELSE created_at END` in `PAYMENT_SORTABLE_COLUMNS` (decisions §777), served by the expression index `ix_payments_date_id` (`… DESC, id DESC`, migration 0180 + the model's `Index`, so the default page is an index scan). The `'completed'` constant is rendered into the SQL, not bound as a parameter, so the index matches in a prepared statement's generic plan too. The tab's default request is `sort=date&order=desc`; the header's × returns to it; `sort=created_at` is still accepted for an old bookmark |
 
 Search and status filter chips available on this tab.
 
@@ -240,7 +245,9 @@ handed to every render (`branding.FetchedLogo`) rather than once per advice.
 409 `payment_run_no_remittance` when nothing was sent, 413
 `payment_run_remittance_too_large` (`params.limit`, `params.count`) above
 `MAX_RUN_REMITTANCE_PAYMENTS` (250) sent payments, refused before anything is
-rendered: every advice is rendered and the zip is built in memory. Each payment's
+rendered: every advice is rendered and the zip is built in memory. Both refusals
+are coded, so the run dialog's toast states them in the reader's language
+(`frontend/src/lib/api/codedRefusals.ts`). Each payment's
 own `GET /{payment_id}/remittance` still serves its advice. An advice whose
 invoice carries no currency code prints its figures bare, never under a
 guessed code (decisions §160).

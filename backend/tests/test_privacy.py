@@ -1503,7 +1503,14 @@ async def test_dsar_vendor_user_bundle_carries_locale_and_masked_change_requests
     by_id = {r["id"]: r for r in data["vendor_change_requests"]}
     bank = by_id[str(approved_id)]
     assert bank["change_type"] == "bank_details"
-    assert bank["review_note"] == "Confirmed by phone with Portal Person"
+    # The reviewer's internal note is a fraud-control record: its existence is
+    # disclosed, its text is not (decisions §794). The message written TO the
+    # supplier is theirs in full.
+    from app.services.privacy_export import FRAUD_CONTROL_NOTE_WITHHELD
+
+    assert bank["review_note"] == FRAUD_CONTROL_NOTE_WITHHELD
+    assert "Confirmed by phone" not in resp.text
+    assert by_id[str(pending_id)]["review_note"] is None
     assert bank["supplier_message"] == "Approved, thanks Portal Person."
     assert bank["proposed_value"]["bank_details"]["bank_name"] == "First Test Bank"
     assert bank["proposed_value"]["bank_details"]["_masked"] is True
@@ -1868,6 +1875,8 @@ async def test_dsar_vendor_contact_bundle_carries_screening_and_change_requests(
         vendor.kyc_status = "verified"
         vendor.risk_level = "medium"
         vendor.risk_factors = {"sanctions": 30}
+        vendor.payments_blocked = True
+        vendor.payments_blocked_reason = "Caller could not confirm the old account; suspected BEC"
         s.add(
             SanctionsCheck(
                 id=check_id,
@@ -1913,6 +1922,18 @@ async def test_dsar_vendor_contact_bundle_carries_screening_and_change_requests(
     assert data["vendor"]["risk_factors"] == {"sanctions": 30}
     assert body["record_counts"]["vendor_change_requests"] == 2
     assert "987654321012" not in resp.text  # masked by default
+
+    # Internal fraud-control notes: the block and the review are disclosed,
+    # what AP wrote about why is not (decisions §794).
+    from app.services.privacy_export import FRAUD_CONTROL_NOTE_WITHHELD
+
+    assert data["vendor"]["payments_blocked"] is True
+    assert data["vendor"]["payments_blocked_reason"] == FRAUD_CONTROL_NOTE_WITHHELD
+    assert "suspected BEC" not in resp.text
+    by_type = {r["change_type"]: r for r in data["vendor_change_requests"]}
+    assert by_type["bank_details"]["review_note"] == FRAUD_CONTROL_NOTE_WITHHELD
+    assert by_type["bank_details"]["supplier_message"] == "Approved, thanks Portal Person."
+    assert "Confirmed by phone" not in resp.text
 
     [screen] = data["sanctions_checks"]["items"]
     assert screen["result"] == "review_required"

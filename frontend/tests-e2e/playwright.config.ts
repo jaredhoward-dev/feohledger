@@ -55,13 +55,14 @@ const DEV_OUT_DIR = `.svelte-kit/e2e-${WEB_PORT || 'default'}`;
  *
  *   - CI (`.github/workflows/ci.yml`): 14 shards × workers=1. Each
  *     shard is its own GitHub runner with its own Postgres + Redis +
- *     seeded backend (one tenant, e2e1), runs `--shard=N/14` of the
- *     test list serially. Total parallelism = 14 across machines.
+ *     seeded backend (one tenant, e2e1), runs its spec files from
+ *     the committed map `shards.json` serially (decisions §781).
+ *     Total parallelism = 14 across machines.
  *     Tests inside a shard share the shard's single tenant, but
  *     they run *sequentially* — no within-shard worker contention,
  *     which was the source of the spec-to-spec interference we hit
  *     under the previous 4×4=16 model.
- *   - Local (no `--shard` flag): workers default to 4 for a fast
+ *   - Local (no shard file list): workers default to 4 for a fast
  *     iteration loop. Each worker is pinned to its own `e2e<N>`
  *     tenant via the worker-scoped `tenantSlug` fixture in
  *     `fixtures/helpers.ts`. Specs within a worker share that
@@ -77,7 +78,8 @@ const DEV_OUT_DIR = `.svelte-kit/e2e-${WEB_PORT || 'default'}`;
  * (`tenant-isolation.spec.ts`, `cross-tenant-writes.spec.ts`).
  *
  * Prereqs (CI handles all of these):
- *   - Postgres running on :5432
+ *   - Postgres running on :5432 (or wherever E2E_DATABASE_URL /
+ *     FEOH_DATABASE_URL points — fixtures/env.ts)
  *   - Redis running on :6379
  *   - `python backend/scripts/seed.py` has run (creates acme +
  *     techflow + the e2e tenants)
@@ -139,8 +141,16 @@ export default defineConfig({
 	fullyParallel: false,
 
 	// Relative reporter paths resolve against this file's directory.
+	// CI's e2e job sets PLAYWRIGHT_JSON_OUTPUT_FILE so each shard leaves a JSON
+	// report of per-test times, the input `pnpm gen:e2e-shards refit` packs
+	// tests-e2e/shards.json from (docs/decisions.md §781).
 	reporter: process.env.CI
-		? [['github'], ['list'], ['../../scripts/playwright_flaky_report.mjs']]
+		? [
+				['github'],
+				['list'],
+				['../../scripts/playwright_flaky_report.mjs'],
+				...(process.env.PLAYWRIGHT_JSON_OUTPUT_FILE ? [['json'] as ['json']] : [])
+			]
 		: 'list',
 
 	// Auto-start the frontend dev server. PUBLIC_API_URL has to be

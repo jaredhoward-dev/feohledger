@@ -1,4 +1,5 @@
 import { API_BASE, authedTenantHeaders, currentTenantSlug, expect, signInAndWait, TENANT_ROOT_URL, test } from '../fixtures/helpers';
+import { CONTROL_DB, psqlArgs, psqlEnv } from '../fixtures/env';
 
 /**
  * /admin/webhooks — Outbound-webhook management + redelivery UI (admin only).
@@ -56,14 +57,7 @@ async function seedFailedDelivery(
 	execFileSync(
 		'psql',
 		[
-			'-h',
-			'localhost',
-			'-U',
-			'postgres',
-			'-p',
-			'5432',
-			'-d',
-			'feohledger',
+			...psqlArgs(CONTROL_DB),
 			'-c',
 			`INSERT INTO webhook_deliveries
 			   (id, subscription_id, organization_id, event_id, event_type, payload, status, attempt_count)
@@ -71,7 +65,7 @@ async function seedFailedDelivery(
 			   (gen_random_uuid(), '${subId}', '${orgId}', '${eventId}', 'invoice.approved',
 			    '{}'::jsonb, 'failed', 1);`
 		],
-		{ env: { ...process.env, PGPASSWORD: 'postgres' }, stdio: ['ignore', 'pipe', 'pipe'] }
+		{ env: psqlEnv(), stdio: ['ignore', 'pipe', 'pipe'] }
 	);
 }
 

@@ -11,6 +11,7 @@ import {
 	TENANT_ROOT_URL,
 	test
 } from '../fixtures/helpers';
+import { CONTROL_DB, psqlArgs, psqlEnv } from '../fixtures/env';
 import type { Page } from '@playwright/test';
 import { expectNoA11yViolations } from '../a11y/axe-helper';
 
@@ -35,8 +36,6 @@ import { expectNoA11yViolations } from '../a11y/axe-helper';
  * never `waitForTimeout`.
  */
 
-const CONTROL_DB = 'feohledger';
-
 /** Run a synchronous `psql -c <query>` against the CONTROL-plane DB and return
  *  the FIRST output line. `INSERT … RETURNING id` emits the id line AND a
  *  trailing `INSERT 0 1` command tag on this psql build, so we take line 0 (the
@@ -44,8 +43,8 @@ const CONTROL_DB = 'feohledger';
 function controlPsql(query: string): string {
 	const out = execFileSync(
 		'psql',
-		['-h', 'localhost', '-U', 'postgres', '-p', '5432', '-d', CONTROL_DB, '-tAc', query],
-		{ env: { ...process.env, PGPASSWORD: 'postgres' }, stdio: ['ignore', 'pipe', 'pipe'] }
+		[...psqlArgs(CONTROL_DB), '-tAc', query],
+		{ env: psqlEnv(), stdio: ['ignore', 'pipe', 'pipe'] }
 	);
 	return out
 		.toString()
@@ -58,8 +57,8 @@ function controlPsql(query: string): string {
 function controlPsqlAll(query: string): string[] {
 	const out = execFileSync(
 		'psql',
-		['-h', 'localhost', '-U', 'postgres', '-p', '5432', '-d', CONTROL_DB, '-tAc', query],
-		{ env: { ...process.env, PGPASSWORD: 'postgres' }, stdio: ['ignore', 'pipe', 'pipe'] }
+		[...psqlArgs(CONTROL_DB), '-tAc', query],
+		{ env: psqlEnv(), stdio: ['ignore', 'pipe', 'pipe'] }
 	);
 	return out
 		.toString()

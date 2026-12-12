@@ -63,7 +63,7 @@ from app.services.notification_templates import (
     RenderedNotification,
     render,
     render_open_invoice_link,
-    render_open_runs_link,
+    render_open_run_link,
 )
 from app.services.post_commit import enqueue_post_commit
 from app.utils.tenant_urls import invoice_url, payment_run_url
@@ -509,7 +509,7 @@ async def notify_event(
                 email_text = f"{email_text}\n\n{text_block}"
                 email_html = f"{email_html or ''}{html_block}"
             if runs_url is not None:
-                text_block, html_block = render_open_runs_link(
+                text_block, html_block = render_open_run_link(
                     runs_url, brand, locale=recipient_locale
                 )
                 email_text = f"{email_text}\n\n{text_block}"

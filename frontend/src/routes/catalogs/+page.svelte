@@ -420,6 +420,8 @@
 								variant="danger"
 								armed={confirmDeleteId === c.id}
 								onclick={() => handleDelete(c.id)}
+								ariaLabel={m('common.rowActionAria', { action: confirmDeleteId === c.id ? m('catalogs.row.confirm') : m('catalogs.row.delete'), name: c.name })}
+								trash
 							>
 								{confirmDeleteId === c.id ? m('catalogs.row.confirm') : m('catalogs.row.delete')}
 							</RowAction>

@@ -1170,12 +1170,32 @@ async def stream_account_export(
     yield '},"record_counts":' + _dumps(record_counts) + "}"
 
 
+# The marker that stands where an internal fraud-control note was withheld
+# (decisions §794). The note's EXISTENCE is disclosed, so the controller reading
+# the bundle knows something was held back and can review it in the app and
+# release it case by case; its text is not.
+# Read by the supplier, so it names the basis in plain words and no internal
+# path; backend/docs/privacy.md § Internal fraud-control notes is the reasoning.
+FRAUD_CONTROL_NOTE_WITHHELD = (
+    "Withheld: an internal note kept to prevent payment fraud "
+    "(GDPR Art. 23(1)(d)). Ask the business that pays you if you want it reviewed."
+)
+
+
+def _withheld_note(note: str | None) -> str | None:
+    """``None`` when there is no note, the withheld marker when there is one."""
+    return FRAUD_CONTROL_NOTE_WITHHELD if note else None
+
+
 def _change_request_entry(r: VendorChangeRequest, *, include_banking: bool) -> dict:
     """One staged bank / tax-ID change. ``proposed_value`` is the subject's own
     banking PII, so it is masked exactly as the vendor record's
     ``bank_details`` is unless the gated unmasked disclosure was asked for.
-    The reviewer's id is not included (it names an employee, Art. 15(4)); the
-    reviewer's note about the request is, and the message written to the supplier."""
+    The reviewer's id is not included (it names an employee, Art. 15(4)). The
+    message written to the supplier is; the reviewer's internal ``review_note``
+    is not: it records why a payee bank change looked right or wrong, and
+    handing that to whoever staged the change would tell a fraudster which
+    check they failed (decisions §671, §794). Only that a note exists is said."""
     proposed = dict(r.proposed_value or {})
     if not include_banking and isinstance(proposed.get("bank_details"), dict):
         proposed["bank_details"] = mask_bank_details(proposed["bank_details"])
@@ -1184,7 +1204,7 @@ def _change_request_entry(r: VendorChangeRequest, *, include_banking: bool) -> d
         "change_type": r.change_type,
         "status": r.status,
         "proposed_value": proposed,
-        "review_note": r.review_note,
+        "review_note": _withheld_note(r.review_note),
         "supplier_message": r.supplier_message,
         "reviewed_at": _jsonable(r.reviewed_at),
         "created_at": _jsonable(r.created_at),
@@ -1610,7 +1630,11 @@ async def _plan_vendor_contact(
             "screening_status": vendor.screening_status,
             "last_screened_at": _jsonable(vendor.last_screened_at),
             "payments_blocked": vendor.payments_blocked,
-            "payments_blocked_reason": vendor.payments_blocked_reason,
+            # AP's free-text reason for a manual block is the same kind of
+            # internal fraud-control note as a change request's review note
+            # (decisions §794); a sanctions block's reason only names the
+            # list, which `sanctions_checks` already carries.
+            "payments_blocked_reason": _withheld_note(vendor.payments_blocked_reason),
             "payments_blocked_at": _jsonable(vendor.payments_blocked_at),
             "risk_score": _jsonable(vendor.risk_score),
             "risk_level": vendor.risk_level,

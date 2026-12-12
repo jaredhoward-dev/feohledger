@@ -596,6 +596,13 @@
 		return !!role.admin_only && !auth.isAdmin;
 	}
 	const anyRoleLocked = $derived(adminStore.roles.some(roleLocked));
+	/** Saving would leave the user with no role: the roles were changed to an
+	 *  empty set. An account that already has none (the API allowed it once)
+	 *  can still have its name or address saved; the server refuses only an
+	 *  edit that empties the roles (`user_roles_required`). */
+	const editEmptiesRoles = $derived(
+		editingUser !== null && editRoles.length === 0 && editingUser.roles.length > 0
+	);
 
 	function toggleRole(role: string, list: string[]): string[] {
 		return list.includes(role) ? list.filter((r) => r !== role) : [...list, role];
@@ -830,6 +837,7 @@
 									confirmRevokeId = user.id;
 								}
 							}}
+							ariaLabel={m('common.rowActionAria', { action: confirmRevokeId === user.id ? m('admin.users.row.confirm') : m('admin.users.row.revokeSessions'), name: user.full_name || user.email })}
 						>
 							{confirmRevokeId === user.id ? m('admin.users.row.confirm') : m('admin.users.row.revokeSessions')}
 						</RowAction>
@@ -857,6 +865,8 @@
 									confirmDeleteId = user.id;
 								}
 							}}
+							ariaLabel={m('common.rowActionAria', { action: confirmDeleteId === user.id ? m('admin.users.row.confirm') : m('admin.users.row.remove'), name: user.full_name || user.email })}
+							trash
 						>
 							{confirmDeleteId === user.id ? m('admin.users.row.confirm') : m('admin.users.row.remove')}
 						</RowAction>
@@ -1026,6 +1036,11 @@
 						</label>
 					{/each}
 				</div>
+				{#if editEmptiesRoles}
+					<p class="modal-hint" id="edit-roles-required" data-testid="edit-roles-required">
+						{m('admin.users.roles.required')}
+					</p>
+				{/if}
 			</fieldset>
 			{#if editingUser.is_owner}
 				<!-- What Owner means, visible on touch (not only the badge's title). -->
@@ -1051,7 +1066,12 @@
 			{/if}
 			<div class="modal-footer">
 				<button type="button" class="btn-cancel" onclick={() => (editingUser = null)}>{m('common.cancel')}</button>
-				<button type="submit" class="btn-primary" disabled={saving}>
+				<button
+					type="submit"
+					class="btn-primary"
+					disabled={saving || editEmptiesRoles}
+					aria-describedby={editEmptiesRoles ? 'edit-roles-required' : undefined}
+				>
 					{saving ? m('admin.users.modal.edit.saving') : m('admin.users.modal.edit.save')}
 				</button>
 			</div>

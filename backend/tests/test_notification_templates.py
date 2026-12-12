@@ -302,3 +302,33 @@ def test_a_code_less_figure_stays_bare_in_every_locale():
     assert render(EVENT_INVOICE_APPROVED, no_amount, locale="fr").body_text == (
         "Facture INV-9 (Globex) a été approuvée."
     )
+
+
+@pytest.mark.parametrize(
+    ("locale", "label", "text"),
+    [
+        ("en", "Open payment run", "Open the payment run: {url}"),
+        ("de", "Zahlungslauf öffnen", "Zahlungslauf öffnen: {url}"),
+        ("fr", "Ouvrir le lot de paiements", "Ouvrir le lot de paiements : {url}"),
+        ("es", "Abrir lote de pago", "Abrir el lote de pago: {url}"),
+        ("pt-BR", "Abrir lote de pagamentos", "Abrir o lote de pagamentos: {url}"),
+        ("ja", "支払いバッチを開く", "支払いバッチを開く: {url}"),
+    ],
+)
+def test_a_payment_run_email_opens_the_one_run_in_singular_wording(
+    locale: str, label: str, text: str
+):
+    """The run link opens that one run (decisions §691), so the button and the
+    plaintext line name one run in every email locale; they used to say
+    "Open payment runs" after the link stopped landing on the list."""
+    from app.services.branding import get_brand_context
+    from app.services.notification_templates import render_open_run_link
+
+    run_id = uuid.uuid4()
+    url = f"https://acme.app.test/payments?tab=runs&run={run_id}"
+    plain, html = render_open_run_link(url, get_brand_context(None), locale=locale)
+    assert plain == text.format(url=url)
+    assert f">{label}</a>" in html
+    assert f'href="{url.replace("&", "&amp;")}"' in html
+    for plural in ("payment runs", "Zahlungsläufe", "les lots", "lotes de pago", "os lotes"):
+        assert plural not in plain + html

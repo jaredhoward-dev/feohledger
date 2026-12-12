@@ -129,7 +129,7 @@ void main() {
     }
     expect(
       en.codedRefusalErpVoidInProgress,
-      'This bill is being voided in the ERP right now. '
+      'This bill is being voided in the accounting system right now. '
       'Wait a few minutes, then check again.',
     );
   });
@@ -385,7 +385,7 @@ void main() {
           'target': 'pending',
         }),
       ),
-      "This invoice can't move from Ready for Review to Pending.",
+      "This invoice can't move from Ready for Review to Extracting.",
     );
     expect(
       localizeCodedRefusal(

@@ -384,8 +384,10 @@ async def test_logout_of_a_legacy_token_blocks_for_the_full_absolute_limit(fake_
 
 @pytest.mark.asyncio
 async def test_a_supplier_portal_token_cannot_renew(fake_redis, policy):
-    """Portal sessions are not renewable (decisions §681): a `typ=vendor` token
-    never resolves through the employee resolver the route depends on."""
+    """A `typ=vendor` token never resolves through the employee resolver this
+    route depends on: a supplier renews on its own route,
+    `POST /api/portal/auth/session/renew` (decisions §780,
+    `tests/test_portal_session_renewal.py`), never here."""
     from app.api.deps import create_vendor_access_token
 
     vendor_token = create_vendor_access_token(uuid.uuid4(), uuid.uuid4())

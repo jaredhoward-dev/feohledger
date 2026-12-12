@@ -12,7 +12,16 @@ import {
 	type Page
 } from '@playwright/test';
 
-import { API_BASE as _API_BASE, TENANT_ROOT_URL, WEB_ORIGIN, tenantOrigin } from './env';
+import {
+	API_BASE as _API_BASE,
+	CONTROL_DB,
+	psqlArgs,
+	psqlEnv,
+	TENANT_ROOT_URL,
+	tenantDatabase,
+	WEB_ORIGIN,
+	tenantOrigin
+} from './env';
 import { PRIVACY_VERSION, TERMS_VERSION } from '#lib/legal/legalVersions.generated.ts';
 
 // `frontend/package.json` is `"type": "module"`, so the CommonJS
@@ -523,28 +532,6 @@ export async function signOut(page: Page) {
 	await expect(page).toHaveURL(/\/login/);
 }
 
-/** Same-origin path `parkOutsideApp` serves itself; the app never sees it. */
-const PARKED_PATH = '/__e2e-parked';
-
-/**
- * Move `page` off the SPA onto an empty same-origin document, so no app code
- * is running while a spec makes the stored session go bad (tampers with
- * `auth_token`, or revokes the session from another device).
- *
- * Why: a signed-in app page keeps calling the API. Once its token is dead,
- * its next call 401s and `api.ts` hard-navigates to /login, and if that lands
- * while the spec's own `page.goto('/invoices')` is in flight, the browser
- * cancels the spec's navigation before it commits (`net::ERR_ABORTED`, main
- * after #867). Parked here, localStorage is still the app's origin, but
- * nothing can navigate behind the spec's back.
- */
-export async function parkOutsideApp(page: Page) {
-	await page.route(`**${PARKED_PATH}`, (route) =>
-		route.fulfill({ status: 200, contentType: 'text/html', body: '<!doctype html><title>parked</title>' })
-	);
-	await page.goto(PARKED_PATH);
-}
-
 /** Read the current worker's tenant slug. Falls back to `acme` outside a
  *  Playwright context (e.g. unit-test imports). Use in API-request blocks
  *  that need `X-Tenant-Slug` so a spec running in worker N targets e2eN
@@ -590,11 +577,11 @@ export async function authedTenantHeaders(
  *  inspect state the API doesn't expose (e.g. clobbering
  *  `assigned_to_id` to provoke a blocked-delete branch). */
 export function tenantPsql(query: string, slug?: string): string {
-	const db = `feoh_${slug ?? currentTenantSlug()}`;
+	const db = tenantDatabase(slug ?? currentTenantSlug());
 	const out = execFileSync(
 		'psql',
-		['-h', 'localhost', '-U', 'postgres', '-p', '5432', '-d', db, '-tAc', query],
-		{ env: { ...process.env, PGPASSWORD: 'postgres' }, stdio: ['ignore', 'pipe', 'pipe'] }
+		[...psqlArgs(db), '-tAc', query],
+		{ env: psqlEnv(), stdio: ['ignore', 'pipe', 'pipe'] }
 	);
 	return out.toString();
 }
@@ -608,18 +595,11 @@ export function tenantPsql(query: string, slug?: string): string {
  * on a lock.
  */
 export function tenantPsqlTransaction(statements: string[], slug?: string): string {
-	const db = `feoh_${slug ?? currentTenantSlug()}`;
+	const db = tenantDatabase(slug ?? currentTenantSlug());
 	const out = execFileSync(
 		'psql',
 		[
-			'-h',
-			'localhost',
-			'-U',
-			'postgres',
-			'-p',
-			'5432',
-			'-d',
-			db,
+			...psqlArgs(db),
 			'-X',
 			'-q',
 			'-tA',
@@ -631,7 +611,7 @@ export function tenantPsqlTransaction(statements: string[], slug?: string): stri
 			'-'
 		],
 		{
-			env: { ...process.env, PGPASSWORD: 'postgres' },
+			env: psqlEnv(),
 			input: statements.map((s) => `${s};\n`).join(''),
 			stdio: ['pipe', 'pipe', 'pipe']
 		}
@@ -676,8 +656,8 @@ export function chartGlCode(slug?: string): string {
 export function controlPsql(query: string): string {
 	const out = execFileSync(
 		'psql',
-		['-h', 'localhost', '-U', 'postgres', '-p', '5432', '-d', 'feohledger', '-tAc', query],
-		{ env: { ...process.env, PGPASSWORD: 'postgres' }, stdio: ['ignore', 'pipe', 'pipe'] }
+		[...psqlArgs(CONTROL_DB), '-tAc', query],
+		{ env: psqlEnv(), stdio: ['ignore', 'pipe', 'pipe'] }
 	);
 	return out.toString();
 }

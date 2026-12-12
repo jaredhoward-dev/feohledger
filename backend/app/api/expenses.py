@@ -112,6 +112,7 @@ from app.services.expense_preapproval_cover import (
 )
 from app.services.fx_adapters import UnknownFxProviderError, get_fx_adapter
 from app.services.gl_chart import resolve_gl_account_id
+from app.services.invoice_objects import queue_expense_objects
 from app.services.provider_credentials import org_adapter_config
 from app.services.storage import (
     delete_file,
@@ -931,9 +932,17 @@ async def upload_receipt(
     # The new object sits in its own upload folder, so nothing the row names
     # has been touched yet. A refusal here removes the NEW object — the
     # original receipt is the approver's evidence and stays exactly as it was.
+    # A line deleted while its upload was in flight is a 404 inside this
+    # `try`, so the just-written object is discarded: the delete already
+    # queued the line's folder and its drain may have run (decisions §793).
+    gone = HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Expense not found")
     try:
-        await db.refresh(expense)
-        locked_report_id = expense.report_id
+        current = (
+            await db.execute(select(Expense.report_id).where(Expense.id == expense.id))
+        ).one_or_none()
+        if current is None:
+            raise gone
+        locked_report_id = current.report_id
         if locked_report_id:
             # Report first, then the line: the order attach / PATCH lock in.
             await _get_report_or_404(db, locked_report_id, for_update=True)
@@ -948,7 +957,9 @@ async def upload_receipt(
                 .with_for_update()
                 .execution_options(populate_existing=True)
             )
-        ).scalar_one()
+        ).scalar_one_or_none()
+        if expense is None:
+            raise gone
         if expense.report_id != locked_report_id:
             # The line moved between the unlocked read and its lock. Locking
             # its new report now would take report-after-line, the reverse of
@@ -1460,8 +1471,24 @@ async def delete_expense(
         action="expense.deleted",
         entity_type="expense",
         entity_id=expense.id,
-        details={"amount": str(expense.amount)},
+        # Whether its receipts stay (decisions §793): the DSAR export reads this
+        # to keep listing a deleted, once-submitted line's receipts.
+        details={
+            "amount": str(expense.amount),
+            "receipts_kept": expense.keep_receipts_on_delete,
+        },
     )
+    # A line that was never submitted takes its receipts with it: its whole
+    # folder (the current upload, the replaced ones §652 kept, a legacy
+    # four-part key) is queued on the deletion outbox and emptied only after
+    # this transaction commits (decisions §793). Reaching here means the line is
+    # loose or on an unlocked report, but an unlocked report can be a REJECTED
+    # or CANCELLED one, and a loose line can have been detached from one: an
+    # approver has seen those receipts. `keep_receipts_on_delete`, set at
+    # submit and never cleared, keeps them in the bucket (and in the DSAR
+    # export, which lists them from the audit rows, §652).
+    if not expense.keep_receipts_on_delete:
+        await queue_expense_objects(db, expense.id)
     await db.delete(expense)
     await db.flush()
     if owning_report:
@@ -2004,6 +2031,9 @@ async def submit_report(
     report.submitted_at = datetime.now(UTC)
     for child in report.expenses:
         child.status = ExpenseStatus.submitted
+        # Never cleared: the approver now sees this line's receipts, so they
+        # outlive a reject, a detach and a delete (decisions §793).
+        child.keep_receipts_on_delete = True
 
     await dispatch_audit(
         db,
@@ -2045,7 +2075,8 @@ async def approve_report(
     """Approve a submitted report: ``submitted → approved``.
 
     Segregation of duties: the approver must differ from the report's submitting
-    employee (reuses ``check_segregation`` → 403). CFO gate: when the report
+    employee (``expense_controls.report_segregation_refusal`` → 403
+    ``expense_report_approval_segregation``). CFO gate: when the report
     total exceeds ``Organization.settings.expense_approval.cfo_threshold``
     (default ``5000``), only ``cfo`` / ``admin`` may approve. On success the
     report is stamped ``approved_at`` / ``approved_by`` and every child expense
@@ -2055,7 +2086,7 @@ async def approve_report(
     )
     report = await _get_report_or_404(db, report_id, for_update=True)
     # The gates the row's `actions.approve` is read from, in this order: the
-    # report must be submitted; approver ≠ owner (`check_segregation`, shared
+    # report must be submitted; approver ≠ owner (`violates_segregation`, shared
     # with the invoice path); above the CFO threshold only cfo / admin
     # (`expense_controls.report_cfo_gate` — Decimal math in the org REPORTING
     # currency, fail-closed on a missing rate or a malformed threshold).

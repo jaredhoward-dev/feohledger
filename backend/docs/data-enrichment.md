@@ -74,16 +74,26 @@ pass over the vendor's invoices, acceptable for an on-demand reviewer endpoint
 - Baseline is keyed by **`(item_key, currency)`** — a draft line is only ever
   compared against same-currency history. A vendor that bills in both USD and
   EUR never has its USD line judged against an EUR-pooled median (that produced
-  a bogus `delta_pct` + a false over/under flag). `currency` defaults to `USD`
-  (the `Invoice.currency` default) when absent. A line with **no same-currency
-  history** is skipped (N/A), exactly like one with too little history.
+  a bogus `delta_pct` + a false over/under flag). A line with **no
+  same-currency history** is skipped (N/A), exactly like one with too little
+  history.
+- **An unknown currency compares with nothing** (`docs/decisions.md` §787).
+  `currency` is judged by `payment_runs.payable_currency_code`, the predicate a
+  payment run uses: NULL, blank, whitespace-only or malformed is unknown. A
+  draft with no payable currency gets no price-variance check at all, and a
+  history price whose invoice has none never joins a baseline. It used to be
+  read as `USD`, which compared amounts across currencies nobody could name.
+  Both callers also read only the draft's own currency from the database
+  (`payment_runs.payable_currency_matches`), so other currencies' lines and
+  currency-less ones take no place in the `PRICE_HISTORY_LIMIT` window.
 - Baseline = the **median** of the item's same-currency historical unit prices
   (robust to a single outlier), quantized to cents.
 - Flag when `abs(delta_pct) >= PRICE_TOLERANCE_PCT` (default `15.0`), needing
   `>= PRICE_MIN_HISTORY` (default `2`) prior prices for that item.
 - `severity = "warning"` when `abs(delta_pct) >= PRICE_ESCALATE_PCT` (default
   `30.0`), else `"info"`. `direction = "over" | "under"`.
-- History line rows are capped at `PRICE_HISTORY_LIMIT` (default `500`).
+- History line rows are capped at `PRICE_HISTORY_LIMIT` (default `500`), counted
+  over the draft's own currency only.
 
 **Persisted as a warning + exception (the follow-up, now shipped).**
 `invoice_warnings.refresh_warnings` — the single write chokepoint that runs on
@@ -96,11 +106,18 @@ math (no re-implementation). For an extracted invoice (status `!= new`) with a
   `(item, currency)` keying as the advisory endpoint, bounded by
   `PRICE_HISTORY_LIMIT`) and the draft's own line items;
 - appends one `price_variance` warning per flagged line to `Invoice.warnings`
-  (severity `warning`/`info`, same thresholds as the inline surface); and
+  (severity `warning`/`info`, same thresholds as the inline surface), whose
+  `currency` param is the normalized code the prices were compared in (a stored
+  `usd` reads `USD`), not the column's text; and
 - raises **one** de-duped `price_variance` `Exception` covering all flagged
   lines (severity escalates to `warning` if any line cleared the escalate
   threshold). Dedup is via `_ensure_exception` — re-running on the same invoice
   never piles up duplicate open exceptions, exactly like `fraud_stat_anomaly`.
+  It keys on the fingerprint (priced lines, vendor, stored currency), not the
+  finding's params, so a row raised while the param carried the raw text is
+  not reopened beside itself. Real-Postgres proof of the currency predicate,
+  both callers: `tests/test_price_variance_realdb.py`,
+  `tests/test_vendor_enrichment.py`.
 
 Gated by the `price_variance_enabled` fraud rule (default `true` — set
 `settings.fraud_rules.price_variance_enabled: false` to opt out, like the other

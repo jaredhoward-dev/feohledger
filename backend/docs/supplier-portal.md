@@ -52,7 +52,8 @@ uses `get_current_vendor_user` (except `/portal/auth/login`,
 | Method | Path                             | Notes                                                                         |
 |--------|----------------------------------|-------------------------------------------------------------------------------|
 | POST   | `/portal/auth/login`             | email + password → `{access_token, …}` OR (MFA-enrolled) an MFA challenge     |
-| POST   | `/portal/auth/logout`            | Adds `jti` to the shared Redis blocklist                                      |
+| POST   | `/portal/auth/logout`            | Adds `jti` to the shared Redis blocklist, until the session's absolute deadline (`sxp`): a renewed token shares the `jti` (decisions §780) |
+| POST   | `/portal/auth/session/renew`     | Re-mints the supplier's own session (same `jti`, `sub`, `ven`, `sxp`) for one more 30-minute idle window, never past the 12-hour absolute limit; the employee rules of decisions §681 on the same `session_management` helpers (§780). `401` untracked / past `sxp` / foreign `ven` (a token minted before `sxp` existed renews to the deadline recorded at sign-in); `403` coded `session_renewal_refused` from another client, or for a password-only session once the supplier has a second factor. Employee tokens refused. Audited `portal.session.renewed` / `.renewal_refused`. The portal layout's session keeper calls it on the supplier's activity (`docs/authentication.md` § Session renewal) |
 | GET    | `/portal/auth/me`                | Returns the vendor-user + vendor summary (incl. `mfa_enabled`, and `legal_acceptance_required`: true while the vendor user has not acknowledged the Privacy Policy version in force — the portal layout then draws its blocking step, decisions §500; until then every other portal route answers `403` coded `privacy_acknowledgement_required`, except this route, `/legal-acknowledgement`, `/change-password` and logout, §505). Every route answering with this profile (`PATCH /me`, change-password, MFA verify / disable) builds it through one helper, so none drops the flag |
 | POST   | `/portal/auth/legal-acknowledgement` | Signed-in re-prompt: `{accepted_privacy_version}` records the Privacy Policy acknowledgement for the vendor user the portal JWT names (never one in the body) in the tenant `vendor_user_legal_acceptances`, source `reprompt`; anything but the version in force is `422` `privacy_acknowledgement_required`. Answers with the profile (flag cleared). 10/min per vendor user; a first acknowledgement is audited `portal.legal.accepted` `{versions, source, ip}`; a repeat writes nothing (decisions §500) |
 | POST   | `/portal/auth/change-password`   | Voluntary rotations, and the forced rotation of a legacy pre-link temporary password |
@@ -680,7 +681,29 @@ Separate auth + HTTP surface:
 
 - `#lib/portalApi.ts` — parallel to `#lib/api.ts`, uses `portal_auth_token`
   in localStorage so the AP app and portal can coexist in the same browser.
-- `#lib/stores/portalAuth.svelte.ts` — parallel to `auth.svelte.ts`.
+  A 401 on a request that carried the token is an ended session: the token is
+  cleared, the app goes to `/portal/login?next=<the portal page and query it
+  was on>` (`utils/postLoginRedirect.ts::portalLoginPath`, portal pages only;
+  the sign-in follows it through `safePortalNextPath`) with a client-side
+  `goto`, once per ended session — the employee client's own bounce
+  (`api/signInBounce.ts`), so a background call's 401 never aborts a
+  navigation in flight — and the caller gets the shared `ApiError` with status
+  401, as `#lib/api.ts` throws for an employee, so the portal session keeper
+  reads it as "already over", not a renewal to retry. A 401 with no token
+  sent, or on a sign-in request (`PORTAL_SIGN_IN_ENDPOINTS`: the login POST
+  and its MFA steps) even with a stale token stored, is the credentials error,
+  thrown for the page to show, with no redirect (decisions §782, §783).
+  The same bounce (`bounceToPortalLogin`) is the portal session keeper's way
+  out when it ends an idle or 12-hour session itself
+  (`stores/portalSessionKeeper.svelte.ts`): never a document load, so the
+  expiry cannot cancel a navigation in flight, and it and a 401 navigate once
+  between them (§785).
+- `#lib/stores/portalAuth.svelte.ts` — parallel to `auth.svelte.ts`. Since the
+  bounce reloads nothing, the portal layout calls
+  `portalAuth.forgetEndedSession()` once `/portal/login` shows, and the
+  sign-in opens the portal through `portalAuth.openApp(target)`: a fresh
+  document after a session ended in this one, so a different supplier signing
+  in sees nothing of the last.
 - `/portal/+layout.svelte` — portal shell (header, nav, logout). Root
   `+layout.svelte` bypasses all AP-auth logic when the path starts with
   `/portal`.

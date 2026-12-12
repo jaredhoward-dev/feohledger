@@ -751,6 +751,7 @@
 									busy={voidingId === memo.id}
 									disabled={voidingId !== null && voidingId !== memo.id}
 									onclick={() => handleVoid(memo.id)}
+									ariaLabel={m('common.rowActionAria', { action: confirmVoidId === memo.id ? m('creditMemos.row.confirm') : m('creditMemos.row.void'), name: memo.memo_number })}
 								>
 									{confirmVoidId === memo.id ? m('creditMemos.row.confirm') : m('creditMemos.row.void')}
 								</RowAction>

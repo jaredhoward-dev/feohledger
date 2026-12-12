@@ -289,16 +289,22 @@ test.describe('/cfo scheduled reports', () => {
 
 		await page.goto('/cfo');
 		const doomed = panel(page).locator('tbody tr', { hasText: 'Doomed' });
-		const del = doomed.getByRole('button', { name: 'Delete schedule Doomed' });
+		// One button whose name follows its state: "Delete schedule Doomed" at
+		// rest, "Confirm for Doomed" armed, so the visible "Confirm" is in it.
+		const del = doomed.getByRole('button', { name: /^(Delete schedule|Confirm for) Doomed$/ });
+		await expect(del).toHaveAccessibleName('Delete schedule Doomed');
 
 		// First click arms rather than deletes.
 		await del.click();
 		await expect(del).toHaveText('Confirm');
+		await expect(del).toHaveAccessibleName('Confirm for Doomed');
 		expect(deletes).toHaveLength(0);
 
 		// A click anywhere outside the row action un-arms it.
 		await panel(page).getByRole('heading', { name: 'Scheduled Reports' }).click();
-		await expect(del).toHaveText('Delete');
+		// Un-armed, it is the quiet trash icon again: no visible label (§789).
+		await expect(del).not.toHaveClass(/\barmed\b/);
+		await expect(del).toHaveText('');
 		expect(deletes).toHaveLength(0);
 
 		// Arm again, then confirm.

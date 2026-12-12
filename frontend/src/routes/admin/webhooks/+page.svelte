@@ -573,7 +573,7 @@
 									{m('admin.webhooks.row.rotate')}
 								</RowAction>
 								<RowAction
-									variant="danger"
+									variant="danger" trash
 									armed={confirmDeleteId === sub.id}
 									busy={deletingId === sub.id}
 									disabled={deletingId !== null && deletingId !== sub.id}

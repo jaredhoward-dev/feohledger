@@ -153,7 +153,7 @@ test.describe('/admin user lifecycle', () => {
 			const row = page.locator('table tbody tr', { hasText: email });
 			await expect(row).toBeVisible();
 
-			await row.getByRole('button', { name: 'Edit' }).click();
+			await row.getByRole('button', { name: /^Edit user / }).click();
 			const modal = page.locator('div.modal[role="dialog"][aria-label="Edit user"]');
 			await expect(modal).toBeVisible();
 			// Name + email inputs pre-fill from the row.
@@ -203,9 +203,20 @@ test.describe('/admin user lifecycle', () => {
 			const row = page.locator('table tbody tr', { hasText: email });
 			await expect(row).toBeVisible();
 
-			await row.getByRole('button', { name: 'Edit' }).click();
+			await row.getByRole('button', { name: /^Edit user / }).click();
 			const modal = page.locator('div.modal[role="dialog"][aria-label="Edit user"]');
 			await expect(modal).toBeVisible();
+
+			// Unticking the only role leaves nothing to save: Save is disabled and
+			// the modal says why (the server refuses it too, `user_roles_required`).
+			const save = modal.getByRole('button', { name: /Save Changes/ });
+			const clerk = modal.locator('.check-label', { hasText: 'AP Clerk' }).locator('input');
+			await clerk.uncheck();
+			await expect(save).toBeDisabled();
+			await expect(modal.getByTestId('edit-roles-required')).toBeVisible();
+			await clerk.check();
+			await expect(save).toBeEnabled();
+			await expect(modal.getByTestId('edit-roles-required')).toHaveCount(0);
 
 			// Toggle "AP Manager" on (AP Clerk is already assigned).
 			await modal.locator('.check-label', { hasText: 'AP Manager' }).locator('input').check();
@@ -304,7 +315,7 @@ test.describe('/admin user lifecycle', () => {
 			});
 
 			// First click only arms the action — no request yet.
-			await row.getByRole('button', { name: 'Sign out of this workspace', exact: true }).click();
+			await row.getByRole('button', { name: /^Sign out of this workspace for / }).click();
 			const armed = row.locator('button.row-action.variant-danger.armed');
 			await expect(armed).toHaveText('Confirm');
 			expect(revokeCalls).toBe(0);
@@ -325,7 +336,7 @@ test.describe('/admin user lifecycle', () => {
 			).toBeVisible();
 			// The account itself is untouched.
 			await expect(row.locator('.status-dot')).toContainText('Active');
-			await expect(row.getByRole('button', { name: 'Sign out of this workspace', exact: true })).toBeVisible();
+			await expect(row.getByRole('button', { name: /^Sign out of this workspace for / })).toBeVisible();
 		} finally {
 			await deleteUser(page, created.id);
 		}
@@ -349,7 +360,7 @@ test.describe('/admin user lifecycle', () => {
 
 			// First click arms (no DELETE issued yet). By name: an active row
 			// carries a second danger action, "Sign out of this workspace".
-			await row.getByRole('button', { name: 'Remove from workspace', exact: true }).click();
+			await row.getByRole('button', { name: /^Remove from workspace for / }).click();
 			await expect(row.locator('button.row-action.variant-danger.armed')).toHaveText('Confirm');
 
 			// Second click commits.
@@ -358,7 +369,7 @@ test.describe('/admin user lifecycle', () => {
 					r.url().includes(`/api/admin/users/${created.id}`) &&
 					r.request().method() === 'DELETE'
 			);
-			await row.getByRole('button', { name: 'Confirm', exact: true }).click();
+			await row.getByRole('button', { name: /^Confirm for / }).click();
 			const resp = await deleted;
 			expect(resp.status()).toBe(204);
 			didDelete = true;

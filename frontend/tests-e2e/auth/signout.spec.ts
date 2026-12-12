@@ -30,9 +30,7 @@ test.describe('sign out', () => {
 	test('after logout, /invoices bounces back to /login', async ({ page }) => {
 		await signOut(page);
 
-		// `commit`, not `load`: the auth wall hard-navigates to /login, which aborts
-		// this document's load when it wins the race against the load event.
-		await page.goto('/invoices', { waitUntil: 'commit' });
+		await page.goto('/invoices');
 		// The auth wall carries the page as ?next= (post-login-redirect.spec.ts).
 		await page.waitForURL((url) => url.pathname === '/login', { timeout: 5_000 });
 		expect(new URL(page.url()).searchParams.get('next')).toBe('/invoices');

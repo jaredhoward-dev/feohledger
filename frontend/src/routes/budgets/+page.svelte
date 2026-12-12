@@ -359,6 +359,8 @@
 									if (confirmDeleteId === b.id) deleteBudget(b.id);
 									else confirmDeleteId = b.id;
 								}}
+								ariaLabel={m('common.rowActionAria', { action: confirmDeleteId === b.id ? m('budgets.row.confirm') : m('budgets.row.delete'), name: b.name })}
+								trash
 							>
 								{confirmDeleteId === b.id ? m('budgets.row.confirm') : m('budgets.row.delete')}
 							</RowAction>

@@ -41419,3 +41419,1031 @@ an accepted key for an old bookmark.
 `frontend/src/routes/payments/+page.svelte`,
 `backend/tests/test_list_sorting.py`, `backend/tests/test_payment_run_recorded.py`,
 `frontend/tests-e2e/payments/run-recorded.spec.ts`, `backend/docs/payments.md`.
+
+## 778. The invoice's trip to the books says "accounting system" too: status chips, the modal, the exceptions catalogue and mobile (amends §771)
+
+**Decision (amending §771).** §771 renamed the setup vocabulary and left one
+shared vocabulary as "ERP" so that it could move in one piece. It now has: in
+customer-facing UI, on web and mobile and in all six locales, the system
+FeohLedger posts bills to is the **accounting system** wherever an invoice
+travels to it or comes back from it (German *Buchhaltungssystem*, Spanish
+*sistema contable*, French *système comptable*, Japanese 会計システム,
+Brazilian Portuguese *sistema contábil*). Values only: no message key,
+identifier, status value, API field, adapter name, settings key or exception
+type changed, so `sent_to_erp`, `invoices.status.sentToErp`,
+`exception.erp_*_unnamed` and `erp_reconciliation` all stay as they are.
+
+**Why.** §771's own reasoning: the customer is a bookkeeping firm on
+QuickBooks Online and its clients' owners, and "ERP" means nothing to them.
+After §771 the setup step said "accounting system" while the invoice the step
+connected said "Sent to ERP", so the same system had two names one click
+apart. The deferral was only ever about doing the whole vocabulary at once.
+
+**Inventory renamed (values only).**
+- Invoice status chips `invoices.status.sendingToErp` / `sentToErp` /
+  `postedInErp`: "Sending to accounting system" / "Sent to accounting system" /
+  "Posted in accounting system", on web, in the mobile ARBs, and through the
+  help centre's lifecycle page and glossary, which name them by `{ui:key}`.
+  The audit-trail labels for the same steps (`audit.action.invoice.erp_submitted`,
+  `…erp_status_posted_in_erp`) match them.
+- The invoice modal: "Send to accounting system" (`invoices.modal.submit.toErp`),
+  its "Accounting system status" panel (`invoices.modal.erp.title`, mobile
+  `erpStatusTitle`), reference, retry, void, orphan-bill and bill-confirmation
+  strings, and the workflow builder's no-auto-send warning that names the button.
+- The exceptions catalogue's `exceptions.description.erp*` sentences and the
+  type label `exceptions.type.erpReconciliation` ("Accounting system
+  reconciliation"); the refusal slice's ERP-push refusals (`erpRefusal.*`) and
+  the bill-void, recall and payment refusals that name the books.
+- The backend's English templates in `invoice_warning_catalog.py`: the
+  `_unnamed` twins now open "Your accounting system", and every customer
+  sentence there says "the accounting system" (re-generated with
+  `pnpm gen:warning-messages`). Also the record-only refusal, the
+  bill-flagged notification and the starter workflow templates' export step
+  name ("Send to accounting system").
+- `payments.recordOutside.yourErp` and the `paymentRuns.runDetail.nachaVerify*`
+  sentences; the notification preference `profile.notifications.event.erpBillFlagged`,
+  aligned with mobile's `notificationEventErpBillFlagged`.
+- All seven mobile ARBs, regenerated with `flutter gen-l10n`.
+- Counts of changed values: web main catalogue 113 (en, de, es) to 116 (ja),
+  refusal slice 51 to 52, audit slice 2 per locale; mobile 107 to 110 per ARB.
+  The spread is the named `{erp}` sentences whose translation said "the ERP"
+  where the English did not.
+
+**Left as "ERP" on purpose.** Everything §771 keeps (developer API and docs,
+adapter ids, settings keys, message keys, the glossary's *ERP sync* entry,
+the workflow builder's parenthetical). Also kept, because each is a different
+vocabulary this item does not own and renaming one string of it would name a
+section two ways: the vendor modal's "ERP links" panel and the vendor
+link/unlink/search refusals that name it ("ERP company"); the GL accounts'
+ERP-account link decision; the purchase-order "the ERP could not confirm"
+sentences outside the invoice warnings; the plan and pricing features; the
+notification events for an expiring connection and API allowance; the
+workflow step type label "ERP Export". The backend's own English `message`
+fields on coded refusals keep "ERP": every client localizes on the code, so
+those are a fallback only, and their tests assert them. The one exception is
+the record-only refusal (`PAYMENTS_RECORD_ONLY`), whose fallback is the
+sentence the payments page shows when a client predates the code, so it
+says "accounting system" like the catalogue it mirrors.
+
+**Rejected: shortening the chips.** "Sent to accounting system" is longer than
+"Sent to ERP"; the status badge may wrap to two lines in a fixed table
+(§773–§774) and `tests-e2e/reactivity/layout-stability.spec.ts` guards that
+cap. A shorter "Sent to books" would introduce a third name for the system.
+The full phrase is kept; if the layout guard proves it breaks the cap, the
+badge's width is the thing to change.
+
+**Rejected: renaming keys** — as §771.
+
+**Where.** `frontend/src/lib/i18n/locales/{,refusal/,audit/}*.ts`,
+`mobile/lib/l10n/*.arb` + `gen/`, `backend/app/services/invoice_warning_catalog.py`,
+the generated `invoiceWarningMessages.generated.ts` /
+`invoice_warning_messages.generated.dart`, `backend/app/services/{notification_templates,workflow_templates,erp_status_sync,exception_lifecycle}.py`,
+`backend/app/api/{payments,workflow}.py`, the Playwright, vitest, pytest and
+flutter tests asserting the old words, `backend/docs/{invoice-warnings,erp-integration,workflow-design}.md`,
+`frontend/docs/ui-patterns.md`, `mobile/docs/feature-status.md`.
+
+**Addendum: the invoice audit timeline.** The audit slice
+(`locales/audit/*.ts`) had renamed only `invoice.erp_submitted` and
+`…erp_status_posted_in_erp`; the rest of the invoice's trip to the books now
+says "accounting system" too, in all six locales, values only:
+`audit.action.invoice.erp_failed` ("Send to accounting system failed"),
+`erp_retried`, `erp_confirmed`, `erp_auto_send_refused`,
+`erp_budget_resend_refused`, `paid_via_erp_report`, `paid_via_erp_sync`
+("Paid (accounting system sync)"), `erp_bill_voided`,
+`erp_orphan_bill_looked_up`, `erp_bill_confirmed`,
+`erp_bill_confirmation_withdrawn`, `erp_orphan_bill_voided`,
+`erp_orphan_bill_void_orphaned`, `erp_bill_void_orphaned`; the flag-side
+`audit.action.exception.erp_bill_voided` and `erp_bill_void_orphaned`; and the
+templated `audit.actionPattern.erpStatus` ("Accounting system status:
+{status}", matching the modal panel's title). 17 values per locale. Mobile's
+English fallbacks in `lib/models/audit_entry.dart` for
+`invoice.erp_auto_send_refused` / `erp_budget_resend_refused` match the web's
+invoice-voice overrides; no mobile ARB carries an audit label. Left as "ERP"
+in the audit slice, each a vocabulary this item does not own: the
+organization connection events (`organization.erp_connected`,
+`erp_realm_changed` "ERP company changed", …, the setup vocabulary §771
+renamed only in the settings panel), the vendor link and sync events ("ERP
+links"), the GL-account link and PO sync events, and the payment and
+payment-run write-back events (`payment.erp_posted`, `erp_voided`,
+`payment_run.erp_sync_retried`, …), which record the payment's own posting,
+not the invoice's.
+
+**Addendum: the layout guard.** `layout-stability.spec.ts` no longer names
+`posted_in_erp` as the widest chip: `widestInvoiceStatus` reads the longest
+of the twelve invoice status labels from each locale's catalogue
+(`sending_to_erp` in en, de, pt-BR; `posted_in_erp` in fr, es; `sent_to_erp`
+in ja), and `/invoices` and the payments queue patch their first row to it.
+At §773's metrics (Liberation Sans Bold, 0.75rem/600, +0.03em, ×1.29 for
+CI's font) the 210px Status column (170px of text) no longer holds the new
+chips: de "BUCHHALTUNGSSYSTEM" is one unbreakable word of ≈156px locally,
+≈202px in CI, so every German ERP chip overflows its cell, and
+"WIRD AN DAS BUCHHALTUNGSSYSTEM GESENDET" needs ≈296px of text for two
+lines, past what the ~1004px region leaves; en, fr and es chips estimate
+three lines at 170px and two at ≈181–209px. Not changed in this lane: no
+width fits German inside the region, so the fix is either a German chip
+wording decision (which §778 rejected for English) or a re-laid invoice
+table, and the first CI run of the corrected guard measures it.
+
+## 779. The mobile app renews its session after a foreground request once the token is five minutes old; a resume past `exp` goes straight to sign-in (amends §681)
+
+**Context.** §681 made a session renew while its user works, but left the
+mobile app out ("Not changed: the supplier portal and the mobile app"): the
+phone kept its token until the first 401, so every phone session still ended
+30 minutes after sign-in however busy its holder was, and a phone left in the
+background showed stale screens until its next request was refused.
+
+**Decision.** The phone renews on its user's own activity, as the web keeper
+does, with a request standing in for input:
+
+* **Activity is a request answered while the app is in the foreground.**
+  `AuthGate`'s `WidgetsBindingObserver` reports every `AppLifecycleState` to
+  `ApiClient.noteLifecycleState`; `resumed` and `inactive` (a system sheet over
+  the app) count, `paused` / `hidden` / `detached` do not, and before the first
+  report the request itself is the evidence. A refused answer (4xx other than
+  401) still counts: the person was working. The sign-out's answer and the
+  renewal's own do not.
+* **Timing is the web's** (`mobile/lib/utils/session_clock.dart`, a port of
+  `frontend/src/lib/utils/sessionClock.ts`): renew once the token is five
+  minutes old, or a third of its life if that is sooner, aged from its `rat`
+  (from its arrival on a token with none); never at `sxp`; deadlines on the
+  phone's clock, shifted by the offset measured when each token arrived and
+  kept in secure storage (`auth_token_clock`) so a restored session keeps it.
+* **After the response, one at a time.** The renewal is fire-and-forget,
+  started after the triggering response is handed back, so that request gains
+  no latency; a second trigger while one is in flight sends nothing. The new
+  token is stored through `setToken`, the one door every token already uses,
+  and only if the token it renewed is still the one held (a sign-out or
+  workspace switch meanwhile wins).
+* **A 403 `session_renewal_refused` is final for that token**: it runs out its
+  own `exp`, with no retry and no sign-out. Any other failure (the network, a
+  5xx) is tried again no sooner than 30 seconds later, on the next foreground
+  request; a 401 is the session already over and ends through the usual 401
+  handling.
+* **A resume past `exp` ends the session on the phone** (`ApiClient
+  .endExpiredSession`, from `AuthGate` on `resumed`): no renewal attempt, no
+  request, straight to sign-in. Before `exp` the resume carries on to the
+  profile re-read (§498).
+
+**Why.** A phone is used in short bursts of requests, not continuous input, so
+the request is the honest activity signal; counting only foreground requests
+keeps §681's guarantee that an unattended device locks one idle window after
+its last use (a push handler or a fetch finishing behind a locked screen must
+not stretch it). Renewing after the response keeps the cost off the user's
+path, and one-in-flight keeps a screen that fires five reads at once to one
+call against the 12-a-minute renewal limit.
+
+**Rejected.**
+
+* **A periodic timer while the app is open.** A phone left unlocked on a desk
+  with the app in front would stay signed in for the whole absolute limit —
+  the failure §681 rejected for the web.
+* **Renewing before the request (awaiting it).** Adds a round trip to the
+  request that happens to cross the five-minute mark, for nothing: the old
+  token is still valid for at least another 25 minutes.
+* **Retrying a refused renewal, or signing out on one.** The server has said
+  a sign-in now would not grant this session (§681); asking again only spends
+  the rate limit, and signing out early takes the remaining minutes from a
+  user who may be mid-task.
+* **Letting the first request after a resume discover the expiry by its 401.**
+  It works, but shows a screen of stale data first and makes a request with a
+  token the phone already knows is dead.
+* **An expiry warning dialog, as on the web, in this change.** The item was
+  renewal; a warning needs its own strings in all seven locales and a timer
+  while the app is open. Until then the resume check covers the commonest
+  case, a phone coming back to a dead session.
+
+**Where.** `mobile/lib/api/api_client.dart` (`_renewAfter`, `_renew`,
+`endExpiredSession`, `noteLifecycleState`), `mobile/lib/utils/session_clock.dart`,
+`mobile/lib/main.dart` (`AuthGate.didChangeAppLifecycleState`). Tests:
+`mobile/test/utils/session_clock_test.dart`,
+`mobile/test/api/session_renewal_test.dart`. Docs: `docs/authentication.md`
+§ Session renewal, `mobile/docs/feature-status.md`.
+
+## 780. A supplier-portal session renews on the employee rules, through the same helpers, and never more than a portal sign-in would grant now (amends §681)
+
+**Context.** §681 made employee sessions slide (a 30-minute idle window under
+a 12-hour absolute limit) and left the supplier portal out: a `typ=vendor`
+token kept its hard 30 minutes, tracked in `docs/followups.md` ("Supplier-portal
+sessions still end hard at 30 minutes"). A supplier keying a long submission,
+answering a chat thread or filling in bank and tax details was sent to
+`/portal/login` mid-form. Portal sessions have been tracked in the same Redis
+keyspace as employee ones since session management reached the portal
+(`_mint_portal_session` → `register_session`), so the renewal machinery
+already had everything it needed.
+
+**Decision.** `POST /api/portal/auth/session/renew`, the portal twin of
+`POST /api/auth/session/renew`, on the SAME `session_management` helpers
+(`renewable_session`, `record_renewal`, `user_agent_digest`):
+
+* **The vendor token carries `rat` and `sxp` from sign-in onward**
+  (`deps.create_vendor_access_token`). The deadline is the general
+  `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` (720): the portal has no SSO, so the
+  shorter SSO limit never applies.
+* **A renewal re-mints the same session and widens nothing.** Same `jti`,
+  `sub`, `ven`, `typ=vendor` and `sxp`; `exp` is one idle window from now,
+  capped at `sxp`. A token with no `jti`, or whose `ven` is not the supplier's
+  own vendor, is a 401 rather than repaired. A token minted before vendor
+  tokens carried `sxp` renews as on the employee route: the deadline comes
+  from the session recorded at sign-in, so a supplier active across the deploy
+  is not signed out at their first renewal.
+* **The old token is handled exactly as on the employee path.** It is not
+  blocklisted on renewal (it shares the `jti`, and dies at its own `exp`); the
+  renewal is recorded in the session's metadata, re-arming its TTL, before the
+  token is returned and only while the session is still tracked, so a
+  revocation that won the race leaves nothing to renew.
+* **Same limits, same refusals.** 30-minute idle window, 12-hour absolute
+  limit, the earliest of the token's `sxp`, the recorded one and sign-in + the
+  limit in force now. `401` once untracked, logged out, revoked, evicted or
+  past the deadline. `403` coded `session_renewal_refused` from any other
+  client (`client_changed` / `client_unverifiable`) and when a sign-in now
+  would not grant the session. Same per-account and per-IP budgets; the
+  account budget is keyed `tenant:vendor_user`, as every portal bucket is.
+* **No more than a sign-in would grant: the portal's one rule.** A portal
+  sign-in asks for a second factor exactly when `FEOH_MFA_ENABLED` is on and
+  the supplier has a verified factor (`portal_login`). So a session recorded as
+  `password` is refused `second_factor_required` once that holds, and a
+  session recorded as `mfa` renews. Any other recorded method, an absent one
+  included, is read as password-only (fail closed). The employee rules about
+  `sso_only` and an org-wide MFA requirement have no portal counterpart: the
+  portal has neither.
+* **The tenant is resolved exactly as on every portal route.** The route
+  depends on `get_current_vendor_user`, so it runs `get_tenant` on
+  `X-Tenant-Slug`, requires `typ=vendor`, checks the blocklist, binds the
+  supplier's `organization_id` to the tenant, and sits behind the Privacy
+  acknowledgement gate (§505). An employee token is a 401 there, and a vendor
+  token is a 401 on every employee route, the employee renew included.
+* **The portal logout blocklists to `sxp`.** It used the presented token's
+  `exp`, which was right only while nothing renewed: a renewed token in another
+  tab, or a renewal racing the logout, shares the `jti` and could outlive an
+  entry sized to the old token. The employee computation moved to
+  `session_management.logout_blocklist_ttl` and both logouts call it.
+* **Audit.** `portal.session.renewed` and `portal.session.renewal_refused`
+  `{reason, ip, device}` in the tenant's auth trail: IP and the coarse device
+  label only, never the token or the raw User-Agent.
+* **Web.** `stores/sessionKeeper.svelte.ts` is now `createSessionKeeper(client)`
+  over a `SessionKeeperClient` (token get/set/clear, clock offset, POST, renew
+  path, storage key, sign-in path). The employee `sessionKeeper` is that
+  factory over `#lib/api.ts` and `/api/auth/session/renew`, with its behaviour
+  unchanged. `stores/portalSessionKeeper.svelte.ts` is the same factory over
+  `portalApi.ts` (which now records `portal_auth_token_clock` beside the token)
+  and `/api/portal/auth/session/renew`, ending at `/portal/login?next=…`. The
+  portal layout starts it while a supplier is signed in and mounts the shared
+  `SessionExpiryDialog` with `keeper` / `onSignOut` props.
+
+**Why.** The idle window is what an inactivity lock is for. Ending an active
+supplier's session at 30 minutes protects nothing and costs their work. Using
+the employee helpers, rather than a portal copy, keeps one implementation of
+the session record, the client check and the deadline arithmetic, so a later
+fix to either surface reaches both. The same 403 code lets one keeper read
+both routes.
+
+**Rejected.**
+
+* **A copied keeper for the portal.** Two copies of the timing, warning and
+  refusal handling would drift. The first difference to land in one and not
+  the other would be a security or accessibility bug on one surface.
+* **Longer portal tokens instead of renewal.** This lengthens the window a
+  stolen token is useful, whether or not the supplier is active, and still
+  ends an active session at the new hard limit.
+* **Re-checking an org-wide MFA requirement on portal renewals.** The portal
+  has no such setting, and a renewal must ask for exactly what a sign-in asks
+  for, no less and no more. Inventing a stricter renewal rule would sign
+  suppliers out for a reason their next sign-in does not apply.
+* **Blocklisting the old token on each renewal.** As in §681: it shares the
+  `jti`, so blocklisting it would kill the renewed one too. A per-token id
+  would cost a blocklist entry per renewal to close a gap the old token's own
+  30-minute `exp` already bounds.
+* **Keeping the portal logout on the token's `exp`.** Once renewal exists that
+  under-blocks, and a logout that a renewed tab survives is a revocation
+  bypass. Over-blocking costs one Redis key for at most twelve hours.
+
+**Where.** `backend/app/api/portal_auth.py` (`portal_renew_session`,
+`_portal_renewal_refusal`, `portal_logout`), `backend/app/api/deps.py`
+(`create_vendor_access_token`), `backend/app/api/portal_deps.py` (the session
+`jti` / claims stash), `backend/app/services/session_management.py`
+(`logout_blocklist_ttl`), `frontend/src/lib/stores/sessionKeeper.svelte.ts`,
+`frontend/src/lib/stores/portalSessionKeeper.svelte.ts`,
+`frontend/src/lib/portalApi.ts`, `frontend/src/routes/portal/+layout.svelte`,
+`frontend/src/lib/components/layout/SessionExpiryDialog.svelte`. Tests:
+`backend/tests/test_portal_session_renewal.py`,
+`frontend/src/lib/stores/sessionKeeper.svelte.test.ts`,
+`frontend/src/lib/stores/portalSessionKeeper.svelte.test.ts`. Closes the
+`docs/followups.md` item "Supplier-portal sessions still end hard at 30
+minutes".
+
+## 781. The e2e shards run a committed, duration-packed map of spec files (amends §775)
+
+**Decided** on #800 Q5 (§775's Not done) · `scripts/e2e_shards.mjs` ·
+`frontend/tests-e2e/shards.json`, `shard-durations.json` ·
+`.github/workflows/ci.yml` (the `e2e` job's Run step, the Frontend job's guard) ·
+`frontend/tests-e2e/README.md` § CI
+
+**The problem.** §775's `PWTEST_SHARD_WEIGHTS` resized Playwright's 14
+contiguous, path-ordered slices. Its first run, 48830601156 on
+`feat/round-2026-12-11-2`, still spread the shard jobs from 3.8 to 11.2
+minutes. The Playwright step took 90 s on shard 12 and 501 s on shard 11,
+against a 241 s mean, and shards 11 and 13 were past §775's 1.5× refit line
+on the first try. Weights are first order: moving one boundary hands part of
+a neighbour's cost to the next slice. Path order also keeps the expensive
+directories together, and the weights drift with every spec file added.
+
+**Decision.** Each shard runs a fixed list of spec files from a committed
+map, `frontend/tests-e2e/shards.json` (file → shard 1–14).
+`scripts/e2e_shards.mjs` (`pnpm gen:e2e-shards`) writes it by greedy
+longest-first packing of `shard-durations.json`, the measured seconds per
+file. Files go longest first, ties in path order, each onto the lightest
+shard so far, ties to the lowest id. The same durations therefore always
+give the same map. The Run step passes its files as anchored filters
+(`/tests-e2e/<file>$`, since Playwright reads a positional argument as an
+unanchored regex over the absolute path), and refuses an empty list rather
+than run the whole suite. The weights env is gone.
+
+The first baseline comes from the list reporter's timestamps in that run's
+14 job logs. No JSON report was uploaded then. Each result line's gap from
+the previous one is charged to its file, so hooks and fixtures count, while
+the per-shard boot before "Running N tests" does not. The per-shard sums
+match the Playwright step times within 7–13 s (the gap is webServer boot and globalSetup). Each shard now uploads a JSON
+report (`e2e-durations-shard-N`), which `gen:e2e-shards refit
+--from-reports` reads for the next refit.
+
+`pnpm check:e2e-shards` runs in CI's Frontend job beside the other drift
+guards. It fails when a collected spec is in no shard or two, when the map
+or the durations name a file the config no longer collects, when an id is
+outside 1–14, when a filter matches more than its own file, or when the map
+differs from what the generator packs from the committed durations. Its
+message says how to refit. A spec with no measured duration is left out of
+the map. At run time it goes to the lightest shard at the median file
+weight, so adding a spec never fails the guard and never moves another file.
+
+**Why not keep refitting the weights.** They size slices, not files. A
+slice's cost depends on which files sit at its edges, so each refit moves the
+boundaries and the error with them. §775 said a committed map was the next
+step if the weights needed refitting more than once a quarter. They needed
+it after one run.
+
+**Why not Playwright's own sharding.** 1.65.1 has no duration-aware mode.
+`--shard` is equal test counts, and `PWTEST_SHARD_WEIGHTS` is an
+undocumented internal that §775 already noted could vanish silently.
+Positional file filters are documented and stable.
+
+**Why not re-pack on every run from the latest durations.** It would move
+files between shards with no review and change which specs share a tenant
+from one run to the next. The map changes only through a committed refit,
+and that refit is where an ordering bug surfaces. A spec that fails only in
+its new neighbourhood is that bug, to be fixed in the spec, not a reason to
+revert the map. `known-issues.md` has two cases from earlier boundary moves.
+
+**Expected effect.** Predicted Playwright step seconds per shard: 268 for
+shard 1, which holds only `reactivity/layout-stability.spec.ts` (the longest
+file, 268 s), and 233 for each of the other 13. In run 48830601156 the
+slowest shard took 501 s, so the e2e critical path should drop by about
+4 minutes. Runner minutes are unchanged, plus a few seconds a shard for
+`playwright --list`. This is measured on the round PR's first run; nothing
+here runs locally.
+
+**Not done.** `layout-stability.spec.ts` sets the floor. Splitting it would
+take the slowest shard to the ~233 s mean. The first baseline is one run's
+timing, so a slow or flaky test in that run is in it. Refit from the JSON
+reports of a green run once they exist.
+
+## 782. A refused supplier session ends the way an employee's does: the shared `ApiError`, and back to the same portal page after sign-in (amends §780)
+
+**Decided** on a review finding against §780 · `frontend/src/lib/portalApi.ts` ·
+`frontend/src/lib/utils/postLoginRedirect.ts` (`portalLoginPath`) ·
+`frontend/src/lib/stores/portalSessionKeeper.svelte.ts` ·
+`frontend/src/routes/portal/+layout.svelte` ·
+`backend/docs/supplier-portal.md` § Frontend, `docs/authentication.md` § Session renewal
+
+**The problem.** §780 built the portal's session keeper over `portalApi`, but
+`portalApi` did not end a refused session the way `#lib/api.ts` does. A 401 on
+a request that carried the supplier's token cleared the token, set
+`window.location.href = '/portal/login'` and threw a bare `Error`. Two things
+followed. The keeper tells "the session is already over" from "this renewal
+failed, retry it" by `err instanceof ApiError && err.status === 401`, so a
+refused portal renewal read as a failure and raised the keeper's renew-error
+state over a session that was gone. And the bounce named no `next`, so a
+supplier whose session ended mid-page signed in again to the portal home, not
+to the page and filters they were on. The portal's own auth wall and the
+keeper already carried `next`; only the client's bounce dropped it.
+
+**Decision.** On a 401 to a request that carried the token, `portalApi`'s
+`request()` and `download()` both clear the token, send the browser to
+`portalLoginPath(location.pathname + location.search)`, and throw the shared
+`ApiError` with status 401 (built by `localizedApiError` from the response
+body, so a coded `detail` keeps its code), the shape the employee client throws.
+`portalLoginPath` moved from the keeper into `utils/postLoginRedirect.ts`, beside
+`safePortalNextPath` and `withPortalNext`, and is now the one builder of the
+portal sign-in path for all three places a supplier is sent there: the client's
+bounce, the keeper's own end of session, and the layout's auth wall. The
+destination goes through the existing portal validator on both ends: written by
+`portalLoginPath`, followed by the sign-in through `safePortalNextPath`. Only a
+same-origin path under `/portal`, never the portal sign-in itself, survives.
+An absolute URL, `//host`, a backslash anywhere, a `javascript:` URL or an
+employee page adds no `next`.
+
+A 401 on a request with no token (bad credentials at sign-in) is unchanged: no
+redirect, the refusal thrown for the page to state.
+
+**Why not a second validator for the portal.** `safePortalNextPath` already
+narrows `safeNextPath` to portal pages, and it is what the sign-in reads `next`
+through. A second check written for the bounce could drift from the one the
+sign-in applies, and the weaker of the two would decide.
+
+**Why not route the portal through `api.ts`'s `endSessionIfRejected`.** That hook
+is the employee surface's: it clears `auth_token`, revokes a token minted for
+another workspace through the employee logout, and goes to `/login`. The portal
+has its own token key, its own sign-in and no `token_tenant_mismatch` case to
+revoke. Sharing the error class and the `next` contract is what the keeper
+needs; sharing the side effects would mix the two surfaces' sessions, which
+`portalApi` exists to keep apart.
+
+**Not done.** The bounce is still a full-page `window.location.href`, as the
+employee client's is; moving either to client-side navigation is separate work.
+(Since done for both, in the same PR: §783. The portal bounces through the
+employee client's helper, `api/signInBounce.ts`; the portal layout forgets the
+ended session on arrival and `portalAuth.openApp` opens the next supplier's in
+a fresh document; and a 401 from the portal's sign-in requests, the login POST
+and its MFA steps, is the credentials error even when a stale token rode along,
+where it used to be read as an expiry that cleared the token, bounced, and hid
+the wrong-password message.)
+A 403 that ends a supplier session has no portal counterpart to
+`token_tenant_mismatch` today, so only 401 ends one.
+
+**Tests.** `frontend/src/lib/portalApi.test.ts` (new: `ApiError` 401 from a
+request and a download, `next` with the query kept, no `next` from the sign-in
+page, the real keeper reading a refused renewal as ended with no renew error,
+no redirect on a token-less 401; four of its six fail against the old client),
+`frontend/src/lib/utils/postLoginRedirect.test.ts` (`portalLoginPath`, and
+backslash and `javascript:` cases for `safePortalNextPath`), and the e2e case
+in `frontend/tests-e2e/portal/portal.spec.ts`: a session revoked on the server,
+a reload to `/portal/login?next=/portal/payments?status=paid`, and sign-in back
+to that page.
+
+## 783. An ended session bounces to sign-in with a client-side `goto`, once; the app forgets it on arrival and the next sign-in opens a fresh document (amends §288)
+
+**Decided** on the navigation abort #868 worked around · `frontend/src/lib/api.ts`
+(`endSessionIfRejected` → `bounceToLogin`) · `api/signInBounce.ts` ·
+`portalApi.ts` · `stores/auth.svelte.ts`, `stores/portalAuth.svelte.ts`
+(`forgetEndedSession`, `openApp`) · `routes/+layout.svelte` ·
+`routes/login/+page.svelte`, `routes/login/mfa/+page.svelte`, `components/auth/AuthCallback.svelte` · `routes/portal/+layout.svelte`, `routes/portal/login/+page.svelte` ·
+`docs/authentication.md` § The bounce to sign-in is a client-side navigation
+
+**The problem.** §288 made a 403 `token_tenant_mismatch` end the session like
+a 401: token cleared, then `window.location.href = /login?…&next=…`. That
+document load is fired from whichever background call was refused (a poll, a
+page's own load, the session keeper's renewal), and a document load cancels
+any navigation the browser already has in flight. PR #868 met it on main:
+token-tampering's "non-JWT garbage" case failed with `net::ERR_ABORTED`
+because the signed-in dashboard's next call 401'd while the spec was loading
+`/invoices`, and the bounce cancelled that load. The fix there was in the
+specs (`parkOutsideApp()`, `waitUntil: 'commit'`). A real user hits the same
+race when they click a link as their session dies: the link is cancelled.
+
+**Decision.** The bounce is SvelteKit's `goto(path, { replace: true })`
+(SvelteKit 3 spells it `replace`; `replaceState` is the deprecated alias).
+A route change inside the running app never aborts a navigation it did not
+start.
+
+* **Once per ended session.** All in-flight calls of a dead session answer
+  401. Nothing starts while a bounce is in flight, or once the page is
+  `/login` itself; a refusal there has nowhere further to go and would only
+  nest `/login` in `next`. The steps under `/login` still bounce: an SSO
+  callback whose new token is refused must reach the form. A later session
+  that ends bounces again.
+* **`replace`**: Back no longer returns to the page the session died on. It
+  only bounced again. The token clear, `?next=` and `?reason=other_workspace`
+  are unchanged.
+* **Fallback**: `location.replace(path)` only when `goto` rejects. That means
+  no started router (a call before the app mounted) or a route chunk a newer
+  deploy removed. Nothing of the app is running to abort then, and the user
+  must still reach sign-in.
+
+A reload used to reset all app state as a side effect. Two pieces now do
+that work:
+
+* **`auth.forgetEndedSession()`**, called by the root layout whenever a
+  sign-in page shows with `loggedIn` set and no token stored. It resets the
+  account, `loggedIn` and `userStatus` and bumps `latestLoad`, so a `/me` in
+  flight cannot sign the page back in. The keeper and the notification poll
+  stop through their existing layout effects. It runs on arrival, not at the
+  bounce: until then the session's page may be held on screen by the
+  unsaved-changes guard, and signing out the store would unmount it and lose
+  the edits the guard is protecting.
+* **`auth.openApp(target)`**, the last step of the password and MFA sign-ins.
+  After a session ended in this document it uses `location.assign`; otherwise
+  `goto`. The list stores and caches (`adminStore`'s `rolesLoaded`, the
+  invoice list, notifications, memberships) still hold what the ended session
+  loaded. Whoever signs in next may be someone else on a shared machine, and
+  must neither see that data nor have a cache skip a load their own
+  permissions govern. Resetting each store by hand was rejected: every new
+  store would have to remember to join the list, and a missed one fails
+  silently. SSO arrives in a fresh document from the IdP today, but its
+  callback (`AuthCallback.svelte`) goes through `openApp` too, so nothing
+  rests on that; `stores/signInOpensApp.test.ts` fails any sign-in page that
+  navigates into the app with a bare `goto`.
+* **Stay leaves the page signed in, until it is left.** When the
+  unsaved-changes guard cancels the bounce and the reader chooses Stay, the
+  token is gone but `loggedIn` stays set: that is deliberate, since signing
+  the store out would unmount the page and the edits the reader stayed to
+  keep. Once they navigate anywhere else, the layout forgets the session there
+  too (`signInBounce.ts::forgetsEndedSessionAt`) and its auth wall takes them
+  to sign-in with that page as `next`; before, a page reached that way stayed
+  signed in with every call refused and no bounce left to fire.
+* **A sign-in request's 401 is the credentials error.** The login POST, the
+  MFA steps and the SSO / SAML exchanges (`EMPLOYEE_SIGN_IN_ENDPOINTS`) never
+  end a session, even with a stale token stored beside them.
+
+**Behaviour changes.** (1) The bounce no longer cancels an in-flight
+navigation. (2) Back after a bounce skips the dead page. (3) A page with
+unsaved edits shows the app's unsaved-changes dialog in place of the
+browser's native leave prompt; Stay keeps the page as before. (4) A late 401
+arriving on `/login` no longer reloads the page with `/login` in `next`. (5)
+After a bounce, the sign-in that follows loads its destination as a new
+document.
+
+**Unchanged.** A deliberate Log out is still a document load. So is the
+session keeper's own idle or final expiry (`endHere`, §681): it is fired by the
+keeper's tick, not by a refused call, and stays a document load so unsaved
+edits get the browser's prompt. It can in principle cancel an in-flight
+navigation the same way, at the moment of expiry only. The supplier portal's
+client (`portalApi.ts`) now bounces the same way through the shared helper
+(`api/signInBounce.ts`), with `portalAuth.forgetEndedSession` and
+`portalAuth.openApp` in the employee store's places (§782).
+
+**Tests.** `src/lib/api/sessionBounce.test.ts`: one `goto` for concurrent
+401s, `next` kept, token and clock offset cleared, the other-workspace reason,
+none on `/login`, again for a later session, the `location.replace` fallback,
+and no bounce for an anonymous 401 or a sign-in request's 401 with a stale
+token stored, and `forgetsEndedSessionAt`. `stores/auth.svelte.test.ts` and
+`stores/portalAuth.svelte.test.ts` cover `forgetEndedSession` and `openApp`;
+`portalApi.test.ts` the portal's bounce; `stores/signInOpensApp.test.ts` the
+sign-in pages. The three auth specs (token-tampering,
+signout, sessions) are back on Playwright's default `waitUntil`, and
+`parkOutsideApp()` is gone: the hard navigation it worked around no longer
+exists.
+
+## 784. German and French status chips use short forms so every chip fits two lines (amends §778)
+
+**Decided** by the operator on the §773 badge guard · `frontend/src/lib/i18n/locales/{de,fr}.ts`,
+`mobile/lib/l10n/app_{de,fr}.arb`
+
+§778 put "accounting system" into the invoice status chips. In German the
+compound "Buchhaltungssystem" takes a line of its own, and French
+"Comptabilisée dans le système comptable" is long, so three chips took a third
+line in the fixed invoice and payment tables, which the two-line cap (§773,
+§774) refuses. Three directions were on the table: shorter chip wording, a
+re-laid table, or a German and French exception to the cap. The operator chose
+the shorter wording.
+
+- German: "Übertragung an Buchhaltung", "An Buchhaltung gesendet", "In
+  Buchhaltung gebucht". "Buchhaltung" (the accounting) stands for the system,
+  and the progressive "Wird an … gesendet" became a noun so no line holds more
+  than one long word.
+- French: "Comptabilisée" alone. The word already means "entered in the
+  books"; the two other French chips already fit.
+- Only the chip labels change, on web and phone alike. Sentences elsewhere (the
+  toast, refusals, the audit timeline) keep the full "Buchhaltungssystem" /
+  "système comptable", where wrapping costs nothing.
+- The cap is unchanged; `layout-stability.spec.ts` still picks each locale's
+  longest status by character count and requires it to fit two lines.
+
+## 785. The session keeper ends a session through its client's own sign-in bounce, not a document load (amends §783)
+
+**Decided** on the `docs/followups.md` entry §783 left open ·
+`frontend/src/lib/stores/sessionKeeper.svelte.ts` (`endHere`,
+`SessionKeeperClient.bounce`) · `stores/portalSessionKeeper.svelte.ts` ·
+`lib/api.ts` (`bounceToLogin`, now exported) · `lib/portalApi.ts`
+(`bounceToPortalLogin`, now exported) · `api/signInBounce.ts` ·
+`docs/authentication.md` § Session renewal and § The bounce to sign-in is a
+client-side navigation, `backend/docs/supplier-portal.md` § Frontend
+
+**The problem.** §783 moved the 401 bounce to a client-side `goto`, but left the
+keeper's own end of session (§681, `endHere`, shared by the portal keeper since
+§780) on `window.location.href = loginPath`. That load is fired by the keeper's
+tick, and the tick can land while the user's own click is mid-navigation: the
+document load cancels it, the race #868 met on a 401. It was kept so that a page
+with unsaved edits raised the browser's leave prompt, which made the keeper the
+one place in the app where unsaved edits met the native prompt instead of the
+app's dialog. It was also a second, independent navigation: a keeper expiry and
+a 401 from a call in flight at the same moment each started their own.
+
+**Decision.** `endHere` stops the keeper, clears the token through the client,
+and hands the sign-in path to a new `SessionKeeperClient.bounce(path)`. Each
+surface wires it to its HTTP client's existing once-only bounce, not a fresh
+`createSignInBounce`: the employee keeper to `api.ts::bounceToLogin`, the
+portal keeper to `portalApi.ts::bounceToPortalLogin`. Sharing the instance is
+the point: a keeper expiry and a 401 in the same moment navigate once between
+them, and nothing starts on the sign-in page itself. Everything else is as
+before:
+
+* The token and its clock offset are cleared exactly as before, before the
+  bounce.
+* `?reason=idle` (or the plain `expired` path) and `?next=` naming the page and
+  query are built by the same `loginPath` as before.
+* The layouts already sign the app state out on arrival at sign-in
+  (`auth.forgetEndedSession` / `portalAuth.forgetEndedSession`), and the next
+  sign-in opens a fresh document (`openApp`), so no reload is needed to reset
+  the stores (§783).
+* A page with unsaved edits (`guardUnsavedChanges`) now holds the bounce in the
+  app's own unsaved-changes dialog: a cancelled `goto` resolves, so the
+  `location.replace` fallback does not fire. Stay keeps the page mounted with
+  the token gone and the keeper stopped. The next route change forgets the
+  session there (`forgetsEndedSessionAt`) and the auth wall takes the reader to
+  sign-in with that page as `next`, the same as after a 401's bounce.
+
+The client wiring reads the bounce at the call (`(path) => bounceToLogin(path)`),
+not at module load, so test files that mock `#lib/api.ts` without it still load
+the keeper.
+
+**Why not a third `createSignInBounce('/login')` inside the keeper.** Each
+instance is once-only on its own. A separate one would let a keeper expiry and
+a refused page call queue two `goto`s, which is what the once-only rule
+exists to prevent.
+
+**Why not keep the browser's leave prompt.** It is the browser's, not ours:
+different wording from every other unsaved-edit warning in the app, and it is
+reached only by a document load, which is what cancels the in-flight navigation.
+The app's dialog offers the same Stay / Leave choice.
+
+**Behaviour changes.** (1) A keeper expiry no longer cancels a navigation in
+flight. (2) Back after an expiry skips the dead page (`replace`). (3) Unsaved
+edits get the app's dialog, not the browser's prompt. (4) A keeper expiry and a
+401 landing together navigate once.
+
+**Tests.** `src/lib/stores/sessionKeeper.svelte.test.ts` (idle and 12-hour
+expiry clear the token and call `client.bounce` once with the right reason and
+`next`, never set `location.href`; a live session does not bounce; the employee
+keeper reaches `api.ts`'s bounce with `/login?reason=idle&next=…`),
+`stores/portalSessionKeeper.svelte.test.ts` (the portal keeper reaches
+`portalApi`'s bounce with `/portal/login?next=…`), and against the real modules
+`src/lib/api/sessionBounce.test.ts` and `src/lib/portalApi.test.ts` (an idle
+expiry is one `goto(…, { replace: true })`, no document load, and a 401 arriving
+while it is in flight starts no second one). The e2e expiry cases
+(`tests-e2e/auth/session-renewal.spec.ts`, `tests-e2e/portal/portal.spec.ts`)
+wait on the URL, not on a reload, so they need no change.
+
+## 786. A sign-out that ends nothing writes no `auth.logout` row
+
+**Decided** on the followup "A forced sign-out writes a second `auth.logout` row" · `backend/app/services/session_management.py` (`end_session`), `backend/app/api/auth.py` (`logout`)
+
+Since §752 the phone sends its refused token to `POST /api/auth/logout` after
+a 401, so the push device it names is removed even when the session was
+revoked elsewhere. Logout accepts a revoked but unexpired token, and it wrote
+`auth.logout` every time it was called, so one session could show two
+sign-outs: the user's own and the phone's replay, or the revocation and the
+replay. Nothing was wrong in state, but a trail that shows a person signing
+out of a session that had already ended invites the wrong question.
+
+- **The row records the sign-out that ended the session, and only that one.**
+  `end_session` now claims the blocklist entry with the same atomic `SET NX`
+  the MFA challenge uses (`claim_token_block`) and returns True only to the
+  call that claimed it. `logout` writes `auth.logout` only then. Two sign-outs
+  racing on one token write one row.
+- **The replay is still a 204 and still removes the device.** Nothing about a
+  replay is refused: the client cannot tell which call came first, and §751's
+  rule that nothing stops a sign-out holds. An entry already there is re-armed
+  to the logout's own ttl (`SETEX`), so the blocklist lasts at least as long
+  as before.
+- **Rejected: a distinct audit action for the replay** (say
+  `auth.logout.replayed`). It would record a client retry, not an act; the
+  revocation that ended the session is what an auditor needs, and it already
+  has its own record where one exists. A new action is also one more code for
+  every trail reader to explain.
+- **Rejected: keying on the session-tracking set** (a session no longer
+  tracked has ended). Untracking is not atomic with the check, the set also
+  drops entries for reasons that are not an end (expiry pruning), and a token
+  minted outside sign-in may never have been tracked; the blocklist is the one
+  record every way of ending a session writes.
+- **Accepted consequence:** a session ended by the concurrent-session cap or
+  by a revocation that writes no row of its own shows no sign-out at all when
+  its owner later presses Sign out. That is accurate (the press ended
+  nothing), and the cap and revocation paths are where such a record belongs.
+- The supplier portal's logout writes no audit row, so it had no double to
+  remove; it shares `end_session` and ignores the result.
+
+Tests: `tests/test_audit_two_workspaces.py` (twice, racing, replay after a
+membership revocation, against real Postgres and Redis),
+`tests/test_logout_push_device.py` (the replay still removes the device),
+`tests/test_auth_events.py`, `tests/test_session_management.py`.
+
+## 787. Price variance compares nothing in an unknown currency
+
+**Decided** on the follow-up "Price variance reads a missing currency as USD" · `backend/app/services/vendor_enrichment.py`,
+`backend/app/services/invoice_warnings.py`, `backend/app/api/enrichment.py`,
+`backend/app/services/payment_runs.py`
+
+`vendor_enrichment._currency_of` read a row with no currency as `USD`, so a
+currency-less draft was judged against USD history and a currency-less history
+price joined the USD baseline. That is the substitution §160 and §196 removed
+from the formatters, and §473 made NULL mean "currency unknown". The
+billing-drift checks already fail closed on it (§686).
+
+- The currency is judged by `payment_runs.payable_currency_code`, the predicate
+  a payment run uses: NULL, blank, whitespace-only and malformed codes are all
+  unknown, and a stored ` usd ` is `USD`. Price variance cannot call a code
+  known that a run would refuse as `currency_unknown`.
+- An unknown currency compares with nothing, on either side: a draft with none
+  gets no price-variance warning or exception and no advisory flag, and a
+  history price with none never joins a baseline.
+- Both callers (the persisted `invoice_warnings` rule and
+  `GET /api/enrichment/invoices/{id}/suggestions`) read only history in the
+  draft's own currency from the database (`payable_currency_matches`), so
+  other currencies' lines and currency-less ones take no place in the
+  `PRICE_HISTORY_LIMIT` window. Before, they could fill it and leave the
+  draft with no baseline.
+- Nothing reports how many lines were left out: the response has no field for
+  it, and a draft with no currency already carries the `currency_unknown`
+  refusal on every money path.
+- Open `price_variance` exceptions raised before this change stay as they are;
+  the next refresh of such an invoice raises nothing new for it.
+
+## 788. The invoice dialog keeps "Save Line Items" as its own button (#833 F17)
+
+**Decided** by the operator on sandbox finding F17 · `frontend/src/lib/components/` (invoice modal)
+
+F17 read two save buttons in the invoice dialog as one too many. #827 kept
+"Save Line Items" on purpose and nothing recorded why, so the finding kept
+coming back.
+
+- **Why it stays separate:** saving only the lines keeps the dialog open on
+  the line-total reconciliation, so the person keying a bill sees whether the
+  lines now add up to the header amount before they save, or submit, the whole
+  invoice. Folding it into Save would show that verdict only after the fact.
+- It is the secondary button, with its note, beside the primary Save (#827).
+- **Rejected:** one Save button, which loses the check before the save; and
+  mockups first, since nothing about the layout is in question.
+- Revisit if reconciliation moves into the main Save's own confirmation.
+
+## 789. A destructive row action is quiet: a trash icon for deletes, a plain word for the rest, applied app-wide (#833 F15)
+
+**Decided** by the operator on sandbox finding F15, direction C of the mockups · `frontend/src/lib/components/ui/RowAction.svelte`, every `variant="danger"` user
+
+F15 read a boxed grey "Delete" on every invoice row as noise: the table looked
+like a column of buttons, not a list of bills. Three directions were drawn: A
+(an overflow menu), B (delete only through the bulk bar), C (a quiet trash
+icon). The operator chose C, and asked for it on every page, not only
+/invoices.
+
+- **The style is the default, not an opt-in:** `variant="danger"` itself is
+  now borderless and muted at rest, red on hover **and** on `:focus-visible`
+  (the global focus ring still draws), red-tinted when armed. A new opt-in
+  variant would be forgotten page by page; changing the default moved all of
+  them at once.
+- **Deletes get the icon, the rest keep a word.** `trash` draws an inline-SVG
+  trash glyph (no icon library, no CDN) in a 30×28 target, above WCAG 2.5.8's
+  24×24. Revoke, Void, Reject, Decline, Detach, Dismiss, Discard, Retire and
+  End are not deletes, and an icon cannot say which of them a button is, so
+  they keep their text label in the quiet style.
+- **Armed, it is the old button.** The icon gives way to "Confirm" (or the busy
+  label), with the same two clicks, the same `busy` and `reason` behaviour. The
+  icon is dropped rather than shown beside "Confirm", so the action column
+  keeps the 120px §773 sized for de "Bestätigen" and §773/§774's widths hold
+  unchanged; the column cannot shrink further for the same reason.
+- **Every per-row danger action is named for its row** (`common.rowActionAria`,
+  "Delete for INV-20419"), as /vendors already did: an icon has no text, and a
+  screen-reader user tabbing down a table heard "Delete, Delete, Delete".
+  `trash` makes `ariaLabel` required in the type, and
+  `src/lib/rowActionNames.test.ts` fails any row-level danger RowAction with no
+  `ariaLabel`, or a `.delete` / `.remove` one without `trash`. Its allow-list is
+  the danger buttons that act on the one object a page or dialog is about (the
+  ERP connection, a dialog's single file, the bulk bar), where the visible word
+  is already unambiguous.
+- **Rejected:** A, which pays off only once a row has a second action ("a menu
+  of one is a slower button") and needs a menu that escapes the table's
+  overflow clipping; B as the only path, which strands Extracting invoices
+  (their checkbox is disabled) unless the invoice dialog grows a Delete; and an
+  icon for every destructive action, which would make Void and Delete look
+  alike.
+- Revisit if a row gains a second destructive action (A then earns its menu).
+
+## 790. A card leg's History date is the day its card was issued, and says so (amends §777)
+
+**Decided** on the follow-up "Payment History shows when a payment was created" · `backend/app/schemas/payment.py`, `frontend/src/lib/utils/paymentDate.ts`
+
+§777 made History's Date column a `completed` payment's paid day
+(`completed_at`). One rail breaks that reading: a run's card leg is booked
+`completed` the moment its card is MINTED (§537), and money moves only when the
+vendor's charge clears (§543). Its `completed_at` is the issue day, so the
+column showed an unspent card as paid on the day it was sent.
+
+- **The date stays; the words change.** The cell keeps `completed_at`, the
+  value `sort=date` orders by (and `ix_payments_date_id` serves), and adds a
+  qualifier: "Card issued, not yet charged" until the charge clears, then
+  "Card issued", since the issue day is still not the charge day.
+- **The server says which:** `PaymentResponse.card_charge_settled` is `true` /
+  `false` on a `virtual_card` payment, by the card the list already joins
+  reading `CARD_SETTLED_STATUS` (no card, or an authorization only, is
+  `false`, as `payment_coverage` reads it), and `null` on every other rail.
+  The client never compares card statuses.
+- **Rejected:** showing the card's `charged_at`, which is the authorization
+  and is cleared by a lapse (§544), so it is not a paid day either; and moving
+  `completed_at` to the clearing, which changes the regulated settlement stamp
+  every cash-flow, billing-drift and reconciler reader takes, for a label.
+- **Revisit** with the stored paid timestamp the follow-up proposed, if a
+  customer needs the card leg's clearing day itself in History: it would be
+  written by the card webhook on the clearing event, and the sort and its
+  index would read it.
+
+## 791. Expense decisions refuse segregation under their own codes; every backend refusal code is stated or declared
+
+**Decided** on the follow-ups on the refusal registry and the expense refusal code · `backend/app/services/expense_controls.py`, `backend/app/api/expense_preapprovals.py`, `frontend/src/lib/api/codedRefusals.ts`
+
+Expense report approval and pre-approval decisions answered the invoice's
+`approval_segregation`, so the web told a refused expense approver "You created
+or changed this invoice…". Separately, nothing checked that a code the backend
+refuses with has a web sentence; a scan found several stated only in English.
+
+- **Own codes:** `expense_report_approval_segregation` (the owner or a line's
+  author approving a report) and `expense_preapproval_segregation` (the
+  requester approving or rejecting their own request), as
+  `requisition_approval_segregation` and `expense_report_self_reject` already
+  had. The rule stays one: both call `approval_chain.violates_segregation`;
+  only the code and sentence differ. `check_segregation` is now invoice-only.
+- Both join the segregation-holds map as `open_expenses`. Mobile does not ship
+  expense reports, so no ARB string.
+- **The guard** lives in `codedRefusals.test.ts` beside the reverse pin: it
+  resolves every `coded_refusal(...)` first argument under `backend/app` (a
+  literal, or a module constant by name, failing on an ambiguous name) and
+  requires it in the registry (`CODED_REFUSAL_CODES` ∪ `AUTH_REFUSAL_CODES`)
+  or in `NOT_STATED_BY_THE_REGISTRY` with a reason. Six locales are held by the
+  builders' `MessageKey` typing plus `messages_parity.test.ts`.
+- Declared, not stated: codes a page branches on with its own copy (the ERP
+  pick and platform-host refusals, the session keepers, the workspace
+  mismatch, the Android download), the role verdict whose control is hidden,
+  and codes only a non-browser or outdated caller can trigger (the removed
+  admin password field, a secret in the commerce settings body, the credit
+  memo's discount-offer link).
+- **Rejected:** a backend pytest parsing the TypeScript registry, which would
+  re-implement the table's key extraction (computed keys, several modules);
+  and stating every declared code anyway, which adds sentences no reader sees.
+- A code chosen at run time (a variable holding one of several) is not seen by
+  the scan; those families keep their own reverse pins.
+
+## 792. The payment queue's currency filter takes `none` for the rows that record no currency (extends §473, §675, §691)
+
+**Context.** The queue's currency chips (§691) left out the invoices that record
+no currency (§473): they counted toward "All", but `/queue?currency=` took only
+a three-letter code, so nothing could select them.
+
+**Decision.** `GET /api/payments/queue` and `/queue/ids` accept `currency=none`
+(`QUEUE_CURRENCY_NONE`), compared with `_queue_currency_unknown`, the predicate
+the run builder refuses as `currency_unknown` and the rollups group under
+`null`, so the chip's count and its rows are one set. The page adds a "No
+currency" chip after the coded ones (unknown last, as `currencyGroups` orders
+it) carrying the roster's `null` slice count, and writes `?currency=none`. A run
+refuses every such row, so `/queue/ids?currency=none` is empty and the chip
+lists rows to go and fix, never rows to pay.
+
+*Rejected.* An empty value (`currency=`), which already means "every currency".
+A three-letter sentinel such as `XXX`, which is a real ISO 4217 code ("no
+currency" transactions). An upper-case or case-insensitive `NONE`, which made
+the param's shape harder to state; only the exact lower-case value is read.
+
+## 793. Deleting an expense line no one reviewed deletes its receipts, after commit (amends §652)
+
+**Decided** on the follow-up "Deleting an expense leaves its receipt in object storage" · `backend/app/services/invoice_objects.py`, `backend/app/api/expenses.py`, `backend/alembic/versions/0181_expense_keep_receipts.py`
+
+§652 keeps every replaced receipt because a reviewer may have seen it, and
+withdrew the `expense_receipt` outbox kind with that. Nothing then ever removed
+a receipt: a deleted line's current receipt, every upload it replaced and a
+legacy `{org}/expenses/{id}/{name}` key stayed in the bucket, and the DSAR
+export kept listing them from audit rows.
+
+- **What goes:** `DELETE /api/expenses/{id}` of a line that was never on a
+  submitted report queues the line's whole folder,
+  `{org}/expenses/{id}/`, on the `pending_object_deletions` outbox (§592) with
+  owner type `expense`, in the delete's own transaction. The post-commit job
+  empties it; the retention sweep and every erasure retry a failure. One
+  folder covers the current, the replaced and the legacy keys, so no audit row
+  has to be read to find them (audit rows are not in the tenant DB in `lambda`
+  mode).
+- **What stays: a line a reviewer saw.** A line can only be deleted loose or
+  on an unlocked report (`report_unlocked_refusal`), but a rejected or
+  cancelled report is unlocked, and a line detached from one is loose. Its
+  receipts, and the replaced uploads §652 keeps for exactly this reason, are
+  what the approver saw. `submit_report` sets
+  `expenses.keep_receipts_on_delete` on every line it submits and nothing
+  clears it (migration 0181), so a reject, a detach or a delete does not
+  erase that fact; a marked line's delete queues nothing. This is the
+  "reviewed" column §652 rejected: it is honest from now on, and the rows
+  that predate it are backfilled TRUE, since their history is unknown and
+  unknown deletes nothing (§141 forbids a value that absolves, not one that
+  keeps). The `expense.deleted` audit row records `receipts_kept`.
+- **Fail closed:** the drain empties an `expense` folder only when no
+  `expenses` row has that id and no line's `receipt_file_key` sits inside it,
+  the invoice rule's belt and braces. Only the exact `{org}/expenses/{uuid}/`
+  shape parses; a per-upload folder or the expenses root never does.
+- **A receipt upload racing the delete:** it 500'd at the locked re-read and
+  left its new object behind after the drain may already have run. It is a 404
+  inside the discard block now, so the request removes what it wrote.
+- **DSAR:** a deleted line's receipts are listed (with a reason saying they
+  are queued for removal) only while its folder is still on the outbox; once
+  emptied nothing is held and nothing is listed. A deleted line whose
+  receipts were kept (its `expense.deleted` row says `receipts_kept`, or
+  predates the key) keeps them listed as RETAIN for good.
+- **Retention:** no record class (`/retention-policy`) covers expense
+  receipts; a kept receipt lives as long as the bucket's own rules keep it,
+  as every receipt of a live line does.
+- The orphan scan stays invoice-only; the outbox covers every delete from now
+  on, and receipts of lines deleted before this have no row (§141: no honest
+  backfill). The purge audit row's `owner_type` / `trigger` name the kind
+  (`expense_deleted`).
+- **Rejected:** a retention horizon swept from the report's reimbursement
+  (the follow-up's shape) for deleted lines, since a deleted line has no
+  reimbursement to measure from; deciding "was it submitted" from the line's
+  current report (a detached line escapes that signal, §652) or from audit
+  rows (the submit's row names no lines, and audit rows are not in the tenant
+  DB in `lambda` mode); purging every deletable line, which erased what a
+  rejecting reviewer saw.
+
+## 794. A supplier's DSAR export marks AP's fraud-control notes instead of disclosing them (amends §671)
+
+**Decided** on the follow-up on the supplier DSAR review note · `backend/app/services/privacy_export.py`
+
+§671 took the reviewer's `review_note` off every supplier surface (portal,
+outcome email) because it is AP's control note on a payee bank change, and
+handing it to whoever staged the change could tell a fraudster which check
+they failed. It left the note in the supplier's DSAR export, so the same
+reasoning was one access request away.
+
+- **Withheld, with its existence disclosed.** `_change_request_entry`'s
+  `review_note` and the vendor record's `payments_blocked_reason` (AP's
+  free-text reason for a manual block, the same kind of note) now carry
+  `FRAUD_CONTROL_NOTE_WITHHELD` when a note exists and `null` when none does,
+  in the `vendor_user` and `vendor_contact` bundles, inline and streamed. The
+  key stays, so the bundle's shape does not change and the controller can see
+  something was held back.
+- **Basis: Art. 23(1)(d), not Art. 15(4).** A note *about* the supplier is the
+  supplier's personal data, so redacting other people's data from it (the
+  Art. 15(4) treatment employee ids get) would still disclose the reasoning.
+  The restriction is the prevention and detection of crime that Member State
+  law places on Art. 15 (UK: DPA 2018 Sch. 2 para 2).
+- **The controller decides case by case.** That restriction is not blanket in
+  law, and FeohLedger is the customer's processor. The marker points the
+  customer at the note in the app (change-request history, vendor record);
+  releasing one is their call, made with their answer, not a product switch.
+- **Disclosed as before:** the request's type, status, proposed value (masked),
+  dates, the `supplier_message` written *to* the supplier, and the block and
+  its date.
+- **Sanctions adjudication `reason` / `revoke_reason` stay exported.** They
+  explain a screening outcome whose result and matched list are already in
+  the bundle; withholding them protects nothing. A sanctions block's own
+  `payments_blocked_reason` is withheld with the manual one since they share
+  the column, and it only names the list `sanctions_checks` already carries.
+- **Rejected:** exporting the note with names redacted (still discloses the
+  check); dropping the key silently (the controller could not tell a note
+  exists, and Art. 15 answers would be wrong without anyone knowing); a
+  per-request "include internal notes" flag (a second gated disclosure path
+  for a judgment the controller can make from the app).
+- Revisit if a customer needs to release notes in bulk, or counsel reads the
+  restriction differently for a jurisdiction we serve.
+
+## 795. Every migration session sets a lock and a statement timeout, and squawk's timeout rules come back on (follow-up from §685)
+
+**Decided** on the follow-up on migration timeouts · `backend/alembic/env.py`, `backend/app/migration_timeouts.py`, `backend/.squawk.toml`
+
+§685 turned squawk on and excluded `require-lock-timeout` and
+`require-statement-timeout`, because no migration session set either and the
+rules would have demanded a `SET` in every revision. A deploy migrates while
+the previous release serves (§710), so an `ALTER TABLE` waiting behind one long
+transaction also queues every later query on that table behind itself, with no
+bound.
+
+- **Where:** `alembic/env.py`, which every run goes through: control plane and
+  tenant, `deploy_migrate.sh`, `migrate_all_tenants.py`'s per-tenant children,
+  a hand-run `alembic upgrade`, offline `--sql` output. Not the deploy script,
+  which would miss the hand-run and CI paths.
+- **How:** session-level `SET lock_timeout` / `SET statement_timeout` as the
+  first statements of the run's one transaction, re-issued after every
+  revision (Alembic's `on_version_apply`). Plain `SET`, not `set_config()`:
+  squawk's rules look for that statement, and checked against the pinned
+  2.73.0 binary, a file opening with both `SET`s passes and one with
+  `set_config` does not. `check_migrations.py`'s capture now keeps those two
+  `SET`s (no other), so the rules lint what the session really runs and are
+  re-enabled.
+- **Defaults:** `FEOH_MIGRATION_LOCK_TIMEOUT=10s`,
+  `FEOH_MIGRATION_STATEMENT_TIMEOUT=30min`. The lock wait is short because the
+  run is one transaction: a timeout rolls it back whole, the re-run is safe, and
+  `migrate_all_tenants.py` still attempts every other tenant before failing the
+  deploy. The statement limit sits far above the plain `CREATE INDEX` builds and
+  backfills the revisions run (0101 measured milliseconds at 90 000 payments);
+  past it, 0092's hand-built `CONCURRENTLY` path is the answer anyway, since a
+  plain build that long blocks writes for its whole length. `0` means no limit.
+- **Values are validated** to Postgres's duration syntax by the migration run
+  (they are written into the `SET`): `alembic/env.py` calls
+  `configured_timeouts()` before it connects, so a typo refuses the run before
+  any SQL, naming the variable, not the deploy halfway. Not in `Settings`: a
+  model validator there failed the boot of every API and Lambda process over
+  a variable only a migration reads.
+- **Override:** a revision that needs longer calls
+  `override_session_timeouts(statement_timeout=...)` first in `upgrade()`, with
+  the reason in its docstring; the after-revision restore keeps it from leaking
+  into the revisions after it in the same transaction. A one-off run raises the
+  variable on its own command (`deploy/README.md`).
+- **Rejected:** `SET LOCAL` (lost if a revision ever uses `autocommit_block`);
+  a per-revision `SET` (§685's objection, and easy to forget); a database- or
+  role-level default (`ALTER ROLE ... SET`), which would also bound the app's own
+  sessions and is invisible to squawk; no statement timeout at all, which leaves
+  a runaway backfill holding its locks until someone kills it.
+- `init_control_plane.py` builds an empty control plane with `create_all`, not
+  Alembic, so it is outside this; it only ever runs on an empty database.

@@ -1006,10 +1006,23 @@ async def _guard_owner(
 #: the reset did NOT happen, not believe it did.
 ADMIN_PASSWORD_FIELD_REMOVED = "admin_password_field_removed"
 
-#: The coded 422 an invite answers when it names no role. An account with no
-#: role signs in to a workspace where every page refuses it, so the invite
-#: form requires one and this is the same rule for every other caller.
+#: The coded 422 an invite or a role edit answers when it leaves the person
+#: with no role. An account with no role signs in to a workspace where every
+#: page refuses it, so the invite form and the role editors require one and
+#: this is the same rule for every other caller. Judged on the roles the names
+#: resolve to, so a list of names that are not this workspace's roles is no
+#: role either.
 USER_ROLES_REQUIRED = "user_roles_required"
+
+
+def _require_a_role(roles: list[Role]) -> None:
+    """Refuse a grant set that leaves the person with no role at all."""
+    if not roles:
+        raise HTTPException(
+            status_code=422,
+            detail=coded_refusal(USER_ROLES_REQUIRED, "Choose at least one role."),
+        )
+
 
 #: `POST /admin/users/{id}/reset-password` on the caller's own account. A self
 #: reset would sign the caller out of the tab they made it from and clear the
@@ -1101,7 +1114,7 @@ async def create_user(
     if not body.role_names:
         raise HTTPException(
             status_code=422,
-            detail=coded_refusal(USER_ROLES_REQUIRED, "Choose at least one role for the new user."),
+            detail=coded_refusal(USER_ROLES_REQUIRED, "Choose at least one role."),
         )
 
     # Case-insensitive, and stored normalized: `users.email` is a login
@@ -1158,8 +1171,8 @@ async def _add_reserved(
     # counter) has nothing half-built to carry with it (decisions §678). The
     # same for both cases, so neither refusal tells them apart.
     roles = await _lookup_grantable_roles(db, org_id, body.role_names)
-    if roles:
-        _authorize_role_grant(user, roles)
+    _require_a_role(roles)
+    _authorize_role_grant(user, roles)
     step_up_proof = await _require_role_grant_step_up(
         user, body.step_up, _step_up_gated_roles(roles), db=db, host=host
     )
@@ -1460,8 +1473,11 @@ async def update_user(
     step_up_proof: str | None = None
     if body.role_names is not None:
         roles = await _lookup_grantable_roles(db, org_id, body.role_names)
-        if roles:
-            _authorize_role_grant(current_user, roles)
+        # Removing every role is refused like an invite naming none: the
+        # account would stay signed in to a workspace that refuses it every
+        # page (the create rule, `USER_ROLES_REQUIRED`).
+        _require_a_role(roles)
+        _authorize_role_grant(current_user, roles)
         step_up_proof = await _require_role_grant_step_up(
             current_user,
             body.step_up,
@@ -1678,8 +1694,8 @@ async def _update_invitation(
     step_up_proof: str | None = None
     if body.role_names is not None:
         new_roles = await _lookup_grantable_roles(db, org_id, body.role_names)
-        if new_roles:
-            _authorize_role_grant(current_user, new_roles)
+        _require_a_role(new_roles)
+        _authorize_role_grant(current_user, new_roles)
         step_up_proof = await _require_role_grant_step_up(
             current_user,
             body.step_up,

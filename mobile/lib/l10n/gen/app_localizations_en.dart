@@ -438,6 +438,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paymentStatusCancelled => 'Cancelled';
 
   @override
+  String get paymentStatusSubmitted => 'Submitted';
+
+  @override
+  String get paymentStatusVoided => 'Voided';
+
+  @override
   String get approvalsAllCaughtUp => 'All caught up!';
 
   @override
@@ -824,11 +830,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get codedRefusalInvoiceNotRecallable =>
-      'Only an approved invoice, or one whose ERP push failed after approval, can have its approval recalled.';
+      'Only an approved invoice, or one whose accounting system push failed after approval, can have its approval recalled.';
 
   @override
   String get codedRefusalInvoiceRecallInErp =>
-      'The ERP may already hold a bill for this invoice, and a bill there can be paid there. Void that bill first, from this invoice or in the ERP; then its approval can be recalled.';
+      'The accounting system may already hold a bill for this invoice, and a bill there can be paid there. Void that bill first, from this invoice or in the accounting system; then its approval can be recalled.';
 
   @override
   String get codedRefusalPaymentBlocksRecall =>
@@ -856,7 +862,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get codedRefusalErpVoidInProgress =>
-      'This bill is being voided in the ERP right now. Wait a few minutes, then check again.';
+      'This bill is being voided in the accounting system right now. Wait a few minutes, then check again.';
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
@@ -931,7 +937,7 @@ class AppLocalizationsEn extends AppLocalizations {
       other: 'Permanently delete $count selected invoices?',
       one: 'Permanently delete $count selected invoice?',
     );
-    return '$_temp0 Invoices already paid or sent to the ERP are skipped.';
+    return '$_temp0 Invoices already paid or sent to the accounting system are skipped.';
   }
 
   @override
@@ -1028,7 +1034,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get invoiceStatusNew => 'New';
 
   @override
-  String get invoiceStatusPending => 'Pending';
+  String get invoiceStatusPending => 'Extracting';
 
   @override
   String get invoiceStatusReadyForReview => 'Ready for Review';
@@ -1040,13 +1046,13 @@ class AppLocalizationsEn extends AppLocalizations {
   String get invoiceStatusRejected => 'Rejected';
 
   @override
-  String get invoiceStatusSendingToErp => 'Sending to ERP';
+  String get invoiceStatusSendingToErp => 'Sending to accounting system';
 
   @override
-  String get invoiceStatusSentToErp => 'Sent to ERP';
+  String get invoiceStatusSentToErp => 'Sent to accounting system';
 
   @override
-  String get invoiceStatusPostedInErp => 'Posted in ERP';
+  String get invoiceStatusPostedInErp => 'Posted in accounting system';
 
   @override
   String get invoiceStatusPaymentScheduled => 'Payment Scheduled';
@@ -1191,10 +1197,10 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get erpStatusTitle => 'ERP Status';
+  String get erpStatusTitle => 'Accounting system status';
 
   @override
-  String get erpStatusReference => 'ERP Reference';
+  String get erpStatusReference => 'Accounting system reference';
 
   @override
   String get erpStatusDocumentId => 'Document ID';
@@ -1214,7 +1220,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get erpStatusStatus => 'Status';
 
   @override
-  String get erpStatusOpensInErp => 'opens the bill in the ERP';
+  String get erpStatusOpensInErp => 'opens the bill in the accounting system';
 
   @override
   String get externalLinkOpenFailed => 'Couldn\'t open the link';
@@ -1345,7 +1351,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get payQueueBlockedErpVoidInProgress =>
-      'Its bill is being voided in the ERP right now — wait for the void to finish';
+      'Its bill is being voided in the accounting system right now — wait for the void to finish';
 
   @override
   String get payQueueBlockedGeneric => 'Unresolved exception blocks payment';
@@ -2280,11 +2286,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get erpRefusalNotConnected =>
-      'The ERP isn\'t connected, or its connection has expired. An administrator can reconnect it under Organization, then retry.';
+      'The accounting system isn\'t connected, or its connection has expired. An administrator can reconnect it under Organization, then retry.';
 
   @override
   String get erpRefusalInvoiceDueBeforeDate =>
-      'This invoice is due before its invoice date, which the ERP rejects. Correct the dates, then retry.';
+      'This invoice is due before its invoice date, which the accounting system rejects. Correct the dates, then retry.';
 
   @override
   String erpRefusalAmountMismatch(String provider) {
@@ -2492,11 +2498,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get erpRefusalCredentialsUnavailable =>
-      'The ERP credentials couldn\'t be opened just now. Retry in a few minutes; if it keeps failing, tell an administrator.';
+      'The accounting system credentials couldn\'t be opened just now. Retry in a few minutes; if it keeps failing, tell an administrator.';
 
   @override
   String get erpRefusalCredentialSuspended =>
-      'The ERP credentials are paused because the person who last set them can no longer vouch for them, so nothing was sent. The workspace\'s owner or one of its own admins confirms them on Suspended settings, then retry.';
+      'The accounting system credentials are paused because the person who last set them can no longer vouch for them, so nothing was sent. The workspace\'s owner or one of its own admins confirms them on Suspended settings, then retry.';
 
   @override
   String erpRefusalPeriodClosed(String provider) {
@@ -2530,7 +2536,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String erpRefusalPaymentAccountNotMapped(String provider) {
-    return '$provider was not told about this payment: no account to record it from is set. Choose the bill-payment account under Organization → ERP integration, then retry the payment sync.';
+    return '$provider was not told about this payment: no account to record it from is set. Choose the bill-payment account under Organization → accounting system integration, then retry the payment sync.';
   }
 
   @override
@@ -2560,49 +2566,49 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String erpRefusalExceptionBlocksExport(String type) {
-    return 'This invoice has an open $type exception. Resolve or dismiss it in Exceptions, then send it to the ERP.';
+    return 'This invoice has an open $type exception. Resolve or dismiss it in Exceptions, then send it to the accounting system.';
   }
 
   @override
   String erpRefusalExceptionBlocksExportPossiblyPosted(String type) {
-    return 'This invoice has an open $type exception, and an earlier attempt may already have created the bill in the ERP. Check the ERP before anyone pays it, then resolve or dismiss the exception in Exceptions.';
+    return 'This invoice has an open $type exception, and an earlier attempt may already have created the bill in the accounting system. Check the accounting system before anyone pays it, then resolve or dismiss the exception in Exceptions.';
   }
 
   @override
   String get erpRefusalPaymentBlocksExport =>
-      'FeohLedger is already paying this invoice: it has a live payment. Cancel its payment run or void the payment before sending the invoice to the ERP.';
+      'FeohLedger is already paying this invoice: it has a live payment. Cancel its payment run or void the payment before sending the invoice to the accounting system.';
 
   @override
   String get erpRefusalPaymentBlocksExportPossiblyPosted =>
-      'FeohLedger is already paying this invoice, and an earlier attempt may already have created the bill in the ERP. Check the ERP and make sure nobody pays the bill there as well.';
+      'FeohLedger is already paying this invoice, and an earlier attempt may already have created the bill in the accounting system. Check the accounting system and make sure nobody pays the bill there as well.';
 
   @override
   String get erpRefusalVendorBlocked =>
-      'This invoice\'s vendor is blocked from payment. Unblock the vendor before sending the invoice to the ERP.';
+      'This invoice\'s vendor is blocked from payment. Unblock the vendor before sending the invoice to the accounting system.';
 
   @override
   String get erpRefusalVendorSanctionsMatch =>
-      'This invoice\'s vendor matched a sanctions list. Review the vendor\'s screening before sending the invoice to the ERP.';
+      'This invoice\'s vendor matched a sanctions list. Review the vendor\'s screening before sending the invoice to the accounting system.';
 
   @override
   String get erpRefusalVendorSanctionsReview =>
-      'This invoice\'s vendor is held for sanctions screening review. Re-screen the vendor once the review is done, then send the invoice to the ERP.';
+      'This invoice\'s vendor is held for sanctions screening review. Re-screen the vendor once the review is done, then send the invoice to the accounting system.';
 
   @override
   String get erpRefusalVendorRejected =>
-      'This invoice\'s vendor has been rejected. Link the invoice to the correct vendor before sending it to the ERP.';
+      'This invoice\'s vendor has been rejected. Link the invoice to the correct vendor before sending it to the accounting system.';
 
   @override
   String get erpRefusalVendorStatusUnknown =>
-      'This invoice\'s vendor has a status that cannot be sent to the ERP. Set the vendor to active before sending the invoice to the ERP.';
+      'This invoice\'s vendor has a status that cannot be sent to the accounting system. Set the vendor to active before sending the invoice to the accounting system.';
 
   @override
   String get erpRefusalVendorHoldPossiblyPosted =>
-      'An earlier attempt may already have created the bill in the ERP; check there before anyone pays it.';
+      'An earlier attempt may already have created the bill in the accounting system; check there before anyone pays it.';
 
   @override
   String get erpRefusalCurrencyBlocksExport =>
-      'This invoice has no valid currency. Set its currency before sending it to the ERP.';
+      'This invoice has no valid currency. Set its currency before sending it to the accounting system.';
 
   @override
   String get erpRefusalRetriesExhausted =>
@@ -2610,15 +2616,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get erpRefusalPushInterrupted =>
-      'This push was interrupted and never finished. It is too old (or older than the current ERP connection) to send again without someone checking. Make sure the bill isn\'t already in the ERP, then retry.';
+      'This push was interrupted and never finished. It is too old (or older than the current accounting system connection) to send again without someone checking. Make sure the bill isn\'t already in the accounting system, then retry.';
 
   @override
   String get erpRefusalCardBlocksExport =>
-      'A virtual card has been issued to pay this invoice. Cancel the card before sending the invoice to the ERP.';
+      'A virtual card has been issued to pay this invoice. Cancel the card before sending the invoice to the accounting system.';
 
   @override
   String get erpRefusalCardBlocksExportPossiblyPosted =>
-      'A virtual card has been issued to pay this invoice, and an earlier attempt may already have created the bill in the ERP. Check the ERP and make sure nobody pays the bill there as well.';
+      'A virtual card has been issued to pay this invoice, and an earlier attempt may already have created the bill in the accounting system. Check the accounting system and make sure nobody pays the bill there as well.';
 
   @override
   String get erpRefusalTypeDuplicate => 'Duplicate Invoice';
@@ -2655,7 +2661,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'Record this payment from Exceptions in the web app: that resolves the exception and marks the invoice paid.';
 
   @override
-  String get exceptionDetailYourErp => 'your ERP';
+  String get exceptionDetailYourErp => 'your accounting system';
 
   @override
   String get exceptionDetailSectionInvoice => 'Invoice';
@@ -3412,12 +3418,12 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String invoiceWarningPoNotIssued(String poNumber) {
-    return 'PO $poNumber is not approved in the ERP yet — the invoice was not matched against it';
+    return 'PO $poNumber is not approved in the accounting system yet — the invoice was not matched against it';
   }
 
   @override
   String invoiceWarningPoTotalUnverifiable(String poNumber) {
-    return 'The total of PO $poNumber could not be confirmed from the ERP on its last sync — the amounts were not compared';
+    return 'The total of PO $poNumber could not be confirmed from the accounting system on its last sync — the amounts were not compared';
   }
 
   @override
@@ -3683,11 +3689,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get invoicePoMatchIssuePoNotIssued =>
-      'PO not approved in the ERP yet — amounts not compared';
+      'PO not approved in the accounting system yet — amounts not compared';
 
   @override
   String get invoicePoMatchIssuePoTotalUnverifiable =>
-      'PO total not confirmed by the ERP on its last sync — amounts not compared';
+      'PO total not confirmed by the accounting system on its last sync — amounts not compared';
 
   @override
   String invoicePoMatchIssueAmountMismatch(
@@ -3784,97 +3790,97 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedBlockingExceptionUnnamed =>
-      'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because another exception on this invoice is blocking payment. Clear that exception and FeohLedger records the payment automatically.';
+      'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because another exception on this invoice is blocking payment. Clear that exception and FeohLedger records the payment automatically.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedInRun(String erp) {
-    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is also in a FeohLedger payment run, so the supplier could be paid twice. Take it out of the run or cancel the run, then record the ERP\'s payment from this exception.';
+    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is also in a FeohLedger payment run, so the supplier could be paid twice. Take it out of the run or cancel the run, then record the accounting system\'s payment from this exception.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedInRunUnnamed =>
-      'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is also in a FeohLedger payment run, so the supplier could be paid twice. Take it out of the run or cancel the run, then record the ERP\'s payment from this exception.';
+      'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is also in a FeohLedger payment run, so the supplier could be paid twice. Take it out of the run or cancel the run, then record the accounting system\'s payment from this exception.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedPaymentLive(String erp) {
-    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger has its own payment in progress for this invoice, so the supplier could be paid twice. Void that payment if the ERP\'s payment is the real one, then record the ERP\'s payment from this exception.';
+    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger has its own payment in progress for this invoice, so the supplier could be paid twice. Void that payment if the accounting system\'s payment is the real one, then record the accounting system\'s payment from this exception.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedPaymentLiveUnnamed =>
-      'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger has its own payment in progress for this invoice, so the supplier could be paid twice. Void that payment if the ERP\'s payment is the real one, then record the ERP\'s payment from this exception.';
+      'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger has its own payment in progress for this invoice, so the supplier could be paid twice. Void that payment if the accounting system\'s payment is the real one, then record the accounting system\'s payment from this exception.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedCardLive(String erp) {
-    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because a virtual card is still live for this invoice, so the supplier could be paid twice. Cancel the card, then record the ERP\'s payment from this exception.';
+    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because a virtual card is still live for this invoice, so the supplier could be paid twice. Cancel the card, then record the accounting system\'s payment from this exception.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedCardLiveUnnamed =>
-      'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because a virtual card is still live for this invoice, so the supplier could be paid twice. Cancel the card, then record the ERP\'s payment from this exception.';
+      'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because a virtual card is still live for this invoice, so the supplier could be paid twice. Cancel the card, then record the accounting system\'s payment from this exception.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedCreditConflict(String erp) {
-    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because an applied credit memo no longer matches this invoice\'s supplier or currency, so the amount owed can\'t be stated. Correct the credit memo, then record the ERP\'s payment from this exception.';
+    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because an applied credit memo no longer matches this invoice\'s supplier or currency, so the amount owed can\'t be stated. Correct the credit memo, then record the accounting system\'s payment from this exception.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedCreditConflictUnnamed =>
-      'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because an applied credit memo no longer matches this invoice\'s supplier or currency, so the amount owed can\'t be stated. Correct the credit memo, then record the ERP\'s payment from this exception.';
+      'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because an applied credit memo no longer matches this invoice\'s supplier or currency, so the amount owed can\'t be stated. Correct the credit memo, then record the accounting system\'s payment from this exception.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedNothingToPay(String erp) {
-    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because credit memos already cover the whole invoice, so there is no payment to record. Check the bill in the ERP, then resolve this exception.';
+    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because credit memos already cover the whole invoice, so there is no payment to record. Check the bill in the accounting system, then resolve this exception.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedNothingToPayUnnamed =>
-      'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because credit memos already cover the whole invoice, so there is no payment to record. Check the bill in the ERP, then resolve this exception.';
+      'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because credit memos already cover the whole invoice, so there is no payment to record. Check the bill in the accounting system, then resolve this exception.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedNotPayable(String erp) {
-    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is not at a status that can be marked paid. Check the invoice, then record the ERP\'s payment from this exception or resolve it.';
+    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is not at a status that can be marked paid. Check the invoice, then record the accounting system\'s payment from this exception or resolve it.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedNotPayableUnnamed =>
-      'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is not at a status that can be marked paid. Check the invoice, then record the ERP\'s payment from this exception or resolve it.';
+      'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because the invoice is not at a status that can be marked paid. Check the invoice, then record the accounting system\'s payment from this exception or resolve it.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedAmountMismatch(String erp) {
-    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because the amount it shows paid is not what this invoice owes in FeohLedger, after credit memos and any early-payment discount. Check the bill and the invoice, correct the one that is wrong, then record the ERP\'s payment from this exception or resolve it.';
+    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because the amount it shows paid is not what this invoice owes in FeohLedger, after credit memos and any early-payment discount. Check the bill and the invoice, correct the one that is wrong, then record the accounting system\'s payment from this exception or resolve it.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedAmountMismatchUnnamed =>
-      'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because the amount it shows paid is not what this invoice owes in FeohLedger, after credit memos and any early-payment discount. Check the bill and the invoice, correct the one that is wrong, then record the ERP\'s payment from this exception or resolve it.';
+      'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because the amount it shows paid is not what this invoice owes in FeohLedger, after credit memos and any early-payment discount. Check the bill and the invoice, correct the one that is wrong, then record the accounting system\'s payment from this exception or resolve it.';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedOther(String erp) {
-    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger refused to record it. Check the invoice, then record the ERP\'s payment from this exception or resolve it.';
+    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger refused to record it. Check the invoice, then record the accounting system\'s payment from this exception or resolve it.';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedOtherUnnamed =>
-      'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger refused to record it. Check the invoice, then record the ERP\'s payment from this exception or resolve it.';
+      'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment because FeohLedger refused to record it. Check the invoice, then record the accounting system\'s payment from this exception or resolve it.';
 
   @override
   String exceptionDescriptionErpPaidWithdrawn(String erp) {
-    return '$erp reported this bill paid, but no longer shows it paid. FeohLedger did not record that payment. Check the bill in the ERP: if it is still owed, resolve this exception and pay it as usual.';
+    return '$erp reported this bill paid, but no longer shows it paid. FeohLedger did not record that payment. Check the bill in the accounting system: if it is still owed, resolve this exception and pay it as usual.';
   }
 
   @override
   String get exceptionDescriptionErpPaidWithdrawnUnnamed =>
-      'Your ERP reported this bill paid, but no longer shows it paid. FeohLedger did not record that payment. Check the bill in the ERP: if it is still owed, resolve this exception and pay it as usual.';
+      'Your accounting system reported this bill paid, but no longer shows it paid. FeohLedger did not record that payment. Check the bill in the accounting system: if it is still owed, resolve this exception and pay it as usual.';
 
   @override
   String exceptionDescriptionErpPaidRetryFailed(String erp) {
-    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment automatically. Check the details, then record the ERP\'s payment from this exception.';
+    return '$erp reports this bill paid, but FeohLedger couldn\'t record that payment automatically. Check the details, then record the accounting system\'s payment from this exception.';
   }
 
   @override
   String get exceptionDescriptionErpPaidRetryFailedUnnamed =>
-      'Your ERP reports this bill paid, but FeohLedger couldn\'t record that payment automatically. Check the details, then record the ERP\'s payment from this exception.';
+      'Your accounting system reports this bill paid, but FeohLedger couldn\'t record that payment automatically. Check the details, then record the accounting system\'s payment from this exception.';
 
   @override
   String exceptionDescriptionErpSettledShort(String erp) {
@@ -3883,7 +3889,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpSettledShortUnnamed =>
-      'Your ERP reports this bill paid, but FeohLedger\'s own payment for it settled for less than AP authorized, so the invoice is held at Payment scheduled. Open the payment and either accept the settled amount or void the payment.';
+      'Your accounting system reports this bill paid, but FeohLedger\'s own payment for it settled for less than AP authorized, so the invoice is held at Payment scheduled. Open the payment and either accept the settled amount or void the payment.';
 
   @override
   String exceptionDescriptionErpVoidedAfterPost(String erp) {
@@ -3892,7 +3898,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpVoidedAfterPostUnnamed =>
-      'Your ERP reports this bill voided or cancelled, but FeohLedger had already sent it on for payment, so it was not cancelled here. Check whether a payment is on its way to the supplier, and stop or recover it if the bill is really void.';
+      'Your accounting system reports this bill voided or cancelled, but FeohLedger had already sent it on for payment, so it was not cancelled here. Check whether a payment is on its way to the supplier, and stop or recover it if the bill is really void.';
 
   @override
   String exceptionDescriptionErpVoidOutcomeUnknown(String erp) {
@@ -3901,7 +3907,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed =>
-      'Your ERP may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.';
+      'Your accounting system may have voided this bill: FeohLedger started a void there but does not know how it ended. Check the bill there before this invoice is paid. If it is void, void the bill again from this invoice to finish here; then resolve this exception.';
 
   @override
   String exceptionDescriptionErpVoidOrphanedOutcomeUnknown(String erp) {
@@ -3910,75 +3916,75 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
-      'Your ERP may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.';
+      'Your accounting system may have voided this bill: FeohLedger sent a void there but does not know how it ended, and this invoice moved on here before the void could be recorded. Check the bill there before this invoice is paid, then resolve this exception once you know whether the bill stands or is void.';
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>
-      'The ERP shows this bill settled, at least in part by a vendor credit applied there. FeohLedger will not pay it until someone confirms what is still owed.';
+      'The accounting system shows this bill settled, at least in part by a vendor credit applied there. FeohLedger will not pay it until someone confirms what is still owed.';
 
   @override
   String get exceptionDescriptionErpSettledNoPayment =>
-      'The ERP shows nothing owing on this bill, but no payment against it: a credit was applied or the balance written off there. FeohLedger will not pay it until someone confirms what is still owed.';
+      'The accounting system shows nothing owing on this bill, but no payment against it: a credit was applied or the balance written off there. FeohLedger will not pay it until someone confirms what is still owed.';
 
   @override
   String get exceptionDescriptionErpPaidWhileScheduled =>
-      'The ERP shows this bill paid by a payment FeohLedger did not make, while a FeohLedger payment is scheduled for it. Stop or void one of them before both reach the supplier.';
+      'The accounting system shows this bill paid by a payment FeohLedger did not make, while a FeohLedger payment is scheduled for it. Stop or void one of them before both reach the supplier.';
 
   @override
   String get exceptionDescriptionErpPaidWhilePaymentInFlight =>
-      'The ERP shows this bill paid while FeohLedger\'s payment for it has not completed. Confirm whether that entry is FeohLedger\'s payment or a second one before voiding anything.';
+      'The accounting system shows this bill paid while FeohLedger\'s payment for it has not completed. Confirm whether that entry is FeohLedger\'s payment or a second one before voiding anything.';
 
   @override
   String get exceptionDescriptionErpPaidTwice =>
-      'FeohLedger paid this invoice, and the ERP shows the bill also paid by a payment FeohLedger did not make — the supplier may have been paid twice. Recover one of the payments.';
+      'FeohLedger paid this invoice, and the accounting system shows the bill also paid by a payment FeohLedger did not make — the supplier may have been paid twice. Recover one of the payments.';
 
   @override
   String get exceptionDescriptionErpPartlyPaidOutside =>
-      'The ERP shows part of this bill paid or credited outside FeohLedger; a FeohLedger payment for the full amount would overpay it. Reconcile what is still owed before paying.';
+      'The accounting system shows part of this bill paid or credited outside FeohLedger; a FeohLedger payment for the full amount would overpay it. Reconcile what is still owed before paying.';
 
   @override
   String get exceptionDescriptionErpRecordedPaymentWithdrawn =>
-      'The ERP reported this bill paid, and FeohLedger recorded that payment, but the ERP no longer shows it paid (the payment was deleted or voided there). Confirm whether it is still owed.';
+      'The accounting system reported this bill paid, and FeohLedger recorded that payment, but the accounting system no longer shows it paid (the payment was deleted or voided there). Confirm whether it is still owed.';
 
   @override
   String get exceptionDescriptionErpBillDeletedBlocking =>
-      'The bill this invoice was posted as has been deleted or voided in the ERP; FeohLedger will not pay it until someone confirms it is still owed.';
+      'The bill this invoice was posted as has been deleted or voided in the accounting system; FeohLedger will not pay it until someone confirms it is still owed.';
 
   @override
   String get exceptionDescriptionErpBillDeleted =>
-      'The bill this invoice was posted as has been deleted or voided in the ERP. Confirm the books still agree.';
+      'The bill this invoice was posted as has been deleted or voided in the accounting system. Confirm the books still agree.';
 
   @override
   String get exceptionDescriptionErpBillUnlinkedNoDocument =>
-      'FeohLedger cannot check this invoice\'s bill in the ERP, because the ERP did not say which bill it created when the invoice was posted, so it will not pay it. Confirm in the ERP whether it is still owed, then record it as paid outside FeohLedger or re-post it.';
+      'FeohLedger cannot check this invoice\'s bill in the accounting system, because the accounting system did not say which bill it created when the invoice was posted, so it will not pay it. Confirm in the accounting system whether it is still owed, then record it as paid outside FeohLedger or re-post it.';
 
   @override
   String get exceptionDescriptionErpBillUnlinkedNoCompany =>
-      'FeohLedger cannot check this invoice\'s bill in the ERP, because the posting did not record which ERP company it went to, so it will not pay it. Confirm in the ERP whether it is still owed, then record it as paid outside FeohLedger or re-post it.';
+      'FeohLedger cannot check this invoice\'s bill in the accounting system, because the posting did not record which accounting system company it went to, so it will not pay it. Confirm in the accounting system whether it is still owed, then record it as paid outside FeohLedger or re-post it.';
 
   @override
   String get exceptionDescriptionErpBillUnlinkedOtherCompany =>
-      'FeohLedger cannot check this invoice\'s bill in the ERP, because it was posted to a different ERP company than the one now connected, so it will not pay it. Confirm in the ERP whether it is still owed, then record it as paid outside FeohLedger or re-post it.';
+      'FeohLedger cannot check this invoice\'s bill in the accounting system, because it was posted to a different accounting system company than the one now connected, so it will not pay it. Confirm in the accounting system whether it is still owed, then record it as paid outside FeohLedger or re-post it.';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedPaid =>
-      'FeohLedger was about to pay this invoice, but the ERP shows its bill already paid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.';
+      'FeohLedger was about to pay this invoice, but the accounting system shows its bill already paid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedPartiallyPaid =>
-      'FeohLedger was about to pay this invoice, but the ERP shows its bill partly paid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.';
+      'FeohLedger was about to pay this invoice, but the accounting system shows its bill partly paid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedDeleted =>
-      'FeohLedger was about to pay this invoice, but the ERP shows its bill deleted or voided. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.';
+      'FeohLedger was about to pay this invoice, but the accounting system shows its bill deleted or voided. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedUnconfirmed =>
-      'FeohLedger was about to pay this invoice, but the ERP could not confirm its bill is still open and unpaid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.';
+      'FeohLedger was about to pay this invoice, but the accounting system could not confirm its bill is still open and unpaid. It was stopped before any money moved. Confirm what is still owed before paying it; if a virtual card was already issued for this invoice, cancel it.';
 
   @override
   String get exceptionDescriptionErpReportedPaymentVoided =>
-      'A payment the ERP reported was voided in FeohLedger, but the ERP may still show the bill paid. FeohLedger will not pay it again until someone confirms the ERP\'s payment is undone.';
+      'A payment the accounting system reported was voided in FeohLedger, but the accounting system may still show the bill paid. FeohLedger will not pay it again until someone confirms the accounting system\'s payment is undone.';
 
   @override
   String exceptionDescriptionErpPaymentWritebackFailed(String erp) {
@@ -3987,7 +3993,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpPaymentWritebackFailedUnnamed =>
-      'Your ERP did not record this invoice\'s payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use “Retry recording in accounting system” on the payment\'s run in Payments.';
+      'Your accounting system did not record this invoice\'s payment, so the bill still shows as unpaid there although the money was paid. Resolve what stopped it, then use “Retry recording in accounting system” on the payment\'s run in Payments.';
 
   @override
   String exceptionDescriptionErpPaymentWritebackUnconfirmed(
@@ -4001,7 +4007,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String exceptionDescriptionErpPaymentWritebackUnconfirmedUnnamed(
     String marker,
   ) {
-    return 'Your ERP may already show this invoice\'s payment: FeohLedger sent it but could not confirm it was recorded. Check the bill for a payment referenced “$marker” before recording one.';
+    return 'Your accounting system may already show this invoice\'s payment: FeohLedger sent it but could not confirm it was recorded. Check the bill for a payment referenced “$marker” before recording one.';
   }
 
   @override
@@ -4009,14 +4015,14 @@ class AppLocalizationsEn extends AppLocalizations {
     String erp,
     String amount,
   ) {
-    return '$erp recorded this invoice\'s payment, but the bill still shows $amount open there (a discount or credit taken in FeohLedger). Close the difference in the ERP.';
+    return '$erp recorded this invoice\'s payment, but the bill still shows $amount open there (a discount or credit taken in FeohLedger). Close the difference in the accounting system.';
   }
 
   @override
   String exceptionDescriptionErpPaymentWritebackBalanceOpenUnnamed(
     String amount,
   ) {
-    return 'Your ERP recorded this invoice\'s payment, but the bill still shows $amount open there (a discount or credit taken in FeohLedger). Close the difference in the ERP.';
+    return 'Your accounting system recorded this invoice\'s payment, but the bill still shows $amount open there (a discount or credit taken in FeohLedger). Close the difference in the accounting system.';
   }
 
   @override
@@ -4033,7 +4039,7 @@ class AppLocalizationsEn extends AppLocalizations {
     String amount,
     String credit,
   ) {
-    return 'Your ERP recorded this invoice\'s payment, but the bill still shows $amount open there. FeohLedger booked credit $credit for the early-payment discount and will apply it, so don\'t book another.';
+    return 'Your accounting system recorded this invoice\'s payment, but the bill still shows $amount open there. FeohLedger booked credit $credit for the early-payment discount and will apply it, so don\'t book another.';
   }
 
   @override
@@ -4050,7 +4056,7 @@ class AppLocalizationsEn extends AppLocalizations {
     String amount,
     String marker,
   ) {
-    return 'Your ERP recorded this invoice\'s payment, but the bill still shows $amount open there. FeohLedger may have booked a credit for this discount, so check for “$marker” before booking one.';
+    return 'Your accounting system recorded this invoice\'s payment, but the bill still shows $amount open there. FeohLedger may have booked a credit for this discount, so check for “$marker” before booking one.';
   }
 
   @override
@@ -4060,16 +4066,16 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed =>
-      'Your ERP has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.';
+      'Your accounting system has not been told about payments made here: its credentials are paused until confirmed on Suspended settings. Those bills stay open there, so do not pay them there; FeohLedger records the payments once the credentials are confirmed.';
 
   @override
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp) {
-    return '$erp still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the ERP failed. Void that payment in the ERP so the books agree.';
+    return '$erp still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the accounting system failed. Void that payment in the accounting system so the books agree.';
   }
 
   @override
   String get exceptionDescriptionErpPaymentVoidWritebackFailedUnnamed =>
-      'Your ERP still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the ERP failed. Void that payment in the ERP so the books agree.';
+      'Your accounting system still shows this bill paid by a payment that was voided in FeohLedger, because voiding it in the accounting system failed. Void that payment in the accounting system so the books agree.';
 
   @override
   String exceptionDescriptionErpDiscountCreditStalled(String erp) {
@@ -4078,7 +4084,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpDiscountCreditStalledUnnamed =>
-      'Your ERP may hold an early-payment discount credit FeohLedger created for this invoice\'s payment that it could not apply or reverse automatically. Find the credit marked “FeohLedger discount” with this payment\'s id there, and apply or delete it so the discount is counted once.';
+      'Your accounting system may hold an early-payment discount credit FeohLedger created for this invoice\'s payment that it could not apply or reverse automatically. Find the credit marked “FeohLedger discount” with this payment\'s id there, and apply or delete it so the discount is counted once.';
 
   @override
   String get exceptionDescriptionErpSyncBackFailed =>
@@ -4360,7 +4366,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get payRecordOnlyBanner =>
-      'FeohLedger records payments but never sends them: pay from your bank or ERP, then record each one here (a run\'s bank file is on the web app).';
+      'FeohLedger records payments but never sends them: pay from your bank or accounting system, then record each one here (a run\'s bank file is on the web app).';
 
   @override
   String payRecordPrefilledFromErp(String erp) {
@@ -4408,7 +4414,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get payRecordIntro =>
-      'Use this when you have already paid the supplier from your own bank or ERP. FeohLedger records the payment and marks the invoice paid. It doesn\'t send any money.';
+      'Use this when you have already paid the supplier from your own bank or accounting system. FeohLedger records the payment and marks the invoice paid. It doesn\'t send any money.';
 
   @override
   String get payRecordAmountOwed => 'Amount owed';
@@ -4504,7 +4510,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get codedRefusalPaymentsRecordOnly =>
-      'FeohLedger does not send payments for this organization. Pay the supplier from your bank or ERP, then record the payment as paid outside FeohLedger.';
+      'FeohLedger does not send payments for this organization. Pay the supplier from your bank or accounting system, then record the payment as paid outside FeohLedger.';
 
   @override
   String codedRefusalExternalPaymentForInvoice(String invoice, String reason) {
@@ -4557,11 +4563,11 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get codedRefusalExternalPaymentErpSplit =>
-      'The ERP reports this invoice paid with more than one payment method. Record it from its exception, which keeps how the payment was split.';
+      'The accounting system reports this invoice paid with more than one payment method. Record it from its exception, which keeps how the payment was split.';
 
   @override
   String codedRefusalExternalPaymentErpSplitInRun(String run) {
-    return 'This invoice is in payment run $run, and the ERP reports it paid with more than one payment method, which only its exception can record. Cancel the run first, then record the invoice from its exception.';
+    return 'This invoice is in payment run $run, and the accounting system reports it paid with more than one payment method, which only its exception can record. Cancel the run first, then record the invoice from its exception.';
   }
 
   @override
@@ -5133,7 +5139,7 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get notificationEventErpBillFlagged =>
-      'Flag on a bill already in the ERP';
+      'Flag on a bill already in the accounting system';
 
   @override
   String get notificationEventOther => 'Notification';
@@ -5312,14 +5318,15 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
-  String get invoiceDetailVoidErp => 'Void Bill in ERP';
+  String get invoiceDetailVoidErp => 'Void Bill in the accounting system';
 
   @override
-  String get invoiceDetailVoidErpTitle => 'Void this bill in the ERP?';
+  String get invoiceDetailVoidErpTitle =>
+      'Void this bill in the accounting system?';
 
   @override
   String get invoiceDetailVoidErpBody =>
-      'FeohLedger voids the bill in the ERP and returns the invoice to Approved, so it can be recalled and corrected, sent again, or paid here. A bill the ERP shows as paid or partly paid is not voided. The void is recorded in the audit trail.';
+      'FeohLedger voids the bill in the accounting system and returns the invoice to Approved, so it can be recalled and corrected, sent again, or paid here. A bill the accounting system shows as paid or partly paid is not voided. The void is recorded in the audit trail.';
 
   @override
   String get invoiceDetailVoidErpReason => 'Why are you voiding it?';
@@ -5329,15 +5336,15 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get invoiceDetailErpBillVoided =>
-      'Bill voided in the ERP. The invoice is back to Approved.';
+      'Bill voided in the accounting system. The invoice is back to Approved.';
 
   @override
   String get invoiceDetailErpBillVoidFailed =>
-      'Could not void the bill in the ERP — please try again';
+      'Could not void the bill in the accounting system — please try again';
 
   @override
   String get codedRefusalErpVoidNoBill =>
-      'FeohLedger has no bill in the ERP for this invoice to void.';
+      'FeohLedger has no bill in the accounting system for this invoice to void.';
 
   @override
   String get codedRefusalErpVoidClaimed =>
@@ -5345,35 +5352,35 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get codedRefusalErpVoidBillPaid =>
-      'The ERP shows this bill as paid or partly paid, so voiding it would not undo that. Reverse the payment in the ERP first.';
+      'The accounting system shows this bill as paid or partly paid, so voiding it would not undo that. Reverse the payment in the accounting system first.';
 
   @override
   String get codedRefusalErpVoidUnsupported =>
-      'The connected ERP can\'t void a bill from FeohLedger. Void it there.';
+      'The connected accounting system can\'t void a bill from FeohLedger. Void it there.';
 
   @override
   String get codedRefusalErpVoidRejected =>
-      'The ERP did not void the bill. Check it in the ERP.';
+      'The accounting system did not void the bill. Check it in the accounting system.';
 
   @override
   String get codedRefusalErpVoidFailed =>
-      'The ERP could not be reached, or did not say where the bill stands. Nothing was changed; try again.';
+      'The accounting system could not be reached, or did not say where the bill stands. Nothing was changed; try again.';
 
   @override
   String get codedRefusalErpVoidUnconfirmed =>
-      'The ERP did not confirm the void. Check the bill in the ERP before retrying.';
+      'The accounting system did not confirm the void. Check the bill in the accounting system before retrying.';
 
   @override
   String get codedRefusalErpVoidBillSettled =>
-      'The ERP shows nothing owing on this bill but no payment against it (a credit or a write-off). Check it in the ERP.';
+      'The accounting system shows nothing owing on this bill but no payment against it (a credit or a write-off). Check it in the accounting system.';
 
   @override
   String get codedRefusalErpVoidDraftOnly =>
-      'The connected ERP can void a bill from FeohLedger only while it is a draft or awaiting approval there. Reverse this one in the ERP.';
+      'The connected accounting system can void a bill from FeohLedger only while it is a draft or awaiting approval there. Reverse this one in the accounting system.';
 
   @override
   String get codedRefusalErpVoidBillChanged =>
-      'This invoice\'s bill in the ERP has changed since you opened it. Reopen the invoice and check its bill again.';
+      'This invoice\'s bill in the accounting system has changed since you opened it. Reopen the invoice and check its bill again.';
 
   @override
   String codedRefusalApprovalChainConflict(String level) {
@@ -5471,8 +5478,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'CFO approved your payment run';
 
   @override
-  String get adminUsersRolesRequired =>
-      'Choose at least one role for the new user.';
+  String get adminUsersRolesRequired => 'Choose at least one role.';
 
   @override
   String get stepUpTitle => 'Confirm it’s you';

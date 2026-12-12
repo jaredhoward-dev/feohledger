@@ -371,7 +371,7 @@ status-leading composite:
 | Table | Ordering index | Status composite |
 |---|---|---|
 | `invoices` | `ix_invoices_created_at_id` | `ix_invoices_status_created_at_id` |
-| `payments` | `ix_payments_created_at_id` | `ix_payments_status_created_at_id` |
+| `payments` | `ix_payments_created_at_id`; `ix_payments_date_id` for the History tab's `sort=date` — the expression `(CASE WHEN status = 'completed' THEN completed_at ELSE created_at END) DESC, id DESC` the endpoint orders by (decisions §777; migration 0180 — its docstring records the `EXPLAIN`. The endpoint renders the `'completed'` constant inline (`literal_execute`): a bind parameter matches an expression index only in a custom plan, never in the generic plan a prepared statement can switch to) | `ix_payments_status_created_at_id` |
 | `exceptions` | `ix_exceptions_created_at_id` | `ix_exceptions_status_created_at_id` |
 | `expenses` | `ix_expenses_created_at_id` | `ix_expenses_status_created_at_id` |
 | `purchase_orders` | `ix_purchase_orders_created_at_id` | `ix_purchase_orders_status_created_at_id` |
@@ -615,8 +615,21 @@ plane and a tenant, each loaded from `tests/fixtures/pre_0001_schema/`):
      first line of that statement's `op.execute()` string, with the reason in
      the revision's docstring. The rules turned off for every revision, and
      why, are commented in `.squawk.toml` (plain `CREATE INDEX` by decision,
-     0092; lock timeouts are the deploy session's; `varchar(n)` / `integer`
-     must match the models).
+     0092; `varchar(n)` / `integer` must match the models).
+   - **Lock and statement timeouts are the session's, and squawk checks
+     them.** `alembic/env.py` opens every run with `SET lock_timeout` /
+     `SET statement_timeout` (`FEOH_MIGRATION_LOCK_TIMEOUT`, default `10s`;
+     `FEOH_MIGRATION_STATEMENT_TIMEOUT`, default `30min`;
+     `docs/environment.md` § Alembic) and re-issues them after every
+     revision. The capture keeps those two `SET`s (and drops every other
+     one), so squawk's `require-lock-timeout` and
+     `require-statement-timeout` see the run's real settings and stay on.
+     A revision that legitimately needs longer (a backfill or plain index
+     build sized against a big tenant) calls
+     `app.migration_timeouts.override_session_timeouts(statement_timeout=...)`
+     first in `upgrade()`, with the reason in its docstring; env.py restores
+     the defaults once it has run, so the revisions after it in the same
+     transaction do not inherit it (`docs/decisions.md` §795).
 2. **`alembic check`, per kind of database.** Alembic's autogenerate compare
    runs against each migrated database with the tables limited to its kind
    (`CONTROL_TABLES` on the control plane, the rest on the tenant). A bare

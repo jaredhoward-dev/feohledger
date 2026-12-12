@@ -124,7 +124,12 @@ test.describe('/payments Runs — the recorded state of a run', () => {
 	});
 });
 
-function payment(suffix: string, status: string, completedAt: string | null) {
+function payment(
+	suffix: string,
+	status: string,
+	completedAt: string | null,
+	extra: Record<string, unknown> = {}
+) {
 	return {
 		id: `00000000-0000-0000-0000-0000000007${suffix}`,
 		invoice_id: null,
@@ -134,8 +139,20 @@ function payment(suffix: string, status: string, completedAt: string | null) {
 		status,
 		reference: `DATE-${suffix}`,
 		created_at: '2026-06-01T00:00:00Z',
-		completed_at: completedAt
+		completed_at: completedAt,
+		...extra
 	};
+}
+
+/** A run's card leg: `completed` from the moment its card is minted (§543). */
+function cardLeg(suffix: string, settled: boolean) {
+	return payment(suffix, 'completed', '2026-06-10T00:00:00Z', {
+		method: 'virtual_card',
+		card_last_four: '4242',
+		card_provider: 'mock',
+		card_id: `00000000-0000-0000-0000-0000000008${suffix}`,
+		card_charge_settled: settled
+	});
 }
 
 test.describe('/payments History — the Date column is the paid day', () => {
@@ -156,9 +173,11 @@ test.describe('/payments History — the Date column is the paid day', () => {
 						payment('b2', 'processing', null),
 						// A failed leg carries a `completed_at` too (the day it failed).
 						payment('c3', 'failed', '2026-06-20T00:00:00Z'),
-						payment('d4', 'cancelled', null)
+						payment('d4', 'cancelled', null),
+						cardLeg('e5', false),
+						cardLeg('f6', true)
 					],
-					total: 4,
+					total: 6,
 					page: 1,
 					page_size: 20
 				});
@@ -168,8 +187,8 @@ test.describe('/payments History — the Date column is the paid day', () => {
 			(url) => url.pathname === '/api/payments/counts',
 			(route) =>
 				json(route, {
-					total: 4,
-					by_status: { completed: 1, processing: 1, failed: 1, cancelled: 1 }
+					total: 6,
+					by_status: { completed: 3, processing: 1, failed: 1, cancelled: 1 }
 				})
 		);
 		await page.goto('/payments');
@@ -202,8 +221,20 @@ test.describe('/payments History — the Date column is the paid day', () => {
 		const cancelledRow = page.locator('table tbody tr', { hasText: 'DATE-d4' });
 		await expect(cancelledRow.getByTestId('payment-created-on')).toHaveText('Created');
 
+		// A card leg's `completed_at` is the day its card was ISSUED; the
+		// vendor's charge clears later, if at all (decisions §543, §790). The
+		// cell keeps the date the sort reads and says what that day is.
+		const openCard = page.locator('table tbody tr', { hasText: 'DATE-e5' });
+		await expect(openCard.getByTestId('payment-date')).toContainText('Jun 10, 2026');
+		await expect(openCard.getByTestId('payment-created-on')).toHaveText(
+			'Card issued, not yet charged'
+		);
+		const chargedCard = page.locator('table tbody tr', { hasText: 'DATE-f6' });
+		await expect(chargedCard.getByTestId('payment-created-on')).toHaveText('Card issued');
+
 		// The header names the fact it sorts on, and the sort key it sends is
-		// the backend's `date` (COALESCE(completed_at, created_at)).
+		// the backend's `date` (a CASE on the status: a completed payment's
+		// `completed_at`, else `created_at` — decisions §777).
 		const header = page.getByRole('columnheader', { name: /^Date/ });
 		await expect(header).toBeVisible();
 		// Clicking the already-descending header flips it ascending — still `date`.
@@ -215,5 +246,87 @@ test.describe('/payments History — the Date column is the paid day', () => {
 		await sorted;
 		expect(sortSeen).toBe('date');
 		await expect(page).toHaveURL(/sort=date&order=asc/);
+	});
+
+	test('the × on the Date header returns to newest paid first, never to an unsorted list', async ({
+		page
+	}) => {
+		const sortsSent: string[] = [];
+		await page.route(
+			(url) => url.pathname === '/api/payments' || url.pathname === '/api/payments/',
+			(route) => {
+				const q = new URL(route.request().url()).searchParams;
+				sortsSent.push(`${q.get('sort')}:${q.get('order')}`);
+				return json(route, {
+					items: [payment('a1', 'completed', '2026-06-15T00:00:00Z')],
+					total: 1,
+					page: 1,
+					page_size: 20
+				});
+			}
+		);
+		await page.route(
+			(url) => url.pathname === '/api/payments/counts',
+			(route) => json(route, { total: 1, by_status: { completed: 1 } })
+		);
+		// A shared link holding the flipped order: the header reads it back,
+		// and with the Date column active its × is offered.
+		await page.goto('/payments?tab=history&sort=date&order=asc');
+		await expect.poll(() => sortsSent.length).toBeGreaterThan(0);
+		expect(sortsSent[0]).toBe('date:asc');
+		const header = page.getByRole('columnheader', { name: /^Date/ });
+		await expect(header).toHaveAttribute('aria-sort', 'ascending');
+
+		// × is the tab's DEFAULT, not "no sort": the request carries
+		// `sort=date&order=desc` again and the URL says so, so a reload or the
+		// back button lands on the same order.
+		await header.getByRole('button', { name: 'Clear sort by Date', exact: true }).click();
+		await expect.poll(() => sortsSent.at(-1)).toBe('date:desc');
+		await expect(page).toHaveURL(/sort=date&order=desc/);
+		await expect(header).toHaveAttribute('aria-sort', 'descending');
+		// The default order is still an active sort on the Date column, so its ×
+		// stays offered (the page never asks for an unsorted list).
+		await expect(header.getByRole('button', { name: 'Clear sort by Date', exact: true })).toBeVisible();
+	});
+
+	test('an old ?sort=created_at bookmark still loads by created day, and no header claims it', async ({
+		page
+	}) => {
+		const sortsSent: string[] = [];
+		await page.route(
+			(url) => url.pathname === '/api/payments' || url.pathname === '/api/payments/',
+			(route) => {
+				const q = new URL(route.request().url()).searchParams;
+				sortsSent.push(`${q.get('sort')}:${q.get('order')}`);
+				return json(route, {
+					items: [payment('a1', 'completed', '2026-06-15T00:00:00Z')],
+					total: 1,
+					page: 1,
+					page_size: 20
+				});
+			}
+		);
+		await page.route(
+			(url) => url.pathname === '/api/payments/counts',
+			(route) => json(route, { total: 1, by_status: { completed: 1 } })
+		);
+		// `created_at` is accepted for a bookmark saved before the Date column
+		// (decisions §777): the very first request sends it unchanged, rather
+		// than silently re-sorting the reader's link.
+		await page.goto('/payments?tab=history&sort=created_at&order=desc');
+		await expect.poll(() => sortsSent.length).toBeGreaterThan(0);
+		expect(sortsSent[0]).toBe('created_at:desc');
+		await expect(page).toHaveURL(/sort=created_at&order=desc/);
+		// No column renders `created_at`, so no header may claim the order: the
+		// Date header is inactive and offers no ×.
+		const header = page.getByRole('columnheader', { name: /^Date/ });
+		await expect(header).toHaveAttribute('aria-sort', 'none');
+		await expect(header.getByRole('button', { name: /^Clear sort/ })).toHaveCount(0);
+		for (const field of ['Method', 'Amount', 'Status']) {
+			await expect(page.getByRole('columnheader', { name: new RegExp(`^${field}`) })).toHaveAttribute(
+				'aria-sort',
+				'none'
+			);
+		}
 	});
 });

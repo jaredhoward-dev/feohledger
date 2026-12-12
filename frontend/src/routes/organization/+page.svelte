@@ -48,7 +48,6 @@
 	import EmailIntakePanel from '#lib/components/organization/EmailIntakePanel.svelte';
 	import ChatNotificationsPanel from '#lib/components/organization/ChatNotificationsPanel.svelte';
 	import PaymentsPanel from '#lib/components/organization/PaymentsPanel.svelte';
-	import FraudRulesPanel from '#lib/components/organization/FraudRulesPanel.svelte';
 	import ExtractionPanel from '#lib/components/organization/ExtractionPanel.svelte';
 	import CardsPanel from '#lib/components/organization/CardsPanel.svelte';
 	import SecurityPanel from '#lib/components/organization/SecurityPanel.svelte';
@@ -2140,14 +2139,18 @@
 				{/if}
 
 				{#if section === 'fraud'}
-					<FraudRulesPanel
-						bind:rules={fraud}
-						bind:personalEmailDomainsText
-						{readOnly}
-						saving={savingFraud}
-						onsave={saveFraud}
-						onreset={resetFraudToDefaults}
-					/>
+					<!-- Lazy, like Branding: its billing-drift group pushed the route
+					     past the gated budget (web-bundle-budget.yml). -->
+					{#await import('#lib/components/organization/FraudRulesPanel.svelte') then { default: Panel }}
+						<Panel
+							bind:rules={fraud}
+							bind:personalEmailDomainsText
+							{readOnly}
+							saving={savingFraud}
+							onsave={saveFraud}
+							onreset={resetFraudToDefaults}
+						/>
+					{/await}
 				{/if}
 
 				{#if section === 'data-sync'}

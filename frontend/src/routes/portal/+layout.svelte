@@ -1,11 +1,14 @@
 <script lang="ts">
 	import { portalAuth } from '#lib/stores/portalAuth.svelte.ts';
 	import { portalBrand } from '#lib/stores/portalBrand.svelte.ts';
+	import { portalSessionKeeper } from '#lib/stores/portalSessionKeeper.svelte.ts';
+	import SessionExpiryDialog from '#lib/components/layout/SessionExpiryDialog.svelte';
 	import BrandMark from '#lib/components/ui/BrandMark.svelte';
 	import LegalAcceptStep from '#lib/components/layout/LegalAcceptStep.svelte';
 	import { page } from '$app/state';
 	import { goto } from '$app/navigation';
-	import { safePortalNextPath, withPortalNext } from '#lib/utils/postLoginRedirect.ts';
+	import { portalLoginPath, withPortalNext } from '#lib/utils/postLoginRedirect.ts';
+	import { forgetsEndedSessionAt } from '#lib/api/signInBounce.ts';
 	import { browser } from '$app/env';
 	import { hasTenantContext } from '#lib/tenant.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
@@ -34,9 +37,26 @@
 		if (hasTenant) portalBrand.ensureLoadedAndApply();
 	});
 
+	// The path the auth effect below last ran on. Not reactive: it is read
+	// and written by that effect only.
+	let lastPath: string | null = null;
+
 	$effect(() => {
 		if (!hasTenant) return;
 		const path = page.url.pathname;
+
+		// Where the last run of this effect was (`forgetsEndedSessionAt`).
+		const previousPath = lastPath;
+		lastPath = path;
+
+		// A session that ended on a portal page (a refused call's bounce,
+		// decisions §782) is signed out of the portal's state once the sign-in
+		// page shows — the bounce is a client-side navigation, so no reload
+		// does it — or once the supplier leaves the page an unsaved-changes
+		// prompt held it on; the auth wall below then takes them to sign-in.
+		if (forgetsEndedSessionAt(path, previousPath, (p) => p === '/portal/login')) {
+			portalAuth.forgetEndedSession();
+		}
 
 		// `/portal/cards/<token>` is the email-emitted single-use reveal
 		// link. The URL token is the credential — vendors don't need a
@@ -58,8 +78,7 @@
 		) {
 			// Carry the page they asked for through sign-in (an emailed deep
 			// link such as `/portal/invoices?chat=<id>` must land where it points).
-			const next = safePortalNextPath(`${path}${page.url.search}`);
-			goto(next ? `/portal/login?${new URLSearchParams({ next })}` : '/portal/login');
+			goto(portalLoginPath(`${path}${page.url.search}`));
 			return;
 		}
 		if (portalAuth.loggedIn && !portalAuth.user) {
@@ -79,6 +98,21 @@
 					: `${path}${page.url.search}`;
 			goto(withPortalNext('/portal/change-password', next));
 		}
+	});
+
+	// Keep the supplier's session alive while they work, warn before it ends,
+	// and end it on this page when it has (decisions §780): the employee
+	// keeper over the portal's token and `POST /api/portal/auth/session/renew`.
+	// The root layout's employee keeper never runs on `/portal`.
+	$effect(() => {
+		if (hasTenant === true && portalAuth.loggedIn) {
+			portalSessionKeeper.start();
+		} else {
+			portalSessionKeeper.stop();
+		}
+		// Leaving /portal by client-side navigation unmounts this layout: stop
+		// the keeper so its listeners and timer cannot end an employee page.
+		return () => portalSessionKeeper.stop();
 	});
 
 	async function handleLogout() {
@@ -279,6 +313,9 @@
 		</footer>
 	</div>
 {/if}
+
+<!-- The warning before the supplier's session ends (`stores/portalSessionKeeper.svelte.ts`). -->
+<SessionExpiryDialog keeper={portalSessionKeeper} onSignOut={handleLogout} />
 
 <style>
 	.no-tenant {

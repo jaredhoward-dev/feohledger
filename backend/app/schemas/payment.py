@@ -287,6 +287,13 @@ class PaymentResponse(BaseModel):
     card_last_four: str | None = None
     card_provider: str | None = None
     card_id: str | None = None
+    # A run's card leg is booked `completed` the moment its card is MINTED;
+    # money moves only when the vendor's charge clears (decisions §537, §543).
+    # So for `method == "virtual_card"` this says whether that charge has
+    # cleared (the card reads `CARD_SETTLED_STATUS`), and `None` on every
+    # other rail. The History date column reads it: a card leg's `completed_at`
+    # is the day the card was issued, never shown as a paid day (decisions §790).
+    card_charge_settled: bool | None = None
 
     # Which rails paid how much, when the ERP stated a breakdown that stands
     # (decisions §396): what explains `method: null` on a payment made on two
@@ -330,8 +337,23 @@ class PaymentResponse(BaseModel):
             card_last_four=card.last_four if card else None,
             card_provider=card.card_provider if card else None,
             card_id=str(card.id) if card else None,
+            card_charge_settled=_card_charge_settled(p, card),
             rail_breakdown=_rail_breakdown(getattr(p, "rail_breakdown", None)),
         )
+
+
+def _card_charge_settled(p, card) -> bool | None:
+    """Whether a card leg's charge has cleared; ``None`` off the card rail.
+
+    The rule is `payment_settlement_record.payment_coverage`'s: no card, or a
+    card short of `CARD_SETTLED_STATUS` (created, sent, merely authorized,
+    cancelled), has moved no money.
+    """
+    from app.services.payment_settlement_record import CARD_LEG_METHOD, CARD_SETTLED_STATUS
+
+    if p.method != CARD_LEG_METHOD:
+        return None
+    return card is not None and card.status == CARD_SETTLED_STATUS
 
 
 def _rail_breakdown(value: object) -> list[PaymentRailPart] | None:

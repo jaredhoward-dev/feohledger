@@ -265,6 +265,8 @@
 											variant="danger"
 											armed={confirmDeleteItemId === item.id}
 											onclick={() => handleDeleteItem(item.id)}
+											ariaLabel={m('common.rowActionAria', { action: confirmDeleteItemId === item.id ? m('catalogs.modal.item.confirm') : m('catalogs.modal.item.remove'), name: item.name })}
+											trash
 										>
 											{confirmDeleteItemId === item.id ? m('catalogs.modal.item.confirm') : m('catalogs.modal.item.remove')}
 										</RowAction>

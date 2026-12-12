@@ -217,7 +217,7 @@ test.describe('/api/admin/roles — per-org custom roles', () => {
 		// Seeded custom role surfaces — and still by its stored name, which is the
 		// point of the accessor's `null`: a name an admin typed into their own
 		// tenant is data, and is never translated.
-		await expect(page.getByRole('cell', { name: seedName })).toBeVisible();
+		await expect(page.getByRole('cell', { name: seedName, exact: true })).toBeVisible();
 
 		// Create modal opens.
 		await page.getByRole('button', { name: '+ Create Role' }).click();

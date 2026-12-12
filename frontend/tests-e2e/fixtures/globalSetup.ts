@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { readdirSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { dirname, resolve } from 'node:path';
-import { WEB_ORIGIN } from './env';
+import { CONTROL_DB, psqlArgs, psqlEnv, tenantDatabase, WEB_ORIGIN } from './env';
 import { E2E_TENANT_COUNT, tenantPsql } from './helpers';
 
 /**
@@ -68,7 +68,7 @@ function fetchDefaultWorkflowRows(slug: string): WorkflowDefinitionRow[] {
 
 /** Returns human-readable problem strings for one tenant; empty = healthy. */
 function verifyTenantWorkflowShape(slug: string): string[] {
-	const dbName = `feoh_${slug}`;
+	const dbName = tenantDatabase(slug);
 	let rows: WorkflowDefinitionRow[];
 	try {
 		rows = fetchDefaultWorkflowRows(slug);
@@ -205,9 +205,9 @@ function currentRevision(db: string): string | null {
 	try {
 		const out = execFileSync(
 			'psql',
-			['-h', 'localhost', '-U', 'postgres', '-p', '5432', '-d', db, '-tAc',
+			[...psqlArgs(db), '-tAc',
 				'SELECT version_num FROM alembic_version'],
-			{ env: { ...process.env, PGPASSWORD: 'postgres' }, stdio: ['ignore', 'pipe', 'pipe'] }
+			{ env: psqlEnv(), stdio: ['ignore', 'pipe', 'pipe'] }
 		);
 		return out.toString().trim() || null;
 	} catch {
@@ -243,7 +243,7 @@ function verifyMigrationsCurrent(slugs: string[]): string[] {
 	// lacks, so the fix is to update the checkout, never the database.
 	const behind: string[] = [];
 	const ahead: string[] = [];
-	for (const db of ['feohledger', ...slugs.map((s) => `feoh_${s}`)]) {
+	for (const db of [CONTROL_DB, ...slugs.map(tenantDatabase)]) {
 		const at = currentRevision(db);
 		if (at === null || at === head) continue;
 		(known.includes(at) ? behind : ahead).push(`${db} is at ${at}`);

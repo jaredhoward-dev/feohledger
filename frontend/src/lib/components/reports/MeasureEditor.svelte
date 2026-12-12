@@ -73,7 +73,7 @@
 						{/each}
 					</select>
 					<RowAction
-						variant="danger"
+						variant="danger" trash
 						onclick={() => remove(row)}
 						ariaLabel={m('reports.measures.removeAria', { field: label(row.key) })}
 						>{m('reports.remove')}</RowAction

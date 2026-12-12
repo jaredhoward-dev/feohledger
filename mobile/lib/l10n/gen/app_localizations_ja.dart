@@ -423,6 +423,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paymentStatusCancelled => 'キャンセル済み';
 
   @override
+  String get paymentStatusSubmitted => '送信済み';
+
+  @override
+  String get paymentStatusVoided => '無効化済み';
+
+  @override
   String get approvalsAllCaughtUp => 'すべて完了しました！';
 
   @override
@@ -777,11 +783,11 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get codedRefusalInvoiceNotRecallable =>
-      '承認を取り消せるのは、承認済みの請求書、または承認後にERPへの送信が失敗した請求書のみです。';
+      '承認を取り消せるのは、承認済みの請求書、または承認後に会計システムへの送信が失敗した請求書のみです。';
 
   @override
   String get codedRefusalInvoiceRecallInErp =>
-      'ERPにこの請求書の支払請求がすでに登録されている可能性があり、ERP上で支払われる可能性があります。まず、この請求書からまたはERPで無効化してください。その後、承認を取り消せます。';
+      '会計システムにこの請求書の支払請求がすでに登録されている可能性があり、会計システム上で支払われる可能性があります。まず、この請求書からまたは会計システムで無効化してください。その後、承認を取り消せます。';
 
   @override
   String get codedRefusalPaymentBlocksRecall =>
@@ -809,7 +815,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get codedRefusalErpVoidInProgress =>
-      'この請求書は現在ERPで無効化処理中です。数分待ってから、もう一度確認してください。';
+      'この請求書は現在会計システムで無効化処理中です。数分待ってから、もう一度確認してください。';
 
   @override
   String get codedRefusalPartnerCapabilityRequired =>
@@ -860,7 +866,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String invoicesBulkDeleteBody(int count) {
-    return '選択した$count件の請求書を完全に削除しますか？支払済みまたはERPへ送信済みの請求書はスキップされます。';
+    return '選択した$count件の請求書を完全に削除しますか？支払済みまたは会計システムへ送信済みの請求書はスキップされます。';
   }
 
   @override
@@ -927,7 +933,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get invoiceStatusNew => '新規';
 
   @override
-  String get invoiceStatusPending => '保留中';
+  String get invoiceStatusPending => '抽出中';
 
   @override
   String get invoiceStatusReadyForReview => 'レビュー待ち';
@@ -939,13 +945,13 @@ class AppLocalizationsJa extends AppLocalizations {
   String get invoiceStatusRejected => '却下';
 
   @override
-  String get invoiceStatusSendingToErp => 'ERPへ送信中';
+  String get invoiceStatusSendingToErp => '会計システムへ送信中';
 
   @override
-  String get invoiceStatusSentToErp => 'ERPへ送信済み';
+  String get invoiceStatusSentToErp => '会計システムへ送信済み';
 
   @override
-  String get invoiceStatusPostedInErp => 'ERPに計上済み';
+  String get invoiceStatusPostedInErp => '会計システムに計上済み';
 
   @override
   String get invoiceStatusPaymentScheduled => '支払予定';
@@ -1087,10 +1093,10 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get erpStatusTitle => 'ERPステータス';
+  String get erpStatusTitle => '会計システムステータス';
 
   @override
-  String get erpStatusReference => 'ERP参照番号';
+  String get erpStatusReference => '会計システム参照番号';
 
   @override
   String get erpStatusDocumentId => 'ドキュメントID';
@@ -1110,7 +1116,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get erpStatusStatus => 'ステータス';
 
   @override
-  String get erpStatusOpensInErp => 'ERP で請求書を開きます';
+  String get erpStatusOpensInErp => '会計システムで請求書を開きます';
 
   @override
   String get externalLinkOpenFailed => 'リンクを開けませんでした';
@@ -1236,7 +1242,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get payQueueBlockedErpVoidInProgress =>
-      'ERPで請求書を無効化処理中です — 無効化が完了するまでお待ちください';
+      '会計システムで請求書を無効化処理中です — 無効化が完了するまでお待ちください';
 
   @override
   String get payQueueBlockedGeneric => '未解決の例外が支払いをブロックしています';
@@ -2152,11 +2158,11 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get erpRefusalNotConnected =>
-      'ERP が接続されていないか、接続の有効期限が切れています。管理者が「組織」で再接続してから再試行してください。';
+      '会計システムが接続されていないか、接続の有効期限が切れています。管理者が「組織」で再接続してから再試行してください。';
 
   @override
   String get erpRefusalInvoiceDueBeforeDate =>
-      'この請求書は請求日より前に支払期日が設定されているため、ERP に拒否されます。日付を修正してから再試行してください。';
+      'この請求書は請求日より前に支払期日が設定されているため、会計システムに拒否されます。日付を修正してから再試行してください。';
 
   @override
   String erpRefusalAmountMismatch(String provider) {
@@ -2364,11 +2370,11 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get erpRefusalCredentialsUnavailable =>
-      '現在 ERP の認証情報を開けませんでした。数分後に再試行してください。失敗が続く場合は管理者に連絡してください。';
+      '現在会計システムの認証情報を開けませんでした。数分後に再試行してください。失敗が続く場合は管理者に連絡してください。';
 
   @override
   String get erpRefusalCredentialSuspended =>
-      '最後に設定した人が保証できなくなったため ERP の認証情報は一時停止中で、何も送信されていません。オーナーまたは自身の管理者が「一時停止中の設定」で確認してから、再試行してください。';
+      '最後に設定した人が保証できなくなったため会計システムの認証情報は一時停止中で、何も送信されていません。オーナーまたは自身の管理者が「一時停止中の設定」で確認してから、再試行してください。';
 
   @override
   String erpRefusalPeriodClosed(String provider) {
@@ -2402,7 +2408,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String erpRefusalPaymentAccountNotMapped(String provider) {
-    return 'この支払いは $provider に送られていません。記録元の勘定科目が設定されていないためです。組織 → ERP 連携で請求書の支払い用勘定を選び、支払いの同期をやり直してください。';
+    return 'この支払いは $provider に送られていません。記録元の勘定科目が設定されていないためです。組織 → 会計システム連携で請求書の支払い用勘定を選び、支払いの同期をやり直してください。';
   }
 
   @override
@@ -2432,49 +2438,49 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String erpRefusalExceptionBlocksExport(String type) {
-    return 'この請求書には未解決の例外（$type）があります。「例外」で解決または却下してから、ERP に送信してください。';
+    return 'この請求書には未解決の例外（$type）があります。「例外」で解決または却下してから、会計システムに送信してください。';
   }
 
   @override
   String erpRefusalExceptionBlocksExportPossiblyPosted(String type) {
-    return 'この請求書には未解決の例外（$type）があり、以前の送信で ERP に請求書が既に作成されている可能性があります。支払われる前に ERP を確認し、「例外」で例外を解決または却下してください。';
+    return 'この請求書には未解決の例外（$type）があり、以前の送信で会計システムに請求書が既に作成されている可能性があります。支払われる前に会計システムを確認し、「例外」で例外を解決または却下してください。';
   }
 
   @override
   String get erpRefusalPaymentBlocksExport =>
-      'FeohLedger はこの請求書を既に支払い中です（有効な支払いがあります）。ERP に送信する前に、その支払いバッチを取り消すか支払いを無効にしてください。';
+      'FeohLedger はこの請求書を既に支払い中です（有効な支払いがあります）。会計システムに送信する前に、その支払いバッチを取り消すか支払いを無効にしてください。';
 
   @override
   String get erpRefusalPaymentBlocksExportPossiblyPosted =>
-      'FeohLedger はこの請求書を既に支払い中で、以前の送信で ERP に請求書が既に作成されている可能性があります。ERP を確認し、そちらでも支払われないようにしてください。';
+      'FeohLedger はこの請求書を既に支払い中で、以前の送信で会計システムに請求書が既に作成されている可能性があります。会計システムを確認し、そちらでも支払われないようにしてください。';
 
   @override
   String get erpRefusalVendorBlocked =>
-      'この請求書の仕入先は支払いがブロックされています。ERP に送信する前に、仕入先のブロックを解除してください。';
+      'この請求書の仕入先は支払いがブロックされています。会計システムに送信する前に、仕入先のブロックを解除してください。';
 
   @override
   String get erpRefusalVendorSanctionsMatch =>
-      'この請求書の仕入先は制裁リストに該当しました。ERP に送信する前に、仕入先のスクリーニングを確認してください。';
+      'この請求書の仕入先は制裁リストに該当しました。会計システムに送信する前に、仕入先のスクリーニングを確認してください。';
 
   @override
   String get erpRefusalVendorSanctionsReview =>
-      'この請求書の仕入先は制裁スクリーニングの審査待ちです。審査が終わったら仕入先を再スクリーニングし、請求書を ERP に送信してください。';
+      'この請求書の仕入先は制裁スクリーニングの審査待ちです。審査が終わったら仕入先を再スクリーニングし、請求書を会計システムに送信してください。';
 
   @override
   String get erpRefusalVendorRejected =>
-      'この請求書の仕入先は却下されています。ERP に送信する前に、請求書を正しい仕入先に紐付けてください。';
+      'この請求書の仕入先は却下されています。会計システムに送信する前に、請求書を正しい仕入先に紐付けてください。';
 
   @override
   String get erpRefusalVendorStatusUnknown =>
-      'この請求書の仕入先のステータスでは ERP に送信できません。ERP に送信する前に、仕入先を有効にしてください。';
+      'この請求書の仕入先のステータスでは会計システムに送信できません。会計システムに送信する前に、仕入先を有効にしてください。';
 
   @override
   String get erpRefusalVendorHoldPossiblyPosted =>
-      '以前の送信で ERP に請求書が既に作成されている可能性があります。誰かが支払う前に ERP を確認してください。';
+      '以前の送信で会計システムに請求書が既に作成されている可能性があります。誰かが支払う前に会計システムを確認してください。';
 
   @override
   String get erpRefusalCurrencyBlocksExport =>
-      'この請求書には有効な通貨がありません。ERP に送信する前に通貨を設定してください。';
+      'この請求書には有効な通貨がありません。会計システムに送信する前に通貨を設定してください。';
 
   @override
   String get erpRefusalRetriesExhausted =>
@@ -2482,15 +2488,15 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get erpRefusalPushInterrupted =>
-      'この送信は中断され、完了しませんでした。確認なしで再送信するには古すぎます（または現在の ERP 接続より前のものです）。請求書が ERP に既にないことを確認してから再試行してください。';
+      'この送信は中断され、完了しませんでした。確認なしで再送信するには古すぎます（または現在の会計システム接続より前のものです）。請求書が会計システムに既にないことを確認してから再試行してください。';
 
   @override
   String get erpRefusalCardBlocksExport =>
-      'この請求書の支払いにバーチャルカードが発行されています。ERP に送信する前に、カードを取り消してください。';
+      'この請求書の支払いにバーチャルカードが発行されています。会計システムに送信する前に、カードを取り消してください。';
 
   @override
   String get erpRefusalCardBlocksExportPossiblyPosted =>
-      'この請求書の支払いにバーチャルカードが発行されており、以前の送信で ERP に請求書が既に作成されている可能性があります。ERP を確認し、そちらでも支払われないようにしてください。';
+      'この請求書の支払いにバーチャルカードが発行されており、以前の送信で会計システムに請求書が既に作成されている可能性があります。会計システムを確認し、そちらでも支払われないようにしてください。';
 
   @override
   String get erpRefusalTypeDuplicate => '請求書の重複';
@@ -2527,7 +2533,7 @@ class AppLocalizationsJa extends AppLocalizations {
       'この支払いはウェブアプリの「例外」から記録してください。記録すると例外が解決され、請求書が支払済みになります。';
 
   @override
-  String get exceptionDetailYourErp => 'お使いの ERP';
+  String get exceptionDetailYourErp => 'お使いの会計システム';
 
   @override
   String get exceptionDetailSectionInvoice => '請求書';
@@ -3248,12 +3254,12 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String invoiceWarningPoNotIssued(String poNumber) {
-    return '発注 $poNumber は ERP でまだ承認されていません — 請求書はこの発注と照合されていません';
+    return '発注 $poNumber は会計システムでまだ承認されていません — 請求書はこの発注と照合されていません';
   }
 
   @override
   String invoiceWarningPoTotalUnverifiable(String poNumber) {
-    return '発注 $poNumber の合計は前回の同期で ERP から確認できなかったため、金額を比較していません';
+    return '発注 $poNumber の合計は前回の同期で会計システムから確認できなかったため、金額を比較していません';
   }
 
   @override
@@ -3518,11 +3524,11 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get invoicePoMatchIssuePoNotIssued =>
-      '発注は ERP でまだ承認されていません — 金額は比較されていません';
+      '発注は会計システムでまだ承認されていません — 金額は比較されていません';
 
   @override
   String get invoicePoMatchIssuePoTotalUnverifiable =>
-      '発注の合計は前回の同期で ERP により確認されていません — 金額は比較されていません';
+      '発注の合計は前回の同期で会計システムにより確認されていません — 金額は比較されていません';
 
   @override
   String invoicePoMatchIssueAmountMismatch(
@@ -3616,97 +3622,97 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedBlockingExceptionUnnamed =>
-      'ご利用の ERP はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書の別の例外が支払いをブロックしています。その例外を解決すると、FeohLedger が支払いを自動的に記録します。';
+      'ご利用の会計システムはこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書の別の例外が支払いをブロックしています。その例外を解決すると、FeohLedger が支払いを自動的に記録します。';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedInRun(String erp) {
-    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書は FeohLedger の支払ランにも含まれているため、仕入先に二重に支払われるおそれがあります。ランから外すかランをキャンセルしてから、この例外から ERP の支払いを記録してください。';
+    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書は FeohLedger の支払ランにも含まれているため、仕入先に二重に支払われるおそれがあります。ランから外すかランをキャンセルしてから、この例外から会計システムの支払いを記録してください。';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedInRunUnnamed =>
-      'ご利用の ERP はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書は FeohLedger の支払ランにも含まれているため、仕入先に二重に支払われるおそれがあります。ランから外すかランをキャンセルしてから、この例外から ERP の支払いを記録してください。';
+      'ご利用の会計システムはこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書は FeohLedger の支払ランにも含まれているため、仕入先に二重に支払われるおそれがあります。ランから外すかランをキャンセルしてから、この例外から会計システムの支払いを記録してください。';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedPaymentLive(String erp) {
-    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。FeohLedger 自身の支払いがこの請求書に対して進行中のため、仕入先に二重に支払われるおそれがあります。ERP の支払いが正しい場合はその支払いを無効にしてから、この例外から ERP の支払いを記録してください。';
+    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。FeohLedger 自身の支払いがこの請求書に対して進行中のため、仕入先に二重に支払われるおそれがあります。会計システムの支払いが正しい場合はその支払いを無効にしてから、この例外から会計システムの支払いを記録してください。';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedPaymentLiveUnnamed =>
-      'ご利用の ERP はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。FeohLedger 自身の支払いがこの請求書に対して進行中のため、仕入先に二重に支払われるおそれがあります。ERP の支払いが正しい場合はその支払いを無効にしてから、この例外から ERP の支払いを記録してください。';
+      'ご利用の会計システムはこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。FeohLedger 自身の支払いがこの請求書に対して進行中のため、仕入先に二重に支払われるおそれがあります。会計システムの支払いが正しい場合はその支払いを無効にしてから、この例外から会計システムの支払いを記録してください。';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedCardLive(String erp) {
-    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書のバーチャルカードがまだ有効なため、仕入先に二重に支払われるおそれがあります。カードをキャンセルしてから、この例外から ERP の支払いを記録してください。';
+    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書のバーチャルカードがまだ有効なため、仕入先に二重に支払われるおそれがあります。カードをキャンセルしてから、この例外から会計システムの支払いを記録してください。';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedCardLiveUnnamed =>
-      'ご利用の ERP はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書のバーチャルカードがまだ有効なため、仕入先に二重に支払われるおそれがあります。カードをキャンセルしてから、この例外から ERP の支払いを記録してください。';
+      'ご利用の会計システムはこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書のバーチャルカードがまだ有効なため、仕入先に二重に支払われるおそれがあります。カードをキャンセルしてから、この例外から会計システムの支払いを記録してください。';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedCreditConflict(String erp) {
-    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。適用済みの貸方票がこの請求書の仕入先または通貨と一致しなくなったため、支払額を確定できません。貸方票を修正してから、この例外から ERP の支払いを記録してください。';
+    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。適用済みの貸方票がこの請求書の仕入先または通貨と一致しなくなったため、支払額を確定できません。貸方票を修正してから、この例外から会計システムの支払いを記録してください。';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedCreditConflictUnnamed =>
-      'ご利用の ERP はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。適用済みの貸方票がこの請求書の仕入先または通貨と一致しなくなったため、支払額を確定できません。貸方票を修正してから、この例外から ERP の支払いを記録してください。';
+      'ご利用の会計システムはこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。適用済みの貸方票がこの請求書の仕入先または通貨と一致しなくなったため、支払額を確定できません。貸方票を修正してから、この例外から会計システムの支払いを記録してください。';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedNothingToPay(String erp) {
-    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。貸方票が請求書の全額にすでに充当されているため、記録する支払いはありません。ERP で請求書を確認してから、この例外を解決してください。';
+    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。貸方票が請求書の全額にすでに充当されているため、記録する支払いはありません。会計システムで請求書を確認してから、この例外を解決してください。';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedNothingToPayUnnamed =>
-      'ご利用の ERP はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。貸方票が請求書の全額にすでに充当されているため、記録する支払いはありません。ERP で請求書を確認してから、この例外を解決してください。';
+      'ご利用の会計システムはこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。貸方票が請求書の全額にすでに充当されているため、記録する支払いはありません。会計システムで請求書を確認してから、この例外を解決してください。';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedNotPayable(String erp) {
-    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書は支払済みにできるステータスではありません。請求書を確認してから、この例外から ERP の支払いを記録するか、例外を解決してください。';
+    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書は支払済みにできるステータスではありません。請求書を確認してから、この例外から会計システムの支払いを記録するか、例外を解決してください。';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedNotPayableUnnamed =>
-      'ご利用の ERP はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書は支払済みにできるステータスではありません。請求書を確認してから、この例外から ERP の支払いを記録するか、例外を解決してください。';
+      'ご利用の会計システムはこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。この請求書は支払済みにできるステータスではありません。請求書を確認してから、この例外から会計システムの支払いを記録するか、例外を解決してください。';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedAmountMismatch(String erp) {
-    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。支払済みとされた金額が、クレジットメモと早期支払割引を反映した後に FeohLedger でこの請求書が支払うべき金額と一致しません。ERP と FeohLedger の請求書を確認して誤っている方を修正してから、この例外から ERP の支払いを記録するか、例外を解決してください。';
+    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。支払済みとされた金額が、クレジットメモと早期支払割引を反映した後に FeohLedger でこの請求書が支払うべき金額と一致しません。会計システムと FeohLedger の請求書を確認して誤っている方を修正してから、この例外から会計システムの支払いを記録するか、例外を解決してください。';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedAmountMismatchUnnamed =>
-      'ご利用の ERP はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。支払済みとされた金額が、クレジットメモと早期支払割引を反映した後に FeohLedger でこの請求書が支払うべき金額と一致しません。ERP と FeohLedger の請求書を確認して誤っている方を修正してから、この例外から ERP の支払いを記録するか、例外を解決してください。';
+      'ご利用の会計システムはこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。支払済みとされた金額が、クレジットメモと早期支払割引を反映した後に FeohLedger でこの請求書が支払うべき金額と一致しません。会計システムと FeohLedger の請求書を確認して誤っている方を修正してから、この例外から会計システムの支払いを記録するか、例外を解決してください。';
 
   @override
   String exceptionDescriptionErpPaidUnrecordedOther(String erp) {
-    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。FeohLedger が記録を拒否しました。請求書を確認してから、この例外から ERP の支払いを記録するか、例外を解決してください。';
+    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。FeohLedger が記録を拒否しました。請求書を確認してから、この例外から会計システムの支払いを記録するか、例外を解決してください。';
   }
 
   @override
   String get exceptionDescriptionErpPaidUnrecordedOtherUnnamed =>
-      'ご利用の ERP はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。FeohLedger が記録を拒否しました。請求書を確認してから、この例外から ERP の支払いを記録するか、例外を解決してください。';
+      'ご利用の会計システムはこの請求書を支払済みと報告していますが、FeohLedger はその支払いを記録できませんでした。FeohLedger が記録を拒否しました。請求書を確認してから、この例外から会計システムの支払いを記録するか、例外を解決してください。';
 
   @override
   String exceptionDescriptionErpPaidWithdrawn(String erp) {
-    return '$erp はこの請求書を支払済みと報告しましたが、現在は支払済みと表示していません。FeohLedger はその支払いを記録していません。ERP で請求書を確認し、まだ未払いであればこの例外を解決して通常どおり支払ってください。';
+    return '$erp はこの請求書を支払済みと報告しましたが、現在は支払済みと表示していません。FeohLedger はその支払いを記録していません。会計システムで請求書を確認し、まだ未払いであればこの例外を解決して通常どおり支払ってください。';
   }
 
   @override
   String get exceptionDescriptionErpPaidWithdrawnUnnamed =>
-      'ご利用の ERP はこの請求書を支払済みと報告しましたが、現在は支払済みと表示していません。FeohLedger はその支払いを記録していません。ERP で請求書を確認し、まだ未払いであればこの例外を解決して通常どおり支払ってください。';
+      'ご利用の会計システムはこの請求書を支払済みと報告しましたが、現在は支払済みと表示していません。FeohLedger はその支払いを記録していません。会計システムで請求書を確認し、まだ未払いであればこの例外を解決して通常どおり支払ってください。';
 
   @override
   String exceptionDescriptionErpPaidRetryFailed(String erp) {
-    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを自動的に記録できませんでした。内容を確認してから、この例外から ERP の支払いを記録してください。';
+    return '$erp はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを自動的に記録できませんでした。内容を確認してから、この例外から会計システムの支払いを記録してください。';
   }
 
   @override
   String get exceptionDescriptionErpPaidRetryFailedUnnamed =>
-      'ご利用の ERP はこの請求書を支払済みと報告していますが、FeohLedger はその支払いを自動的に記録できませんでした。内容を確認してから、この例外から ERP の支払いを記録してください。';
+      'ご利用の会計システムはこの請求書を支払済みと報告していますが、FeohLedger はその支払いを自動的に記録できませんでした。内容を確認してから、この例外から会計システムの支払いを記録してください。';
 
   @override
   String exceptionDescriptionErpSettledShort(String erp) {
@@ -3715,7 +3721,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpSettledShortUnnamed =>
-      'ご利用の ERP はこの請求書を支払済みと報告していますが、FeohLedger 自身の支払いが買掛金担当の承認額より少なく決済されたため、請求書は「支払予定」で保留されています。支払いを開き、決済額を受け入れるか支払いを無効にしてください。';
+      'ご利用の会計システムはこの請求書を支払済みと報告していますが、FeohLedger 自身の支払いが買掛金担当の承認額より少なく決済されたため、請求書は「支払予定」で保留されています。支払いを開き、決済額を受け入れるか支払いを無効にしてください。';
 
   @override
   String exceptionDescriptionErpVoidedAfterPost(String erp) {
@@ -3724,102 +3730,102 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpVoidedAfterPostUnnamed =>
-      'ご利用の ERP はこの請求書を無効または取消と報告していますが、FeohLedger はすでに支払いへ回していたため、ここでは取り消していません。仕入先への支払いが進行中か確認し、請求書が本当に無効なら停止または回収してください。';
+      'ご利用の会計システムはこの請求書を無効または取消と報告していますが、FeohLedger はすでに支払いへ回していたため、ここでは取り消していません。仕入先への支払いが進行中か確認し、請求書が本当に無効なら停止または回収してください。';
 
   @override
   String exceptionDescriptionErpVoidOutcomeUnknown(String erp) {
-    return '$erp でこの請求書が無効化された可能性があります。FeohLedger は無効化を開始しましたが、その結果を確認できていません。この請求書が支払われる前に ERP 側で確認してください。無効になっている場合は、この請求書から再度無効化してここでの処理を完了し、その後この例外を解決してください。';
+    return '$erp でこの請求書が無効化された可能性があります。FeohLedger は無効化を開始しましたが、その結果を確認できていません。この請求書が支払われる前に会計システム側で確認してください。無効になっている場合は、この請求書から再度無効化してここでの処理を完了し、その後この例外を解決してください。';
   }
 
   @override
   String get exceptionDescriptionErpVoidOutcomeUnknownUnnamed =>
-      'ご利用の ERP でこの請求書が無効化された可能性があります。FeohLedger は無効化を開始しましたが、その結果を確認できていません。この請求書が支払われる前に ERP 側で確認してください。無効になっている場合は、この請求書から再度無効化してここでの処理を完了し、その後この例外を解決してください。';
+      'ご利用の会計システムでこの請求書が無効化された可能性があります。FeohLedger は無効化を開始しましたが、その結果を確認できていません。この請求書が支払われる前に会計システム側で確認してください。無効になっている場合は、この請求書から再度無効化してここでの処理を完了し、その後この例外を解決してください。';
 
   @override
   String exceptionDescriptionErpVoidOrphanedOutcomeUnknown(String erp) {
-    return '$erp でこの請求書が無効化された可能性があります。FeohLedger は無効化を送信しましたが、その結果を確認できておらず、無効化を記録する前にこの請求書の処理が先に進みました。この請求書が支払われる前に ERP 側で確認し、請求書が有効か無効かがわかったら、この例外を解決してください。';
+    return '$erp でこの請求書が無効化された可能性があります。FeohLedger は無効化を送信しましたが、その結果を確認できておらず、無効化を記録する前にこの請求書の処理が先に進みました。この請求書が支払われる前に会計システム側で確認し、請求書が有効か無効かがわかったら、この例外を解決してください。';
   }
 
   @override
   String get exceptionDescriptionErpVoidOrphanedOutcomeUnknownUnnamed =>
-      'ご利用の ERP でこの請求書が無効化された可能性があります。FeohLedger は無効化を送信しましたが、その結果を確認できておらず、無効化を記録する前にこの請求書の処理が先に進みました。この請求書が支払われる前に ERP 側で確認し、請求書が有効か無効かがわかったら、この例外を解決してください。';
+      'ご利用の会計システムでこの請求書が無効化された可能性があります。FeohLedger は無効化を送信しましたが、その結果を確認できておらず、無効化を記録する前にこの請求書の処理が先に進みました。この請求書が支払われる前に会計システム側で確認し、請求書が有効か無効かがわかったら、この例外を解決してください。';
 
   @override
   String get exceptionDescriptionErpCreditSettlement =>
-      'ERP ではこの請求書が、少なくとも一部は ERP 側で適用された仕入先の貸方票で消し込まれています。未払い額を誰かが確認するまで、FeohLedger はこれを支払いません。';
+      '会計システムではこの請求書が、少なくとも一部は会計システム側で適用された仕入先の貸方票で消し込まれています。未払い額を誰かが確認するまで、FeohLedger はこれを支払いません。';
 
   @override
   String get exceptionDescriptionErpSettledNoPayment =>
-      'ERP ではこの請求書に未払い残高はありませんが、支払いの記録もありません（ERP 側で貸方票が適用されたか、残高が償却されています）。未払い額を誰かが確認するまで、FeohLedger はこれを支払いません。';
+      '会計システムではこの請求書に未払い残高はありませんが、支払いの記録もありません（会計システム側で貸方票が適用されたか、残高が償却されています）。未払い額を誰かが確認するまで、FeohLedger はこれを支払いません。';
 
   @override
   String get exceptionDescriptionErpPaidWhileScheduled =>
-      'ERP ではこの請求書が FeohLedger 以外の支払いで支払済みになっていますが、FeohLedger でも支払いが予定されています。両方が仕入先に届く前に、どちらかを停止または無効にしてください。';
+      '会計システムではこの請求書が FeohLedger 以外の支払いで支払済みになっていますが、FeohLedger でも支払いが予定されています。両方が仕入先に届く前に、どちらかを停止または無効にしてください。';
 
   @override
   String get exceptionDescriptionErpPaidWhilePaymentInFlight =>
-      'ERP ではこの請求書が支払済みになっていますが、FeohLedger の支払いはまだ完了していません。何かを無効にする前に、その記録が FeohLedger の支払いなのか、2 件目の支払いなのかを確認してください。';
+      '会計システムではこの請求書が支払済みになっていますが、FeohLedger の支払いはまだ完了していません。何かを無効にする前に、その記録が FeohLedger の支払いなのか、2 件目の支払いなのかを確認してください。';
 
   @override
   String get exceptionDescriptionErpPaidTwice =>
-      'FeohLedger がこの請求書を支払いましたが、ERP では FeohLedger 以外の支払いでも支払済みになっています。仕入先に二重に支払われた可能性があります。どちらかの支払いを回収してください。';
+      'FeohLedger がこの請求書を支払いましたが、会計システムでは FeohLedger 以外の支払いでも支払済みになっています。仕入先に二重に支払われた可能性があります。どちらかの支払いを回収してください。';
 
   @override
   String get exceptionDescriptionErpPartlyPaidOutside =>
-      'ERP ではこの請求書の一部が FeohLedger の外で支払いまたは貸方処理されています。FeohLedger で全額を支払うと過払いになります。支払う前に未払い額を照合してください。';
+      '会計システムではこの請求書の一部が FeohLedger の外で支払いまたは貸方処理されています。FeohLedger で全額を支払うと過払いになります。支払う前に未払い額を照合してください。';
 
   @override
   String get exceptionDescriptionErpRecordedPaymentWithdrawn =>
-      'ERP がこの請求書を支払済みと報告し、FeohLedger はその支払いを記録しましたが、ERP では支払済みと表示されなくなりました（支払いが ERP 側で削除または無効化されました）。まだ未払いかどうかを確認してください。';
+      '会計システムがこの請求書を支払済みと報告し、FeohLedger はその支払いを記録しましたが、会計システムでは支払済みと表示されなくなりました（支払いが会計システム側で削除または無効化されました）。まだ未払いかどうかを確認してください。';
 
   @override
   String get exceptionDescriptionErpBillDeletedBlocking =>
-      'この請求書の転記先である ERP の伝票が削除または無効化されました。まだ未払いであることを誰かが確認するまで、FeohLedger はこれを支払いません。';
+      'この請求書の転記先である会計システムの伝票が削除または無効化されました。まだ未払いであることを誰かが確認するまで、FeohLedger はこれを支払いません。';
 
   @override
   String get exceptionDescriptionErpBillDeleted =>
-      'この請求書の転記先である ERP の伝票が削除または無効化されました。帳簿が一致しているか確認してください。';
+      'この請求書の転記先である会計システムの伝票が削除または無効化されました。帳簿が一致しているか確認してください。';
 
   @override
   String get exceptionDescriptionErpBillUnlinkedNoDocument =>
-      'FeohLedger はこの請求書の ERP 伝票を確認できません。転記時に ERP がどの伝票を作成したかを返さなかったためです。FeohLedger はこれを支払いません。ERP でまだ未払いか確認し、FeohLedger 外で支払済みとして記録するか、再転記してください。';
+      'FeohLedger はこの請求書の会計システム伝票を確認できません。転記時に会計システムがどの伝票を作成したかを返さなかったためです。FeohLedger はこれを支払いません。会計システムでまだ未払いか確認し、FeohLedger 外で支払済みとして記録するか、再転記してください。';
 
   @override
   String get exceptionDescriptionErpBillUnlinkedNoCompany =>
-      'FeohLedger はこの請求書の ERP 伝票を確認できません。転記時に送信先の ERP 会社が記録されなかったためです。FeohLedger はこれを支払いません。ERP でまだ未払いか確認し、FeohLedger 外で支払済みとして記録するか、再転記してください。';
+      'FeohLedger はこの請求書の会計システム伝票を確認できません。転記時に送信先の会計システム会社が記録されなかったためです。FeohLedger はこれを支払いません。会計システムでまだ未払いか確認し、FeohLedger 外で支払済みとして記録するか、再転記してください。';
 
   @override
   String get exceptionDescriptionErpBillUnlinkedOtherCompany =>
-      'FeohLedger はこの請求書の ERP 伝票を確認できません。現在接続している会社とは別の ERP 会社に転記されたためです。FeohLedger はこれを支払いません。ERP でまだ未払いか確認し、FeohLedger 外で支払済みとして記録するか、再転記してください。';
+      'FeohLedger はこの請求書の会計システム伝票を確認できません。現在接続している会社とは別の会計システム会社に転記されたためです。FeohLedger はこれを支払いません。会計システムでまだ未払いか確認し、FeohLedger 外で支払済みとして記録するか、再転記してください。';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedPaid =>
-      'FeohLedger はこの請求書を支払おうとしていましたが、ERP ではその伝票がすでに支払済みです。支払いは資金が動く前に停止されました。支払う前に未払い額を確認し、この請求書のバーチャルカードがすでに発行されている場合はキャンセルしてください。';
+      'FeohLedger はこの請求書を支払おうとしていましたが、会計システムではその伝票がすでに支払済みです。支払いは資金が動く前に停止されました。支払う前に未払い額を確認し、この請求書のバーチャルカードがすでに発行されている場合はキャンセルしてください。';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedPartiallyPaid =>
-      'FeohLedger はこの請求書を支払おうとしていましたが、ERP ではその伝票が一部支払済みです。支払いは資金が動く前に停止されました。支払う前に未払い額を確認し、この請求書のバーチャルカードがすでに発行されている場合はキャンセルしてください。';
+      'FeohLedger はこの請求書を支払おうとしていましたが、会計システムではその伝票が一部支払済みです。支払いは資金が動く前に停止されました。支払う前に未払い額を確認し、この請求書のバーチャルカードがすでに発行されている場合はキャンセルしてください。';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedDeleted =>
-      'FeohLedger はこの請求書を支払おうとしていましたが、ERP ではその伝票が削除または無効化されています。支払いは資金が動く前に停止されました。支払う前に未払い額を確認し、この請求書のバーチャルカードがすでに発行されている場合はキャンセルしてください。';
+      'FeohLedger はこの請求書を支払おうとしていましたが、会計システムではその伝票が削除または無効化されています。支払いは資金が動く前に停止されました。支払う前に未払い額を確認し、この請求書のバーチャルカードがすでに発行されている場合はキャンセルしてください。';
 
   @override
   String get exceptionDescriptionErpDispatchStoppedUnconfirmed =>
-      'FeohLedger はこの請求書を支払おうとしていましたが、ERP はその伝票がまだ未払いのまま開いていることを確認できませんでした。支払いは資金が動く前に停止されました。支払う前に未払い額を確認し、この請求書のバーチャルカードがすでに発行されている場合はキャンセルしてください。';
+      'FeohLedger はこの請求書を支払おうとしていましたが、会計システムはその伝票がまだ未払いのまま開いていることを確認できませんでした。支払いは資金が動く前に停止されました。支払う前に未払い額を確認し、この請求書のバーチャルカードがすでに発行されている場合はキャンセルしてください。';
 
   @override
   String get exceptionDescriptionErpReportedPaymentVoided =>
-      'ERP が報告した支払いが FeohLedger で無効化されましたが、ERP ではまだ請求書が支払済みと表示されている可能性があります。ERP の支払いが取り消されたことを誰かが確認するまで、FeohLedger はこれを再び支払いません。';
+      '会計システムが報告した支払いが FeohLedger で無効化されましたが、会計システムではまだ請求書が支払済みと表示されている可能性があります。会計システムの支払いが取り消されたことを誰かが確認するまで、FeohLedger はこれを再び支払いません。';
 
   @override
   String exceptionDescriptionErpPaymentWritebackFailed(String erp) {
-    return '$erp はこの請求書の支払いを記録しなかったため、資金は支払済みにもかかわらず、ERP では請求書が未払いのまま表示されています。原因を解消してから、「支払い」でこの支払いの支払実行にある「会計システムへの記録を再実行」を使用してください。';
+    return '$erp はこの請求書の支払いを記録しなかったため、資金は支払済みにもかかわらず、会計システムでは請求書が未払いのまま表示されています。原因を解消してから、「支払い」でこの支払いの支払実行にある「会計システムへの記録を再実行」を使用してください。';
   }
 
   @override
   String get exceptionDescriptionErpPaymentWritebackFailedUnnamed =>
-      'ご利用の ERP はこの請求書の支払いを記録しなかったため、資金は支払済みにもかかわらず、ERP では請求書が未払いのまま表示されています。原因を解消してから、「支払い」でこの支払いの支払実行にある「会計システムへの記録を再実行」を使用してください。';
+      'ご利用の会計システムはこの請求書の支払いを記録しなかったため、資金は支払済みにもかかわらず、会計システムでは請求書が未払いのまま表示されています。原因を解消してから、「支払い」でこの支払いの支払実行にある「会計システムへの記録を再実行」を使用してください。';
 
   @override
   String exceptionDescriptionErpPaymentWritebackUnconfirmed(
@@ -3833,7 +3839,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String exceptionDescriptionErpPaymentWritebackUnconfirmedUnnamed(
     String marker,
   ) {
-    return 'ご利用の ERP にはこの請求書の支払いがすでに表示されている可能性があります。FeohLedger は支払いを送信しましたが、記録されたことを確認できませんでした。支払いを記録する前に、請求書に参照「$marker」の支払いがないか確認してください。';
+    return 'ご利用の会計システムにはこの請求書の支払いがすでに表示されている可能性があります。FeohLedger は支払いを送信しましたが、記録されたことを確認できませんでした。支払いを記録する前に、請求書に参照「$marker」の支払いがないか確認してください。';
   }
 
   @override
@@ -3841,14 +3847,14 @@ class AppLocalizationsJa extends AppLocalizations {
     String erp,
     String amount,
   ) {
-    return '$erp はこの請求書の支払いを記録しましたが、請求書にはまだ $amount の未決済残高が表示されています（FeohLedger で適用した割引またはクレジット）。ERP で差額を解消してください。';
+    return '$erp はこの請求書の支払いを記録しましたが、請求書にはまだ $amount の未決済残高が表示されています（FeohLedger で適用した割引またはクレジット）。会計システムで差額を解消してください。';
   }
 
   @override
   String exceptionDescriptionErpPaymentWritebackBalanceOpenUnnamed(
     String amount,
   ) {
-    return 'ご利用の ERP はこの請求書の支払いを記録しましたが、請求書にはまだ $amount の未決済残高が表示されています（FeohLedger で適用した割引またはクレジット）。ERP で差額を解消してください。';
+    return 'ご利用の会計システムはこの請求書の支払いを記録しましたが、請求書にはまだ $amount の未決済残高が表示されています（FeohLedger で適用した割引またはクレジット）。会計システムで差額を解消してください。';
   }
 
   @override
@@ -3865,7 +3871,7 @@ class AppLocalizationsJa extends AppLocalizations {
     String amount,
     String credit,
   ) {
-    return 'ご利用の ERP はこの請求書の支払いを記録しましたが、請求書にはまだ $amount の未決済残高が表示されています。FeohLedger は早期支払割引のクレジット $credit を計上済みで、これから適用します。別のクレジットは計上しないでください。';
+    return 'ご利用の会計システムはこの請求書の支払いを記録しましたが、請求書にはまだ $amount の未決済残高が表示されています。FeohLedger は早期支払割引のクレジット $credit を計上済みで、これから適用します。別のクレジットは計上しないでください。';
   }
 
   @override
@@ -3882,7 +3888,7 @@ class AppLocalizationsJa extends AppLocalizations {
     String amount,
     String marker,
   ) {
-    return 'ご利用の ERP はこの請求書の支払いを記録しましたが、請求書にはまだ $amount の未決済残高が表示されています。FeohLedger がこの割引のクレジットを計上している可能性があります。クレジットを計上する前に「$marker」を検索してください。';
+    return 'ご利用の会計システムはこの請求書の支払いを記録しましたが、請求書にはまだ $amount の未決済残高が表示されています。FeohLedger がこの割引のクレジットを計上している可能性があります。クレジットを計上する前に「$marker」を検索してください。';
   }
 
   @override
@@ -3892,16 +3898,16 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpPaymentWritebackDeferredUnnamed =>
-      'ご利用の ERP には、ここで行った支払いがまだ伝わっていません。認証情報が「停止中の設定」で確認されるまで一時停止されているためです。それまで請求書はそちらで未払いのままなので、そちらでは支払わないでください。認証情報が確認されると、FeohLedger が支払いを記録します。';
+      'ご利用の会計システムには、ここで行った支払いがまだ伝わっていません。認証情報が「停止中の設定」で確認されるまで一時停止されているためです。それまで請求書はそちらで未払いのままなので、そちらでは支払わないでください。認証情報が確認されると、FeohLedger が支払いを記録します。';
 
   @override
   String exceptionDescriptionErpPaymentVoidWritebackFailed(String erp) {
-    return '$erp では、FeohLedger で無効化された支払いによってこの請求書がまだ支払済みと表示されています。ERP での無効化に失敗したためです。帳簿を一致させるため、ERP でその支払いを無効化してください。';
+    return '$erp では、FeohLedger で無効化された支払いによってこの請求書がまだ支払済みと表示されています。会計システムでの無効化に失敗したためです。帳簿を一致させるため、会計システムでその支払いを無効化してください。';
   }
 
   @override
   String get exceptionDescriptionErpPaymentVoidWritebackFailedUnnamed =>
-      'ご利用の ERP では、FeohLedger で無効化された支払いによってこの請求書がまだ支払済みと表示されています。ERP での無効化に失敗したためです。帳簿を一致させるため、ERP でその支払いを無効化してください。';
+      'ご利用の会計システムでは、FeohLedger で無効化された支払いによってこの請求書がまだ支払済みと表示されています。会計システムでの無効化に失敗したためです。帳簿を一致させるため、会計システムでその支払いを無効化してください。';
 
   @override
   String exceptionDescriptionErpDiscountCreditStalled(String erp) {
@@ -3910,7 +3916,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get exceptionDescriptionErpDiscountCreditStalledUnnamed =>
-      'ご利用の ERP に、FeohLedger がこの請求書の支払いのために作成したものの、自動で適用または取り消しできなかった早期支払割引のクレジットが残っている可能性があります。そこで「FeohLedger discount」とこの支払いの ID が記載されたクレジットを探し、割引が一度だけ計上されるよう適用または削除してください。';
+      'ご利用の会計システムに、FeohLedger がこの請求書の支払いのために作成したものの、自動で適用または取り消しできなかった早期支払割引のクレジットが残っている可能性があります。そこで「FeohLedger discount」とこの支払いの ID が記載されたクレジットを探し、割引が一度だけ計上されるよう適用または削除してください。';
 
   @override
   String get exceptionDescriptionErpSyncBackFailed =>
@@ -4189,7 +4195,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get payRecordOnlyBanner =>
-      'FeohLedger は支払いを記録するだけで送金は行わないため、銀行または ERP から支払い、ここで各支払いを記録してください（バッチの銀行ファイルは Web アプリにあります）。';
+      'FeohLedger は支払いを記録するだけで送金は行わないため、銀行または会計システムから支払い、ここで各支払いを記録してください（バッチの銀行ファイルは Web アプリにあります）。';
 
   @override
   String payRecordPrefilledFromErp(String erp) {
@@ -4237,7 +4243,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get payRecordIntro =>
-      '自社の銀行または ERP からすでに仕入先に支払った場合に使用します。FeohLedger は支払いを記録し、請求書を支払済みにします。送金は行いません。';
+      '自社の銀行または会計システムからすでに仕入先に支払った場合に使用します。FeohLedger は支払いを記録し、請求書を支払済みにします。送金は行いません。';
 
   @override
   String get payRecordAmountOwed => '支払額';
@@ -4329,7 +4335,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get codedRefusalPaymentsRecordOnly =>
-      'この組織では FeohLedger は支払いを送金しません。銀行または ERP から仕入先に支払い、その後 FeohLedger 外で支払済みとして記録してください。';
+      'この組織では FeohLedger は支払いを送金しません。銀行または会計システムから仕入先に支払い、その後 FeohLedger 外で支払済みとして記録してください。';
 
   @override
   String codedRefusalExternalPaymentForInvoice(String invoice, String reason) {
@@ -4382,11 +4388,11 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get codedRefusalExternalPaymentErpSplit =>
-      'ERP によると、この請求書は複数の支払方法で支払われています。支払いの内訳を保持する例外から記録してください。';
+      '会計システムによると、この請求書は複数の支払方法で支払われています。支払いの内訳を保持する例外から記録してください。';
 
   @override
   String codedRefusalExternalPaymentErpSplitInRun(String run) {
-    return 'この請求書は支払バッチ $run に含まれており、ERP によると複数の支払方法で支払われています。これはその例外からしか記録できません。先にバッチをキャンセルしてから、例外から請求書を記録してください。';
+    return 'この請求書は支払バッチ $run に含まれており、会計システムによると複数の支払方法で支払われています。これはその例外からしか記録できません。先にバッチをキャンセルしてから、例外から請求書を記録してください。';
   }
 
   @override
@@ -4925,7 +4931,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get notificationEventChatMessage => '新しいメッセージ';
 
   @override
-  String get notificationEventErpBillFlagged => 'ERP登録済みの請求書へのフラグ';
+  String get notificationEventErpBillFlagged => '会計システム登録済みの請求書へのフラグ';
 
   @override
   String get notificationEventOther => '通知';
@@ -5097,14 +5103,14 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
-  String get invoiceDetailVoidErp => 'ERPで請求書を無効化';
+  String get invoiceDetailVoidErp => '会計システムで請求書を無効化';
 
   @override
-  String get invoiceDetailVoidErpTitle => 'ERPでこの請求書を無効化しますか？';
+  String get invoiceDetailVoidErpTitle => '会計システムでこの請求書を無効化しますか？';
 
   @override
   String get invoiceDetailVoidErpBody =>
-      'FeohLedgerはERPで請求書を無効化し、請求書を「承認済み」に戻します。これにより、承認を取り消して修正する、再送信する、またはここで支払うことができます。ERPで支払済みまたは一部支払済みと表示される請求書は無効化されません。無効化は監査証跡に記録されます。';
+      'FeohLedgerは会計システムで請求書を無効化し、請求書を「承認済み」に戻します。これにより、承認を取り消して修正する、再送信する、またはここで支払うことができます。会計システムで支払済みまたは一部支払済みと表示される請求書は無効化されません。無効化は監査証跡に記録されます。';
 
   @override
   String get invoiceDetailVoidErpReason => '無効化する理由';
@@ -5113,15 +5119,16 @@ class AppLocalizationsJa extends AppLocalizations {
   String get invoiceDetailVoidErpConfirm => '請求書を無効化';
 
   @override
-  String get invoiceDetailErpBillVoided => 'ERPで請求書を無効化しました。請求書は「承認済み」に戻りました。';
+  String get invoiceDetailErpBillVoided =>
+      '会計システムで請求書を無効化しました。請求書は「承認済み」に戻りました。';
 
   @override
   String get invoiceDetailErpBillVoidFailed =>
-      'ERPで請求書を無効化できませんでした。もう一度お試しください';
+      '会計システムで請求書を無効化できませんでした。もう一度お試しください';
 
   @override
   String get codedRefusalErpVoidNoBill =>
-      'FeohLedgerには、この請求書について無効化できるERPの請求書がありません。';
+      'FeohLedgerには、この請求書について無効化できる会計システムの請求書がありません。';
 
   @override
   String get codedRefusalErpVoidClaimed =>
@@ -5129,34 +5136,35 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get codedRefusalErpVoidBillPaid =>
-      'ERPではこの請求書が支払済みまたは一部支払済みのため、無効化しても取り消せません。先にERPで支払いを取り消してください。';
+      '会計システムではこの請求書が支払済みまたは一部支払済みのため、無効化しても取り消せません。先に会計システムで支払いを取り消してください。';
 
   @override
   String get codedRefusalErpVoidUnsupported =>
-      '接続中のERPはFeohLedgerから請求書を無効化できません。ERPで無効化してください。';
+      '接続中の会計システムはFeohLedgerから請求書を無効化できません。会計システムで無効化してください。';
 
   @override
-  String get codedRefusalErpVoidRejected => 'ERPは請求書を無効化しませんでした。ERPで確認してください。';
+  String get codedRefusalErpVoidRejected =>
+      '会計システムは請求書を無効化しませんでした。会計システムで確認してください。';
 
   @override
   String get codedRefusalErpVoidFailed =>
-      'ERPに接続できないか、請求書の状態が返されませんでした。変更はありません。もう一度お試しください。';
+      '会計システムに接続できないか、請求書の状態が返されませんでした。変更はありません。もう一度お試しください。';
 
   @override
   String get codedRefusalErpVoidUnconfirmed =>
-      'ERPから無効化の確認がありませんでした。再試行する前にERPで請求書を確認してください。';
+      '会計システムから無効化の確認がありませんでした。再試行する前に会計システムで請求書を確認してください。';
 
   @override
   String get codedRefusalErpVoidBillSettled =>
-      'ERPではこの請求書の未払残高はありませんが、支払いの記録もありません（貸方票または償却）。ERPで確認してください。';
+      '会計システムではこの請求書の未払残高はありませんが、支払いの記録もありません（貸方票または償却）。会計システムで確認してください。';
 
   @override
   String get codedRefusalErpVoidDraftOnly =>
-      '接続中のERPは、請求書が下書きまたは承認待ちの間のみFeohLedgerから無効化できます。この請求書はERPで取り消してください。';
+      '接続中の会計システムは、請求書が下書きまたは承認待ちの間のみFeohLedgerから無効化できます。この請求書は会計システムで取り消してください。';
 
   @override
   String get codedRefusalErpVoidBillChanged =>
-      'この請求書を開いた後に、ERPの請求書が変わりました。請求書を開き直して、ERPの請求書をもう一度確認してください。';
+      'この請求書を開いた後に、会計システムの請求書が変わりました。請求書を開き直して、会計システムの請求書をもう一度確認してください。';
 
   @override
   String codedRefusalApprovalChainConflict(String level) {
@@ -5240,7 +5248,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get notificationEventPaymentRunCfoApproved => 'CFO が支払いバッチを承認しました';
 
   @override
-  String get adminUsersRolesRequired => '新しいユーザーのロールを1つ以上選択してください。';
+  String get adminUsersRolesRequired => 'ロールを1つ以上選択してください。';
 
   @override
   String get stepUpTitle => '本人確認';

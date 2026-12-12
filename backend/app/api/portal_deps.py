@@ -61,6 +61,13 @@ async def get_authenticated_vendor_user(
     # mismatch is a hard 401 (opaque "User not found" — no enumeration).
     if vu.organization_id is not None and vu.organization_id != tenant.id:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="User not found")
+    # The JTI and verified claims of the token that authenticated THIS request,
+    # stashed transiently as `get_authenticated_user` does for employees: the
+    # one route that re-mints the token (`POST /api/portal/auth/session/renew`,
+    # decisions §780) needs the session's `jti`, `ven` and `sxp` without
+    # re-decoding the header past the checks already done above.
+    vu.session_jti = jti
+    vu.session_claims = payload
     return vu
 
 

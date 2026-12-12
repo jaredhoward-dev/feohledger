@@ -409,7 +409,7 @@ test.describe('invoice modal — Submit and Retry ERP follow the server verdict'
 		});
 		await page.goto(`/invoices?id=${id}`);
 		const modal = page.locator('div.modal[role="dialog"]');
-		const send = modal.getByRole('button', { name: 'Send to ERP' });
+		const send = modal.getByRole('button', { name: 'Send to accounting system' });
 		await expect(send).toBeDisabled();
 		const reason = modal.getByTestId('submit-refusal');
 		await expect(reason).toContainText('Resolve or dismiss it in Exceptions');
@@ -446,7 +446,7 @@ test.describe('invoice modal — Submit and Retry ERP follow the server verdict'
 		const retry = modal.getByTestId('retry-erp');
 		await expect(retry).toBeDisabled();
 		await expect(modal.getByTestId('retry-erp-refusal')).toHaveText(
-			"This invoice's vendor is blocked from payment. Unblock the vendor before sending the invoice to the ERP."
+			"This invoice's vendor is blocked from payment. Unblock the vendor before sending the invoice to the accounting system."
 		);
 	});
 

@@ -5,6 +5,13 @@ import { CARD_STATUSES } from '#lib/types/payment.ts';
 
 import { escapeRegExp, expect, stubPartnerCapability, test } from '../fixtures/helpers';
 import { exceptionSummary } from '../exceptions/summary';
+import { messages as deMain } from '#lib/i18n/locales/de.ts';
+import { en as enMain } from '#lib/i18n/locales/en.ts';
+import { messages as esMain } from '#lib/i18n/locales/es.ts';
+import { messages as frMain } from '#lib/i18n/locales/fr.ts';
+import { messages as jaMain } from '#lib/i18n/locales/ja.ts';
+import { messages as ptBRMain } from '#lib/i18n/locales/pt-BR.ts';
+import { INVOICE_STATUS_LABEL_KEYS, type InvoiceStatus } from '#lib/types/invoice.ts';
 import { messages as deSettings } from '#lib/i18n/locales/settings/de.ts';
 import { enSettings } from '#lib/i18n/locales/settings/en.ts';
 import { messages as esSettings } from '#lib/i18n/locales/settings/es.ts';
@@ -347,8 +354,9 @@ const LOCALE_SIZED_VIEWS: (ListPage & { fixedTable: string; label: string })[] =
 /**
  * The locales whose strings run longest against the English widths: de and es
  * for most headers and buttons, and the ones the widest badges come from
- * (fr "COMPTABILISÉE DANS L'ERP"; pt-BR "PARCIALMENTE RECEBIDO", "PRECISA DE
- * UMA DECISÃO", "COMPARTILHADA"; ja "エスカレーション済み").
+ * (de "WIRD AN DAS BUCHHALTUNGSSYSTEM GESENDET", fr "COMPTABILISÉE DANS LE
+ * SYSTÈME COMPTABLE"; pt-BR "PARCIALMENTE RECEBIDO", "PRECISA DE UMA
+ * DECISÃO", "COMPARTILHADA"; ja "エスカレーション済み").
  */
 const OVERFLOW_LOCALES = ['de', 'es', 'fr', 'pt-BR', 'ja'] as const;
 
@@ -358,6 +366,42 @@ const OVERFLOW_LOCALES = ['de', 'es', 'fr', 'pt-BR', 'ja'] as const;
  * two-line cap must hold where nothing needs it, too.
  */
 const VIEW_LOCALES = ['en', ...OVERFLOW_LOCALES] as const;
+type ViewLocale = (typeof VIEW_LOCALES)[number];
+
+/** Each locale's main catalogue, for the invoice status labels. */
+const MAIN_CATALOGUE: Record<ViewLocale, Record<string, string>> = {
+	en: enMain,
+	de: deMain,
+	es: esMain,
+	fr: frMain,
+	'pt-BR': ptBRMain,
+	ja: jaMain
+};
+
+/**
+ * The invoice status whose badge label is longest in `locale`, read from the
+ * catalogue rather than named: which status that is depends on the locale and
+ * moves with every retranslation (after decisions §778 and §784,
+ * `sending_to_erp` is the longest in en, de, fr and pt-BR, es stays on
+ * `posted_in_erp` and ja ties it with `sent_to_erp`), and a
+ * named status would let the §773 two-line cap pass on a chip that is not the
+ * widest. Longest by characters: the labels are set uppercase in one font,
+ * so character count orders them as width does for the Latin locales, and
+ * ja's characters are all one width. A tie keeps the first in
+ * `INVOICE_STATUS_LABEL_KEYS` order.
+ */
+function widestInvoiceStatus(locale: ViewLocale): InvoiceStatus {
+	const catalogue = MAIN_CATALOGUE[locale];
+	let widest: { status: InvoiceStatus; length: number } | null = null;
+	const entries = Object.entries(INVOICE_STATUS_LABEL_KEYS) as [InvoiceStatus, string][];
+	for (const [status, key] of entries) {
+		const label = catalogue[key] ?? enMain[key as keyof typeof enMain];
+		const length = [...label].length;
+		if (!widest || length > widest.length) widest = { status, length };
+	}
+	if (!widest) throw new Error('INVOICE_STATUS_LABEL_KEYS is empty');
+	return widest.status;
+}
 
 /** Each locale's partner-row "Detach" label: the button is found by its
  *  accessible name, not by its place in the row. */
@@ -662,17 +706,19 @@ async function overflowingCells(table: Locator): Promise<string[]> {
  * to patch fails here instead of passing without measuring anything.
  */
 type Row = Record<string, unknown>;
-const WIDEST_ROW: Record<string, { pathname: string; patch: (row: Row) => Row; badge: string }> = {
-	'/invoices': {
-		pathname: '/api/invoices',
-		patch: (row) => ({ ...row, status: 'posted_in_erp' }),
-		badge: '.badge.posted_in_erp'
-	},
-	'/payments': {
-		pathname: '/api/payments/queue',
-		patch: (row) => ({ ...row, status: 'posted_in_erp' }),
-		badge: '.badge.posted_in_erp'
-	},
+type WidestRow = { pathname: string; patch: (row: Row) => Row; badge: string };
+
+/** A row carrying `locale`'s widest invoice status (`widestInvoiceStatus`). */
+function widestInvoiceRow(pathname: string): (locale: ViewLocale) => WidestRow {
+	return (locale) => {
+		const status = widestInvoiceStatus(locale);
+		return { pathname, patch: (row) => ({ ...row, status }), badge: `.badge.${status}` };
+	};
+}
+
+const WIDEST_ROW: Record<string, WidestRow | ((locale: ViewLocale) => WidestRow)> = {
+	'/invoices': widestInvoiceRow('/api/invoices'),
+	'/payments': widestInvoiceRow('/api/payments/queue'),
 	'/payments?tab=history': {
 		pathname: '/api/payments',
 		patch: (row) => ({ ...row, status: 'pending_compliance' }),
@@ -741,6 +787,12 @@ const WIDEST_ROW: Record<string, { pathname: string; patch: (row: Row) => Row; b
 };
 
 /** Answer `pathname` with the backend's own list, its first row patched. */
+/** `href`'s widest row in `locale`, if the page has one. */
+function widestRow(href: string, locale: ViewLocale): WidestRow | undefined {
+	const entry = WIDEST_ROW[href];
+	return typeof entry === 'function' ? entry(locale) : entry;
+}
+
 async function patchFirstRow(page: Page, pathname: string, patch: (row: Row) => Row) {
 	await page.route(
 		(url) => url.pathname === pathname,
@@ -1105,7 +1157,7 @@ test.describe('fixed list tables fit their longest locale', () => {
 					);
 				}
 				await PAGE_FIXTURES[href]?.(page);
-				const widest = WIDEST_ROW[href];
+				const widest = widestRow(href, locale);
 				if (widest) await patchFirstRow(page, widest.pathname, widest.patch);
 				await page.addInitScript((lc) => localStorage.setItem('feoh_locale', lc), locale);
 				await page.goto(href);
@@ -1206,7 +1258,10 @@ test.describe('fixed list tables fit their longest locale', () => {
  * seven sum to ~961px. Measured against the region's own rectangle, not the
  * viewport: a header cell that is merely rendered is not in view.
  *
- * The first row is patched to `posted_in_erp`, the widest badge, so the
+ * The first row is patched to the locale's widest status badge
+ * (`widestInvoiceStatus`: `sending_to_erp` in en, de and pt-BR,
+ * `posted_in_erp` in fr and es, `sent_to_erp` in ja, since decisions §778),
+ * so the
  * wrapping is exercised: the pill may take two lines and never a third, and
  * no cell overflows. The same cap is read on every locale-sized table in
  * "fixed list tables fit their longest locale" above, since the wrap rule
@@ -1259,7 +1314,8 @@ test.describe('the invoice table shows Status and Assigned To at a 1280px window
 			page
 		}) => {
 			await page.setViewportSize({ width: 1280, height: 800 });
-			const widest = WIDEST_ROW['/invoices'];
+			const widest = widestRow('/invoices', locale);
+			if (!widest) throw new Error('/invoices has no widest row');
 			await patchFirstRow(page, widest.pathname, widest.patch);
 			await page.addInitScript((lc) => localStorage.setItem('feoh_locale', lc), locale);
 			await page.goto('/invoices');

@@ -241,7 +241,7 @@ test.describe('/credit-memos', () => {
 			await page.reload();
 
 			const row = page.locator('table tbody tr', { hasText: `CM-APPLY-` });
-			await row.getByRole('button', { name: 'Apply' }).click();
+			await row.getByRole('button', { name: 'Apply', exact: true }).click();
 
 			const applyModal = page.locator(
 				'div.modal[role="dialog"][aria-label="Apply credit memo"]'

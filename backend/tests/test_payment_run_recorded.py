@@ -219,6 +219,17 @@ async def test_no_accounting_system_means_no_claim(realdb):
     assert item["payments_recordable"] == 0
 
 
+async def test_an_empty_erp_block_means_no_claim(realdb):
+    # `settings.erp = {}` — the block present but holding nothing (a connection
+    # cleared, or a workspace that never finished one) — names no adapter, so it
+    # reads exactly as no accounting system at all: no count, no claim.
+    await _set_erp(realdb, {})
+    run_id = await _seed_run(realdb)
+    item = await _run_item(realdb, run_id)
+    assert item["payments_recorded"] is None
+    assert item["payments_recordable"] == 0
+
+
 async def test_an_adapter_that_does_not_write_payments_back_means_no_claim(realdb):
     # `mock` never writes a payment back (`reports_status_back` False), so a
     # count would describe nothing the tenant's books can show.

@@ -21,6 +21,9 @@ vi.mock('#lib/portalApi.ts', () => ({
 	hasPortalToken: () => token !== null
 }));
 
+const goto = vi.fn();
+vi.mock('$app/navigation', () => ({ goto: (...args: unknown[]) => goto(...args) }));
+
 const SUPPLIER = {
 	id: 'vu-1',
 	email: 'supplier@portal.test',
@@ -90,5 +93,67 @@ describe('portalAuth.acknowledgeLegal — the Privacy Policy re-prompt', () => {
 		post.mockRejectedValueOnce(refusal);
 		await expect(portalAuth.acknowledgeLegal()).rejects.toBe(refusal);
 		expect(portalAuth.user?.legal_acceptance_required).toBe(true);
+	});
+});
+
+// A supplier session `portalApi.ts` ended without a reload (decisions §782,
+// §783): its bounce is a client-side `goto`, so the portal layout signs the
+// store out once `/portal/login` shows, and the next sign-in opens the portal
+// in a fresh document — a different supplier must see nothing of the last.
+describe('portalAuth.forgetEndedSession / openApp — a session ended without a reload', () => {
+	let assign: ReturnType<typeof vi.fn>;
+	beforeEach(() => {
+		get.mockReset();
+		post.mockReset();
+		goto.mockReset();
+		assign = vi.fn();
+		vi.stubGlobal('window', { location: { href: '', assign } });
+	});
+
+	it('signs the store out once the token is gone', async () => {
+		const portalAuth = await freshStore();
+		get.mockResolvedValueOnce(SUPPLIER);
+		await portalAuth.fetchUser();
+
+		token = null; // what `portalApi.ts::endPortalSession` did before bouncing
+		portalAuth.forgetEndedSession();
+
+		expect(portalAuth.user).toBeNull();
+		expect(portalAuth.loggedIn).toBe(false);
+	});
+
+	it('is a no-op while a token is held', async () => {
+		const portalAuth = await freshStore();
+		get.mockResolvedValueOnce(SUPPLIER);
+		await portalAuth.fetchUser();
+
+		portalAuth.forgetEndedSession();
+
+		expect(portalAuth.user?.id).toBe(SUPPLIER.id);
+		expect(portalAuth.loggedIn).toBe(true);
+	});
+
+	it('opens the portal with goto in a document no session ended in', async () => {
+		const portalAuth = await freshStore();
+		portalAuth.openApp('/portal/invoices');
+		expect(goto).toHaveBeenCalledWith('/portal/invoices');
+		expect(assign).not.toHaveBeenCalled();
+	});
+
+	it('opens the next supplier session in a fresh document once one ended here', async () => {
+		const portalAuth = await freshStore();
+		get.mockResolvedValueOnce(SUPPLIER);
+		await portalAuth.fetchUser();
+		token = null;
+		portalAuth.forgetEndedSession();
+
+		// Another supplier signs in on this page.
+		post.mockResolvedValueOnce({ access_token: 'tok-2', token_type: 'bearer' });
+		get.mockResolvedValueOnce({ ...SUPPLIER, id: 'vu-2', vendor_id: 'v-2' });
+		await portalAuth.login('other@portal.test', 'pw');
+		portalAuth.openApp('/portal/invoices?chat=7');
+
+		expect(assign).toHaveBeenCalledWith('/portal/invoices?chat=7');
+		expect(goto).not.toHaveBeenCalled();
 	});
 });

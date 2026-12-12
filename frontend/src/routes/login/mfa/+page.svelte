@@ -77,7 +77,8 @@
 		clearChallenge();
 		// If the org enforces MFA but the user wasn't enrolled, send them
 		// straight to the enrollment screen on the profile.
-		goto(challenge.must_enroll ? '/profile' : postLoginTarget(next));
+		// A fresh document when a session ended here (`auth.openApp`, §783).
+		auth.openApp(challenge.must_enroll ? '/profile' : postLoginTarget(next));
 	}
 
 	async function verifyPasskey() {

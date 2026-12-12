@@ -5,7 +5,10 @@ import { fileURLToPath } from 'node:url';
 import { expect, test } from '@playwright/test';
 
 import {
+	parseDatabaseUrl,
+	psqlArgs,
 	TENANT_ROOT_URL,
+	tenantDatabase,
 	tenantOrigin,
 	VANITY_ORIGIN,
 	WEB_HOSTNAME,
@@ -32,6 +35,10 @@ import { escapeRegExp } from '../fixtures/helpers';
  * restarted a server it did not own. A single re-introduced literal brings the
  * whole failure back, because it only has to pin one spec to the wrong port for
  * that spec to cross servers mid-suite.
+ *
+ * The same holds for the database: every `psql` connection resolves from
+ * `E2E_DATABASE_URL` / `FEOH_DATABASE_URL` in `fixtures/env.ts`, so a stack on
+ * its own Postgres does not have its fixtures writing to the shared one.
  *
  * Detection is source-level rather than type-level for the same reason
  * `meta/teardown-guard.spec.ts` is: the offending value is a string literal, so
@@ -144,6 +151,35 @@ const BANNED: readonly BannedShape[] = [
 		pattern: /process\.env\.(E2E_WEB_ORIGIN|PUBLIC_API_URL)\b/,
 		instead: 'import WEB_ORIGIN / API_BASE from fixtures/env.ts',
 		knownBad: "const base = process.env.PUBLIC_API_URL ?? 'http://127.0.0.1:9999';"
+	},
+	// The database half. Every `psql` the suite runs used to spell
+	// `-h localhost -U postgres -p 5432 -d feohledger`, so a stack on its own
+	// Postgres had its fixtures on a different database from its backend.
+	{
+		what: 'hardcodes the database port',
+		pattern: /\b5432\b/,
+		instead: 'spread psqlArgs(db) from fixtures/env.ts',
+		knownBad: "execFileSync('psql', ['-p', '5432', '-d', db, '-tAc', q]);"
+	},
+	{
+		// The host, role and port flags are what pin a call to one server even
+		// without the literal port — `-h localhost` alone ignores E2E_DATABASE_URL.
+		what: 'spells psql connection flags by hand',
+		pattern: /['"`]-[hpU]['"`]\s*,/,
+		instead: 'spread psqlArgs(db) from fixtures/env.ts',
+		knownBad: "execFileSync('psql', ['-h', 'localhost', '-d', db, '-c', q]);"
+	},
+	{
+		what: 'names a database by hand',
+		pattern: /['"`]feohledger['"`]|`feoh_\$\{/,
+		instead: 'use CONTROL_DB / tenantDatabase(slug) from fixtures/env.ts',
+		knownBad: "const db = slug ? `feoh_${slug}` : 'feohledger';"
+	},
+	{
+		what: 'reads or sets the database env vars directly',
+		pattern: /process\.env\.(E2E_DATABASE_URL|FEOH_DATABASE_URL|FEOH_TENANT_DB_PREFIX|PG[A-Z]+)\b|\bPGPASSWORD\s*:/,
+		instead: 'use psqlArgs(db) / psqlEnv() from fixtures/env.ts',
+		knownBad: "execFileSync('psql', args, { env: { ...process.env, PGPASSWORD: 'postgres' } });"
 	}
 ];
 
@@ -175,7 +211,10 @@ test.describe('e2e origin discipline', () => {
 			'// Never write http://acme.localhost:7777 or :8000 here — see fixtures/env.ts.',
 			'/* The old shape was `http://${slug}.localhost:7777`, read off process.env.PUBLIC_API_URL. */',
 			"await page.goto(`${tenantOrigin('acme')}/invoices`);",
-			'await request.get(`${API_BASE}/api/invoices`);'
+			'await request.get(`${API_BASE}/api/invoices`);',
+			'// The default database is postgresql://postgres@localhost:5432/feohledger.',
+			"execFileSync('psql', [...psqlArgs(tenantDatabase(slug)), '-tAc', q], { env: psqlEnv() });",
+			"await page.getByLabel('Authenticator code').fill('654321');"
 		].join('\n');
 
 		for (const shape of BANNED) {
@@ -232,5 +271,28 @@ test.describe('e2e origin discipline', () => {
 		const backslash = new RegExp(`^${escapeRegExp(String.raw`http://a\d.localhost`)}/?$`);
 		expect(backslash.test('http://a1.localhost/')).toBe(false);
 		expect(backslash.test(String.raw`http://a\d.localhost/`)).toBe(true);
+	});
+
+	test('the database connection resolves from one URL', () => {
+		// The backend's own `FEOH_DATABASE_URL` carries a SQLAlchemy driver
+		// suffix; reading it as-is would make `URL` see an unknown scheme.
+		expect(parseDatabaseUrl('postgresql+asyncpg://app:s%40lt@db.test:6543/control')).toEqual({
+			host: 'db.test',
+			port: '6543',
+			user: 'app',
+			password: 's@lt',
+			database: 'control'
+		});
+		// No port means Postgres's own default, not an empty `-p` flag.
+		expect(parseDatabaseUrl('postgresql://postgres@localhost/feohledger').port).toBe('5432');
+		expect(parseDatabaseUrl('postgresql://postgres@[::1]:5433/x').host).toBe('::1');
+		expect(() => parseDatabaseUrl('postgresql://postgres@localhost:5433/')).toThrow();
+		expect(() => parseDatabaseUrl('mysql://root@localhost/feohledger')).toThrow();
+
+		// Every psql the suite runs connects through these flags, so the database
+		// is named exactly once, at the end, and the port is the resolved one.
+		const args = psqlArgs(tenantDatabase('e2e1'));
+		expect(args.slice(-2)).toEqual(['-d', tenantDatabase('e2e1')]);
+		expect(args[args.indexOf('-p') + 1]).toMatch(/^\d+$/);
 	});
 });

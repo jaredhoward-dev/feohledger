@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
+	QUEUE_CURRENCY_NONE,
 	queueCurrencyChips,
 	queueCurrencyFromUrl,
 	runIdFromUrl,
@@ -35,6 +36,14 @@ describe('queueCurrencyFromUrl', () => {
 		expect(queueCurrencyFromUrl(q('currency=EURO'))).toBe('');
 		expect(queueCurrencyFromUrl(q('currency=12a'))).toBe('');
 	});
+
+	it('reads the no-currency value exactly, never as a code', () => {
+		expect(queueCurrencyFromUrl(q('currency=none'))).toBe(QUEUE_CURRENCY_NONE);
+		expect(queueCurrencyFromUrl(q('currency=%20none%20'))).toBe(QUEUE_CURRENCY_NONE);
+		// The server takes only the exact sentinel; anything else would 422.
+		expect(queueCurrencyFromUrl(q('currency=NONE'))).toBe('');
+		expect(queueCurrencyFromUrl(q('currency=non'))).toBe('NON');
+	});
 });
 
 describe('queueCurrencyChips', () => {
@@ -44,29 +53,62 @@ describe('queueCurrencyChips', () => {
 		{ currency: null, count: 1 }
 	];
 
-	it('All counts the whole queue; one chip per coded currency, alphabetical', () => {
-		expect(queueCurrencyChips(roster, '', 'All')).toEqual([
+	const labels = { all: 'All', none: 'No currency' };
+
+	it('All counts the whole queue; one chip per coded currency, alphabetical, then No currency', () => {
+		expect(queueCurrencyChips(roster, '', labels)).toEqual([
 			{ key: '', label: 'All', count: 8 },
 			{ key: 'EUR', label: 'EUR', count: 2 },
-			{ key: 'USD', label: 'USD', count: 5 }
+			{ key: 'USD', label: 'USD', count: 5 },
+			{ key: QUEUE_CURRENCY_NONE, label: 'No currency', count: 1 }
 		]);
 	});
 
+	it('gives No currency no chip when every row records one', () => {
+		const coded = roster.filter((slice) => slice.currency !== null);
+		expect(queueCurrencyChips(coded, '', labels).map((c) => c.key)).toEqual(['', 'EUR', 'USD']);
+	});
+
+	it('keeps an active No currency filter the queue no longer holds, without a count', () => {
+		const coded = roster.filter((slice) => slice.currency !== null);
+		const chips = queueCurrencyChips(coded, QUEUE_CURRENCY_NONE, labels);
+		expect(chips.map((c) => [c.key, c.count])).toEqual([
+			['', 7],
+			['EUR', 2],
+			['USD', 5],
+			[QUEUE_CURRENCY_NONE, undefined]
+		]);
+		expect(showQueueCurrencyChips(chips, QUEUE_CURRENCY_NONE)).toBe(true);
+	});
+
+	it('offers the choice when one currency sits beside rows that record none', () => {
+		const chips = queueCurrencyChips(
+			[
+				{ currency: 'USD', count: 3 },
+				{ currency: null, count: 2 }
+			],
+			'',
+			labels
+		);
+		expect(showQueueCurrencyChips(chips, '')).toBe(true);
+	});
+
 	it('keeps an active currency the queue no longer holds, without a count', () => {
-		expect(queueCurrencyChips(roster, 'GBP', 'All').map((c) => [c.key, c.count])).toEqual([
+		expect(queueCurrencyChips(roster, 'GBP', labels).map((c) => [c.key, c.count])).toEqual([
 			['', 8],
 			['EUR', 2],
 			['GBP', undefined],
-			['USD', 5]
+			['USD', 5],
+			[QUEUE_CURRENCY_NONE, 1]
 		]);
 	});
 
 	it('shows the row only when there is a choice or a filter to clear', () => {
-		const one = queueCurrencyChips([{ currency: 'USD', count: 3 }], '', 'All');
+		const one = queueCurrencyChips([{ currency: 'USD', count: 3 }], '', labels);
 		expect(showQueueCurrencyChips(one, '')).toBe(false);
-		expect(showQueueCurrencyChips(queueCurrencyChips(roster, '', 'All'), '')).toBe(true);
-		const filtered = queueCurrencyChips([{ currency: 'USD', count: 3 }], 'USD', 'All');
+		expect(showQueueCurrencyChips(queueCurrencyChips(roster, '', labels), '')).toBe(true);
+		const filtered = queueCurrencyChips([{ currency: 'USD', count: 3 }], 'USD', labels);
 		expect(showQueueCurrencyChips(filtered, 'USD')).toBe(true);
-		expect(showQueueCurrencyChips(queueCurrencyChips([], '', 'All'), '')).toBe(false);
+		expect(showQueueCurrencyChips(queueCurrencyChips([], '', labels), '')).toBe(false);
 	});
 });

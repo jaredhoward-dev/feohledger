@@ -47,7 +47,7 @@ _TEMPLATES: list[dict] = [
                 {
                     "number": 3,
                     "type": "erp_export",
-                    "name": "Send to ERP",
+                    "name": "Send to accounting system",
                     "enabled": True,
                     "config": {"export_format": "json", "auto_send_on_approval": True},
                 },
@@ -105,7 +105,7 @@ _TEMPLATES: list[dict] = [
                 {
                     "number": 5,
                     "type": "erp_export",
-                    "name": "Send to ERP",
+                    "name": "Send to accounting system",
                     "enabled": True,
                     "config": {"export_format": "json", "auto_send_on_approval": True},
                 },
@@ -149,7 +149,7 @@ _TEMPLATES: list[dict] = [
                 {
                     "number": 3,
                     "type": "erp_export",
-                    "name": "Send to ERP",
+                    "name": "Send to accounting system",
                     "enabled": True,
                     "config": {"export_format": "json", "auto_send_on_approval": True},
                 },
@@ -199,7 +199,7 @@ _TEMPLATES: list[dict] = [
                 {
                     "number": 4,
                     "type": "erp_export",
-                    "name": "Send to ERP",
+                    "name": "Send to accounting system",
                     "enabled": True,
                     "config": {"export_format": "json", "auto_send_on_approval": True},
                 },
@@ -261,7 +261,7 @@ _TEMPLATES: list[dict] = [
                 {
                     "number": 5,
                     "type": "erp_export",
-                    "name": "Send to ERP",
+                    "name": "Send to accounting system",
                     "enabled": True,
                     "config": {"export_format": "json", "auto_send_on_approval": True},
                 },

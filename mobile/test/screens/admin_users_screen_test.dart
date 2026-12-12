@@ -153,6 +153,109 @@ void main() {
     });
   });
 
+  testWidgets('Apply stays disabled while no role is ticked, and says why', (
+    tester,
+  ) async {
+    var patches = 0;
+    ApiClient().debugConfigure(
+      client: MockClient((req) async {
+        if (req.method == 'PATCH') patches++;
+        if (req.url.path.endsWith('/admin/roles')) return _roles();
+        return _users([_userJson('1')]);
+      }),
+    );
+
+    await tester.pumpWidget(_host(const AdminUsersScreen()));
+    await _pumpUntil(tester, find.text('User 1'));
+    await tester.tap(find.text('User 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit roles'));
+    await tester.pumpAndSettle();
+
+    FilledButton apply() =>
+        tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Apply'));
+    final hint = find.byKey(const ValueKey('edit-roles-required'));
+    expect(apply().onPressed, isNotNull);
+    expect(hint, findsNothing);
+
+    // Unticking the only role (ap_clerk, from the seed) disables Apply.
+    final clerk = find.widgetWithText(CheckboxListTile, 'ap_clerk');
+    await tester.ensureVisible(clerk);
+    await tester.tap(clerk);
+    await tester.pump();
+    expect(apply().onPressed, isNull);
+    expect(
+      find.descendant(
+        of: hint,
+        matching: find.text('Choose at least one role.'),
+        matchRoot: true,
+      ),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Apply'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+    await tester.pumpAndSettle();
+    expect(patches, 0);
+
+    // Ticking one again enables it and clears the reason.
+    await tester.ensureVisible(clerk);
+    await tester.tap(clerk);
+    await tester.pump();
+    expect(apply().onPressed, isNotNull);
+    expect(hint, findsNothing);
+  });
+
+  testWidgets(
+    'a user the old API left with no role: the sheet edits roles only, so '
+    'Apply waits for a role, and the account stays editable elsewhere',
+    (tester) async {
+      // The sheet's ONLY field is the role set, so "unchanged and empty" has
+      // nothing to save (and the server refuses an empty set,
+      // `user_roles_required`); Apply waits for a tick. The account's other
+      // actions live on the action sheet and do not depend on its roles.
+      Map<String, dynamic>? patchBody;
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          if (req.method == 'PATCH') {
+            patchBody = jsonDecode(req.body) as Map<String, dynamic>;
+            return _json(_userJson('1', roles: ['cfo']));
+          }
+          if (req.url.path.endsWith('/admin/roles')) return _roles();
+          return _users([_userJson('1', roles: const [])]);
+        }),
+      );
+
+      await tester.pumpWidget(_host(const AdminUsersScreen()));
+      await _pumpUntil(tester, find.text('User 1'));
+      await tester.tap(find.text('User 1'));
+      await tester.pumpAndSettle();
+      expect(find.text('Deactivate user'), findsOneWidget);
+      await tester.tap(find.text('Edit roles'));
+      await tester.pumpAndSettle();
+
+      FilledButton apply() => tester.widget<FilledButton>(
+        find.widgetWithText(FilledButton, 'Apply'),
+      );
+      for (final tile in tester.widgetList<CheckboxListTile>(
+        find.byType(CheckboxListTile),
+      )) {
+        expect(tile.value, isFalse);
+      }
+      expect(apply().onPressed, isNull);
+      expect(find.byKey(const ValueKey('edit-roles-required')), findsOneWidget);
+
+      final cfo = find.widgetWithText(CheckboxListTile, 'cfo');
+      await tester.ensureVisible(cfo);
+      await tester.tap(cfo);
+      await tester.pump();
+      expect(apply().onPressed, isNotNull);
+      await tester.ensureVisible(find.widgetWithText(FilledButton, 'Apply'));
+      await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+      await tester.pumpAndSettle();
+      expect(patchBody?['role_names'], ['cfo']);
+    },
+  );
+
   testWidgets('create-user flow POSTs the form and refreshes the list', (
     tester,
   ) async {
@@ -295,8 +398,9 @@ void main() {
     );
     await tester.pump();
 
-    FilledButton create() =>
-        tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Create'));
+    FilledButton create() => tester.widget<FilledButton>(
+      find.widgetWithText(FilledButton, 'Create'),
+    );
     expect(create().onPressed, isNull);
     final hint = find.byKey(const ValueKey('create-user-roles-required'));
     expect(hint, findsOneWidget);
@@ -304,7 +408,7 @@ void main() {
     expect(
       find.descendant(
         of: hint,
-        matching: find.text('Choose at least one role for the new user.'),
+        matching: find.text('Choose at least one role.'),
         matchRoot: true,
       ),
       findsOneWidget,
@@ -425,9 +529,7 @@ void main() {
       );
     });
 
-    testWidgets('cancelling the prompt says nothing was saved', (
-      tester,
-    ) async {
+    testWidgets('cancelling the prompt says nothing was saved', (tester) async {
       var posts = 0;
       ApiClient().debugConfigure(
         client: MockClient((req) async {

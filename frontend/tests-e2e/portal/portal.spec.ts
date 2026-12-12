@@ -191,6 +191,54 @@ test.describe("/portal — authenticated vendor", () => {
     await page.goto("/portal/invoices");
     await expect(page).toHaveURL(/\/portal\/login/, { timeout: 5_000 });
   });
+
+  test("a session that ended returns the supplier to the same page after signing in again", async ({
+    page,
+    request,
+  }) => {
+    // `portalApi`'s 401 on a request that carried the token (decisions §782):
+    // the token is dropped and the sign-in carries `?next=` with the page and
+    // query the supplier was on, so signing in again lands them back there.
+    const next = "/portal/payments?status=paid";
+    await portalSignIn(page);
+    await expect(page).toHaveURL(/\/portal\/invoices/, { timeout: 15_000 });
+    await page.goto(next);
+    await expect(page.getByRole("heading", { name: "Payments" })).toBeVisible();
+
+    // End the session on the server, as an expiry or a sign-out elsewhere
+    // would; the browser still holds the now-refused token.
+    const revoked = await request.post(`${API_BASE}/api/portal/auth/logout`, {
+      headers: {
+        Authorization: `Bearer ${await portalToken(page)}`,
+        "X-Tenant-Slug": currentTenantSlug(),
+      },
+      data: {},
+    });
+    expect(revoked.ok()).toBe(true);
+
+    // A reload is safe while the old page's calls may still be 401ing: the
+    // portal's bounce is a client-side `goto` (`api/signInBounce.ts`), so it
+    // cannot abort the reload the way a `window.location` redirect did (#868).
+    // The sign-in that follows opens the portal as a fresh document
+    // (`portalAuth.openApp`), since the session ended in this one.
+    await page.reload();
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === "/portal/login" && url.searchParams.get("next") === next,
+    );
+    expect(
+      await page.evaluate(() => localStorage.getItem("portal_auth_token")),
+    ).toBeNull();
+
+    await page.locator('input[type="email"]').fill(PORTAL_EMAIL);
+    await page.locator('input[type="password"]').fill(PORTAL_PASSWORD);
+    await page.locator('button[type="submit"]').click();
+    await expect(page).toHaveURL(
+      (url) =>
+        url.pathname === "/portal/payments" &&
+        url.searchParams.get("status") === "paid",
+    );
+  });
 });
 
 test.describe("/portal — vendor isolation", () => {
@@ -913,5 +961,126 @@ test.describe("/portal — must-change-password redirect", () => {
     } finally {
       tenantPsql(restore);
     }
+  });
+});
+
+/**
+ * The supplier's session renews while they work and ends on the portal's own
+ * sign-in page when they stop (decisions §780): the employee keeper
+ * (`tests-e2e/auth/session-renewal.spec.ts`, §681) over the portal's token and
+ * `POST /api/portal/auth/session/renew`.
+ *
+ * Time is driven the same way: the browser's clock is Playwright's
+ * (`page.clock`), so half an hour passes in a step, while the server's clock is
+ * real. `portalApi` records the offset between the two whenever a token
+ * arrives (`portal_auth_token_clock`), so a renewal after a fast-forward moves
+ * that offset by about the fast-forward: the measure that the session's local
+ * deadline moved (the token's own `exp` may not, since in real time the renewal
+ * can land in the same second as the sign-in). The timing rules are
+ * unit-tested in `sessionKeeper.svelte.test.ts`; the backend's in
+ * `test_portal_session_renewal.py`.
+ */
+test.describe("/portal — session renewal", () => {
+  const PORTAL_RENEW_PATH = "/api/portal/auth/session/renew";
+
+  function tokenClaims(token: string): { jti: string; sxp: number } {
+    return JSON.parse(
+      Buffer.from(token.split(".")[1], "base64url").toString("utf8"),
+    );
+  }
+
+  async function portalClockOffset(page: Page): Promise<number> {
+    return Number(
+      await page.evaluate(() =>
+        localStorage.getItem("portal_auth_token_clock"),
+      ),
+    );
+  }
+
+  test.beforeEach(async ({ page }) => {
+    await page.clock.install();
+  });
+
+  test("a supplier's activity renews the same session without a prompt", async ({
+    page,
+  }) => {
+    await portalSignIn(page);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "My Invoices" }),
+    ).toBeVisible();
+    const before = await portalToken(page);
+    const offsetBefore = await portalClockOffset(page);
+
+    await page.clock.fastForward("06:00");
+    const renewed = page.waitForResponse(
+      (r) => new URL(r.url()).pathname === PORTAL_RENEW_PATH,
+    );
+    // Any input counts; a click on the page heading changes nothing.
+    await page.getByRole("heading", { level: 1, name: "My Invoices" }).click();
+    expect((await renewed).status()).toBe(200);
+
+    // The stored token's clock moved forward by the fast-forward…
+    await expect
+      .poll(() => portalClockOffset(page))
+      .toBeGreaterThan(offsetBefore + 5 * 60);
+    // …and it is the SAME session (the handle portal logout and every
+    // revocation key on), under the same absolute deadline.
+    const after = await portalToken(page);
+    expect(tokenClaims(after).jti).toBe(tokenClaims(before).jti);
+    expect(tokenClaims(after).sxp).toBe(tokenClaims(before).sxp);
+
+    // Twenty-seven minutes on — past where the first token would have
+    // warned — there is no warning: the renewal moved the deadline.
+    await page.clock.fastForward("27:00");
+    await expect(
+      page.getByRole("dialog", { name: "Are you still there?" }),
+    ).toBeHidden();
+    await expect(page).toHaveURL(/\/portal\/invoices$/);
+  });
+
+  test("an idle supplier is warned, then signed out to the portal login and returned to the same page", async ({
+    page,
+  }) => {
+    await portalSignIn(page);
+    await page.goto("/portal/payments?status=paid");
+    await expect(page.getByRole("heading", { name: "Payments" })).toBeVisible();
+    const renewals = { count: 0 };
+    page.on("request", (req) => {
+      if (new URL(req.url()).pathname === PORTAL_RENEW_PATH)
+        renewals.count += 1;
+    });
+
+    // Nobody touches the page: the warning comes two minutes before the idle
+    // window closes, from the portal's own layout.
+    await page.clock.fastForward("28:15");
+    const dialog = page.getByRole("dialog", { name: "Are you still there?" });
+    await expect(dialog).toBeVisible();
+    await expect(dialog.getByTestId("session-expiry-countdown")).toHaveText(
+      /^1:\d\d$/,
+    );
+
+    // Unanswered, the session ends on this page: the token is gone and the
+    // supplier is on the PORTAL sign-in (never the employee `/login`), with
+    // the page they were on carried as `?next=`.
+    await page.clock.fastForward("02:15");
+    await page.waitForURL((url) => url.pathname === "/portal/login");
+    expect(new URL(page.url()).searchParams.get("next")).toBe(
+      "/portal/payments?status=paid",
+    );
+    expect(
+      await page.evaluate(() => localStorage.getItem("portal_auth_token")),
+    ).toBeNull();
+    expect(renewals.count).toBe(0);
+
+    // Signing in again returns them to it.
+    await page.locator('input[type="email"]').fill(PORTAL_EMAIL);
+    await page.locator('input[type="password"]').fill(PORTAL_PASSWORD);
+    await page.locator('button[type="submit"]').click();
+    await page.waitForURL(
+      (url) =>
+        url.pathname === "/portal/payments" &&
+        url.searchParams.get("status") === "paid",
+    );
+    await expect(page.getByRole("heading", { name: "Payments" })).toBeVisible();
   });
 });

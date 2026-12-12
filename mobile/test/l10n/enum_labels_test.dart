@@ -42,7 +42,7 @@ void main() {
 
   test('the ERP bill flag notice has its own name, translated', () {
     expect(notificationEventLabel(en, 'erp_bill_flagged'),
-        'Flag on a bill already in the ERP');
+        'Flag on a bill already in the accounting system');
     expect(notificationEventLabel(en, 'erp_bill_flagged'),
         isNot(notificationEventLabel(en, 'brand_new_event')));
     expect(notificationEventLabel(ja, 'erp_bill_flagged'),

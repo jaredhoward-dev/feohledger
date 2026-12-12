@@ -446,17 +446,17 @@ void main() {
       expect(out?.findings, isEmpty);
     });
 
-    test('an ERP with no product name reads the locale\'s "your ERP"', () {
+    test('an ERP with no product name reads the locale\'s "your accounting system"', () {
       final out = exceptionDescriptionText(
         de,
         exc({
           'exception_type': 'erp_reconciliation',
-          'description': 'Your ERP reports this bill voided or cancelled, …',
+          'description': 'Your accounting system reports this bill voided or cancelled, …',
           'description_code': 'exception.erp_voided_after_post_unnamed',
           'description_params': <String, dynamic>{},
         }),
       );
-      expect(out?.summary, startsWith('Ihr ERP meldet'));
+      expect(out?.summary, startsWith('Ihr Buchhaltungssystem meldet'));
     });
 
     test('a named ERP sentence missing its product falls back to English', () {

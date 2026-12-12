@@ -279,7 +279,7 @@ void main() {
     await tester.pump();
     expect(find.text('Rechnungsdetails'), findsOneWidget); // invoiceDetailTitle
     expect(find.text('Fehler: boom'), findsOneWidget); // placeholder
-    expect(find.text('ERP-Status'), findsOneWidget); // erpStatusTitle
+    expect(find.text('Buchhaltungssystem-Status'), findsOneWidget); // erpStatusTitle
     expect(
       find.text('Nach der Genehmigung gesperrt'),
       findsOneWidget,
@@ -545,7 +545,7 @@ void main() {
     expect(find.text('3 ausgewählt'), findsOneWidget);
     expect(find.text('Exportieren'), findsOneWidget);
     expect(find.text('3 Rechnungen gelöscht (1 übersprungen)'), findsOneWidget);
-    expect(find.text('2 Rechnungen auf „Freigegeben“ gesetzt'), findsOneWidget);
+    expect(find.text('2 Rechnungen auf „Genehmigt“ gesetzt'), findsOneWidget);
 
     await LocaleStore.instance.setLocale(const Locale('fr'));
     await tester.pump();

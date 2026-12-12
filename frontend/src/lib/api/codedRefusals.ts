@@ -666,6 +666,8 @@ const BUILDERS: Record<string, Builder> = {
 	payment_cfo_required: fixed('refusal.paymentCfoRequired'),
 	payment_run_nothing_to_retry: fixed('refusal.paymentRunNothingToRetry'),
 	payment_run_nothing_settled: fixed('refusal.paymentRunNothingSettled'),
+	// `api/payments.py::get_run_remittance` — nothing in the run was sent yet
+	payment_run_no_remittance: fixed('refusal.paymentRunNoRemittance'),
 	payment_run_remittance_too_large: remittanceTooLarge,
 	payment_run_not_recordable: fixed('refusal.paymentRunNotRecordable'),
 	payment_run_nothing_to_record: fixed('refusal.paymentRunNothingToRecord'),
@@ -734,6 +736,11 @@ const BUILDERS: Record<string, Builder> = {
 	// `services/procurement_controls.requisition_approve_refusal` — the
 	// requester or a material editor approving it (not the invoice sentence)
 	requisition_approval_segregation: fixed('refusal.requisitionApprovalSegregation'),
+	// `services/expense_controls` — the owner or a line's author approving an
+	// expense report, and the requester deciding their own spend pre-approval
+	// (`api/expense_preapprovals._decide`): their own sentences, not the invoice one
+	expense_report_approval_segregation: fixed('refusal.expenseReportApprovalSegregation'),
+	expense_preapproval_segregation: fixed('refusal.expensePreapprovalSegregation'),
 	// `procurement_controls.{intake,requisition}_delete_refusal` — the delete
 	// 409s once a conversion links the row to spend downstream
 	intake_delete_converted: fixed('refusal.intakeDeleteConverted'),
@@ -1364,6 +1371,9 @@ const BUILDERS: Record<string, Builder> = {
 	// The same door, asked with no rail over a payment whose kept breakdown
 	// does not stand by itself, so the person's rail is the record (§413)
 	erp_payment_method_required: fixed('refusal.erpPaymentMethodRequired'),
+	// The same door, asked of an exception that carries no payment the ERP
+	// reported (`api/exceptions.py::EXCEPTION_NOT_ERP_PAID_REPORT`)
+	exception_not_erp_paid_report: fixed('refusal.exceptionNotErpPaidReport'),
 	// `api/payments.py` — `GET /runs/{id}/nacha` (`services/nacha.py`)
 	nacha_requires_record_only: fixed('refusal.nachaRequiresRecordOnly'),
 	nacha_not_configured: nachaNotConfigured,
@@ -1450,6 +1460,9 @@ const BUILDERS: Record<string, Builder> = {
 	set_password_email_failed: fixed('refusal.setPasswordEmailFailed'),
 	// An invite naming no role (`api/admin.py::USER_ROLES_REQUIRED`).
 	user_roles_required: fixed('refusal.userRolesRequired'),
+	// An admin resetting their own password from the user list
+	// (`api/admin.py::ADMIN_PASSWORD_RESET_SELF`): theirs is changed from the profile.
+	admin_password_reset_self: fixed('refusal.adminPasswordResetSelf'),
 	// A supplier-portal bank change with a missing or malformed field
 	// (`schemas/portal.py::BANK_DETAILS_INVALID`). `params.fields` maps each
 	// field to its error for the bank form, which marks them one by one

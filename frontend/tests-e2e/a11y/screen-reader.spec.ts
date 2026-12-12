@@ -165,7 +165,7 @@ test.describe('screen-reader navigability — core flow', () => {
 		);
 
 		await page.goto('/vendors/change-requests');
-		const opener = page.getByRole('button', { name: /Focus Return Supplies/ });
+		const opener = page.getByRole('button', { name: /^Review the .+ for Focus Return Supplies$/ });
 		await opener.click();
 		const dialog = page.getByRole('dialog');
 		await expect(dialog).toBeVisible();

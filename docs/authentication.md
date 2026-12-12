@@ -397,7 +397,9 @@ never the English (`api/sessionRejection.ts`). Before clearing it, the SPA also
 its own workspace until it expires, and clearing it from this origin's storage
 alone left a usable credential behind on a shared machine. `POST /api/auth/logout`
 needs no workspace — it reads the token's own `jti`/`sub`/`org`, blocklists it and
-audits `auth.logout` in the token's own workspace — so the call carries the token
+audits `auth.logout` in the token's own workspace (once per session: a token already
+blocklisted, by an earlier sign-out or a revocation, is still answered 204 and its
+push device still removed, but writes no second row, decisions §786) — so the call carries the token
 and deliberately not this page's `X-Tenant-Slug`, with `keepalive` because the
 page navigates away immediately, and every failure swallowed. An expired session
 (`401`) is not revoked; the server already refuses it. Tests:
@@ -928,15 +930,73 @@ is announced five minutes ahead so the user can save. At expiry the keeper clear
 the token and goes to `/login?reason=idle&next=<page>` (`/login?next=<page>`,
 without the inactivity notice, when the session hit a limit no renewal could move
 or its renewals kept failing); signing in again returns
-there, and a page with unsaved edits still raises the browser's leave prompt
-first. All deadlines run on the browser's clock, corrected by the offset measured
+there. It gets there through the same once-only client-side bounce a 401 takes
+(§ The bounce to sign-in is a client-side navigation, decisions §785), so the
+expiry never cancels a navigation already in flight, and a page with unsaved
+edits holds it in the app's own unsaved-changes dialog. All deadlines run on the browser's clock, corrected by the offset measured
 when each token arrived (`localStorage['auth_token_clock']`). Tests:
 `backend/tests/test_session_renewal.py`, `frontend/src/lib/utils/sessionClock.test.ts`,
 `frontend/tests-e2e/auth/session-renewal.spec.ts`.
 
-**Not renewed:** supplier-portal tokens (`typ=vendor`) keep their hard 30
-minutes, and the mobile app keeps signing in again on a 401 — both tracked in
-`docs/followups.md`. API keys are not sessions.
+The **mobile app renews the same way, on requests rather than input**
+(decisions §779; `mobile/lib/api/api_client.dart`, pure timing in
+`mobile/lib/utils/session_clock.dart`, the web clock's twin). A request answered
+while the app is in the foreground (`AppLifecycleState` resumed or inactive, as
+`AuthGate`'s `WidgetsBindingObserver` reports it) counts as the user working;
+once the token is five minutes old (or a third of its life, if sooner, aged from
+`rat`) the client sends `POST /api/auth/session/renew` after that response has
+been handed back, so the request gains no latency, and stores the new token
+through `setToken`. One renewal is in flight at a time; a request answered in the
+background renews nothing, so a phone left on a desk locks one idle window after
+its last foreground request. A token at its `sxp` is not renewed. A 403
+`session_renewal_refused` leaves the token to run out its own `exp`: no retry,
+no sign-out. Another failure (the network, a 5xx) is tried again no sooner than
+30 seconds later, on the next foreground request. Back in the foreground, a token
+already past its `exp` ends the session at once, with no renewal attempt and no
+request, and the gate shows sign-in. Deadlines run on the phone's clock,
+corrected by the offset measured when each token arrived (secure storage
+`auth_token_clock`). There is no expiry warning on the phone yet. Tests:
+`mobile/test/utils/session_clock_test.dart`, `mobile/test/api/session_renewal_test.dart`.
+
+**The supplier portal renews on the same rules** (decisions §780).
+`POST /api/portal/auth/session/renew` is the portal twin of the employee route,
+built on the same `session_management` helpers (`renewable_session`,
+`record_renewal`): a vendor token carries `rat` / `sxp` from sign-in, a renewal
+re-mints the same `jti` with the same `sub`, `ven` and `typ=vendor` for one
+more idle window (`FEOH_ACCESS_TOKEN_EXPIRE_MINUTES`) and never past `sxp`
+(`FEOH_SESSION_ABSOLUTE_MAX_MINUTES`; the portal has no SSO, so always the
+general limit). The tenant is resolved as on every other portal route
+(`get_current_vendor_user` → `get_tenant`, `X-Tenant-Slug`, the vendor user's
+`organization_id` must match), and the route is behind the Privacy
+acknowledgement gate. `401` for a token with no `jti`, a `ven` that is
+not the supplier's vendor, an untracked session or one past its deadline;
+`403 session_renewal_refused` from another client (`client_changed` /
+`client_unverifiable`) or, the one sign-in rule the portal has, when the
+session signed in with a password alone and the supplier now has a second
+factor under `FEOH_MFA_ENABLED` (`second_factor_required`; any recorded method
+other than `mfa` reads as password-only). Audited `portal.session.renewed` /
+`portal.session.renewal_refused`; same budgets as the employee route, the
+account budget scoped by tenant. An employee token is refused there (`typ`),
+and a vendor token on every employee route, the employee renew included. The
+portal logout blocklists to the session's `sxp` too
+(`session_management.logout_blocklist_ttl`, shared with `POST
+/api/auth/logout`), since a renewed portal token shares the `jti`. On the web
+the portal layout runs the same keeper (`portalSessionKeeper`, over
+`portalApi.ts` and `localStorage['portal_auth_token_clock']`) and the same
+`SessionExpiryDialog`; an ended session goes to `/portal/login?next=…`
+through `portalApi.ts`'s own bounce (§785). A
+renewal or any other portal call the server answers 401 does the same from
+`portalApi.ts`: token cleared, a client-side bounce to `/portal/login?next=`
+naming the portal page and query (§ The bounce to sign-in is a client-side
+navigation), and the shared `ApiError` (status 401) thrown, so the keeper
+treats it as a session already over rather than a renewal failure to retry
+(decisions §782). Tests:
+`backend/tests/test_portal_session_renewal.py`,
+`frontend/src/lib/stores/sessionKeeper.svelte.test.ts`,
+`frontend/src/lib/stores/portalSessionKeeper.svelte.test.ts`,
+`frontend/src/lib/portalApi.test.ts`.
+
+**Not renewed:** API keys are not sessions.
 
 ## Brute-force protection — two axes, not one
 
@@ -1861,7 +1921,7 @@ and a pick is single-use (decisions §355). Full reference:
 - Tenant slug is extracted by `src/lib/tenant.ts` from the subdomain
 - API client (`src/lib/api.ts`) automatically attaches both the Bearer token and the `X-Tenant-Slug` header to every request
 - The root `+layout.svelte` guards all routes — unauthenticated users are redirected to `/login?next=<the page>`
-- The root layout also runs the session keeper while an employee is signed in: renewal on activity, the idle warning, and the sign-out at expiry (§ Session renewal)
+- The root layout also runs the session keeper while an employee is signed in: renewal on activity, the idle warning, and the sign-out at expiry (§ Session renewal); the portal layout runs its twin for a signed-in supplier (decisions §780)
 
 ### Sign-in returns to the page asked for
 
@@ -1897,6 +1957,65 @@ path and query they were opening travel as `?next=`:
   the login URL and history (decisions §480). Tests:
   `postLoginRedirect.test.ts` (every refused shape), `sessionRejection.test.ts`,
   and end to end `tests-e2e/auth/post-login-redirect.spec.ts`.
+
+### The bounce to sign-in is a client-side navigation
+
+`api.ts::endSessionIfRejected` sends the user to `/login` with SvelteKit's
+`goto(path, { replace: true })`, not `window.location.href` (decisions §783).
+The supplier portal's client does the same to `/portal/login`: both go through
+one helper, `api/signInBounce.ts::createSignInBounce`, and the rules below hold
+for each (with `portalAuth.forgetEndedSession` / `portalAuth.openApp`, called
+by the portal layout and the portal sign-in). Each client's bounce is also its
+session keeper's way out at an idle or 12-hour expiry (`endHere`, § Session
+renewal, decisions §785): the keeper clears the token, then calls
+`api.ts::bounceToLogin` / `portalApi.ts::bounceToPortalLogin`, so an expiry
+and a 401 landing in the same moment navigate once between them.
+The refusal that ends a session arrives on a background call (a poll, a page's
+own load, the keeper's renewal, or the keeper's own expiry tick), and a document load started from there
+cancels any navigation the browser already has in flight, so a page whose
+session went bad aborted the load it was in the middle of (`net::ERR_ABORTED`).
+The rules:
+
+- **Once per ended session.** Every call still in flight on the page answers
+  401 too; only the first navigates. Nothing starts while that bounce is in
+  flight, or once the page is `/login` itself. The steps under `/login` still
+  bounce (an SSO callback whose new token is refused must reach the form), and a
+  later session that ends bounces again.
+- **`replace`**: Back does not return to the page the session died on, which
+  would only bounce again. The token is cleared and `?next=` /
+  `?reason=other_workspace` are set exactly as before.
+- **An unsaved-changes guard can hold it**, as it holds any in-app navigation
+  (`stores/unsavedChanges.svelte.ts`): the reader chooses Stay or Leave in the
+  app's own dialog instead of the browser's.
+- **The app's state is signed out on arrival.** No reload resets it now, so the
+  root layout calls `auth.forgetEndedSession()` whenever a sign-in page shows
+  with `loggedIn` still set and no token stored: account, `loggedIn` and
+  `userStatus` reset, so the session keeper and the notification poll stop.
+  Not earlier: the session's page may still be on screen behind that guard.
+  If the reader chose Stay, it stays signed in until they leave it; on the
+  next route change the layout forgets the session there too
+  (`api/signInBounce.ts::forgetsEndedSessionAt`) and the auth wall sends them
+  to sign-in with that page as `next`.
+- **The next sign-in opens a fresh document.** The list stores and caches still
+  hold what the ended session loaded; `auth.openApp(target)`, the last step of
+  the password, MFA and SSO / SAML sign-ins (`AuthCallback.svelte`), uses
+  `location.assign` after a session ended in this document, and `goto`
+  otherwise. SSO arrives in a fresh document today (its IdP round trip is a
+  document load), but goes through `openApp` all the same, so nothing depends
+  on that. `stores/signInOpensApp.test.ts` fails a sign-in page that navigates
+  into the app with a bare `goto`.
+- **A sign-in request's 401 never ends a session.** The login POST, the MFA
+  steps and the SSO / SAML exchanges (`api.ts::EMPLOYEE_SIGN_IN_ENDPOINTS`;
+  the portal's `PORTAL_SIGN_IN_ENDPOINTS`) answer 401 for the credentials they
+  carry. A stale token stored beside them used to turn a wrong password into a
+  cleared token, a bounce and a bare "Unauthorized"; now the form shows the
+  credentials error (`api/signInBounce.ts::isSignInRequest`).
+- **Fallback.** Where `goto` rejects (no started router, or a route chunk a
+  newer deploy removed) the bounce is `location.replace(path)`.
+
+Unchanged: a deliberate Log out is a document load the user starts. The
+session keeper's own expiry was one too until decisions §785; it now takes the
+bounce above, the app's dialog in place of the browser's leave prompt.
 
 ### When the account cannot be loaded
 
@@ -2706,9 +2825,12 @@ Edits made **before** that migration implicate nobody, for the same reason
 authors are not backfilled — `updated_at` records *that* someone edited, never
 who, and inferring an editor manufactures either a refusal or an absolution.
 
-`check_segregation` is reused for expense reports, requisitions and expense
-pre-approvals through a `SimpleNamespace` attribute shim, so one rule and one
-403 string serve every "decider ≠ requester" surface. Each shim passes
+`violates_segregation` is reused for expense reports, requisitions and expense
+pre-approvals through a `SimpleNamespace` attribute shim, so one rule serves
+every "decider ≠ requester" surface. Each refuses under its own code
+(`expense_report_approval_segregation`, `requisition_approval_segregation`,
+`expense_preapproval_segregation`): `approval_segregation`'s sentence names an
+invoice, and web and mobile state it in those words. Each shim passes
 `segregation_actor_ids` explicitly rather than relying on the predicate's
 `getattr` default, which exists only so a future subject that forgets cannot
 raise `AttributeError` on the approval path. **Requisitions pass their material

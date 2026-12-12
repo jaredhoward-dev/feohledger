@@ -76,7 +76,9 @@ export type LogoutFetch = (url: string, init: RequestInit) => Promise<unknown>;
  * `X-Tenant-Slug` — the header that caused the refusal. An expired session
  * (`401`) is not revoked: the server already refuses it, and logout would 401.
  *
- * `keepalive`, because the caller navigates away on the next line; and every
+ * `keepalive`, because the caller navigates away on the next line (to
+ * `/login`, and as a document load when the router cannot — `api.ts::
+ * bounceToLogin`), which must not cancel the request; and every
  * failure is swallowed, because the user is being signed out of this page
  * either way and nothing they could do would change the outcome.
  */
@@ -112,6 +114,14 @@ export function loginPathFor(rejection: SessionRejection, next?: string | null):
 				? `/login?${LOGIN_REASON_PARAM}=${REASON_IDLE}`
 				: '/login';
 	return withNext(base, next);
+}
+
+/** Whether `pathname` is one of the employee sign-in pages (`/login` and the
+ *  steps under it: MFA, the SSO callbacks, password reset). The root layout
+ *  forgets an ended session once the user is on one
+ *  (`auth.forgetEndedSession`, decisions §783). */
+export function isSignInPath(pathname: string): boolean {
+	return pathname === '/login' || pathname.startsWith('/login/');
 }
 
 /** The notice `/login` shows for the reason in its URL, or `null`. Only a

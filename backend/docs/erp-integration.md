@@ -400,8 +400,8 @@ refusal codes) and the machine facts in `exceptions.erp_report` (migration
 0121): `kind` `paid_not_recorded` / `settled_short` / `voided_after_post`, the
 ERP type, document id and event id, plus per kind the payment facts, the
 settling payment and shortfall, or the ERP status. The ERP's product name in
-those sentences comes from `erp_status_sync.erp_product_name` ("Your ERP" when
-an adapter has none). Every one of those sentences — and the QuickBooks status
+those sentences comes from `erp_status_sync.erp_product_name` ("Your accounting system"
+when an adapter has none, decisions §778). Every one of those sentences — and the QuickBooks status
 sync-back and pre-dispatch bill-check sentences, whose bill / event / payment
 ids now ride `erp_report` too (`kind` `bill_state` / `dispatch_stopped` /
 `bill_unlinked` / `erp_payment_voided`), and the payment write-back and
@@ -1964,14 +1964,14 @@ reasoning).
   `api/refusals.refuse_due_before_invoice_date`); the push gate is what covers
   extraction, CSV import and the recurring sweep.
 - **The HTTP doors answer first:** `POST /api/invoices/{id}/complete` (the
-  modal's "Send to ERP" on an approved invoice), `/send-to-erp` and
+  modal's "Send to accounting system" on an approved invoice), `/send-to-erp` and
   `/retry-erp` return **409** with that coded refusal before they move the
   invoice, so it stays `approved` / `failed` and nothing is queued
   (`erp_export_gate.refuse_blocked_erp_export`). The invoice modal reads the
   same answer first, from `GET /api/invoices/{id}/review-actions`
   (`complete` / `send_to_erp` / `retry_erp`, built by
   `erp_send.erp_send_refusal` over `blocked_erp_export_detail`), and shows
-  "Send to ERP" / "Retry" disabled with the reason instead of a button that
+  "Send to accounting system" / "Retry" disabled with the reason instead of a button that
   409s (`frontend/docs/ui-patterns.md` § Whether to offer an action).
 - **What the user does:** resolve or dismiss the exception in Exceptions, then
   send again. Clearing it goes through `exception_lifecycle.record_decision`,

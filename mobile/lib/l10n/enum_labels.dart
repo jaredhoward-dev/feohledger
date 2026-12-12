@@ -85,10 +85,12 @@ String paymentStatusLabel(AppLocalizations l, PaymentStatus status) =>
     switch (status) {
       PaymentStatus.pending => l.paymentStatusPending,
       PaymentStatus.pendingCompliance => l.paymentStatusPendingCompliance,
+      PaymentStatus.submitted => l.paymentStatusSubmitted,
       PaymentStatus.processing => l.paymentStatusProcessing,
       PaymentStatus.completed => l.paymentStatusCompleted,
       PaymentStatus.failed => l.paymentStatusFailed,
       PaymentStatus.cancelled => l.paymentStatusCancelled,
+      PaymentStatus.voided => l.paymentStatusVoided,
     };
 
 /// Every `failure_code` the backend classifies a payment's free-text reason

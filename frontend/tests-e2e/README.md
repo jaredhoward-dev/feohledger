@@ -7,7 +7,8 @@ Playwright end-to-end tests for the frontend.
 Two modes:
 
 **CI: 14 shards × 1 worker.** `.github/workflows/ci.yml` fans the
-suite out across 14 GitHub runners via Playwright's `--shard=N/14`.
+suite out across 14 GitHub runners, each running the spec files the
+committed map `shards.json` gives it (§ CI → How the 14 shards are cut).
 Each shard is its own job with its own Postgres + Redis + seeded
 backend (1 tenant: `e2e1`). Inside a shard, `workers=1` means the
 shard's slice of the suite runs sequentially — no within-shard
@@ -100,7 +101,7 @@ tests-e2e/
 ├── workflows/                       lifecycle, step config, approval matrix, etc.
 ├── exceptions/                      queue, assign, filter, resolve
 ├── erp/                             merge-dev / netsuite (+ its status sync-back) / dynamics / quickbooks-online (+ the recorded QBO sandbox company) / xero / sage-accounting / blackbaud-fe-nxt / sage-intacct / syspro / sage-accounting-za adapter e2e + inbound ERP webhook + fake-erp request hardening (gated — needs fake-erp)
-├── journeys/                        the bookkeeper-and-owner journey, end to end, at a phone and a laptop width (gated — needs Mailpit + fake-erp; see "The journey suite")
+├── journeys/                        the bookkeeper-and-owner journey, from signup to the 1099, at a phone and a laptop width (gated — needs Mailpit + fake-erp; see "The journey suite")
 ├── commerce/                        receipt → commerce platform push: mock.spec.ts (no extra service) + one spec per provider (gated — needs fake-commerce, `pnpm commerce:up`)
 ├── credit-memos/                    list, pagination, the invoice pickers
 ├── organization/                    settings, fraud rules, GL accounts sync
@@ -360,13 +361,17 @@ happily while the browser is pointed somewhere else entirely.
 the per-tenant subdomain origins (`tenantOrigin(slug)`, and the `ACME_BASE` /
 `TECHFLOW_BASE` / `NO_TENANT_BASE` constants), the post-login landing pattern
 (`TENANT_ROOT_URL`), and the `--port` the `webServer` block passes to
-`vite dev` / `vite preview`. Nothing else should read a port.
+`vite dev` / `vite preview`. Nothing else should read a port — and the same
+file owns the database connection (*The database* below).
 
 `meta/origin-guard.spec.ts` is what keeps that true. It scans every `.ts` file
 under `tests-e2e/` (comments stripped, `fixtures/env.ts` exempt as the owner)
-and fails on four shapes: a literal `:7777`, a literal `:8000`, a hand-built
-``http://${slug}.localhost``, and a direct read of `E2E_WEB_ORIGIN` /
-`PUBLIC_API_URL`. One re-introduced literal is enough to pin a single spec to
+and fails on four web shapes — a literal `:7777`, a literal `:8000`, a
+hand-built ``http://${slug}.localhost``, and a direct read of `E2E_WEB_ORIGIN` /
+`PUBLIC_API_URL` — and four database ones: a literal `5432`, a hand-spelled
+`psql` `-h` / `-p` / `-U` flag, a database named by hand (`'feohledger'`,
+``feoh_${slug}``), and a direct read of the database variables or a hand-set
+`PGPASSWORD`. One re-introduced literal is enough to pin a single spec to
 the wrong port and have it cross servers mid-suite, which is a green run against
 a tree you did not edit — so the guard treats all four as the same defect. It
 also pins the behaviour the derivation depends on: that `TENANT_ROOT_URL` is
@@ -404,9 +409,10 @@ bounce every signed-in spec to `/login`:
 
 Three things stay shared and are NOT covered by these variables:
 
-- **The databases.** Every session still shares one Postgres, so pin a distinct
-  tenant with `E2E_TENANT_OFFSET` (above) and give the second backend its own
-  `FEOH_DATABASE_URL` if you want full isolation.
+- **The databases**, unless you move them. Every session shares one Postgres by
+  default, so pin a distinct tenant with `E2E_TENANT_OFFSET` (above), or give
+  the second backend its own `FEOH_DATABASE_URL` for full isolation — the
+  suite's `psql` fixtures follow it (see *The database* below; the source guard above holds it).
 - **The opt-in Docker services** in `fixtures/services.ts` (Keycloak :8088,
   Mailpit :8025, LocalStack :4566, stripe-mock :12111, fake-erp :12112). They
   are one compose stack per machine, like Postgres — a second suite reuses them
@@ -422,6 +428,36 @@ Three things stay shared and are NOT covered by these variables:
   the browser OAuth connects in `erp/` (`connectOAuthThroughPanel`): the
   callback 302s to that template's origin, so with a mismatched template the
   browser lands on another session's server.
+
+#### The database (`E2E_DATABASE_URL`)
+
+The suite's own `psql` calls — `tenantPsql`, `tenantPsqlTransaction`,
+`controlPsql`, the migration preflight in `fixtures/globalSetup.ts`, and the few
+specs that seed or tear down control-plane rows — connect through
+`psqlArgs(db)` / `psqlEnv()` from `fixtures/env.ts`, which resolve one URL:
+
+| Variable            | Default                                                       |
+| ------------------- | ------------------------------------------------------------- |
+| `E2E_DATABASE_URL`  | `FEOH_DATABASE_URL`, else `postgresql://postgres:postgres@localhost:5432/feohledger` |
+
+The URL's host, port, role and password are the connection; its path is the
+control-plane database (`CONTROL_DB`), and a tenant's is
+`tenantDatabase(slug)` — `<FEOH_TENANT_DB_PREFIX><slug>`, `feoh_<slug>` by
+default — on the same server. Falling back to `FEOH_DATABASE_URL` is the point:
+a shell that starts a second backend against a private Postgres points the
+fixtures at the same database without a second setting (the backend's
+`postgresql+asyncpg://` driver suffix is accepted). Set `E2E_DATABASE_URL` only
+when the two must differ. CI sets `FEOH_DATABASE_URL` to the default, so it
+needs nothing.
+
+```bash
+FEOH_DATABASE_URL=postgresql+asyncpg://postgres:postgres@localhost:5544/feohledger \
+  E2E_WEB_ORIGIN=http://localhost:7801 PUBLIC_API_URL=http://localhost:8001 pnpm test:e2e
+```
+
+Before this, every helper spelled `-h localhost -U postgres -p 5432 -d …`, so a
+stack on its own database had its browser on one Postgres and its fixtures
+writing to another, unless a shim on `PATH` rewrote the port.
 
 ### The backend's Python imports (`backend/.venv` is the primary checkout's)
 
@@ -666,15 +702,31 @@ the dashboard counted failed and duplicate bills, and the approver panel
 contradicted itself.
 
 The people are the target customer's: the **bookkeeper** at a small US
-bookkeeping firm (the tenant admin) enters and codes bills for a client; the
-client's **owner** (the tenant CFO, a different person with approval rights)
-approves from the emailed link; a second person at the firm (the AP manager)
-signs off a bank change; and the **supplier** uses the portal. Each has their
-own browser context for the whole run.
+bookkeeping firm signs the client up and enters and codes their bills (the new
+workspace's admin); the client's **owner** (a CFO the bookkeeper invites, a
+different person with approval rights) approves from the emailed link; a second
+person at the firm (an AP manager the bookkeeper invites) signs off a bank
+change; and the **supplier** uses the portal. Each has their own browser
+context for the whole run.
+
+**It starts at signup, in a workspace of its own.** Nothing is seeded: each run
+signs up a new workspace (`journey<project><run>`, so the phone and laptop runs
+each have one) through the real self-service flow, and every later step happens
+in it. CI's stack provisions one as any customer's would: no captcha sitekey (the
+local default, so no captcha), the smtp adapter delivering the verification
+and invitation emails to Mailpit, and a Postgres role that creates the
+workspace's database. MFA is off there, as in local dev, so granting CFO and AP
+Manager needs no second factor (decisions §678). The only seeded account the
+suite touches is the worker tenant's admin, in `beforeAll`, to read the sweep
+report (is QuickBooks status sync on?) before anything is created.
 
 | Step | What the customer sees |
 |---|---|
-| 1 | The bookkeeper signs in; the dashboard loads |
+| 0a | The bookkeeper fills in the signup form for the client's workspace; the verification email arrives (Mailpit) |
+| 0b | The emailed link creates the workspace, and its "Set your password" link sets the bookkeeper's password (Terms already accepted on the form, so not asked again) |
+| 1 | The bookkeeper signs in with the address prefilled; the empty workspace's dashboard is the setup checklist, whose "Invite your team" leads to Admin |
+| 1b | The bookkeeper invites the owner as CFO; the owner sets a password from the invitation, accepting the Terms |
+| 1c | The bookkeeper invites the firm's reviewer as AP Manager, who does the same |
 | setup | QuickBooks Online is connected through Organization → Accounting system (fake-erp), and its vendors and chart are pulled |
 | 2a | A bill emailed to the intake address shown on Organization → Email Intake is read and waits for review |
 | 2b | A scanned bill uploaded from the invoice list is read and waits for review |
@@ -724,7 +776,9 @@ scrolled to (as a click would scroll), and **not covered** —
 descendant. Playwright's click already refuses a covered element, but as a
 timeout with the overlapping element buried in the log; this fails at once and
 reads "Save is covered at 390×844 (phone): expected '' received
-'div.pdf-preview'". The journey calls it on: Upload Invoices, Save and Submit for
+'div.pdf-preview'". The journey calls it on: Send verification email, Set your
+password and Set password (the bookkeeper's and each invitee's), the setup
+checklist's Invite your team, Invite User and Send invite, Upload Invoices, Save and Submit for
 Review on the hand-keyed bill, Save and the disabled Approve with its refusal
 text, the Assign-for-review picker and its Assign button, the owner's Approve
 and Confirm approve, the dashboard "To do today" list and its first item, the
@@ -744,8 +798,7 @@ pnpm exec playwright test --config=tests-e2e/playwright.config.ts --project=lapt
 or `pnpm test:journey:phone` / `pnpm test:journey:laptop` from the repo root
 (`pnpm test:journey` runs both). CI's erp-e2e job passes
 `--project=phone --project=laptop`; with one worker the two runs follow each
-other on the job's single tenant, which the suite's teardown already resets for
-a rerun.
+other, each in the workspace it signed up.
 
 **A broken step is a `test.fixme`, never a weakened assertion.** Each names the
 finding, the PR and branch fixing it (or, for one this suite found, that no branch exists yet), and its entry in `docs/followups.md`
@@ -781,9 +834,13 @@ hostname an `/etc/hosts` line (`127.0.0.1 <output of hostname>`); never raise
 the wait. CI's Linux runners resolve it at once.
 
 It shares fake-erp with anything else running, so it never calls fake-erp's
-`/__reset`. It removes the invoices it made and its supplier login, and leaves
-the tenant with no ERP configured, as the other suites expect. The bank change
-it approves and the W-9 it uploads stay on `Fake ERP Vendor B`.
+`/__reset`; its teardown disconnects the workspace from QuickBooks. The
+workspace it signed up stays, as `signup/flow.spec.ts`'s do: a rerun signs up a
+new one, so nothing needs resetting. Locally, signup's per-IP limit
+(`FEOH_SIGNUP_RATE_LIMIT_PER_HOUR`, 5) allows two full runs an hour, which is
+one more reason for the `FEOH_RATE_LIMIT_ENABLED=false` above. The bank change
+it approves and the W-9 it uploads belong to that workspace's own copy of
+`Fake ERP Vendor B`.
 
 **CI** runs it in the `erp-e2e` job, after the `erp/` specs: that job starts
 fake-erp, Mailpit and MinIO and turns on status sync, smtp and the intake
@@ -792,8 +849,8 @@ domain. In the 14 shards the suite skips, as `erp/` does.
 ## CI
 
 `.github/workflows/ci.yml`'s `e2e` job runs the same flow on every
-push/PR to main, **sharded across 14 parallel GitHub runners** via
-Playwright's `--shard=N/14` flag. Each shard:
+push/PR to main, **sharded across 14 parallel GitHub runners**, each
+running the spec files `shards.json` assigns it. Each shard:
 
 - pgvector (Postgres 16) + Redis 7 as services (per-shard, isolated), on
   the digest-pinned refs the `compose-images` job reads from
@@ -813,7 +870,10 @@ Playwright's `--shard=N/14` flag. Each shard:
   the `~/.cache/ms-playwright` cache) →
   `pnpm exec playwright install-deps chromium` as a **separate, bounded,
   non-blocking** step (see *Why the font deps are best-effort* below)
-- `PLAYWRIGHT_WORKERS=1 PWTEST_SHARD_WEIGHTS=… pnpm exec playwright test --config=… --shard=${{ matrix.shard }}/14`
+- `PLAYWRIGHT_WORKERS=1 pnpm exec playwright test --config=… <shard N's files>`,
+  the files from `node ../scripts/e2e_shards.mjs args N`
+- `e2e-durations-shard-${N}`: the shard's JSON report of per-test times,
+  uploaded whatever the outcome, for the next refit
 - Playwright report + backend log uploaded as
   `playwright-report-shard-${N}` / `backend-log-shard-${N}` on failure
 
@@ -843,27 +903,56 @@ processes spread across 14 separate runner VMs. `fail-fast: false`
 keeps the other shards going when one fails, so a flake in shard 2
 doesn't hide a real regression in shard 4.
 
-### How the 14 slices are cut
+### How the 14 shards are cut
 
-`--shard=N/14` does not pick files at random or round-robin. Playwright
-(1.65.1, `filterForShard` in `lib/runner/index.js`) lists the test groups —
-one per spec file per project under `fullyParallel: false` — in path order
-and cuts that list into 14 **contiguous** slices holding equal numbers of
-tests. Equal counts, not equal time: path order puts `a11y/` and `admin/`
-first, and an axe scan costs several ordinary tests, so on main run
-48726568964 the Playwright step took 160 s on shard 6 and 390 s on shard 1
-against a 251 s mean, and shard 1 alone set the e2e wall time.
+Each shard runs a fixed list of spec files from **`shards.json`**, a
+committed map of spec file → shard (1–14), written by `pnpm gen:e2e-shards`
+(`scripts/e2e_shards.mjs`; docs/decisions.md §781). The generator packs the
+measured seconds per file in **`shard-durations.json`** greedily, longest
+first (ties in path order), each file onto the shard with the least time so
+far. The map also records the predicted seconds per shard. A shard's Run
+step passes its files to Playwright as anchored file filters
+(`e2e_shards.mjs args N`); the Frontend job's **`pnpm check:e2e-shards`**
+fails if a collected spec is in no shard or two, if the map names a file the
+config no longer collects, if an id is outside 1–14, or if the map differs
+from what the generator packs from the committed durations.
 
-The runner's one knob is `PWTEST_SHARD_WEIGHTS`, colon-separated
-non-negative numbers, one per shard, that size each slice in proportion.
-`ci.yml`'s Run step sets it to `round(10000 / seconds)` from that run, so a
-slow region takes fewer tests and a fast one more. It is first order (the
-boundaries move, so a slice inherits part of its neighbour's cost) and it
-drifts as spec files are added, the way every slice already did; refit the
-list from the Playwright step's durations when one shard passes about 1.5×
-the mean. Anything that moves a file between shards — a new spec, a new
-weight — also changes which specs share a tenant, so a spec that only
-passed after a particular neighbour shows up as the ordering bug it is.
+**Adding a spec never fails the guard.** A spec with no measured duration is
+not in the map. At run time `args` puts it on the lightest shard at the
+median file weight, and no other file moves. The next refit measures it.
+
+**Refit** when the shards drift apart (one past ~1.5× the mean) or after
+many new specs:
+
+```bash
+gh run download <green run id> -p 'e2e-durations-shard-*' -D ~/.cache/e2e-durations
+pnpm gen:e2e-shards refit --from-reports ~/.cache/e2e-durations   # rewrites both JSON files
+pnpm check:e2e-shards
+```
+
+After removing a spec, `pnpm gen:e2e-shards` alone drops it and repacks.
+`refit --from-logs <dir>` reads `gh run view --job <id> --log` output
+instead; it is how the first baseline was taken.
+
+**A refit moves files between shards, so it changes which specs share a
+tenant.** A spec that fails only in its new neighbourhood is an ordering
+bug, and the fix belongs in that spec. Do not revert the map to avoid it.
+`docs/known-issues.md` has two such cases from earlier boundary moves.
+
+The floor is the longest single file: `reactivity/layout-stability.spec.ts`
+measured 268 s, alone on its shard, against ~233 s for the other 13.
+Splitting that file is the next lever.
+
+History. Until §781 the shards were Playwright's `--shard=N/14`, which
+lists the test groups (one per spec file per project under
+`fullyParallel: false`) in path order and cuts them into 14 **contiguous**
+slices of equal test counts, not equal time (1.65.1, `filterForShard`). On
+main run 48726568964 that meant 160 s on shard 6 and 390 s on shard 1
+against a 251 s mean. §775 then set `PWTEST_SHARD_WEIGHTS` (an undocumented
+runner internal sizing each slice) to `round(10000 / seconds)` per shard.
+Being first order, it still spread run 48830601156 from 3.8 to 11.2
+minutes a shard job, with shards 11 and 13 at about 1.6× the mean; packing
+whole files by measured time replaced it.
 
 Wall-clock per shard is the per-shard stack (backend deps, MinIO, seed,
 browser: 2–3 min) plus its slice of specs; the frontend build itself is
@@ -998,7 +1087,7 @@ Reach for these instead of duplicating boilerplate per spec:
   — compose the `Authorization` + `X-Tenant-Slug` headers for an
   authenticated, tenant-scoped API request. Default to the
   worker's slug.
-- `tenantPsql(query, slug?)` — `psql -d feoh_<slug>` for the half
+- `tenantPsql(query, slug?)` — `psql` against `tenantDatabase(slug)` for the half
   dozen specs that need to clobber DB state the API doesn't expose
   (hard-delete an approved invoice, force-fail a settled payment,
   etc.). Defaults to the worker's DB.

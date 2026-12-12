@@ -823,7 +823,7 @@
 								<td class="actions">
 									{#if canMutate}
 										<RowAction
-											variant="danger"
+											variant="danger" trash
 											armed={confirmDeleteId === s.id}
 											busy={busyId === s.id}
 											disabled={busyId !== null && busyId !== s.id}

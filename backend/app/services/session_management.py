@@ -26,6 +26,7 @@ from datetime import UTC, datetime
 from app.config import settings
 from app.redis import (
     block_token,
+    claim_token_block,
     drop_sessions,
     get_active_sessions_with_scores,
     get_session_issued_at,
@@ -121,6 +122,28 @@ def user_agent_digest(user_agent: str | None) -> str:
     """
     label = describe_user_agent(user_agent) or ""
     return hmac.new(_client_digest_key(), label.encode(), hashlib.sha256).hexdigest()[:32]
+
+
+def logout_blocklist_ttl(payload: dict) -> int:
+    """How long a logged-out JTI must stay blocklisted.
+
+    Not just the presented token's own `exp`: a renewal re-mints the same JTI
+    (`docs/decisions.md` §681, §780 for the portal), so another tab — or a
+    renewal racing this logout — can hold a token of this session that outlives
+    the one presented. Every token of a session expires by its absolute
+    deadline (`sxp`), so the entry lasts until then; a token minted before the
+    claim existed is covered for one full absolute limit, which is at least as
+    long as any renewal of it could reach. Over-blocking costs one Redis key.
+    """
+    now = time.time()
+    exp = payload.get("exp", 0)
+    exp_left = int(exp - now) if isinstance(exp, int | float) else 0
+    deadline = payload.get("sxp")
+    if isinstance(deadline, int) and not isinstance(deadline, bool):
+        horizon = int(deadline - now)
+    else:
+        horizon = absolute_session_seconds()
+    return max(exp_left, horizon, 1)
 
 
 def session_deadline(issued_at: float) -> int:
@@ -497,12 +520,23 @@ async def record_renewal(
     )
 
 
-async def end_session(user_id: uuid.UUID, jti: str, expires_in: int) -> None:
+async def end_session(user_id: uuid.UUID, jti: str, expires_in: int) -> bool:
     """Drop a single JTI from the user's active-session set AND add it to
-    the blocklist. Used by the logout endpoint.
+    the blocklist. Used by the logout endpoints.
+
+    True only when THIS call ended the session: False when the JTI was
+    already blocklisted (an earlier sign-out, or a revocation the client is
+    replaying its refused token after). The claim is one atomic `SET NX`, so
+    of two sign-outs racing on one token exactly one sees True; the caller
+    records the sign-out only then (decisions §786). An entry that was already
+    there is still re-armed to `expires_in`, as before, so a replay never
+    leaves the token blocklisted for less time than a first sign-out would.
     """
-    await block_token(jti, expires_in)
+    claimed = await claim_token_block(jti, expires_in)
+    if not claimed:
+        await block_token(jti, expires_in)
     await untrack_session(user_id, jti)
+    return claimed
 
 
 async def list_sessions(

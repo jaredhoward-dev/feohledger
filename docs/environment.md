@@ -72,6 +72,7 @@ unchanged.
 |----------|---------|-------------|
 | `E2E_WEB_ORIGIN` | `http://localhost:7777` | Origin the SvelteKit app is served on, **without** a tenant subdomain. Everything else is derived from it — the per-tenant origins (`http://<slug>.localhost:7777`), the post-login landing pattern, and the `--port` the Playwright `webServer` block hands `vite dev` / `vite preview`. |
 | `PUBLIC_API_URL` | `http://localhost:8000` | Backend origin. Same variable the app reads (above): one value configures the build under test and the specs that call the API directly. |
+| `E2E_DATABASE_URL` | `FEOH_DATABASE_URL`, else `postgresql://postgres:postgres@localhost:5432/feohledger` | Postgres the suite's own `psql` fixtures connect to (setup, teardown, the migration preflight). Host, port, role and password come from it, its path is the control-plane database, and tenant databases are `<FEOH_TENANT_DB_PREFIX><slug>` on the same server. Falls back to the backend's own `FEOH_DATABASE_URL` (a `+asyncpg` driver suffix is ignored), so pointing the backend under test at a private database points the fixtures there too. |
 | `E2E_TENANT_OFFSET` | `0` | Fixed offset added to every worker's `e2e<N>` tenant index, so two independent runs don't collide on `e2e1`. |
 | `E2E_TENANT_COUNT` / `FEOH_E2E_TENANT_COUNT` | `4` | How many `e2e<N>` tenants the seed provisioned; the worker→tenant map wraps modulo this. |
 | `PLAYWRIGHT_WORKERS` | `4` (CI: `1`) | Worker count. |
@@ -299,6 +300,29 @@ FEOH_MIGRATE_TENANT=feoh_acme alembic upgrade head
 ```
 
 When unset, Alembic targets the control-plane database.
+
+Every run, control plane and tenant (so every deploy's `deploy_migrate.sh`
+step), opens its one transaction with `SET lock_timeout` and
+`SET statement_timeout`, and sets them back after each revision
+(`app/migration_timeouts.py`, `docs/decisions.md` §795):
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `FEOH_MIGRATION_LOCK_TIMEOUT` | `10s` | Longest a migration statement waits for a lock. Short on purpose: a deploy migrates while the previous release serves, and a DDL statement queued behind a long transaction queues every later query on its table behind itself. A timed-out run rolls back whole; run it again |
+| `FEOH_MIGRATION_STATEMENT_TIMEOUT` | `30min` | Longest any one migration statement runs. Sized for the plain `CREATE INDEX` builds and backfills the revisions do; it stops only a runaway |
+
+Both take a Postgres duration: a whole number with an optional unit (`us`,
+`ms`, `s`, `min`, `h`, `d`); a bare number is milliseconds, `0` means no limit.
+Anything else is refused by the migration run itself, before it connects or
+sends any SQL, with an error naming the variable, since the value is written
+into the `SET`. The API and the Lambda workers never read these two, so a bad
+value does not stop them booting.
+To lengthen one for a single run, set the variable on that run's command
+(`deploy/README.md` § Migrations run under the old code shows the deploy's
+step run once by hand). A revision that always needs longer calls
+`override_session_timeouts(statement_timeout="2h")` first in its `upgrade()`,
+with the reason in its docstring; it lasts for that revision only
+(`backend/docs/database.md` § Migration safety checks).
 
 ## Feature flags, adapters and background sweeps (annotated)
 

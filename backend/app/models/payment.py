@@ -132,6 +132,15 @@ class Payment(Base, EntityMixin, TimestampMixin):
             text("created_at DESC"),
             text("id DESC"),
         ),
+        # The History tab's default order, `sort=date` (decisions §777): a
+        # `completed` payment's paid day, else its created day — the CASE in
+        # `api/payments.PAYMENT_SORTABLE_COLUMNS["date"]`, which Postgres can
+        # only serve from an index on the identical expression. Migration 0180.
+        Index(
+            "ix_payments_date_id",
+            text("(CASE WHEN status = 'completed' THEN completed_at ELSE created_at END) DESC"),
+            text("id DESC"),
+        ),
         # Corridor analytics / the international-rail reads. Partial because a
         # domestic payment leaves `corridor` NULL and those are the majority.
         # Migration 0017's; declared here so `create_all` builds it too.

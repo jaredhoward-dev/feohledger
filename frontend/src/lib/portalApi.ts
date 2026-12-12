@@ -4,9 +4,12 @@
  * localStorage (opening both in the same browser would otherwise clobber one).
  */
 import { localizedApiError, oversizeUploadRefusal } from '#lib/api.ts';
+import { createSignInBounce, isSignInRequest } from '#lib/api/signInBounce.ts';
 import type { ActionRefusal } from '#lib/api/actionVerdicts.ts';
 import { portalAcceptanceRefusal } from '#lib/api/acceptanceRefusal.ts';
 import { apiErrorCode } from '#lib/utils/apiError.ts';
+import { portalLoginPath } from '#lib/utils/postLoginRedirect.ts';
+import { clockOffsetFor } from '#lib/utils/sessionClock.ts';
 import { getApiBase, getTenantSlug } from '#lib/tenant.ts';
 import { storageGet, storageRemove, storageSet } from '#lib/utils/safeStorage.ts';
 
@@ -14,7 +17,13 @@ import { storageGet, storageRemove, storageSet } from '#lib/utils/safeStorage.ts
 // `#lib/api.ts`. The supplier portal is served from the SAME hosts as the AP
 // app (including a tenant's vanity custom domain), so it must resolve its API
 // origin through the same owner rather than keeping a second spelling.
-const TOKEN_KEY = 'portal_auth_token';
+export const PORTAL_TOKEN_KEY = 'portal_auth_token';
+const TOKEN_KEY = PORTAL_TOKEN_KEY;
+/** The portal twin of `#lib/api.ts`'s `auth_token_clock`: local minus server
+ *  seconds measured as the stored token arrived, so the portal's session
+ *  keeper (`stores/portalSessionKeeper.svelte.ts`, decisions §780) times its
+ *  renewals and warnings on this machine's clock. */
+const TOKEN_CLOCK_KEY = 'portal_auth_token_clock';
 
 // Guarded like `#lib/api.ts`'s: blocked site storage reads as signed out
 // rather than throwing out of the portal layout's boot (decisions §514).
@@ -22,16 +31,73 @@ function getToken(): string | null {
 	return storageGet(TOKEN_KEY);
 }
 
+/** The stored supplier token, or `null` — for the session keeper only. */
+export function getPortalToken(): string | null {
+	return getToken();
+}
+
 export function setPortalToken(token: string) {
 	storageSet(TOKEN_KEY, token);
+	storageSet(TOKEN_CLOCK_KEY, String(clockOffsetFor(token, Date.now())));
 }
 
 export function clearPortalToken() {
 	storageRemove(TOKEN_KEY);
+	storageRemove(TOKEN_CLOCK_KEY);
+}
+
+/** Seconds the local clock runs ahead of the server's (0 when unknown). */
+export function getPortalTokenClockOffset(): number {
+	const raw = Number(storageGet(TOKEN_CLOCK_KEY));
+	return Number.isFinite(raw) ? raw : 0;
 }
 
 export function hasPortalToken(): boolean {
 	return !!getToken();
+}
+
+/** The bounce to `/portal/login`: client-side, once per ended session, never
+ *  once the page is `/portal/login` itself — the employee client's mechanism
+ *  (`api/signInBounce.ts`, decisions §782, §783). Also the portal session
+ *  keeper's own expiry (`portalSessionKeeper.svelte.ts`, §785). */
+export const bounceToPortalLogin = createSignInBounce('/portal/login');
+
+/**
+ * The requests that sign a supplier in: the password POST and its MFA steps.
+ * A 401 from one of them is about the credentials it carried (a wrong
+ * password, a stale challenge), not the stored session, so it never ends a
+ * session even when a stale token rode along (`isSignInRequest`).
+ */
+export const PORTAL_SIGN_IN_ENDPOINTS = [
+	'/api/portal/auth/login',
+	'/api/portal/auth/mfa/challenge',
+	'/api/portal/auth/mfa/challenge/email'
+] as const;
+
+/**
+ * End a supplier session the server refused (a 401 on a request that carried
+ * the token): forget the token and go to `/portal/login`, with `?next=` naming
+ * the portal page and query the supplier was on, so signing in again returns
+ * them there (`utils/postLoginRedirect.ts::portalLoginPath` — portal pages
+ * only, validated again by the sign-in that follows it). A client-side `goto`,
+ * so a background call's 401 cannot abort a navigation already in flight
+ * (`api/signInBounce.ts`). Signing the supplier out of the portal's state is
+ * the portal layout's job once `/portal/login` shows
+ * (`portalAuth.forgetEndedSession`). The caller then throws an `ApiError` with
+ * status 401, as `#lib/api.ts` does for an employee, so the portal session
+ * keeper reads the failure as "session already over" rather than a renewal it
+ * should retry (decisions §782).
+ */
+function endPortalSession(): void {
+	clearPortalToken();
+	if (typeof window === 'undefined') return;
+	bounceToPortalLogin(portalLoginPath(window.location.pathname + window.location.search));
+}
+
+/** Whether a 401 on `path`, sent with or without `token`, means the stored
+ *  supplier session is over. */
+function sessionEnded(token: string | null, path: string): boolean {
+	return !!token && !isSignInRequest(path, PORTAL_SIGN_IN_ENDPOINTS);
 }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -48,17 +114,15 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
 	const res = await fetch(`${getApiBase()}${path}`, { ...init, headers });
 
 	if (res.status === 401) {
-		// Only treat a 401 as a session expiry — clear the token and bounce to
-		// the portal login — when we actually sent one. A 401 on an
-		// unauthenticated request (the login POST with bad credentials) must
-		// surface to the caller so the login page can render the error, not
-		// silently full-page-reload it away.
-		if (token) {
-			clearPortalToken();
-			if (typeof window !== 'undefined') window.location.href = '/portal/login';
-			throw new Error('Unauthorized');
-		}
 		const body = await res.json().catch(() => ({}));
+		// Only a 401 on a request that CARRIED a token is a session expiry,
+		// and never one on a sign-in request: a wrong password at the login
+		// POST (a stale token may still ride along) must surface to the caller
+		// so the login page can render the error, not bounce it away.
+		if (sessionEnded(token, path)) {
+			endPortalSession();
+			throw await localizedApiError(body, 'Unauthorized', 401);
+		}
 		throw await localizedApiError(body, 'Invalid credentials', res.status);
 	}
 
@@ -85,10 +149,10 @@ async function download(path: string): Promise<Blob> {
 	if (tenant) headers['X-Tenant-Slug'] = tenant;
 
 	const res = await fetch(`${getApiBase()}${path}`, { headers });
-	if (res.status === 401 && token) {
-		clearPortalToken();
-		if (typeof window !== 'undefined') window.location.href = '/portal/login';
-		throw new Error('Unauthorized');
+	if (res.status === 401 && sessionEnded(token, path)) {
+		const body = await res.json().catch(() => ({}));
+		endPortalSession();
+		throw await localizedApiError(body, 'Unauthorized', 401);
 	}
 	if (!res.ok) {
 		const body = await res.json().catch(() => ({}));

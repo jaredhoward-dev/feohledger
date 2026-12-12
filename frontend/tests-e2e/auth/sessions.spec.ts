@@ -1,11 +1,4 @@
-import {
-	API_BASE,
-	authedTenantHeaders,
-	expect,
-	parkOutsideApp,
-	signInAndWait,
-	test
-} from '../fixtures/helpers';
+import { API_BASE, authedTenantHeaders, expect, signInAndWait, test } from '../fixtures/helpers';
 
 // Start unauthenticated — same treatment as signout.spec.ts, and for the same
 // reason, only more so. This spec REVOKES sessions, so any JWT it touches is
@@ -75,10 +68,6 @@ test.describe('signed-in devices', () => {
 			// dead" (expired token, cap eviction, or a stale fixture).
 			await page.goto('/invoices');
 			await expect(page).toHaveURL(/\/invoices$/);
-			// Then off the app, so A runs no code once its session is revoked: a live
-			// page would 401 on its own and race the goto below to /login
-			// (`parkOutsideApp`).
-			await parkOutsideApp(page);
 
 			// --- Revoke everything except B. Armed two-click, per the panel. ---
 			const revokeOthers = panel.getByRole('button', { name: 'Sign out other sessions in this workspace' });
@@ -97,10 +86,10 @@ test.describe('signed-in devices', () => {
 			// --- The point of the whole feature: A's token is now dead. ---
 			// Its next authenticated request 401s, which clears the token and
 			// bounces it to /login, carrying the page it was on as `next` so a
-			// fresh sign-in returns there (`api.ts::endSessionIfRejected`).
-			// `commit`, not `load`: the 401 makes api.ts hard-navigate to /login, which
-			// aborts this document's load when it wins the race against the load event.
-			await page.goto('/invoices', { waitUntil: 'commit' });
+			// fresh sign-in returns there (`api.ts::endSessionIfRejected`). A's own
+			// polling may 401 first; either bounce is a client-side `goto`, so neither
+			// aborts this navigation (decisions §783).
+			await page.goto('/invoices');
 			await page.waitForURL(
 				(url) => url.pathname === '/login' && url.searchParams.get('next') === '/invoices',
 				{ timeout: 15_000 }

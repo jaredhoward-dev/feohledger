@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**172 open: 133 (c) · 13 (a) · 26 (b)** — re-derived from the file, never carried
+**158 open: 119 (c) · 13 (a) · 26 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -360,6 +360,38 @@ mirrors routed before it following as migration 0100 (§198). A standing note
 nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
+
+### Surfaced by the round of 2026-12-12 (PR #869)
+
+- [ ] **(c) The billing-drift thresholds have no settings panel.** The
+      Fraud Detection panel now switches each billing-drift check on and
+      off and sets the late-fee grace days (§686), but the thresholds in
+      `settings.enrichment` (how large a fee increase or a new charge must
+      be to warn) are still set only through the API. **Durable fix:** a
+      thresholds group beside the switches, through the same audited
+      `PATCH /api/organization` writer, with the defaults shown.
+      **Trigger:** the first admin who asks to tune a billing-drift
+      warning, or the next change to that panel.
+
+- [ ] **(c) fake-erp's `POST /__reset` wipes every QuickBooks grant.**
+      The customer journey now connects under a realm of its own, so its
+      realm no longer collides with other specs, but an ERP spec that
+      calls `/__reset` while a journey runs still revokes the journey's
+      tokens, and its next QuickBooks call fails. **Durable fix:** a
+      reset scoped to the caller's realm (or to everything but a named
+      realm), with the shared ERP specs passing theirs. **Trigger:** the
+      first journey failure in CI that a QuickBooks 401 explains, or the
+      next change to fake-erp.
+
+- [ ] **(c) Counsel: confirm the basis for withholding AP's fraud-control
+      notes from a supplier's DSAR export.** §794 withholds the bank-change
+      review note and a manual payment-block reason under GDPR Art.
+      23(1)(d) (in the UK, DPA 2018 Sch. 2 para 2). That reading is ours,
+      not counsel's, and the restriction is not absolute. **Durable fix:**
+      counsel confirms the basis (or names the right one) for each market
+      we serve, and `backend/docs/privacy.md` § Internal fraud-control
+      notes records their answer. **Trigger:** the first supplier DSAR in
+      production, or the next counsel review of the privacy pages.
 
 ### Surfaced by multi-workspace membership, phases 4 and 5 (2026-12-10, #614, PR #864, decisions §717–§752)
 
@@ -535,25 +567,6 @@ nobody re-reads outlives the thing it describes.
       `backend/docs/privacy.md` and `docs/ropa.md`. **Trigger:** the first
       erasure or access request from an employee subject, or the next
       `/audit:account-deletion-completeness` pass.
-- [ ] **(c) A forced sign-out writes a second `auth.logout` row.** The phone
-      now replays the refused token to `POST /api/auth/logout` after a 401
-      so its push device is removed (§752). Logout accepts a revoked but
-      unexpired token and writes its audit row again, so a session an admin
-      revoked shows two sign-outs. No state is wrong. **Durable fix:** skip
-      the `auth.logout` row when the token's `jti` is already blocklisted,
-      keeping the device removal. **Trigger:** the first auditor question
-      about a doubled sign-out, or the next change to `logout`.
-- [ ] **(c) The end-to-end helpers hardcode the database port.**
-      `frontend/tests-e2e` helpers call `psql -p 5432 -d feohledger`, so the
-      documented way to run a second stack against its own
-      `FEOH_DATABASE_URL` only works with a shim on `PATH` that rewrites the
-      port. Found running #864's specs against a private Postgres, which was
-      needed because the shared dev database was behind the branch's
-      migration. **Durable fix:** derive host, port and database name in
-      `tests-e2e/fixtures/env.ts` from one variable, as the web and API
-      origins already are, and have every helper read them from there.
-      **Trigger:** the next branch that adds a migration and runs Playwright
-      from a worktree.
 - [ ] **(c) Paths #864 left without a test of their own.** Each was read
       and reasoned, none is known to be wrong. Backend: the under-lock race
       refusal of the account erasure (409 with empty `blockers`);
@@ -800,8 +813,11 @@ production, were fixed in #856 (decisions §710).
 
 ### Surfaced by the portal-login deactivation (2026-12-09, decisions §715)
 
-- [ ] **(c) The gated web bundle total has about 2.4 KB left.** Measured
-      locally on #864 after `main` (#865) was merged in: 489,106 bytes of
+- [ ] **(c) The gated web bundle total has about 1 KB left.** It went
+      red on PR #869 (481 KB) when the Fraud Detection panel gained its
+      billing-drift group; that panel became a lazy chunk like Branding,
+      leaving 479 KB of 480 (shell 207, heaviest route now /payments 72).
+      Earlier measure, on #864 after `main` (#865) was merged in: 489,106 bytes of
       the 491,520 (`MAX_TOTAL_KB` 480 in
       `.github/workflows/web-bundle-budget.yml`): shell 205 KB, heaviest
       route 76 /payments, then /organization 72, the new `workspaces` slice
@@ -992,33 +1008,6 @@ and that is the bug to chase, not the assertion.
       bills in review, kept out of the AP-balance reconciliation, rather than
       widening the population both figures share. **Trigger:** an operator
       decision that an owner wants pre-approval exposure on the dashboard.
-### Surfaced by session renewal (2026-12-05, issue #808, decisions §681)
-
-- [ ] **(c) Supplier-portal sessions still end hard at 30 minutes.** Employee
-      sessions renew while their user works; portal tokens (`typ=vendor`) are
-      not renewable, so a supplier filling a long submission is signed out
-      mid-form (the portal's own 401 handling returns them to its sign-in
-      page). **Durable fix:** a `POST /api/portal/auth/session/renew` on the
-      same `session_management.renewable_session` / `record_renewal` helpers
-      (the portal already tracks its sessions in the same keyspace), a vendor
-      token carrying `sxp` / `rat`, the same no-more-than-a-sign-in rule (a
-      password-only session once the vendor user has a factor), and the
-      session keeper mounted in `/portal/+layout.svelte` against
-      `portalApi.ts`'s token. **Trigger:** a supplier reports losing a
-      submission, or the first tenant whose suppliers key invoices by hand in
-      the portal.
-- [ ] **(c) The mobile app does not renew its session.** Its tokens gain `sxp`
-      / `rat` but it never calls `POST /api/auth/session/renew`, so a phone
-      session still ends 30 minutes after sign-in and the next request's 401
-      sends the user back to sign-in (cached data is torn down, nothing
-      half-entered is kept). **Durable fix:** `ApiClient` renews after a
-      request made while the app is in the foreground once the token is five
-      minutes old, stores the new token through `setToken`, and a resume from
-      the background past `exp` goes straight to sign-in; the 403
-      `session_renewal_refused` leaves the token to expire. **Trigger:** the
-      first mobile release after this merges, or a report of a phone session
-      ending mid-task.
-
 ### The published legal set has loose ends
 
 - [ ] **The sub-processor notice has no privacy / DPO contact to reach.**
@@ -2063,17 +2052,6 @@ the runbook, no acceptance record on signup).
       refusal localised.
       **Trigger:** the product call on whether a report is single-entity, or
       the first customer whose reimbursement run splits by entity.
-- [ ] **(c) Deleting an expense leaves its receipt in object storage.** Since
-      §652 every replaced receipt is kept on purpose (it may be what a reviewer
-      saw) and the DSAR export lists kept receipts, a deleted line's included,
-      from their audit rows. What no path does is ever remove one: a deleted
-      expense's receipts stay until a retention sweep that does not exist for
-      them yet. **Durable fix:** a retention horizon for expense receipts set
-      with the CISO (from the report's reimbursement, or the line's deletion),
-      then a sweep that queues the line's upload folders, and legacy four-part
-      keys as single objects, on the `pending_object_deletions` outbox (§592),
-      with `backend/docs/privacy.md`'s retention schedule naming it.
-      **Trigger:** that decision, or a storage-limitation question.
 - [ ] **(c) A merged duplicate's pending bank-change request does not record
       which vendor it was raised for.** `vendor_merge` moves a duplicate's
       pending requests onto the canonical vendor (refusing, since §648, when
@@ -2204,11 +2182,6 @@ the runbook, no acceptance record on signup).
       Slack" flow (per-user Slack id, unlinked on deactivation and erasure)
       and a Bot Framework app with JWT validation for Teams; only then can
       chat buttons decide. **Trigger:** a customer asking for chat approvals.
-- [ ] **(c) A supplier's DSAR export still includes the internal review
-      note.** `privacy_export._change_request_entry` exports `review_note`;
-      §671 keeps it out of every other supplier surface. **Durable fix:** a
-      GDPR Art. 15(4) call (CISO / Security Analyst) on withholding it where
-      disclosure would harm fraud prevention. **Trigger:** that decision.
 - [ ] **(c) The default rail prefers ACH over a card the vendor accepts.**
       `payee_rails` picks ACH, wire, virtual card, check in that order (§675).
       **Durable fix:** a product call on preferring the card (rebates), and a
@@ -2235,22 +2208,7 @@ the runbook, no acceptance record on signup).
       per-payment write-back outcome (written, or not needed and why) from
       `write_back_payment` and the skip paths in `_sync_one_leg`, then count
       that. **Trigger:** an operator asking which run legs reached the ERP.
-- [ ] **(c) `payment_run_no_remittance` isn't in the web refusal registry.**
-      The run-remittance 409 shows the server's English sentence. **Durable
-      fix:** map it in `codedRefusals.ts` with copy in all six locales.
-      **Trigger:** the next payments refusal change.
-
 ### Surfaced by the #797 re-check (2026-12-06, PR #824)
-
-- [ ] **(c) Payment History shows when a payment was created, not when it was
-      paid.** The column is labelled "Created" and reads `Payment.created_at`
-      (`frontend/src/routes/payments/+page.svelte`, History tab); a firm
-      reconciling against its bank or QuickBooks needs the paid date, which
-      no `Payment` column records today. **Durable fix:** a paid / settled
-      timestamp written where the rail confirms settlement (the settlement
-      and reconciler paths), served on the history list and shown beside
-      "Created", with a migration and money-path review. **Trigger:** the
-      next payments-history change, or a customer reconciling by paid date.
 
 ### Surfaced by issue #787 (2026-12-01, decisions §638)
 
@@ -2264,52 +2222,11 @@ the runbook, no acceptance record on signup).
 
 ### Surfaced by round 66 (2026-12-05, round PR #811, decisions §683–§691)
 
-- [ ] **(c) Expense approvals reuse the invoice refusal code.** Expense report
-      and pre-approval decisions answer `approval_segregation`, so web and
-      mobile tell the refused approver "You created or changed this
-      invoice…". **Durable fix:** their own codes (as
-      `requisition_approval_segregation` has), with copy in every web and
-      mobile locale and the backend tests moved. **Trigger:** the next
-      expense approval change.
-- [ ] **(c) No migration session sets `lock_timeout` or `statement_timeout`.**
-      That is why squawk's timeout rules are excluded in `backend/.squawk.toml`
-      (§685). **Durable fix:** set both in `alembic/env.py` or
-      `deploy_migrate.sh`, sized against the largest tenant table, then
-      re-enable the rules. **Trigger:** the first migration that rewrites a
-      large table, or the next deploy-script change.
-- [ ] **(c) Mobile shows `submitted` and `voided` payments as "Pending".**
-      The same fallback the compliance hold had before §690. **Durable fix:**
-      two labels in every ARB. **Trigger:** the next mobile payments change.
-- [ ] **(c) The mobile edit-roles sheet can save a user with no roles.** The
-      create path refuses zero roles; whether the update path does is
-      unconfirmed. **Durable fix:** confirm the server refuses an empty role
-      list on update (add the refusal if not), then disable Save on mobile.
-      **Trigger:** the next user-management change.
-- [ ] **(c) The Fraud rules panel has no controls for the billing-drift
-      switches.** `new_charge_line_enabled`, `fee_increase_enabled`,
-      `late_fee_on_time_enabled`, `late_fee_grace_days` and
-      `charge_not_in_contract_enabled` (§686) are settable only through
-      `PATCH /api/organization`; the panel keeps them on save. **Durable
-      fix:** controls in the panel, every locale. **Trigger:** a tenant asking
-      to tune them, or the next fraud-rules panel change.
-- [ ] **(c) Queue rows with no recorded currency get no currency chip.** They
-      count toward "All", but `/queue?currency=` cannot select a null currency
-      (§691). **Durable fix:** a "no currency" filter value on the endpoint
-      and a chip. **Trigger:** a tenant with such rows.
-- [ ] **(c) Payment-run emails still say "Open payment runs".** The link now
-      opens the run (§691). **Durable fix:** "Open payment run" in every email
-      locale. **Trigger:** the next run email change.
 - [ ] **(c) The `/api/v1/invoices` `page` maximum (2026-12-03) was a breaking
       change inside v1.** `public-api-diff` (§685) would now catch it; nothing
       announced it. **Durable fix:** a public changelog entry, or an operator
       call that the bound stays unannounced. **Trigger:** the next public API
       changelog edit.
-- [ ] **(c) Price variance reads a missing currency as USD.**
-      `vendor_enrichment._currency_of` defaults a currency-less invoice to
-      `USD`, the substitution §160 and §196 forbid; the billing-drift checks
-      fail closed instead (§686). **Durable fix:** compare nothing when either
-      side has no currency, as `billing_drift` does, with a test.
-      **Trigger:** now; next change to price variance at the latest.
 - [ ] **(c) Billing-drift findings have no exception-queue label.** #803's
       "Done when" asks for one; §686 keeps them as warnings that route an
       invoice to a person instead. **Durable fix:** a non-blocking
@@ -2320,13 +2237,6 @@ the runbook, no acceptance record on signup).
       variance, new charge lines and fee increases only. **Durable fix:** two
       rows worded to `billing_drift_terms.py`, with limits. **Trigger:** before
       any marketing copy names them.
-- [ ] **(c) The invoice modal's Save is clickable before the edit verdict
-      arrives.** Money fields stay disabled (fail closed) until the server's
-      `edit_financials` verdict lands, and a Save in that window sends a PATCH
-      without `amount`. Nothing is lost (nobody can type into a disabled
-      field), but the button reads as ready. **Durable fix:** disable Save, or
-      show it as loading, until the verdict arrives. **Trigger:** the next
-      invoice-modal change.
 - [ ] **(c) A workspace admin's edit of a member's name and address
       follows a rule that depends on the member's other workspaces.** §703
       and §762: the name is editable unless another workspace has the person

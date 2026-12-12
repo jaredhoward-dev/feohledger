@@ -322,7 +322,7 @@ test.describe('/erp xero adapter against fake-erp', () => {
 			await expect(anchor).toHaveAttribute('href', link);
 			await expect(anchor).toHaveAttribute('target', '_blank');
 			await expect(anchor).toHaveAccessibleName(
-				`${bill.InvoiceID} (opens the bill in the ERP in a new tab)`
+				`${bill.InvoiceID} (opens the bill in the accounting system in a new tab)`
 			);
 		} finally {
 			await deleteInvoice(page, inv.id);

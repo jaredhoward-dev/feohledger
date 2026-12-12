@@ -436,7 +436,7 @@ async def test_the_orphaned_void_row_says_only_what_the_erp_confirmed(realdb, vo
     assert orphaned.description_code == code
     assert "void the bill again" not in orphaned.description
     if void_raises is not None:
-        assert orphaned.description.startswith("Your ERP may have voided this bill")
+        assert orphaned.description.startswith("Your accounting system may have voided this bill")
         assert "reports this bill voided" not in orphaned.description
 
 
@@ -455,7 +455,7 @@ def _assert_outcome_unknown_sentence(row) -> None:
     it, and the bill may still stand (`erp_void_outcome_unknown`)."""
     # The test tenant's ERP has no product name, so the `_unnamed` twin.
     assert row.description_code == "exception.erp_void_outcome_unknown_unnamed"
-    assert row.description.startswith("Your ERP may have voided this bill")
+    assert row.description.startswith("Your accounting system may have voided this bill")
     assert "reports this bill voided" not in row.description
 
 

@@ -197,6 +197,68 @@
 						</span>
 					</span>
 				</label>
+
+				<!-- Vendor billing drift (issue #803, decisions §686): four warnings
+				     read against the vendor's own approved history, its payments
+				     and the linked contract. Warnings only, never a hold: a finding
+				     sends the invoice to a person instead of an unattended approval. -->
+				<div class="rule-group" data-testid="fraud-billing-drift">
+					<h3>{m('org.fraud.billingDrift')}</h3>
+					<p class="rule-hint">{m('org.fraud.billingDriftHint')}</p>
+				</div>
+
+				<label class="switch-row">
+					<input type="checkbox" bind:checked={fraud.new_charge_line_enabled} />
+					<span>
+						<strong>{m('org.fraud.newChargeLine')}</strong>
+						<span class="rule-hint">
+							{m('org.fraud.newChargeLineHint')}
+						</span>
+					</span>
+				</label>
+
+				<label class="switch-row">
+					<input type="checkbox" bind:checked={fraud.fee_increase_enabled} />
+					<span>
+						<strong>{m('org.fraud.feeIncrease')}</strong>
+						<span class="rule-hint">
+							{m('org.fraud.feeIncreaseHint')}
+						</span>
+					</span>
+				</label>
+
+				<label class="switch-row">
+					<input type="checkbox" bind:checked={fraud.late_fee_on_time_enabled} />
+					<span>
+						<strong>{m('org.fraud.lateFeeOnTime')}</strong>
+						<span class="rule-hint">
+							{m('org.fraud.lateFeeOnTimeHint')}
+						</span>
+					</span>
+				</label>
+				<div class="threshold-row">
+					<label>
+						<span>{m('org.fraud.lateFeeGraceDays')}</span>
+						<input
+							type="number"
+							min="0"
+							max="90"
+							step="1"
+							bind:value={fraud.late_fee_grace_days}
+							disabled={!fraud.late_fee_on_time_enabled}
+						/>
+					</label>
+				</div>
+
+				<label class="switch-row">
+					<input type="checkbox" bind:checked={fraud.charge_not_in_contract_enabled} />
+					<span>
+						<strong>{m('org.fraud.chargeNotInContract')}</strong>
+						<span class="rule-hint">
+							{m('org.fraud.chargeNotInContractHint')}
+						</span>
+					</span>
+				</label>
 			</div>
 
 			<div class="section-footer">
@@ -373,6 +435,23 @@
 		font-size: 0.8rem;
 		color: var(--text-muted);
 		font-weight: 400;
+	}
+
+	/* A titled group of rules: a sub-heading over the switches below it. */
+	.rule-group {
+		margin-top: 6px;
+		padding-top: 14px;
+		border-top: 1px solid var(--border);
+	}
+
+	.rule-group h3 {
+		font-size: 0.9rem;
+		font-weight: 600;
+		margin: 0;
+	}
+
+	.rule-group p {
+		margin-bottom: 0;
 	}
 
 	.threshold-row {

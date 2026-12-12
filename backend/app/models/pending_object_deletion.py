@@ -6,7 +6,10 @@ which no database transaction can reach. So the delete transaction writes one
 row here per folder the invoice owned (``{org}/{invoice}/`` and
 ``{org}/chat/{invoice}/``), and the objects are removed only after that
 transaction commits — by a ``post_commit`` job straight away, and by the
-retention sweep for anything that job could not finish. A row leaves this table
+retention sweep for anything that job could not finish. Deleting an expense line
+that was never submitted queues its receipt folder ``{org}/expenses/{expense}/``
+the same way (§793). A
+row leaves this table
 only when its folder has been emptied, so a storage outage, a crashed worker or
 a restart between the commit and the delete leaves a durable to-do, never a
 silently orphaned document.
@@ -27,9 +30,11 @@ from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, TenantMixin
 
-#: The only owner kind today. A column rather than an assumption so a later
-#: owner (a deleted contract, say) joins the same outbox instead of a second one.
+#: The owner kinds. A column rather than an assumption so a later owner (a
+#: deleted contract, say) joins the same outbox instead of a second one.
 OWNER_INVOICE = "invoice"
+#: A deleted expense line's receipt folder, every upload in it (decisions §793).
+OWNER_EXPENSE = "expense"
 
 
 class PendingObjectDeletion(TenantMixin, Base):

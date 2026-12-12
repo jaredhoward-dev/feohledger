@@ -159,6 +159,13 @@ export interface FraudRules {
 	stat_anomaly_sigma: number;
 	stat_anomaly_min_history: number;
 	personal_email_domains: string[];
+	// Vendor billing drift (issue #803, decisions §686): warnings only.
+	new_charge_line_enabled: boolean;
+	fee_increase_enabled: boolean;
+	late_fee_on_time_enabled: boolean;
+	/** Days past the due date a payment still counts as on time. */
+	late_fee_grace_days: number;
+	charge_not_in_contract_enabled: boolean;
 }
 
 /**

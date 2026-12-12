@@ -11,6 +11,8 @@ import { interpolate } from '#lib/i18n/interpolate.ts';
 // cannot state. The REAL `api.ts` is driven with its SvelteKit-only seams
 // replaced (the `cardGenerate.test.ts` arrangement), with German as the
 // reader's language.
+// `api.ts` bounces an ended session with SvelteKit's `goto` (decisions §783).
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('#lib/tenant.ts', () => ({
 	getApiBase: () => 'http://api.test',
 	getTenantSlug: () => 'acme'

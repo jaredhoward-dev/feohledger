@@ -11,7 +11,7 @@ import { expect, test } from '../fixtures/helpers';
  * the modal's `status=` silently overwrote the chip's).
  *
  * Seed (`seed_tenant`) gives every e2e tenant invoices in new, pending,
- * ready_for_review, approved, posted_in_erp — so `Posted in ERP` is a real
+ * ready_for_review, approved, posted_in_erp — so `Posted in accounting system` is a real
  * modal-only status with rows behind it.
  */
 
@@ -29,9 +29,9 @@ test.describe('/invoices advanced status filter', () => {
 		// their rework queue (the seed tenant runs an approval step).
 		await expect(page.locator('.filter-chip', { hasText: /^Extracting\s/ })).toBeVisible();
 		await expect(page.locator('.filter-chip', { hasText: /^Rejected\s/ })).toBeVisible();
-		// Posted in ERP lives in the modal, not inline — even though the seed has
+		// Posted in accounting system lives in the modal, not inline — even though the seed has
 		// invoices in that state.
-		await expect(page.locator('.filter-chip', { hasText: /^Posted in ERP/ })).toHaveCount(0);
+		await expect(page.locator('.filter-chip', { hasText: /^Posted in accounting system/ })).toHaveCount(0);
 	});
 
 	test('a modal-only status filters the table and surfaces as an active chip', async ({ page }) => {
@@ -42,12 +42,12 @@ test.describe('/invoices advanced status filter', () => {
 		const filtered = page.waitForResponse(
 			(res) => res.url().includes('/api/invoices') && res.url().includes('status=posted_in_erp')
 		);
-		await modal.locator('.status-chip', { hasText: /^Posted in ERP$/ }).click();
+		await modal.locator('.status-chip', { hasText: /^Posted in accounting system$/ }).click();
 		await modal.locator('.btn-apply').click();
 		await filtered;
 
 		// Surfaces as an active inline chip — an active filter is never invisible.
-		const chip = page.locator('.filter-chip', { hasText: /^Posted in ERP/ });
+		const chip = page.locator('.filter-chip', { hasText: /^Posted in accounting system/ });
 		await expect(chip).toBeVisible();
 		await expect(chip).toHaveClass(/active/);
 

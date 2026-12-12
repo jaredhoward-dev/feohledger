@@ -74,6 +74,12 @@ _WRITE_KEYWORDS = (
     "WITH",
 )
 
+#: ``SET`` statements squawk should see too: the session timeouts
+#: ``alembic/env.py`` opens every run with (and a revision's own override). Its
+#: ``require-lock-timeout`` / ``require-statement-timeout`` rules look for them
+#: before a slow statement in the same file (``app/migration_timeouts.py``).
+_TIMEOUT_SETTINGS = ("LOCK_TIMEOUT", "STATEMENT_TIMEOUT")
+
 
 # ── Which revisions the change touches ──────────────────────────────────────
 
@@ -186,13 +192,21 @@ def _alembic(env: dict[str, str], *args: str) -> None:
 
 def lintable(statement: str) -> str | None:
     """The statement as squawk should see it, or None when it is a read (a
-    gate probe, the dialect's start-up queries) or Alembic's own bookkeeping.
+    gate probe, the dialect's start-up queries), Alembic's own bookkeeping, or
+    a ``SET`` of anything but the two session timeouts (which are kept, so
+    squawk's timeout rules see what the run really sets).
     A leading ``-- squawk-ignore <rule>`` line is kept, so a revision can opt
     one statement out of one rule; the statement is classified by its first
     line of SQL."""
     text = statement.strip().rstrip(";").strip()
     code = [ln for ln in text.splitlines() if ln.strip() and not ln.lstrip().startswith("--")]
-    head = code[0].split(None, 1)[0].upper() if code else ""
+    words = code[0].split() if code else []
+    head = words[0].upper() if words else ""
+    if head == "SET":
+        rest = [w.upper() for w in words[1:]]
+        if rest[:1] in (["LOCAL"], ["SESSION"]):
+            rest = rest[1:]
+        return text if rest and rest[0].split("=")[0] in _TIMEOUT_SETTINGS else None
     if head not in _WRITE_KEYWORDS or "alembic_version" in text:
         return None
     return text

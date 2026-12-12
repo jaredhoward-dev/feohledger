@@ -36,8 +36,8 @@
 		theme you picked and nothing else. Everything else the app keeps in your browser is <strong
 			>Web Storage</strong
 		>
-		— <code>localStorage</code> or <code>sessionStorage</code> — not a cookie. There are nine
-		items in total, listed in full in the table below. Six of them exist only to keep you signed
+		— <code>localStorage</code> or <code>sessionStorage</code> — not a cookie. There are twelve
+		items in total, listed in full in the table below. Most of them exist only to keep you signed
 		in or to remember a choice you made (your language, your colour theme, which legal entity you're
 		viewing); none of
 		them exist for advertising, and none of them exist for analytics or tracking, because {OPERATOR.serviceName}
@@ -130,6 +130,17 @@
 						Same as <code>auth_token</code> above — cleared on logout, expiry, or an unauthorized
 						response.
 					</td>
+				</tr>
+				<tr>
+					<td><code>portal_auth_token_clock</code></td>
+					<td>localStorage</td>
+					<td>
+						The supplier portal's copy of <code>auth_token_clock</code>: how far your device's
+						clock differs from ours, measured when your portal token arrived, so the portal can
+						renew your session while you work and warn you before it ends.
+					</td>
+					<td>Strictly necessary</td>
+					<td>Removed together with <code>portal_auth_token</code>.</td>
 				</tr>
 				<tr>
 					<td><code>selected_entity_id:&lt;tenant&gt;</code></td>

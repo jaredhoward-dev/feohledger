@@ -4,6 +4,7 @@ import {
 	postLoginTarget,
 	rememberNextForSso,
 	safeNextPath,
+	portalLoginPath,
 	safePortalNextPath,
 	SSO_NEXT_KEY,
 	takeNextForSso,
@@ -208,8 +209,11 @@ describe('safePortalNextPath', () => {
 			'/PORTAL/LOGIN',
 			'/%70ortal/login',
 			'//evil.example/portal',
+			'/\\evil.example/portal',
+			'/portal\\..\\..\\invoices',
 			'/portal/../invoices',
 			'https://evil.example/portal',
+			'javascript:alert(1)//portal',
 			null
 		]) {
 			expect(safePortalNextPath(raw), String(raw)).toBeNull();
@@ -230,6 +234,30 @@ describe('withPortalNext', () => {
 			expect(withPortalNext('/portal/change-password', raw), String(raw)).toBe(
 				'/portal/change-password'
 			);
+		}
+	});
+});
+
+describe('portalLoginPath', () => {
+	// Where an ended supplier session goes: `portalApi`'s refused-token bounce
+	// and the portal session keeper both build it here (decisions §782).
+	it('returns the supplier to the portal page and query they were on', () => {
+		expect(portalLoginPath('/portal/invoices?status=paid&chat=7')).toBe(
+			`/portal/login?next=${encodeURIComponent('/portal/invoices?status=paid&chat=7')}`
+		);
+	});
+
+	it('drops an open-redirect or non-portal destination instead of carrying it', () => {
+		for (const raw of [
+			'https://evil.example/portal',
+			'//evil.example/portal',
+			'/\\evil.example/portal',
+			'/portal\\..\\invoices',
+			'/invoices',
+			'/portal/login',
+			null
+		]) {
+			expect(portalLoginPath(raw), String(raw)).toBe('/portal/login');
 		}
 	});
 });

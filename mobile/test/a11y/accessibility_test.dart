@@ -443,7 +443,7 @@ void main() {
       ));
 
       await expectLater(tester, meetsGuideline(textContrastGuideline));
-      expect(find.bySemanticsLabel('Status: Pending'), findsOneWidget);
+      expect(find.bySemanticsLabel('Status: Extracting'), findsOneWidget);
       handle.dispose();
     });
 

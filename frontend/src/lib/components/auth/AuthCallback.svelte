@@ -2,7 +2,6 @@
 	import { apiErrorMessage } from '#lib/utils/apiError.ts';
 	import { onMount } from 'svelte';
 	import { page } from '$app/state';
-	import { goto } from '$app/navigation';
 	import AuthCard from '#lib/components/auth/AuthCard.svelte';
 	import Spinner from '#lib/components/ui/Spinner.svelte';
 	import { ApiError, setToken } from '#lib/api.ts';
@@ -88,7 +87,8 @@
 			const resp = await exchange(params);
 			setToken(resp.access_token);
 			await auth.fetchUser();
-			goto(
+			// A fresh document when a session ended here (`auth.openApp`, §783).
+			auth.openApp(
 				resp.must_change_password ? withNext('/change-password', next) : postLoginTarget(next)
 			);
 		} catch (e) {

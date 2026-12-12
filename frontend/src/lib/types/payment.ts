@@ -454,6 +454,14 @@ export interface Payment {
 	card_provider: string | null;
 	card_id: string | null;
 	/**
+	 * For a run's card leg (`method === 'virtual_card'`): whether the vendor's
+	 * charge on its card has CLEARED. The leg is `completed` from the moment
+	 * the card is minted, so its `completed_at` is the issue day, not a paid
+	 * day (`schemas/payment.py::PaymentResponse`, decisions §543, §790).
+	 * `null` on every other rail. Optional so an older backend parses.
+	 */
+	card_charge_settled?: boolean | null;
+	/**
 	 * Set ONLY by `POST /{id}/void` and its card-close retry
 	 * (`schemas/payment.py::PaymentResponse`). `void_card_outcome` is the
 	 * fine-grained provider tag; `void_card_disposition` is the VERDICT the
