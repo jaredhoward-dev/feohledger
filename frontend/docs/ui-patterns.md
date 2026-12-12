@@ -1158,8 +1158,34 @@ Use the shared `<RowAction>` component (`#lib/components/ui/RowAction.svelte`)
 for every per-row button across every grid page. Variants:
 - `default` — neutral border, accent on hover (Edit, Apply, link buttons)
 - `success` — green border + text (Verify)
-- `danger` — neutral by default, red on hover; pass `armed` for the
-  filled-red two-click confirm (Delete, Reject, Void)
+- `danger` — the **quiet** destructive style (decisions §789): no border or
+  fill at rest, muted text, red on hover **and** on keyboard focus (the global
+  `:focus-visible` ring still draws); pass `armed` for the red-tinted
+  two-click confirm (Delete, Reject, Void). A table of rows reads as data
+  until the pointer or the keyboard reaches the control.
+
+**Deletes are a trash icon; everything else keeps its word.** A danger action
+that deletes or removes the row's record (Delete, Remove, Remove from
+workspace) passes `trash`: a 15px inline-SVG trash glyph in a 30×28 target
+(above WCAG 2.5.8's 24×24) at rest, widening to its label ("Confirm", or the
+busy label) once armed — the armed button is exactly the old one, so the
+action column keeps the width §773 sized for de "Bestätigen". An action that
+is NOT a delete (Revoke, Void, Reject, Decline, Detach, Dismiss, Discard,
+Retire, End…) keeps its text label in the quiet style: an icon cannot say
+which of those it is, and they are rarer per row.
+
+**Every per-row danger action is named for its row.** Pass `ariaLabel={m('common.rowActionAria', { action, name })}`
+("Delete for INV-20419", localized per locale) — with `action` switching to
+the confirm label while armed — so a screen-reader user tabbing down the
+table hears which row each button acts on. `trash` makes `ariaLabel` a
+required prop (a type error without it), and `src/lib/rowActionNames.test.ts`
+fails any `variant="danger"` RowAction without an `ariaLabel`, and any one
+whose label is a `.delete` / `.remove` key without `trash`. Its short
+allow-list is the danger buttons that act on the one object a page or dialog
+is about (a dialog's single file, the ERP connection, the bulk bar), where
+the visible label is already unambiguous. In e2e, locate these by the row
+name (`{ name: /^Delete for / }` or the full name), never `'Delete'` with
+`exact: true`.
 
 Renders as `<a>` when given `href`, otherwise `<button>`. Never copy
 the `padding: 4px 12px; ...` recipe inline — use the component.
@@ -1375,7 +1401,7 @@ accessible:
     …
     <td class="actions">
         <!-- no Edit/View button — the row opens the editor. Keep Delete: -->
-        <RowAction variant="danger" armed={…} onclick={…}>Delete</RowAction>
+        <RowAction variant="danger" trash armed={…} ariaLabel={…rowActionAria…} onclick={…}>Delete</RowAction>
     </td>
 </tr>
 ```
