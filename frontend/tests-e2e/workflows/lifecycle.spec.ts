@@ -140,12 +140,33 @@ test.describe('workflow lifecycle', () => {
 		const row = page.locator('table tbody tr', { hasText: name });
 		await expect(row).toBeVisible();
 
+		// Delete is the shared two-click confirm: the first click only arms the
+		// trash button, which renames itself (visible text and accessible name)
+		// to Confirm; nothing is sent until the second click.
+		const deleteRequests: string[] = [];
+		page.on('request', (r) => {
+			if (r.url().includes(`/api/workflows/${newId}`) && r.method() === 'DELETE') {
+				deleteRequests.push(r.url());
+			}
+		});
+		await row.getByRole('button', { name: `Delete for ${name}` }).click();
+		const armed = row.getByRole('button', { name: `Confirm for ${name}` });
+		await expect(armed).toHaveText('Confirm');
+		await expect(armed).toHaveClass(/\barmed\b/);
+		expect(deleteRequests).toEqual([]);
+
+		// A click anywhere else un-arms it, still without deleting.
+		await page.getByRole('heading', { level: 1 }).click();
+		await expect(row.getByRole('button', { name: `Delete for ${name}` })).toBeVisible();
+		expect(deleteRequests).toEqual([]);
+
+		await row.getByRole('button', { name: `Delete for ${name}` }).click();
 		const deleted = page.waitForResponse(
 			(r) =>
 				r.url().includes(`/api/workflows/${newId}`) &&
 				r.request().method() === 'DELETE'
 		);
-		await row.locator('button.row-action.variant-danger').click();
+		await row.getByRole('button', { name: `Confirm for ${name}` }).click();
 		await deleted;
 		await expect(row).toBeHidden({ timeout: 5_000 });
 	});

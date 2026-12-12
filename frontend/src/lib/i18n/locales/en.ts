@@ -4296,6 +4296,7 @@ export const en = {
 	'workflows.builder.webhook.timeout': 'Timeout (seconds)',
 	'workflows.builder.webhook.url': 'Endpoint URL',
 	'workflows.list.action.delete': 'Delete',
+	'workflows.list.action.confirm': 'Confirm',
 	'workflows.list.action.export': 'Export',
 	'workflows.list.action.simulate': 'Simulate',
 	'workflows.list.action.versions': 'Versions',
