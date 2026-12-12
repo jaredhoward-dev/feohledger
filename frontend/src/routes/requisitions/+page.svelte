@@ -519,7 +519,7 @@
 							>{m('requisitions.row.approve')}</RowAction>
 						{/if}
 						{#if isAllowed(r.actions?.reject)}
-							<RowAction variant="danger" onclick={() => doReject(r)} disabled={busyId === r.id}>{m('requisitions.row.reject')}</RowAction>
+							<RowAction variant="danger" onclick={() => doReject(r)} disabled={busyId === r.id} ariaLabel={m('common.rowActionAria', { action: m('requisitions.row.reject'), name: r.requisition_number })}>{m('requisitions.row.reject')}</RowAction>
 						{/if}
 						{#if isAllowed(r.actions?.reopen)}
 							<RowAction
@@ -546,7 +546,7 @@
 						{/if}
 						{#if isAllowed(r.actions?.delete)}
 							<RowAction
-								variant="danger"
+								variant="danger" trash
 								armed={confirmDeleteId === r.id}
 								busy={deletingId === r.id}
 								disabled={busyId === r.id && deletingId !== r.id}

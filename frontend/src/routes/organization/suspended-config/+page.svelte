@@ -199,6 +199,7 @@
 											variant="danger"
 											busy={busyId === item.id && pending?.action === 'discard'}
 											onclick={() => (pending = { item, action: 'discard' })}
+											ariaLabel={m('common.rowActionAria', { action: m('org.suspendedConfig.discard'), name: item.label ?? item.target ?? item.kind })}
 										>
 											{m('org.suspendedConfig.discard')}
 										</RowAction>

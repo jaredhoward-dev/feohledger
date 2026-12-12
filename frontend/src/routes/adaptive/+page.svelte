@@ -506,6 +506,7 @@
 											variant="danger"
 											armed={armedDismissId === s.id}
 											onclick={() => doDismiss(s)}
+											ariaLabel={m('common.rowActionAria', { action: armedDismissId === s.id ? m('adaptive.suggestions.confirm') : m('adaptive.suggestions.dismiss'), name: s.title })}
 										>
 											{armedDismissId === s.id
 												? m('adaptive.suggestions.confirm')

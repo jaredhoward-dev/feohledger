@@ -1636,6 +1636,8 @@
 										confirmDeleteId = invoice.id;
 									}
 								}}
+								ariaLabel={m('common.rowActionAria', { action: confirmDeleteId === invoice.id ? m('invoices.row.confirm') : m('invoices.row.delete'), name: invoice.invoice_number || invoice.vendor || '—' })}
+								trash
 							>
 								<!-- Stays "Confirm" while the request runs: `busy` carries
 								     the in-flight state, and a "…" label left the button

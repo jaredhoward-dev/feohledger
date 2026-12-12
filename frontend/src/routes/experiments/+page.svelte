@@ -431,7 +431,7 @@
 						{/if}
 						{#if isAllowed(exp.actions?.delete)}
 							<RowAction
-								variant="danger"
+								variant="danger" trash
 								armed={isArmed('delete', exp.id)}
 								busy={isBusy('delete', exp.id)}
 								disabled={isHeld('delete', exp.id)}

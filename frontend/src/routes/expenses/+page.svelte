@@ -1589,6 +1589,8 @@
 										if (confirmDeleteId === exp.id) deleteExpense(exp.id);
 										else confirmDeleteId = exp.id;
 									}}
+									ariaLabel={m('common.rowActionAria', { action: confirmDeleteId === exp.id ? m('expenses.row.confirm') : m('expenses.row.delete'), name: exp.merchant ?? exp.id })}
+									trash
 								>
 									{confirmDeleteId === exp.id ? m('expenses.row.confirm') : m('expenses.row.delete')}
 								</RowAction>
@@ -1866,6 +1868,8 @@
 										if (confirmDeletePolicyId === p.id) deletePolicy(p.id);
 										else confirmDeletePolicyId = p.id;
 									}}
+									ariaLabel={m('common.rowActionAria', { action: confirmDeletePolicyId === p.id ? m('expenses.row.confirm') : m('expenses.row.delete'), name: p.name })}
+									trash
 								>
 									{confirmDeletePolicyId === p.id ? m('expenses.row.confirm') : m('expenses.row.delete')}
 								</RowAction>
@@ -1946,6 +1950,7 @@
 										if (paRejectArmedId === pa.id) rejectPa(pa);
 										else paRejectArmedId = pa.id;
 									}}
+									ariaLabel={m('common.rowActionAria', { action: paRejectArmedId === pa.id ? m('expenses.preapprovals.confirmReject') : m('expenses.preapprovals.reject'), name: pa.title })}
 								>
 									{paRejectArmedId === pa.id ? m('expenses.preapprovals.confirmReject') : m('expenses.preapprovals.reject')}
 								</RowAction>

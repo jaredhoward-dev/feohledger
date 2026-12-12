@@ -552,6 +552,7 @@
 									if (rejectArmedId === r.id) decide(r, 'reject');
 									else arm('reject', r.id);
 								}}
+								ariaLabel={m('common.rowActionAria', { action: rejectArmedId === r.id ? m('vendors.changeRequests.row.confirmReject') : m('vendors.changeRequests.row.reject'), name: r.vendor_name ?? r.vendor_id })}
 							>
 								{rejectArmedId === r.id
 									? m('vendors.changeRequests.row.confirmReject')

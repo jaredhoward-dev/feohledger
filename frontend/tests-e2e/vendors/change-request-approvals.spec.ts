@@ -251,7 +251,7 @@ test.describe('/vendors/change-requests — dual-control bank-change approvals',
 			// Only one commit is ever armed: arm Reject, then one click on
 			// Approve must retract Reject as it arms itself, or a row would
 			// hold two armed red buttons side by side.
-			await mgrRow.getByRole('button', { name: 'Reject', exact: true }).click();
+			await mgrRow.getByRole('button', { name: /^Reject for / }).click();
 			await expect(mgrRow.getByRole('button', { name: 'Confirm reject' })).toBeVisible();
 
 			// Armed two-click confirm — this is the click that redirects where
@@ -260,7 +260,7 @@ test.describe('/vendors/change-requests — dual-control bank-change approvals',
 			const confirm = mgrRow.getByRole('button', { name: 'Confirm approve' });
 			await expect(confirm).toBeVisible();
 			await expect(mgrRow.getByRole('button', { name: 'Confirm reject' })).toHaveCount(0);
-			await expect(mgrRow.getByRole('button', { name: 'Reject', exact: true })).toBeVisible();
+			await expect(mgrRow.getByRole('button', { name: /^Reject for / })).toBeVisible();
 			await expect(mgrRow.locator('button.armed')).toHaveCount(1);
 			await confirm.click();
 

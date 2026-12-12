@@ -830,6 +830,7 @@
 									confirmRevokeId = user.id;
 								}
 							}}
+							ariaLabel={m('common.rowActionAria', { action: confirmRevokeId === user.id ? m('admin.users.row.confirm') : m('admin.users.row.revokeSessions'), name: user.full_name || user.email })}
 						>
 							{confirmRevokeId === user.id ? m('admin.users.row.confirm') : m('admin.users.row.revokeSessions')}
 						</RowAction>
@@ -857,6 +858,8 @@
 									confirmDeleteId = user.id;
 								}
 							}}
+							ariaLabel={m('common.rowActionAria', { action: confirmDeleteId === user.id ? m('admin.users.row.confirm') : m('admin.users.row.remove'), name: user.full_name || user.email })}
+							trash
 						>
 							{confirmDeleteId === user.id ? m('admin.users.row.confirm') : m('admin.users.row.remove')}
 						</RowAction>

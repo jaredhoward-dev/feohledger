@@ -517,7 +517,7 @@
 								>
 								{#if canMutate}
 									<RowAction
-										variant="danger"
+										variant="danger" trash
 										armed={confirmDeleteId === def.id}
 										onclick={() => doDelete(def)}
 										ariaLabel={confirmDeleteId === def.id

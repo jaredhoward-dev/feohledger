@@ -515,7 +515,7 @@
 									</RowAction>
 								{/if}
 								<RowAction
-									variant="danger"
+									variant="danger" trash
 									armed={confirmDeleteId === s.id}
 									disabled={busyId === s.id}
 									ariaLabel={m('scheduledReports.deleteAria', { name: s.name })}
