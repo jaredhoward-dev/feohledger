@@ -24,6 +24,11 @@ interface FraudRules {
 	stat_anomaly_sigma: number;
 	stat_anomaly_min_history: number;
 	personal_email_domains: string[];
+	new_charge_line_enabled: boolean;
+	fee_increase_enabled: boolean;
+	late_fee_on_time_enabled: boolean;
+	late_fee_grace_days: number;
+	charge_not_in_contract_enabled: boolean;
 }
 
 interface OrgResponse {
@@ -100,7 +105,12 @@ test.describe('/organization — fraud rules', () => {
 			rush_payment_enabled: true,
 			new_vendor_large_enabled: true,
 			personal_email_enabled: true,
-			llm_anomaly_enabled: false
+			llm_anomaly_enabled: false,
+			new_charge_line_enabled: true,
+			fee_increase_enabled: true,
+			late_fee_on_time_enabled: true,
+			late_fee_grace_days: 0,
+			charge_not_in_contract_enabled: true
 		});
 		expect(Array.isArray(defaults.personal_email_domains)).toBe(true);
 		expect(defaults.personal_email_domains).toContain('gmail.com');
@@ -186,6 +196,49 @@ test.describe('/organization — fraud rules', () => {
 			'fraud-test.example',
 			'demo.invalid'
 		]);
+	});
+
+	test('billing-drift switches and grace days save through the panel (§686)', async ({
+		page
+	}) => {
+		const card = page.locator('section.card', { hasText: 'Fraud Detection' });
+		await expect(card.getByTestId('fraud-billing-drift')).toBeVisible();
+
+		const sw = (title: string) =>
+			card.locator('label.switch-row', { hasText: title }).locator('input[type="checkbox"]');
+		for (const title of [
+			'New charge line',
+			'Fee increase',
+			'Late fee after an on-time payment',
+			'Charge not in the contract'
+		]) {
+			await expect(sw(title)).toBeChecked();
+		}
+
+		const grace = card
+			.locator('.threshold-row', { hasText: 'Grace days after the due date' })
+			.locator('input[type="number"]');
+		await expect(grace).toHaveValue('0');
+		await grace.fill('5');
+		await sw('Fee increase').uncheck();
+		await sw('Charge not in the contract').uncheck();
+
+		const saved = page.waitForResponse(
+			(r) => r.url().endsWith('/api/organization') && r.request().method() === 'PATCH'
+		);
+		await card.getByRole('button', { name: 'Save' }).click();
+		expect((await saved).ok()).toBe(true);
+
+		const after = (await getOrg(page)).settings.fraud_rules;
+		expect(after?.fee_increase_enabled).toBe(false);
+		expect(after?.charge_not_in_contract_enabled).toBe(false);
+		expect(after?.new_charge_line_enabled).toBe(true);
+		expect(after?.late_fee_on_time_enabled).toBe(true);
+		expect(after?.late_fee_grace_days).toBe(5);
+
+		// Turning the late-fee check off disables its grace days.
+		await sw('Late fee after an on-time payment').uncheck();
+		await expect(grace).toBeDisabled();
 	});
 
 	test('Reset to defaults reverts the form (without saving)', async ({ page }) => {
