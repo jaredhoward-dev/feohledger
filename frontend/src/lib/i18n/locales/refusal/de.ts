@@ -135,6 +135,7 @@ export const messages = {
 	'refusal.experimentNotStartable': "Nur ein Experiment im Entwurf kann gestartet werden (dieses ist {status}).",
 	'refusal.workflowSuggestionNotDismissable': "Ein Vorschlag mit dem Status {status} kann nicht verworfen werden.",
 	'refusal.organizationHomeCurrencyInvalid': "Die Heimatwährung muss ein dreistelliger Währungscode wie USD oder EUR sein.",
+	'refusal.billingDriftThresholdInvalid': "Ein Schwellenwert für Abrechnungsabweichungen liegt außerhalb des zulässigen Bereichs ({min} bis {max}).",
 	'refusal.billingProviderUnavailable': "Der Abrechnungsanbieter ist nicht erreichbar. Bitte versuchen Sie es erneut.",
 	'refusal.paymentMethodRequired': "Fügen Sie eine Karte hinzu, bevor Sie in einen kostenpflichtigen Tarif wechseln.",
 	'refusal.billingPaymentDeclined': "Ihre Karte wurde abgelehnt, daher wurde Ihr Tarif nicht geändert. Aktualisieren Sie Ihre Karte und versuchen Sie es erneut.",

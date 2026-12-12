@@ -316,6 +316,22 @@ describe('codedRefusalText', () => {
 		expect(codedRefusalText('password_too_short', { min_length: '12' }, deT)).toBeNull();
 	});
 
+	it('states a refused billing-drift threshold with its range, in the reader\'s digits', () => {
+		setActiveFormatLocale('de');
+		try {
+			expect(
+				codedRefusalText(
+					'billing_drift_threshold_invalid',
+					{ field: 'charge_match_similarity', min: 0, max: 1.5 },
+					deT
+				)
+			).toBe(de['refusal.billingDriftThresholdInvalid'].replace('{min}', '0').replace('{max}', '1,5'));
+		} finally {
+			setActiveFormatLocale(null);
+		}
+		expect(codedRefusalText('billing_drift_threshold_invalid', { field: 'x' }, deT)).toBeNull();
+	});
+
 	it('states a refused workspace closure only when it can read the blockers', () => {
 		expect(
 			codedRefusalText('workspace_close_refused', { blockers: ['payments'] }, deT)

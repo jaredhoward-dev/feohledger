@@ -32,8 +32,14 @@ interface FraudRules {
 }
 
 interface OrgResponse {
-	settings: { fraud_rules?: Partial<FraudRules> };
+	settings: { fraud_rules?: Partial<FraudRules>; enrichment?: Record<string, unknown> | null };
 }
+
+const DRIFT_THRESHOLD_KEYS = [
+	'new_charge_min_prior_invoices',
+	'charge_match_similarity',
+	'fee_increase_tolerance_pct'
+];
 
 async function getOrg(page: import('@playwright/test').Page): Promise<OrgResponse> {
 	const resp = await page.request.get(`${API_BASE}/api/organization`, {
@@ -56,6 +62,14 @@ async function clearFraudOverrides(page: import('@playwright/test').Page): Promi
 	await page.request.patch(`${API_BASE}/api/organization`, {
 		headers: await authedTenantHeaders(page),
 		data: { settings: { fraud_rules: {} } }
+	});
+	// The billing-drift thresholds live in `settings.enrichment` beside other
+	// knobs: drop only those three, keep the rest of the block (§797).
+	const enrichment = { ...((await getOrg(page)).settings.enrichment ?? {}) };
+	for (const key of DRIFT_THRESHOLD_KEYS) delete enrichment[key];
+	await page.request.patch(`${API_BASE}/api/organization`, {
+		headers: await authedTenantHeaders(page),
+		data: { settings: { enrichment } }
 	});
 }
 
@@ -239,6 +253,62 @@ test.describe('/organization — fraud rules', () => {
 		// Turning the late-fee check off disables its grace days.
 		await sw('Late fee after an on-time payment').uncheck();
 		await expect(grace).toBeDisabled();
+	});
+
+	test('billing-drift thresholds show their defaults, refuse a bad value and save (§797)', async ({
+		page
+	}) => {
+		const card = page.locator('section.card', { hasText: 'Fraud Detection' });
+		const field = (key: string) => card.getByTestId(`drift-threshold-${key}`);
+		const input = (key: string) => field(key).locator('input[type="number"]');
+
+		await expect(input('new_charge_min_prior_invoices')).toHaveValue('3');
+		await expect(field('new_charge_min_prior_invoices')).toContainText('Default: 3');
+		await expect(input('charge_match_similarity')).toHaveValue('0.85');
+		await expect(field('charge_match_similarity')).toContainText('Default: 0.85');
+		await expect(input('fee_increase_tolerance_pct')).toHaveValue('5');
+		await expect(field('fee_increase_tolerance_pct')).toContainText('Default: 5');
+
+		// Out of range: marked on its field, and nothing is sent.
+		let patches = 0;
+		page.on('request', (r) => {
+			if (r.method() === 'PATCH' && r.url().endsWith('/api/organization')) patches += 1;
+		});
+		await input('charge_match_similarity').fill('1.5');
+		await card.getByRole('button', { name: 'Save' }).click();
+		await expect(input('charge_match_similarity')).toHaveAttribute('aria-invalid', 'true');
+		await expect(field('charge_match_similarity').getByRole('alert')).toHaveText(
+			'Enter a number above 0, up to 1.'
+		);
+		expect(patches).toBe(0);
+
+		await input('charge_match_similarity').fill('0.85');
+		await input('new_charge_min_prior_invoices').fill('6');
+		await input('fee_increase_tolerance_pct').fill('7.5');
+		const before = (await getOrg(page)).settings.enrichment ?? {};
+		const saved = page.waitForResponse(
+			(r) => r.url().endsWith('/api/organization') && r.request().method() === 'PATCH'
+		);
+		await card.getByRole('button', { name: 'Save' }).click();
+		expect((await saved).ok()).toBe(true);
+		await expect(input('charge_match_similarity')).not.toHaveAttribute('aria-invalid', 'true');
+
+		const after = (await getOrg(page)).settings.enrichment ?? {};
+		expect(after.new_charge_min_prior_invoices).toBe(6);
+		expect(after.fee_increase_tolerance_pct).toBe(7.5);
+		// A value equal to its default is not stored as an override.
+		expect(after).not.toHaveProperty('charge_match_similarity');
+		// The rest of the block is sent back as it was.
+		for (const [key, value] of Object.entries(before)) {
+			if (!DRIFT_THRESHOLD_KEYS.includes(key)) expect(after[key]).toEqual(value);
+		}
+
+		// The fee tolerance is off with the fee-increase check.
+		await card
+			.locator('label.switch-row', { hasText: 'Fee increase' })
+			.locator('input[type="checkbox"]')
+			.uncheck();
+		await expect(input('fee_increase_tolerance_pct')).toBeDisabled();
 	});
 
 	test('Reset to defaults reverts the form (without saving)', async ({ page }) => {

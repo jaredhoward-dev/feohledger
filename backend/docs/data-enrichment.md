@@ -747,7 +747,7 @@ unknown keys dropped, numeric coercion guarded — like `_adaptive_settings`):
 | `price_min_history` | `2` |
 | `new_charge_min_prior_invoices` | `3` (billing drift — `backend/docs/invoice-warnings.md` § Vendor billing drift) |
 | `charge_match_similarity` | `0.85` (same) |
-| `fee_increase_tolerance_pct` | `5.0` (same) |
+| `fee_increase_tolerance_pct` | `5.0` (same; these three are set in Organization → Fraud Detection, ranges checked on save) |
 | `ontime_use_due_date_proxy` | `false` |
 
 ## Deferred follow-ups

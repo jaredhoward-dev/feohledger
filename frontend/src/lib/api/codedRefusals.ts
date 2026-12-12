@@ -49,6 +49,7 @@
  * in), so it stays unit-testable under vitest's node environment.
  */
 import type { MessageKey } from '#lib/i18n/messages.ts';
+import { getActiveFormatLocale } from '#lib/i18n/formatLocale.ts';
 import { formatMoney } from '#lib/utils/money.ts';
 import { formatPercent } from '#lib/utils/percent.ts';
 import { invoiceStatusLabelKey } from '#lib/types/invoice.ts';
@@ -974,6 +975,18 @@ const BUILDERS: Record<string, Builder> = {
 	},
 	// `api/organization.py` — `payments.home_currency` that is not a code.
 	organization_home_currency_invalid: fixed('refusal.organizationHomeCurrencyInvalid'),
+	// `api/organization.py` — a `settings.enrichment` billing-drift threshold
+	// outside its range (decisions §797). The Fraud Detection panel also marks
+	// `params.field`; this is the sentence anywhere else.
+	billing_drift_threshold_invalid: (p, t) => {
+		const { min, max } = p;
+		if (typeof min !== 'number' || typeof max !== 'number') return null;
+		const fmt = new Intl.NumberFormat(getActiveFormatLocale(), { maximumFractionDigits: 2 });
+		return t('refusal.billingDriftThresholdInvalid', {
+			min: fmt.format(min),
+			max: fmt.format(max)
+		});
+	},
 	credit_memo_invoice_settled: (p, t) => {
 		const status = str(p, 'status');
 		return status === null

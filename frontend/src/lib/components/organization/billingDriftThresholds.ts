@@ -1,0 +1,130 @@
+/**
+ * The vendor billing-drift thresholds (`settings.enrichment`, decisions §797):
+ * how many earlier invoices a vendor needs before a line reads as a new
+ * charge, how close two descriptions must be to count as the same charge, and
+ * how far a fee may rise before it warns. A count, a ratio and a percent —
+ * none is an amount, so none carries a currency.
+ *
+ * The defaults and ranges come from the server
+ * (`GET /api/organization/billing-drift-thresholds/defaults`), never from
+ * here, so the panel cannot show a default the warning engine does not use.
+ * A value equal to its default is not stored: a later change to a default
+ * reaches every tenant that kept it.
+ */
+import { getActiveFormatLocale } from '#lib/i18n/formatLocale.ts';
+
+export const BILLING_DRIFT_THRESHOLD_KEYS = [
+	'new_charge_min_prior_invoices',
+	'charge_match_similarity',
+	'fee_increase_tolerance_pct'
+] as const;
+
+export type BillingDriftThresholdKey = (typeof BILLING_DRIFT_THRESHOLD_KEYS)[number];
+
+export interface BillingDriftThresholdSpec {
+	default: number;
+	min: number;
+	/** `false` when `min` itself is refused (the match ratio must be above 0). */
+	min_inclusive: boolean;
+	max: number;
+}
+
+export type BillingDriftThresholdSpecs = Record<BillingDriftThresholdKey, BillingDriftThresholdSpec>;
+
+/** The field values as typed; `null` is a cleared field (the default applies). */
+export type BillingDriftThresholds = Record<BillingDriftThresholdKey, number | null>;
+
+export type BillingDriftThresholdErrors = Partial<Record<BillingDriftThresholdKey, string>>;
+
+/** The refusal code `PATCH /api/organization` answers an out-of-range one with. */
+export const BILLING_DRIFT_THRESHOLD_INVALID = 'billing_drift_threshold_invalid';
+
+const INTEGER_KEYS: ReadonlySet<BillingDriftThresholdKey> = new Set([
+	'new_charge_min_prior_invoices'
+]);
+
+export function isBillingDriftThresholdKey(key: unknown): key is BillingDriftThresholdKey {
+	return (BILLING_DRIFT_THRESHOLD_KEYS as readonly unknown[]).includes(key);
+}
+
+function asNumber(raw: unknown): number | null {
+	if (typeof raw === 'number') return Number.isFinite(raw) ? raw : null;
+	if (typeof raw === 'string' && raw.trim() !== '') {
+		const n = Number(raw);
+		return Number.isFinite(n) ? n : null;
+	}
+	return null;
+}
+
+/** Whether `value` is one the server accepts for `key` (same rule as
+ *  `billing_drift.BILLING_DRIFT_THRESHOLD_BOUNDS`). `null` (cleared) is valid. */
+export function thresholdInRange(
+	key: BillingDriftThresholdKey,
+	value: number | null,
+	spec: BillingDriftThresholdSpec
+): boolean {
+	if (value === null) return true;
+	if (!Number.isFinite(value)) return false;
+	if (INTEGER_KEYS.has(key) && !Number.isInteger(value)) return false;
+	if (value > spec.max) return false;
+	return spec.min_inclusive ? value >= spec.min : value > spec.min;
+}
+
+/** The form: each stored override the engine would use, else the default. */
+export function composeThresholds(
+	specs: BillingDriftThresholdSpecs,
+	storedEnrichment: unknown
+): BillingDriftThresholds {
+	const stored =
+		storedEnrichment && typeof storedEnrichment === 'object'
+			? (storedEnrichment as Record<string, unknown>)
+			: {};
+	const out = {} as BillingDriftThresholds;
+	for (const key of BILLING_DRIFT_THRESHOLD_KEYS) {
+		const n = asNumber(stored[key]);
+		out[key] = n !== null && thresholdInRange(key, n, specs[key]) ? n : specs[key].default;
+	}
+	return out;
+}
+
+/** The out-of-range fields, before a save is sent. */
+export function thresholdProblems(
+	values: BillingDriftThresholds,
+	specs: BillingDriftThresholdSpecs
+): BillingDriftThresholdKey[] {
+	return BILLING_DRIFT_THRESHOLD_KEYS.filter(
+		(key) => !thresholdInRange(key, asNumber(values[key]), specs[key])
+	);
+}
+
+/**
+ * The whole `settings.enrichment` block to send: `PATCH /api/organization`
+ * replaces a top-level key whole, so the stored block's other keys (the
+ * price-variance knobs, the enrichment provider) go back unchanged, and each
+ * threshold is stored only when it differs from its default.
+ */
+export function enrichmentForSave(
+	storedEnrichment: unknown,
+	values: BillingDriftThresholds,
+	specs: BillingDriftThresholdSpecs
+): Record<string, unknown> {
+	const out: Record<string, unknown> =
+		storedEnrichment && typeof storedEnrichment === 'object'
+			? { ...(storedEnrichment as Record<string, unknown>) }
+			: {};
+	for (const key of BILLING_DRIFT_THRESHOLD_KEYS) {
+		delete out[key];
+		const n = asNumber(values[key]);
+		if (n !== null && n !== specs[key].default) out[key] = n;
+	}
+	return out;
+}
+
+/** A threshold or default for display, in the in-app locale's digits ("0,85" in German). */
+export function formatThreshold(value: number): string {
+	try {
+		return new Intl.NumberFormat(getActiveFormatLocale(), { maximumFractionDigits: 2 }).format(value);
+	} catch {
+		return new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 }).format(value);
+	}
+}

@@ -222,9 +222,41 @@ async def get_fraud_rule_defaults(
     return DEFAULT_FRAUD_RULES
 
 
+@router.get("/billing-drift-thresholds/defaults")
+async def get_billing_drift_threshold_defaults(
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+):
+    """The billing-drift thresholds' defaults and allowed ranges, as the warning
+    engine reads them (`services/billing_drift`). The Fraud Detection panel
+    shows each default beside its field and only stores a value that differs
+    from it, so a later change to a default reaches every tenant that kept it
+    (decisions §797). Ratios and percents, never amounts: no currency."""
+    from app.services.billing_drift import (
+        BILLING_DRIFT_THRESHOLD_BOUNDS,
+        DEFAULT_BILLING_DRIFT_SETTINGS,
+    )
+
+    def _num(v: object) -> int | float:
+        return v if isinstance(v, int) else float(v)  # type: ignore[arg-type]
+
+    return {
+        key: {
+            "default": _num(DEFAULT_BILLING_DRIFT_SETTINGS[key]),
+            "min": _num(low),
+            "min_inclusive": low_inclusive,
+            "max": _num(high),
+        }
+        for key, (low, low_inclusive, high) in BILLING_DRIFT_THRESHOLD_BOUNDS.items()
+    }
+
+
 #: `PATCH /api/organization` with a `payments.home_currency` that is not a
 #: three-letter code (decisions §473, amended).
 HOME_CURRENCY_SETTING_INVALID = "organization_home_currency_invalid"
+#: `PATCH /api/organization` with a billing-drift threshold in
+#: `settings.enrichment` outside its range (decisions §797). `params.field`
+#: names the key, so the Fraud Detection panel marks that field.
+BILLING_DRIFT_THRESHOLD_INVALID = "billing_drift_threshold_invalid"
 
 
 def _validate_settings_patch(incoming: dict) -> None:
@@ -254,9 +286,32 @@ def _validate_settings_patch(incoming: dict) -> None:
       make that comparison raise or silently misbehave at the worst possible
       moment.
 
+    * `enrichment`'s billing-drift thresholds — each inside its range
+      (`billing_drift.BILLING_DRIFT_THRESHOLD_BOUNDS`), else the coded 422
+      `billing_drift_threshold_invalid` naming the field; the warning engine
+      would otherwise ignore the value silently and keep the default
+      (decisions §797).
+
     Raises `HTTPException(422)` naming the offending field; returns `None`
     when everything present is well-typed.
     """
+    enrichment_cfg = incoming.get("enrichment")
+    if isinstance(enrichment_cfg, dict):
+        from app.services.billing_drift import billing_drift_threshold_problem
+
+        problem = billing_drift_threshold_problem(enrichment_cfg)
+        if problem is not None:
+            field, low, high = problem
+            raise HTTPException(
+                status_code=422,
+                detail=coded_refusal(
+                    BILLING_DRIFT_THRESHOLD_INVALID,
+                    f"enrichment.{field} must be a number from {low} to {high}.",
+                    field=field,
+                    min=float(low),
+                    max=float(high),
+                ),
+            )
     invoice_defaults = incoming.get("invoice_defaults")
     if isinstance(invoice_defaults, dict) and "currency" in invoice_defaults:
         # The one shape rule (decisions §381), stored uppercased: a lowercase

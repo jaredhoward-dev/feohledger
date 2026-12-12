@@ -135,6 +135,7 @@ export const messages = {
 	'refusal.experimentNotStartable': "Somente um experimento em rascunho pode ser iniciado (este está com status {status}).",
 	'refusal.workflowSuggestionNotDismissable': "Não é possível dispensar uma sugestão com status {status}.",
 	'refusal.organizationHomeCurrencyInvalid': "A moeda local deve ser um código de moeda de três letras, como USD ou EUR.",
+	'refusal.billingDriftThresholdInvalid': "Um limite de desvio de cobrança está fora do intervalo permitido ({min} a {max}).",
 	'refusal.billingProviderUnavailable': "O provedor de cobrança está indisponível. Tente novamente.",
 	'refusal.paymentMethodRequired': "Adicione um cartão antes de mudar para um plano pago.",
 	'refusal.billingPaymentDeclined': "Seu cartão foi recusado, então seu plano não foi alterado. Atualize seu cartão e tente novamente.",
