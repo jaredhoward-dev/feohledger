@@ -975,8 +975,8 @@ const BUILDERS: Record<string, Builder> = {
 	},
 	// `api/organization.py` — `payments.home_currency` that is not a code.
 	organization_home_currency_invalid: fixed('refusal.organizationHomeCurrencyInvalid'),
-	// `api/organization.py` — a `settings.enrichment` billing-drift threshold
-	// outside its range (decisions §797). The Fraud Detection panel also marks
+	// `api/organization_billing_drift.py` — a billing-drift threshold outside
+	// its range (decisions §797, §803). The Fraud Detection panel also marks
 	// `params.field`; this is the sentence anywhere else.
 	billing_drift_threshold_invalid: (p, t) => {
 		const { min, max } = p;
@@ -987,6 +987,10 @@ const BUILDERS: Record<string, Builder> = {
 			max: fmt.format(max)
 		});
 	},
+	// `api/organization_billing_drift.py` — `PATCH /api/organization` naming a
+	// billing-drift threshold other than the stored one: the thresholds have
+	// their own audited writer (decisions §803).
+	billing_drift_threshold_owned: fixed('refusal.billingDriftThresholdOwned'),
 	credit_memo_invoice_settled: (p, t) => {
 		const status = str(p, 'status');
 		return status === null

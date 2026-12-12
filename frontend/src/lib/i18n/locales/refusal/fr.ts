@@ -136,6 +136,7 @@ export const messages = {
 	'refusal.workflowSuggestionNotDismissable': "Une suggestion au statut {status} ne peut pas être écartée.",
 	'refusal.organizationHomeCurrencyInvalid': "La devise de référence doit être un code de devise à trois lettres, comme USD ou EUR.",
 	'refusal.billingDriftThresholdInvalid': "Un seuil de dérive de facturation est hors de sa plage autorisée ({min} à {max}).",
+	'refusal.billingDriftThresholdOwned': "Les seuils de dérive de facturation se modifient dans Détection de fraude, qui consigne la modification. Laissez-les en dehors de cet enregistrement.",
 	'refusal.billingProviderUnavailable': "Le prestataire de facturation est indisponible. Veuillez réessayer.",
 	'refusal.paymentMethodRequired': "Ajoutez une carte avant de passer à une formule payante.",
 	'refusal.billingPaymentDeclined': "Votre carte a été refusée, votre formule n'a donc pas été modifiée. Mettez à jour votre carte et réessayez.",

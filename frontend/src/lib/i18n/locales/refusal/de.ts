@@ -136,6 +136,7 @@ export const messages = {
 	'refusal.workflowSuggestionNotDismissable': "Ein Vorschlag mit dem Status {status} kann nicht verworfen werden.",
 	'refusal.organizationHomeCurrencyInvalid': "Die Heimatwährung muss ein dreistelliger Währungscode wie USD oder EUR sein.",
 	'refusal.billingDriftThresholdInvalid': "Ein Schwellenwert für Abrechnungsabweichungen liegt außerhalb des zulässigen Bereichs ({min} bis {max}).",
+	'refusal.billingDriftThresholdOwned': "Die Schwellenwerte für Abrechnungsabweichungen werden unter Betrugserkennung geändert, wo die Änderung protokolliert wird. Lassen Sie sie bei diesem Speichern weg.",
 	'refusal.billingProviderUnavailable': "Der Abrechnungsanbieter ist nicht erreichbar. Bitte versuchen Sie es erneut.",
 	'refusal.paymentMethodRequired': "Fügen Sie eine Karte hinzu, bevor Sie in einen kostenpflichtigen Tarif wechseln.",
 	'refusal.billingPaymentDeclined': "Ihre Karte wurde abgelehnt, daher wurde Ihr Tarif nicht geändert. Aktualisieren Sie Ihre Karte und versuchen Sie es erneut.",

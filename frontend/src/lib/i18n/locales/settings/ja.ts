@@ -677,6 +677,7 @@ export const messages = {
 	'org.fraud.thresholdRange': "{min}〜{max} の数値を入力してください。",
 	'org.fraud.thresholdRangeWhole': "{min}〜{max} の整数を入力してください。",
 	'org.fraud.thresholdRangeAbove': "{min} より大きく {max} 以下の数値を入力してください。",
+	'org.fraud.rulesNotSaved': "請求ドリフトのしきい値は保存されましたが、その他の不正検知ルールは保存されませんでした: {reason}",
 	'org.fraud.chargeNotInContract': "契約にない請求",
 	'org.fraud.chargeNotInContractHint': "リンクされた契約のどの明細にも許可された請求にも一致しない明細を警告します。その契約に請求書と同じ通貨の明細がある場合にのみ実行されます。",
 	'org.fraud.resetDefaults': 'デフォルトにリセット',

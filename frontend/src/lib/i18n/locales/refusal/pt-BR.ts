@@ -136,6 +136,7 @@ export const messages = {
 	'refusal.workflowSuggestionNotDismissable': "Não é possível dispensar uma sugestão com status {status}.",
 	'refusal.organizationHomeCurrencyInvalid': "A moeda local deve ser um código de moeda de três letras, como USD ou EUR.",
 	'refusal.billingDriftThresholdInvalid': "Um limite de desvio de cobrança está fora do intervalo permitido ({min} a {max}).",
+	'refusal.billingDriftThresholdOwned': "Os limites de desvio de cobrança são alterados em Detecção de fraude, que registra a alteração. Deixe-os fora deste salvamento.",
 	'refusal.billingProviderUnavailable': "O provedor de cobrança está indisponível. Tente novamente.",
 	'refusal.paymentMethodRequired': "Adicione um cartão antes de mudar para um plano pago.",
 	'refusal.billingPaymentDeclined': "Seu cartão foi recusado, então seu plano não foi alterado. Atualize seu cartão e tente novamente.",

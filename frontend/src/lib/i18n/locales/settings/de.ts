@@ -685,6 +685,7 @@ export const messages = {
 	'org.fraud.thresholdRange': "Geben Sie eine Zahl von {min} bis {max} ein.",
 	'org.fraud.thresholdRangeWhole': "Geben Sie eine ganze Zahl von {min} bis {max} ein.",
 	'org.fraud.thresholdRangeAbove': "Geben Sie eine Zahl über {min} und bis {max} ein.",
+	'org.fraud.rulesNotSaved': "Die Schwellenwerte für Abrechnungsabweichungen wurden gespeichert, die übrigen Betrugsregeln jedoch nicht: {reason}",
 	'org.fraud.chargeNotInContract': "Position nicht im Vertrag",
 	'org.fraud.chargeNotInContractHint': "Markiert eine Position, die zu keiner Vertragsposition und keiner erlaubten Gebühr des verknüpften Vertrags passt. Läuft nur, wenn dieser Vertrag Positionen in der Währung der Rechnung hat.",
 	'org.fraud.resetDefaults': 'Auf Standardwerte zurücksetzen',

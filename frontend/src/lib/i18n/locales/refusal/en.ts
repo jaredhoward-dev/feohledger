@@ -133,6 +133,7 @@ export const enRefusal = {
 	'refusal.workflowSuggestionNotDismissable': "A suggestion that is {status} cannot be dismissed.",
 	'refusal.organizationHomeCurrencyInvalid': "The home currency must be a three-letter currency code such as USD or EUR.",
 	'refusal.billingDriftThresholdInvalid': "A billing-drift threshold is outside its allowed range ({min} to {max}).",
+	'refusal.billingDriftThresholdOwned': "The billing-drift thresholds are changed in Fraud Detection, which records the change. Leave them out of this save.",
 	'refusal.billingProviderUnavailable': "The billing provider is unavailable. Please try again.",
 	'refusal.paymentMethodRequired': "Add a card before moving to a paid plan.",
 	'refusal.billingPaymentDeclined': "Your card was declined, so your plan was not changed. Update your card and try again.",

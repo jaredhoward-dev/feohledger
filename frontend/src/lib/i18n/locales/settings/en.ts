@@ -703,6 +703,7 @@ export const enSettings = {
 	'org.fraud.thresholdRange': "Enter a number from {min} to {max}.",
 	'org.fraud.thresholdRangeWhole': "Enter a whole number from {min} to {max}.",
 	'org.fraud.thresholdRangeAbove': "Enter a number above {min}, up to {max}.",
+	'org.fraud.rulesNotSaved': "The billing-drift thresholds were saved, but the other fraud rules were not: {reason}",
 	'org.fraud.chargeNotInContract': "Charge not in the contract",
 	'org.fraud.chargeNotInContractHint': "Flag a line that matches no line item or allowed charge of the linked contract. Runs only when that contract has line items in the invoice's currency.",
 	'org.fraud.resetDefaults': 'Reset to defaults',

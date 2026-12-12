@@ -685,6 +685,7 @@ export const messages = {
 	'org.fraud.thresholdRange': "Introduce un número de {min} a {max}.",
 	'org.fraud.thresholdRangeWhole': "Introduce un número entero de {min} a {max}.",
 	'org.fraud.thresholdRangeAbove': "Introduce un número mayor que {min} y hasta {max}.",
+	'org.fraud.rulesNotSaved': "Se guardaron los umbrales de desviación de facturación, pero no el resto de las reglas de fraude: {reason}",
 	'org.fraud.chargeNotInContract': "Cargo no incluido en el contrato",
 	'org.fraud.chargeNotInContractHint': "Marca una línea que no coincide con ninguna partida ni cargo permitido del contrato vinculado. Solo se ejecuta cuando ese contrato tiene partidas en la moneda de la factura.",
 	'org.fraud.resetDefaults': 'Restablecer valores predeterminados',

@@ -1070,28 +1070,40 @@
 				.map((d) => d.trim().toLowerCase())
 				.filter((d) => d.length > 0);
 			const payload: FraudRules = { ...fraud, personal_email_domains: domains };
-			// The line-total switch has its own panel and writer; the server
-			// carries its stored value across this save (decisions §502).
-			// `enrichment` is replaced whole by the merge, so its other keys
-			// (price variance, the enrichment provider) are sent back as stored
-			// NOW, re-read just before the save rather than taken from the page's
-			// load: another admin may have changed them while this panel was
-			// open (decisions §797).
-			let enrichment: Record<string, unknown> | undefined;
-			if (drift && driftSpecs && driftThresholds) {
-				const current = await api.get<OrgResponse>('/api/organization');
-				enrichment = drift.enrichmentForSave(
-					(current.settings as unknown as Record<string, unknown>).enrichment,
-					driftThresholds,
-					driftSpecs
+			// Two writers (decisions §803): the thresholds through their own
+			// audited one, which merges only those three keys into
+			// `settings.enrichment` under the org row lock, then the rules
+			// through the PATCH. The line-total switch has its own panel and
+			// writer; the server carries its stored value across this save
+			// (decisions §502), and carries the thresholds the same way.
+			const thresholds =
+				drift && driftSpecs && driftThresholds
+					? drift.thresholdsForSave(driftThresholds, driftSpecs)
+					: null;
+			const patchRules = () =>
+				patchSettings(m('org.section.fraudSaved'), {
+					fraud_rules: withoutOwnedFraudKeys(payload)
+				});
+			if (drift)
+				await drift.saveFraudDetection(
+					{
+						putThresholds: (body) => api.put('/api/organization/billing-drift-thresholds', body),
+						patchRules
+					},
+					thresholds
 				);
-			}
-			await patchSettings(m('org.section.fraudSaved'), {
-				fraud_rules: withoutOwnedFraudKeys(payload),
-				...(enrichment ? { enrichment } : {})
-			});
+			else await patchRules();
 			fraud = payload;
 		} catch (err) {
+			if (drift && err instanceof drift.FraudRulesNotSavedError) {
+				toast(
+					m('org.fraud.rulesNotSaved', {
+						reason: errorMessage(err.cause, m('org.toast.saveFailed'))
+					}),
+					'error'
+				);
+				return;
+			}
 			if (
 				drift &&
 				driftSpecs &&
