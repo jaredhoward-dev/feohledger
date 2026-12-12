@@ -21,18 +21,21 @@ import logging
 import secrets
 import time
 import uuid
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
 from app.config import settings
 from app.redis import (
     block_token,
+    claim_lock,
     claim_token_block,
     drop_sessions,
     get_active_sessions_with_scores,
     get_session_issued_at,
     get_session_meta,
     refresh_session,
+    release_lock,
     revoke_all_sessions,
     revoke_session,
     track_session,
@@ -151,10 +154,9 @@ def user_agent_digest(user_agent: str | None) -> str:
 
 #: Version prefix of a device credential, so a future format can be told apart.
 DEVICE_TOKEN_PREFIX = "fdv1"
-#: How long after a rotation the secret it replaced is still accepted. A phone
-#: that sent a trade and lost the answer (a tunnel, an app killed mid-request)
-#: still holds the old secret; within this window that is a retry, not a copy.
-DEVICE_SECRET_GRACE_SECONDS = 60
+#: How many superseded secret digests a session's record remembers (`dhx`).
+#: One of them presented again can only be a copy, and ends the session.
+DEVICE_SECRET_HISTORY = 8
 #: The record value marking a device session.
 _DEVICE_FLAG = "1"
 
@@ -465,6 +467,11 @@ async def register_session(
     window rather than one token lifetime. The caller must have minted the
     token with the same deadline (`create_access_token_with_jti(device=True)`).
     """
+    # Drop the records of sessions that ended on their own. The account's
+    # keys live as long as its longest session, a device session's weeks, so
+    # without this an expired web session's IP and device label would stay
+    # stored that long too.
+    await list_sessions(user_id)
     ttl = _access_token_ttl_seconds()
     now = int(time.time())
     is_device = device_secret is not None
@@ -634,25 +641,46 @@ class DeviceSession:
     ua_digest: str | None
     organization_id: str | None
     membership_id: str | None
-    # The secret presented was one already rotated away, after the grace
-    # window: a copy of the credential, whose session the caller must end.
+    # The secret presented is the one the latest trade replaced: that trade's
+    # answer never reached the phone (a tunnel, the app killed mid-request),
+    # so this is the phone retrying, and the secret the lost answer carried is
+    # the one retired instead.
+    retry: bool = False
+    # The secret presented was retired by an earlier rotation: a copy of the
+    # credential, whose session the caller must end.
     reused: bool = False
+
+
+def _secret_history(detail: dict[str, str]) -> list[str]:
+    raw = detail.get("dhx") or ""
+    return [d for d in raw.split(",") if d]
 
 
 async def redeem_device_secret(user_id: uuid.UUID, jti: str, secret: str) -> DeviceSession | None:
     """Check a device credential against its session's record.
 
-    The `DeviceSession` when the secret is the current one (or the one it
-    replaced, within `DEVICE_SECRET_GRACE_SECONDS` of the rotation) and the
-    session is tracked, flagged as a device session, and before both its
-    absolute deadline (`_deadline_in_force`) and its idle deadline (`dlx`).
-    For the replaced secret after the grace window, a `DeviceSession` with
-    ``reused`` set (deadlines or not), so the caller can end the session and
-    record where it acted. ``None`` for everything else — not
-    tracked, not a device session, over, or a secret that matches nothing —
-    and the caller answers all of those alike.
+    Refresh-token rotation with reuse detection (decisions §796). The
+    record holds the current secret's digest (`dsh`), the one the latest
+    trade replaced (`dph`), and the ones retired before that (`dhx`):
 
-    This only reads; the caller rotates through `record_renewal`.
+    - the current secret: a `DeviceSession`;
+    - the replaced one: a `DeviceSession` with ``retry`` set. Nothing has
+      proved the latest answer arrived (its secret has never been presented),
+      so this is the phone that lost it, however long ago; the caller rotates
+      again and the undelivered secret is retired;
+    - a retired one: a `DeviceSession` with ``reused`` set, deadlines or not.
+      Both of the session's later secrets were issued to whoever traded the
+      one before them, so a party still holding this one holds a copy; the
+      caller ends the session and records where it acted.
+
+    The first two also need the session tracked, flagged as a device session,
+    and before its absolute deadline (`_deadline_in_force`) and idle deadline
+    (`dlx`). ``None`` for everything else — not tracked, not a device session,
+    over, or a secret that matches nothing — and the caller answers all of
+    those alike.
+
+    This only reads; the caller rotates through `record_renewal`, holding
+    `session_record_lock` across both so no other write lands in between.
     """
     issued_at = await get_session_issued_at(user_id, jti)
     if issued_at is None:
@@ -664,12 +692,13 @@ async def redeem_device_secret(user_id: uuid.UUID, jti: str, secret: str) -> Dev
     current = detail.get("dsh") or ""
     previous = detail.get("dph") or ""
     now = int(time.time())
-    reused = False
+    retry = reused = False
     if hmac.compare_digest(presented, current):
         pass
     elif previous and hmac.compare_digest(presented, previous):
-        rotated_at = _int_field(detail, "drt") or 0
-        reused = now - rotated_at > DEVICE_SECRET_GRACE_SECONDS
+        retry = True
+    elif any(hmac.compare_digest(presented, old) for old in _secret_history(detail)):
+        reused = True
     else:
         return None
     deadline = _deadline_in_force(detail, issued_at)
@@ -684,8 +713,41 @@ async def redeem_device_secret(user_id: uuid.UUID, jti: str, secret: str) -> Dev
         ua_digest=detail.get("uah"),
         organization_id=detail.get("org"),
         membership_id=detail.get("mid"),
+        retry=retry,
         reused=reused,
     )
+
+
+#: How long a session record's write lock lasts if its holder never releases
+#: it. A renewal or a trade holds it for a few Redis round trips.
+_RECORD_LOCK_SECONDS = 10
+
+
+class SessionRecordBusy(Exception):
+    """Another renewal or trade of the same session holds its record."""
+
+
+@asynccontextmanager
+async def session_record_lock(user_id: uuid.UUID, jti: str):
+    """Hold ``jti``'s session record for one read-modify-write.
+
+    A renewal and a device trade both rewrite the session's whole record;
+    without this, a renewal that read the record before a trade rotated the
+    credential would write the old secret back, and the phone's new
+    credential would match nothing. Never waits: a second writer gets
+    `SessionRecordBusy` and the caller answers "try again" (503), which the
+    phone treats like a dropped connection. Revocations do not take it: they
+    delete the record, and `refresh_session` already refuses to write a
+    record its session has lost.
+    """
+    key = f"session_lock:{user_id}:{jti}"
+    owner = await claim_lock(key, _RECORD_LOCK_SECONDS)
+    if owner is None:
+        raise SessionRecordBusy
+    try:
+        yield
+    finally:
+        await release_lock(key, owner)
 
 
 async def record_renewal(
@@ -697,6 +759,7 @@ async def record_renewal(
     ip: str | None = None,
     user_agent: str | None = None,
     rotated_secret: str | None = None,
+    retry: bool = False,
 ) -> bool:
     """Record that ``jti``'s session now runs to ``expires_at``, renewed now
     from ``ip`` / ``user_agent`` (kept as the coarse device label, as at
@@ -705,9 +768,15 @@ async def record_renewal(
     renewed token.
 
     A device session's idle deadline moves too, since a renewal is use; and
-    ``rotated_secret`` rotates its credential (the device trade): the
-    current digest becomes the one accepted for the grace window, and the new
-    one replaces it.
+    ``rotated_secret`` rotates its credential (the device trade). Normally
+    the current digest becomes the replaced one and the old replaced one is
+    retired. On a ``retry`` (`redeem_device_secret`: the replaced secret came
+    back) the replaced one stays as it is and the current one, whose answer
+    never arrived, is retired instead.
+
+    Read-modify-write of the session's record: the caller holds
+    `session_record_lock`, so a renewal and a trade cannot overwrite each
+    other's rotation.
     """
     detail = _decode_meta((await get_session_meta(user_id)).get(jti))
     now = int(time.time())
@@ -720,9 +789,14 @@ async def record_renewal(
         detail["dlx"] = str(idle_deadline)
         keep_for = max(keep_for, idle_deadline - now)
         if rotated_secret is not None:
-            if detail.get("dsh"):
+            history = _secret_history(detail)
+            retired = detail.get("dsh") if retry else detail.get("dph")
+            if retired:
+                history.append(retired)
+            if not retry and detail.get("dsh"):
                 detail["dph"] = detail["dsh"]
             detail["dsh"] = device_secret_digest(rotated_secret)
+            detail["dhx"] = ",".join(history[-DEVICE_SECRET_HISTORY:])
             detail["drt"] = str(now)
     for name, value in (("rip", _clip(ip)), ("rdev", _clip(describe_user_agent(user_agent)))):
         if value:

@@ -116,6 +116,7 @@ from app.services.rate_limit import (
 )
 from app.services.session_management import (
     SessionInfo,
+    SessionRecordBusy,
     describe_user_agent,
     device_token,
     end_session,
@@ -134,6 +135,7 @@ from app.services.session_management import (
     revoke_other_sessions,
     revoke_user_sessions,
     session_method,
+    session_record_lock,
     user_agent_digest,
 )
 from app.services.sso import SAML_PROTOCOL, is_sso_only, sso_only_requested, sso_sign_in_available
@@ -3059,6 +3061,16 @@ def _session_ended() -> HTTPException:
     return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has ended")
 
 
+def _session_busy() -> HTTPException:
+    """Another renewal or trade of the same session is writing its record
+    (`session_record_lock`): nothing changed, try again."""
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="The session is being renewed; try again.",
+        headers={"Retry-After": "1"},
+    )
+
+
 #: Renewals per account per minute, charged only to a request from the
 #: session's own client (so a copied token looping from elsewhere cannot spend
 #: the owner's budget and end their session). The web client renews at most
@@ -3175,14 +3187,19 @@ async def renew_session(
     # Recorded BEFORE the token is handed out, and only while the session is
     # still tracked: a revocation that won the race leaves nothing to renew.
     ip = _client_ip(request)
-    if not await record_renewal(
-        user.id,
-        jti,
-        expires_at=expires_at,
-        session_expires_at=session.session_expires_at,
-        ip=ip,
-        user_agent=user_agent,
-    ):
+    try:
+        async with session_record_lock(user.id, jti):
+            recorded = await record_renewal(
+                user.id,
+                jti,
+                expires_at=expires_at,
+                session_expires_at=session.session_expires_at,
+                ip=ip,
+                user_agent=user_agent,
+            )
+    except SessionRecordBusy:
+        raise _session_busy() from None
+    if not recorded:
         raise _session_ended()
     # One row per renewal (about one per five minutes of work): the trail that
     # shows where a session was kept alive from. IP and the coarse device label
@@ -3212,6 +3229,10 @@ async def renew_session(
 #: Device-credential trades per client IP per minute. A phone trades once per
 #: return to the app after the idle window, so this only meters guessing.
 DEVICE_SESSION_RATE_LIMIT_PER_MINUTE = 20
+#: And per account named by the credential, so one address cannot spend a
+#: whole office's budget. A refusal is a 429, which the phone retries later
+#: and never reads as a sign-out.
+DEVICE_SESSION_ACCOUNT_RATE_LIMIT_PER_MINUTE = 12
 
 
 @router.post("/session/device", response_model=DeviceSessionResponse)
@@ -3234,16 +3255,18 @@ async def trade_device_session(
     session: malformed, unknown, revoked or logged out (blocklisted), not a
     device session, past its idle or absolute deadline, a deactivated account,
     or a membership the workspace has ended. A secret already rotated away,
-    presented after `DEVICE_SECRET_GRACE_SECONDS`, is a copy: the session is
-    ended (`auth.session.revoked`, reason `device_token_reused`) and the answer
-    is the same 401. 403 `session_renewal_refused` exactly as the renewal
-    answers it: another client class, or today's sign-in rules would not grant
-    the session (`_renewal_refusal`).
+    already retired by an earlier rotation is a copy (`redeem_device_secret`):
+    the session is ended (`auth.session.revoked`, reason `device_token_reused`)
+    and the answer is the same 401. 503 when a renewal of the same session is
+    writing its record at that instant: nothing changed, try again. 403
+    `session_renewal_refused` exactly as the renewal answers it: another
+    client class, or today's sign-in rules would not grant the session
+    (`_renewal_refusal`).
 
-    Metered per client IP (`DEVICE_SESSION_RATE_LIMIT_PER_MINUTE`), before
-    anything is read. Not behind the Terms / Privacy gate: it resolves no
-    signed-in caller, and the app meets the gate on its next request, as after
-    a sign-in.
+    Metered per client IP (`DEVICE_SESSION_RATE_LIMIT_PER_MINUTE`) before
+    anything is read, and per account the credential names. Not behind the
+    Terms / Privacy gate: it resolves no signed-in caller, and the app meets
+    the gate on its next request, as after a sign-in.
     """
     await check_rate_limit(
         "auth_session_device",
@@ -3255,8 +3278,26 @@ async def trade_device_session(
     if parsed is None:
         raise _session_ended()
     user_id, jti, secret = parsed
+    await check_rate_limit(
+        "auth_session_device_account",
+        limit=DEVICE_SESSION_ACCOUNT_RATE_LIMIT_PER_MINUTE,
+        window_seconds=60,
+        subject=str(user_id),
+    )
     if await is_token_blocked(jti):
         raise _session_ended()
+    try:
+        async with session_record_lock(user_id, jti):
+            return await _trade_locked(request, db, user_id, jti, secret)
+    except SessionRecordBusy:
+        raise _session_busy() from None
+
+
+async def _trade_locked(
+    request: Request, db: AsyncSession, user_id: uuid.UUID, jti: str, secret: str
+) -> DeviceSessionResponse:
+    """The trade, under the session record's lock: the credential is checked
+    and rotated against the same record, with no write in between."""
     session = await redeem_device_secret(user_id, jti, secret)
     if session is None:
         raise _session_ended()
@@ -3316,6 +3357,7 @@ async def trade_device_session(
         ip=ip,
         user_agent=user_agent,
         rotated_secret=rotated,
+        retry=session.retry,
     ):
         raise _session_ended()
     await dispatch_auth_audit(

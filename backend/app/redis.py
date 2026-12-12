@@ -68,10 +68,35 @@ async def _extend_ttl(r, key: str, ttl_seconds: int) -> None:
     already would. The set and its metadata hash are shared by every session
     of the account, so one session's re-arm must not cut short another's: a
     web sign-in re-arming to 30 minutes would otherwise drop a phone's device
-    session, which lives for weeks between uses."""
-    current = await r.ttl(key)
-    if current is None or current < ttl_seconds:
-        await r.expire(key, ttl_seconds)
+    session, which lives for weeks between uses.
+
+    Two single-command steps, each atomic in Redis 7: `NX` gives a key with
+    no TTL its first one (`GT` never would, a key without a TTL counting as
+    infinite), and `GT` only ever lengthens it. A read-then-set could be
+    interleaved by a concurrent sign-in and shorten the longer TTL."""
+    await r.expire(key, ttl_seconds, nx=True)
+    await r.expire(key, ttl_seconds, gt=True)
+
+
+async def claim_lock(key: str, ttl_seconds: int) -> str | None:
+    """Take a short exclusive lock: a random owner token when claimed,
+    ``None`` when someone else holds it. It expires on its own after
+    ``ttl_seconds``, so a crashed holder cannot keep it."""
+    import secrets
+
+    owner = secrets.token_hex(8)
+    r = await get_redis()
+    claimed = await r.set(key, owner, nx=True, ex=ttl_seconds)
+    return owner if claimed else None
+
+
+async def release_lock(key: str, owner: str) -> None:
+    """Release a lock this caller holds. A lock that expired and was taken by
+    someone else is left alone."""
+    r = await get_redis()
+    held = await r.get(key)
+    if held is not None and (held.decode() if isinstance(held, bytes) else held) == owner:
+        await r.delete(key)
 
 
 def _session_key(user_id) -> str:

@@ -7,8 +7,10 @@ the password. These tests pin that the long life weakens nothing that ends a
 session:
 
   - only a password sign-in that asks gets one; an SSO sign-in never does;
-  - every trade rotates the credential, and a credential already rotated away
-    is accepted only within the grace window; after it, the session ends;
+  - every trade rotates the credential; the one the latest trade replaced is
+    a retry of a lost answer, and one retired before that is a copy, which
+    ends the session;
+  - a renewal and a trade never overwrite each other's record;
   - a session logged out, revoked, evicted, past its idle or absolute
     deadline, of a deactivated account or an ended membership is not traded;
   - a trade grants no more than a sign-in would grant now (another client
@@ -188,42 +190,170 @@ async def test_a_trade_moves_the_idle_deadline(fake_redis, policy):
     assert moved >= int(time.time()) + settings.device_session_idle_days * DAY - 5
 
 
+def _revocations(audit_stub) -> list[dict]:
+    return [
+        c.kwargs
+        for c in audit_stub.await_args_list
+        if c.kwargs.get("action") == "auth.session.revoked"
+    ]
+
+
 @pytest.mark.asyncio
-async def test_the_replaced_credential_is_a_retry_within_the_grace_window(fake_redis, policy):
+async def test_a_lost_answer_is_retried_however_late(fake_redis, policy, no_auth_audit_write):
     account = _account()
-    _, device_token = await _phone_sign_in(account)
-    await _trade(device_token, account)
-    # The phone lost the answer and sends the old credential again.
-    answer = await _trade(device_token, account)
-    assert answer.access_token
+    _, first = await _phone_sign_in(account)
+    # The trade rotated the credential, but its answer never reached the phone.
+    lost = (await _trade(first, account)).device_token
+    # A day later the phone sends the credential it still holds: a retry, not
+    # a copy, since nothing has ever presented the secret that was lost.
+    _, jti, _ = session_management.parse_device_token(first)
+    record = _record(fake_redis, account, jti)
+    record["drt"] = str(int(time.time()) - DAY)
+    _write_record(fake_redis, account, jti, record)
+    answer = await _trade(first, account)
+    assert answer.device_token not in (first, lost)
+    assert _revocations(no_auth_audit_write) == []
+    # The phone carries on from the new credential.
+    assert (await _trade(answer.device_token, account)).access_token
+    # The undelivered secret was retired: whoever presents it holds a copy.
+    with pytest.raises(HTTPException) as exc:
+        await _trade(lost, account)
+    assert exc.value.status_code == 401
+    assert await session_management.list_sessions(account.id) == []
+    assert _revocations(no_auth_audit_write)[0]["details"]["reason"] == "device_token_reused"
 
 
 @pytest.mark.asyncio
-async def test_the_replaced_credential_after_the_grace_window_ends_the_session(
+async def test_a_retired_credential_ends_the_session(fake_redis, policy, no_auth_audit_write):
+    account = _account()
+    _, first = await _phone_sign_in(account)
+    second = (await _trade(first, account)).device_token
+    third = (await _trade(second, account)).device_token
+    # `first` was retired when `second` was presented: a copy.
+    with pytest.raises(HTTPException) as exc:
+        await _trade(first, account)
+    assert exc.value.status_code == 401
+    # The session is over for the copy and for the phone.
+    assert await session_management.list_sessions(account.id) == []
+    with pytest.raises(HTTPException) as exc:
+        await _trade(third, account)
+    assert exc.value.status_code == 401
+    revoked = _revocations(no_auth_audit_write)
+    assert len(revoked) == 1
+    assert revoked[0]["details"]["reason"] == "device_token_reused"
+
+
+@pytest.mark.asyncio
+async def test_a_copy_used_first_is_caught_when_the_phone_returns(
     fake_redis, policy, no_auth_audit_write
 ):
     account = _account()
-    _, device_token = await _phone_sign_in(account)
-    rotated = (await _trade(device_token, account)).device_token
-    _, jti, _ = session_management.parse_device_token(device_token)
-    record = _record(fake_redis, account, jti)
-    record["drt"] = str(int(time.time()) - session_management.DEVICE_SECRET_GRACE_SECONDS - 1)
-    _write_record(fake_redis, account, jti, record)
+    _, credential = await _phone_sign_in(account)
+    # A copy of the phone's credential is traded first.
+    thief = (await _trade(credential, account)).device_token
+    # The phone presents the same credential: read as a lost answer, so it
+    # gets in, and the thief's secret is retired.
+    phone = (await _trade(credential, account)).device_token
+    # The thief's next trade presents a retired secret and ends the session.
+    with pytest.raises(HTTPException) as exc:
+        await _trade(thief, account)
+    assert exc.value.status_code == 401
+    with pytest.raises(HTTPException):
+        await _trade(phone, account)
+    assert _revocations(no_auth_audit_write)
 
+
+@pytest.mark.asyncio
+async def test_the_history_is_bounded(fake_redis, policy):
+    account = _account()
+    _, credential = await _phone_sign_in(account)
+    # Under the per-account trade budget (12 a minute).
+    for _ in range(session_management.DEVICE_SECRET_HISTORY + 3):
+        credential = (await _trade(credential, account)).device_token
+    _, jti, _ = session_management.parse_device_token(credential)
+    history = _record(fake_redis, account, jti)["dhx"].split(",")
+    assert len(history) == session_management.DEVICE_SECRET_HISTORY
+
+
+@pytest.mark.asyncio
+async def test_a_trade_while_the_record_is_being_written_asks_to_try_again(fake_redis, policy):
+    from app.redis import claim_lock, release_lock
+
+    account = _account()
+    token, device_token = await _phone_sign_in(account)
+    _, jti, _ = session_management.parse_device_token(device_token)
+    key = f"session_lock:{account.id}:{jti}"
+    owner = await claim_lock(key, 10)
+    try:
+        with pytest.raises(HTTPException) as exc:
+            await _trade(device_token, account)
+        assert exc.value.status_code == 503
+        # The renewal waits its turn the same way, rather than writing over a
+        # rotation it read before (decisions §796).
+        principal = await _resolve(token, account)
+        with pytest.raises(HTTPException) as exc:
+            await auth_api.renew_session(
+                request=_request(), user=principal, db=_fake_db(account=account)
+            )
+        assert exc.value.status_code == 503
+    finally:
+        await release_lock(key, owner)
+    # Nothing changed: the same credential still trades, and the lock is free.
+    assert (await _trade(device_token, account)).access_token
+    assert key not in fake_redis.strings
+
+
+@pytest.mark.asyncio
+async def test_a_renewal_keeps_the_rotated_credential(fake_redis, policy):
+    account = _account()
+    token, first = await _phone_sign_in(account)
+    second = (await _trade(first, account)).device_token
+    _, jti, _ = session_management.parse_device_token(first)
+    digest = _record(fake_redis, account, jti)["dsh"]
+    principal = await _resolve(token, account)
+    await auth_api.renew_session(request=_request(), user=principal, db=_fake_db(account=account))
+    assert _record(fake_redis, account, jti)["dsh"] == digest
+    assert (await _trade(second, account)).access_token
+
+
+@pytest.mark.asyncio
+async def test_trades_are_metered_per_account(fake_redis, policy):
+    account = _account()
+    _, device_token = await _phone_sign_in(account)
+    user_id, jti, _ = session_management.parse_device_token(device_token)
+    guess = session_management.device_token(user_id, jti, "guessed")
+    for _ in range(auth_api.DEVICE_SESSION_ACCOUNT_RATE_LIMIT_PER_MINUTE):
+        with pytest.raises(HTTPException) as exc:
+            await _trade(guess, account)
+        assert exc.value.status_code == 401
     with pytest.raises(HTTPException) as exc:
         await _trade(device_token, account)
-    assert exc.value.status_code == 401
-    # A copy was presented: the session is over for the copy and the phone.
-    assert await session_management.list_sessions(account.id) == []
+    assert exc.value.status_code == 429
+
+
+@pytest.mark.asyncio
+async def test_a_session_with_no_recorded_client_is_not_traded(fake_redis, policy):
+    account = _account()
+    _, device_token = await _phone_sign_in(account)
+    _, jti, _ = session_management.parse_device_token(device_token)
+    record = _record(fake_redis, account, jti)
+    del record["uah"]
+    _write_record(fake_redis, account, jti, record)
     with pytest.raises(HTTPException) as exc:
-        await _trade(rotated, account)
-    assert exc.value.status_code == 401
-    revoked = [
-        c.kwargs
-        for c in no_auth_audit_write.await_args_list
-        if c.kwargs.get("action") == "auth.session.revoked"
-    ]
-    assert revoked and revoked[0]["details"]["reason"] == "device_token_reused"
+        await _trade(device_token, account)
+    assert _refusal(exc) == "client_unverifiable"
+
+
+@pytest.mark.asyncio
+async def test_a_sign_in_drops_the_records_of_ended_sessions(fake_redis, policy):
+    account = _account()
+    token, _ = await _phone_sign_in(account, device_session=False)
+    ended = jwt_hs256.decode(token)["jti"]
+    record = _record(fake_redis, account, ended)
+    record["exp"] = str(int(time.time()) - 1)
+    _write_record(fake_redis, account, ended, record)
+    await _phone_sign_in(account)
+    assert ended not in fake_redis.hashes[f"session_meta:{account.id}"]
 
 
 @pytest.mark.asyncio
