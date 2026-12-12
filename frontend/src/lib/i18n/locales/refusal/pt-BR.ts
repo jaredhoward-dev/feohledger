@@ -283,6 +283,7 @@ export const messages = {
 	'refusal.paymentSettlementNotHeld': "Esta fatura não está mais retida, então não há nada a aceitar.",
 	'refusal.paymentRunNothingSettled': "Este lote não tem pagamentos liquidados para sincronizar com o sistema contábil.",
 	'refusal.paymentRunRemittanceTooLarge': "Este lote tem pagamentos demais para um único download (o limite é {limit}). Baixe o aviso de cada pagamento na linha correspondente.",
+	'refusal.paymentRunNoRemittance': "Este lote não tem pagamentos enviados, então ainda não há avisos de pagamento para baixar.",
 	'refusal.paymentRunNotRecordable': "Só um lote em rascunho, ou um cujo arquivo bancário foi exportado, pode ser registrado como pago.",
 	'refusal.paymentRunNothingToRecord': "Este lote não tem mais pagamentos a registrar.",
 	'refusal.nachaRunNotExportable': "Só um lote em rascunho pode ser exportado como arquivo bancário.",

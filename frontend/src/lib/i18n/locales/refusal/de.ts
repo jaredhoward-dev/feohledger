@@ -283,6 +283,7 @@ export const messages = {
 	'refusal.paymentSettlementNotHeld': "Diese Rechnung wird nicht mehr zurückgehalten, daher gibt es nichts zu akzeptieren.",
 	'refusal.paymentRunNothingSettled': "Dieser Lauf hat keine abgerechneten Zahlungen, die mit dem Buchhaltungssystem synchronisiert werden könnten.",
 	'refusal.paymentRunRemittanceTooLarge': "Dieser Lauf hat zu viele Zahlungen für einen Download (Obergrenze: {limit}). Laden Sie die Zahlungsavis stattdessen einzeln in der jeweiligen Zeile herunter.",
+	'refusal.paymentRunNoRemittance': "Dieser Lauf hat keine versendeten Zahlungen, daher gibt es noch keine Zahlungsavise zum Herunterladen.",
 	'refusal.paymentRunNotRecordable': "Nur ein Lauf im Entwurf oder einer, dessen Bankdatei exportiert wurde, kann als bezahlt erfasst werden.",
 	'refusal.paymentRunNothingToRecord': "Dieser Lauf hat keine Zahlungen mehr, die erfasst werden könnten.",
 	'refusal.nachaRunNotExportable': "Nur ein Lauf im Entwurf kann als Bankdatei exportiert werden.",

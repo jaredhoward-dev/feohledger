@@ -240,7 +240,9 @@ handed to every render (`branding.FetchedLogo`) rather than once per advice.
 409 `payment_run_no_remittance` when nothing was sent, 413
 `payment_run_remittance_too_large` (`params.limit`, `params.count`) above
 `MAX_RUN_REMITTANCE_PAYMENTS` (250) sent payments, refused before anything is
-rendered: every advice is rendered and the zip is built in memory. Each payment's
+rendered: every advice is rendered and the zip is built in memory. Both refusals
+are coded, so the run dialog's toast states them in the reader's language
+(`frontend/src/lib/api/codedRefusals.ts`). Each payment's
 own `GET /{payment_id}/remittance` still serves its advice. An advice whose
 invoice carries no currency code prints its figures bare, never under a
 guessed code (decisions §160).
