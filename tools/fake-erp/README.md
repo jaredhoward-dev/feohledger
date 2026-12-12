@@ -625,7 +625,7 @@ and `frontend/tests-e2e/erp/quickbooks-online-sandbox.spec.ts`. Never edit its
   `invalid_grant`); `POST /qbo/oauth2/revoke` (JSON or form `token`) ends the
   grant and is recorded.
 
-Its state is its own: the global `POST /__reset` does not clear it. Test hooks,
+Its state is its own: the realm-scoped `POST /__reset` (decisions §798) does not clear it. Test hooks,
 all under `/qbo/_admin/sandbox/`:
 
 - `POST reset` — clear connections, bills and counters.

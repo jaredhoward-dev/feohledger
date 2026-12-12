@@ -26,7 +26,7 @@ nothing global is switched.
   ``invalid_grant``.
 * A bill must reference an existing, active vendor and account by id.
 
-State is this module's own and survives the fake's global ``POST /__reset``
+State is this module's own and survives the fake's ``POST /__reset`` (realm-scoped, decisions §798)
 (other specs call it in their ``beforeAll``); ``POST /qbo/_admin/sandbox/reset``
 clears it.
 """
