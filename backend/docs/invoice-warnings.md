@@ -218,7 +218,10 @@ Per-tenant settings (merge-over-defaults, a bad value keeps the default):
 | `enrichment.fee_increase_tolerance_pct` | `5.0` | a rise must exceed this percent (judged unrounded) |
 
 The thresholds sit in `settings.enrichment` beside the price-variance ones; the
-switches in `settings.fraud_rules` beside `price_variance_enabled`. What the
+switches in `settings.fraud_rules` beside `price_variance_enabled`. An admin
+sets the switches (these two and the late-fee and contract ones below, with
+`late_fee_grace_days`) in Organization → Fraud Detection, under "Vendor
+billing drift" (`FraudRulesPanel.svelte`); the thresholds have no panel yet. What the
 checks may be claimed to do in marketing copy, with their limits, is in
 `docs/marketing-substantiation.md`.
 
