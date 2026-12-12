@@ -166,8 +166,16 @@ test.describe('invoice modal — the financial lock follows the server verdict',
 			/Couldn't check which actions you can take on this invoice, so its details, file and workflow actions stay locked\./
 		);
 		await expect(error).toHaveAttribute('role', 'alert');
-		// Fail closed: no verdict, no money edits.
+		// Fail closed: no verdict, no money edits — and no Save either, whose
+		// payload that verdict shapes. Not busy: nothing is on its way until
+		// Retry, and its description is the error's own sentence.
 		await expect(field(modal, 'Amount')).toBeDisabled();
+		const save = modal.getByRole('button', { name: 'Save', exact: true });
+		await expect(save).toBeDisabled();
+		await expect(save).not.toHaveAttribute('aria-busy', 'true');
+		await expect(save).toHaveAccessibleDescription(
+			/Couldn't check which actions you can take on this invoice/
+		);
 
 		const verdict = page.waitForResponse(
 			(r) => r.url().endsWith(`/api/invoices/${id}/review-actions`) && r.status() === 200
@@ -176,6 +184,8 @@ test.describe('invoice modal — the financial lock follows the server verdict',
 		await verdict;
 		await expect(error).toHaveCount(0);
 		await expect(field(modal, 'Amount')).toBeEnabled();
+		await expect(save).toBeEnabled();
+		await expect(save).toHaveAccessibleDescription('');
 	});
 
 	test('a line-item save keeps the previous verdict while the re-ask is in flight', async ({
@@ -240,7 +250,7 @@ test.describe('invoice modal — the financial lock follows the server verdict',
 		expect(tenantPsql(`SELECT amount FROM invoices WHERE id='${id}'`).trim()).toBe('43.50');
 	});
 
-	test('until the verdict arrives, the money fields are locked', async ({ page }) => {
+	test('until the verdict arrives, the money fields and Save are locked', async ({ page }) => {
 		const number = `${PREFIX}-PENDING-${Date.now()}`;
 		const id = await createAtFailed(page, number, { approved: false });
 		// Hold the verdict back: the modal must not offer what the server has
@@ -258,6 +268,19 @@ test.describe('invoice modal — the financial lock follows the server verdict',
 		const modal = page.locator('div.modal[role="dialog"]');
 		await expect(modal.locator('header h2')).toContainText(number);
 		await expect(field(modal, 'Amount')).toBeDisabled();
+		// Save too: pressed in this window it would PATCH without the amount
+		// while reading as ready. Busy, and its description says why.
+		const save = modal.getByRole('button', { name: 'Save', exact: true });
+		await expect(save).toBeDisabled();
+		await expect(save).toHaveAttribute('aria-busy', 'true');
+		await expect(save).toHaveAccessibleDescription('Checking what you can do here…');
+		// Enter in a metadata field (editable now) submits the form: still no
+		// PATCH while the verdict is held.
+		let patched = false;
+		page.on('request', (r) => {
+			if (r.method() === 'PATCH' && r.url().endsWith(`/api/invoices/${id}`)) patched = true;
+		});
+		await field(modal, 'Department').press('Enter');
 
 		const verdict = page.waitForResponse(
 			(r) => r.url().endsWith(`/api/invoices/${id}/review-actions`) && r.status() === 200
@@ -265,5 +288,8 @@ test.describe('invoice modal — the financial lock follows the server verdict',
 		release();
 		await verdict;
 		await expect(field(modal, 'Amount')).toBeEnabled();
+		await expect(save).toBeEnabled();
+		await expect(save).not.toHaveAttribute('aria-busy', 'true');
+		expect(patched).toBe(false);
 	});
 });

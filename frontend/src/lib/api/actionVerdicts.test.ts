@@ -15,7 +15,8 @@ import {
 	isSoleUserSegregation,
 	offersBulk,
 	refusalText,
-	tallyBulkVerdicts
+	tallyBulkVerdicts,
+	verdictWait
 } from './actionVerdicts';
 import { loadRefusalRegistry } from './refusalRegistry.svelte';
 
@@ -159,5 +160,31 @@ describe('isSoleUserSegregation', () => {
 		).toBe(false);
 		expect(isSoleUserSegregation(null)).toBe(false);
 		expect(isSoleUserSegregation(undefined)).toBe(false);
+	});
+});
+
+describe('verdictWait (a write shaped by the verdicts waits for them)', () => {
+	it('waits while the verdicts are on their way', () => {
+		expect(verdictWait(undefined, false, true)).toBe('loading');
+	});
+
+	it('stays closed when the read failed, never falling back to enabled', () => {
+		expect(verdictWait(undefined, true, true)).toBe('failed');
+		// A failure wins over a stale answer still held: the modal drops it on
+		// failure, but the gate does not rely on that.
+		expect(verdictWait({ edit_financials: null }, true, true)).toBe('failed');
+	});
+
+	it('lets the write go once the server has answered, refusals included', () => {
+		expect(verdictWait({ edit_financials: null }, false, true)).toBeNull();
+		// A refused `edit_financials` still allows Save: it sends the
+		// non-financial fields only. The wait is about having an answer.
+		expect(
+			verdictWait({ edit_financials: { code: 'invoice_financially_locked', message: 'x' } }, false, true)
+		).toBeNull();
+	});
+
+	it('does not wait when nothing was asked', () => {
+		expect(verdictWait(undefined, false, false)).toBeNull();
 	});
 });

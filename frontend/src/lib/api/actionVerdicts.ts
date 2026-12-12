@@ -106,3 +106,29 @@ export function tallyBulkVerdicts<R extends { id: string }>(
 export function offersBulk(tally: BulkVerdictTally): boolean {
 	return tally.allowed > 0 || tally.unknown > 0;
 }
+
+/** Why a form's write must wait on its verdicts: still on their way
+ *  (`'loading'`), or the read failed (`'failed'`). `null` once they have
+ *  answered, or when nothing was asked (no record to judge yet). */
+export type VerdictWait = 'loading' | 'failed' | null;
+
+/**
+ * Whether a write whose payload is shaped by the verdicts may go yet — the
+ * form-level counterpart of "a verdict that has not arrived is a refusal".
+ *
+ * The invoice modal's Save sends the money fields only while `edit_financials`
+ * allows them, and those fields render disabled until it answers. A Save
+ * pressed in that window used to PATCH without `amount` while the button read
+ * as ready; a failed read left it enabled too, beside the LoadError that said
+ * everything was locked. Both are now a wait: the button is disabled and says
+ * why, and a failed read stays failed until its Retry answers.
+ */
+export function verdictWait(
+	verdicts: object | undefined,
+	failed: boolean,
+	asked: boolean
+): VerdictWait {
+	if (!asked) return null;
+	if (failed) return 'failed';
+	return verdicts === undefined ? 'loading' : null;
+}
