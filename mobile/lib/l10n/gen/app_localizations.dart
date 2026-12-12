@@ -804,6 +804,18 @@ abstract class AppLocalizations {
   /// **'Cancelled'**
   String get paymentStatusCancelled;
 
+  /// No description provided for @paymentStatusSubmitted.
+  ///
+  /// In en, this message translates to:
+  /// **'Submitted'**
+  String get paymentStatusSubmitted;
+
+  /// No description provided for @paymentStatusVoided.
+  ///
+  /// In en, this message translates to:
+  /// **'Voided'**
+  String get paymentStatusVoided;
+
   /// No description provided for @approvalsAllCaughtUp.
   ///
   /// In en, this message translates to:
@@ -1548,7 +1560,7 @@ abstract class AppLocalizations {
   /// No description provided for @invoiceStatusPending.
   ///
   /// In en, this message translates to:
-  /// **'Pending'**
+  /// **'Extracting'**
   String get invoiceStatusPending;
 
   /// No description provided for @invoiceStatusReadyForReview.

@@ -442,6 +442,12 @@ class AppLocalizationsDe extends AppLocalizations {
   String get paymentStatusCancelled => 'Storniert';
 
   @override
+  String get paymentStatusSubmitted => 'Eingereicht';
+
+  @override
+  String get paymentStatusVoided => 'Annulliert';
+
+  @override
   String get approvalsAllCaughtUp => 'Alles erledigt!';
 
   @override
@@ -1027,13 +1033,13 @@ class AppLocalizationsDe extends AppLocalizations {
   String get invoiceStatusNew => 'Neu';
 
   @override
-  String get invoiceStatusPending => 'Ausstehend';
+  String get invoiceStatusPending => 'Wird extrahiert';
 
   @override
   String get invoiceStatusReadyForReview => 'Prüfbereit';
 
   @override
-  String get invoiceStatusApproved => 'Freigegeben';
+  String get invoiceStatusApproved => 'Genehmigt';
 
   @override
   String get invoiceStatusRejected => 'Abgelehnt';

@@ -164,10 +164,12 @@ String? _paymentStatus(AppLocalizations l, Map params, String key) =>
     switch (_str(params, key)) {
       'pending' => l.paymentStatusPending,
       'pending_compliance' => l.paymentStatusPendingCompliance,
+      'submitted' => l.paymentStatusSubmitted,
       'processing' => l.paymentStatusProcessing,
       'completed' => l.paymentStatusCompleted,
       'failed' => l.paymentStatusFailed,
       'cancelled' => l.paymentStatusCancelled,
+      'voided' => l.paymentStatusVoided,
       _ => null,
     };
 

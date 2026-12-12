@@ -423,6 +423,12 @@ class AppLocalizationsJa extends AppLocalizations {
   String get paymentStatusCancelled => 'キャンセル済み';
 
   @override
+  String get paymentStatusSubmitted => '送信済み';
+
+  @override
+  String get paymentStatusVoided => '無効化済み';
+
+  @override
   String get approvalsAllCaughtUp => 'すべて完了しました！';
 
   @override
@@ -927,7 +933,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get invoiceStatusNew => '新規';
 
   @override
-  String get invoiceStatusPending => '保留中';
+  String get invoiceStatusPending => '抽出中';
 
   @override
   String get invoiceStatusReadyForReview => 'レビュー待ち';

@@ -124,10 +124,14 @@ class _PaymentsScreenState extends State<PaymentsScreen> {
     final (color, textColor) = switch (status) {
       PaymentStatus.pending ||
       PaymentStatus.pendingCompliance => (Colors.orange, Colors.brown.shade800),
+      // Same tones as the web's `PAYMENT_STATUS_TONES`: sent-and-waiting
+      // shares processing's blue, reversed shares cancelled's grey.
+      PaymentStatus.submitted ||
       PaymentStatus.processing => (Colors.blue, Colors.blue.shade800),
       PaymentStatus.completed => (Colors.green, Colors.green.shade900),
       PaymentStatus.failed => (Colors.red, Colors.red.shade900),
-      PaymentStatus.cancelled => (Colors.grey, Colors.grey.shade800),
+      PaymentStatus.cancelled ||
+      PaymentStatus.voided => (Colors.grey, Colors.grey.shade800),
     };
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),

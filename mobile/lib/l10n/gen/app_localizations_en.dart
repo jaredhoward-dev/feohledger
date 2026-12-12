@@ -438,6 +438,12 @@ class AppLocalizationsEn extends AppLocalizations {
   String get paymentStatusCancelled => 'Cancelled';
 
   @override
+  String get paymentStatusSubmitted => 'Submitted';
+
+  @override
+  String get paymentStatusVoided => 'Voided';
+
+  @override
   String get approvalsAllCaughtUp => 'All caught up!';
 
   @override
@@ -1028,7 +1034,7 @@ class AppLocalizationsEn extends AppLocalizations {
   String get invoiceStatusNew => 'New';
 
   @override
-  String get invoiceStatusPending => 'Pending';
+  String get invoiceStatusPending => 'Extracting';
 
   @override
   String get invoiceStatusReadyForReview => 'Ready for Review';
