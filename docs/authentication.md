@@ -979,10 +979,16 @@ portal logout blocklists to the session's `sxp` too
 /api/auth/logout`), since a renewed portal token shares the `jti`. On the web
 the portal layout runs the same keeper (`portalSessionKeeper`, over
 `portalApi.ts` and `localStorage['portal_auth_token_clock']`) and the same
-`SessionExpiryDialog`; an ended session goes to `/portal/login?next=…`. Tests:
+`SessionExpiryDialog`; an ended session goes to `/portal/login?next=…`. A
+renewal or any other portal call the server answers 401 does the same from
+`portalApi.ts`: token cleared, `/portal/login?next=` naming the portal page
+and query, and the shared `ApiError` (status 401) thrown, so the keeper treats
+it as a session already over rather than a renewal failure to retry (decisions
+§782). Tests:
 `backend/tests/test_portal_session_renewal.py`,
 `frontend/src/lib/stores/sessionKeeper.svelte.test.ts`,
-`frontend/src/lib/stores/portalSessionKeeper.svelte.test.ts`.
+`frontend/src/lib/stores/portalSessionKeeper.svelte.test.ts`,
+`frontend/src/lib/portalApi.test.ts`.
 
 **Not renewed:** API keys are not sessions.
 

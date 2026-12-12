@@ -681,6 +681,14 @@ Separate auth + HTTP surface:
 
 - `#lib/portalApi.ts` — parallel to `#lib/api.ts`, uses `portal_auth_token`
   in localStorage so the AP app and portal can coexist in the same browser.
+  A 401 on a request that carried the token is an ended session: the token is
+  cleared, the browser goes to `/portal/login?next=<the portal page and query
+  it was on>` (`utils/postLoginRedirect.ts::portalLoginPath`, portal pages
+  only; the sign-in follows it through `safePortalNextPath`), and the caller
+  gets the shared `ApiError` with status 401, as `#lib/api.ts` throws for an
+  employee, so the portal session keeper reads it as "already over", not a
+  renewal to retry. A 401 with no token sent (bad credentials at sign-in) is
+  thrown for the page to show, with no redirect (decisions §782).
 - `#lib/stores/portalAuth.svelte.ts` — parallel to `auth.svelte.ts`.
 - `/portal/+layout.svelte` — portal shell (header, nav, logout). Root
   `+layout.svelte` bypasses all AP-auth logic when the path starts with
