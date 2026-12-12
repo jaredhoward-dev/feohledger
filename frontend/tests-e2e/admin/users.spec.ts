@@ -207,6 +207,17 @@ test.describe('/admin user lifecycle', () => {
 			const modal = page.locator('div.modal[role="dialog"][aria-label="Edit user"]');
 			await expect(modal).toBeVisible();
 
+			// Unticking the only role leaves nothing to save: Save is disabled and
+			// the modal says why (the server refuses it too, `user_roles_required`).
+			const save = modal.getByRole('button', { name: /Save Changes/ });
+			const clerk = modal.locator('.check-label', { hasText: 'AP Clerk' }).locator('input');
+			await clerk.uncheck();
+			await expect(save).toBeDisabled();
+			await expect(modal.getByTestId('edit-roles-required')).toBeVisible();
+			await clerk.check();
+			await expect(save).toBeEnabled();
+			await expect(modal.getByTestId('edit-roles-required')).toHaveCount(0);
+
 			// Toggle "AP Manager" on (AP Clerk is already assigned).
 			await modal.locator('.check-label', { hasText: 'AP Manager' }).locator('input').check();
 

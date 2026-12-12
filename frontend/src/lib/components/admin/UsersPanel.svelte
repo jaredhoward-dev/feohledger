@@ -1029,6 +1029,11 @@
 						</label>
 					{/each}
 				</div>
+				{#if editRoles.length === 0}
+					<p class="modal-hint" id="edit-roles-required" data-testid="edit-roles-required">
+						{m('admin.users.roles.required')}
+					</p>
+				{/if}
 			</fieldset>
 			{#if editingUser.is_owner}
 				<!-- What Owner means, visible on touch (not only the badge's title). -->
@@ -1054,7 +1059,12 @@
 			{/if}
 			<div class="modal-footer">
 				<button type="button" class="btn-cancel" onclick={() => (editingUser = null)}>{m('common.cancel')}</button>
-				<button type="submit" class="btn-primary" disabled={saving}>
+				<button
+					type="submit"
+					class="btn-primary"
+					disabled={saving || editRoles.length === 0}
+					aria-describedby={editRoles.length === 0 ? 'edit-roles-required' : undefined}
+				>
 					{saving ? m('admin.users.modal.edit.saving') : m('admin.users.modal.edit.save')}
 				</button>
 			</div>
