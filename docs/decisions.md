@@ -42447,3 +42447,234 @@ bound.
   a runaway backfill holding its locks until someone kills it.
 - `init_control_plane.py` builds an empty control plane with `create_all`, not
   Alembic, so it is outside this; it only ever runs on an empty database.
+
+## 796. An armed trash row action renames itself, and every delete of a saved record arms first (follow-up from §789)
+
+- **Problem:** §789 made row deletes a quiet trash icon that widens to its
+  label ("Confirm") once armed. `rowActionNames.test.ts` checked that each one
+  has a row-specific `ariaLabel` and draws the icon, but not that the name
+  moves with the arm: a button could arm with "Delete for X" still as its
+  name, and at rest the icon is all a sighted user sees, so the name is all
+  that tells a screen-reader user the second press deletes. The
+  scheduled-reports button shipped that way until a reviewer caught it by
+  hand. Separately, `/workflows` drew the trash icon but deleted on the first
+  click, with no armed step at all.
+- **Decision:** two more checks in `src/lib/rowActionNames.test.ts`, over the
+  same markup scan:
+  1. a `trash` RowAction with `armed={X}` must have an `ariaLabel` that is a
+     conditional on that same `X` (in practice `common.rowActionAria` with
+     `action` switching to the confirm label);
+  2. a `trash` RowAction must pass `armed` at all, unless its file is on a
+     short `DRAFT_REMOVE` list: the report editor's measure, dimension and
+     filter removes, which take a field out of an unsaved draft (nothing is
+     deleted until Save, so a second click only slows editing). A dead-entry
+     check keeps that list honest, and a self-test proves both checks fail on
+     the two shapes that slipped (the old scheduled-reports and workflows
+     markup).
+- **`/workflows`** now uses the shared two-click confirm the other row deletes
+  use: `armed`, `busy` on the row in flight, the other rows held `disabled`,
+  an outside click un-arms (`<svelte:window onclick>`), new key
+  `workflows.list.action.confirm` in every locale. No second confirm
+  component: the pattern is `RowAction`'s `armed` / `busy` props.
+- **Rejected:** having `RowAction` rewrite its own `aria-label` when armed (it
+  cannot know the row's name or the localized confirm verb without new props,
+  and pages already pass the switched label); matching the armed expression
+  textually is a proxy, but every adopter already writes the condition the
+  same way in both places, and the self-test pins the failure shapes.
+
+## 797. The billing-drift thresholds are set in the Fraud Detection panel, range-checked on save (follow-up from §686)
+
+**Context.** §686's panel switches each billing-drift check on and off and
+sets the late-fee grace days, but the three thresholds in `settings.enrichment`
+(`new_charge_min_prior_invoices`, `charge_match_similarity`,
+`fee_increase_tolerance_pct`) were reachable only through the API. Worse, the
+generic `PATCH /api/organization` stored any value for them, and
+`billing_drift_settings` then silently ignored one outside its range: an admin
+who saved `1.5` as the match ratio saw it stored and got the default.
+
+**Decision.**
+- **One range table for both sides.** `billing_drift.BILLING_DRIFT_THRESHOLD_BOUNDS`
+  (count `0`–`100`, whole; ratio `0 < x ≤ 1`; percent `0`–`1000`) is read by the
+  engine (an out-of-range stored value keeps its default, as before) and by
+  `_validate_settings_patch`, which refuses one with the coded 422
+  `billing_drift_threshold_invalid`, `params` `{field, min, max}`, so the panel
+  marks the field and other clients get a localized sentence. Valid values are
+  normalized on save (a count to an integer, a ratio or percent to a JSON
+  number, which the reader re-reads exactly through `str()`). `null` clears an
+  override.
+- **No currency.** None of the three is an amount (a count, a `difflib` ratio, a
+  percent), so the inputs carry no currency label; the percent field says `%`.
+- **Defaults come from the server.** `GET /api/organization/billing-drift-thresholds/defaults`
+  (admin) serves each default and range from the same table, like
+  `/fraud-rules/defaults`, so the panel cannot show a default the engine does
+  not use. A failed read hides only the thresholds group, not the panel.
+- **Placement.** Each field sits under the switch that reads it; the match
+  ratio is read by both the new-charge and fee-increase checks, so it is
+  disabled only when both are off. Each field shows "Default: N" in the
+  reader's number format.
+- **Stored only when it differs from the default.** The panel drops an override
+  equal to its default, so a later change to a default reaches every tenant
+  that kept it; "Reset to defaults" resets the thresholds with the switches.
+- **The whole `enrichment` block goes back.** The PATCH merge replaces a
+  top-level key whole, so the panel sends the stored block (price-variance
+  knobs, the enrichment provider and host) with only the three keys changed.
+  Its secret is sealed elsewhere (§659) and the provider and host are sent
+  unchanged, so no destination-change drop fires.
+- **Same audited writer.** The save is the Fraud Detection save, one
+  `PATCH /api/organization` carrying `fraud_rules` and `enrichment`, under the
+  org-row lock that endpoint already takes.
+
+**Rejected.** A server-side deep merge of `enrichment` (changes the PATCH's
+documented top-level-replace semantics for every client); putting the
+thresholds into `fraud_rules` (moves keys the engine and docs read from
+`enrichment`, with a migration for stored overrides); hardcoded client
+defaults (the drift the `/defaults` routes exist to prevent); refusing only on
+the client (an API client would still store a value the engine ignores).
+
+## 798. fake-erp's reset is scoped to a QuickBooks realm and never ends another run's grant (follow-up from the round of 2026-12-12)
+
+**Decided** on the follow-up "fake-erp's `POST /__reset` wipes every QuickBooks grant" · `tools/fake-erp/app.py`, `frontend/tests-e2e/erp/helpers.ts`, `backend/tests/test_fake_erp_reset.py`
+
+The customer journey connects QuickBooks under a realm of its own
+(`fake_qbo_realm` cookie), but `POST /__reset` replaced the whole in-memory
+state, so an erp/ spec resetting while a journey ran revoked the journey's
+tokens and dropped the bill it had posted: its next QuickBooks call failed
+(401), and its paid-in-QuickBooks step had no bill to pay.
+
+- **Shape:** `POST /__reset?realm=<realm>`. Every provider starts over as
+  before, except that QuickBooks keeps what belongs to realms other than
+  `realm`: their authorization codes, access and refresh tokens, and the
+  records posted under them (bills, vendor credits, the payments on those
+  bills, deleted-bill tombstones, `requestid` replays). An unknown realm (not
+  `fake-realm-1`, not `fake-realm-<alias>`) is a 400.
+- **Ownership:** the company's records stay shared (every realm reads all of
+  them, as before); each record only gains an owner for the reset, kept in a
+  side table (`STATE["qbo"]["owners"]`) so no response shape changes. A bill or
+  vendor credit belongs to the realm it was posted under; a payment belongs to
+  its bill's realm, whether FeohLedger made it or the `/__qbo/pay-bill` hook did.
+- **Counters carry over** (the authorization-code and token counters), because
+  a token is named by its counter: a counter restarted while another realm's
+  tokens survive would mint a token string that realm already holds and
+  reassign it.
+- **Unscoped means the shared realm.** A reset with no `realm` is the reset of
+  `fake-realm-1`, the company every erp/ spec connects. `resetFakeErp` still
+  names it (`QBO_SHARED_REALM`), so the scope is visible at the call site.
+  Rejected: keeping unscoped as a wipe of everything (one caller forgetting the
+  parameter brings the collision back, and no caller needs it: a run ends its
+  own realm's grant by revoking it, and a restarted container starts empty);
+  refusing an unscoped reset while other realms hold grants (a stranded realm
+  from a run that died before disconnecting would block every later spec's
+  reset until the container restarted).
+- **Company-wide settings still reset:** the QuickBooks validation rules
+  (`/__qbo/validation`) and the refresh-token lifetime knob describe the one
+  company, not a realm's connection; only the spec that set them relies on
+  them.
+- **Other providers are not scoped.** Xero, NetSuite, Business Central,
+  Merge.dev and the rest each serve one fixed company with one connection, and
+  only the erp/ specs use them; those run serially in one job, so no second
+  run's state is live while one resets. The QuickBooks sandbox company already
+  has its own reset (`/qbo/_admin/sandbox/reset`) and is untouched.
+- **Guard:** `backend/tests/test_fake_erp_reset.py` drives the fake in process:
+  a shared-realm reset leaves another realm's token, refresh, bill, payment and
+  replay intact and ends the shared realm's; a realm's own reset spares the
+  shared one; tokens minted after a reset never repeat a kept one; other
+  providers still start over; an unknown realm is refused.
+
+## 799. A card and the money rows it pays lock in one order: payment, invoice, card; a verified card event that fails to apply answers 503 (closes the §712–§714 lock-order follow-up)
+
+The card webhook locked the card row, then wrote the run payment
+(`record_card_spend`, a row lock) and raised exceptions naming the invoice (an
+FK `FOR KEY SHARE`). The payment void and its `retry-card-cancel` lock the
+payment, then the invoice (`_lock_payment_invoice`), then the card
+(`_cancel_card_for_void`); a `virtual_card` leg's dispatch locks the payment,
+then the invoice, then, since §712, the card it converges onto. A webhook and
+a void or converge on one invoice could each hold what the other wanted next,
+and Postgres aborted one of them.
+
+- **The order is payment, then invoice, then card.** It is what the void and
+  the dispatch already do, and they cannot cheaply change: the dispatch only
+  learns which card it converges onto (or mints one) after its invoice lock,
+  and the void locks the payment first for its own idempotency. It also
+  matches every other invoice-first convention here (the run builder, the
+  mint, dispatch; invoice before flag, before workflow instance, §581). The
+  webhook is the one path that changes, and it already knows every id before
+  it needs a lock: the card row names its payment and invoice. Card-first, the
+  follow-up's suggestion, would have meant the void and the converge taking a
+  card lock before they can name the card.
+- **One helper, `services/card_locks.lock_card_in_order`.** It reads the
+  card's `payment_id` / `invoice_id` unlocked, locks the payment `FOR UPDATE`
+  (the void's mode; the webhook writes it), the invoice `FOR NO KEY UPDATE`
+  (dispatch's and the run builder's mode, which conflicts with every status
+  writer and covers the exception insert's `FOR KEY SHARE`), then the card
+  `FOR UPDATE`, re-read with `populate_existing`.
+- **A card linked mid-lock is relocked, not chased.** A converge can link a
+  `/cards/generate` card to its payment between the unlocked read and the card
+  lock. Locking that payment while holding the invoice and the card would be
+  the cycle again (a void of that payment holds it and waits for the
+  invoice), so each pass runs in a savepoint that is rolled back, releasing
+  its row locks, and repeated with the new ids. `payment_id` moves at most
+  once and is never re-pointed, so the second pass settles it; a third is the
+  margin, past which the transaction fails and is retried whole.
+- **The webhook's tenant lookup takes no lock.** The card is found by token
+  unlocked, the signature verified, and only then are the three rows locked,
+  so an unsigned caller no longer holds a card lock while its forgery is
+  checked. Two deliveries for one card still serialise on the card lock
+  before the dedup claim, as before.
+- **Paths that hold only the card need nothing:** the hand cancel
+  (`POST /api/cards/{id}/cancel`) and vendor card revocation read the payment
+  unlocked and take only the card, the last lock in the order.
+- **A verified event that fails to apply answers 503.** The follow-up assumed
+  a deadlock-aborted webhook "is retried by the provider". It was not: the
+  handler rolled back, released its dedup claim and answered the same silent
+  204 as a forgery, which a processor reads as delivered. A settlement lost
+  that way never reached the run's payment or the rebate. Once the signature
+  has verified for the owning tenant, a failure is ours, so the answer is 503
+  (as an unopenable credential already was); before verification the silent
+  204 is unchanged, so the response still tells an unsigned caller nothing.
+  The log line carries the exception's type only.
+
+Pinned by `tests/test_card_lock_order.py`: real concurrent sessions hold a
+void's payment and invoice locks while the webhook's helper starts (it queues
+on the payment holding nothing, and the void's card lock is granted at once),
+the reverse, and the mid-lock relink, each waiting on `pg_locks` rather than
+sleeping; with the card locked first, two of the three cases fail with
+`deadlock detected`. A static guard keeps `card_webhook` from taking any lock
+itself. `tests/test_webhook_security.py` pins the 503 and that its redelivery
+applies. Docs: `backend/docs/virtual-cards.md` § One lock order: payment,
+invoice, card; `backend/docs/payments.md` § Voiding a card payment cancels the
+card; `backend/docs/services-map.md`.
+
+## 800. A catalog item with no entity is coded to the shared chart only, through the one GL resolver (follow-up from §651)
+
+**Context.** Two resolvers validated a GL account foreign key and judged a NULL
+entity differently. `services/gl_chart.resolve_gl_account_id` (§651, expenses)
+reads a row with no entity as seeing the shared chart only.
+`api/catalogs._resolve_gl_id` ran `apply_entity_scope(..., include_shared=True)`,
+which returns the query unfiltered when the entity is NULL, so an entity-less
+catalog item accepted any subsidiary's account. Catalogs and their items are
+created under `get_write_entity_id` and are never NULL through the API, but a
+row with no entity can exist from before that (or by direct insert), it is
+reached only from the consolidated view, and a requisition line in EVERY
+entity may name it (`requisitions._validate_line_links` admits unstamped
+catalog items). An account private to entity A on such an item is therefore
+wrong for every other entity that orders it.
+
+**Decision.** A catalog item with no entity means "belongs to no subsidiary",
+the same reading `GLAccount` gives NULL, so its GL is a shared account only.
+`catalogs` calls `gl_chart.resolve_gl_account_id` with the item's own entity
+(on create, its catalog's) and the private resolver is deleted, leaving one
+resolver for GL foreign keys. An entity-stamped item is unchanged: shared ∪
+its entity's accounts, another entity's the same opaque 404 as an unknown id.
+A `PATCH` that re-sends the stored id unchanged is not re-judged, the §651
+expense rule, so a legacy row coded before this rule is not locked out of
+unrelated edits; changing the account is judged. The entity that ORDERS the
+item does not choose the item's account: the item's GL is not copied onto a
+requisition line today (a line carries its own `gl_account_id`, judged against
+the requisition's entity), and a shared account is valid for every orderer.
+
+**Rejected.** Reading NULL as "every entity's chart" (the old catalogs
+behaviour): it lets one subsidiary's account ride on an item every subsidiary
+can order. Judging against the ordering requisition's entity at item-write
+time: there is no orderer when the item is written. Re-judging an unchanged id
+on every PATCH: it would 404 a rename of a legacy row over a field the user
+did not touch.
