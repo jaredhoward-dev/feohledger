@@ -14,6 +14,8 @@ import type { MessageKey } from '#lib/i18n/messages.ts';
 // the answer. The REAL `api.ts` is driven with its SvelteKit-only seams
 // replaced (the `erpConnection.test.ts` arrangement), so these pin the request
 // `fetch` actually receives.
+// `api.ts` bounces an ended session with SvelteKit's `goto` (decisions §783).
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('#lib/tenant.ts', () => ({
 	getApiBase: () => 'http://api.test',
 	getTenantSlug: () => 'acme'

@@ -1946,6 +1946,44 @@ path and query they were opening travel as `?next=`:
   `postLoginRedirect.test.ts` (every refused shape), `sessionRejection.test.ts`,
   and end to end `tests-e2e/auth/post-login-redirect.spec.ts`.
 
+### The bounce to sign-in is a client-side navigation
+
+`api.ts::endSessionIfRejected` sends the user to `/login` with SvelteKit's
+`goto(path, { replace: true })`, not `window.location.href` (decisions §783).
+The refusal that ends a session arrives on a background call (a poll, a page's
+own load, the keeper's renewal), and a document load started from there
+cancels any navigation the browser already has in flight, so a page whose
+session went bad aborted the load it was in the middle of (`net::ERR_ABORTED`).
+The rules:
+
+- **Once per ended session.** Every call still in flight on the page answers
+  401 too; only the first navigates. Nothing starts while that bounce is in
+  flight, or once the page is `/login` itself. The steps under `/login` still
+  bounce (an SSO callback whose new token is refused must reach the form), and a
+  later session that ends bounces again.
+- **`replace`**: Back does not return to the page the session died on, which
+  would only bounce again. The token is cleared and `?next=` /
+  `?reason=other_workspace` are set exactly as before.
+- **An unsaved-changes guard can hold it**, as it holds any in-app navigation
+  (`stores/unsavedChanges.svelte.ts`): the reader chooses Stay or Leave in the
+  app's own dialog instead of the browser's.
+- **The app's state is signed out on arrival.** No reload resets it now, so the
+  root layout calls `auth.forgetEndedSession()` whenever a sign-in page shows
+  with `loggedIn` still set and no token stored: account, `loggedIn` and
+  `userStatus` reset, so the session keeper and the notification poll stop.
+  Not earlier: the session's page may still be on screen behind that guard.
+- **The next sign-in opens a fresh document.** The list stores and caches still
+  hold what the ended session loaded; `auth.openApp(target)`, the last step of
+  the password and MFA sign-ins, uses `location.assign` after a session ended in
+  this document, and `goto` otherwise. SSO already arrives in a fresh document.
+- **Fallback.** Where `goto` rejects (no started router, or a route chunk a
+  newer deploy removed) the bounce is `location.replace(path)`.
+
+Unchanged: a deliberate Log out (a document load the user starts) and the
+session keeper's own expiry (`endHere`, § Session renewal), which is still a
+document load so a page holding unsaved edits raises the browser's leave
+prompt.
+
 ### When the account cannot be loaded
 
 The app shell needs the signed-in account (`GET /api/auth/me` — its roles drive

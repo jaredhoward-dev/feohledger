@@ -7,6 +7,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 // `hasPortalToken()` at module load, so a throw here was a throw out of the
 // layout. Driven against the REAL modules with only their SvelteKit-only seams
 // replaced (the `api/expenses.test.ts` arrangement).
+// `api.ts` bounces an ended session with SvelteKit's `goto` (decisions §783).
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('#lib/tenant.ts', () => ({
 	getApiBase: () => 'http://api.test',
 	getTenantSlug: () => 'acme',

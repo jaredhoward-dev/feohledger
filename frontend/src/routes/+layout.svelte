@@ -26,6 +26,7 @@
 	import { FIND_WORKSPACE_PATH, apexRoute, tenantHostRoute } from '#lib/utils/tenantHostRoute.ts';
 	import { isPublicErpPage } from '#lib/utils/erpEntryPages.ts';
 	import { isDownloadPage } from '#lib/utils/androidRelease.ts';
+	import { isSignInPath } from '#lib/api/sessionRejection.ts';
 
 	import type { Snippet } from 'svelte';
 
@@ -176,6 +177,11 @@
 		// The Android download page (decisions §707): the app's update prompt
 		// opens it, and a workspace user may follow a link to it from any host.
 		if (isDownloadPage(path)) return;
+
+		// A session that ended on this page (a refused call's bounce, decisions
+		// §783) is signed out of the app's state once the sign-in page shows:
+		// the bounce is a client-side navigation, so no reload does it.
+		if (isSignInPath(path)) auth.forgetEndedSession();
 
 		// Every other path's destination — the auth wall (the page asked for
 		// rides through sign-in as `?next=`), the account load, the forced

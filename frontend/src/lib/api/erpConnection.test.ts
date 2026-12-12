@@ -9,6 +9,8 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 // SvelteKit resolves; the test drives the REAL `api.ts` with those seams
 // replaced, so it pins what `fetch` actually receives, not just what the
 // helper asked for.
+// `api.ts` bounces an ended session with SvelteKit's `goto` (decisions §783).
+vi.mock('$app/navigation', () => ({ goto: vi.fn() }));
 vi.mock('#lib/tenant.ts', () => ({
 	getApiBase: () => 'http://api.test',
 	getTenantSlug: () => 'acme'

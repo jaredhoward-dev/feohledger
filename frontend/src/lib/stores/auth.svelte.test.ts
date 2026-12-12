@@ -40,6 +40,8 @@ vi.mock('#lib/utils/postLoginRedirect.ts', () => ({
 	rememberNextForSso: vi.fn(),
 	withNext: (path: string) => path
 }));
+const goto = vi.fn();
+vi.mock('$app/navigation', () => ({ goto: (...args: unknown[]) => goto(...args) }));
 vi.mock('#lib/webauthn.ts', () => ({
 	performAuthentication: vi.fn(),
 	performRegistration: vi.fn()
@@ -402,5 +404,75 @@ describe('auth.acceptLegal — the legal-acceptance state', () => {
 		expect(auth.user).toBeNull();
 		expect(auth.user?.legal_acceptance_required).toBeUndefined();
 		expect(auth.loggedIn).toBe(false);
+	});
+});
+
+// A session `api.ts` ended without a reload (decisions §783): its bounce is a
+// client-side `goto`, so the layout signs the app state out once `/login`
+// shows, and the next sign-in opens the app in a fresh document.
+describe('auth.forgetEndedSession / openApp — a session ended without a reload', () => {
+	let assign: ReturnType<typeof vi.fn>;
+	beforeEach(() => {
+		get.mockReset();
+		post.mockReset();
+		goto.mockReset();
+		assign = vi.fn();
+		vi.stubGlobal('window', { location: { href: '', assign } });
+	});
+
+	it('signs the store out once the token is gone, and a /me still in flight stays out', async () => {
+		const auth = await freshStore('tok');
+		get.mockResolvedValueOnce(ALICE);
+		await auth.fetchUser();
+		const stale = pendingMe();
+		const load = auth.fetchUser();
+
+		token = null; // what `endSessionIfRejected` did before bouncing
+		auth.forgetEndedSession();
+
+		expect(auth.user).toBeNull();
+		expect(auth.loggedIn).toBe(false);
+		expect(auth.userStatus).toBe('idle');
+		stale.resolve(ALICE);
+		await load;
+		expect(auth.user).toBeNull();
+		expect(auth.loggedIn).toBe(false);
+	});
+
+	it('is a no-op while a token is held: a sign-in in progress is not undone', async () => {
+		const auth = await freshStore('tok');
+		get.mockResolvedValueOnce(ALICE);
+		await auth.fetchUser();
+
+		auth.forgetEndedSession();
+
+		expect(auth.user?.id).toBe(ALICE.id);
+		expect(auth.loggedIn).toBe(true);
+		expect(auth.userStatus).toBe('ready');
+	});
+
+	it('opens the app with goto in a document no session ended in', async () => {
+		const auth = await freshStore(null);
+		auth.forgetEndedSession(); // nothing signed in: nothing ended
+		auth.openApp('/invoices');
+		expect(goto).toHaveBeenCalledWith('/invoices');
+		expect(assign).not.toHaveBeenCalled();
+	});
+
+	it('opens the next session in a fresh document once one ended here', async () => {
+		const auth = await freshStore('tok');
+		get.mockResolvedValueOnce(ALICE);
+		await auth.fetchUser();
+		token = null;
+		auth.forgetEndedSession();
+
+		// Someone signs in again on this page.
+		post.mockResolvedValueOnce({ access_token: 'tok-2', token_type: 'bearer' });
+		get.mockResolvedValueOnce(BOB);
+		await auth.login('bob@acme.example', 'pw');
+		auth.openApp('/invoices?status=new');
+
+		expect(assign).toHaveBeenCalledWith('/invoices?status=new');
+		expect(goto).not.toHaveBeenCalled();
 	});
 });
