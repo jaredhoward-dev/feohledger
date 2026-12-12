@@ -3,14 +3,18 @@ import { goto } from '$app/navigation';
 /**
  * The bounce to a sign-in page once a session has ended, shared by both
  * clients of the backend: `#lib/api.ts` (employee, to `/login`, decisions
- * §783) and `#lib/portalApi.ts` (supplier, to `/portal/login`, §782).
+ * §783) and `#lib/portalApi.ts` (supplier, to `/portal/login`, §782). Each
+ * client's one instance is also its session keeper's way out at an idle or
+ * 12-hour expiry (`stores/sessionKeeper.svelte.ts` `endHere`, §785), so a
+ * keeper expiry and a 401 landing together navigate once.
  *
  * A client-side navigation, not a document load. The refusal that ends a
  * session arrives on a background call: a poll, a page's own load, the session
  * keeper's renewal. A document load fired from there (`window.location.href =
  * …`, as both clients once did) cancels whatever navigation the browser
  * already has in flight, so a page whose session went bad aborted the very
- * load it was in the middle of (`net::ERR_ABORTED`, PR #868). A SvelteKit
+ * load it was in the middle of (`net::ERR_ABORTED`, PR #868). The keeper's
+ * own expiry, fired by its tick, did the same until §785. A SvelteKit
  * `goto` changes the route inside the running app, and so never aborts a
  * navigation it did not start. `replace`, because the page the session died
  * on is no place to come Back to: it would only bounce again.

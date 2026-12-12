@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 // endpoint, and that a coded refusal is handled the same way on both.
 
 const employeePost = vi.fn();
+const employeeBounce = vi.fn();
 
 vi.mock('#lib/api.ts', () => {
 	class ApiError extends Error {
@@ -28,7 +29,8 @@ vi.mock('#lib/api.ts', () => {
 		clearToken: () => {
 			token = null;
 		},
-		getTokenClockOffset: () => 0
+		getTokenClockOffset: () => 0,
+		bounceToLogin: (path: string) => employeeBounce(path)
 	};
 });
 
@@ -64,7 +66,8 @@ function fakeClient() {
 		}),
 		getClockOffset: () => 0,
 		post: vi.fn<(path: string, body: unknown) => Promise<any>>(),
-		loginPath: vi.fn((_reason: 'idle' | 'expired', next: string) => `/portal/login?next=${next}`)
+		loginPath: vi.fn((_reason: 'idle' | 'expired', next: string) => `/portal/login?next=${next}`),
+		bounce: vi.fn<(path: string) => void>()
 	};
 	// Type-checks the fake against the real interface the keeper takes.
 	const asClient: SessionKeeperClient = client;
@@ -80,6 +83,7 @@ beforeEach(() => {
 	});
 	vi.stubGlobal('document', { ...listeners, visibilityState: 'visible' });
 	employeePost.mockReset();
+	employeeBounce.mockReset();
 });
 
 afterEach(() => {
@@ -130,6 +134,63 @@ describe('createSessionKeeper', () => {
 	});
 });
 
+/** A token whose idle window closed a minute ago, under a 12-hour deadline
+ *  still hours away: an idle expiry. */
+function idleExpiredToken(): string {
+	const now = Math.floor(Date.now() / 1000);
+	return jwt({ exp: now - 60, rat: now - 1860, sxp: now + 6 * 3600 });
+}
+
+/** A token that reached its 12-hour deadline: nothing could have renewed it. */
+function finalExpiredToken(): string {
+	const now = Math.floor(Date.now() / 1000);
+	return jwt({ exp: now - 60, rat: now - 1860, sxp: now - 60 });
+}
+
+describe('createSessionKeeper at expiry (decisions §785)', () => {
+	it('clears the token and takes the client bounce to sign-in, never a document load', () => {
+		const client = fakeClient();
+		client.getToken.mockReturnValue(idleExpiredToken());
+		(window.location as { search: string }).search = '?status=paid';
+		const keeper = createSessionKeeper(client);
+		keeper.start();
+
+		expect(client.clearToken).toHaveBeenCalledTimes(1);
+		expect(client.loginPath).toHaveBeenCalledWith('idle', '/portal/invoices?status=paid');
+		expect(client.bounce).toHaveBeenCalledTimes(1);
+		expect(client.bounce).toHaveBeenCalledWith('/portal/login?next=/portal/invoices?status=paid');
+		// The document is left alone: setting it cancelled whatever navigation
+		// the browser already had in flight (#868).
+		expect(window.location.href).toBe('');
+		expect(keeper.warning).toBeNull();
+
+		// Ended means stopped: its listeners are gone, so no later tick or input
+		// starts a second bounce.
+		expect(window.removeEventListener).toHaveBeenCalledWith('storage', expect.any(Function));
+		keeper.stop();
+	});
+
+	it('ends a session at its 12-hour deadline as expired, not idle', () => {
+		const client = fakeClient();
+		client.getToken.mockReturnValue(finalExpiredToken());
+		const keeper = createSessionKeeper(client);
+		keeper.start();
+
+		expect(client.loginPath).toHaveBeenCalledWith('expired', '/portal/invoices');
+		expect(client.bounce).toHaveBeenCalledTimes(1);
+		keeper.stop();
+	});
+
+	it('does not bounce a live session', () => {
+		const client = fakeClient();
+		const keeper = createSessionKeeper(client);
+		keeper.start();
+		keeper.stop();
+		expect(client.bounce).not.toHaveBeenCalled();
+		expect(client.clearToken).not.toHaveBeenCalled();
+	});
+});
+
 describe('sessionKeeper (employee)', () => {
 	it('still renews the employee token at POST /api/auth/session/renew', async () => {
 		setEmployeeToken(freshToken());
@@ -138,5 +199,19 @@ describe('sessionKeeper (employee)', () => {
 		await sessionKeeper.staySignedIn();
 		sessionKeeper.stop();
 		expect(employeePost).toHaveBeenCalledWith('/api/auth/session/renew', {});
+	});
+
+	it('ends an expired session through api.ts\'s /login bounce, with reason and next', () => {
+		setEmployeeToken(idleExpiredToken());
+		(window.location as { pathname: string; search: string }).pathname = '/invoices';
+		(window.location as { pathname: string; search: string }).search = '?status=new';
+		sessionKeeper.start();
+		sessionKeeper.stop();
+
+		expect(employeeBounce).toHaveBeenCalledTimes(1);
+		expect(employeeBounce).toHaveBeenCalledWith(
+			`/login?reason=idle&next=${encodeURIComponent('/invoices?status=new')}`
+		);
+		expect(window.location.href).toBe('');
 	});
 });

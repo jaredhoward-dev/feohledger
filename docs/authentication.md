@@ -928,8 +928,10 @@ is announced five minutes ahead so the user can save. At expiry the keeper clear
 the token and goes to `/login?reason=idle&next=<page>` (`/login?next=<page>`,
 without the inactivity notice, when the session hit a limit no renewal could move
 or its renewals kept failing); signing in again returns
-there, and a page with unsaved edits still raises the browser's leave prompt
-first. All deadlines run on the browser's clock, corrected by the offset measured
+there. It gets there through the same once-only client-side bounce a 401 takes
+(§ The bounce to sign-in is a client-side navigation, decisions §785), so the
+expiry never cancels a navigation already in flight, and a page with unsaved
+edits holds it in the app's own unsaved-changes dialog. All deadlines run on the browser's clock, corrected by the offset measured
 when each token arrived (`localStorage['auth_token_clock']`). Tests:
 `backend/tests/test_session_renewal.py`, `frontend/src/lib/utils/sessionClock.test.ts`,
 `frontend/tests-e2e/auth/session-renewal.spec.ts`.
@@ -979,7 +981,8 @@ portal logout blocklists to the session's `sxp` too
 /api/auth/logout`), since a renewed portal token shares the `jti`. On the web
 the portal layout runs the same keeper (`portalSessionKeeper`, over
 `portalApi.ts` and `localStorage['portal_auth_token_clock']`) and the same
-`SessionExpiryDialog`; an ended session goes to `/portal/login?next=…`. A
+`SessionExpiryDialog`; an ended session goes to `/portal/login?next=…`
+through `portalApi.ts`'s own bounce (§785). A
 renewal or any other portal call the server answers 401 does the same from
 `portalApi.ts`: token cleared, a client-side bounce to `/portal/login?next=`
 naming the portal page and query (§ The bounce to sign-in is a client-side
@@ -1960,9 +1963,13 @@ path and query they were opening travel as `?next=`:
 The supplier portal's client does the same to `/portal/login`: both go through
 one helper, `api/signInBounce.ts::createSignInBounce`, and the rules below hold
 for each (with `portalAuth.forgetEndedSession` / `portalAuth.openApp`, called
-by the portal layout and the portal sign-in).
+by the portal layout and the portal sign-in). Each client's bounce is also its
+session keeper's way out at an idle or 12-hour expiry (`endHere`, § Session
+renewal, decisions §785): the keeper clears the token, then calls
+`api.ts::bounceToLogin` / `portalApi.ts::bounceToPortalLogin`, so an expiry
+and a 401 landing in the same moment navigate once between them.
 The refusal that ends a session arrives on a background call (a poll, a page's
-own load, the keeper's renewal), and a document load started from there
+own load, the keeper's renewal, or the keeper's own expiry tick), and a document load started from there
 cancels any navigation the browser already has in flight, so a page whose
 session went bad aborted the load it was in the middle of (`net::ERR_ABORTED`).
 The rules:
@@ -2004,10 +2011,9 @@ The rules:
 - **Fallback.** Where `goto` rejects (no started router, or a route chunk a
   newer deploy removed) the bounce is `location.replace(path)`.
 
-Unchanged: a deliberate Log out (a document load the user starts) and the
-session keeper's own expiry (`endHere`, § Session renewal), which is still a
-document load so a page holding unsaved edits raises the browser's leave
-prompt.
+Unchanged: a deliberate Log out is a document load the user starts. The
+session keeper's own expiry was one too until decisions §785; it now takes the
+bounce above, the app's dialog in place of the browser's leave prompt.
 
 ### When the account cannot be loaded
 

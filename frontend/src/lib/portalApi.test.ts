@@ -216,6 +216,52 @@ describe('portalApi on a 401 to a signed-in supplier', () => {
 	});
 });
 
+describe("the portal session keeper's own expiry (decisions §785)", () => {
+	it('takes the same once-only client-side bounce as a 401, never a document load', async () => {
+		const win = browserAt('/portal/payments', '?status=paid');
+		vi.stubGlobal('document', {
+			addEventListener: vi.fn(),
+			removeEventListener: vi.fn(),
+			visibilityState: 'visible'
+		});
+		let settle = () => {};
+		goto.mockImplementationOnce(() => new Promise<void>((resolve) => (settle = resolve)));
+		// Signed in, then left idle past the 30-minute window, with the 12-hour
+		// deadline still hours off. Only the clock is faked; timers stay real.
+		setPortalToken(liveToken());
+		vi.useFakeTimers({ toFake: ['Date'] });
+		vi.setSystemTime(Date.now() + 31 * 60 * 1000);
+
+		try {
+			portalSessionKeeper.start();
+		} finally {
+			vi.useRealTimers();
+		}
+
+		expect(getPortalToken()).toBeNull();
+		expect(goto).toHaveBeenCalledTimes(1);
+		expect(goto).toHaveBeenCalledWith(
+			`/portal/login?next=${encodeURIComponent('/portal/payments?status=paid')}`,
+			{ replace: true }
+		);
+		// The document is left alone: setting it cancelled a navigation already
+		// in flight (#868), and skipped the app's unsaved-changes dialog.
+		expect(win.location.href).toBe('http://acme.test/portal/payments?status=paid');
+		expect(win.location.replace).not.toHaveBeenCalled();
+
+		// A page call the dead session refuses while that bounce is in flight
+		// starts no second navigation: it is the client's one bounce.
+		setPortalToken('supplier-jwt');
+		respond({ detail: 'Token expired' }, 401);
+		await portalApi.get('/api/portal/payments').catch(() => undefined);
+		expect(goto).toHaveBeenCalledTimes(1);
+
+		settle();
+		await flush();
+		portalSessionKeeper.stop();
+	});
+});
+
 describe('portalApi on a 401 with no token sent', () => {
 	it('is not a session expiry: no bounce, the refusal surfaces to the page', async () => {
 		const win = browserAt('/portal/login', '?next=%2Fportal%2Finvoices');

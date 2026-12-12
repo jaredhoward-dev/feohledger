@@ -110,6 +110,41 @@ describe('the session-expiry bounce', () => {
 		expect(goto).toHaveBeenCalledTimes(1);
 	});
 
+	it("is the session keeper's way out too: an idle expiry and a 401 navigate once (§785)", async () => {
+		const { api } = await freshApi();
+		const { sessionKeeper } = await import('#lib/stores/sessionKeeper.svelte.ts');
+		const nav = pendingGoto();
+		const listeners = { addEventListener: vi.fn(), removeEventListener: vi.fn() };
+		Object.assign(window, listeners);
+		vi.stubGlobal('document', { ...listeners, visibilityState: 'visible' });
+		// The idle window closed a minute ago; the 12-hour deadline is hours off.
+		const now = Math.floor(Date.now() / 1000);
+		const b64 = (o: unknown) => btoa(JSON.stringify(o)).replace(/=+$/, '');
+		stored.set(
+			'auth_token',
+			`${b64({ alg: 'HS256' })}.${b64({ exp: now - 60, rat: now - 1860, sxp: now + 6 * 3600 })}.s`
+		);
+
+		sessionKeeper.start();
+
+		expect(stored.has('auth_token')).toBe(false);
+		expect(goto).toHaveBeenCalledTimes(1);
+		expect(goto).toHaveBeenCalledWith('/login?reason=idle&next=%2Finvoices%3Fstatus%3Dnew', {
+			replace: true
+		});
+		expect(replace).not.toHaveBeenCalled();
+
+		// A page call the dead session refuses while that bounce is in flight.
+		stored.set('auth_token', 'jwt-dead');
+		fetchMock.mockResolvedValueOnce(refuse(401));
+		await api.get('/api/invoices').catch(() => undefined);
+		expect(goto).toHaveBeenCalledTimes(1);
+
+		nav.resolve();
+		await flush();
+		sessionKeeper.stop();
+	});
+
 	it('bounces again for a later session once the first bounce has settled', async () => {
 		const { api, setToken } = await freshApi();
 		fetchMock.mockImplementation(async () => refuse(401));
