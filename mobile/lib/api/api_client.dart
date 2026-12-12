@@ -153,6 +153,28 @@ class ApiClient {
   /// The one renewal in flight, if any.
   Future<void>? _renewal;
 
+  int _clockOffsetSeconds = 0;
+
+  /// The local clock the renewal reads. Replaceable through [debugConfigure]
+  /// so a test can age a token without waiting five real minutes.
+  static int _systemNowMs() => DateTime.now().millisecondsSinceEpoch;
+  int Function() _nowMs = _systemNowMs;
+
+  /// Local epoch ms the current token arrived (or was restored): its mint
+  /// time when it carries no `rat`.
+  int _tokenSeenAtMs = 0;
+
+  /// The token whose session the server refused to renew
+  /// (`session_renewal_refused`): it is left to expire, never asked again.
+  String? _refusedToken;
+
+  /// When the last renewal failed for another reason (the network, a 5xx),
+  /// or null; the next is sent no sooner than [renewalRetryAfter] later.
+  int? _lastRenewalFailureMs;
+
+  /// The one renewal in flight, if any.
+  Future<void>? _renewal;
+
   // Called on app start to restore session
   Future<void> init() async {
     _token = await _storage.read(key: _tokenKey);
