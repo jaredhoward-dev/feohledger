@@ -798,7 +798,15 @@ production, were fixed in #856 (decisions §710).
 
 ### Surfaced by the portal-login deactivation (2026-12-09, decisions §715)
 
-- [ ] **(c) The gated web bundle total has about 1 KB left.** It went
+- [ ] **(c) The main catalogue is 2.2 KB under its per-chunk ceiling, and
+      the gated total has 13.8 KB left.** On PR #873 the total went red at
+      499 KB because `/organization` statically imported the coded-refusal
+      registry; with the registry kept out of `/organization` and
+      `/payments` (`api/refusalCodes.ts`, guarded by
+      `refusalCodes.imports.test.ts`) and the ERP and match-rules panels made
+      lazy, it measured 467 KB (shell 207, heaviest route /admin 59,
+      /organization 48, /payments 56; main catalogue 100,217 bytes of
+      102,400). Before that it went
       red on PR #869 (481 KB) when the Fraud Detection panel gained its
       billing-drift group; that panel became a lazy chunk like Branding,
       leaving 479 KB of 480 (shell 207, heaviest route now /payments 72).
