@@ -258,8 +258,23 @@ def _fake_tenant_session_factory(card):
 
         if not hasattr(card, "provider_card_id"):
             return result  # a non-card row (the ERP tests): every read finds it
-        entities = [d.get("entity") for d in getattr(stmt, "column_descriptions", [])]
-        return result if VirtualCard in entities else empty
+        descriptions = getattr(stmt, "column_descriptions", [])
+        entities = [d.get("entity") for d in descriptions]
+        if VirtualCard not in entities:
+            return empty
+        # The webhook finds the card by id, unlocked, then locks it through
+        # `card_locks.lock_card_in_order`, which reads the ids it locks first
+        # (decisions §799). Each column read answers from the same card.
+        names = [d.get("name") for d in descriptions]
+        if names == ["id"]:
+            ids = MagicMock()
+            ids.scalar_one_or_none = MagicMock(return_value=card.id)
+            return ids
+        if names == ["payment_id", "invoice_id"]:
+            pair = MagicMock()
+            pair.one_or_none = MagicMock(return_value=(card.payment_id, card.invoice_id))
+            return pair
+        return result
 
     db.execute = AsyncMock(side_effect=_execute)
     db.commit = AsyncMock()
@@ -1022,7 +1037,9 @@ async def test_card_webhook_releases_dedup_claim_when_commit_fails(fake_redis):
             request=_fake_request(body_bytes, headers),
         )
 
-    assert result is None  # still a silent 204
+    # 503, not a silent 204: a processor reads any 2xx as delivered and never
+    # retries, so releasing the claim alone left nothing to reprocess (§799).
+    assert result is not None and result.status_code == 503
     db.rollback.assert_called()
     # The claim was released → a retry is NOT deduped (returns False = "first").
     assert (
@@ -1627,3 +1644,50 @@ def test_well_formed_hex_sha256_accepts_only_what_the_verifier_can(provided, ok)
     from app.services.webhook_security import well_formed_hex_sha256
 
     assert well_formed_hex_sha256(provided) is ok
+
+
+@pytest.mark.asyncio
+async def test_card_webhook_a_verified_event_that_fails_to_apply_asks_for_a_retry(fake_redis):
+    """A verified settlement whose transaction fails (here the commit; a deadlock
+    or lock timeout alike) answers 503 so the processor redelivers it, and
+    releases its dedup claim so that redelivery applies. It used to answer 204,
+    which a processor reads as delivered: the settlement was lost (§799)."""
+    from starlette.responses import Response
+
+    body = _lithic_body("SETTLED")
+    headers = _lithic_headers(body, msg_id="evt_fails_then_applies")
+
+    card_first = _card_row("card_token_abc")
+    card_first.status = "charged"
+    card_first.amount_charged = 5000
+    org = _org_with_card_secret(_LITHIC_SECRET)
+    tenant_factory, db = _fake_tenant_session_factory(card_first)
+    db.commit = AsyncMock(side_effect=RuntimeError("deadlock detected"))
+    from app.api.cards import card_webhook
+
+    with (
+        patch("app.database.control_session_factory", _fake_ctrl_session_factory([org])),
+        patch("app.database.get_tenant_engine", return_value=MagicMock()),
+        patch("sqlalchemy.ext.asyncio.async_sessionmaker", return_value=tenant_factory),
+    ):
+        result = await card_webhook(provider="lithic", request=_fake_request(body, headers))
+    assert isinstance(result, Response) and result.status_code == 503
+    db.rollback.assert_called()
+
+    card_second = _card_row("card_token_abc")
+    card_second.status = "charged"
+    card_second.amount_charged = 5000
+    _result, db_2 = await _deliver("lithic", _LITHIC_SECRET, body, headers, card_second, org=org)
+    assert card_second.status == "completed", "the redelivery must apply, not be deduped"
+    db_2.commit.assert_called()
+
+
+@pytest.mark.asyncio
+async def test_card_webhook_an_unverified_delivery_is_still_a_silent_204(fake_redis):
+    """The 503 is for a verified event only: a bad signature stays silent."""
+    body = _lithic_body("SETTLED")
+    headers = _lithic_headers(body, msg_id="evt_bad_sig")
+    card = _card_row("card_token_abc")
+    result, db = await _deliver("lithic", "whsec_" + "A" * 32, body, headers, card)
+    assert result is None
+    db.commit.assert_not_called()

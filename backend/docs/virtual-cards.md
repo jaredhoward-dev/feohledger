@@ -934,6 +934,37 @@ against a held invoice (alone and in a batch), a generate that waits out a
 dispatch committing a payment, and a vendor status change attempted
 mid-mint.
 
+#### One lock order: payment, invoice, card
+
+Every path that locks a card together with the payment or invoice it pays takes
+them in one order: **the payment, then the invoice, then the card**
+(`services/card_locks.py`, `docs/decisions.md` §799).
+
+- **The payment void** (and its `retry-card-cancel`) locks the payment, then the
+  invoice (`_lock_payment_invoice`), then the card (`_cancel_card_for_void`).
+- **A `virtual_card` leg's dispatch** locks the payment, then the invoice, and
+  only then finds, mints or converges onto the invoice's live card (§712). It
+  can only name the card once the invoice is locked.
+- **The card webhook** finds the card unlocked, verifies the signature, and
+  then calls `card_locks.lock_card_in_order`: the card's payment
+  `FOR UPDATE`, its invoice `FOR NO KEY UPDATE`, the card `FOR UPDATE`, re-read.
+  It used to lock the card first and then write the run payment
+  (`record_card_spend`) and raise exceptions on the invoice, so a webhook and a
+  void or converge on one invoice could deadlock and Postgres aborted one of
+  them.
+- **A card that gains its payment mid-lock** (a converge links a
+  `/cards/generate` card while the webhook waits on the invoice) is relocked:
+  the pass runs in a savepoint, which is rolled back (releasing its row locks)
+  and repeated with the new payment, rather than taking the payment while
+  holding the invoice and the card.
+- **Paths that hold only the card** (the hand cancel, vendor card revocation)
+  take the last lock in the order and need nothing more.
+
+Pinned by `tests/test_card_lock_order.py`: real concurrent sessions run the
+webhook's locks against a void's in both orders and through the mid-lock
+relink, waiting on `pg_locks` rather than sleeping, and a static guard keeps
+the webhook from locking anything itself.
+
 #### Why an invoice got no card
 
 The response used to be `total: 0` whether an invoice was ineligible, already
@@ -1154,14 +1185,16 @@ with no provider, `cards.region`) drops the sealed card secrets, audited
    32-byte digest and `webhook-timestamp` 1-12 ASCII digits inside the
    five-minute window; Nium's `x-partner-key` must be present; the mock's
    `Webhook-Signature` 64 lower-case hex digits. Finding the owning tenant
-   costs one row-locking `SELECT` per tenant database, so on this public route
+   costs one `SELECT` per tenant database, so on this public route
    a forgery that could never verify must cost none of them (same silent 204),
 2. finds the owning tenant by `provider_card_id` AND `VirtualCard.card_provider
    == {provider}` (the URL path segment is a filter, not just a hint for
    which field-normalization branch to use — a card issued by one provider
    can't be matched by an event posted to the other provider's URL, even one
    carrying the same token value; defense-in-depth, since a real
-   cross-provider token collision is independently negligible),
+   cross-provider token collision is independently negligible). The lookup
+   takes no lock: the card is locked after step 3, with its payment and
+   invoice before it (§ One lock order: payment, invoice, card),
 3. verifies the delivery (`_card_webhook_verified`, constant-time throughout) —
    a missing / forged / stale signature or a wrong partner key is rejected
    before any dedup claim,
@@ -1172,7 +1205,11 @@ with no provider, `cards.region`) drops the sealed card secrets, audited
    id is unique per provider account, not across our tenants, and each tenant
    verifies with its own key, so a cross-tenant key let one tenant's validly
    signed deliveries pre-claim the ids another tenant's provider would send,
-5. applies the state change + writes the audit row in a single committed transaction,
+5. applies the state change + writes the audit row in a single committed
+   transaction. If that transaction fails once the delivery has verified (a
+   lock timeout, a deadlock, a lost connection), the claim is released and
+   the answer is **503**, so the processor redelivers; a 204 there read as
+   delivered and the event was lost (decisions §799),
 6. on the **settlement** of a card a run's `virtual_card` payment owns, writes
    the settled figure onto that payment's `settled_amount` /
    `settled_currency` in the same transaction and, after the commit,

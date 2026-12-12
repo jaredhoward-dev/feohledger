@@ -1958,11 +1958,13 @@ async def card_webhook(provider: str, request: Request):
         factory = async_sessionmaker(engine, expire_on_commit=False)
         async with factory() as db:
             claimed_event: str | None = None
+            # Set once the delivery's signature verifies for this tenant: from
+            # then on a failure is ours, not a verdict on the event.
+            verified = False
             try:
-                # Row-lock the card so two concurrent deliveries of events for
-                # the SAME card serialize at the DB layer (one waits for the
-                # other's commit/rollback) — the Redis dedup alone can't order
-                # them if both slip through the NX gap under load.
+                # Find the card (and so the tenant) WITHOUT a lock: it is
+                # locked below, after the signature verifies, in the one order
+                # every card path shares (`services/card_locks`, decisions §799).
                 # `card_provider` is filtered too — defense-in-depth. The two
                 # providers' opaque `provider_card_id` values are independently
                 # generated so a real cross-provider collision is negligible,
@@ -1970,15 +1972,13 @@ async def card_webhook(provider: str, request: Request):
                 # pick the field-normalization branch below, never as part of
                 # the lookup itself.
                 result = await db.execute(
-                    select(VirtualCard)
-                    .where(
+                    select(VirtualCard.id).where(
                         VirtualCard.provider_card_id == card_token,
                         VirtualCard.card_provider == provider,
                     )
-                    .with_for_update()
                 )
-                card = result.scalar_one_or_none()
-                if not card:
+                card_id = result.scalar_one_or_none()
+                if not card_id:
                     continue
 
                 # We've identified the owning tenant. Verify HMAC
@@ -2014,6 +2014,22 @@ async def card_webhook(provider: str, request: Request):
                 if suspended:
                     logger.info("Card webhook deferred: the tenant's cards credential is suspended")
                     return Response(status_code=503)
+                verified = True
+
+                # Row-lock the card so two concurrent deliveries of events for
+                # the SAME card serialize at the DB layer (one waits for the
+                # other's commit/rollback) — the Redis dedup alone can't order
+                # them if both slip through the NX gap under load. The card's
+                # payment and invoice are locked first, because this event may
+                # write the one (`record_card_spend`) and raise an exception on
+                # the other, and the void and the `virtual_card` run's converge
+                # hold those two while they lock the card: payment, invoice,
+                # card, everywhere (`services/card_locks`, decisions §799).
+                from app.services.card_locks import lock_card_in_order
+
+                card = await lock_card_in_order(db, card_id)
+                if card is None:
+                    return
 
                 # Dedup: if this tenant has processed this event id already,
                 # short-circuit. Same response as first delivery so the
@@ -2400,13 +2416,25 @@ async def card_webhook(provider: str, request: Request):
                     )
                 return
 
-            except Exception:
+            except Exception as exc:
                 await db.rollback()
                 # The dedup claim guards a side effect that just rolled back —
                 # release it so the provider's retry can reprocess (otherwise
                 # the rebate / charge is dropped for the full TTL window).
                 if claimed_event is not None:
                     await release_event_claim(provider, claimed_event)
+                if verified:
+                    # A verified event for this tenant's card that failed to
+                    # apply (a lock timeout, a deadlock, a lost connection) was
+                    # answered 204 here, so the processor never redelivered it
+                    # and a settlement could be lost. 503 asks for the retry,
+                    # as an unopenable credential does above; it tells nothing
+                    # to a caller who could not sign (decisions §799).
+                    # The exception's type only: its text can carry row values.
+                    logger.error(
+                        "Card webhook: a verified event failed to apply (%s)", type(exc).__name__
+                    )
+                    return Response(status_code=503)
                 continue
 
     return

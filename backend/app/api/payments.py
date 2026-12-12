@@ -5162,8 +5162,10 @@ async def _execute_single_payment(
             # a cancel or a charge committed since was invisible here: the link
             # below waited out the cancel's lock and this payment was booked
             # `completed` on a card the provider had already closed, with the
-            # vendor never paid (decisions §712). Invoice, then card: the void's
-            # order. `populate_existing` replaces the stale identity-map copy.
+            # vendor never paid (decisions §712). Payment, invoice, then card:
+            # the one order every card path takes, the webhook's included
+            # (`services/card_locks`, decisions §799). `populate_existing`
+            # replaces the stale identity-map copy.
             card = (
                 await db.execute(
                     select(VirtualCard)

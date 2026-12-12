@@ -1219,6 +1219,12 @@ Without that, the void only moved our books: the card stayed live and
 bearer-spendable with no payment behind it, and — still occupying the invoice's
 live-card slot — it was rediscovered by the next payment run.
 
+The void locks the payment, then the invoice, then the card, the one order every
+path that locks a card with its payment or invoice follows; the card webhook
+takes its locks in the same order, so the two queue instead of deadlocking
+([virtual-cards.md](virtual-cards.md) § One lock order: payment, invoice, card;
+`docs/decisions.md` §799).
+
 Provider-**first**, mirroring `POST /api/cards/{id}/cancel`: the row flips to
 `cancelled` (plus a `card.cancelled` audit row tagged `via: payment_void`) only
 once the provider confirms the close. Best-effort like the payment rail — a
