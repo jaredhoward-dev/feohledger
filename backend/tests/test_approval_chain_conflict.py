@@ -614,3 +614,172 @@ async def test_find_conflicts_counts_an_active_delegate():
             _db(), _invoice(), None, approval_config=config, org_settings=None
         )
     assert [c["level"] for c in conflicts] == [0]
+
+
+# --- two callers at once open one row (decisions §805) ----------------------
+
+
+async def _seed_stranded_chain(realdb):
+    """An invoice in review whose one `all` level seats its own uploader, with
+    no escalation: a chain segregation has made unclearable. Returns
+    ``(invoice_id, instance_id)``."""
+    from decimal import Decimal
+
+    from app.models.invoice import Invoice
+    from app.models.workflow import WorkflowDefinition, WorkflowInstance
+
+    info = realdb.info("a")
+    uploader = info.users["ap_clerk"]
+    other = info.users["ap_manager"]
+    snapshot = {
+        "steps": [
+            {
+                "type": "approval",
+                "enabled": True,
+                "config": {
+                    "approver_strategy": "chain",
+                    "approval_chain": [
+                        {
+                            "name": "Directors",
+                            "parallel_mode": "all",
+                            "approver_ids": [str(uploader), str(other)],
+                        }
+                    ],
+                },
+            }
+        ]
+    }
+    mk = realdb.sessionmaker("a")
+    async with mk() as s:
+        inv = Invoice(
+            organization_id=info.org_id,
+            invoice_number=f"INV-CC-{uuid.uuid4().hex[:8]}",
+            vendor_name="Acme",
+            amount=Decimal("100.00"),
+            currency="USD",
+            status=InvoiceStatus.ready_for_review,
+            uploaded_by_id=uploader,
+        )
+        defn = WorkflowDefinition(organization_id=info.org_id, name="chain", steps_config=snapshot)
+        s.add_all([inv, defn])
+        await s.flush()
+        inst = WorkflowInstance(
+            definition_id=defn.id,
+            invoice_id=inv.id,
+            state="active",
+            state_data=None,
+            steps_config_snapshot=snapshot,
+        )
+        s.add(inst)
+        await s.commit()
+        return inv.id, inst.id
+
+
+async def test_two_concurrent_callers_open_one_conflict_row(realdb):
+    """The dedupe is a check-then-insert, and the escalation sweep calls it with
+    no row lock held: two replicas (or the sweep beside an approval) both read
+    "no live row" and both inserted, each with its own audit row and
+    `exception.raised` webhook. The check now runs under the invoice row lock,
+    so the second caller waits for the first to commit and then sees its row.
+
+    Deterministic, not timing-based: the first session holds its transaction
+    open until the second is observed WAITING on a lock (or has finished,
+    which is the bug)."""
+    import asyncio
+
+    from sqlalchemy import func, select, text
+
+    from app.models.exception import Exception as APException
+    from app.models.invoice import Invoice
+    from app.models.workflow import AuditLog, WorkflowInstance
+    from app.services.approval_chain_conflict import (
+        APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE,
+        surface_segregation_conflict,
+    )
+    from app.services.webhooks import emit_exception_raised
+
+    mk = realdb.sessionmaker("a")
+    invoice_id, instance_id = await _seed_stranded_chain(realdb)
+
+    emits = AsyncMock(side_effect=emit_exception_raised)
+
+    async def surface(session):
+        invoice = await session.get(Invoice, invoice_id)
+        instance = await session.get(WorkflowInstance, instance_id)
+        return await surface_segregation_conflict(session, invoice, instance)
+
+    async def second_caller():
+        async with mk() as s:
+            row = await surface(s)
+            await s.commit()
+            return row
+
+    async def second_is_waiting_on_a_lock(probe) -> bool:
+        waiting = await probe.scalar(
+            text(
+                "SELECT count(*) FROM pg_stat_activity "
+                "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
+        )
+        return bool(waiting)
+
+    with patch("app.services.webhooks.emit_exception_raised", emits):
+        async with mk() as first, mk() as probe:
+            assert await surface(first) is not None  # opened; transaction still open
+            second = asyncio.create_task(second_caller())
+            deadline = asyncio.get_running_loop().time() + 30
+            while not second.done() and not await second_is_waiting_on_a_lock(probe):
+                assert asyncio.get_running_loop().time() < deadline, "second caller never ran"
+                await asyncio.sleep(0.05)
+            assert not second.done(), "the second caller did not wait for the first"
+            await first.commit()
+            assert await second is None
+
+    async with mk() as s:
+        rows = await s.scalar(
+            select(func.count())
+            .select_from(APException)
+            .where(
+                APException.invoice_id == invoice_id,
+                APException.exception_type == APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE,
+            )
+        )
+        raised = await s.scalar(
+            select(func.count()).select_from(AuditLog).where(AuditLog.action == "exception.raised")
+        )
+    assert rows == 1
+    assert raised == 1
+    assert emits.await_count == 1
+
+
+async def test_the_sweep_opens_the_conflict_once_under_the_invoice_lock(realdb):
+    """The sweep cannot escalate a chain whose only level seats the uploader,
+    so it opens the conflict, reading the invoice under its row lock after the
+    instance lock is released; the next tick finds the row and opens nothing."""
+    from datetime import UTC, datetime
+
+    from sqlalchemy import func, select
+
+    from app.models.exception import Exception as APException
+    from app.services.approval_chain_conflict import APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE
+    from app.services.approval_escalation import _escalate_tenant
+
+    info = realdb.info("a")
+    invoice_id, _ = await _seed_stranded_chain(realdb)
+
+    for _tick in range(2):
+        escalated, failed = await _escalate_tenant(
+            info.db_name, datetime.now(UTC), org_id=info.org_id
+        )
+        assert (escalated, failed) == (0, 0)
+
+    async with realdb.sessionmaker("a")() as s:
+        rows = await s.scalar(
+            select(func.count())
+            .select_from(APException)
+            .where(
+                APException.invoice_id == invoice_id,
+                APException.exception_type == APPROVAL_CHAIN_CONFLICT_EXCEPTION_TYPE,
+            )
+        )
+    assert rows == 1
