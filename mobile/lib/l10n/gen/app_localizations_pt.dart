@@ -443,6 +443,12 @@ class AppLocalizationsPt extends AppLocalizations {
   String get paymentStatusCancelled => 'Cancelado';
 
   @override
+  String get paymentStatusSubmitted => 'Enviado';
+
+  @override
+  String get paymentStatusVoided => 'Anulado';
+
+  @override
   String get approvalsAllCaughtUp => 'Tudo em dia!';
 
   @override
@@ -1033,7 +1039,7 @@ class AppLocalizationsPt extends AppLocalizations {
   String get invoiceStatusNew => 'Nova';
 
   @override
-  String get invoiceStatusPending => 'Pendente';
+  String get invoiceStatusPending => 'Extraindo';
 
   @override
   String get invoiceStatusReadyForReview => 'Pronta para revisão';
@@ -6300,6 +6306,12 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get paymentStatusCancelled => 'Cancelado';
 
   @override
+  String get paymentStatusSubmitted => 'Enviado';
+
+  @override
+  String get paymentStatusVoided => 'Anulado';
+
+  @override
   String get approvalsAllCaughtUp => 'Tudo em dia!';
 
   @override
@@ -6890,7 +6902,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   String get invoiceStatusNew => 'Nova';
 
   @override
-  String get invoiceStatusPending => 'Pendente';
+  String get invoiceStatusPending => 'Extraindo';
 
   @override
   String get invoiceStatusReadyForReview => 'Pronta para revisão';

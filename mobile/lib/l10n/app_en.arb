@@ -228,6 +228,8 @@
   "paymentStatusCompleted": "Completed",
   "paymentStatusFailed": "Failed",
   "paymentStatusCancelled": "Cancelled",
+  "paymentStatusSubmitted": "Submitted",
+  "paymentStatusVoided": "Voided",
   "approvalsAllCaughtUp": "All caught up!",
   "approvalsNoneWaiting": "No invoices waiting for approval",
   "approvalsPendingCount": "{count, plural, one {{count} invoice pending} other {{count} invoices pending}}",
@@ -790,7 +792,7 @@
   "@invoiceStatusNew": {
     "description": "Invoice status label (lib/l10n/invoice_status_labels.dart is the one mapping)."
   },
-  "invoiceStatusPending": "Pending",
+  "invoiceStatusPending": "Extracting",
   "invoiceStatusReadyForReview": "Ready for Review",
   "invoiceStatusApproved": "Approved",
   "invoiceStatusRejected": "Rejected",

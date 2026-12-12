@@ -39,10 +39,20 @@ enum PaymentStatus {
   /// value existed, which told the reader money was queued to move when it
   /// was waiting on them.
   pendingCompliance('pending_compliance'),
+
+  /// Handed to the processor (`submitted_at` set), not yet reported back.
+  /// Read as `pending` before this value existed, which said nothing had been
+  /// sent when it had.
+  submitted('submitted'),
   processing('processing'),
   completed('completed'),
   failed('failed'),
-  cancelled('cancelled');
+  cancelled('cancelled'),
+
+  /// Reversed by a person after it was scheduled or paid (`POST
+  /// /api/payments/{id}/void`). Read as `pending` before this value existed,
+  /// which told the reader a reversed payment was still on its way.
+  voided('voided');
 
   const PaymentStatus(this.value);
   final String value;

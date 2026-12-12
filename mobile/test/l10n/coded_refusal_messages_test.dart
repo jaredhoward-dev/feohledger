@@ -385,7 +385,7 @@ void main() {
           'target': 'pending',
         }),
       ),
-      "This invoice can't move from Ready for Review to Pending.",
+      "This invoice can't move from Ready for Review to Extracting.",
     );
     expect(
       localizeCodedRefusal(

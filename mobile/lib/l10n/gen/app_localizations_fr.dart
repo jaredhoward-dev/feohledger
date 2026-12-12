@@ -433,16 +433,22 @@ class AppLocalizationsFr extends AppLocalizations {
   String get paymentStatusPending => 'En attente';
 
   @override
-  String get paymentStatusProcessing => 'En cours';
+  String get paymentStatusProcessing => 'En traitement';
 
   @override
   String get paymentStatusCompleted => 'Terminé';
 
   @override
-  String get paymentStatusFailed => 'Échoué';
+  String get paymentStatusFailed => 'Échec';
 
   @override
   String get paymentStatusCancelled => 'Annulé';
+
+  @override
+  String get paymentStatusSubmitted => 'Soumis';
+
+  @override
+  String get paymentStatusVoided => 'Invalidé';
 
   @override
   String get approvalsAllCaughtUp => 'Tout est à jour !';
@@ -1037,7 +1043,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get invoiceStatusNew => 'Nouvelle';
 
   @override
-  String get invoiceStatusPending => 'En attente';
+  String get invoiceStatusPending => 'Extraction en cours';
 
   @override
   String get invoiceStatusReadyForReview => 'Prête à examiner';

@@ -80,6 +80,10 @@ jobs:
               - '.github/workflows/ci.yml'
             mobile:
               - 'mobile/**'
+              # test/l10n/status_labels_web_parity_test.dart compares the
+              # phone's status labels with these, so a web-only wording change
+              # must still run it.
+              - 'frontend/src/lib/i18n/locales/**'
               - '.github/workflows/ci.yml'
             # e2e is gated on backend OR frontend changes — a backend
             # API change can break the UI even if frontend/ is

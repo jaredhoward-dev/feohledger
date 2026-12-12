@@ -228,6 +228,26 @@ void main() {
     expect(find.text('Cancelled'), findsOneWidget);
   });
 
+  testWidgets('a submitted payment and a voided one each read as themselves, '
+      'not pending', (tester) async {
+    // Both used to fall back to Pending: a payment already handed to the
+    // processor, and one a person reversed, read as money still queued
+    // (the fallback §669 / §690 removed for the compliance hold).
+    ApiClient().debugConfigure(
+      client: MockClient((req) async => _list([
+            _paymentJson('1', status: 'submitted', reference: 'A'),
+            _paymentJson('2', status: 'voided', reference: 'B'),
+          ])),
+    );
+
+    await tester.pumpWidget(_localized(const PaymentsScreen()));
+    await _pumpUntil(tester, find.byType(ListTile));
+
+    expect(find.text('Submitted'), findsOneWidget);
+    expect(find.text('Voided'), findsOneWidget);
+    expect(find.text('Pending'), findsNothing);
+  });
+
   testWidgets('a payment held for compliance review reads as held, not '
       'pending', (tester) async {
     // `pending_compliance` used to fall back to Pending, telling the reader
