@@ -1174,9 +1174,11 @@ async def stream_account_export(
 # (decisions §794). The note's EXISTENCE is disclosed, so the controller reading
 # the bundle knows something was held back and can review it in the app and
 # release it case by case; its text is not.
+# Read by the supplier, so it names the basis in plain words and no internal
+# path; backend/docs/privacy.md § Internal fraud-control notes is the reasoning.
 FRAUD_CONTROL_NOTE_WITHHELD = (
-    "withheld: an internal fraud-control note (Art. 23(1)(d) prevention of crime; "
-    "see backend/docs/privacy.md § Internal fraud-control notes)"
+    "Withheld: an internal note kept to prevent payment fraud "
+    "(GDPR Art. 23(1)(d)). Ask the business that pays you if you want it reviewed."
 )
 
 
