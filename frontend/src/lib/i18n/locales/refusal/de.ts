@@ -144,7 +144,7 @@ export const messages = {
 	'refusal.scheduledChangeAlreadyDue': "Ihr Wechsel zum neuen Tarif ist bereits wirksam und kann nicht mehr rückgängig gemacht werden.",
 	'refusal.setupIntentNotFound': "Diese Karteneinrichtung wurde nicht gefunden. Beginnen Sie erneut mit dem Hinzufügen der Karte.",
 	'refusal.setupIntentIncomplete': "Die Karteneinrichtung ist noch nicht abgeschlossen. Geben Sie Ihre Kartendaten vollständig ein und versuchen Sie es erneut.",
-	'refusal.userRolesRequired': "Wählen Sie mindestens eine Rolle für den neuen Benutzer.",
+	'refusal.userRolesRequired': "Wählen Sie mindestens eine Rolle.",
 	'refusal.bankDetailsInvalid': "Einige Bankdaten fehlen oder haben nicht das richtige Format. Prüfen Sie jedes Bankfeld und versuchen Sie es erneut.",
 	'refusal.creditMemoInvoiceSettled': "Die Rechnung hat den Status {status}: Es wird keine Zahlung mehr darauf geleistet, eine angewendete Gutschrift würde also nichts mindern. Lassen Sie die Gutschrift offen und wenden Sie sie auf die nächste Rechnung des Lieferanten an.",
 	'refusal.creditMemoNotEditable': "Nur eine offene, nie angewendete Gutschrift kann bearbeitet werden (diese hat den Status {status}).",
@@ -562,4 +562,8 @@ export const messages = {
 	'refusal.userDeleteOpenRecordsNoList': "Diese Person kann noch nicht entfernt werden: Offene Vorgänge betreffen sie noch. Deaktivieren Sie sie stattdessen, das beendet ihren Zugriff und erhält ihren Verlauf, und entfernen Sie sie, sobald diese Vorgänge abgeschlossen sind.",
 	'refusal.roleInUse': "{count, plural, one {Diese Rolle ist noch # Mitglied dieses Workspace zugewiesen} other {Diese Rolle ist noch # Mitgliedern dieses Workspace zugewiesen}}, deaktivierte eingeschlossen. Entziehen Sie sie ihnen zuerst und löschen Sie sie dann.",
 	'refusal.membershipLeaveOpenRecords': "Sie können diesen Workspace noch nicht verlassen: Offene Vorgänge betreffen Sie hier noch (unbezahlte Rechnungen, Genehmigungen, Zahlungsläufe oder Prüfungen, die auf eine zweite Person warten). Ein Admin kann Sie jetzt deaktivieren, das beendet Ihren Zugriff; verlassen Sie den Workspace, sobald diese Vorgänge abgeschlossen sind.",
+	'refusal.expenseReportApprovalSegregation': "Sie haben diese Spesenabrechnung eingereicht oder eine Position hinzugefügt, daher muss jemand anderes sie genehmigen.",
+	'refusal.expensePreapprovalSegregation': "Sie haben diese Vorabgenehmigung beantragt, daher muss jemand anderes darüber entscheiden.",
+	'refusal.exceptionNotErpPaidReport': "Zu dieser Ausnahme hat das ERP keine Zahlung gemeldet, die erfasst werden könnte.",
+	'refusal.adminPasswordResetSelf': "Ihr eigenes Passwort können Sie hier nicht zurücksetzen. Ändern Sie es stattdessen in Ihrem Profil.",
 } satisfies RefusalMessages;

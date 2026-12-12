@@ -144,7 +144,7 @@ export const messages = {
 	'refusal.scheduledChangeAlreadyDue': "新しいプランへの変更はすでに適用されているため、取り消すことはできません。",
 	'refusal.setupIntentNotFound': "このカード設定が見つかりませんでした。もう一度カードの追加からやり直してください。",
 	'refusal.setupIntentIncomplete': "カード設定はまだ完了していません。カード情報の入力を完了して、もう一度お試しください。",
-	'refusal.userRolesRequired': "新しいユーザーのロールを1つ以上選択してください。",
+	'refusal.userRolesRequired': "ロールを1つ以上選択してください。",
 	'refusal.bankDetailsInvalid': "一部の銀行情報が未入力か、形式が正しくありません。各銀行項目を確認して、もう一度お試しください。",
 	'refusal.creditMemoInvoiceSettled': "請求書のステータスは {status} です。今後この請求書への支払いは行われないため、クレジットを適用しても何も減りません。クレジットメモは未適用のままにして、仕入先の次の請求書に適用してください。",
 	'refusal.creditMemoNotEditable': "編集できるのは、一度も適用されていない未適用のクレジットメモだけです（このメモのステータスは {status} です）。",
@@ -562,4 +562,8 @@ export const messages = {
 	'refusal.userDeleteOpenRecordsNoList': "この方はまだ削除できません。未完了の記録に名前が残っています。代わりに無効化してください。アクセスは止まり、履歴は残ります。記録が完了してから削除してください。",
 	'refusal.roleInUse': "{count, plural, other {このロールは、このワークスペースのメンバー # 人（無効化されたメンバーを含む）にまだ割り当てられています}}。先に割り当てを外してから削除してください。",
 	'refusal.membershipLeaveOpenRecords': "まだこのワークスペースを退出できません。未完了の記録（未払いの請求書、承認、支払バッチ、2 人目の確認待ちの審査）にあなたの名前が残っています。管理者が今すぐあなたを無効化でき、アクセスは止まります。記録が完了してから退出してください。",
+	'refusal.expenseReportApprovalSegregation': "この経費精算書を提出したか明細を追加したため、別の人が承認する必要があります。",
+	'refusal.expensePreapprovalSegregation': "この事前承認を申請したのはあなたなので、別の人が判断する必要があります。",
+	'refusal.exceptionNotErpPaidReport': "この例外には、記録できる ERP 報告の支払いがありません。",
+	'refusal.adminPasswordResetSelf': "ここでは自分のパスワードをリセットできません。プロフィールから変更してください。",
 } satisfies RefusalMessages;

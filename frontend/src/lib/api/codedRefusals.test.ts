@@ -24,6 +24,7 @@ import { interpolate } from '../i18n/interpolate';
 import { setActiveFormatLocale } from '../i18n/formatLocale';
 import type { MessageKey } from '../i18n/messages';
 import { OPEN_RECORD_KINDS } from '#lib/utils/accountPrivacy.ts';
+import { AUTH_REFUSAL_CODES } from './authRefusals';
 import {
 	CODED_REFUSAL_CODES,
 	INVOICE_REQUIRED_FIELDS_MISSING,
@@ -81,23 +82,117 @@ function gateParams(overrides: Record<string, unknown> = {}) {
 	};
 }
 
+/** Every Python source file under `backend/app/`, read once. */
+const BACKEND_SOURCES: string[] = (() => {
+	const appDir = new URL('../../../../backend/app/', import.meta.url).pathname;
+	const files: string[] = [];
+	const walk = (dir: string) => {
+		for (const name of readdirSync(dir)) {
+			const full = join(dir, name);
+			if (statSync(full).isDirectory()) walk(full);
+			else if (name.endsWith('.py')) files.push(full);
+		}
+	};
+	walk(appDir);
+	return files.map((f) => readFileSync(f, 'utf8'));
+})();
+
+/**
+ * Every code the backend passes to `coded_refusal(...)`: an inline literal, or
+ * a module constant (`NAME = "code"`, imported or not, `module.NAME` too),
+ * resolved by name across `backend/app` — the names are unique there, and an
+ * ambiguous one fails rather than guessing. A code chosen at run time (a
+ * variable holding one of several) is not seen; those families keep their own
+ * reverse pins (vendor merge, the state machine, the ERP gate).
+ */
+function backendRefusalCodes(): Set<string> {
+	const constants = new Map<string, Set<string>>();
+	for (const src of BACKEND_SOURCES) {
+		for (const [, name, value] of src.matchAll(
+			/^([A-Z][A-Z0-9_]*)(?:: [^=\n]+)? = "([a-z][a-z0-9_]*)"$/gm
+		)) {
+			if (!constants.has(name)) constants.set(name, new Set());
+			constants.get(name)!.add(value);
+		}
+	}
+	const codes = new Set<string>();
+	for (const src of BACKEND_SOURCES) {
+		for (const [, arg] of src.matchAll(/\bcoded_refusal\(\s*("[a-z][a-z0-9_]*"|[A-Za-z_][\w.]*)/g)) {
+			if (arg.startsWith('"')) {
+				codes.add(arg.slice(1, -1));
+				continue;
+			}
+			const name = arg.split('.').pop()!;
+			if (!/^[A-Z][A-Z0-9_]*$/.test(name)) continue; // a run-time variable
+			const values = constants.get(name);
+			expect(values?.size, `coded_refusal(${arg}) resolves to one code`).toBe(1);
+			codes.add([...values!][0]);
+		}
+	}
+	return codes;
+}
+
+/**
+ * Backend refusal codes the transport registry deliberately does not state,
+ * each with the reason. A code belongs here only if no browser shows its
+ * `message` through `api.ts` — a page that branches on it and states its own
+ * copy, a parser of its own, or a caller that is never a browser.
+ */
+const NOT_STATED_BY_THE_REGISTRY: Record<string, string> = {
+	sso_only_idp_unresolved: 'stated by api/ssoRefusal.ts on the SSO panel, which names each field',
+	android_release_not_published:
+		'the public download page reads it by status (utils/androidRelease.ts) and states its own copy',
+	android_release_unavailable:
+		'the public download page reads it by status (utils/androidRelease.ts) and states its own copy',
+	admin_password_field_removed:
+		'answers only a client that still sends the removed `password` field; this build never sends it',
+	commerce_secret_in_settings:
+		'answers only a caller that puts a secret in the settings body; the commerce panel sends secrets to the credentials route',
+	credit_memo_discount_offer_invalid:
+		'the discount-offer link is an API affordance with no screen (api/credit_memos.py)',
+	credentials_unavailable:
+		'the ERP company pick: stated by the ERP panel from types/erpConnection.ts PICK_REFUSAL_KEYS',
+	erp_pick_expired:
+		'the ERP company pick: stated by the ERP panel from types/erpConnection.ts PICK_REFUSAL_KEYS',
+	erp_pick_unknown_company:
+		'the ERP company pick: stated by the ERP panel from types/erpConnection.ts PICK_REFUSAL_KEYS',
+	erp_connect_platform_host:
+		'the ERP panel branches on it (CONNECT_FROM_PLATFORM_HOST) and links the platform host instead',
+	role_not_permitted:
+		'an action verdict about the reader\'s role: the control is hidden, never explained (api/actionVerdicts.ts)',
+	session_renewal_refused:
+		'the session keepers branch on it and end the session (stores/sessionKeeper.svelte.ts)',
+	token_tenant_mismatch:
+		'the transport branches on it and offers the right workspace (api/sessionRejection.ts)'
+};
+
 describe('the registry pins the backend', () => {
 	it('every code it states is a literal the backend actually emits', () => {
 		// Read the backend source rather than re-typing the list: a code renamed
 		// on the server leaves a dead entry here, and this fails naming it.
-		const appDir = new URL('../../../../backend/app/', import.meta.url).pathname;
-		const files: string[] = [];
-		const walk = (dir: string) => {
-			for (const name of readdirSync(dir)) {
-				const full = join(dir, name);
-				if (statSync(full).isDirectory()) walk(full);
-				else if (name.endsWith('.py')) files.push(full);
-			}
-		};
-		walk(appDir);
-		const source = files.map((f) => readFileSync(f, 'utf8')).join('\n');
+		const source = BACKEND_SOURCES.join('\n');
 		for (const code of CODED_REFUSAL_CODES) {
 			expect(source, `backend emits no "${code}"`).toContain(`"${code}"`);
+		}
+	});
+
+	it('every code the backend refuses with is stated here, or declared not shown', () => {
+		// The reverse of the pin above: a new `coded_refusal` code with no entry
+		// reaches every reader as the server's English. A sentence for each
+		// stated code in all six locales is held by the `MessageKey` typing of
+		// the builders plus i18n/messages_parity.test.ts.
+		const stated = new Set([...CODED_REFUSAL_CODES, ...AUTH_REFUSAL_CODES]);
+		const missing = [...backendRefusalCodes()]
+			.filter((code) => !stated.has(code) && !(code in NOT_STATED_BY_THE_REGISTRY))
+			.sort();
+		expect(missing, 'add a codedRefusals.ts entry, or a reason to NOT_STATED_BY_THE_REGISTRY').toEqual([]);
+	});
+
+	it('the not-stated list holds no code the backend no longer raises, and none it states', () => {
+		const raised = backendRefusalCodes();
+		for (const code of Object.keys(NOT_STATED_BY_THE_REGISTRY)) {
+			expect(raised.has(code), `"${code}" is no longer raised`).toBe(true);
+			expect(CODED_REFUSAL_CODES, `"${code}" is stated after all`).not.toContain(code);
 		}
 	});
 
@@ -113,6 +208,10 @@ describe('codedRefusalText', () => {
 		['approval_segregation', 'refusal.approvalSegregation'],
 		['approval_segregation_receiver', 'refusal.approvalSegregationReceiver'],
 		['approval_segregation_inspector', 'refusal.approvalSegregationInspector'],
+		['expense_report_approval_segregation', 'refusal.expenseReportApprovalSegregation'],
+		['expense_preapproval_segregation', 'refusal.expensePreapprovalSegregation'],
+		['exception_not_erp_paid_report', 'refusal.exceptionNotErpPaidReport'],
+		['admin_password_reset_self', 'refusal.adminPasswordResetSelf'],
 		['approval_level_reuse', 'refusal.approvalLevelReuse'],
 		['approval_not_named_approver', 'refusal.approvalNotNamedApprover'],
 		['approval_max_amount_misconfigured', 'refusal.approvalMaxMisconfigured'],

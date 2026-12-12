@@ -198,6 +198,8 @@ REFUSAL_CODES: dict[str, str] = {
     # Not a refusal: why extraction did not auto-approve (the same set again).
     "segregation_actors": holds.KIND_OPEN_INVOICES,
     "requisition_approval_segregation": holds.KIND_OPEN_REQUISITIONS,
+    "expense_report_approval_segregation": holds.KIND_OPEN_EXPENSES,
+    "expense_preapproval_segregation": holds.KIND_OPEN_EXPENSES,
     "sanctions_adjudication_segregation": holds.KIND_OPEN_VENDOR_REVIEWS,
     "vendor_unblock_adjudicator": holds.KIND_OPEN_VENDOR_REVIEWS,
     "vendor_change_self_requested": holds.KIND_OPEN_VENDOR_REVIEWS,

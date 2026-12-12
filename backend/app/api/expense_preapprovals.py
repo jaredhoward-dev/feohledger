@@ -5,8 +5,8 @@ Create is open to admin / ap_manager / ap_clerk (the requester); the decision
 routes (approve / reject) are admin / ap_manager and enforce segregation of
 duties — a user cannot approve their own request. Every mutation is audited and
 entity-scoped, mirroring ``api/expenses.py``. The approval engine's
-``check_segregation`` is reused so the SoD rule + 403 detail string stay shared
-with the invoice approval path.
+``violates_segregation`` is reused so the SoD rule stays shared with the invoice
+approval path; the 403 is the request's own ``expense_preapproval_segregation``.
 
 See ``backend/docs/expense-management.md``.
 """
@@ -29,6 +29,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.pagination import PaginationParams, pagination_params
+from app.api.refusals import coded_refusal
 from app.models.expense import ExpensePreapproval, PreapprovalStatus
 from app.models.user import User
 from app.schemas.expense import (
@@ -37,8 +38,9 @@ from app.schemas.expense import (
     ExpensePreapprovalListResponse,
     ExpensePreapprovalResponse,
 )
-from app.services.approval_chain import check_segregation
+from app.services.approval_chain import violates_segregation
 from app.services.audit_dispatch import dispatch_audit
+from app.services.expense_controls import EXPENSE_PREAPPROVAL_SEGREGATION
 from app.services.expense_preapproval_cover import drawn_by_preapproval, remaining_of
 from app.tenant import (
     apply_entity_scope,
@@ -195,9 +197,10 @@ async def _decide(
             detail=f"Cannot decide a pre-approval in '{preapproval.status}' state",
         )
     # Segregation of duties — a user can't approve / reject their own request.
-    # Reuse the invoice approval helper via a tiny attribute shim so the SoD
-    # rule + 403 detail string stay shared with the invoice path.
-    check_segregation(
+    # The invoice rule through a tiny attribute shim; the refusal is the
+    # request's own code, since the shared `approval_segregation` sentence
+    # names an invoice.
+    if violates_segregation(
         SimpleNamespace(
             uploaded_by_id=preapproval.requester_user_id,
             # No editor-tracking column on this table, so there is no second
@@ -208,7 +211,15 @@ async def _decide(
         ),
         user.id,
         {"require_segregation": True},
-    )
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=coded_refusal(
+                EXPENSE_PREAPPROVAL_SEGREGATION,
+                "Segregation of duties: you raised this pre-approval request, so "
+                "someone else must decide it.",
+            ),
+        )
 
     preapproval.status = new_status
     preapproval.decided_by = user.id

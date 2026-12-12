@@ -73,8 +73,9 @@ const CFO_REFUSAL = {
 	params: { amount: '7500.00', currency: 'USD', limit: '5000', report_currency: 'USD' }
 };
 const SEGREGATION = {
-	code: 'approval_segregation',
-	message: 'You created or changed this invoice, so someone else must approve it.',
+	code: 'expense_report_approval_segregation',
+	message:
+		'Segregation of duties: you submitted this expense report or added a line to it, so someone else must approve it.',
 	params: {}
 };
 const SELF_REJECT = {

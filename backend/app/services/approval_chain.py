@@ -173,9 +173,11 @@ def violates_segregation(
 
     ``segregation_actor_ids`` is read with ``getattr``, because the subject is
     not always an ``Invoice``: expense reports, requisitions and expense
-    pre-approvals reuse this rule through ``check_segregation`` with a
-    ``SimpleNamespace`` attribute shim, so the 403 wording and the opt-out stay
-    shared. Each shim passes the attribute explicitly. The requisition shim
+    pre-approvals reuse this rule with a ``SimpleNamespace`` attribute shim, so
+    the rule and the opt-out stay shared; each answers with its own code
+    (``expense_report_approval_segregation``,
+    ``requisition_approval_segregation``, ``expense_preapproval_segregation``),
+    since ``approval_segregation``'s sentence names an invoice. Each shim passes the attribute explicitly. The requisition shim
     passes the draft's material editors
     (``purchase_requisitions.material_editor_ids``, migration 0102 —
     ``PATCH`` lets another user rewrite a draft's lines, vendor, currency and
@@ -209,10 +211,11 @@ def check_segregation(
 ) -> None:
     """Raise 403 if the approver is implicated in the invoice they are approving.
 
-    The raising half of :func:`violates_segregation`. ``invoice`` need not be an
-    ``Invoice``: expense reports, requisitions and expense pre-approvals pass a
-    ``SimpleNamespace`` shim carrying the same two attributes, so one rule and
-    one 403 string serve every "decider ≠ requester" surface.
+    The raising half of :func:`violates_segregation`, for an invoice: its 403
+    is ``approval_segregation``, whose sentence names an invoice. The other
+    "decider ≠ requester" surfaces (expense reports, requisitions, expense
+    pre-approvals) call :func:`violates_segregation` and refuse with their own
+    code.
     """
     if violates_segregation(invoice, actor_id, approval_config):
         raise HTTPException(
