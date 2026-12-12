@@ -43208,9 +43208,10 @@ registered again, kept receiving notification text.
   compare-and-swap on the id and the `jti`, instead of sent to.
 - A session store that cannot be read sends nothing this time and drops
   nothing.
-- `POST /api/auth/logout` removes every entry of its membership that its
-  session registered, with or without a body. A named device is still
-  removed by id, for entries made before the stamp.
+- `POST /api/auth/logout` is unchanged from §751: it removes a device it is
+  named, by id, and a sign-out that names none reads no database. It needs
+  nothing more: the sign-out ends the session, and the dispatcher drops the
+  entry instead of sending.
 - An entry with no `jti` counts as ended and is dropped at its first
   notice. Push was never switched on in production before this
   (`PushService.live`), so only development and test rows lack one, and the
@@ -43220,6 +43221,10 @@ Rejected: clearing entries in every revoke path (an expiry has no event,
 so the check at send time is needed anyway. The revoke paths run inside
 requests that can hold the membership row, and a second session updating
 it would wait on the caller. Two mechanisms would also have to agree);
+matching the sign-out's own session on the row at logout (it made every
+sign-out, the web's included, open a control-plane session to find entries
+the dispatcher already ignores, and in CI it reached a real database from
+the mock-DB logout tests);
 keeping `jti`-less entries until the phone registers again (it keeps the
 leak for exactly the phones this closes, and protects no production row);
 a missing workspace answered with the account's home membership (one
@@ -43230,7 +43235,8 @@ phone locks one idle window after its last foreground request (§779), so
 its pushes stop then too, until it is signed in again. Push no longer
 reaches a signed-out phone, but it no longer reaches an idle, locked one
 either. An ended session's device id stays on the membership row until the
-member's next notice, the phone's next registration, or a sign-out. It is
+member's next notice, the phone's next registration, or a sign-out that
+names it. It is
 never sent to. The OS-permission-refused case (§752) is unchanged: a phone
 that later refuses permission keeps its registration until its session
 ends, now bounded by that session.
