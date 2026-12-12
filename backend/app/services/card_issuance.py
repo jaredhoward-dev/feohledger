@@ -897,9 +897,19 @@ async def notify_vendor_of_card(
         return False
     link = f"{public_url_template.rstrip('/')}/portal/cards/{plaintext_token}"
 
+    from app.services.email_text import as_email_name, name_for_email, workspace_label_for_email
+
+    # The customer's name, through the shared filter, with the workspace's
+    # address beside it: the vendor is outside that workspace, and this mail
+    # carries the card-reveal link (decisions §808). The vendor's own name is
+    # typed text too.
+    org_name = workspace_label_for_email(
+        as_email_name(org_name, fallback="Your customer"), public_url_template
+    )
+    vendor_name = name_for_email(vendor.name, fallback="there")
     subject = f"{org_name} sent you a virtual card payment"
     body_text = (
-        f"Hi {vendor.name},\n\n"
+        f"Hi {vendor_name},\n\n"
         f"{org_name} has issued a virtual card to pay invoice "
         f"{invoice.invoice_number or invoice.id} for "
         f"{_money_label(invoice.currency, card.amount_limit)}.\n\n"
@@ -919,7 +929,7 @@ async def notify_vendor_of_card(
     # The layout blocks escape their input: the vendor and org names are free
     # text a tenant typed, and must not become markup.
     body_html = (
-        email_paragraph(f"Hi {vendor.name},")
+        email_paragraph(f"Hi {vendor_name},")
         + email_paragraph(f"{org_name} has issued a virtual card to pay this invoice.")
         + email_credentials(
             [

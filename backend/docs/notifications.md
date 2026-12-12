@@ -544,8 +544,14 @@ a raw name: the owner-model, invitation, set-password and workspace-lookup mails
 the supplier-portal invitation, reset notice and forgot-password mail
 (`api/vendors.portal_invitation_email` / `portal_reset_notice_email`,
 `api/portal_auth.portal_reset_email`), the vendor notices that name the customer
-(`services/vendor_notifications`) and the sub-processor notice
-(`subprocessor_notices.render_notice`). `org_name_for_email(org)` reads the name
+(`services/vendor_notifications`), the virtual-card mail
+(`card_issuance.notify_vendor_of_card`), the supplier-chat portal-link mail
+(`supplier_chat.notify_supplier_of_ap_message`) and the sub-processor notice
+(`subprocessor_notices.render_notice`). A builder that never calls
+`as_email_name` is not stopped by the type, so `tests/test_email_names_static.py`
+walks every mail-building module and fails on a workspace-name variable
+(`org_name`, `company_name`, ...) printed without first being bound from the
+filter, or on `org.name` printed directly. `org_name_for_email(org)` reads the name
 a workspace goes by in mail (its settings' company name, else its own) already
 filtered. **A reader outside the workspace also gets its address:** the supplier
 mails print `workspace_label_for_email(name, base_url)`, `Acme

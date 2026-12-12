@@ -320,3 +320,73 @@ async def test_the_vendor_notices_filter_the_customer_name(monkeypatch):
     for subject, body in sent:
         _assert_whole_email_clean(subject, body)
         assert "(acme." in subject
+
+
+class _Outbox:
+    def __init__(self):
+        self.sent = []
+
+    async def send(self, message):
+        self.sent.append(message)
+
+
+class _VendorDb:
+    def __init__(self, vendor):
+        self._vendor = vendor
+
+    async def execute(self, _stmt):
+        vendor = self._vendor
+        return SimpleNamespace(scalar_one_or_none=lambda: vendor)
+
+
+async def test_the_virtual_card_mail_filters_and_addresses_the_customer_name(monkeypatch):
+    """It carries the card-reveal link, so a name that forged a line or a link
+    there is the costliest place for one (decisions §808)."""
+    from decimal import Decimal
+
+    from app.services import card_issuance, card_reveal, email_adapters
+
+    outbox = _Outbox()
+    monkeypatch.setattr(email_adapters, "get_email_adapter", lambda: outbox)
+
+    async def _token(_db, _card):
+        return "tok"
+
+    monkeypatch.setattr(card_reveal, "mint_reveal_token", _token)
+    vendor = SimpleNamespace(id="v", name=HOSTILE, email="v@example.test")
+    sent = await card_issuance.notify_vendor_of_card(
+        _VendorDb(vendor),
+        card=SimpleNamespace(id="c", amount_limit=Decimal("10.00")),
+        invoice=SimpleNamespace(vendor_id="v", invoice_number="INV-1", id="i", currency="USD"),
+        org_name=HOSTILE,
+        public_url_template="https://acme.app.test",
+    )
+    assert sent is True
+    (message,) = outbox.sent
+    _assert_whole_email_clean(message.subject, message.body_text)
+    assert "(acme.app.test)" in message.subject
+    assert "https://acme.app.test/portal/cards/tok" in message.body_text
+
+
+async def test_the_supplier_chat_mail_filters_and_addresses_the_customer_name(monkeypatch):
+    from app.services import email_adapters, supplier_chat
+
+    outbox = _Outbox()
+    monkeypatch.setattr(email_adapters, "get_email_adapter", lambda: outbox)
+    monkeypatch.setattr(supplier_chat.settings, "notifications_enabled", True)
+    org = SimpleNamespace(
+        id="o",
+        name=HOSTILE,
+        slug="acme",
+        settings={"company": {"name": HOSTILE}, "base_url": "https://acme.app.test"},
+    )
+    monkeypatch.setattr(supplier_chat, "tenant_base_url", lambda *_: "https://acme.app.test")
+    await supplier_chat.notify_supplier_of_ap_message(
+        None,
+        org=org,
+        invoice=SimpleNamespace(id="i", invoice_number="INV-1"),
+        vendor=SimpleNamespace(name=HOSTILE, email="v@example.test"),
+    )
+    (message,) = outbox.sent
+    _assert_whole_email_clean(message.subject, message.body_text.split("https://acme.app.test")[0])
+    assert "(acme.app.test)" in message.subject
