@@ -42955,6 +42955,20 @@ statement (opt-in fixture, asserting one invoice id and live payments only);
 its realdb tests run the real helper. `test_invoice_delete_cascade.py`
 pins that locking terminal payments leaves the delete's refusals unchanged.
 
+**Amends §545, §581, §705 ("the invoice, then the exception row").** The
+invoice still precedes the row, but the exception lock helpers
+(`lock_invoice_then_exception`, `lock_invoices_then_exceptions`) and the agent
+coordinator now take the invoice's live payments before the invoice, through
+`lock_payments_then_invoices`: payments, invoice, row. The save's stale-row
+paths (`invoice_warnings._lock_invoice_row`) still lock only the invoice
+before the row; they wait on no payment, and the re-attempt they can reach
+locks payments `NOWAIT`. `test_erp_export_blocking_exceptions.py`'s ordering
+guard states the amended rule. Mocked-session tests of the coordinator and
+the ERP webhook stand the helper in with one statement through opt-in
+fixtures (`tests/coordinator_lock_stub.py`, `tests/erp_webhook_lock_stub.py`)
+that assert the one invoice id and `live_only`; realdb tests run the real
+helper.
+
 ## 803. The billing-drift thresholds get their own audited writer; the generic PATCH carries them (follow-up from §797)
 
 **Decided** on the follow-up "The billing-drift thresholds save can still lose a concurrent `enrichment` change" · `backend/app/api/organization_billing_drift.py`, `backend/app/api/organization.py`, `frontend/src/lib/components/organization/billingDriftThresholds.ts`, `frontend/src/routes/organization/+page.svelte`, `backend/tests/test_organization_billing_drift.py`, `frontend/tests-e2e/organization/fraud-rules.spec.ts`
