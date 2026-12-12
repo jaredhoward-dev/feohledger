@@ -1471,15 +1471,24 @@ async def delete_expense(
         action="expense.deleted",
         entity_type="expense",
         entity_id=expense.id,
-        details={"amount": str(expense.amount)},
+        # Whether its receipts stay (decisions §793): the DSAR export reads this
+        # to keep listing a deleted, once-submitted line's receipts.
+        details={
+            "amount": str(expense.amount),
+            "receipts_kept": expense.keep_receipts_on_delete,
+        },
     )
-    # The line's receipts go with it: its whole folder (the current upload, the
-    # replaced ones §652 kept while the line could still be reviewed, a legacy
+    # A line that was never submitted takes its receipts with it: its whole
+    # folder (the current upload, the replaced ones §652 kept, a legacy
     # four-part key) is queued on the deletion outbox and emptied only after
     # this transaction commits (decisions §793). Reaching here means the line is
-    # loose or on an unlocked report, so no submitted, approved or reimbursed
-    # claim's evidence is ever queued.
-    await queue_expense_objects(db, expense.id)
+    # loose or on an unlocked report, but an unlocked report can be a REJECTED
+    # or CANCELLED one, and a loose line can have been detached from one: an
+    # approver has seen those receipts. `keep_receipts_on_delete`, set at
+    # submit and never cleared, keeps them in the bucket (and in the DSAR
+    # export, which lists them from the audit rows, §652).
+    if not expense.keep_receipts_on_delete:
+        await queue_expense_objects(db, expense.id)
     await db.delete(expense)
     await db.flush()
     if owning_report:
@@ -2022,6 +2031,9 @@ async def submit_report(
     report.submitted_at = datetime.now(UTC)
     for child in report.expenses:
         child.status = ExpenseStatus.submitted
+        # Never cleared: the approver now sees this line's receipts, so they
+        # outlive a reject, a detach and a delete (decisions §793).
+        child.keep_receipts_on_delete = True
 
     await dispatch_audit(
         db,

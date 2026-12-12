@@ -42299,9 +42299,9 @@ A three-letter sentinel such as `XXX`, which is a real ISO 4217 code ("no
 currency" transactions). An upper-case or case-insensitive `NONE`, which made
 the param's shape harder to state; only the exact lower-case value is read.
 
-## 793. Deleting an expense line deletes its receipts, after commit (amends §652)
+## 793. Deleting an expense line no one reviewed deletes its receipts, after commit (amends §652)
 
-**Decided** on the follow-up "Deleting an expense leaves its receipt in object storage" · `backend/app/services/invoice_objects.py`, `backend/app/api/expenses.py`
+**Decided** on the follow-up "Deleting an expense leaves its receipt in object storage" · `backend/app/services/invoice_objects.py`, `backend/app/api/expenses.py`, `backend/alembic/versions/0181_expense_keep_receipts.py`
 
 §652 keeps every replaced receipt because a reviewer may have seen it, and
 withdrew the `expense_receipt` outbox kind with that. Nothing then ever removed
@@ -42309,20 +42309,26 @@ a receipt: a deleted line's current receipt, every upload it replaced and a
 legacy `{org}/expenses/{id}/{name}` key stayed in the bucket, and the DSAR
 export kept listing them from audit rows.
 
-- **What goes:** `DELETE /api/expenses/{id}` queues the line's whole folder,
+- **What goes:** `DELETE /api/expenses/{id}` of a line that was never on a
+  submitted report queues the line's whole folder,
   `{org}/expenses/{id}/`, on the `pending_object_deletions` outbox (§592) with
   owner type `expense`, in the delete's own transaction. The post-commit job
   empties it; the retention sweep and every erasure retry a failure. One
   folder covers the current, the replaced and the legacy keys, so no audit row
   has to be read to find them (audit rows are not in the tenant DB in `lambda`
   mode).
-- **Why this is not §652's case:** §652 keeps a replaced upload while the
-  line exists and can still be reviewed. A line can only be deleted loose or on
-  an unlocked (draft, rejected, cancelled) report, never once its claim is
-  submitted, approved or reimbursed (`report_unlocked_refusal`), so no paid or
-  pending claim's evidence is reachable. What a rejecting reviewer saw on a
-  line the employee then withdraws backs no money and no open decision; the
-  report's rejection and the `expense.deleted` row stay.
+- **What stays: a line a reviewer saw.** A line can only be deleted loose or
+  on an unlocked report (`report_unlocked_refusal`), but a rejected or
+  cancelled report is unlocked, and a line detached from one is loose. Its
+  receipts, and the replaced uploads §652 keeps for exactly this reason, are
+  what the approver saw. `submit_report` sets
+  `expenses.keep_receipts_on_delete` on every line it submits and nothing
+  clears it (migration 0181), so a reject, a detach or a delete does not
+  erase that fact; a marked line's delete queues nothing. This is the
+  "reviewed" column §652 rejected: it is honest from now on, and the rows
+  that predate it are backfilled TRUE, since their history is unknown and
+  unknown deletes nothing (§141 forbids a value that absolves, not one that
+  keeps). The `expense.deleted` audit row records `receipts_kept`.
 - **Fail closed:** the drain empties an `expense` folder only when no
   `expenses` row has that id and no line's `receipt_file_key` sits inside it,
   the invoice rule's belt and braces. Only the exact `{org}/expenses/{uuid}/`
@@ -42332,16 +42338,23 @@ export kept listing them from audit rows.
   inside the discard block now, so the request removes what it wrote.
 - **DSAR:** a deleted line's receipts are listed (with a reason saying they
   are queued for removal) only while its folder is still on the outbox; once
-  emptied nothing is held and nothing is listed.
+  emptied nothing is held and nothing is listed. A deleted line whose
+  receipts were kept (its `expense.deleted` row says `receipts_kept`, or
+  predates the key) keeps them listed as RETAIN for good.
+- **Retention:** no record class (`/retention-policy`) covers expense
+  receipts; a kept receipt lives as long as the bucket's own rules keep it,
+  as every receipt of a live line does.
 - The orphan scan stays invoice-only; the outbox covers every delete from now
   on, and receipts of lines deleted before this have no row (§141: no honest
   backfill). The purge audit row's `owner_type` / `trigger` name the kind
   (`expense_deleted`).
 - **Rejected:** a retention horizon swept from the report's reimbursement
   (the follow-up's shape) for deleted lines, since a deleted line has no
-  reimbursement to measure from and nothing left to evidence; keeping the
-  receipts of a line once on a rejected report, since a detached line escapes
-  that signal (§652) and the rule would be half-kept.
+  reimbursement to measure from; deciding "was it submitted" from the line's
+  current report (a detached line escapes that signal, §652) or from audit
+  rows (the submit's row names no lines, and audit rows are not in the tenant
+  DB in `lambda` mode); purging every deletable line, which erased what a
+  rejecting reviewer saw.
 
 ## 794. A supplier's DSAR export marks AP's fraud-control notes instead of disclosing them (amends §671)
 
@@ -42416,8 +42429,12 @@ bound.
   backfills the revisions run (0101 measured milliseconds at 90 000 payments);
   past it, 0092's hand-built `CONCURRENTLY` path is the answer anyway, since a
   plain build that long blocks writes for its whole length. `0` means no limit.
-- **Values are validated** to Postgres's duration syntax at boot (they are
-  written into the `SET`), so a typo fails the process, not the deploy halfway.
+- **Values are validated** to Postgres's duration syntax by the migration run
+  (they are written into the `SET`): `alembic/env.py` calls
+  `configured_timeouts()` before it connects, so a typo refuses the run before
+  any SQL, naming the variable, not the deploy halfway. Not in `Settings`: a
+  model validator there failed the boot of every API and Lambda process over
+  a variable only a migration reads.
 - **Override:** a revision that needs longer calls
   `override_session_timeouts(statement_timeout=...)` first in `upgrade()`, with
   the reason in its docstring; the after-revision restore keeps it from leaking

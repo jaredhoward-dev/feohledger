@@ -1216,6 +1216,106 @@ async def test_deleting_an_expense_removes_every_receipt_it_owns_after_commit(re
     assert eid not in str(audit.details)
 
 
+async def test_deleting_a_line_a_reviewer_saw_keeps_its_receipts(realdb):
+    """A rejected report is unlocked, so its owner can delete a line from it,
+    or detach the line and delete it loose; and the delete purged the folder
+    the rejecting reviewer had looked at, the replaced uploads §652 keeps as
+    that evidence included. `submit_report` now marks every line it submits
+    (`keep_receipts_on_delete`, never cleared), and a marked line's delete
+    queues nothing (decisions §793). The `expense.deleted` row records it, and
+    the owner's DSAR export keeps listing the kept receipts."""
+    from app.models.expense import Expense
+    from app.models.pending_object_deletion import PendingObjectDeletion
+    from app.services import storage
+    from app.services.post_commit import drain_post_commit
+    from app.services.privacy_documents import RETAIN, collect_subject_documents
+
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    line = {"expense_date": "2026-06-01", "amount": "10.00"}
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        rid = (await c.post("/api/expense-reports", json={"report_number": "R-SAW"})).json()["id"]
+        on_report = (await c.post("/api/expenses", json={**line, "report_id": rid})).json()["id"]
+        detached = (await c.post("/api/expenses", json={**line, "report_id": rid})).json()["id"]
+        keys: dict[str, list[str]] = {on_report: [], detached: []}
+        for eid in keys:
+            for body in (b"%PDF-1.4 FIRST", b"%PDF-1.4 SECOND"):
+                r = await c.post(
+                    f"/api/expenses/{eid}/receipt",
+                    files={"file": ("receipt.pdf", body, "application/pdf")},
+                )
+                assert r.status_code == 200, r.text
+                keys[eid].append(r.json()["receipt_file_key"])
+        r = await c.post(f"/api/expense-reports/{rid}/submit")
+        assert r.status_code == 200, r.text
+    async with realdb.client(key="a", role="ap_manager") as m:
+        r = await m.post(f"/api/expense-reports/{rid}/reject", json={"reason": "wrong trip"})
+        assert r.status_code == 200, r.text
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        r = await c.patch(f"/api/expenses/{detached}", json={"report_id": None})
+        assert r.status_code == 200, r.text
+        assert r.json()["report_id"] is None
+        for eid in (on_report, detached):
+            r = await c.delete(f"/api/expenses/{eid}")
+            assert r.status_code == 204, r.text
+        subject_id = (await c.get("/api/auth/me")).json()["id"]
+    await drain_post_commit()
+
+    for eid, (replaced, current) in keys.items():
+        assert (await storage._get_object(replaced))[0] == b"%PDF-1.4 FIRST"
+        assert (await storage._get_object(current))[0] == b"%PDF-1.4 SECOND"
+    async with mk() as s:
+        assert (await s.execute(select(PendingObjectDeletion))).scalars().all() == []
+        deleted = (
+            (await s.execute(select(AuditLog).where(AuditLog.action == "expense.deleted")))
+            .scalars()
+            .all()
+        )
+        assert {str(a.entity_id): a.details["receipts_kept"] for a in deleted} == {
+            on_report: True,
+            detached: True,
+        }
+        assert (await s.execute(select(Expense))).scalars().all() == []
+        docs = await collect_subject_documents(
+            subject_type="user",
+            subject_id=uuid.UUID(subject_id),
+            organization_id=org_id,
+            tenant_db=s,
+        )
+    listed = {d.file_key: d for d in docs}
+    for eid, eid_keys in keys.items():
+        for key in eid_keys:
+            assert listed[key].disposition == RETAIN
+            assert "kept because the line was on a submitted claim" in listed[key].reason
+
+
+async def test_a_never_submitted_line_on_a_draft_report_still_takes_its_receipts(realdb):
+    """The mark is set by a submit and nothing else: a line that only ever sat
+    on a draft report is deleted with its receipts, as a loose one is."""
+    from app.services import storage
+    from app.services.post_commit import drain_post_commit
+
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        rid = (await c.post("/api/expense-reports", json={"report_number": "R-DRAFT"})).json()["id"]
+        eid = (
+            await c.post(
+                "/api/expenses",
+                json={"expense_date": "2026-06-01", "amount": "10.00", "report_id": rid},
+            )
+        ).json()["id"]
+        key = (
+            await c.post(
+                f"/api/expenses/{eid}/receipt",
+                files={"file": ("receipt.pdf", b"%PDF-1.4 DRAFT", "application/pdf")},
+            )
+        ).json()["receipt_file_key"]
+        r = await c.delete(f"/api/expenses/{eid}")
+        assert r.status_code == 204, r.text
+    await drain_post_commit()
+    with pytest.raises(Exception):  # noqa: B017 — the store's not-found, whatever its class
+        await storage._get_object(key)
+
+
 async def test_a_refused_expense_delete_queues_no_receipt(realdb):
     """A delete refused (here: the line is reconciled to a card charge, 409)
     leaves the line's receipt in place and queues nothing on the outbox."""
