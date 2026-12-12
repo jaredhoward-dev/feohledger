@@ -16,6 +16,12 @@ client makes it a link), whitespace collapsed, and a bounded length. A
 script's: an internationalised name, or its ``xn--`` form, is defanged like
 an ASCII one.
 
+What :func:`name_for_email` returns is an :class:`EmailName`, and a builder
+that takes a name from its caller passes it through :func:`as_email_name`, so
+no builder can print a name that skipped the filter (decisions §808). A
+reader outside the workspace also gets its address beside its name
+(:func:`workspace_label_for_email`).
+
 :func:`name_on_one_line` is the lighter filter for a name shown as plain text
 on one of the app's own screens before the reader is inside the workspace
 (the list a sign-in on the wrong page answers with): one line, no control or
