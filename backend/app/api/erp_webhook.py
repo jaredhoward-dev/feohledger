@@ -14,6 +14,7 @@ from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.models.workflow import WorkflowInstance
 from app.services import processed_events, provider_credentials
+from app.services.card_locks import lock_payments_then_invoices
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.erp_adapters.dispatcher import MERGE_DEV_ADAPTER_KEY, resolve_adapter_key
 from app.services.erp_status_report import ERP_STATUS_MAP, apply_erp_status_report
@@ -38,7 +39,6 @@ from app.services.webhook_security import (
     well_formed_hex_sha256,
 )
 from app.services.webhook_unseal_budget import record_unverified_unseal, unseal_budget_open
-from app.services.workflow_engine import get_invoice_for_update
 from app.utils.body_limits import read_body_capped
 
 logger = logging.getLogger(__name__)
@@ -640,7 +640,8 @@ async def erp_webhook(
             # Resolve the invoice id by correlation_id first (not unique
             # enough to lock on directly), then re-fetch WITH a row lock
             # before evaluating/applying the transition — the documented
-            # convention for any status transition (get_invoice_for_update()).
+            # convention for any status transition, here through
+            # `lock_payments_then_invoices` (§802).
             # Without the lock, a concurrent human approval racing this
             # webhook can silently overwrite the other, corrupting the audit
             # trail's from/to narrative.
@@ -653,7 +654,16 @@ async def erp_webhook(
                 invoice_id = await _invoice_id_by_document(db, document_ref, erp_config)
             if not invoice_id:
                 return  # no matching invoice → silent ack
-            invoice = await get_invoice_for_update(db, invoice_id)
+            # Its live payments first, then the invoice (§802): a "paid" report
+            # records through `record_invoice_paid_outside`, which locks those
+            # payments, and the void, dispatch and card webhook take payment
+            # then invoice.
+            locked = await lock_payments_then_invoices(
+                db, select(Invoice).where(Invoice.id == invoice_id), [invoice_id], live_only=True
+            )
+            if not locked:
+                return  # deleted between the lookup and the lock → silent ack
+            invoice = locked[0]
             if document_ref is not None and invoice.erp_document_id != document_ref:
                 # A confirmed re-push replaced the bill between the lookup and
                 # the lock: the id no longer names this invoice.

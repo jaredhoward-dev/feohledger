@@ -89,22 +89,29 @@ async def lock_invoice_then_exception(
     db: AsyncSession, scoped
 ) -> tuple[APException, Invoice | None]:
     """The one exception ``scoped`` selects and its invoice, locked in the
-    project's order (the invoice, then the row; decisions §545, §581, §705) and
-    re-read, so a writer that waited judges the row as the other left it. 404
-    when the row is missing or out of scope."""
+    project's order (the invoice's live payments, then the invoice, then the
+    row; decisions §545, §581, §705, §802) and re-read, so a writer that waited
+    judges the row as the other left it. 404 when the row is missing or out of
+    scope.
+
+    The live payments come first because a decision can record a payment: a
+    cleared blocker re-attempts the ERP's kept payment
+    (`erp_status_sync.retry_erp_reported_payments`), which locks them, and the
+    void, dispatch and card webhook take payment then invoice."""
+    from app.services.card_locks import lock_payments_then_invoices
+
     found = (await db.execute(scoped)).scalar_one_or_none()
     if found is None:
         raise HTTPException(status_code=404, detail="Exception not found")
     invoice = None
     if found.invoice_id is not None:
-        invoice = (
-            await db.execute(
-                select(Invoice)
-                .where(Invoice.id == found.invoice_id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
+        locked = await lock_payments_then_invoices(
+            db,
+            select(Invoice).where(Invoice.id == found.invoice_id),
+            [found.invoice_id],
+            live_only=True,
+        )
+        invoice = locked[0] if locked else None
     row = (
         await db.execute(
             scoped.with_for_update(of=APException).execution_options(populate_existing=True)
@@ -116,16 +123,17 @@ async def lock_invoice_then_exception(
 
 
 async def lock_invoices_then_exceptions(db: AsyncSession, scoped) -> list[APException]:
-    """Every exception ``scoped`` selects, locked after their invoices, each
-    set in id order (one order for every bulk caller), and re-read."""
+    """Every exception ``scoped`` selects, locked after their invoices' live
+    payments and their invoices, each set in id order (one order for every bulk
+    caller), and re-read. Payments first for the reason
+    :func:`lock_invoice_then_exception` gives (§802)."""
+    from app.services.card_locks import lock_payments_then_invoices
+
     found = (await db.execute(scoped)).scalars().all()
     invoice_ids = sorted({e.invoice_id for e in found if e.invoice_id is not None})
     if invoice_ids:
-        await db.execute(
-            select(Invoice.id)
-            .where(Invoice.id.in_(invoice_ids))
-            .order_by(Invoice.id)
-            .with_for_update()
+        await lock_payments_then_invoices(
+            db, select(Invoice).where(Invoice.id.in_(invoice_ids)), invoice_ids, live_only=True
         )
     return list(
         (

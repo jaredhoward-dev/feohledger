@@ -29,17 +29,29 @@ the converge discover the card only after their invoice lock. A path that holds
 only the card (the hand cancel, ``POST /api/cards/{id}/cancel``; vendor card
 revocation) takes the last lock in the order and so needs no change.
 
-Recording a payment made outside FeohLedger (``POST
-/api/payments/record-outside``, the exception queue's one-click record of an
-ERP-reported payment ``api/exceptions.record_erp_payment``, and the ERP status
-sync's ``apply_bill_report`` and ``retry_erp_reported_payments``, which all
-record through ``external_payment.record_invoice_paid_outside``) and the
-invoice delete (``api/invoices``'s single and bulk delete, whose cascade
-deletes the payments and cards) used to lock the invoice and then its
-payments, the other way round. They now take
-their locks through :func:`lock_payments_then_invoices`, the same
-read-unlocked, lock, re-check shape (decisions §802), so a webhook or a void
-meeting either queues instead of deadlocking. The webhook's pass stays bounded
+The paths that start from an invoice and also hold its payments used to lock
+the invoice first, the other way round. They now take their locks through
+:func:`lock_payments_then_invoices`, the same read-unlocked, lock, re-check
+shape (decisions §802), so a webhook or a void meeting one queues instead of
+deadlocking:
+
+- every record of a payment made outside FeohLedger, all of which reach
+  ``external_payment.record_invoice_paid_outside`` (it locks the live
+  payments): ``POST /api/payments/record-outside``; the exception queue's
+  one-click ``api/exceptions.record_erp_payment``; the ERP status sync's
+  ``apply_bill_report``, the generic ERP webhook (``api/erp_webhook``) and the
+  status poll sweep (``erp_status_poll_sweep._apply_one``); and every exception
+  decision, through ``api/exceptions.lock_invoice_then_exception`` /
+  ``lock_invoices_then_exceptions``, since a cleared blocker re-attempts a kept
+  ERP payment (``retry_erp_reported_payments``);
+- the invoice delete, single and bulk, whose cascade deletes the payments and
+  cards;
+- the run routes that lock a run's invoices (record-as-paid, the NACHA export
+  and its verify): run, then payments, then invoices.
+
+Paths that lock invoices and never a payment (approval, the ERP push, the
+run builder's ``lock_run_invoices``) are outside this order's concern: with no
+payment held they close no cycle with it. The webhook's pass stays bounded
 by ``settings.payment_invoice_lock_timeout_ms`` (``utils/db_locks``, the void's
 bound): a slow holder makes it answer 503 and the processor redelivers it.
 ``tests/test_card_lock_order.py`` runs the card paths concurrently on one
@@ -141,9 +153,18 @@ async def lock_card_in_order(db: AsyncSession, card_id: uuid.UUID) -> VirtualCar
     raise CardLockIdsMoved(f"card {card_id} changed its payment on every pass")
 
 
+#: The coded 409 an operator route answers when
+#: :func:`lock_payments_then_invoices` saw a new payment booked on every pass
+#: (``main.py`` maps :class:`PaymentLockIdsMoved` to it): nothing was written,
+#: and trying again is safe.
+PAYMENT_LOCK_CONTENDED = "payment_lock_contended"
+
+
 class PaymentLockIdsMoved(RuntimeError):
     """A payment for the invoices appeared after their payments were locked,
-    on every pass."""
+    on every pass. The caller's transaction is still usable but has done
+    nothing; operator routes answer it as a coded 409
+    (:data:`PAYMENT_LOCK_CONTENDED`)."""
 
 
 async def lock_payments_then_invoices(

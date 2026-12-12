@@ -28,6 +28,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 from app.models.invoice import InvoiceStatus
+from tests.erp_webhook_lock_stub import _one_statement_invoice_lock  # noqa: F401 — autouse
 
 # The fake org's settings carry the webhook secrets; see the fixture.
 pytestmark = pytest.mark.usefixtures("provider_store_from_settings", "processed_events_in_memory")

@@ -1141,6 +1141,10 @@ const BUILDERS: Record<string, Builder> = {
 	// password reset, delete, erasure, SSO re-link) on an account other
 	// workspaces share (#614, decisions §698).
 	account_shared_with_other_workspaces: fixed('refusal.accountSharedWithOtherWorkspaces'),
+	// `main.py::_payment_lock_contended` — payments kept being booked on the
+	// invoice while a route locked them payment-first (decisions §802).
+	// Nothing was saved; sending it again is safe.
+	payment_lock_contended: fixed('refusal.paymentLockContended'),
 	// `services/memberships.py::MEMBERSHIP_ENDED` — a write to the membership's
 	// own settings (notification preferences, push devices, out of office)
 	// from a session whose membership ended meanwhile (#614 Phase 5).

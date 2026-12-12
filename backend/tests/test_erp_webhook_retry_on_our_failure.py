@@ -31,6 +31,7 @@ from fastapi import HTTPException
 
 from app.models.invoice import InvoiceStatus
 from app.services import config_suspension, provider_credentials
+from tests.erp_webhook_lock_stub import _one_statement_invoice_lock  # noqa: F401 — autouse
 
 # The real accessor and suspension read, captured before the fixtures below
 # stand them in: the suspended-credential test runs the genuine path.

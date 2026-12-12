@@ -3072,12 +3072,15 @@ async def bulk_delete(
     # another subsidiary's invoice could be deleted by id from a view that
     # never showed it. Every payment the cascade deletes is locked before the
     # invoices, the order the void, dispatch and card webhook take (§802).
-    invoices = await lock_payments_then_invoices(
-        db,
-        apply_entity_scope(select(Invoice).where(Invoice.id.in_(ids)), Invoice, entity_id),
-        ids,
-        live_only=False,
+    # Only the in-scope invoices' payments are locked: an id outside the
+    # entity is skipped and must not hold another subsidiary's payments.
+    scoped_invoices = apply_entity_scope(
+        select(Invoice).where(Invoice.id.in_(ids)), Invoice, entity_id
     )
+    in_scope = list(
+        (await db.execute(scoped_invoices.with_only_columns(Invoice.id))).scalars().all()
+    )
+    invoices = await lock_payments_then_invoices(db, scoped_invoices, in_scope, live_only=False)
 
     deleted = 0
     # An id that does not exist, or sits outside the selected entity, is
