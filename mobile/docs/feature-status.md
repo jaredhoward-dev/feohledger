@@ -321,7 +321,9 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   check is up). Back after the idle window, `AuthGate` asks for Face ID /
   fingerprint / PIN (on by default with a device session, unless chosen in
   Settings), then trades; a failed check locks the app on sign-in with the
-  credentials kept; a refused credential signs out. Pinned by
+  credentials kept and trades held; a refused credential signs out, a trade
+  with no answer (offline, 429, 503) never does. At launch the check runs
+  before the session is restored. Pinned by
   `test/api/device_session_test.dart` and `test/auth_gate_test.dart` § resume
   with a device session
 - MFA challenge login — when `POST /api/auth/login` returns an MFA challenge

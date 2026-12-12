@@ -990,25 +990,32 @@ sign-in never does, and the web app never asks.
   past `dlx` or `sxp`, a deactivated account, an ended membership. `403
   session_renewal_refused` exactly as the renewal answers it (another client
   class; password sign-in closed; a password-only session once a second factor
-  is required). 20 trades a minute per IP. Audited `auth.session.renewed` with
-  `via: "device"`.
-- **A copied credential ends the session.** The secret a trade replaced (`dph`)
-  is still accepted for 60 seconds (`DEVICE_SECRET_GRACE_SECONDS`), so a phone
-  that lost a trade's answer can retry. Presented later, it is a copy: the
-  session is revoked (`auth.session.revoked`, `reason: device_token_reused`) and
-  both the copy and the phone get 401.
+  is required). 20 trades a minute per IP and 12 per account. Audited
+  `auth.session.renewed` with `via: "device"`.
+- **A copied credential ends the session.** The record keeps the current
+  digest (`dsh`), the one the latest trade replaced (`dph`) and the last eight
+  retired before that (`dhx`, `DEVICE_SECRET_HISTORY`). The replaced one is a
+  retry of a lost answer, however late, and retires the secret that answer
+  carried. A retired one is a copy: the session is revoked
+  (`auth.session.revoked`, `reason: device_token_reused`) and both the copy and
+  the phone get 401.
+- **One writer at a time.** The trade and the renewal rewrite the session's
+  record under `session_record_lock` (a per-session `SET NX EX` lock); a second
+  writer gets 503 with `Retry-After: 1` and nothing changes.
 - **What ends it.** Everything that ends a session: sign-out, the sessions list,
   a password change, removing a factor, an admin force-logout, a role change,
   SCIM deprovisioning, erasure, the per-workspace session cap. Each blocklists
   the JTI until the latest `sxp`, so a trade racing a revocation is refused.
 - **The phone** (`mobile/lib/api/api_client.dart`, `lib/main.dart`). Before a
   foreground request with an expired token it trades, and after a 401 on the
-  token it holds it trades and sends once more; one trade at a time. From the
+  token it holds it trades and sends once more; one trade at a time. Only a
+  refused credential (or a freshly traded token refused too) signs it out; a
+  trade with no answer (offline, 429, 503) keeps the session. From the
   background it never trades, and a 401 there does not sign out: the unlock in
-  front of the person decides. Back after the idle window, `AuthGate` asks for
-  the device check (Face ID, fingerprint or PIN) with trades held, then trades;
-  a failed check locks the app on the sign-in screen with the credentials kept,
-  and a refused credential signs out. A sign-in that receives a credential turns
+  front of the person decides. At launch the device check runs before the
+  session is restored; back after the idle window, `AuthGate` asks with trades
+  held, then trades. A failed check locks the app on the sign-in screen with
+  the credentials kept and trades held until someone signs in. A sign-in that receives a credential turns
   the device check on unless the person already chose in Settings. Tests:
   `backend/tests/test_device_session.py`, `mobile/test/api/device_session_test.dart`,
   `mobile/test/auth_gate_test.dart` § resume with a device session.
