@@ -154,6 +154,29 @@ export function thresholdsForSave(
 }
 
 /**
+ * The page's copy of `settings.enrichment` after the thresholds' writer
+ * answered: its other keys as they were, the three thresholds as the writer
+ * reports them stored (`null` = no override, so the key is dropped). Keeps a
+ * later re-compose of the form from showing pre-save values when the rules
+ * save after it failed and no fresh organization read replaced the copy.
+ */
+export function enrichmentWithStoredThresholds(
+	storedEnrichment: unknown,
+	stored: Partial<Record<BillingDriftThresholdKey, unknown>>
+): Record<string, unknown> {
+	const out: Record<string, unknown> =
+		storedEnrichment && typeof storedEnrichment === 'object'
+			? { ...(storedEnrichment as Record<string, unknown>) }
+			: {};
+	for (const key of BILLING_DRIFT_THRESHOLD_KEYS) {
+		delete out[key];
+		const value = stored[key];
+		if (value !== null && value !== undefined) out[key] = value;
+	}
+	return out;
+}
+
+/**
  * The thresholds were saved but the rules after them were not: the caller
  * says which half landed instead of a bare "save failed". `cause` is the
  * rules save's own error.

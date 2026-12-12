@@ -1094,7 +1094,19 @@
 				await drift.saveFraudDetection(
 					{
 						saveThresholds: async (body) => {
-							await api.patch('/api/organization/billing-drift-thresholds', body);
+							const stored = await api.patch<
+								Partial<Record<BillingDriftThresholdKey, unknown>>
+							>('/api/organization/billing-drift-thresholds', body);
+							// Refresh the page's copy of the block from the writer's answer,
+							// so it holds what is stored even if the rules save fails next.
+							if (org && drift)
+								org = {
+									...org,
+									settings: {
+										...org.settings,
+										enrichment: drift.enrichmentWithStoredThresholds(storedEnrichment(), stored)
+									} as typeof org.settings
+								};
 							if (driftThresholds) driftLoaded = { ...driftThresholds };
 						},
 						patchRules

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
 	composeThresholds,
 	FraudRulesNotSavedError,
+	enrichmentWithStoredThresholds,
 	saveFraudDetection,
 	thresholdsForSave,
 	isBillingDriftThresholdKey,
@@ -158,5 +159,61 @@ describe('the Fraud Detection save (decisions §803)', () => {
 		const { calls, io } = recorder();
 		await saveFraudDetection(io, null);
 		expect(calls).toEqual(['patch']);
+	});
+});
+
+describe("the page's enrichment copy after the thresholds' writer answers (§803)", () => {
+	it('takes the stored thresholds from the answer and keeps every other key', () => {
+		const before = {
+			provider: 'mock',
+			price_tolerance_pct: 20,
+			new_charge_min_prior_invoices: 3,
+			fee_increase_tolerance_pct: 7.5
+		};
+		const after = enrichmentWithStoredThresholds(before, {
+			new_charge_min_prior_invoices: 6,
+			charge_match_similarity: 0.9,
+			fee_increase_tolerance_pct: null
+		});
+		expect(after).toEqual({
+			provider: 'mock',
+			price_tolerance_pct: 20,
+			new_charge_min_prior_invoices: 6,
+			charge_match_similarity: 0.9
+		});
+		expect(before.fee_increase_tolerance_pct).toBe(7.5); // not mutated
+		// Re-composing from the refreshed copy shows what was saved, not the load.
+		expect(composeThresholds(SPECS, after)).toEqual({
+			new_charge_min_prior_invoices: 6,
+			charge_match_similarity: 0.9,
+			fee_increase_tolerance_pct: 5
+		});
+	});
+
+	it('starts from an empty block when none was stored', () => {
+		expect(enrichmentWithStoredThresholds(undefined, { charge_match_similarity: 0.7 })).toEqual({
+			charge_match_similarity: 0.7
+		});
+	});
+
+	it('has the refreshed copy in place before a failing rules save is reported', async () => {
+		let copy: Record<string, unknown> = { fee_increase_tolerance_pct: 7.5 };
+		const err = await saveFraudDetection(
+			{
+				saveThresholds: async () => {
+					copy = enrichmentWithStoredThresholds(copy, {
+						new_charge_min_prior_invoices: null,
+						charge_match_similarity: null,
+						fee_increase_tolerance_pct: 9
+					});
+				},
+				patchRules: async () => {
+					throw new Error('rules refused');
+				}
+			},
+			{ fee_increase_tolerance_pct: 9 }
+		).catch((e: unknown) => e);
+		expect(err).toBeInstanceOf(FraudRulesNotSavedError);
+		expect(copy).toEqual({ fee_increase_tolerance_pct: 9 });
 	});
 });
