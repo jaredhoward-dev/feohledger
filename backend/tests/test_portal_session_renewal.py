@@ -385,11 +385,11 @@ async def test_password_session_renews_while_mfa_is_switched_off(fake_redis, aud
 async def test_an_employee_token_cannot_renew_on_the_portal(fake_redis, audits):
     from app.services.session_management import register_session
 
-    employee_id = uuid.uuid4()
-    token, jti = create_access_token_with_jti(employee_id, ORG_ID, membership_id=uuid.uuid4())
-    await register_session(employee_id, jti, method="password", user_agent=UA)
+    staff_user_id = uuid.uuid4()
+    token, jti = create_access_token_with_jti(staff_user_id, ORG_ID, membership_id=uuid.uuid4())
+    await register_session(staff_user_id, jti, method="password", user_agent=UA)
     with pytest.raises(HTTPException) as exc:
-        await _resolve(token, _supplier(id=employee_id))
+        await _resolve(token, _supplier(id=staff_user_id))
     assert exc.value.status_code == 401
     assert audits == []
 
