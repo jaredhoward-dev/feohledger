@@ -217,8 +217,27 @@ async def _surface_conflict(
     inst = await db.get(WorkflowInstance, instance_id)
     if inst is None or inst.state != "active":
         return False
-    invoice = await db.get(Invoice, inst.invoice_id)
+    # The invoice row lock, read fresh, BEFORE anything decides: the rollback
+    # above released the instance lock, so an approval or a second replica may
+    # have moved this invoice since. `surface_segregation_conflict` serialises
+    # its check-then-insert on this same lock (decisions §805); taking it here
+    # first also makes the status and implicated set it reads current. The
+    # session holds no pending edits after the rollback, so `populate_existing`
+    # overwrites nothing.
+    invoice = (
+        await db.execute(
+            select(Invoice)
+            .where(Invoice.id == inst.invoice_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
     if invoice is None:
+        return False
+    # Re-read the instance under the invoice lock: the doors that move the
+    # chain lock the invoice first, so this copy can no longer change under us.
+    await db.refresh(inst)
+    if inst.state != "active":
         return False
     return (
         await surface_segregation_conflict(db, invoice, inst, org_settings=org_settings) is not None

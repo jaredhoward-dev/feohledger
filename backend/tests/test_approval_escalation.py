@@ -72,6 +72,9 @@ class _FakeTenantSession:
         scalars.all = MagicMock(return_value=ids)
         result = MagicMock()
         result.scalars = MagicMock(return_value=scalars)
+        # The conflict check's locked invoice read (`_surface_conflict`): these
+        # stubs have no invoice row, as `get(Invoice, ...)` had none before it.
+        result.scalar_one_or_none = MagicMock(return_value=None)
         return result
 
     async def get(self, _model, ident, **_kwargs):
