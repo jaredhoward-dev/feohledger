@@ -42751,7 +42751,7 @@ A vendor re-sent unchanged on PATCH is not re-judged. A requisition's
 payee, and a currency change re-checks the stored budget, so a refusal there
 would block legacy rows on a link the user did not touch.
 
-## 801. A card run never converges onto a card that names another payment; it fails `card_linked_to_other_payment` until that card is closed (closes the PR #873 converge follow-up)
+## 801. A card run never converges onto a card that names another payment; the invoice is refused as `card_left_by_closed_payment` until that card is closed (closes the PR #873 converge follow-up)
 
 A payment P1 mints card C (`virtual_cards.payment_id = P1`). P1 is voided, but
 the void's card leg cannot confirm the close (`not_closed_retryable`), so C
@@ -42766,115 +42766,160 @@ the invoice never reached `paid`, and the Cards tab offered Cancel on the card
 P2 was relying on. Reproduced against Postgres before the fix: P2 came out
 `completed`.
 
-**Decision.** After `card_settlement_block` passes, the converge refuses a card
-whose `payment_id` names a different payment: P2 fails
-`card_linked_to_other_payment` before anything moves, with no `card.reused`
-row and no second card minted. The reason is retry-safe
-(`payment_runs._RETRY_SAFE_FAILURE_PREFIXES`) and classifies as `card`
-(`payment_failure_codes`). The remedy already exists and needs no new
-control: P1's `retry-card-cancel`, or the Cards tab's Cancel, which §712 offers
-because no live payment names C. With the slot empty, the next run mints a
-fresh card at P2's figure that names P2.
+**Decision.**
 
-- **Why not re-point C to P2.** The close P1's void asked for was
-  *unconfirmed*, not refused: it may have gone through, so C may be dead at the
-  provider, and booking P2 `completed` on it is the §712 outcome (the vendor
-  never paid). The void's intent was that C die, and the vendor already holds
-  its reveal link from P1's mint; reviving it under P2 overrides that silently.
-  `services/card_locks.lock_card_in_order` relies on `payment_id` moving at
-  most once, from `NULL` (§799): a second move would need its relock loop
-  re-argued. And a re-point leaves P1's trail (the `card.generated` row, the
-  void's outcome) describing a card that now belongs to someone else.
-- **Why after `card_settlement_block`.** A spent card still reports
-  `card_already_charged` (not retry-safe), an expired one `card_expired`,
-  and so on: the more specific, and for a spent card the safer, reason wins.
-- **Lock order unchanged.** The check reads only the card row the converge
-  already holds `FOR UPDATE` (payment, invoice, card); P1 is not read or locked.
-- **A card naming THIS payment still converges** (a re-dispatch of the same
-  payment), and a `/cards/generate` card with no `payment_id` is still linked
-  to the converging payment, as before.
+- **Dispatch refuses the converge.** After `card_settlement_block` passes, a
+  card whose `payment_id` names a different payment fails the payment
+  `card_linked_to_other_payment` before anything moves, with no `card.reused`
+  row and no second card minted. The reason is retry-safe
+  (`payment_runs._RETRY_SAFE_FAILURE_PREFIXES`) and classifies as `card`
+  (`payment_failure_codes`). This is the backstop under lock.
+- **The invoice is refused before an attempt is booked.** A live card naming a
+  payment that is no longer live (voided, failed, cancelled) shuts every rail:
+  the other rails by the live-card claim, the card rail by the refusal above.
+  `card_issuance.card_left_by_closed_payment_invoice_ids` (SQL twin
+  `card_left_by_closed_payment_sql`) answers it, and three surfaces read it:
+  `payment_runs.run_refusal_reasons` refuses it as
+  `REFUSAL_CARD_LEFT_BY_CLOSED_PAYMENT` (`card_left_by_closed_payment`) on
+  every rail, with no `only_method`, ordered before the card-rail pin it
+  outranks, so the builder 409s and the queue shows the row blocked and counts
+  it in `blocked_total`; `/retry-failed` skips it with the same code instead
+  of booking an attempt that would only fail again. The web queue and retry
+  dialog and the mobile queue state it in all six locales.
+- **A refused converge stamps no payee.** The payee stamp (§383) means money
+  was instructed. It used to be written before the converge's refusals, so a
+  refused payment carried `payee_recorded_at` and a fingerprint for an
+  instruction never given. The mint path stamps immediately before the
+  provider call, as before; the converge path stamps only once every refusal
+  has passed, immediately before the payment is booked `completed`. A mint
+  that lost its race was stamped before its provider call and is re-stamped
+  with the same payee. The rail path is unchanged.
+- **The remedy needs no new control:** P1's `retry-card-cancel`, or the Cards
+  tab's Cancel, which §712 offers because no live payment names C. With the
+  slot empty the next run mints a fresh card at P2's figure that names P2. A
+  spent C is reconciled instead; it still reports `card_already_charged` at
+  dispatch.
+
+**Why not re-point C to P2.** The close P1's void asked for was *unconfirmed*,
+not refused: it may have gone through, so C may be dead at the provider, and
+booking P2 `completed` on it is the §712 outcome (the vendor never paid). The
+void's intent was that C die, and the vendor already holds its reveal link from
+P1's mint; reviving it under P2 overrides that silently.
+`services/card_locks.lock_card_in_order` relies on `payment_id` moving at most
+once, from `NULL` (§799): a second move would need its relock loop re-argued.
+And a re-point leaves P1's trail (the `card.generated` row, the void's outcome)
+describing a card that now belongs to someone else.
+
+**Details.** The dispatch check comes after `card_settlement_block`, so a spent
+card still reports `card_already_charged` (not retry-safe) and an expired one
+`card_expired`. It reads only the card row the converge already holds
+`FOR UPDATE` (payment, invoice, card); P1 is neither read nor locked there. The
+pre-dispatch reads take no locks. A card naming the converging payment itself
+(a re-dispatch) still converges, and a `/cards/generate` card with no
+`payment_id` is still linked to the converging payment.
 
 **Accepted cost.** An invoice whose card the void could not close cannot be
-paid by card until someone closes it; a run fails it each time until then. That
-is the correct pressure: a live card behind a voided payment is already the
-open item the void dialog reports.
+paid on any rail until someone closes or reconciles it. That is the correct
+pressure: a live card behind a voided payment is already the open item the void
+dialog reports, and now the queue says so on the row.
 
-**Rejected.** Re-pointing the card (above). Refusing at run build time only: the
-dispatch is where the card is read under lock, and a card leg can be reached
-by `/compliance/release` too, which goes through the same dispatch. Narrowing
-`find_live_card_for_invoice` to ignore such a card: it mirrors
+**Rejected.** Re-pointing the card (above). Refusing only at dispatch: every
+`/retry-failed` and every new run would book an attempt row only to fail it.
+Narrowing `find_live_card_for_invoice` to ignore such a card: it mirrors
 `uq_virtual_cards_one_live_per_invoice`, and a narrower pre-check would mint a
 second real card the index then refuses (an orphan).
 
 Pinned in
 `test_payment_card_duplicate_recovery.py::test_a_run_never_converges_onto_a_card_its_voided_payment_left_open`
-(the refusal, the card still naming P1, Cancel still offered, `retry-card-cancel`
-closing it, the next run minting a card its leg finds) and
-`test_payment_failure_codes.py`.
+(the refusal, no payee stamp, the card still naming P1, Cancel still offered,
+`retry-card-cancel` closing it, the next run minting a card its leg finds and
+stamping its payee), the payee assertions on the spent-card and converge tests
+there, `test_payment_queue_blocked.py` (the row blocked with its reason and
+counted, the SQL/Python drift guard, the builder's 409 on the card rail and on
+ACH), `test_payment_run_retry.py::test_retry_skips_an_invoice_whose_card_a_voided_payment_left_open`,
+`test_payment_failure_codes.py`, `paymentQueue.test.ts` and `runRetry.test.ts`.
 
-## 802. Every invoice path that holds payments locks payment, then invoice (extends §799)
+## 802. The paths that hold an invoice and its payments lock payment, then invoice (extends §799)
 
 **Problem.** §799 put every card path on one lock order (payment, invoice,
-card) but named two invoice paths that still took the invoice and then its
-payments: recording a payment made outside FeohLedger (`POST
-/api/payments/record-outside`, whose `external_payment._live_payments` locks
-the live payments after the route locked the invoice) and the invoice delete
-(single and bulk; the cascade deletes the invoice's payments and cards).
-Against the void, a `virtual_card` dispatch or the card webhook on the same
-invoice, each side held what the other wanted next; when Postgres' deadlock
-check picked the record or the delete, the operator saw a 500.
+card), and the void and a run's dispatch already took payment, then invoice.
+Several paths that start from an invoice and also hold its payments took the
+invoice first: recording a payment made outside FeohLedger, the invoice
+delete, the run routes that close a run out, and every ERP path that records
+an ERP-reported payment. Against a void, a dispatch or the card webhook on a
+shared invoice, each side held what the other wanted next; when Postgres'
+deadlock check picked the operator's side, the operator saw a 500.
 
-**Decision.** Both paths lock through `card_locks.lock_payments_then_invoices`,
-a second helper beside `lock_card_in_order` with the same shape: read the
+**Decision. One order: run, then payments, then invoices, then the card or
+the exception row.** `card_locks.lock_payments_then_invoices`, beside
+`lock_card_in_order` and with its shape, takes the middle two: read the
 payment ids unlocked, lock them `FOR UPDATE` in id order, lock the invoices
-`FOR UPDATE` in id order (re-read with `populate_existing`), then read the ids
-again. A payment booked in between (run creation inserts one without the
+`FOR UPDATE` in id order (re-read with `populate_existing`), then read the
+ids again. A payment booked in between (run creation inserts one without the
 invoice lock) is not among those locked, so the pass's savepoint is rolled
-back, which releases every lock taken in it, and the pass repeats with the new
-set; three passes, then `PaymentLockIdsMoved` fails the transaction. A payment
-that stopped being live meanwhile stays locked, which is harmless. Record-
-outside locks the live payments (the ones it reads and may complete); the
-delete locks every payment, since the cascade deletes terminal ones too, and
-the card webhook's late clearing on a cancelled card locks a terminal payment.
-The delete's cards are taken last by the cascade, the order's last lock.
+back, which releases every lock taken in it, and the pass repeats; after
+three passes `PaymentLockIdsMoved` is raised, which `main.py` answers as a
+coded 409 `payment_lock_contended` (nothing written, safe to send again). A
+payment that stopped being live meanwhile stays locked, which is harmless.
 
-The waits stay unbounded, as the invoice lock these paths took before always
-was: they are operator requests with no redelivery, and with one order the
-wait ends when the holder commits. The webhook keeps its bound.
+The paths on it:
 
-**Rejected.** Bounding the invoice paths' wait with
+- **Every record of a payment made outside FeohLedger.** All reach
+  `external_payment.record_invoice_paid_outside`, whose `_live_payments`
+  locks the live payments, so each takes the invoice through the helper with
+  `live_only=True` first: `POST /api/payments/record-outside`; the exception
+  queue's one-click `record_erp_payment` (then its exception row); the ERP
+  status sync's `apply_bill_report`; the generic ERP webhook; the status poll
+  sweep's `_apply_one`; and every exception decision, through
+  `api/exceptions.lock_invoice_then_exception` / `lock_invoices_then_exceptions`
+  (payments, invoice, then the row), because `record_decision` re-attempts a
+  kept ERP payment once a blocker clears (`retry_erp_reported_payments`, which
+  also locks through the helper, re-taking locks its caller holds).
+- **The invoice delete, single and bulk,** with `live_only=False`: the cascade
+  deletes terminal payments too, and the card webhook's late clearing on a
+  cancelled card locks a voided payment and then its invoice. Its cards are
+  deleted last.
+- **The run routes that lock a run's invoices**: record-as-paid
+  (`record_run_paid_outside`), the NACHA export and its verify. The run row
+  first, as every run route takes it and nothing that holds a payment then
+  waits for a run (the void never touches the run); then every payment of the
+  run's invoices and the invoices, through the helper (`live_only=False`, for
+  the same voided-payment reason). Their per-payment invoice re-reads then
+  re-take locks already held. Record-as-paid's old comment, "run → invoices →
+  payments, so the two can't deadlock", was true only while record-outside
+  took invoice first.
+
+Paths that lock invoices and never wait on a payment lock (approval, the ERP
+push, the run builder's `lock_run_invoices`, which inserts new payments) close
+no cycle with this order and are unchanged.
+
+The waits stay as they were: the operator and sweep paths unbounded, as their
+invoice lock always was (with one order a wait ends when the holder commits),
+the card webhook bounded by `payment_invoice_lock_timeout_ms`. The ERP
+re-attempt keeps its savepoint, so a failure there never undoes the decision
+that triggered it. An invoice deleted between a path's lookup and its lock
+reads as gone: `apply_bill_report` answers `unmatched`, the webhook acks
+silently, the poll sweep counts it unchanged, rather than a 404 raised inside
+a sweep.
+
+**Rejected.** Bounding the operator and sweep waits with
 `payment_invoice_lock_timeout_ms`: once the order is one, a wait is a queue,
-not a cycle, and a bound would turn a busy invoice into a refusal the operator
-must retry. A third hand-written copy of the read-lock-recheck loop inside each
-route: the helper keeps one statement of the order. Locking the newly booked
-payment while holding the invoice instead of restarting the pass: that is the
-cycle itself (a void of that payment holds it and waits for the invoice).
-
-**Same order for the ERP's payment records.** The exception queue's
-one-click record of an ERP-reported payment
-(`api/exceptions.record_erp_payment`) and the ERP status sync's two writers
-(`erp_status_sync.apply_bill_report`, and `retry_erp_reported_payments`, the
-re-attempt once a blocker clears) record through
-`external_payment.record_invoice_paid_outside` too, whose `_live_payments`
-locks the live payments after the invoice. All three now take the invoice
-through `lock_payments_then_invoices(live_only=True)`; the one-click still
-takes its exception row after the invoice, the order every ERP writer shares,
-so a click racing a sweep tick still queues. The sweep keeps its contention
-behaviour: its invoice wait was unbounded and stays so, because with one order
-the wait ends when the holder commits; the re-attempt keeps its own savepoint,
-so a failure there still never undoes the decision that triggered it. An
-invoice deleted between `apply_bill_report`'s match and its lock now reads as
-`unmatched` (the delete won) instead of raising a 404 inside the sweep.
+not a cycle, and a bound would turn a busy invoice into a refusal. A
+hand-written read-lock-recheck loop in each path: the helper keeps one
+statement of the order. Locking a newly booked payment while holding the
+invoice instead of restarting the pass: that is the cycle itself.
 
 Pinned by `backend/tests/test_invoice_payment_lock_order.py`: real concurrent
 sessions run the record-outside and delete locks against the void's own lock
-helpers and the webhook's `lock_card_in_order` in both orders, through a
-payment booked mid-lock (the path must end up holding it), and the ERP
-re-attempt against a void holding the payment (the re-attempt must queue on
-the payment, so the void's invoice lock is granted at once; the old code fails
-this), all waiting on `pg_locks` rather than sleeping; a static guard keeps
-the six entry points on the helper and the one-click's exception lock after
-it.
+helpers and the webhook's `lock_card_in_order` in both orders and through a
+payment booked mid-lock; a dismissal through `POST
+/api/exceptions/{id}/resolve` that re-attempts a kept ERP payment, against a
+void holding the payment and then taking the invoice through its own
+`_lock_payment_invoice` (the dismissal must queue on the payment); and
+`apply_bill_report` on an invoice deleted before its lock. All wait on
+`pg_locks`, never a sleep. A static guard keeps every entry point above on the
+helper, and the run routes' run lock before it. `test_invoice_delete_cascade.py`
+pins that locking terminal payments leaves the delete's refusals unchanged.
 
 ## 803. The billing-drift thresholds get their own audited writer; the generic PATCH carries them (follow-up from §797)
 
@@ -42942,7 +42987,10 @@ reverted, with no audit row for either.
   rules PATCH fails after the thresholds landed, the thresholds stay saved (a
   complete, audited change on its own) and the panel says which half landed
   (`org.fraud.rulesNotSaved`, with the PATCH's own reason) rather than a bare
-  "save failed". Rejected: rules first (a field-level threshold refusal would
+  "save failed". The writer's answer (the stored thresholds) also refreshes the
+  page's copy of `settings.enrichment` before the rules save runs
+  (`enrichmentWithStoredThresholds`), so after a partial failure a later
+  re-compose shows what is stored, not the load. Rejected: rules first (a field-level threshold refusal would
   then arrive after the rules had already changed, the harder case to
   explain); sending both in parallel (two independent outcomes to report for
   no gain); rolling the thresholds back on a rules failure (a second audited
@@ -42953,3 +43001,256 @@ reverted, with no audit row for either.
   must resolve by hand, where a key-scoped merge has nothing to conflict on;
   two admins editing the SAME threshold at once still resolve last-write-wins,
   each write audited).
+
+## 804. A stranded push's re-drive is claimed in the transaction that decides it (follow-up from §428)
+
+**Decided** on the follow-up "The auto-send sweep's re-drive can push one invoice twice" · `backend/app/services/erp_auto_send_sweep.py`, `backend/tests/test_erp_auto_send_sweep.py`, `backend/docs/erp-integration.md`, `backend/docs/background-sweeps.md`
+
+§428's re-drive decided under the invoice row lock that no attempt of the
+stranded push had begun, rolled the transaction back, and only then
+dispatched. The push stamps `erp_attempt_started_at` much later, under its own
+gate, just before the adapter call. A second replica that took the lock in
+between read the same "no attempt" and dispatched too, so both reached
+`adapter.post_invoice`. QuickBooks (`requestid`), Xero and Merge.dev
+(`Idempotency-Key`) and NetSuite (`externalId`) dedupe that at the provider.
+The look-up-then-create adapters (Sage Intacct, Business Central, SYSPRO,
+Blackbaud, Sage Accounting) were never shown to: both lookups can miss and
+both creates land, and a bill booked twice in an ERP can be paid twice from it.
+
+- **The claim.** `_redrive_one` now writes `erp_redrive_claimed_at` (an ISO
+  time) on the workflow instance's `state_data` and commits it in the same
+  transaction and under the same row lock as the decision, before the
+  dispatch. A second replica blocked on that lock reads the claim when it gets
+  the lock and leaves the push. No new column, no migration: `state_data` is
+  where the attempt stamps this reasoning already reads live.
+- **The claim holds until the lookback; there is no shorter lease.** Before
+  its first attempt stamp a dispatch runs the export gate, resolves ERP
+  references and looks up shared bill keys, some of which reach the ERP. A
+  lease short enough to recover quickly (the sweep's delay, floor 60 s, was
+  the first draft) could run out on a dispatch that is merely slow, and the
+  re-claim would dispatch the double bill the claim exists to stop (found in
+  review). So a re-drive whose dispatch died before any attempt (a crash, a
+  deploy, an SQS hand-off that raised) is never re-driven again: the existing
+  lookback fence, checked before the claim, lands it at `failed`, coded
+  `erp_push_interrupted` and not possibly posted (no attempt was stamped), for
+  `POST /{id}/retry-erp`. Once an attempt begins the claim decides nothing
+  more: the attempt stamp leaves the push alone inside the lookback and the
+  lookback fails it after, possibly posted, as in §428. Nothing is ever stuck:
+  every claimed push still ends at `failed` or moves on its own.
+- **Rejected: the claim as an attempt.** Writing `erp_attempt_started_at`
+  itself at the decision would close the race the same way, but a dispatch
+  that died before any adapter call would then be failed reported possibly
+  posted when nothing was sent, and a person would go looking in the ERP for
+  a bill that does not exist. The claim keeps "decided to send" apart from
+  "began sending".
+- **Rejected: a separate, configurable lease.** It would need a floor above
+  the slowest path to a first attempt, which no one can state for every
+  adapter; it trades a rare dead dispatch's wait for a double-booking window.
+  Not worth it on the money path.
+- **A claim is this push's only if it is at or after the push's entry into
+  `sending_to_erp`.** The key is never cleared; an older one is an earlier
+  push's and is ignored, as the attempt stamps are. An unreadable claim holds
+  too: never a second dispatch on a stamp that cannot be dated.
+- **No workflow instance → failed, not re-driven.** With nowhere to record a
+  claim (and `_call_erp` recording no attempt either), a second replica could
+  never see the first's; the push lands at `failed` coded
+  `erp_push_interrupted` for `POST /{id}/retry-erp`. Previously it was
+  re-driven.
+- **What it does not change.** A re-drive beside a still-living ORIGINAL job
+  in local mode (one that has not reached its first adapter call after the
+  whole delay) is §428's stated inference and is not touched here; in Lambda
+  mode the FIFO per-invoice message group still serialises a re-drive after
+  any original message. That race (the original job beside a re-drive)
+  predates this entry and stays as §428 describes it; the original job's
+  `_call_erp` may overwrite the claim from its own earlier read, harmlessly,
+  since it writes the attempt stamp in the same write.
+- **Tests.** `test_two_replicas_re_driving_one_push_dispatch_it_once` holds the
+  invoice row lock, starts two full sweep passes, waits on `pg_stat_activity`
+  for both to queue on the lock, releases it, and asserts one dispatch.
+  Siblings pin a claim of this push, fresh or old, left alone; an earlier
+  push's claim ignored (re-driven, claimed afresh); a claimed push past the
+  lookback failed and not possibly posted; a dispatch that raises (claim
+  survives, the next tick does not dispatch again); and the no-instance case.
+
+## 805. The approval-chain conflict's check-then-insert runs under the invoice row lock, not a unique index (closes the "escalation sweep can open the same chain conflict twice" follow-up)
+
+**Decided** on the follow-up "The escalation sweep can open the same chain conflict twice" · `backend/app/services/approval_chain_conflict.py`, `backend/app/services/approval_escalation.py`, `backend/tests/test_approval_chain_conflict.py`, `backend/docs/workflow-design.md`
+
+`approval_chain_conflict.surface_segregation_conflict` (§606, §612) looks for
+a live `approval_chain_conflict` row on the invoice, or any row recording the
+same conflict set, and inserts one when it finds none. Nothing serialised the
+two steps. The escalation sweep calls it after rolling back, so it holds no
+lock at all; two replicas on the same tick, or the sweep beside an approval,
+both read "no row" and both inserted, each with an `exception.raised` audit
+row and an outbound `exception.raised` webhook.
+
+- **The invoice row lock serialises the check and the insert.** The function
+  takes `SELECT invoices.id ... FOR UPDATE` once it knows there is a conflict
+  and before the dedupe read. A second caller waits for the first to commit;
+  its dedupe read is a new statement, so under READ COMMITTED it sees the
+  first caller's row and returns `None`: no second row, audit row or webhook.
+  It locks by id only, so an approval's unflushed corrections on the loaded
+  invoice are never overwritten.
+- **Every caller is covered, and none changes its lock order.** The approval
+  and recall doors (single, bulk, email, chat, the exception agents) already
+  hold this lock from `get_invoice_for_update`, taken before the workflow
+  instance, so for them the lock is a no-op re-lock. The sweep's
+  `_surface_conflict` now takes the invoice lock first, with
+  `populate_existing` (its session holds no edits after the rollback), and
+  re-reads the instance under it, so the status, implicated set and chain it
+  judges are current rather than those of before the rollback. It holds no
+  other lock at that point, so it cannot deadlock against the invoice-then-
+  instance order of the doors.
+- **Why not the partial unique index the follow-up offered.** A unique index
+  on the live row per invoice would also stop a future writer that bypasses
+  this function, but `surface_segregation_conflict` is the only place that
+  writes this exception type (`exception_lifecycle`'s roster and the catalogue
+  entry name it alone). The index would cost a tenant migration that must deal
+  with any duplicate live rows already present, and closing a duplicate is a
+  status change the audit trail must record, which a migration cannot do
+  honestly; plus a savepoint around `create_exception` to absorb the unique
+  violation. The lock follows the invoice-first convention every other
+  invoice-state writer already uses. Rejected for now; revisit if a second
+  writer of the type appears.
+- **Existing duplicates** (only possible where escalation ran on more than one
+  replica) are left as they are: each is a real row a person can resolve or
+  dismiss in the queue, with its own audit trail.
+
+**Tests.** `backend/tests/test_approval_chain_conflict.py::test_two_concurrent_callers_open_one_conflict_row`
+(realdb): one session opens the conflict and holds its transaction; a second
+session's call is observed waiting on a lock in `pg_stat_activity`, then the
+first commits; exactly one exception row, one `exception.raised` audit row and
+one webhook emit. With the lock line removed the test fails (the second call
+does not wait). `test_the_sweep_opens_the_conflict_once_under_the_invoice_lock`
+(realdb) drives `_escalate_tenant` twice over a stranded chain: one row.
+`test_approval_escalation.py`'s fake session answers the new locked invoice
+read with no row, as its `get(Invoice)` did.
+
+## 806. Notification recipients load only for a named workspace, and a push registration lives only as long as the session that made it (#614 Phase 5; closes two `docs/followups.md` (c) entries)
+
+**The unscoped recipient load.** `notification_dispatch._load_recipients`
+took an optional workspace. Without one it loaded accounts by id alone, in
+every workspace, bound to no membership, so each got the default channels
+whatever they had muted (§724) and no push. Every caller was read: the
+loader's only production caller is `notify_event`, and its fourteen call
+sites each pass a workspace, either a NOT NULL `organization_id` column
+(`invoice` in `workflow_engine`, `review`, `review_notifications`,
+`supplier_chat` x2; `contract` in `contract_renewal`; `exception` in
+`erp_bill_void`) or an id their own caller resolved (`approval_escalation`,
+`cash_flow_alerts`, `partner_link_notices`, `erp_connection_health`
+(`org.id`), `payment_run_notices` x2, `billing/ai_usage_notices`).
+
+- The workspace is a required argument; `None` raises `ValueError`.
+- `notify_event` refuses a missing workspace before loading anyone: it logs
+  and returns `0`, keeping its never-raises contract.
+- Its no-template exit returned `None`; it returns `0` like every other.
+
+**The push registration and its session.** A sign-out names its device
+(§751, §752) and a registration anywhere removes the device elsewhere
+(§755). A phone whose session ended any other way, and which never
+registered again, kept receiving notification text.
+
+- `POST /api/notifications/device-token` stores the registering session's
+  `jti` on the `memberships.device_tokens` entry (JSONB; no migration).
+- The dispatcher pushes to an entry only while
+  `session_management.session_is_live(user, jti)`: tracked, not
+  blocklisted, before its recorded token expiry and its absolute deadline.
+  Every ending reads as one of those: logout, eviction, an admin
+  force-logout, `revoke-others`, a password change, a role change, an idle
+  or absolute expiry. An ended session's entry is dropped,
+  compare-and-swap on the id and the `jti`, instead of sent to.
+- A session store that cannot be read sends nothing this time and drops
+  nothing.
+- `POST /api/auth/logout` removes every entry of its membership that its
+  session registered, with or without a body. A named device is still
+  removed by id, for entries made before the stamp.
+- An entry with no `jti` counts as ended and is dropped at its first
+  notice. Push was never switched on in production before this
+  (`PushService.live`), so only development and test rows lack one, and the
+  app registers again on every sign-in.
+
+Rejected: clearing entries in every revoke path (an expiry has no event,
+so the check at send time is needed anyway. The revoke paths run inside
+requests that can hold the membership row, and a second session updating
+it would wait on the caller. Two mechanisms would also have to agree);
+keeping `jti`-less entries until the phone registers again (it keeps the
+leak for exactly the phones this closes, and protects no production row);
+a missing workspace answered with the account's home membership (one
+workspace's notice to a phone signed in to another, §725).
+
+Consequences: a push reaches a phone only while its session is live. The
+phone locks one idle window after its last foreground request (§779), so
+its pushes stop then too, until it is signed in again. Push no longer
+reaches a signed-out phone, but it no longer reaches an idle, locked one
+either. An ended session's device id stays on the membership row until the
+member's next notice, the phone's next registration, or a sign-out. It is
+never sent to. The OS-permission-refused case (§752) is unchanged: a phone
+that later refuses permission keeps its registration until its session
+ends, now bounded by that session.
+
+Tests: `test_notify_event_outcome.py`, `test_assign_reviewer_scope.py`,
+`test_member_name_lookup_guard.py`, `test_push_notifications.py`,
+`test_session_management.py`, `test_membership_preferences.py`,
+`test_logout_push_device.py`.
+
+## 808. A workspace's name reaches a mail only through the filter, is bounded when stored, and carries its address for outsiders (follow-up from §703)
+
+**Decided** on the follow-up "Some mails still print a workspace's name as typed, and a name can be a sentence" · `backend/app/services/email_text.py`, `backend/app/services/workspace_names.py`, `backend/app/api/vendors.py`, `backend/app/api/portal_auth.py`, `backend/app/api/portal.py`, `backend/app/services/vendor_notifications.py`, `backend/app/services/subprocessor_notices.py`, `backend/app/api/signup.py`, `backend/app/api/organization.py`, `backend/app/api/partner.py`, `backend/app/services/tenant_provisioning.py`, `backend/scripts/create_tenant.py`, `frontend/src/lib/api/codedRefusals.ts`, `frontend/src/routes/signup/+page.svelte`, `backend/tests/test_email_text.py`, `backend/tests/test_workspace_names.py`
+
+§703 put the owner-model, invitation, set-password and workspace-lookup mails
+through `email_text.name_for_email`. Four other families still interpolated a
+workspace's name as typed: the supplier-portal forgot-password mail, the
+supplier-portal invitation and reset notice, the vendor notices that name the
+customer, and the sub-processor notice. Nothing stopped a name carrying a
+line break or a direction override from being stored in the first place.
+
+- **A wrapper type, not a convention.** `name_for_email` now returns an
+  `EmailName`, a `str` subclass nothing else constructs. Every builder that
+  takes a name from its caller runs it through `as_email_name`, which keeps
+  an `EmailName` and filters anything else, so a caller cannot hand a builder
+  a raw name, and a name already filtered upstream (with its address added)
+  is not filtered twice. `org_name_for_email(org)` is the one reader of the
+  name a workspace goes by in mail (settings' company name, else
+  `organizations.name`). The four families are now builders of their own
+  (`vendors.portal_invitation_email` / `portal_reset_notice_email`,
+  `portal_auth.portal_reset_email`; `vendor_notifications` and
+  `subprocessor_notices.render_notice` filter at entry), each tested with a
+  hostile name. Rejected: a check inside `EmailMessage.__post_init__` (the
+  message cannot tell which substring of a body was a name, so it could only
+  re-run a heuristic over prose it did not write); making the builders raise
+  on a plain `str` (a caller in a file this change does not own would fail at
+  send time in production, where filtering is always the safe answer).
+- **The address beside the name, for a reader outside the workspace.** The
+  supplier mails print `workspace_label_for_email(name, base_url)`, `Acme
+  (acme.example.com)`: the host comes from `tenant_base_url`, which nobody but
+  FeohLedger chose, so it says which customer this is whatever the name
+  claims. Only a plain ASCII DNS host is printed. The workspace-lookup mail
+  already pairs every name with its sign-in link. Admin-facing mails (the
+  sub-processor notice, owner-model mails) go to people inside the workspace
+  and get the filter only. The vendor email-change notice gets the address on
+  all three of its doors: the portal and staff doors pass `base_url`, and the
+  ERP vendor sync hands down a label already built (an `EmailName`, which
+  `as_email_name` passes through unchanged).
+- **The stored-name rule.** `services/workspace_names.clean_workspace_name`:
+  trimmed, not blank, at most 80 characters (the filter's own bound, so a
+  stored name is never cut with an ellipsis), no character of Unicode
+  category Cc, Cf, Zl, Zp, Cs, Co or Cn. Enforced at every writer of
+  `organizations.name`: `/signup/start`, `/signup/complete` and the signed-in
+  continue (a link minted before the rule can carry a refused name; it gets
+  the coded 422, never the provisioning error), `PATCH /api/organization`
+  (only when the name changes), partner provisioning, and
+  `provision_tenant` itself before any database work, which covers
+  `scripts/create_tenant.py` (exit 2). HTTP doors answer 422
+  `workspace_name_invalid` with `params.field` and `params.max_length`,
+  localized in all six locales; the signup form places it on the company-name
+  field and its `maxlength` is now 80. It does not judge wording (a name that
+  reads as an instruction): no rule can tell a legitimate trading name from a
+  sentence, and the address beside the name is what makes a misleading one
+  harmless.
+- **Names stored before the rule are left as they are.** They still render
+  safely, since every mail filters them; sign-in never reads a name; and the
+  settings PATCH refuses only a changed name, so a page re-saving an old one
+  is not blocked. Rejected: a migration that rewrites them (it would rename
+  customers' workspaces without their act, and the filter already makes them
+  safe in mail); refusing the settings save until the name is fixed (it would
+  block unrelated settings changes for an admin who never touched the name).
