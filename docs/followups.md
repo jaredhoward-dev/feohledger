@@ -2247,16 +2247,6 @@ the runbook, no acceptance record on signup).
 
 ## (a) Blocked on external credentials, accounts, or hardware
 
-### Surfaced by PR #873 (2026-12-12, decisions §799)
-
-- [ ] **(a) Confirm each card processor's endpoint-disable policy against a
-      repeating 503.** A verified card event that can never apply answers
-      503 until the processor's retry schedule ends (§799). Unverified for
-      Lithic and Nium whether repeated failures disable the shared endpoint.
-      **Durable fix if so:** a per-delivery attempt count that, past a bound,
-      opens a payment-blocking reconciliation flag and answers 204.
-      **Trigger:** wiring a live card credential.
-
 Categories (a) and (b) are operator work, not engineering work. Both are
 mirrored — alongside the founder critical path — as GitHub issue
 [#446](https://github.com/jaredhoward-dev/feohledger/issues/446), the running
@@ -2264,6 +2254,13 @@ checklist for everything only the operator can do; the in-repo half of that pair
 is the founder status checklist, kept in the private companion repo. Keep all three
 reconciled when an item closes.
 
+- [ ] **Confirm each card processor's endpoint-disable policy against a
+      repeating 503.** A verified card event that can never apply answers
+      503 until the processor's retry schedule ends (§799). Unverified for
+      Lithic and Nium whether repeated failures disable the shared endpoint.
+      **Durable fix if so:** a per-delivery attempt count that, past a bound,
+      opens a payment-blocking reconciliation flag and answers 204.
+      **Trigger:** wiring a live card credential.
 - [ ] **The nightly live Claude contract check has no key yet, and no QuickBooks half.**
       `.github/workflows/live-contracts.yml` reads a synthetic invoice through
       the real Claude API every night (decisions §776) and fails closed until
