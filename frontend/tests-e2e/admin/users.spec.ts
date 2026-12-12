@@ -153,7 +153,7 @@ test.describe('/admin user lifecycle', () => {
 			const row = page.locator('table tbody tr', { hasText: email });
 			await expect(row).toBeVisible();
 
-			await row.getByRole('button', { name: 'Edit' }).click();
+			await row.getByRole('button', { name: /^Edit user / }).click();
 			const modal = page.locator('div.modal[role="dialog"][aria-label="Edit user"]');
 			await expect(modal).toBeVisible();
 			// Name + email inputs pre-fill from the row.
@@ -203,7 +203,7 @@ test.describe('/admin user lifecycle', () => {
 			const row = page.locator('table tbody tr', { hasText: email });
 			await expect(row).toBeVisible();
 
-			await row.getByRole('button', { name: 'Edit' }).click();
+			await row.getByRole('button', { name: /^Edit user / }).click();
 			const modal = page.locator('div.modal[role="dialog"][aria-label="Edit user"]');
 			await expect(modal).toBeVisible();
 
