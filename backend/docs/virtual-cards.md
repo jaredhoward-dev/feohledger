@@ -959,23 +959,32 @@ takes them in one order: **the payment, then the invoice, then the card**
   holding the invoice and the card.
 - **Paths that hold only the card** (the hand cancel, vendor card revocation)
   take the last lock in the order and need nothing more.
-- **Two invoice paths lock the invoice, then the payment:** recording a payment
-  made outside FeohLedger (`POST /api/payments/record-outside`, which locks the
-  invoice's live payments) and the invoice delete (which deletes its payments
-  and cards). Against them the webhook can still meet a cycle, as the void
-  already could. Its whole wait is therefore bounded by
-  `payment_invoice_lock_timeout_ms`, the void's bound: whether Postgres'
-  deadlock check or the bound ends it, a webhook that loses answers 503 (step 5
-  below) and the processor redelivers. The delete only reaches a card with no
-  live claim (a live payment or card refuses it), so the event at stake is a
-  late clearing on a cancelled card; once the delete commits, its redelivery
-  finds no card and is dropped like any unknown token (a follow-up).
+- **The invoice paths that hold payments take the same order** (§802):
+  recording a payment made outside FeohLedger (`POST
+  /api/payments/record-outside`, its live payments) and the invoice delete,
+  single and bulk (every payment the cascade deletes), lock through
+  `card_locks.lock_payments_then_invoices`. It reads the payment ids unlocked,
+  locks them in id order, then the invoice, and reads the ids again: a payment
+  booked in between (a run inserts one without the invoice lock) rolls the
+  pass's savepoint back and the pass repeats, so the invoice is never held
+  while a payment is awaited. The delete's cards come last, as the cascade
+  deletes them after the invoice lock. The webhook's whole wait stays bounded
+  by `payment_invoice_lock_timeout_ms`, the void's bound, so a slow holder
+  makes it answer 503 (step 5 below) and the processor redelivers. The
+  exception queue's one-click record of an ERP-reported payment and the ERP
+  status sync still lock the invoice before its payments (a follow-up). The
+  delete only reaches a card with no live claim (a live payment or card
+  refuses it), so the event at stake is a late clearing on a cancelled card;
+  once the delete commits, its redelivery finds no card and is dropped like
+  any unknown token (a follow-up).
 
 Pinned by `tests/test_card_lock_order.py`: real concurrent sessions run the
 webhook's locks against the void's own lock helpers in both orders and through
 the mid-lock relink (which must take two passes), and against an invoice-first
 lock (the webhook gives up within the bound and lets go of the payment), all
-waiting on `pg_locks` rather than sleeping. A static guard keeps the webhook,
+waiting on `pg_locks` rather than sleeping. `tests/test_invoice_payment_lock_order.py`
+runs record-outside's and the delete's locks against the void and the webhook
+in both orders and through a payment booked mid-lock. A static guard keeps the webhook,
 and every helper it calls while it holds the card, from locking anything itself.
 
 #### Why an invoice got no card

@@ -112,6 +112,7 @@ from app.services import audit_summary
 from app.services.applied_credit_integrity import refuse_edit_stranding_applied_credits
 from app.services.audit_access import build_field_diff
 from app.services.audit_dispatch import dispatch_audit
+from app.services.card_locks import lock_payments_then_invoices
 from app.services.csv_import import MAX_CSV_IMPORT_SIZE, import_invoices_csv
 from app.services.erp_export_gate import live_claims
 from app.services.erp_payment_writeback import (
@@ -2838,8 +2839,15 @@ async def delete_invoice(
     # Row-locked: the status and live-claim reads below decide a hard delete,
     # and the lock is what serialises them against a payment run inserting a
     # payment for this invoice (the FK takes a share lock on this row) and the
-    # card mint, which locks the invoice row too.
-    invoice = await get_invoice_for_update(db, invoice_id)
+    # card mint, which locks the invoice row too. Every payment the cascade
+    # deletes is locked FIRST, then the invoice: the void, dispatch and card
+    # webhook take payment then invoice (§799, §802).
+    locked = await lock_payments_then_invoices(
+        db, select(Invoice).where(Invoice.id == invoice_id), [invoice_id], live_only=False
+    )
+    if not locked:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    invoice = locked[0]
     if invoice.status in IMMUTABLE_STATUSES:
         raise HTTPException(status_code=409, detail="Cannot delete invoice in this status")
     refusal = (await _delete_refusals(db, [invoice.id])).get(invoice.id)
@@ -3062,13 +3070,14 @@ async def bulk_delete(
     # live-claim reads below cannot come from a row a concurrent approval is
     # changing or a payment run (or card mint) is claiming. Without the scope,
     # another subsidiary's invoice could be deleted by id from a view that
-    # never showed it.
-    result = await db.execute(
-        apply_entity_scope(select(Invoice).where(Invoice.id.in_(ids)), Invoice, entity_id)
-        .order_by(Invoice.id)
-        .with_for_update()
+    # never showed it. Every payment the cascade deletes is locked before the
+    # invoices, the order the void, dispatch and card webhook take (§802).
+    invoices = await lock_payments_then_invoices(
+        db,
+        apply_entity_scope(select(Invoice).where(Invoice.id.in_(ids)), Invoice, entity_id),
+        ids,
+        live_only=False,
     )
-    invoices = result.scalars().all()
 
     deleted = 0
     # An id that does not exist, or sits outside the selected entity, is

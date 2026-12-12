@@ -322,8 +322,9 @@ def test_the_card_webhook_takes_its_locks_through_the_one_order():
 
 
 async def test_the_webhooks_wait_is_bounded_against_an_invoice_first_path(realdb, monkeypatch):
-    """Recording an outside payment and the invoice delete lock the invoice,
-    then the payment: the other way round. The webhook's wait is bounded, so it
+    """A path that holds the invoice and then wants the payment (the exception
+    queue's one-click ERP record still does; §802 moved record-outside and the
+    delete onto payment-first). The webhook's wait is bounded, so it
     gives up (the handler answers 503 and the processor redelivers) and lets go
     of the payment it took, instead of holding it until Postgres picks a side."""
     from app.config import settings

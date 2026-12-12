@@ -29,29 +29,35 @@ the converge discover the card only after their invoice lock. A path that holds
 only the card (the hand cancel, ``POST /api/cards/{id}/cancel``; vendor card
 revocation) takes the last lock in the order and so needs no change.
 
-**Two invoice paths still lock invoice, then payment:** recording a payment made
-outside FeohLedger (``POST /api/payments/record-outside`` →
-``external_payment._live_payments``) and the invoice delete
-(``api/invoices.delete_invoice`` → ``_delete_invoice_cascade``, which deletes
-the payments and cards). Against them the webhook (payment, then invoice) can
-still meet a cycle, as the void already could. So the whole pass is bounded by
-``settings.payment_invoice_lock_timeout_ms`` (``utils/db_locks``, the void's
-bound): whichever of Postgres' deadlock check or the bound ends the wait, a
-webhook that loses answers 503 and the processor redelivers it.
+Recording a payment made outside FeohLedger (``POST
+/api/payments/record-outside``) and the invoice delete (``api/invoices``'s
+single and bulk delete, whose cascade deletes the payments and cards) used to
+lock the invoice and then its payments, the other way round. They now take
+their locks through :func:`lock_payments_then_invoices`, the same
+read-unlocked, lock, re-check shape (decisions §802), so a webhook or a void
+meeting either queues instead of deadlocking. The webhook's pass stays bounded
+by ``settings.payment_invoice_lock_timeout_ms`` (``utils/db_locks``, the void's
+bound): a slow holder makes it answer 503 and the processor redelivers it.
+The exception queue's one-click record of an ERP-reported payment and the ERP
+status sync still lock the invoice before calling
+``external_payment.record_invoice_paid_outside`` (a follow-up).
 ``tests/test_card_lock_order.py`` runs the card paths concurrently on one
-invoice and pins every site with a static guard.
+invoice and pins every site with a static guard;
+``tests/test_invoice_payment_lock_order.py`` does the same for the two invoice
+paths.
 """
 
 from __future__ import annotations
 
 import uuid
+from collections.abc import Collection
 
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models.invoice import Invoice
-from app.models.payment import Payment
+from app.models.payment import LIVE_PAYMENT_TERMINAL_STATUSES, Payment
 from app.models.virtual_card import VirtualCard
 from app.utils.db_locks import bounded_lock_wait
 
@@ -132,3 +138,69 @@ async def lock_card_in_order(db: AsyncSession, card_id: uuid.UUID) -> VirtualCar
             continue
         return card
     raise CardLockIdsMoved(f"card {card_id} changed its payment on every pass")
+
+
+class PaymentLockIdsMoved(RuntimeError):
+    """A payment for the invoices appeared after their payments were locked,
+    on every pass."""
+
+
+async def lock_payments_then_invoices(
+    db: AsyncSession,
+    invoice_query: Select,
+    invoice_ids: Collection[uuid.UUID],
+    *,
+    live_only: bool,
+) -> list[Invoice]:
+    """Lock the invoices' payments, then the invoices; return the invoices.
+
+    For a path that starts from an invoice and must hold its payments too
+    (recording a payment made outside FeohLedger, the invoice delete). The
+    payment void, dispatch and card webhook lock the payment first, so taking
+    the invoice first and its payment second is the cycle Postgres aborts one
+    side of (decisions §799, §802).
+
+    ``invoice_query`` is the caller's ``select(Invoice)`` (its id filter and
+    entity scope); it is run ``FOR UPDATE`` in id order with
+    ``populate_existing``, so the returned rows are current under the lock. An
+    invoice it does not match is simply absent from the result: the caller
+    answers 404 or skips it. ``invoice_ids`` names the invoices whose payments
+    are locked, every one of them or, with ``live_only``, those not in
+    ``LIVE_PAYMENT_TERMINAL_STATUSES``.
+
+    The payment ids are read unlocked, locked in id order, and read again once
+    the invoices are locked. A payment booked in between (a run inserts one
+    without the invoice lock) is not locked, so the pass's savepoint is rolled
+    back, releasing every lock it took, and the pass repeats: locking the new
+    payment while holding the invoice would be the cycle itself. A payment
+    that stopped being live meanwhile is harmless (it stays locked). Waits are
+    unbounded, as the invoice lock these paths took before always was.
+    """
+    ids = list(invoice_ids)
+    payment_ids_q = select(Payment.id).where(Payment.invoice_id.in_(ids))
+    if live_only:
+        payment_ids_q = payment_ids_q.where(Payment.status.notin_(LIVE_PAYMENT_TERMINAL_STATUSES))
+    locked_query = (
+        invoice_query.order_by(Invoice.id)
+        .with_for_update()
+        .execution_options(populate_existing=True)
+    )
+    for _ in range(_MAX_PASSES):
+        before = set((await db.execute(payment_ids_q)).scalars().all())
+        try:
+            async with db.begin_nested():
+                if before:
+                    await db.execute(
+                        select(Payment.id)
+                        .where(Payment.id.in_(before))
+                        .order_by(Payment.id)
+                        .with_for_update()
+                    )
+                invoices = list((await db.execute(locked_query)).scalars().all())
+                after = set((await db.execute(payment_ids_q)).scalars().all())
+                if not after <= before:
+                    raise _Moved
+        except _Moved:
+            continue
+        return invoices
+    raise PaymentLockIdsMoved(f"invoices {ids} gained a payment on every pass")
