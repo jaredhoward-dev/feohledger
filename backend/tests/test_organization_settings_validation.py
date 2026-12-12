@@ -264,49 +264,8 @@ async def test_a_stored_unresolvable_block_does_not_block_an_unrelated_save(real
 # ---------- billing-drift thresholds (decisions §797) -----------------------
 
 
-@pytest.mark.asyncio
-async def test_billing_drift_threshold_out_of_range_is_a_coded_field_error(realdb):
-    """An out-of-range threshold used to be stored and then silently ignored by
-    the warning engine; the save now refuses it and names the field."""
-    async with realdb.client(key="a", role="admin") as c:
-        resp = await c.patch(
-            "/api/organization",
-            json={"settings": {"enrichment": {"charge_match_similarity": 1.5}}},
-        )
-        assert resp.status_code == 422, resp.text
-        detail = resp.json()["detail"]
-        assert detail["code"] == "billing_drift_threshold_invalid"
-        assert detail["params"] == {"field": "charge_match_similarity", "min": 0.0, "max": 1.0}
-        stored = (await c.get("/api/organization")).json()["settings"].get("enrichment") or {}
-    assert stored.get("charge_match_similarity") != 1.5
-
-
-@pytest.mark.asyncio
-async def test_billing_drift_thresholds_save_and_keep_the_rest_of_the_block(realdb):
-    """A valid save stores the typed values; the panel sends the rest of the
-    stored `enrichment` block back, so price-variance knobs survive."""
-    try:
-        async with realdb.client(key="a", role="admin") as c:
-            resp = await c.patch(
-                "/api/organization",
-                json={
-                    "settings": {
-                        "enrichment": {
-                            "price_tolerance_pct": 20,
-                            "new_charge_min_prior_invoices": "6",
-                            "fee_increase_tolerance_pct": 7.5,
-                        }
-                    }
-                },
-            )
-            assert resp.status_code == 200, resp.text
-            stored = resp.json()["settings"]["enrichment"]
-        assert stored["new_charge_min_prior_invoices"] == 6
-        assert stored["fee_increase_tolerance_pct"] == 7.5
-        assert stored["price_tolerance_pct"] == 20
-    finally:
-        async with realdb.client(key="a", role="admin") as c:
-            await c.patch("/api/organization", json={"settings": {"enrichment": None}})
+# The thresholds themselves are written by their own audited writer, and this
+# PATCH carries them (decisions §803): `test_organization_billing_drift.py`.
 
 
 @pytest.mark.asyncio

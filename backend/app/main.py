@@ -53,6 +53,7 @@ from app.api import (
     memberships,
     notifications,
     organization,
+    organization_billing_drift,
     organization_close,
     organization_controls,
     organization_credentials,
@@ -846,6 +847,9 @@ app.include_router(organization_controls.router, prefix="/api")
 # Hangs off /api/organization/match-rules — the audited writer of
 # settings.matching, PO-match tolerance per vendor / commodity (decisions §512).
 app.include_router(organization_match_rules.router, prefix="/api")
+# Hangs off /api/organization/billing-drift-thresholds — the audited writer of
+# the three billing-drift thresholds in settings.enrichment (decisions §803).
+app.include_router(organization_billing_drift.router, prefix="/api")
 # Hangs off /api/organization/close — an administrator closing an unused
 # workspace (services/workspace_closure, decisions §306).
 app.include_router(organization_close.router, prefix="/api")
