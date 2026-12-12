@@ -235,8 +235,13 @@
 		height: 28px;
 	}
 
+	/* The icon is never the click target. Arming swaps it out for the label, so
+	   a page's click-outside handler (which un-arms on a click whose target is
+	   not inside `.row-action`) would otherwise see a node already removed from
+	   the document and un-arm the button its own click just armed. */
 	.trash-icon {
 		flex: none;
+		pointer-events: none;
 	}
 
 	.row-action.variant-danger.armed,

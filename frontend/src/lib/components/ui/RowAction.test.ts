@@ -148,6 +148,10 @@ describe('RowAction quiet danger style', () => {
 		);
 	});
 
+	it('never lets the icon be the click target (arming removes it, and a click-outside handler would then un-arm)', () => {
+		expect(source).toMatch(/\.trash-icon \{[^}]*pointer-events: none;/);
+	});
+
 	it('requires an aria-label when trash is set (a type error otherwise)', () => {
 		expect(source).toMatch(/\{ trash: true; ariaLabel: string \}/);
 	});
