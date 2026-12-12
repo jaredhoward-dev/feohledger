@@ -217,8 +217,8 @@ async def _surface_conflict(
     inst = await db.get(WorkflowInstance, instance_id)
     if inst is None or inst.state != "active":
         return False
-    # The invoice row lock, read fresh, BEFORE anything decides: the rollback
-    # above released the instance lock, so an approval or a second replica may
+    # The invoice row lock, read fresh, BEFORE anything decides: the caller's
+    # rollback released the instance lock, so an approval or a second replica may
     # have moved this invoice since. `surface_segregation_conflict` serialises
     # its check-then-insert on this same lock (decisions §805); taking it here
     # first also makes the status and implicated set it reads current. The
