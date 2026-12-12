@@ -1356,6 +1356,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'Una tarjeta virtual activa cubre esta factura: páguela con tarjeta';
 
   @override
+  String get payQueueBlockedCardLeftByClosedPayment =>
+      'Una tarjeta activa de un pago anterior anulado sigue abierta en esta factura: ciérrela (o concílela, si se usó) primero';
+
+  @override
   String get payQueueBlockedErpVoidInProgress =>
       'Su factura se está anulando en el sistema contable ahora mismo — espere a que termine la anulación';
 

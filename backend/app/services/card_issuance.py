@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -191,6 +191,53 @@ async def live_card_invoice_ids(db: AsyncSession, invoice_ids) -> set:
         select(VirtualCard.invoice_id).where(
             VirtualCard.invoice_id.in_(ids),
             VirtualCard.status != "cancelled",
+        )
+    )
+    return {i for i in rows.scalars().all() if i is not None}
+
+
+def card_left_by_closed_payment_sql(invoice_id_col):
+    """SQL predicate: a live card on the invoice still names a payment that is
+    no longer live (voided, failed, cancelled), the card a void's card leg could
+    not confirm closed (decisions §801).
+
+    No rail can pay such an invoice: every rail but ``virtual_card`` is refused
+    by the live-card claim, and the card leg refuses to converge onto a card
+    that names another payment (``card_linked_to_other_payment``). The card has
+    to be closed first (the void's ``retry-card-cancel``, or the Cards tab's
+    Cancel, §712), or reconciled if it was spent. ``invoice_id_col`` is the
+    invoice id the predicate correlates with (``Invoice.id`` in the queue).
+    """
+    from app.models.payment import LIVE_PAYMENT_TERMINAL_STATUSES, Payment
+
+    return exists(
+        select(1)
+        .select_from(VirtualCard)
+        .join(Payment, Payment.id == VirtualCard.payment_id)
+        .where(
+            VirtualCard.invoice_id == invoice_id_col,
+            VirtualCard.status != "cancelled",
+            Payment.status.in_(tuple(LIVE_PAYMENT_TERMINAL_STATUSES)),
+        )
+    )
+
+
+async def card_left_by_closed_payment_invoice_ids(db: AsyncSession, invoice_ids) -> set:
+    """Which of ``invoice_ids`` hold a live card that names a payment no longer
+    live — :func:`card_left_by_closed_payment_sql` as a batch read, for the run
+    builder and ``/retry-failed`` (decisions §801)."""
+    from app.models.payment import LIVE_PAYMENT_TERMINAL_STATUSES, Payment
+
+    ids = list(invoice_ids)
+    if not ids:
+        return set()
+    rows = await db.execute(
+        select(VirtualCard.invoice_id)
+        .join(Payment, Payment.id == VirtualCard.payment_id)
+        .where(
+            VirtualCard.invoice_id.in_(ids),
+            VirtualCard.status != "cancelled",
+            Payment.status.in_(tuple(LIVE_PAYMENT_TERMINAL_STATUSES)),
         )
     )
     return {i for i in rows.scalars().all() if i is not None}

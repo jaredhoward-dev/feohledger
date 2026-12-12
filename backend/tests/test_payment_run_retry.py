@@ -968,3 +968,57 @@ async def test_runs_list_surfaces_the_cfo_approval_gate(realdb):
     assert item["requires_cfo_approval"] is True
     # Not yet signed off — the gate is live.
     assert item["cfo_approved_at"] is None
+
+
+async def test_retry_skips_an_invoice_whose_card_a_voided_payment_left_open(realdb):
+    """A card payment refused `card_linked_to_other_payment` (decisions §801)
+    would fail the same way on every retry until the card the voided payment
+    left live is closed, so `/retry-failed` books no attempt row for it."""
+    from app.models.virtual_card import VirtualCard
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+
+    run_id, (payment_id,) = await _seed_run(
+        mk,
+        org_id,
+        run_status="failed",
+        payments=[("RETRY-CARD-LEFT-1", "failed", "card_linked_to_other_payment")],
+    )
+    async with mk() as s:
+        failed = await s.get(Payment, uuid.UUID(payment_id))
+        failed.method = "virtual_card"
+        voided = Payment(
+            invoice_id=failed.invoice_id,
+            amount=Decimal("100.00"),
+            method="virtual_card",
+            status="voided",
+            correlation_id=uuid.uuid4(),
+        )
+        s.add(voided)
+        await s.flush()
+        s.add(
+            VirtualCard(
+                organization_id=org_id,
+                invoice_id=failed.invoice_id,
+                payment_id=voided.id,
+                card_provider="mock",
+                provider_card_id=f"mock_{uuid.uuid4().hex[:12]}",
+                last_four="4242",
+                amount_limit=Decimal("100.00"),
+                currency="USD",
+                status="created",
+            )
+        )
+        invoice_id = failed.invoice_id
+        await s.commit()
+
+    with _ambient_patches():
+        async with realdb.client(key=TENANT, role="admin") as c:
+            r = await c.post(f"/api/payments/runs/{run_id}/retry-failed")
+
+    assert r.status_code == 200, r.text
+    assert r.json()["payments_retried"] == 0
+    assert r.json()["skip_reasons"] == ["card_left_by_closed_payment"]
+    async with mk() as s:
+        assert len(await _payments_for_invoice_in_session(s, invoice_id)) == 2

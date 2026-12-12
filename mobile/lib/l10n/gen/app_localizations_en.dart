@@ -1350,6 +1350,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'A live virtual card claims this invoice — pay it by card';
 
   @override
+  String get payQueueBlockedCardLeftByClosedPayment =>
+      'A live card from an earlier, voided payment is still open on this invoice — close it (or reconcile it, if spent) first';
+
+  @override
   String get payQueueBlockedErpVoidInProgress =>
       'Its bill is being voided in the accounting system right now — wait for the void to finish';
 

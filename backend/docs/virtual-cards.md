@@ -1191,8 +1191,13 @@ re-point the card: `payment_id` moves at most once, from `NULL` on a
 `/cards/generate` card, which `services/card_locks` relies on (§799). The
 remedy is the void's `retry-card-cancel` (or the Cards tab's Cancel, offered
 because no live payment names the card, §712); the next run then mints a fresh
-card. Pinned in
-`test_payment_card_duplicate_recovery.py::test_a_run_never_converges_onto_a_card_its_voided_payment_left_open`.
+card. Until then the queue shows the invoice blocked, and the run builder and
+`/retry-failed` refuse it, as `card_left_by_closed_payment`
+(`card_left_by_closed_payment_invoice_ids`), so no attempt is booked only to
+fail. A refused converge stamps no payee: the converge branch stamps it only
+once every refusal has passed (decisions §383). Pinned in
+`test_payment_card_duplicate_recovery.py::test_a_run_never_converges_onto_a_card_its_voided_payment_left_open`,
+`test_payment_queue_blocked.py` and `test_payment_run_retry.py`.
 
 ### Webhook handler (`POST /cards/webhook/{provider}`)
 

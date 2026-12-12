@@ -1361,6 +1361,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'Une carte virtuelle active couvre cette facture — payez-la par carte';
 
   @override
+  String get payQueueBlockedCardLeftByClosedPayment =>
+      'Une carte active issue d\'un paiement antérieur annulé reste ouverte sur cette facture — clôturez-la (ou rapprochez-la, si elle a été utilisée) d\'abord';
+
+  @override
   String get payQueueBlockedErpVoidInProgress =>
       'Sa facture est en cours d\'annulation dans le système comptable — attendez la fin de l\'annulation';
 
