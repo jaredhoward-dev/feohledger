@@ -70,9 +70,10 @@ const ERP_SECRET_FIELDS = new Set([
 
 export async function setErpSettings(
 	page: Page,
-	erp: Record<string, unknown> | null
+	erp: Record<string, unknown> | null,
+	slug?: string
 ): Promise<void> {
-	const headers = await authedTenantHeaders(page);
+	const headers = await authedTenantHeaders(page, slug);
 	const entries = Object.entries(erp ?? {});
 	const config = erp
 		? Object.fromEntries(entries.filter(([key]) => !ERP_SECRET_FIELDS.has(key)))
@@ -139,14 +140,18 @@ export async function connectOAuthThroughPanel(
 		/** Required panel fields, by their visible label. Typed into the panel,
 		 *  so `settings.erp` is cleared first: Connect must be what saves them. */
 		fill?: Record<string, string>;
+		/** The workspace the page is signed in to, when it is not this worker's
+		 *  seeded tenant (the customer journey signs up its own). */
+		slug?: string;
 	}
 ): Promise<void> {
+	const slug = opts.slug ?? currentTenantSlug();
 	const disconnected = await page.request.post(
 		`${API_BASE}/api/organization/erp/oauth/disconnect`,
-		{ headers: await authedTenantHeaders(page) }
+		{ headers: await authedTenantHeaders(page, slug) }
 	);
 	expect(disconnected.ok(), await disconnected.text()).toBe(true);
-	if (opts.fill) await setErpSettings(page, null);
+	if (opts.fill) await setErpSettings(page, null, slug);
 
 	await page.goto('/organization?section=erp');
 	const card = page.getByTestId('erp-panel');
@@ -188,7 +193,7 @@ export async function connectOAuthThroughPanel(
 	expect(callback, hops.map(String).join('\n')).toBeGreaterThan(consent);
 	const home = hops.slice(callback + 1).find((u) => u.pathname === '/organization');
 	expect(home, hops.map(String).join('\n')).toBeTruthy();
-	expect(home!.origin).toBe(tenantBase(currentTenantSlug()));
+	expect(home!.origin).toBe(tenantBase(slug));
 	expect(home!.searchParams.get('erp_connected')).toBe(opts.provider);
 }
 

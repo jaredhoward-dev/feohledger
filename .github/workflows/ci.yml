@@ -1641,15 +1641,16 @@ jobs:
           FEOH_REQUIRE_INTEGRATION: "1"
         run: pnpm exec playwright test --config=tests-e2e/playwright.config.ts erp/
 
-      # After the ERP specs, which reset fake-erp and leave the tenant with no
-      # ERP configured: the journey connects QuickBooks itself.
+      # After the ERP specs, which reset fake-erp. The journey starts at
+      # self-service signup (#835 item 2): each run signs up a workspace of its
+      # own through Mailpit (smtp above, no captcha sitekey, rate limits off)
+      # and connects QuickBooks in it.
       #
       # Twice, at the two widths the customer uses: the `phone` (390×844, mobile
       # Chrome) and `laptop` (1280×800) projects in tests-e2e/playwright.config.ts
       # (#835 item 3; the 2026-12-06 findings F10 / F15 / F16 were all width
       # defects one desktop viewport never showed). One worker, so the runs are
-      # one after the other on the job's single tenant; the journey's teardown
-      # resets what a rerun on the same tenant needs.
+      # one after the other, each in the workspace it signed up.
       - name: Run the customer journey (bookkeeper and owner, end to end) at phone and laptop widths
         working-directory: frontend
         env:
