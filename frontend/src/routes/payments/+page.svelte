@@ -22,6 +22,7 @@
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import RowLink from '#lib/components/ui/RowLink.svelte';
 	import { isRowOpenClick } from '#lib/utils/rowNav.ts';
+	import { paymentDateQualifierKey, paymentHistoryDate } from '#lib/utils/paymentDate.ts';
 	import { pruneSelection } from '#lib/utils/selection.ts';
 	import SearchBox from '#lib/components/ui/SearchBox.svelte';
 	import StatusBadge from '#lib/components/ui/StatusBadge.svelte';
@@ -207,7 +208,8 @@
 	// Only the history table's headers are read back (`sortFromUrl`).
 	// `date` is the History tab's one date column: the day a settled payment
 	// was PAID (`completed_at`), else the day it was created — the backend's
-	// `PAYMENT_SORTABLE_COLUMNS['date']` is the same COALESCE (decisions §777).
+	// `PAYMENT_SORTABLE_COLUMNS['date']` is the same CASE on the status
+	// (decisions §777); `paymentHistoryDate` picks the cell's date by it.
 	const SORTABLE_FIELDS = ['method', 'amount', 'status', 'date'] as const;
 	// The History tab's default order is the Date column it leads with, newest
 	// first — so the very first request already sends `sort=date&order=desc`
@@ -263,17 +265,6 @@
 		activeRunId = null;
 		activeStatus = 'pending_compliance';
 		selectTab('history');
-	}
-
-	// A payment still on its way to being paid; anything else that is not
-	// `completed` is terminal and unpaid (failed, cancelled, voided). The
-	// Date column prints the created day for both, qualified differently:
-	// "not yet paid" is wrong for a state that will never pay (decisions §777).
-	const IN_FLIGHT_PAYMENT_STATUSES = new Set(['pending', 'submitted', 'processing', 'pending_compliance']);
-	function createdQualifier(status: string): string {
-		return IN_FLIGHT_PAYMENT_STATUSES.has(status)
-			? m('payments.history.createdOn')
-			: m('payments.history.created');
 	}
 
 	function handleHistorySort(field: string) {
@@ -3223,16 +3214,15 @@
 						</td>
 						<td class="mono muted">{p.reference ?? '—'}</td>
 						<td class="muted" data-testid="payment-date">
-							<!-- One date per row, the one the sort reads (decisions §777):
-							     a settled payment's PAID day, else its created day. The
-							     settled-line says which it is, so an in-flight row's
-							     created day is never mistaken for a payment day. -->
-							{#if p.status === 'completed' && p.completed_at}
-								{formatDate(p.completed_at)}
-							{:else}
-								{formatDate(p.created_at)}
+							<!-- One date per row, the one the sort reads (decisions §777,
+							     §790): a settled payment's PAID day, else its created day.
+							     The settled-line says which it is, so an in-flight row's
+							     created day, or a card leg's issue day, is never mistaken
+							     for a payment day (`paymentHistoryDate`). -->
+							{formatDate(paymentHistoryDate(p).at)}
+							{#if paymentDateQualifierKey(paymentHistoryDate(p).qualifier)}
 								<span class="settled-line" data-testid="payment-created-on">
-									{createdQualifier(p.status)}
+									{m(paymentDateQualifierKey(paymentHistoryDate(p).qualifier)!)}
 								</span>
 							{/if}
 						</td>

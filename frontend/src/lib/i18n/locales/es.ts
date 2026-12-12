@@ -935,6 +935,8 @@ export const messages = {
 	'payments.queue.netOfCredits': "Paga {amount} tras los abonos aplicados",
 	'payments.history.createdOn': "Creado, aún sin pagar",
 	'payments.history.created': "Creado",
+	'payments.history.cardNotCharged': "Tarjeta emitida, aún sin cargo",
+	'payments.history.cardIssued': "Tarjeta emitida",
 	'payments.history.resolveHeld': "Pagos retenidos: liberar o descartar",
 	'payments.failure.voided': "Anulado",
 	'payments.failure.compliance_dismissed': "Retención de cumplimiento descartada",
