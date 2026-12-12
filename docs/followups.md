@@ -813,8 +813,11 @@ production, were fixed in #856 (decisions §710).
 
 ### Surfaced by the portal-login deactivation (2026-12-09, decisions §715)
 
-- [ ] **(c) The gated web bundle total has about 2.4 KB left.** Measured
-      locally on #864 after `main` (#865) was merged in: 489,106 bytes of
+- [ ] **(c) The gated web bundle total has about 1 KB left.** It went
+      red on PR #869 (481 KB) when the Fraud Detection panel gained its
+      billing-drift group; that panel became a lazy chunk like Branding,
+      leaving 479 KB of 480 (shell 207, heaviest route now /payments 72).
+      Earlier measure, on #864 after `main` (#865) was merged in: 489,106 bytes of
       the 491,520 (`MAX_TOTAL_KB` 480 in
       `.github/workflows/web-bundle-budget.yml`): shell 205 KB, heaviest
       route 76 /payments, then /organization 72, the new `workspaces` slice
