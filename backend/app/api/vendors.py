@@ -120,7 +120,12 @@ from app.services.audit_dispatch import dispatch_audit
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.csv_import import MAX_CSV_IMPORT_SIZE, import_vendors_csv
 from app.services.email_adapters import EmailMessage
-from app.services.email_text import address_for_email, name_for_email, workspace_label_for_email
+from app.services.email_text import (
+    address_for_email,
+    name_for_email,
+    org_name_for_email,
+    workspace_label_for_email,
+)
 from app.services.erp_link_realm import connection_realm
 from app.services.privacy_erasure import vendor_user_is_erased
 from app.services.provider_credentials import (
@@ -2500,7 +2505,11 @@ async def sync_vendors_from_erp_endpoint(
     realm = connection_realm(erp_config)
     # Names the customer in the notice a vendor's current address gets when
     # the ERP's email for it is staged for approval (decisions §643).
-    org_display_name = ((org.settings or {}).get("company") or {}).get("name") or org.name
+    # Already filtered, with the workspace's address beside it: the notice goes
+    # to an address outside the workspace (decisions §808).
+    org_display_name = workspace_label_for_email(
+        org_name_for_email(org), tenant_base_url(org.slug, org.settings)
+    )
 
     # Email changes a page staged and committed (decisions §643). The closing
     # whole-listing run finds each of them already pending and does not count
