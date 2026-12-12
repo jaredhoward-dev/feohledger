@@ -248,7 +248,8 @@ class _AdminUsersScreenState extends State<AdminUsersScreen> {
     String? error;
     if (refusal != null) {
       final message = refusal is Map ? refusal['message'] : null;
-      error = localizeCodedRefusal(l, refusal) ??
+      error =
+          localizeCodedRefusal(l, refusal) ??
           (message is String ? message : l.codedRefusalSensitiveStepUpFailed);
     }
     return showStepUpCodeDialog(
@@ -516,6 +517,10 @@ class _CreateUserSheetState extends State<_CreateUserSheet> {
 /// (Cancel / dismiss). Apply is disabled, with the reason under the
 /// checkboxes, while no role is ticked: the server refuses a role edit that
 /// leaves the user with none (`user_roles_required`), as it does an invite.
+/// The role set is the sheet's only field, so an account the old API left
+/// with no role opens with nothing ticked and Apply waiting for one: there is
+/// nothing else here to save, and its other actions (deactivate, delete) are
+/// on the action sheet and never depend on its roles.
 class _RoleEditor extends StatefulWidget {
   final List<String> available;
   final List<String> initial;
