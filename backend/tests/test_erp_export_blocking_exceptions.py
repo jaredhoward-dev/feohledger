@@ -1302,13 +1302,41 @@ def _first_lock_is_on_the_invoice(fn) -> bool:
     return any(isinstance(n, ast.Name) and n.id == "Invoice" for n in ast.walk(first.func))
 
 
+def _locks_payments_then_invoice_before_the_row(fn) -> bool:
+    """The §802 shape of "the invoice first": the invoice's live payments, then
+    the invoice, through `card_locks.lock_payments_then_invoices`, and only
+    then any lock of the function's own (the exception row), never one on the
+    invoice itself."""
+    calls = _calls_in_order(fn)
+    names = [name for name, _ in calls]
+    if "lock_payments_then_invoices" not in names:
+        return False
+    helper_at = names.index("lock_payments_then_invoices")
+    own = [i for i, name in enumerate(names) if name == "with_for_update"]
+    if any(i < helper_at for i in own):
+        return False
+    return not any(_first_lock_is_on_the_invoice_node(calls[i][1]) for i in own)
+
+
+def _first_lock_is_on_the_invoice_node(node) -> bool:
+    import ast
+
+    return any(isinstance(n, ast.Name) and n.id == "Invoice" for n in ast.walk(node.func))
+
+
 def test_every_door_onto_an_exception_row_locks_the_invoice_first():
     """The two-session tests prove a click and a retiring save wait on each
     other; this proves the ORDER, which is what keeps them from deadlocking
     (decisions §545, §581, §705): the invoice, then the exception row. Each
-    door goes through the shared helpers and takes no lock of its own, the
-    helpers lock the invoice first, and so do the agent coordinator and the
-    save's own stale-row paths."""
+    door goes through the shared helpers and takes no lock of its own.
+
+    §802 amends the helpers and the agent coordinator: a decision can record a
+    payment (a cleared blocker re-attempts a kept ERP payment), so they take
+    the invoice's live payments, then the invoice, through
+    `lock_payments_then_invoices`, and the exception row after both. The
+    invoice still precedes the row. The save's stale-row paths lock only the
+    invoice (they never wait on a payment; the re-attempt they can reach locks
+    payments NOWAIT, §802)."""
     from app.api import exceptions as api
     from app.services import invoice_warnings
     from app.services.exception_agents import coordinator
@@ -1324,8 +1352,8 @@ def test_every_door_onto_an_exception_row_locks_the_invoice_first():
         assert "with_for_update" not in names, f"{door} must take no lock of its own"
 
     for helper in ("lock_invoice_then_exception", "lock_invoices_then_exceptions"):
-        assert _first_lock_is_on_the_invoice(_function(api, helper)), helper
-    assert _first_lock_is_on_the_invoice(_function(coordinator, "run_agent"))
+        assert _locks_payments_then_invoice_before_the_row(_function(api, helper)), helper
+    assert _locks_payments_then_invoice_before_the_row(_function(coordinator, "run_agent"))
 
     # The save: the invoice row before any exception row it marks or locks.
     for fn_name, exception_lock in (

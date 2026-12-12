@@ -32,6 +32,7 @@ from sqlalchemy import select
 
 from app.services.exception_agents.base import ACTION_AUTO_RESOLVED, AgentEvaluation
 from app.services.exception_agents.coordinator import run_agent
+from tests.coordinator_lock_stub import one_statement_coordinator_lock  # noqa: F401 — opt-in fixture
 
 
 def _exception():
@@ -62,31 +63,6 @@ class _FakeSavepoint:
     async def __aexit__(self, exc_type, exc, tb):
         self.rolled_back = exc_type is not None
         return False
-
-
-@pytest.fixture(autouse=True)
-def _one_statement_invoice_lock(request, monkeypatch):
-    """Every test here runs the coordinator over a mocked session whose
-    ``execute`` results are scripted in order. The coordinator now locks the
-    invoice's live payments, then the invoice (``lock_payments_then_invoices``,
-    decisions §802), several statements; this stand-in keeps the one statement
-    the script's ``invoice_lock`` entry stands for, and checks the call: the
-    exception's one invoice, live payments only. The real order is pinned by
-    ``tests/test_invoice_payment_lock_order.py``. A realdb test here runs the
-    real helper."""
-    if "realdb" in request.fixturenames:
-        return
-
-    async def one_statement_lock(db, invoice_query, invoice_ids, *, live_only):
-        assert live_only is True
-        assert len(list(invoice_ids)) == 1
-        await db.execute(invoice_query)
-        return []
-
-    monkeypatch.setattr(
-        "app.services.exception_agents.coordinator.lock_payments_then_invoices",
-        one_statement_lock,
-    )
 
 
 def _mock_db(exc, invoice):
@@ -152,6 +128,7 @@ async def _run(resolver):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_coordinator_lock")
 async def test_segregation_refusal_escalates_with_a_recorded_decision():
     """The common trigger: the triggering user uploaded the invoice. The
     refusal is built by the REAL gate, so its coded shape (`{code, message,
@@ -172,6 +149,7 @@ async def test_segregation_refusal_escalates_with_a_recorded_decision():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_coordinator_lock")
 async def test_threshold_refusal_escalates_and_unwinds_the_partial_apply():
     """`approve_invoice` applies corrections BEFORE enforcing the money gates."""
     exc, db, result = await _run(
@@ -192,6 +170,7 @@ async def test_threshold_refusal_escalates_and_unwinds_the_partial_apply():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_coordinator_lock")
 async def test_a_non_string_detail_still_yields_a_usable_rationale():
     exc, _db, result = await _run(
         _resolver_raising(HTTPException(status_code=422, detail={"code": "nope"}))
@@ -203,6 +182,7 @@ async def test_a_non_string_detail_still_yields_a_usable_rationale():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_coordinator_lock")
 async def test_a_gl_chart_refusal_escalates_with_its_sentence():
     """The GL-chart refusal is a STRUCTURED detail (a code plus params, for the
     clients to localize). The GL-coding agent approves through the same door,
@@ -221,6 +201,7 @@ async def test_a_gl_chart_refusal_escalates_with_its_sentence():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_coordinator_lock")
 async def test_a_server_error_is_not_swallowed_as_an_escalation():
     """A 5xx is a fault, not a refusal — it must not be recorded as a decision."""
     exc = _exception()
@@ -367,6 +348,7 @@ async def test_refusal_unwinds_the_apply_and_still_commits_the_escalation(realdb
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_coordinator_lock")
 async def test_a_finding_the_agents_own_change_left_in_place_escalates_and_unwinds():
     """A resolver relinks the PO (or corrects the amount), re-runs the warnings,
     and the PO match STILL finds the problem — over-billing against the newly
