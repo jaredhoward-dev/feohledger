@@ -1017,6 +1017,8 @@ export const en = {
 	'payments.queue.netOfCredits': "Pays {amount} after applied credits",
 	'payments.history.createdOn': "Created, not yet paid",
 	'payments.history.created': "Created",
+	'payments.history.cardNotCharged': "Card issued, not yet charged",
+	'payments.history.cardIssued': "Card issued",
 	'payments.history.resolveHeld': "Held payments: release or dismiss",
 	'payments.failure.voided': "Voided",
 	'payments.failure.compliance_dismissed': "Compliance hold dismissed",

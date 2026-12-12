@@ -928,6 +928,8 @@ export const messages = {
 	'payments.queue.netOfCredits': "適用済みクレジット控除後 {amount} を支払い",
 	'payments.history.createdOn': "作成済み、未払い",
 	'payments.history.created': "作成済み",
+	'payments.history.cardNotCharged': "カード発行済み、未請求",
+	'payments.history.cardIssued': "カード発行済み",
 	'payments.history.resolveHeld': "保留中の支払い：解除または却下",
 	'payments.failure.voided': "無効化済み",
 	'payments.failure.compliance_dismissed': "コンプライアンス保留を却下",

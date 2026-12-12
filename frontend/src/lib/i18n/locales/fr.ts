@@ -936,6 +936,8 @@ export const messages = {
 	'payments.queue.netOfCredits': "Paie {amount} après les avoirs appliqués",
 	'payments.history.createdOn': "Créé, pas encore payé",
 	'payments.history.created': "Créé",
+	'payments.history.cardNotCharged': "Carte émise, pas encore débitée",
+	'payments.history.cardIssued': "Carte émise",
 	'payments.history.resolveHeld': "Paiements retenus : libérer ou rejeter",
 	'payments.failure.voided': "Annulé",
 	'payments.failure.compliance_dismissed': "Blocage de conformité rejeté",

@@ -933,6 +933,8 @@ export const messages = {
 	'payments.queue.netOfCredits': "Zahlt {amount} nach angewendeten Gutschriften",
 	'payments.history.createdOn': "Erstellt, noch nicht bezahlt",
 	'payments.history.created': "Erstellt",
+	'payments.history.cardNotCharged': "Karte ausgestellt, noch nicht belastet",
+	'payments.history.cardIssued': "Karte ausgestellt",
 	'payments.history.resolveHeld': "Zurückgehaltene Zahlungen: freigeben oder verwerfen",
 	'payments.failure.voided': "Storniert",
 	'payments.failure.compliance_dismissed': "Compliance-Sperre verworfen",

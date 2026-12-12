@@ -124,7 +124,12 @@ test.describe('/payments Runs — the recorded state of a run', () => {
 	});
 });
 
-function payment(suffix: string, status: string, completedAt: string | null) {
+function payment(
+	suffix: string,
+	status: string,
+	completedAt: string | null,
+	extra: Record<string, unknown> = {}
+) {
 	return {
 		id: `00000000-0000-0000-0000-0000000007${suffix}`,
 		invoice_id: null,
@@ -134,8 +139,20 @@ function payment(suffix: string, status: string, completedAt: string | null) {
 		status,
 		reference: `DATE-${suffix}`,
 		created_at: '2026-06-01T00:00:00Z',
-		completed_at: completedAt
+		completed_at: completedAt,
+		...extra
 	};
+}
+
+/** A run's card leg: `completed` from the moment its card is minted (§543). */
+function cardLeg(suffix: string, settled: boolean) {
+	return payment(suffix, 'completed', '2026-06-10T00:00:00Z', {
+		method: 'virtual_card',
+		card_last_four: '4242',
+		card_provider: 'mock',
+		card_id: `00000000-0000-0000-0000-0000000008${suffix}`,
+		card_charge_settled: settled
+	});
 }
 
 test.describe('/payments History — the Date column is the paid day', () => {
@@ -156,9 +173,11 @@ test.describe('/payments History — the Date column is the paid day', () => {
 						payment('b2', 'processing', null),
 						// A failed leg carries a `completed_at` too (the day it failed).
 						payment('c3', 'failed', '2026-06-20T00:00:00Z'),
-						payment('d4', 'cancelled', null)
+						payment('d4', 'cancelled', null),
+						cardLeg('e5', false),
+						cardLeg('f6', true)
 					],
-					total: 4,
+					total: 6,
 					page: 1,
 					page_size: 20
 				});
@@ -168,8 +187,8 @@ test.describe('/payments History — the Date column is the paid day', () => {
 			(url) => url.pathname === '/api/payments/counts',
 			(route) =>
 				json(route, {
-					total: 4,
-					by_status: { completed: 1, processing: 1, failed: 1, cancelled: 1 }
+					total: 6,
+					by_status: { completed: 3, processing: 1, failed: 1, cancelled: 1 }
 				})
 		);
 		await page.goto('/payments');
@@ -201,6 +220,17 @@ test.describe('/payments History — the Date column is the paid day', () => {
 		await expect(failedRow.getByTestId('payment-created-on')).toHaveText('Created');
 		const cancelledRow = page.locator('table tbody tr', { hasText: 'DATE-d4' });
 		await expect(cancelledRow.getByTestId('payment-created-on')).toHaveText('Created');
+
+		// A card leg's `completed_at` is the day its card was ISSUED; the
+		// vendor's charge clears later, if at all (decisions §543, §790). The
+		// cell keeps the date the sort reads and says what that day is.
+		const openCard = page.locator('table tbody tr', { hasText: 'DATE-e5' });
+		await expect(openCard.getByTestId('payment-date')).toContainText('Jun 10, 2026');
+		await expect(openCard.getByTestId('payment-created-on')).toHaveText(
+			'Card issued, not yet charged'
+		);
+		const chargedCard = page.locator('table tbody tr', { hasText: 'DATE-f6' });
+		await expect(chargedCard.getByTestId('payment-created-on')).toHaveText('Card issued');
 
 		// The header names the fact it sorts on, and the sort key it sends is
 		// the backend's `date` (a CASE on the status: a completed payment's

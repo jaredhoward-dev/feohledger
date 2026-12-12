@@ -21,6 +21,7 @@ from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.payment import Payment
 from app.models.vendor import Vendor
+from app.models.virtual_card import VirtualCard
 
 # ---------------------------------------------------------------------------
 # Invoices
@@ -219,6 +220,75 @@ async def test_payments_sort_by_date_reads_paid_day_then_created(realdb):
     # F sorts by its CREATED day (3), between B (1) and C (5), not by the day it
     # failed (20): only a `completed` payment's `completed_at` is a paid day.
     assert refs == ["DATE-B", "DATE-F", "DATE-C", "DATE-A"]
+
+
+async def test_payments_card_leg_says_whether_its_charge_cleared(realdb):
+    """A run's card leg is `completed` from the moment its card is minted, so
+    its `completed_at` is the day the card was ISSUED, not a paid day
+    (decisions §543, §790). The list says, per card leg, whether the vendor's
+    charge has cleared, so the History date column can say so; every other
+    rail reads `None`."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    issued = datetime(2026, 4, 1, tzinfo=UTC)
+    # (reference, method, card status or None for no card)
+    rows = [
+        ("CARDLEG-OPEN", "virtual_card", "sent"),
+        ("CARDLEG-AUTH", "virtual_card", "charged"),
+        ("CARDLEG-SETTLED", "virtual_card", "completed"),
+        ("CARDLEG-NOCARD", "virtual_card", None),
+        ("CARDLEG-ACH", "ach", None),
+    ]
+    async with mk() as s:
+        for ref, method, card_status in rows:
+            inv = Invoice(
+                organization_id=org_id,
+                invoice_number=f"INV-{ref}",
+                vendor_name="Card Co",
+                amount=Decimal("10.00"),
+                currency="USD",
+                status=InvoiceStatus.payment_scheduled,
+            )
+            s.add(inv)
+            await s.flush()
+            pay = Payment(
+                id=uuid.uuid4(),
+                invoice_id=inv.id,
+                amount=Decimal("10.00"),
+                method=method,
+                reference=ref,
+                status="completed",
+                correlation_id=uuid.uuid4(),
+                created_at=issued,
+                completed_at=issued,
+            )
+            s.add(pay)
+            await s.flush()
+            if card_status is not None:
+                s.add(
+                    VirtualCard(
+                        organization_id=org_id,
+                        invoice_id=inv.id,
+                        payment_id=pay.id,
+                        card_provider="mock",
+                        provider_card_id=f"mock_{ref}",
+                        amount_limit=Decimal("10.00"),
+                        status=card_status,
+                    )
+                )
+        await s.commit()
+
+    async with realdb.client(key="a") as c:
+        resp = await c.get("/api/payments", params={"search": "CARDLEG", "page_size": 50})
+    assert resp.status_code == 200, resp.text
+    by_ref = {item["reference"]: item for item in resp.json()["items"]}
+    assert {ref: by_ref[ref]["card_charge_settled"] for ref, _, _ in rows} == {
+        "CARDLEG-OPEN": False,
+        "CARDLEG-AUTH": False,  # an authorization is a hold, not money moved (§543)
+        "CARDLEG-SETTLED": True,
+        "CARDLEG-NOCARD": False,
+        "CARDLEG-ACH": None,
+    }
 
 
 async def test_payments_sort_unknown_field_422(realdb):
