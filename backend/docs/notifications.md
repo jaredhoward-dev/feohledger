@@ -744,10 +744,13 @@ registration, or a sign-out, and is never sent to. A session store that
 cannot be read sends nothing that time and drops nothing. **An entry with no
 `jti`** (registered before §807) counts as ended and is dropped at its first
 notice: push was never on in production before the stamp, and the app
-registers again on every sign-in. **The product consequence:** the phone
-locks one idle window after its last foreground request (§779), and its
-notices stop then too, until it is signed in again; a push reaches a phone
-whose session is still live, not a signed-out one.
+registers again on every sign-in. **On the phone** the session is its device session (decisions §796): a trade
+mints the next access token on the same JTI, so the registration stays live
+through every trade, and liveness reads the device session's idle deadline
+(30 days between uses), not the half-hour access token. A phone left on a
+desk keeps getting pushes until the device session ends. A phone signed in
+through SSO gets no device session, so its pushes stop one idle window after
+its last foreground request (§779), until it signs in again.
 
 **One device, one membership at a time** (decisions §755). A
 registration removes the same `(platform, token)` from every OTHER

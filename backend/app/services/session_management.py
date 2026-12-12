@@ -584,17 +584,25 @@ async def session_method(user_id: uuid.UUID, jti: str | None) -> str | None:
 
 
 async def session_is_live(user_id: uuid.UUID, jti: str | None) -> bool:
-    """Whether ``jti`` is a session of this account that still authenticates:
-    tracked, not blocklisted, and before both its recorded token expiry
-    (moved by each renewal) and its absolute deadline.
+    """Whether ``jti`` is a session of this account that has not ended:
+    tracked, not blocklisted, before the point it ends unless used again
+    (`_expires_at`) and before its absolute deadline in force now
+    (`_deadline_in_force`).
 
     For a record that outlives the session it was made in, such as a push
     registration (decisions §807): every way a session ends lands here as one
     of those four. A sign-out, an eviction and every revocation (admin
-    force-logout, `revoke-others`, a password change, a role change) untrack
-    and blocklist the JTI; an idle or absolute expiry passes the recorded
-    deadline, and nothing renews a session after that (§681, §779). ``None``
-    is never live.
+    force-logout, `revoke-others`, a password change, a role change, a reused
+    device credential) untrack and blocklist the JTI; an idle or absolute
+    expiry passes the deadline. For a browser session "unless used again" is
+    its current token's expiry, since nothing renews a session after that
+    (§681, §779). For the phone's device session (§796) it is the idle
+    deadline, 30 days by default: its access tokens expire every half hour
+    and the device credential trades for the next one on the SAME JTI, so a
+    phone left on a desk keeps its session, and its push registration, until
+    that deadline. A lowered absolute limit takes effect here at once, as it
+    does at the next trade; the recorded idle deadline moves only when the
+    session is used, as §796 has it. ``None`` is never live.
     """
     if not jti:
         return False
@@ -604,7 +612,7 @@ async def session_is_live(user_id: uuid.UUID, jti: str | None) -> bool:
     detail = _decode_meta((await get_session_meta(user_id)).get(jti))
     ends = min(
         _expires_at(detail, issued_at, _access_token_ttl_seconds()),
-        _deadline(detail, issued_at),
+        _deadline_in_force(detail, issued_at),
     )
     return time.time() < ends
 

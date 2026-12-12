@@ -43345,14 +43345,18 @@ leak for exactly the phones this closes, and protects no production row);
 a missing workspace answered with the account's home membership (one
 workspace's notice to a phone signed in to another, §725).
 
-Consequences: a push reaches a phone only while its session is live. The
-phone locks one idle window after its last foreground request (§779), so
-its pushes stop then too, until it is signed in again. Push no longer
-reaches a signed-out phone, but it no longer reaches an idle, locked one
-either. An ended session's device id stays on the membership row until the
-member's next notice, the phone's next registration, or a sign-out that
-names it. It is
-never sent to. The OS-permission-refused case (§752) is unchanged: a phone
+Consequences: a push reaches a phone only while its session is live. For
+the phone that is its device session (§796): a trade keeps the session's
+JTI, so the stamp stays valid through every trade, and `session_is_live`
+reads the device session's idle deadline (30 days between uses) and its
+absolute limit in force, not the half-hour access token. A phone left on a
+desk keeps getting pushes until the device session ends. A phone signed in
+through SSO has no device session (§796), so its pushes stop one idle
+window after its last foreground request (§779), until it is signed in
+again; that is the price of sending it back to its IdP. An ended session's
+device id stays on the membership row until the member's next notice, the
+phone's next registration, or a sign-out that names it. It is never sent
+to. The OS-permission-refused case (§752) is unchanged: a phone
 that later refuses permission keeps its registration until its session
 ends, now bounded by that session.
 

@@ -535,3 +535,64 @@ async def test_a_revocation_blocklists_for_the_device_deadline(fake_redis, polic
     assert (
         fake_redis.ttls[f"token:blocked:{jti}"] >= settings.device_session_absolute_days * DAY - 5
     )
+
+
+# ---------------------------------------------------------------------------
+# The push registration follows the device session (decisions §807)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_device_sessions_push_registration_outlives_its_access_tokens(fake_redis, policy):
+    """A push registration is stamped with the session's JTI and sent to
+    while `session_is_live`. A device session's access tokens expire every
+    half hour and each trade keeps the JTI, so the registration stays live
+    through an idle phone and through every trade, up to the idle deadline."""
+    from app.services import notification_dispatch as nd
+
+    account = _account()
+    token, device_token = await _phone_sign_in(account)
+    jti = jwt_hs256.decode(token)["jti"]
+    assert await nd._push_session_state(account.id, jti) == "live"
+
+    # The access token has run out on a phone left on a desk.
+    record = _record(fake_redis, account, jti)
+    record["exp"] = str(int(time.time()) - 60)
+    _write_record(fake_redis, account, jti, record)
+    assert await session_management.session_is_live(account.id, jti) is True
+
+    answer = await _trade(device_token, account)
+    assert jwt_hs256.decode(answer.access_token)["jti"] == jti
+    assert await nd._push_session_state(account.id, jti) == "live"
+    again = await _trade(answer.device_token, account)
+    assert jwt_hs256.decode(again.access_token)["jti"] == jti
+    assert await nd._push_session_state(account.id, jti) == "live"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["logout", "revoked", "idle", "absolute", "lowered"])
+async def test_a_device_sessions_push_registration_ends_with_it(fake_redis, policy, ending):
+    from app.services import notification_dispatch as nd
+
+    account = _account()
+    token, _device_token = await _phone_sign_in(account)
+    jti = jwt_hs256.decode(token)["jti"]
+    lowered = None
+    if ending == "logout":
+        await auth_api.logout(_request(), authorization=f"Bearer {token}")
+    elif ending == "revoked":
+        await session_management.revoke_user_sessions(account.id)
+    elif ending in ("idle", "absolute"):
+        record = _record(fake_redis, account, jti)
+        record["dlx" if ending == "idle" else "sxp"] = str(int(time.time()) - 1)
+        _write_record(fake_redis, account, jti, record)
+    else:
+        fake_redis.zsets[f"active_jtis:{account.id}"] = [(float(time.time() - 10 * DAY), jti)]
+        lowered = patch.object(settings, "device_session_absolute_days", 5)
+        lowered.start()
+    try:
+        assert await session_management.session_is_live(account.id, jti) is False
+        assert await nd._push_session_state(account.id, jti) == "ended"
+    finally:
+        if lowered is not None:
+            lowered.stop()
