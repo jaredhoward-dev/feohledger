@@ -1151,7 +1151,10 @@ async def _refresh_price_variance(
                     item=label,
                     unitPrice=f.current_unit_price,
                     baselineUnitPrice=f.baseline_unit_price,
-                    currency=invoice.currency,
+                    # The code the prices were compared in, not the stored
+                    # text: a stored 'usd' was judged as USD, so the
+                    # sentence names USD.
+                    currency=currency,
                 )
             )
         warnings.extend(line_flags)

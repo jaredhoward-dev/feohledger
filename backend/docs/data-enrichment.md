@@ -106,11 +106,18 @@ math (no re-implementation). For an extracted invoice (status `!= new`) with a
   `(item, currency)` keying as the advisory endpoint, bounded by
   `PRICE_HISTORY_LIMIT`) and the draft's own line items;
 - appends one `price_variance` warning per flagged line to `Invoice.warnings`
-  (severity `warning`/`info`, same thresholds as the inline surface); and
+  (severity `warning`/`info`, same thresholds as the inline surface), whose
+  `currency` param is the normalized code the prices were compared in (a stored
+  `usd` reads `USD`), not the column's text; and
 - raises **one** de-duped `price_variance` `Exception` covering all flagged
   lines (severity escalates to `warning` if any line cleared the escalate
   threshold). Dedup is via `_ensure_exception` — re-running on the same invoice
   never piles up duplicate open exceptions, exactly like `fraud_stat_anomaly`.
+  It keys on the fingerprint (priced lines, vendor, stored currency), not the
+  finding's params, so a row raised while the param carried the raw text is
+  not reopened beside itself. Real-Postgres proof of the currency predicate,
+  both callers: `tests/test_price_variance_realdb.py`,
+  `tests/test_vendor_enrichment.py`.
 
 Gated by the `price_variance_enabled` fraud rule (default `true` — set
 `settings.fraud_rules.price_variance_enabled: false` to opt out, like the other
