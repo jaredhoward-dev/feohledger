@@ -43,11 +43,23 @@ deadlocking:
   status poll sweep (``erp_status_poll_sweep._apply_one``); and every exception
   decision, through ``api/exceptions.lock_invoice_then_exception`` /
   ``lock_invoices_then_exceptions``, since a cleared blocker re-attempts a kept
-  ERP payment (``retry_erp_reported_payments``);
+  ERP payment (``retry_erp_reported_payments``), and the exception agents'
+  coordinator (``exception_agents/coordinator.run_agent``) the same way. The
+  re-attempt itself locks the payments ``NOWAIT``: a PO-match refresh's
+  auto-close (``invoice_warnings._close_cleared_po_exceptions``) reaches it
+  holding an invoice it locked itself, so it gives up its own attempt rather
+  than wait on a payment while holding the invoice;
 - the invoice delete, single and bulk, whose cascade deletes the payments and
   cards;
 - the run routes that lock a run's invoices (record-as-paid, the NACHA export
-  and its verify): run, then payments, then invoices.
+  and its verify): run, then payments, then invoices. The void and the
+  compliance release / dismiss go the other way, holding payment and invoice
+  and then updating the payment's run (``_recompute_parent_run_status``). No
+  cycle closes, for two reasons pinned in the lock-order tests: those run
+  routes act only on ``draft`` / ``exported`` runs, claim states the
+  recompute leaves as they are (so no UPDATE of such a run is flushed), and a
+  ``pending`` run leg cannot be voided (``payment_void_refusal``) while
+  compliance holds arise only at dispatch.
 
 Paths that lock invoices and never a payment (approval, the ERP push, the
 run builder's ``lock_run_invoices``) are outside this order's concern: with no
@@ -66,13 +78,14 @@ import uuid
 from collections.abc import Collection
 
 from sqlalchemy import Select, select
+from sqlalchemy.exc import DBAPIError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.config import settings
 from app.models.invoice import Invoice
 from app.models.payment import LIVE_PAYMENT_TERMINAL_STATUSES, Payment
 from app.models.virtual_card import VirtualCard
-from app.utils.db_locks import bounded_lock_wait
+from app.utils.db_locks import LockWaitTimeout, bounded_lock_wait, is_lock_not_available
 
 # A card's `payment_id` moves at most once (unset → the payment a converge
 # links, never re-pointed: `_dispatch_payment_attempt`), and its `invoice_id`
@@ -173,6 +186,7 @@ async def lock_payments_then_invoices(
     invoice_ids: Collection[uuid.UUID],
     *,
     live_only: bool,
+    payments_nowait: bool = False,
 ) -> list[Invoice]:
     """Lock the invoices' payments, then the invoices; return the invoices.
 
@@ -197,6 +211,13 @@ async def lock_payments_then_invoices(
     payment while holding the invoice would be the cycle itself. A payment
     that stopped being live meanwhile is harmless (it stays locked). Waits are
     unbounded, as the invoice lock these paths took before always was.
+
+    ``payments_nowait`` is for a caller that may ALREADY hold the invoice
+    (``erp_status_sync.retry_erp_reported_payments``, reached from a PO-match
+    refresh that locked the invoice itself): the payments are then locked
+    ``NOWAIT``, so it never waits on a payment while holding the invoice, and a
+    payment another transaction holds raises ``LockWaitTimeout`` at once, with
+    the pass's savepoint rolled back (decisions §802).
     """
     ids = list(invoice_ids)
     payment_ids_q = select(Payment.id).where(Payment.invoice_id.in_(ids))
@@ -212,12 +233,17 @@ async def lock_payments_then_invoices(
         try:
             async with db.begin_nested():
                 if before:
-                    await db.execute(
-                        select(Payment.id)
-                        .where(Payment.id.in_(before))
-                        .order_by(Payment.id)
-                        .with_for_update()
-                    )
+                    try:
+                        await db.execute(
+                            select(Payment.id)
+                            .where(Payment.id.in_(before))
+                            .order_by(Payment.id)
+                            .with_for_update(nowait=payments_nowait)
+                        )
+                    except DBAPIError as exc:
+                        if payments_nowait and is_lock_not_available(exc):
+                            raise LockWaitTimeout from None
+                        raise
                 invoices = list((await db.execute(locked_query)).scalars().all())
                 after = set((await db.execute(payment_ids_q)).scalars().all())
                 if not after <= before:

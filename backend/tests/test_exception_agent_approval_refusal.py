@@ -64,6 +64,31 @@ class _FakeSavepoint:
         return False
 
 
+@pytest.fixture(autouse=True)
+def _one_statement_invoice_lock(request, monkeypatch):
+    """Every test here runs the coordinator over a mocked session whose
+    ``execute`` results are scripted in order. The coordinator now locks the
+    invoice's live payments, then the invoice (``lock_payments_then_invoices``,
+    decisions §802), several statements; this stand-in keeps the one statement
+    the script's ``invoice_lock`` entry stands for, and checks the call: the
+    exception's one invoice, live payments only. The real order is pinned by
+    ``tests/test_invoice_payment_lock_order.py``. A realdb test here runs the
+    real helper."""
+    if "realdb" in request.fixturenames:
+        return
+
+    async def one_statement_lock(db, invoice_query, invoice_ids, *, live_only):
+        assert live_only is True
+        assert len(list(invoice_ids)) == 1
+        await db.execute(invoice_query)
+        return []
+
+    monkeypatch.setattr(
+        "app.services.exception_agents.coordinator.lock_payments_then_invoices",
+        one_statement_lock,
+    )
+
+
 def _mock_db(exc, invoice):
     exc_res = MagicMock()
     exc_res.scalar_one = MagicMock(return_value=exc)

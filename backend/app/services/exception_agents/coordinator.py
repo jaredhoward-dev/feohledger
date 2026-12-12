@@ -12,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.models.agent_decision import AgentDecision
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
+from app.services.card_locks import lock_payments_then_invoices
 from app.services.exception_agents.autonomy import (
     autonomy_threshold,
     resolve_autonomy_level,
@@ -129,13 +130,20 @@ async def run_agent(
     # loaded (pre-lock, possibly stale) instance and the status re-check below
     # would see the OLD value, defeating the lock.
     #
-    # The invoice first, then the row: the project's lock order (decisions
-    # §545, §581, §705), which the resolve doors and a save's refresh take too.
-    # The resolver's refresh writes the invoice anyway, so taking it later
-    # would only invert the order against a reviewer resolving this row.
+    # The invoice's live payments, then the invoice, then the row: the
+    # project's lock order (decisions §545, §581, §705, §802), which the resolve
+    # doors and a save's refresh take too. The resolver's refresh writes the
+    # invoice anyway, so taking it later would only invert the order against a
+    # reviewer resolving this row. Payments first because a resolve can
+    # re-attempt a kept ERP payment (`record_decision` →
+    # `retry_erp_reported_payments`), which locks them, and the void, dispatch
+    # and card webhook take payment then invoice.
     if exception.invoice_id is not None:
-        await db.execute(
-            select(Invoice.id).where(Invoice.id == exception.invoice_id).with_for_update()
+        await lock_payments_then_invoices(
+            db,
+            select(Invoice).where(Invoice.id == exception.invoice_id),
+            [exception.invoice_id],
+            live_only=True,
         )
     locked_exc = (
         await db.execute(
