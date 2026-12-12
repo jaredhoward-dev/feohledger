@@ -188,9 +188,11 @@ export function endSessionIfRejected(status: number, detail: unknown): boolean {
  * Take the user to `path` (a `/login` URL) once the session has ended: a
  * client-side navigation, once per ended session, never once the page is
  * `/login` itself (`api/signInBounce.ts`, shared with the supplier portal's
- * client; decisions §783).
+ * client; decisions §783). Exported for the session keeper's own idle or
+ * 12-hour expiry (`stores/sessionKeeper.svelte.ts`, §785), so it and a 401
+ * share the one once-only bounce.
  */
-const bounceToLogin = createSignInBounce('/login');
+export const bounceToLogin = createSignInBounce('/login');
 
 /**
  * The requests that sign an employee in. A 401 from one of them is about the

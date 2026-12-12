@@ -693,6 +693,11 @@ Separate auth + HTTP surface:
   sent, or on a sign-in request (`PORTAL_SIGN_IN_ENDPOINTS`: the login POST
   and its MFA steps) even with a stale token stored, is the credentials error,
   thrown for the page to show, with no redirect (decisions §782, §783).
+  The same bounce (`bounceToPortalLogin`) is the portal session keeper's way
+  out when it ends an idle or 12-hour session itself
+  (`stores/portalSessionKeeper.svelte.ts`): never a document load, so the
+  expiry cannot cancel a navigation in flight, and it and a 401 navigate once
+  between them (§785).
 - `#lib/stores/portalAuth.svelte.ts` — parallel to `auth.svelte.ts`. Since the
   bounce reloads nothing, the portal layout calls
   `portalAuth.forgetEndedSession()` once `/portal/login` shows, and the

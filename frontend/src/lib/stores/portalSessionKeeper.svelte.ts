@@ -4,11 +4,13 @@
  * `portal_auth_token`, `POST /api/portal/auth/session/renew` through
  * `portalApi` (tenant header; a 401 clears the token, bounces to the sign-in
  * and throws `ApiError` status 401, §782), and `/portal/login` with `?next=`
- * naming the page an ended session was on. Same timing, same
+ * naming the page an ended session was on, reached through `portalApi`'s own
+ * once-only client-side bounce (§783, §785). Same timing, same
  * warnings, same `session_renewal_refused` handling; only the surface differs.
  * The portal layout starts it while a supplier is signed in.
  */
 import {
+	bounceToPortalLogin,
 	clearPortalToken,
 	getPortalToken,
 	getPortalTokenClockOffset,
@@ -32,5 +34,6 @@ export const portalSessionKeeper = createSessionKeeper({
 	clearToken: clearPortalToken,
 	getClockOffset: getPortalTokenClockOffset,
 	post: (path, body) => portalApi.post(path, body),
-	loginPath: (_reason, next) => portalLoginPath(next)
+	loginPath: (_reason, next) => portalLoginPath(next),
+	bounce: (path) => bounceToPortalLogin(path)
 });

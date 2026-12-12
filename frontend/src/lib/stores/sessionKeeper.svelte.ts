@@ -14,8 +14,13 @@
  *   workspace's sign-in rules changed) so a half-filled form can be saved;
  * - **ends the session on this page at expiry**: token cleared, then `/login`
  *   with `?next=` naming this page, so signing in again returns the user to
- *   it. That navigation is a document load, so a page holding unsaved edits
- *   (`guardUnsavedChanges`) still raises the browser's leave prompt first.
+ *   it. That navigation is the client's own once-only sign-in bounce
+ *   (`api/signInBounce.ts`, decisions §783, §785): a client-side `goto`, so it
+ *   never cancels a navigation the browser already has in flight, and the
+ *   one bounce a 401 in the same moment would also start. A page holding
+ *   unsaved edits (`guardUnsavedChanges`) holds it in the app's own
+ *   unsaved-changes dialog; the layout signs the app state out on arrival at
+ *   sign-in (`auth.forgetEndedSession`).
  *
  * The timing decisions are pure (`utils/sessionClock.ts`); this file holds the
  * listeners, the one interval that re-evaluates them, and the network call.
@@ -29,7 +34,15 @@
  * the supplier portal's is `portalSessionKeeper.svelte.ts`, over `portalApi`
  * and `POST /api/portal/auth/session/renew`.
  */
-import { api, ApiError, clearToken, getToken, getTokenClockOffset, setToken } from '#lib/api.ts';
+import {
+	api,
+	ApiError,
+	bounceToLogin,
+	clearToken,
+	getToken,
+	getTokenClockOffset,
+	setToken
+} from '#lib/api.ts';
 import { loginPathFor } from '#lib/api/sessionRejection.ts';
 import {
 	readTokenTimes,
@@ -71,6 +84,10 @@ export interface SessionKeeperClient {
 	post<T>(path: string, body: unknown): Promise<T>;
 	/** Where an ended session signs in again, returning to `next`. */
 	loginPath(reason: 'idle' | 'expired', next: string): string;
+	/** Go to that sign-in path: the surface client's own once-only bounce
+	 *  (`api/signInBounce.ts`), the one its 401s take, so a keeper expiry and
+	 *  a refused call in the same moment navigate once between them. */
+	bounce(path: string): void;
 }
 
 export interface SessionKeeper {
@@ -122,12 +139,18 @@ export function createSessionKeeper(client: SessionKeeperClient): SessionKeeper 
 	 *  `idle` says "signed out after inactivity" on the sign-in page; a session
 	 *  that hit a limit no renewal could move, or whose renewals kept failing,
 	 *  ends with the plain `expired` instead — the inactivity sentence would be
-	 *  false there. */
+	 *  false there.
+	 *
+	 *  A client-side bounce, not a document load (decisions §785): the keeper's
+	 *  tick can fire while the user's own click is mid-navigation, and setting
+	 *  `window.location` there cancelled it (the race #868 met on a 401). An
+	 *  unsaved-changes guard can hold the bounce; if the reader stays, the page
+	 *  stays mounted with the token gone, as after a 401's bounce. */
 	function endHere(reason: 'idle' | 'expired' = 'idle'): void {
 		stop();
 		client.clearToken();
 		warning = null;
-		window.location.href = client.loginPath(reason, window.location.pathname + window.location.search);
+		client.bounce(client.loginPath(reason, window.location.pathname + window.location.search));
 	}
 
 	/**
@@ -280,7 +303,8 @@ export function createSessionKeeper(client: SessionKeeperClient): SessionKeeper 
 }
 
 /** The employee app's keeper: `#lib/api.ts`'s token, `POST /api/auth/session/renew`,
- *  `/login`. Unchanged in behaviour by the parameterisation (§780). */
+ *  `/login` through `api.ts`'s own bounce. Unchanged in behaviour by the
+ *  parameterisation (§780). */
 export const sessionKeeper = createSessionKeeper({
 	renewPath: '/api/auth/session/renew',
 	tokenStorageKey: 'auth_token',
@@ -289,5 +313,7 @@ export const sessionKeeper = createSessionKeeper({
 	clearToken,
 	getClockOffset: getTokenClockOffset,
 	post: (path, body) => api.post(path, body),
-	loginPath: (reason, next) => loginPathFor(reason, next)
+	loginPath: (reason, next) => loginPathFor(reason, next),
+	// Read at the call, not here: the shared `/login` bounce lives in `api.ts`.
+	bounce: (path) => bounceToLogin(path)
 });

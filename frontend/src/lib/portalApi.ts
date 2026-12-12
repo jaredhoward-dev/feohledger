@@ -58,8 +58,9 @@ export function hasPortalToken(): boolean {
 
 /** The bounce to `/portal/login`: client-side, once per ended session, never
  *  once the page is `/portal/login` itself — the employee client's mechanism
- *  (`api/signInBounce.ts`, decisions §782, §783). */
-const bounceToPortalLogin = createSignInBounce('/portal/login');
+ *  (`api/signInBounce.ts`, decisions §782, §783). Also the portal session
+ *  keeper's own expiry (`portalSessionKeeper.svelte.ts`, §785). */
+export const bounceToPortalLogin = createSignInBounce('/portal/login');
 
 /**
  * The requests that sign a supplier in: the password POST and its MFA steps.
