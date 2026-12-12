@@ -670,7 +670,9 @@ workspace's pushes whichever workspace the phone was signed in to. Still a
 **separate column** from `notification_prefs`: a device token is per-device
 registration state that rotates and gets replaced, not a per-event delivery
 preference, and the two have unrelated shapes. Shape:
-`{"ios": {"token": "...", "updated_at": "<iso8601>"}, "android": {...}}`.
+`{"ios": {"token": "...", "updated_at": "<iso8601>", "jti": "<session>"}, "android": {...}}`.
+`jti` is the session that registered the device (decisions §806); see
+§ A registration lives only as long as its session, below.
 
 **Unregistering**: `DELETE /api/notifications/device-token?platform=…` removes
 the caller's registration for that platform from the current membership. The
@@ -686,25 +688,40 @@ a phone nobody was signed in on. So `POST /api/auth/logout` takes an optional
 body `{"device": {"token": "...", "platform": "ios"|"android"}}`, the
 registration of the device signing out, and removes it from the membership
 the session's own token names (`mid`), after the session is ended. It is a
-compare-and-swap on the device id (`drop_stale_device_token`): a membership
-holds one device per platform and does not record which session registered
-it, so the id is what tells this phone from another phone of the same person
-that registered since, and the other phone keeps its registration. A platform
-with no id removes nothing. The body can never refuse a sign-out: missing,
-malformed or oversized, it is a sign-out that names no device. The id travels
-in the body, as it does on `POST`, never in the URL.
+compare-and-swap on the device id (`drop_stale_device_token`), so another
+phone of the same person that registered since keeps its registration. The
+body can never refuse a sign-out: missing, malformed or oversized, it is a
+sign-out that names no device. The id travels in the body, as it does on
+`POST`, never in the URL.
 
-What still leaves a registration behind: a session that **expires**, and one
-that is **revoked** from elsewhere (the session list, an admin force-logout,
-a password change). Nothing links a registration to the session that made
-it, so ending a session by any path other than its own sign-out cannot find
-its device. The phone's own sign-out on a refused token covers the revoked
-case when it sends `device` (the route accepts a revoked token for this,
-and writes no `auth.logout` row for it: the session had already ended, so
-the replay signs nothing out, decisions §786).
-Such a leftover lasts only until the phone registers again, anywhere (next
-paragraph); what remains open is a phone that never registers again, tracked
-in `docs/followups.md`.
+**The sign-out also matches on the session** (decisions §806): every entry
+of that membership that the signing-out session registered (its `jti`) is
+removed whatever the body says, so a sign-out with no body, or with a bare
+platform, still takes its own registration and nothing registered by another
+session (`notification_dispatch.drop_session_devices`). The named device
+remains for an entry registered before the session was recorded.
+
+**A registration lives only as long as its session** (decisions §806). The
+dispatcher sends a push only while the session that registered the device is
+live (`session_management.session_is_live`: tracked, not blocklisted, before
+its recorded token expiry and its absolute deadline), and otherwise drops the
+entry, compare-and-swap on both the id and the session, instead of sending.
+That covers every way a session ends, including the ones nothing on the
+phone hears about: an idle or absolute **expiry**, an admin force-logout,
+`revoke-others`, a password change, a role change, an eviction past the
+session cap, and a sign-out made offline. The revoke paths themselves do not
+touch `memberships`: the check at send time is the one place every ending
+shows, an expiry has no event to hook, and a revocation runs inside requests
+that may already hold the membership row. A device id of an ended session
+therefore stays on the row until the member's next notice, the phone's next
+registration, or a sign-out, and is never sent to. A session store that
+cannot be read sends nothing that time and drops nothing. **An entry with no
+`jti`** (registered before §806) counts as ended and is dropped at its first
+notice: push was never on in production before the stamp, and the app
+registers again on every sign-in. **The product consequence:** the phone
+locks one idle window after its last foreground request (§779), and its
+notices stop then too, until it is signed in again; a push reaches a phone
+whose session is still live, not a signed-out one.
 
 **One device, one membership at a time** (decisions §755). A
 registration removes the same `(platform, token)` from every OTHER

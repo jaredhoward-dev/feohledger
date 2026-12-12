@@ -452,7 +452,7 @@ the lost race; `tests/test_migration_0138_email_lower_unique.py` the migration.
 
 `POST /api/auth/logout` — revokes the current token by adding its `jti` (unique token ID) to a Redis blocklist. The blocklist entry expires automatically when the token would have expired, so Redis doesn't accumulate stale entries.
 
-The body is optional. A phone sends `{"device": {"token", "platform"}}`, its own push registration, and the workspace it signs out of stops pushing to it in the same request: removed from the membership the token names, only if that device id is still the one stored, so another phone of the same person keeps its own. Nothing in the body can refuse the sign-out; one the route cannot read names no device (`api/auth._signed_out_device`, [decisions.md](decisions.md) §751, `backend/docs/notifications.md` § Push device tokens). Tests: `backend/tests/test_logout_push_device.py`.
+The body is optional. A phone sends `{"device": {"token", "platform"}}`, its own push registration, and the workspace it signs out of stops pushing to it in the same request: removed from the membership the token names, only if that device id is still the one stored, so another phone of the same person keeps its own. Nothing in the body can refuse the sign-out; one the route cannot read names no device (`api/auth._signed_out_device`, [decisions.md](decisions.md) §751, `backend/docs/notifications.md` § Push device tokens). Every registration also records the session that made it, so the sign-out removes this session's own registrations with or without a body, and nothing another session registered (§806). Tests: `backend/tests/test_logout_push_device.py`.
 
 ### Current user endpoint
 
@@ -850,6 +850,10 @@ four paths now share one `_set_password` helper so a fifth cannot diverge.
 ### Logout
 
 `POST /api/auth/logout` now both blocklists the current JTI **and** drops it from the tracking set (via `end_session`). A user who logs out gains a free slot under the concurrent-session cap for their next login.
+
+### A push registration ends with its session
+
+A phone's push registration (`memberships.device_tokens`) records the JTI of the session that registered it, and the notification dispatcher pushes to it only while `session_management.session_is_live` says that session is still tracked, unblocklisted and inside its recorded expiry and absolute deadline; otherwise it drops the entry instead of sending (decisions §806). So every ending in this section stops a workspace's pushes to the phone: logout, the concurrent-session eviction, forced logout on a role change, an admin's force-logout, "sign out everywhere else", a password change, and an idle or absolute expiry. None of those paths writes to `memberships`; the check at send time is the one place they all show. `backend/docs/notifications.md` § Push device tokens.
 
 ### Session renewal — idle timeout under an absolute limit
 

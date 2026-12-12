@@ -31,6 +31,7 @@ from app.redis import (
     get_active_sessions_with_scores,
     get_session_issued_at,
     get_session_meta,
+    is_token_blocked,
     refresh_session,
     revoke_all_sessions,
     revoke_session,
@@ -441,6 +442,32 @@ async def session_method(user_id: uuid.UUID, jti: str | None) -> str | None:
     if not jti or await get_session_issued_at(user_id, jti) is None:
         return None
     return _decode_meta((await get_session_meta(user_id)).get(jti)).get("method")
+
+
+async def session_is_live(user_id: uuid.UUID, jti: str | None) -> bool:
+    """Whether ``jti`` is a session of this account that still authenticates:
+    tracked, not blocklisted, and before both its recorded token expiry
+    (moved by each renewal) and its absolute deadline.
+
+    For a record that outlives the session it was made in, such as a push
+    registration (decisions §806): every way a session ends lands here as one
+    of those four. A sign-out, an eviction and every revocation (admin
+    force-logout, `revoke-others`, a password change, a role change) untrack
+    and blocklist the JTI; an idle or absolute expiry passes the recorded
+    deadline, and nothing renews a session after that (§681, §779). ``None``
+    is never live.
+    """
+    if not jti:
+        return False
+    issued_at = await get_session_issued_at(user_id, jti)
+    if issued_at is None or await is_token_blocked(jti):
+        return False
+    detail = _decode_meta((await get_session_meta(user_id)).get(jti))
+    ends = min(
+        _expires_at(detail, issued_at, _access_token_ttl_seconds()),
+        _deadline(detail, issued_at),
+    )
+    return time.time() < ends
 
 
 @dataclass(frozen=True)

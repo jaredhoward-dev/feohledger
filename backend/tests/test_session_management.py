@@ -767,3 +767,62 @@ def test_revoke_user_sessions_clears_metadata(fake_redis):
 
     assert f"session_meta:{user_id}" not in fake_redis.hashes
     assert f"active_jtis:{user_id}" not in fake_redis.zsets
+
+
+# ---------------------------------------------------------------------------
+# session_is_live — what a push registration is checked against (§806)
+# ---------------------------------------------------------------------------
+
+
+def test_session_is_live_until_any_ending(fake_redis, monkeypatch):
+    """Live while tracked, unblocklisted and before its recorded expiry;
+    every way a session ends reads as not live."""
+    from app.services import session_management as sm
+
+    user_id = uuid.uuid4()
+    org = uuid.uuid4()
+
+    def _new() -> str:
+        jti = str(uuid.uuid4())
+        asyncio.run(sm.register_session(user_id, jti, organization_id=org))
+        return jti
+
+    live = _new()
+    assert asyncio.run(sm.session_is_live(user_id, live)) is True
+    assert asyncio.run(sm.session_is_live(user_id, None)) is False
+    assert asyncio.run(sm.session_is_live(user_id, "never-issued")) is False
+    # Another account's session is not this account's.
+    assert asyncio.run(sm.session_is_live(uuid.uuid4(), live)) is False
+
+    signed_out = _new()
+    asyncio.run(sm.end_session(user_id, signed_out, 1800))
+    assert asyncio.run(sm.session_is_live(user_id, signed_out)) is False
+
+    revoked = _new()
+    assert asyncio.run(sm.revoke_one_session(user_id, revoked)) is True
+    assert asyncio.run(sm.session_is_live(user_id, revoked)) is False
+
+    # Blocklisted but still tracked (a revocation racing the untrack).
+    blocked = _new()
+    fake_redis.strings[f"token:blocked:{blocked}"] = "1"
+    assert asyncio.run(sm.session_is_live(user_id, blocked)) is False
+
+    # Expired on its own: still in the set, past its recorded token expiry.
+    later = time.time() + sm._access_token_ttl_seconds() + 5
+    monkeypatch.setattr(sm.time, "time", lambda: later)
+    assert asyncio.run(sm.session_is_live(user_id, live)) is False
+
+
+def test_revoke_others_and_revoke_all_end_liveness(fake_redis):
+    from app.services import session_management as sm
+
+    user_id = uuid.uuid4()
+    org = uuid.uuid4()
+    keep, other = str(uuid.uuid4()), str(uuid.uuid4())
+    for jti in (keep, other):
+        asyncio.run(sm.register_session(user_id, jti, organization_id=org))
+    asyncio.run(sm.revoke_other_sessions(user_id, keep, org))
+    assert asyncio.run(sm.session_is_live(user_id, keep)) is True
+    assert asyncio.run(sm.session_is_live(user_id, other)) is False
+    asyncio.run(sm.revoke_user_sessions(user_id))
+    assert asyncio.run(sm.session_is_live(user_id, keep)) is False

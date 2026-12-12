@@ -2865,8 +2865,7 @@ async def logout(request: Request, authorization: str = Header()):
     # a body that stalls, or anything else about the registration, can neither
     # delay nor undo the sign-out.
     device = await _signed_out_device(request)
-    if device is not None:
-        await _unregister_signed_out_device(payload, device)
+    await _unregister_signed_out_device(payload, device)
 
 
 #: The most bytes of a sign-out body that are read. A push device id is at
@@ -2903,16 +2902,21 @@ async def _signed_out_device(request: Request):
 
 
 async def _unregister_signed_out_device(payload: dict, device) -> None:
-    """Remove ``device`` from the membership this session acted through, if it
-    is still the registration stored there.
+    """Remove the push registrations this session made in the membership it
+    acted through (decisions §806), and ``device`` too when the phone names
+    one and it is still the registration stored there.
+
+    Matching on the session needs no body: every registration records the
+    session that made it, so a sign-out removes its own whatever the phone
+    sent. The named device stays for an entry registered before the session
+    was recorded.
 
     Which membership is the token's own claim (`mid`), never anything the
     request says, so a sign-out reaches only the workspace it signs out of.
-    Compare-and-swap on the device id (`drop_stale_device_token`): a
-    membership stores one device per platform and does not record which
-    session registered it, so the id is the only thing that tells this phone
-    from another phone of the same person that registered since. The other
-    phone's registration is a different id and is left alone.
+    The named device is removed by compare-and-swap on its id
+    (`drop_stale_device_token`), so another phone of the same person that
+    registered since keeps its registration; the session match removes only
+    entries this session made.
 
     Only a session's own access token counts. A second-factor challenge
     carries `mid` too and is issued on the password alone, before the sign-in
@@ -2922,7 +2926,7 @@ async def _unregister_signed_out_device(payload: dict, device) -> None:
     is already ended, and a failure here costs one registration that the next
     one replaces.
     """
-    from app.services.notification_dispatch import drop_stale_device_token
+    from app.services.notification_dispatch import drop_session_devices, drop_stale_device_token
 
     if payload.get("typ") != "user":
         return
@@ -2931,7 +2935,11 @@ async def _unregister_signed_out_device(payload: dict, device) -> None:
     except (KeyError, ValueError):
         return
     try:
-        await drop_stale_device_token(membership_id, device.platform, device.token)
+        jti = payload.get("jti")
+        if isinstance(jti, str) and jti:
+            await drop_session_devices(membership_id, jti)
+        if device is not None:
+            await drop_stale_device_token(membership_id, device.platform, device.token)
     except Exception as exc:  # noqa: BLE001 -- never fail a sign-out
         # Class name only: the device id must not reach the log.
         logger.warning("logout: unregistering the push device failed err=%s", type(exc).__name__)

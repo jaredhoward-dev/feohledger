@@ -267,6 +267,9 @@ async def register_device_token(
     or changed hands without a clean sign-out stops receiving the previous
     workspace's notices the moment it registers anywhere.
 
+    The entry records the registering session's JTI (decisions §806); the
+    dispatcher pushes to it only while that session is live.
+
     Upsert semantics: a membership has at most one stored token per platform.
     FCM tokens rotate (app reinstall, OS-level refresh), so a fresh
     registration REPLACES whatever was stored for that platform rather than
@@ -285,7 +288,16 @@ async def register_device_token(
         ctrl_db, platform=body.platform, token=body.token, membership_ids=elsewhere
     )
     tokens = dict(target.device_tokens or {})
-    tokens[body.platform] = {"token": body.token, "updated_at": now.isoformat()}
+    # The registering session rides on the entry (decisions §806): the
+    # dispatcher sends to it only while that session is live, and drops it
+    # once the session has ended however it ended, so a phone whose session
+    # expired or was revoked elsewhere stops receiving this workspace's
+    # notices even if it never makes another request.
+    tokens[body.platform] = {
+        "token": body.token,
+        "updated_at": now.isoformat(),
+        "jti": getattr(user, "session_jti", None),
+    }
     target.device_tokens = tokens
     await ctrl_db.commit()
 

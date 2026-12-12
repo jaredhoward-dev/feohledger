@@ -14,7 +14,9 @@ gets them in B.
    phone FOR THEIR MEMBERSHIP IN THAT WORKSPACE (``memberships.device_tokens``,
    decisions §725), one short push per device through the configured push
    adapter (``mock`` by default). Post-commit, like email. A phone signed in
-   to another workspace is not registered here and gets nothing.
+   to another workspace is not registered here and gets nothing, and a
+   registration whose registering session has ended (expired, revoked,
+   signed out) is dropped instead of sent to (decisions §806).
 
 **The outbound legs run POST-COMMIT.** Everything that talks to a third party —
 every email, and the single Slack/Teams post — is queued onto the caller's
@@ -394,9 +396,10 @@ async def notify_event(
     # caller's commit); the outbound sends are collected and handed to
     # `post_commit` instead of awaited here.
     email_targets: list[tuple[uuid.UUID, str, str | None]] = []
-    #: (membership id, platform, device token, locale) — one per device
-    #: registered for the recipient's membership in THIS workspace.
-    push_targets: list[tuple[uuid.UUID, str, str, str | None]] = []
+    #: (membership id, platform, device token, locale, account id, registering
+    #: session's JTI) — one per device registered for the recipient's
+    #: membership in THIS workspace.
+    push_targets: list[tuple[uuid.UUID, str, str, str | None, uuid.UUID, str | None]] = []
     #: Recipients something was actioned for — see this function's docstring.
     notified = 0
 
@@ -435,10 +438,19 @@ async def notify_event(
         # in-app preference rather than adding a fourth switch per event.
         if channels["in_app"]:
             for platform, registration in devices.items():
-                token = registration.get("token") if isinstance(registration, dict) else None
+                if not isinstance(registration, dict):
+                    continue
+                token = registration.get("token")
                 if token and membership_id is not None:
                     push_targets.append(
-                        (membership_id, platform, token, getattr(user, "locale", None))
+                        (
+                            membership_id,
+                            platform,
+                            token,
+                            getattr(user, "locale", None),
+                            recipient_id,
+                            registration.get("jti"),
+                        )
                     )
 
         if channels["in_app"] or (channels["email"] and getattr(user, "email", None)):
@@ -571,7 +583,23 @@ async def notify_event(
         # (the bell's line), plus opaque ids for the tap to open the screen.
         # Last, so a slow push service delays neither the emails nor the chat
         # post queued in this same job.
-        for push_membership_id, platform, token, recipient_locale in push_targets:
+        for (
+            push_membership_id,
+            platform,
+            token,
+            recipient_locale,
+            recipient_id,
+            session_jti,
+        ) in push_targets:
+            # Only to a phone whose registering session is still live
+            # (decisions §806): an ended one is dropped, not sent to.
+            state = await _push_session_state(recipient_id, session_jti)
+            if state != "live":
+                if state == "ended":
+                    await drop_ended_session_device(
+                        push_membership_id, platform, token, session_jti
+                    )
+                continue
             push_title = final_rendered.title
             if invoice_ctx is not None and recipient_locale:
                 try:
@@ -683,6 +711,108 @@ async def _send_push_best_effort(
         return
     if result.stale:
         await drop_stale_device_token(membership_id, platform, token)
+
+
+async def _push_session_state(user_id: uuid.UUID, jti: str | None) -> str:
+    """``"live"``, ``"ended"`` or ``"unknown"``: the state of the session that
+    registered a push device (decisions §806).
+
+    An entry with no session recorded (registered before §806) is
+    ``"ended"``: push was never switched on in production before the stamp
+    existed, so only development and test rows lack one, and the app
+    registers again at its next sign-in or launch. A session store that
+    cannot be read is ``"unknown"``: nothing is sent this time and nothing is
+    dropped, so the device is not lost to a transient error.
+    """
+    from app.services.session_management import session_is_live
+
+    if not jti:
+        return "ended"
+    try:
+        return "live" if await session_is_live(user_id, jti) else "ended"
+    except Exception as exc:  # noqa: BLE001 — never break dispatch on the session store
+        logger.warning("notify_event: push session check failed err=%s", type(exc).__name__)
+        return "unknown"
+
+
+async def drop_ended_session_device(
+    membership_id: uuid.UUID, platform: str, token: str, jti: str | None
+) -> None:
+    """Remove ``platform``'s device from ONE membership if it is still
+    ``token`` registered by session ``jti`` (``None``: registered with no
+    session recorded).
+
+    Compare-and-swap on both: a phone that registered again since, under a
+    new session or with a new id, keeps that registration. Best-effort.
+    """
+    from app.database import control_session_factory
+    from app.models.membership import Membership
+
+    try:
+        async with control_session_factory() as ctrl_db:
+            membership = (
+                await ctrl_db.execute(
+                    select(Membership).where(Membership.id == membership_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+            if membership is None:
+                return
+            tokens = dict(membership.device_tokens or {})
+            current = tokens.get(platform)
+            if (
+                not isinstance(current, dict)
+                or current.get("token") != token
+                or current.get("jti") != jti
+            ):
+                return
+            tokens.pop(platform)
+            membership.device_tokens = tokens
+            await ctrl_db.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "notify_event: dropping an ended session's push device failed err=%s",
+            type(exc).__name__,
+        )
+
+
+async def drop_session_devices(membership_id: uuid.UUID, jti: str) -> None:
+    """Remove every device of ONE membership that session ``jti`` registered.
+
+    The sign-out's match on the session (decisions §806): the phone need not
+    name its device for the workspace it signs out of to stop pushing to it.
+    A registration made by another session (another phone of the same
+    person, or this phone signed straight back in) is left alone.
+    Best-effort.
+    """
+    from app.database import control_session_factory
+    from app.models.membership import Membership
+
+    if not jti:
+        return
+    try:
+        async with control_session_factory() as ctrl_db:
+            membership = (
+                await ctrl_db.execute(
+                    select(Membership).where(Membership.id == membership_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+            if membership is None:
+                return
+            tokens = dict(membership.device_tokens or {})
+            kept = {
+                platform: entry
+                for platform, entry in tokens.items()
+                if not (isinstance(entry, dict) and entry.get("jti") == jti)
+            }
+            if kept == tokens:
+                return
+            membership.device_tokens = kept
+            await ctrl_db.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "notify_event: dropping a signed-out session's push devices failed err=%s",
+            type(exc).__name__,
+        )
 
 
 async def drop_stale_device_token(membership_id: uuid.UUID, platform: str, token: str) -> None:
