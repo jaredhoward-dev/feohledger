@@ -815,8 +815,6 @@ production, were fixed in #856 (decisions §710).
       log. **Trigger:** the first red `bundle-budget` run, or before the next
       feature that adds more than a few strings.
 
-### Surfaced by the help-audit defects (2026-12-09, decisions §712–§714)
-
 ### Surfaced by the #839 final verification (2026-12-08, decisions §703)
 
 - [ ] **(c) Nothing proves the owner a partner names is the client.** A
