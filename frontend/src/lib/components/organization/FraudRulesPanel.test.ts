@@ -1,4 +1,5 @@
 import { render } from 'svelte/server';
+import { stripMarkupComments } from '#lib/testing/markupComments.ts';
 import { beforeAll, describe, expect, it, vi } from 'vitest';
 
 // The i18n store reads `$app/env`, which has no module outside SvelteKit;
@@ -72,8 +73,7 @@ function html(r: FraudRules): string {
 }
 
 function normalize(body: string): string {
-	return body
-		.replace(/<!--[\s\S]*?-->/g, '')
+	return stripMarkupComments(body)
 		.replace(/\s+class="svelte-[\w-]+"/g, '')
 		.replace(/ svelte-[\w-]+/g, '');
 }

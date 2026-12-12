@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { stripMarkupComments } from '#lib/testing/markupComments.ts';
 
 /**
  * Source-scan ratchet: every page that completes a sign-in opens the app
@@ -28,21 +29,9 @@ const SIGN_IN_PAGES = import.meta.glob(
 ) as Record<string, string>;
 
 /** Code only: `//` line comments and `<!-- -->` markup comments dropped, so
- *  prose about `goto` is not a hit. Markup comments are cut by position, not
- *  by a single regex pass, so removing one can never splice a new `<!--`
- *  together from what surrounds it. */
+ *  prose about `goto` is not a hit (`stripMarkupComments`). */
 function code(src: string): string {
-	let out = '';
-	let at = 0;
-	for (;;) {
-		const open = src.indexOf('<!--', at);
-		if (open === -1) break;
-		const close = src.indexOf('-->', open + 4);
-		out += src.slice(at, open);
-		at = close === -1 ? src.length : close + 3;
-	}
-	out += src.slice(at);
-	return out.replace(/^\s*\/\/.*$/gm, '').replace(/^\s*\*.*$/gm, '');
+	return stripMarkupComments(src).replace(/^\s*\/\/.*$/gm, '').replace(/^\s*\*.*$/gm, '');
 }
 
 /** The argument openings a sign-in page's own `goto` may have: steps within
