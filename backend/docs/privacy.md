@@ -107,7 +107,9 @@ records). Per subject type:
   `vendor_change_requests` (the bank / tax-ID / contact-email changes they
   staged: type, status, the proposed value with bank details **always
   masked** and a proposed email in full — it is their own submission —, the
-  reviewer's note and dates — not the reviewer's id), and `documents`. The
+  `supplier_message` the reviewer wrote to them and the dates — not the
+  reviewer's id, and not the internal `review_note`, see § Internal
+  fraud-control notes), and `documents`. The
   profile carries `locale` beside `notification_prefs`.
 - **vendor_contact** — `vendor` (name, code, email, phone, address, tax_id,
   **masked** bank_details + beneficial_owner_data, `banking_disclosure`), a
@@ -125,7 +127,8 @@ records). Per subject type:
   payment-block and risk state (`kyc_status`, `screening_status`,
   `payments_blocked*`, `risk_score` / `risk_level` / `risk_factors`, and their
   dates); who verified (`verified_by`, `kyc_verified_by`) names an employee
-  and is left out.
+  and is left out, and `payments_blocked_reason` is withheld (§ Internal
+  fraud-control notes).
 
 #### What the export does not contain, and why
 
@@ -139,6 +142,41 @@ about suppliers and amounts, and their other fields describe other people
 verifier) out of a supplier's bundle, and keeps a screening provider's payload
 — which describes the listed party a name was matched against — out of
 both.
+
+#### Internal fraud-control notes
+
+Two free-text fields in a supplier's bundle are AP's own control notes about
+the supplier: a change request's `review_note` (why a reviewer approved or
+rejected a payee bank, tax-ID or contact-email change; its placeholder is
+"verified by phone callback") and the vendor's `payments_blocked_reason` (why
+AP stopped paying them). Both are withheld from the `vendor_user` and
+`vendor_contact` bundles, inline and streamed. The field stays in the bundle:
+it is `null` when nothing was written and otherwise carries
+`privacy_export.FRAUD_CONTROL_NOTE_WITHHELD`, so the bundle says that a note
+exists and on what basis it is held back. Everything else about the control is
+disclosed: the request's type, status, proposed value and dates, the message
+the reviewer wrote *to* the supplier (`supplier_message`), and the block itself
+with its date.
+
+The basis is the prevention and detection of crime, the restriction GDPR
+Art. 23(1)(d) lets Member State law place on Art. 15 (in the UK, DPA 2018
+Sch. 2 para 2), not Art. 15(4): a note about the supplier is the supplier's
+personal data, so redacting other people's names from it would still hand the
+reasoning over. These notes exist to stop payment fraud, and the person
+asking may be whoever staged the bank change. Telling them which check they
+failed is exactly what §671 keeps out of the portal and the outcome email.
+The restriction is not blanket in law, so the marker is there for the
+controller: a customer that decides a particular note can be released reads it
+in the app (the vendor's change-request history and the vendor record) and
+discloses it with its answer. The product never makes that call for it.
+
+A sanctions adjudication's `reason` and `revoke_reason` are not in this class
+and stay exported. They record why a screening match was cleared or re-held,
+and the screen's result and matched list are already in the bundle, so the
+reason tells the supplier nothing a fraudster could use. A sanctions block's
+own `payments_blocked_reason` is withheld with the manual one, since the two
+share the column; it only names the list, which `sanctions_checks` carries.
+Reasoning: `docs/decisions.md` §794.
 
 Beside `data`, the response carries **`record_counts`**: a typed
 `{section: count}` map over the sections a subject type has, from
