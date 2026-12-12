@@ -5092,9 +5092,9 @@
   "@notificationEventPaymentRunCfoApproved": {
     "description": "Notification event label: a CFO signed off the reader's payment run."
   },
-  "adminUsersRolesRequired": "Choose at least one role for the new user.",
+  "adminUsersRolesRequired": "Choose at least one role.",
   "@adminUsersRolesRequired": {
-    "description": "Create-user form: shown under the role checkboxes until one is chosen (Create stays disabled), and the localized `user_roles_required` refusal."
+    "description": "Create-user form and edit-roles sheet: shown under the role checkboxes while none is ticked (Create / Apply stays disabled), and the localized `user_roles_required` refusal (invite or role edit)."
   },
   "stepUpTitle": "Confirm it’s you",
   "@stepUpTitle": {

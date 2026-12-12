@@ -423,7 +423,7 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   credential is ever shown, decisions §283 — then the list refreshes; Create
   stays disabled, with "Choose at least one role" under the checkboxes, until a
   role is picked, since the server refuses a role-less invite with
-  `user_roles_required`, decisions §677), edit a user's roles (system roles only —
+  `user_roles_required`, decisions §677), edit a user's roles (Apply is disabled, with the same line, while no role is ticked: the server refuses a role edit that leaves none with the same code; system roles only —
   the mobile role editor offers only the four SYSTEM roles — custom roles are created and granted on the web (`/admin?tab=roles`). Custom roles DO confer access: effective permissions are the union over a user's roles, custom ones via the `roles.permissions` JSONB column (migration 0062) — see `backend/app/api/permissions.py`), activate/deactivate, and **delete a
   user** (an armed/confirmed destructive action in the per-user sheet →
   `DELETE /api/admin/users/{id}`; self-delete is disabled client-side and the

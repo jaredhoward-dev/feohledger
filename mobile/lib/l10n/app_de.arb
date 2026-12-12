@@ -1236,7 +1236,7 @@
   "payRunHeldSuffix": " • {count, plural, one {{count} zur Compliance-Prüfung zurückgehalten} other {{count} zur Compliance-Prüfung zurückgehalten}}",
   "notificationEventPaymentRunAwaitingCfo": "Zahlungslauf wartet auf CFO-Freigabe",
   "notificationEventPaymentRunCfoApproved": "CFO hat Ihren Zahlungslauf freigegeben",
-  "adminUsersRolesRequired": "Wählen Sie mindestens eine Rolle für den neuen Benutzer.",
+  "adminUsersRolesRequired": "Wählen Sie mindestens eine Rolle.",
   "stepUpTitle": "Bestätigen Sie Ihre Identität",
   "stepUpCodeLabel": "Authenticator-Code",
   "stepUpConfirm": "Bestätigen",

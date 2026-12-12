@@ -461,6 +461,23 @@ async def test_a_pending_invitation_is_managed_like_its_row(realdb, monkeypatch,
     assert sorted(r.name for r in in_a.roles) == ["ap_manager"]
 
 
+async def test_a_pending_invitation_cannot_be_left_with_no_role(
+    realdb, monkeypatch, links, cleanup
+):
+    """An invitation's roles are edited under the account's rule: removing
+    every one is the same coded 422, and the invited roles stand."""
+    capture_outbox(monkeypatch)
+    resp = await _invite(realdb, roles=["ap_clerk"])
+    row_id = resp.json()["id"]
+    async with realdb.client(key="a", role="admin") as c:
+        refused = await c.patch(f"/api/admin/users/{row_id}", json={"role_names": []})
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"]["code"] == "user_roles_required"
+        roster = (await c.get("/api/admin/users", params={"page_size": 100})).json()
+    row = {r["id"]: r for r in roster["items"]}[row_id]
+    assert [r["name"] for r in row["roles"]] == ["ap_clerk"]
+
+
 async def test_changing_a_pending_invitations_address_behaves_as_a_rename(
     realdb, monkeypatch, links, cleanup
 ):

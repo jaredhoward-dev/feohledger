@@ -5510,8 +5510,7 @@ class AppLocalizationsPt extends AppLocalizations {
       'O CFO aprovou seu lote de pagamentos';
 
   @override
-  String get adminUsersRolesRequired =>
-      'Escolha pelo menos uma função para o novo usuário.';
+  String get adminUsersRolesRequired => 'Escolha pelo menos uma função.';
 
   @override
   String get stepUpTitle => 'Confirme que é você';
@@ -11373,8 +11372,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
       'O CFO aprovou seu lote de pagamentos';
 
   @override
-  String get adminUsersRolesRequired =>
-      'Escolha pelo menos uma função para o novo usuário.';
+  String get adminUsersRolesRequired => 'Escolha pelo menos uma função.';
 
   @override
   String get stepUpTitle => 'Confirme que é você';

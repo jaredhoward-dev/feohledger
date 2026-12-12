@@ -710,6 +710,41 @@ async def test_admin_create_user_refuses_an_invite_with_no_role(realdb, body_rol
 
 
 @pytest.mark.asyncio
+async def test_admin_create_user_refuses_role_names_that_are_no_role(realdb):
+    """Names that resolve to none of this workspace's roles grant no role:
+    refused like an empty list, not created role-less."""
+    from app.models.user import User
+
+    email = f"no-role-{uuid.uuid4().hex[:8]}@acme.test"
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post(
+            "/api/admin/users",
+            json={"email": email, "full_name": "No Role", "role_names": ["no_such_role"]},
+        )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "user_roles_required"
+    async with realdb.control_sessionmaker()() as s:
+        found = (await s.execute(select(User).where(User.email == email))).scalar_one_or_none()
+    assert found is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role_names", [[], ["no_such_role"]])
+async def test_admin_update_user_refuses_removing_every_role(realdb, role_names):
+    """The edit is held to the invite's rule: a member left with no role
+    signs in to a workspace where every page refuses them. Coded 422, and
+    the roles they held are untouched."""
+    target_id = realdb.info("a").users["ap_clerk"]
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.patch(f"/api/admin/users/{target_id}", json={"role_names": role_names})
+        assert resp.status_code == 422, resp.text
+        assert resp.json()["detail"]["code"] == "user_roles_required"
+        roster = (await c.get("/api/admin/users", params={"page_size": 100})).json()
+    row = next(u for u in roster["items"] if u["id"] == str(target_id))
+    assert [r["name"] for r in row["roles"]] == ["ap_clerk"]
+
+
+@pytest.mark.asyncio
 async def test_admin_create_user_audits_role_names(realdb):
     # Control-plane Users aren't truncated between tests (only tenant tables
     # are) — a unique email avoids colliding with a leftover row from a prior
@@ -1364,7 +1399,7 @@ async def test_sole_admin_cannot_self_demote(realdb):
     info = realdb.info("a")
     admin_id = info.users["admin"]
     async with realdb.client(key="a", role="admin") as c:
-        resp = await c.patch(f"/api/admin/users/{admin_id}", json={"role_names": []})
+        resp = await c.patch(f"/api/admin/users/{admin_id}", json={"role_names": ["ap_clerk"]})
         assert resp.status_code == 409, resp.text
         assert "last active admin" in resp.json()["detail"].lower()
 
@@ -1416,9 +1451,11 @@ async def test_admin_can_self_demote_when_another_active_admin_exists(realdb, se
             "Authorization": f"Bearer {create_access_token(uuid.UUID(second_id), info.org_id)}"
         }
         try:
-            demote = await c.patch(f"/api/admin/users/{admin_id}", json={"role_names": []})
+            demote = await c.patch(
+                f"/api/admin/users/{admin_id}", json={"role_names": ["ap_clerk"]}
+            )
             assert demote.status_code == 200, demote.text
-            assert demote.json()["roles"] == []
+            assert [r["name"] for r in demote.json()["roles"]] == ["ap_clerk"]
         finally:
             # Restore the seeded admin's role (via the second admin — the
             # original's token no longer clears an admin-gated route) so

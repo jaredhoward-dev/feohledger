@@ -1236,7 +1236,7 @@
   "payRunHeldSuffix": " • {count, plural, one {{count} retenido para revisión de cumplimiento} other {{count} retenidos para revisión de cumplimiento}}",
   "notificationEventPaymentRunAwaitingCfo": "Lote de pago pendiente de aprobación del director financiero",
   "notificationEventPaymentRunCfoApproved": "El director financiero aprobó su lote de pago",
-  "adminUsersRolesRequired": "Elija al menos un rol para el nuevo usuario.",
+  "adminUsersRolesRequired": "Elija al menos un rol.",
   "stepUpTitle": "Confirme que es usted",
   "stepUpCodeLabel": "Código de autenticación",
   "stepUpConfirm": "Confirmar",

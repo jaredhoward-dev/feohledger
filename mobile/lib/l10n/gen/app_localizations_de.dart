@@ -5519,8 +5519,7 @@ class AppLocalizationsDe extends AppLocalizations {
       'CFO hat Ihren Zahlungslauf freigegeben';
 
   @override
-  String get adminUsersRolesRequired =>
-      'Wählen Sie mindestens eine Rolle für den neuen Benutzer.';
+  String get adminUsersRolesRequired => 'Wählen Sie mindestens eine Rolle.';
 
   @override
   String get stepUpTitle => 'Bestätigen Sie Ihre Identität';
