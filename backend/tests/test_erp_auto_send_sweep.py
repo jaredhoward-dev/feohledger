@@ -881,12 +881,16 @@ async def test_two_replicas_re_driving_one_push_dispatch_it_once(realdb, redrive
     assert sweep.REDRIVE_CLAIMED_AT_KEY in await _state(realdb, inv_id)
 
 
-async def test_a_claim_inside_its_lease_is_left_alone(realdb, redriven):
+@pytest.mark.parametrize("age", [timedelta(minutes=1), timedelta(minutes=9)])
+async def test_a_claim_of_this_push_is_left_alone(realdb, redriven, age):
+    """However old, inside the lookback: a dispatch can take long to reach its
+    first attempt stamp (the export gate, ERP reference lookups), so no
+    shorter lease could tell a slow dispatch from a dead one (§804)."""
     await _write_erp(realdb, LIVE_ERP)
     inv_id = await _seed_stranded(
         realdb,
         started_at=_ago(minutes=10),
-        state_data={sweep.REDRIVE_CLAIMED_AT_KEY: _ago(minutes=1).isoformat()},
+        state_data={sweep.REDRIVE_CLAIMED_AT_KEY: (datetime.now(UTC) - age).isoformat()},
     )
 
     result = await sweep.run_auto_send_sweep_once()
@@ -896,16 +900,14 @@ async def test_a_claim_inside_its_lease_is_left_alone(realdb, redriven):
     assert await _status(realdb, inv_id) == InvoiceStatus.sending_to_erp
 
 
-@pytest.mark.parametrize("claim", ["lease-expired", "earlier-push"])
-async def test_a_claim_that_no_longer_holds_is_re_driven_and_re_claimed(realdb, redriven, claim):
-    """A re-drive whose dispatch died before its first attempt (no attempt
-    stamp after the claim) is re-driven once its lease has passed; a claim
-    from before this push's entry into `sending_to_erp` was an earlier push's."""
+async def test_an_earlier_push_s_claim_does_not_hold_this_one(realdb, redriven):
+    """The key is never cleared: a claim from before this push's entry into
+    `sending_to_erp` was an earlier push's. Re-driven, and claimed afresh."""
     await _write_erp(realdb, LIVE_ERP)
-    old = _ago(minutes=6) if claim == "lease-expired" else _ago(hours=2)
+    old = _ago(hours=2)
     inv_id = await _seed_stranded(
         realdb,
-        started_at=_ago(minutes=10) if claim == "lease-expired" else _ago(minutes=30),
+        started_at=_ago(minutes=30),
         state_data={sweep.REDRIVE_CLAIMED_AT_KEY: old.isoformat()},
     )
 
@@ -917,10 +919,32 @@ async def test_a_claim_that_no_longer_holds_is_re_driven_and_re_claimed(realdb, 
     assert renewed > old
 
 
+async def test_a_claimed_push_past_the_lookback_fails_not_possibly_posted(realdb, redriven):
+    """A re-drive whose dispatch died before any attempt is never re-driven
+    again; the lookback lands it at `failed` for a person, and since no attempt
+    was stamped it is not reported possibly posted."""
+    from app.services.erp import ERP_PUSH_INTERRUPTED
+
+    await _write_erp(realdb, LIVE_ERP)
+    inv_id = await _seed_stranded(
+        realdb,
+        started_at=_ago(hours=30),
+        state_data={sweep.REDRIVE_CLAIMED_AT_KEY: _ago(hours=29).isoformat()},
+    )
+
+    result = await sweep.run_auto_send_sweep_once()
+
+    assert (result.pushes_redriven, result.pushes_interrupted) == (0, 1)
+    assert redriven == []
+    (row,) = await _audit(realdb, inv_id, "invoice.erp_failed")
+    assert row.details["refusal"]["code"] == ERP_PUSH_INTERRUPTED
+    assert row.details["refusal"]["params"] == {}
+
+
 async def test_a_dispatch_that_dies_leaves_a_claim_the_next_tick_respects(realdb, monkeypatch):
     """The claim is committed before the dispatch: a dispatch that raises
-    counts as a failure, the very next tick (inside the lease) does not
-    dispatch again, and the push is still at `sending_to_erp` for recovery."""
+    counts as a failure, the next tick does not dispatch again, and the push
+    stays at `sending_to_erp` until the lookback fails it."""
     calls: list[uuid.UUID] = []
 
     async def _dies(invoice_id, org_id, actor_id, *, inline=False):

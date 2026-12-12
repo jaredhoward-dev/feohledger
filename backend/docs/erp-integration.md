@@ -2021,10 +2021,13 @@ reasoning).
   reached `adapter.post_invoice`. QuickBooks, Xero, Merge.dev and NetSuite
   dedupe that at the provider; the look-up-then-create adapters (Sage
   Intacct, Business Central, SYSPRO, Blackbaud, Sage Accounting) could book
-  two bills. A claim of this push holds for the sweep's delay; once past it
-  with still no attempt (the re-drive's dispatch died first) the push is
-  claimed and re-driven again, and the lookback still lands it at `failed` in
-  the end. A claim from before the push's entry is an earlier push's and is
+  two bills. A claim of this push holds until the lookback, with no shorter
+  lease: before its first attempt stamp a dispatch runs the export gate and
+  resolves ERP references, which can reach the ERP, so any short lease could
+  run out on a dispatch that is merely slow. A re-drive whose dispatch died
+  before any attempt is therefore never re-driven again; the lookback lands
+  it at `failed`, coded `erp_push_interrupted` and not possibly posted, for a
+  person to retry. A claim from before the push's entry is an earlier push's and is
   ignored; an unreadable one holds until the lookback. A stranded push with
   no workflow instance has nowhere to hold a claim (or an attempt stamp) and
   is failed `erp_push_interrupted` instead of re-driven. No
