@@ -300,6 +300,20 @@ written down (`backend/docs/database.md` § Migration safety checks). What no
 linter sees — a backfill or constraint the old code's writes break, a value
 the old code does not know — is the reviewer's to check.
 
+**Each migration run is bounded** (`docs/decisions.md` §795): it waits at most
+`FEOH_MIGRATION_LOCK_TIMEOUT` (default `10s`) for any lock and runs no
+statement longer than `FEOH_MIGRATION_STATEMENT_TIMEOUT` (default `30min`). A
+run that hits either rolls back whole, `migrate_all_tenants.py` still attempts
+the other tenants, and the deploy stops before the roll. A lock timeout means
+something held the table (a long transaction, a stuck job): find it, then
+deploy again. If one migration genuinely needs longer on a big tenant, run the
+step once by hand with the limit raised for that run only, then deploy again
+(the second run is a no-op):
+
+```bash
+./compose.sh run --rm -e FEOH_MIGRATION_STATEMENT_TIMEOUT=2h api sh scripts/deploy_migrate.sh
+```
+
 ### Extraction smoke
 
 After `smoke.sh`, the deploy reads a synthetic invoice through the live API's

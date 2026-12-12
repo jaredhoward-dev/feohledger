@@ -301,6 +301,26 @@ FEOH_MIGRATE_TENANT=feoh_acme alembic upgrade head
 
 When unset, Alembic targets the control-plane database.
 
+Every run, control plane and tenant (so every deploy's `deploy_migrate.sh`
+step), opens its one transaction with `SET lock_timeout` and
+`SET statement_timeout`, and sets them back after each revision
+(`app/migration_timeouts.py`, `docs/decisions.md` §795):
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `FEOH_MIGRATION_LOCK_TIMEOUT` | `10s` | Longest a migration statement waits for a lock. Short on purpose: a deploy migrates while the previous release serves, and a DDL statement queued behind a long transaction queues every later query on its table behind itself. A timed-out run rolls back whole; run it again |
+| `FEOH_MIGRATION_STATEMENT_TIMEOUT` | `30min` | Longest any one migration statement runs. Sized for the plain `CREATE INDEX` builds and backfills the revisions do; it stops only a runaway |
+
+Both take a Postgres duration: a whole number with an optional unit (`us`,
+`ms`, `s`, `min`, `h`, `d`); a bare number is milliseconds, `0` means no limit.
+Anything else is refused at boot, since the value is written into the `SET`.
+To lengthen one for a single run, set the variable on that run's command
+(`deploy/README.md` § Migrations run under the old code shows the deploy's
+step run once by hand). A revision that always needs longer calls
+`override_session_timeouts(statement_timeout="2h")` first in its `upgrade()`,
+with the reason in its docstring; it lasts for that revision only
+(`backend/docs/database.md` § Migration safety checks).
+
 ## Feature flags, adapters and background sweeps (annotated)
 
 The annotated companion to the plain Backend table above — every `FEOH_` switch

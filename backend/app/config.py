@@ -80,6 +80,19 @@ class Settings(BaseSettings):
     # (the Lambda handlers). The factory reads the same variable from the
     # environment; Settings has no env_file, so the two cannot disagree.
     database_iam_auth: bool = False
+    # The timeouts every Alembic migration session runs under, control plane
+    # and tenant (`app/migration_timeouts.py`, docs/decisions.md §795). A
+    # Postgres duration: a whole number with an optional unit (us, ms, s, min,
+    # h, d); a bare number is milliseconds and `0` means no limit. The lock wait
+    # is short because a deploy migrates while the previous release serves: a
+    # DDL statement queued behind one long transaction queues every later query
+    # on its table behind it, and a failed run rolls back whole, so a re-run is
+    # the recovery. The statement limit is long enough for the plain
+    # `CREATE INDEX` builds and backfills the revisions run (0092, 0101, 0137)
+    # at any tenant size we serve; it stops only a runaway. A revision that
+    # needs longer says so itself (`override_session_timeouts`).
+    migration_lock_timeout: str = "10s"
+    migration_statement_timeout: str = "30min"
 
     # Auth / JWT
     secret_key: str = "change-me-in-production"
@@ -1485,6 +1498,19 @@ class Settings(BaseSettings):
         if self.internal_openapi_enabled is not None:
             return self.internal_openapi_enabled
         return not self.is_deployed
+
+    @model_validator(mode="after")
+    def _validate_migration_timeouts(self) -> "Settings":
+        # Fail closed at boot: the values are written into a `SET` statement.
+        from app.migration_timeouts import validate_duration
+
+        self.migration_lock_timeout = validate_duration(
+            self.migration_lock_timeout, name="FEOH_MIGRATION_LOCK_TIMEOUT"
+        )
+        self.migration_statement_timeout = validate_duration(
+            self.migration_statement_timeout, name="FEOH_MIGRATION_STATEMENT_TIMEOUT"
+        )
+        return self
 
     @model_validator(mode="after")
     def _validate_database_iam_auth(self) -> "Settings":
