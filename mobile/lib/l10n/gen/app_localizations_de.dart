@@ -1351,6 +1351,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Eine aktive virtuelle Karte beansprucht diese Rechnung — per Karte bezahlen';
 
   @override
+  String get payQueueBlockedCardLeftByClosedPayment =>
+      'Eine aktive Karte aus einer früheren, stornierten Zahlung ist für diese Rechnung noch offen — zuerst schließen (oder abgleichen, falls belastet)';
+
+  @override
   String get payQueueBlockedErpVoidInProgress =>
       'Der Beleg wird gerade im Buchhaltungssystem storniert — warten Sie, bis die Stornierung abgeschlossen ist';
 

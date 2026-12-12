@@ -49,6 +49,7 @@ export const RETRY_SKIP_REASON_KEYS: Record<string, MessageKey> = {
 	vendor_not_active: 'paymentRuns.runDetail.retrySkip.vendorNotActive',
 	currency_unknown: 'paymentRuns.runDetail.retrySkip.currencyUnknown',
 	invoice_has_live_card: 'paymentRuns.runDetail.retrySkip.invoiceHasLiveCard',
+	card_left_by_closed_payment: 'paymentRuns.runDetail.retrySkip.cardLeftByClosedPayment',
 	needs_reconciliation: 'paymentRuns.runDetail.retrySkip.needsReconciliation',
 	invoice_has_live_payment: 'paymentRuns.runDetail.retrySkip.invoiceHasLivePayment',
 	applied_credit_mismatch: 'paymentRuns.runDetail.retrySkip.appliedCreditMismatch',

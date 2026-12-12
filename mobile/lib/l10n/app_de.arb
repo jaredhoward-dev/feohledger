@@ -332,6 +332,7 @@
   "payQueueBlockedAppliedCreditMismatch": "Eine verrechnete Gutschrift passt nicht mehr zu Lieferant oder Währung dieser Rechnung — Rechnung zuerst korrigieren",
   "payQueueBlockedFullyCredited": "Vollständig durch Gutschriften gedeckt — nichts zu zahlen",
   "payQueueBlockedLiveVirtualCard": "Eine aktive virtuelle Karte beansprucht diese Rechnung — per Karte bezahlen",
+  "payQueueBlockedCardLeftByClosedPayment": "Eine aktive Karte aus einer früheren, stornierten Zahlung ist für diese Rechnung noch offen — zuerst schließen (oder abgleichen, falls belastet)",
   "payQueueBlockedErpVoidInProgress": "Der Beleg wird gerade im Buchhaltungssystem storniert — warten Sie, bis die Stornierung abgeschlossen ist",
   "payQueueBlockedGeneric": "Ungeklärte Ausnahme blockiert die Zahlung",
   "payQueueBlockedAnnounce": "kann nicht bezahlt werden: {reason}",

@@ -449,6 +449,8 @@ async def test_spent_card_is_never_converged_onto(realdb):
 
     assert pay.status == "failed"
     assert pay.failure_reason == "card_already_charged"
+    # A converge refusal instructed nothing, so it stamps no payee.
+    assert pay.payee_recorded_at is None
     assert pay.completed_at is not None
     # No second card was minted behind the spent one.
     assert [c.provider_card_id for c in cards] == ["card_spent"]
@@ -499,6 +501,9 @@ async def test_converged_payment_is_linked_to_the_card_it_settled_against(realdb
 
     assert pay.status == "completed"
     assert card.payment_id == pay.id
+    # The converge that settles is what stamps the payee.
+    assert pay.payee_recorded_at is not None
+    assert pay.payee_vendor_id == inv.vendor_id
     # The reuse is explicit in the SOX trail, and PII-free.
     reuse = [a for a in audits if a.action == "card.reused"]
     assert len(reuse) == 1
@@ -800,6 +805,9 @@ async def test_a_run_never_converges_onto_a_card_its_voided_payment_left_open(re
     # Refused before anything moved: not booked paid on a card it does not own.
     assert pay2.status == "failed"
     assert pay2.failure_reason == "card_linked_to_other_payment"
+    # Nothing was instructed, so no payee is stamped (`_stamp_payee`).
+    assert pay2.payee_recorded_at is None
+    assert pay2.payee_vendor_id is None
     assert card.payment_id == p1
     assert card.status == "created"
     assert "card.reused" not in card_actions
@@ -828,6 +836,7 @@ async def test_a_run_never_converges_onto_a_card_its_voided_payment_left_open(re
     assert old.status == "cancelled"
     assert old.payment_id == p1
     assert pay3.status == "completed"
+    assert pay3.payee_recorded_at is not None
     assert leg is not None and leg.id != card_id
     assert leg.payment_id == p3
     assert leg.amount_limit == amount

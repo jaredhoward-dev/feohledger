@@ -1357,6 +1357,10 @@ class AppLocalizationsPt extends AppLocalizations {
       'Um cartão virtual ativo cobre esta fatura — pague-a com cartão';
 
   @override
+  String get payQueueBlockedCardLeftByClosedPayment =>
+      'Um cartão ativo de um pagamento anterior anulado continua aberto nesta fatura — encerre-o (ou concilie-o, se foi usado) primeiro';
+
+  @override
   String get payQueueBlockedErpVoidInProgress =>
       'A conta está a ser anulada no sistema contábil neste momento — aguarde que a anulação termine';
 
@@ -7217,6 +7221,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
   @override
   String get payQueueBlockedLiveVirtualCard =>
       'Um cartão virtual ativo cobre esta fatura — pague-a com cartão';
+
+  @override
+  String get payQueueBlockedCardLeftByClosedPayment =>
+      'Um cartão ativo de um pagamento anterior anulado continua aberto nesta fatura — encerre-o (ou concilie-o, se foi usado) primeiro';
 
   @override
   String get payQueueBlockedErpVoidInProgress =>

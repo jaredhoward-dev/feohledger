@@ -960,6 +960,7 @@
   "payQueueBlockedAppliedCreditMismatch": "An applied credit memo no longer matches this invoice's vendor or currency — correct the invoice first",
   "payQueueBlockedFullyCredited": "Fully covered by credit memos — nothing to pay",
   "payQueueBlockedLiveVirtualCard": "A live virtual card claims this invoice — pay it by card",
+  "payQueueBlockedCardLeftByClosedPayment": "A live card from an earlier, voided payment is still open on this invoice — close it (or reconcile it, if spent) first",
   "payQueueBlockedErpVoidInProgress": "Its bill is being voided in the accounting system right now — wait for the void to finish",
   "payQueueBlockedGeneric": "Unresolved exception blocks payment",
   "payQueueBlockedAnnounce": "can’t be paid: {reason}",

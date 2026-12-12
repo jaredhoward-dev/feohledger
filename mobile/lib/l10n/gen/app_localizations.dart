@@ -2115,6 +2115,12 @@ abstract class AppLocalizations {
   /// **'A live virtual card claims this invoice — pay it by card'**
   String get payQueueBlockedLiveVirtualCard;
 
+  /// No description provided for @payQueueBlockedCardLeftByClosedPayment.
+  ///
+  /// In en, this message translates to:
+  /// **'A live card from an earlier, voided payment is still open on this invoice — close it (or reconcile it, if spent) first'**
+  String get payQueueBlockedCardLeftByClosedPayment;
+
   /// No description provided for @payQueueBlockedErpVoidInProgress.
   ///
   /// In en, this message translates to:

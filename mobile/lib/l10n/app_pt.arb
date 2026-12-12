@@ -332,6 +332,7 @@
   "payQueueBlockedAppliedCreditMismatch": "Uma nota de crédito aplicada não corresponde mais ao fornecedor ou à moeda desta fatura — corrija a fatura primeiro",
   "payQueueBlockedFullyCredited": "Totalmente coberta por notas de crédito — nada a pagar",
   "payQueueBlockedLiveVirtualCard": "Um cartão virtual ativo cobre esta fatura — pague-a com cartão",
+  "payQueueBlockedCardLeftByClosedPayment": "Um cartão ativo de um pagamento anterior anulado continua aberto nesta fatura — encerre-o (ou concilie-o, se foi usado) primeiro",
   "payQueueBlockedErpVoidInProgress": "A conta está a ser anulada no sistema contábil neste momento — aguarde que a anulação termine",
   "payQueueBlockedGeneric": "Uma exceção por resolver bloqueia o pagamento",
   "payQueueBlockedAnnounce": "não pode ser paga: {reason}",

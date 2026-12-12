@@ -439,9 +439,12 @@ async def _apply_credit(mk, org_id, invoice_id: uuid.UUID, *, amount: str) -> No
         await s.commit()
 
 
-async def _mint_card(mk, org_id, invoice_id: uuid.UUID, *, status: str = "created") -> None:
+async def _mint_card(
+    mk, org_id, invoice_id: uuid.UUID, *, status: str = "created", payment_id=None
+) -> None:
     """A live virtual card claiming the invoice, with no `Payment` behind it —
-    exactly what `POST /api/cards/generate` persists."""
+    exactly what `POST /api/cards/generate` persists — or, with ``payment_id``,
+    one a payment's card leg minted."""
     from app.models.virtual_card import VirtualCard
 
     async with mk() as s:
@@ -455,9 +458,29 @@ async def _mint_card(mk, org_id, invoice_id: uuid.UUID, *, status: str = "create
                 amount_limit=Decimal("500.00"),
                 currency="USD",
                 status=status,
+                payment_id=payment_id,
             )
         )
         await s.commit()
+
+
+async def _card_left_by_voided_payment(mk, org_id, invoice_id: uuid.UUID) -> None:
+    """A card a payment minted, left live because the void's card leg could not
+    confirm the close (decisions §801)."""
+    pay_id = uuid.uuid4()
+    async with mk() as s:
+        s.add(
+            Payment(
+                id=pay_id,
+                invoice_id=invoice_id,
+                amount=Decimal("500.00"),
+                method="virtual_card",
+                status="voided",
+                correlation_id=uuid.uuid4(),
+            )
+        )
+        await s.commit()
+    await _mint_card(mk, org_id, invoice_id, payment_id=pay_id)
 
 
 async def _default_entity_id(mk) -> uuid.UUID:
@@ -631,6 +654,58 @@ async def test_a_card_claimed_invoice_is_rail_pinned_not_blocked(realdb):
     assert str(inv_id) not in await _selectable_ids(realdb, mk)
 
 
+async def test_a_card_left_by_a_voided_payment_blocks_every_rail(realdb):
+    """A live card still naming a voided payment is not a rail pin: the card leg
+    will not converge onto a card another payment names
+    (`card_linked_to_other_payment`), so no rail can pay the invoice until the
+    card is closed. Blocked, with its own reason, and counted in
+    `blocked_total` (decisions §801)."""
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    inv_id = await _seed_invoice(mk, org_id, number="Q-CARD-LEFT")
+    await _card_left_by_voided_payment(mk, org_id, inv_id)
+
+    result = await _queue_result(realdb, mk)
+    rows = {i["invoice_number"]: i for i in result["items"]}
+    assert rows["Q-CARD-LEFT"]["blocked"] is True
+    assert rows["Q-CARD-LEFT"]["blocked_reason"] == "card_left_by_closed_payment"
+    assert rows["Q-CARD-LEFT"]["required_method"] is None
+    assert str(inv_id) not in await _selectable_ids(realdb, mk)
+    assert result["blocked_total"] == 1
+
+
+async def test_the_run_builder_refuses_a_card_left_by_a_voided_payment_on_the_card_rail(realdb):
+    """The builder refuses it on the card rail too, so no attempt row is booked
+    that dispatch would only fail as `card_linked_to_other_payment`."""
+    from types import SimpleNamespace as NS
+
+    from fastapi import HTTPException
+
+    from app.services.payment_runs import PaymentRunItemInput, create_payment_run_for_invoices
+
+    mk = realdb.sessionmaker(TENANT)
+    info = realdb.info(TENANT)
+    org_id = info.org_id
+    inv_id = await _seed_invoice(mk, org_id, number="Q-409-CARD-LEFT")
+    await _card_left_by_voided_payment(mk, org_id, inv_id)
+
+    for method in ("virtual_card", "ach"):
+        async with mk() as db:
+            with pytest.raises(HTTPException) as exc:
+                await create_payment_run_for_invoices(
+                    db,
+                    org=_org(org_id),
+                    org_id=org_id,
+                    entity_id=uuid.uuid4(),
+                    scope_entity_id=None,
+                    user=NS(id=info.users["admin"], full_name="Queue Tester"),
+                    items=[PaymentRunItemInput(invoice_id=inv_id, method=method)],
+                )
+        assert exc.value.status_code == 409
+        assert "earlier payment" in exc.value.detail
+        assert "Q-409-CARD-LEFT" in exc.value.detail
+
+
 async def test_a_cancelled_card_releases_the_rail_pin(realdb):
     """`uq_virtual_cards_one_live_per_invoice`'s own predicate is
     `status <> 'cancelled'` — cancelling the card releases the claim, so the row
@@ -692,6 +767,8 @@ async def test_the_queues_sql_selectable_set_matches_the_python_verdict(realdb):
     credited_id = await _seed_invoice(mk, org_id, number="Q-SQL-CREDIT", amount="200.00")
     card_id = await _seed_invoice(mk, org_id, number="Q-SQL-CARD")
     live_id = await _seed_invoice(mk, org_id, number="Q-SQL-LIVE")
+    left_id = await _seed_invoice(mk, org_id, number="Q-SQL-CARD-LEFT")
+    await _card_left_by_voided_payment(mk, org_id, left_id)
     mismatch_id = await _seed_invoice(mk, org_id, number="Q-SQL-MISMATCH")
     unverified_id = await _seed_invoice(mk, org_id, number="Q-SQL-UNVERIFIED")
     active_id = await _seed_invoice(mk, org_id, number="Q-SQL-ACTIVE-VENDOR")
@@ -729,6 +806,7 @@ async def test_the_queues_sql_selectable_set_matches_the_python_verdict(realdb):
         credited_id,
         card_id,
         live_id,
+        left_id,
         mismatch_id,
         unverified_id,
         active_id,
@@ -752,6 +830,8 @@ async def test_the_queues_sql_selectable_set_matches_the_python_verdict(realdb):
     assert verdicts[credited_id].reason == "fully_credited"
     assert verdicts[card_id].reason == "live_virtual_card"
     assert verdicts[live_id].reason == "live_payment"
+    assert verdicts[left_id].reason == "card_left_by_closed_payment"
+    assert verdicts[left_id].only_method is None
     assert verdicts[mismatch_id].reason == "applied_credit_mismatch"
     assert verdicts[unverified_id].reason == "vendor_not_active"
     assert verdicts[blank_id].reason == "currency_unknown"
@@ -772,6 +852,7 @@ async def test_the_queues_sql_selectable_set_matches_the_python_verdict(realdb):
         credited_id,
         card_id,
         live_id,
+        left_id,
         mismatch_id,
         unverified_id,
         blank_id,
@@ -795,6 +876,7 @@ async def test_every_queue_reason_code_is_one_the_run_builder_can_actually_raise
         payment_runs.REFUSAL_VENDOR_NOT_ACTIVE,
         payment_runs.REFUSAL_CURRENCY_UNKNOWN,
         payment_runs.REFUSAL_LIVE_VIRTUAL_CARD,
+        payment_runs.REFUSAL_CARD_LEFT_BY_CLOSED_PAYMENT,
         payment_runs.REFUSAL_APPLIED_CREDIT_MISMATCH,
         payment_runs.REFUSAL_FULLY_CREDITED,
         payment_runs.REFUSAL_LIVE_PAYMENT,

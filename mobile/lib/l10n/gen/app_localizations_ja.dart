@@ -1241,6 +1241,10 @@ class AppLocalizationsJa extends AppLocalizations {
       '有効なバーチャルカードがこの請求書を押さえています — カードで支払ってください';
 
   @override
+  String get payQueueBlockedCardLeftByClosedPayment =>
+      '以前に取り消された支払いのカードがこの請求書でまだ有効です — 先にカードを閉じてください(使用済みの場合は照合してください)';
+
+  @override
   String get payQueueBlockedErpVoidInProgress =>
       '会計システムで請求書を無効化処理中です — 無効化が完了するまでお待ちください';
 

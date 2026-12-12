@@ -73,7 +73,11 @@ from app.services.applied_credit_integrity import (
     applied_credit_conflicts,
 )
 from app.services.audit_access import log_access
-from app.services.card_issuance import card_cancel_disposition
+from app.services.card_issuance import (
+    card_cancel_disposition,
+    card_left_by_closed_payment_invoice_ids,
+    card_left_by_closed_payment_sql,
+)
 from app.services.card_locks import lock_payments_then_invoices
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.currency_conversion import (
@@ -883,6 +887,10 @@ def _queue_blocked_on_every_rail():
         _queue_currency_unknown(),
         applied_credit_conflict_exists(),
         _queue_fully_credited(),
+        # A live card naming a voided / failed payment shuts the card rail too
+        # (`REFUSAL_CARD_LEFT_BY_CLOSED_PAYMENT`, decisions §801). Already out
+        # of the selectable set through `_queue_live_card_exists`.
+        card_left_by_closed_payment_sql(Invoice.id),
     ]
     if CARD_CLAIM_ONLY_METHOD is None:
         clauses.append(_queue_live_card_exists())
@@ -5109,9 +5117,10 @@ async def _execute_single_payment(
         # invoice.
         card = await find_live_card_for_invoice(db, invoice.id)
         minted = False
-        # Minted or converged, this payment settles on a card for this vendor.
-        _stamp_payee()
         if card is None:
+            # About to ask the provider to mint: this payment's card is for
+            # this vendor, so the instruction is stamped before the call.
+            _stamp_payee()
             contact.mark_called(payment)
             issue = await issue_card_for_invoice(
                 db=db,
@@ -5228,6 +5237,12 @@ async def _execute_single_payment(
             # `CARD-…`. A card naming another payment was refused above.
             if card.payment_id is None:
                 card.payment_id = payment.id
+            # Converging instructs nothing at a provider, so the payee is
+            # stamped only here, once every converge refusal above has passed:
+            # a payment refused on the card carries no stamp (`_stamp_payee`).
+            # A mint that lost its race was stamped before its provider call
+            # and is re-stamped here with the same payee.
+            _stamp_payee()
 
         payment.status = "completed"
         payment.provider = card.card_provider
@@ -6835,6 +6850,7 @@ async def retry_failed_payments(
     payable_ids: set[uuid.UUID] = set()
     blocked_ids: set[uuid.UUID] = set()
     card_claimed_ids: set[uuid.UUID] = set()
+    card_left_open_ids: set[uuid.UUID] = set()
     occupied_ids: set[uuid.UUID] = set()
     credit_conflict_ids: set[uuid.UUID] = set()
     vendor_refused_ids: set[uuid.UUID] = set()
@@ -6873,6 +6889,10 @@ async def retry_failed_payments(
         card_claimed_ids = await card_claimed_invoice_ids(
             db, ((p.invoice_id, p.method) for p in failed_payments)
         )
+        # A live card still naming a voided / failed payment: dispatch would
+        # refuse every rail (the card leg as `card_linked_to_other_payment`), so
+        # no attempt row is booked until the card is closed (decisions §801).
+        card_left_open_ids = await card_left_by_closed_payment_invoice_ids(db, invoice_ids)
         occupied_ids = set(
             (
                 await db.execute(
@@ -6903,6 +6923,9 @@ async def retry_failed_payments(
             continue
         if payment.invoice_id in currency_unknown_ids:
             skipped.append("currency_unknown")
+            continue
+        if payment.invoice_id in card_left_open_ids:
+            skipped.append("card_left_by_closed_payment")
             continue
         if payment.invoice_id in card_claimed_ids:
             skipped.append("invoice_has_live_card")

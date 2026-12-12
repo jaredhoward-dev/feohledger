@@ -332,6 +332,7 @@
   "payQueueBlockedAppliedCreditMismatch": "Un avoir imputé ne correspond plus au fournisseur ou à la devise de cette facture — corrigez d'abord la facture",
   "payQueueBlockedFullyCredited": "Entièrement couverte par des avoirs — rien à payer",
   "payQueueBlockedLiveVirtualCard": "Une carte virtuelle active couvre cette facture — payez-la par carte",
+  "payQueueBlockedCardLeftByClosedPayment": "Une carte active issue d'un paiement antérieur annulé reste ouverte sur cette facture — clôturez-la (ou rapprochez-la, si elle a été utilisée) d'abord",
   "payQueueBlockedErpVoidInProgress": "Sa facture est en cours d'annulation dans le système comptable — attendez la fin de l'annulation",
   "payQueueBlockedGeneric": "Une exception non résolue bloque le paiement",
   "payQueueBlockedAnnounce": "ne peut pas être payée : {reason}",
