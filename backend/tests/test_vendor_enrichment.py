@@ -85,11 +85,12 @@ def test_autofill_tie_broken_by_recency():
     assert [s.value for s in out1] == [s.value for s in out2]
 
 
-def _line(item_code=None, description=None, unit_price=None):
+def _line(item_code=None, description=None, unit_price=None, currency="USD"):
     return {
         "item_code": item_code,
         "description": description,
         "unit_price": None if unit_price is None else Decimal(unit_price),
+        "currency": currency,
     }
 
 
@@ -151,7 +152,7 @@ def test_price_variance_keyed_per_currency():
     # the USD history median — not a median pooled across USD + EUR. EUR history
     # at 100 would, if pooled, drag the USD baseline up and produce a bogus flag.
     history = [
-        _line(item_code="W-A", unit_price="10"),  # USD (default)
+        _line(item_code="W-A", unit_price="10"),  # USD (the helper's default)
         _line(item_code="W-A", unit_price="10"),
         _line(item_code="W-A", unit_price="10"),
         {**_line(item_code="W-A", unit_price="100"), "currency": "EUR"},
@@ -181,6 +182,56 @@ def test_price_variance_no_same_currency_history_skipped():
     history = [{**_line(item_code="W-A", unit_price="10"), "currency": "EUR"}] * 3
     usd_draft = [_line(item_code="W-A", unit_price="50")]  # would be +400% if pooled
     assert detect_price_variance(usd_draft, history) == []
+
+
+# Every way a row can record no payable currency (decisions §473, §787):
+# NULL, absent, blank, whitespace-only, and malformed codes.
+_UNKNOWN_CURRENCIES = [None, "", "   ", "US", "EURO", "U$D", 840]
+
+
+@pytest.mark.parametrize("unknown", _UNKNOWN_CURRENCIES)
+def test_price_variance_currency_less_draft_is_never_flagged(unknown):
+    # USD history at 10; a draft at 50 would be +400% if its missing currency
+    # were read as USD. A price in a currency nobody can name compares with
+    # nothing.
+    history = [_line(item_code="W-A", unit_price="10")] * 3
+    draft = [_line(item_code="W-A", unit_price="50", currency=unknown)]
+    assert detect_price_variance(draft, history) == []
+
+
+def test_price_variance_draft_with_no_currency_key_is_never_flagged():
+    history = [_line(item_code="W-A", unit_price="10")] * 3
+    draft = [{"item_code": "W-A", "description": None, "unit_price": Decimal("50")}]
+    assert detect_price_variance(draft, history) == []
+
+
+@pytest.mark.parametrize("unknown", _UNKNOWN_CURRENCIES)
+def test_price_variance_currency_less_history_never_joins_a_baseline(unknown):
+    # Three USD prices at 10 and three of unknown currency at 100. Read as USD
+    # the unknown ones would pull the median to 55 and hide a +30% rise.
+    history = [_line(item_code="W-A", unit_price="10")] * 3 + [
+        _line(item_code="W-A", unit_price="100", currency=unknown)
+    ] * 3
+    flags = detect_price_variance([_line(item_code="W-A", unit_price="13")], history)
+    assert len(flags) == 1
+    assert flags[0].baseline_unit_price == Decimal("10.00")
+    assert flags[0].delta_pct == Decimal("30.0")
+    assert flags[0].sample_size == 3  # the unknown-currency rows are not counted
+
+
+def test_price_variance_only_currency_less_history_is_no_baseline():
+    # History with no currency at all is no baseline for a USD draft: N/A,
+    # exactly like no history.
+    history = [_line(item_code="W-A", unit_price="10", currency=None)] * 3
+    assert detect_price_variance([_line(item_code="W-A", unit_price="50")], history) == []
+
+
+def test_price_variance_currency_code_is_trimmed_and_upper_cased():
+    # A stored " usd " is the payable code USD, as a payment run reads it.
+    history = [_line(item_code="W-A", unit_price="10", currency=" usd ")] * 3
+    flags = detect_price_variance([_line(item_code="W-A", unit_price="13")], history)
+    assert len(flags) == 1
+    assert flags[0].sample_size == 3
 
 
 def test_vendor_score_composite_with_na_ontime():
@@ -397,7 +448,9 @@ async def _seed_vendor_with_history(
         return vendor.id
 
 
-async def _seed_draft(mk, org_id, *, vendor_id, vendor_name, item_code="W-A", unit_price="13.00"):
+async def _seed_draft(
+    mk, org_id, *, vendor_id, vendor_name, item_code="W-A", unit_price="13.00", currency="USD"
+):
     from app.models.invoice import Invoice, InvoiceLineItem, InvoiceStatus
 
     async with mk() as s:
@@ -407,7 +460,7 @@ async def _seed_draft(mk, org_id, *, vendor_id, vendor_name, item_code="W-A", un
             vendor_name=vendor_name,
             vendor_id=vendor_id,
             amount=Decimal("1000.00"),
-            currency="USD",
+            currency=currency,
             status=InvoiceStatus.ready_for_review,
         )
         s.add(inv)
@@ -445,6 +498,91 @@ async def test_suggestions_endpoint_happy_path(realdb):
     assert pv["baseline_unit_price"] == "10.00"
     assert pv["delta_pct"] == "30.0"
     assert pv["severity"] == "warning"
+
+
+async def _seed_history_lines(mk, org_id, *, vendor_id, n, currency, unit_price, newer_than):
+    """N more approved invoices for ``vendor_id``, each with one W-A line at
+    ``unit_price`` in ``currency``, created after ``newer_than`` (so they lead
+    the newest-first history window)."""
+    from app.models.invoice import Invoice, InvoiceLineItem, InvoiceStatus
+
+    async with mk() as s:
+        for i in range(n):
+            inv = Invoice(
+                organization_id=org_id,
+                invoice_number=f"NOCUR-{i}",
+                vendor_name="Acme Supplies",
+                vendor_id=vendor_id,
+                amount=Decimal("1000.00"),
+                currency=currency,
+                status=InvoiceStatus.approved,
+                created_at=newer_than + timedelta(minutes=i + 1),
+            )
+            s.add(inv)
+            await s.flush()
+            s.add(
+                InvoiceLineItem(
+                    invoice_id=inv.id,
+                    item_code="W-A",
+                    description="Widget A",
+                    unit_price=Decimal(unit_price),
+                )
+            )
+        await s.commit()
+
+
+async def test_suggestions_currency_less_draft_has_no_price_variance(realdb):
+    """A draft recording no currency is compared with nothing: its 13.00 would
+    be +30% against the USD history if it were read as USD (decisions §787).
+    The auto-fill half of the response is unaffected."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    actor_id = realdb.info("a").users["ap_manager"]
+    vid = await _seed_vendor_with_history(mk, org_id, actor_id)
+    draft_id = await _seed_draft(
+        mk, org_id, vendor_id=vid, vendor_name="Acme Supplies", currency=None
+    )
+
+    async with realdb.client(key="a", role="ap_clerk") as client:
+        r = await client.get(f"/api/enrichment/invoices/{draft_id}/suggestions")
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["price_variances"] == []
+    assert any(f["field"] == "gl_account" for f in data["field_suggestions"])
+
+
+async def test_suggestions_currency_less_history_takes_no_place_in_the_window(realdb, monkeypatch):
+    """History is read newest-first and bounded. Currency-less lines must not
+    fill that window: three newer ones at 100 would, read as USD, set the
+    baseline (and hide the rise); read and then dropped, they would leave no
+    baseline at all. Only the draft's currency is read, so the window holds
+    the three USD prices at 10 and the +30% line is flagged on them."""
+    import app.api.enrichment as enrichment_api
+
+    monkeypatch.setattr(enrichment_api, "PRICE_HISTORY_LIMIT", 3)
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    actor_id = realdb.info("a").users["ap_manager"]
+    vid = await _seed_vendor_with_history(mk, org_id, actor_id, n_approved=3)
+    await _seed_history_lines(
+        mk,
+        org_id,
+        vendor_id=vid,
+        n=3,
+        currency=None,
+        unit_price="100.00",
+        newer_than=datetime.now(UTC),
+    )
+    draft_id = await _seed_draft(mk, org_id, vendor_id=vid, vendor_name="Acme Supplies")
+
+    async with realdb.client(key="a", role="ap_clerk") as client:
+        r = await client.get(f"/api/enrichment/invoices/{draft_id}/suggestions")
+    assert r.status_code == 200, r.text
+    pvs = r.json()["price_variances"]
+    assert len(pvs) == 1
+    assert pvs[0]["baseline_unit_price"] == "10.00"
+    assert pvs[0]["delta_pct"] == "30.0"
+    assert pvs[0]["sample_size"] == 3
 
 
 @pytest.mark.parametrize(

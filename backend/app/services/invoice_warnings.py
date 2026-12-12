@@ -1070,11 +1070,17 @@ async def _refresh_price_variance(
     re-implementation). The baseline is built from this vendor's approved-or-beyond
     invoice line items (same set the ``/api/enrichment`` advisory endpoint uses),
     keyed per ``(item, currency)`` so a multi-currency vendor is never cross-judged.
+    An invoice with no payable currency is not checked, and history lines with
+    none never join a baseline.
 
     Best-effort: any failure here is swallowed (logged, PII-free) — a price-variance
     check must never break saving an invoice. Mutates ``warnings`` in place."""
     try:
         from app.models.invoice import InvoiceLineItem
+        from app.services.payment_runs import (
+            payable_currency_code,
+            payable_currency_matches,
+        )
         from app.services.vendor_enrichment import (
             PRICE_HISTORY_LIMIT,
             detect_price_variance,
@@ -1082,16 +1088,25 @@ async def _refresh_price_variance(
 
         cfg = _price_variance_settings(org_settings)
 
+        # An invoice recording no payable currency is compared with nothing:
+        # its prices are in a currency nobody can name, so no history is
+        # "the same currency" (decisions §473, §787).
+        currency = payable_currency_code(invoice.currency)
+        if currency is None:
+            return
+
         # Draft (this invoice's) line items, in line order. The draft's own
         # currency tags every line so it's compared only against same-currency
         # history (matches the enrichment endpoint).
         priced_lines = await _draft_price_lines(db, invoice)
-        draft_lines = [{**line, "currency": invoice.currency} for line in priced_lines]
+        draft_lines = [{**line, "currency": currency} for line in priced_lines]
         if not draft_lines:
             return
 
-        # This vendor's approved-or-beyond historical line items (+ each line's
-        # invoice currency), excluding this invoice. Bounded by PRICE_HISTORY_LIMIT.
+        # This vendor's approved-or-beyond historical line items in the draft's
+        # currency (+ each line's invoice currency, which the pure check judges
+        # again), excluding this invoice. Bounded by PRICE_HISTORY_LIMIT, so
+        # another currency's lines and currency-less ones take no place in it.
         hist_q = (
             select(
                 InvoiceLineItem.item_code,
@@ -1105,6 +1120,7 @@ async def _refresh_price_variance(
                 Invoice.id != invoice.id,
                 Invoice.status.in_(APPROVED_OR_BEYOND_STATUSES),
                 InvoiceLineItem.unit_price.isnot(None),
+                payable_currency_matches(Invoice.currency, currency),
             )
             .order_by(Invoice.created_at.desc())
             .limit(PRICE_HISTORY_LIMIT)
