@@ -144,7 +144,7 @@ export const messages = {
 	'refusal.scheduledChangeAlreadyDue': "Su cambio al nuevo plan ya ha entrado en vigor, así que ya no se puede deshacer.",
 	'refusal.setupIntentNotFound': "No se encontró esa configuración de tarjeta. Vuelva a empezar a añadir la tarjeta.",
 	'refusal.setupIntentIncomplete': "La configuración de la tarjeta aún no está completa. Termine de introducir los datos de su tarjeta e inténtelo de nuevo.",
-	'refusal.userRolesRequired': "Elija al menos un rol para el nuevo usuario.",
+	'refusal.userRolesRequired': "Elija al menos un rol.",
 	'refusal.bankDetailsInvalid': "Faltan algunos datos bancarios o no tienen el formato correcto. Revise cada campo bancario e inténtelo de nuevo.",
 	'refusal.creditMemoInvoiceSettled': "La factura está en estado {status}: ya no se realizará ningún pago contra ella, por lo que un crédito aplicado no reduciría nada. Deje la nota de crédito abierta y aplíquela a la próxima factura del proveedor.",
 	'refusal.creditMemoNotEditable': "Solo se puede editar una nota de crédito abierta que nunca se haya aplicado (esta está en estado {status}).",
@@ -562,4 +562,8 @@ export const messages = {
 	'refusal.userDeleteOpenRecordsNoList': "Esta persona aún no se puede eliminar: hay registros abiertos que todavía la nombran. Desactívela en su lugar, lo que pone fin a su acceso y conserva su historial, y elimínela cuando esos registros estén cerrados.",
 	'refusal.roleInUse': "{count, plural, one {Este rol aún está asignado a # miembro de este espacio de trabajo} other {Este rol aún está asignado a # miembros de este espacio de trabajo}}, incluidos los desactivados. Quíteselo primero y después elimínelo.",
 	'refusal.membershipLeaveOpenRecords': "Aún no puede abandonar este espacio de trabajo: hay registros abiertos que todavía le nombran (facturas impagadas, aprobaciones, lotes de pagos o revisiones a la espera de una segunda persona). Un administrador puede desactivar su acceso ahora; abandone el espacio cuando esos registros estén cerrados.",
+	'refusal.expenseReportApprovalSegregation': "Usted presentó este informe de gastos o le añadió una línea, así que otra persona debe aprobarlo.",
+	'refusal.expensePreapprovalSegregation': "Usted hizo esta solicitud de aprobación previa, así que otra persona debe decidirla.",
+	'refusal.exceptionNotErpPaidReport': "Esta excepción no tiene ningún pago informado por el ERP que registrar.",
+	'refusal.adminPasswordResetSelf': "Aquí no puede restablecer su propia contraseña. Cámbiela desde su perfil.",
 } satisfies RefusalMessages;

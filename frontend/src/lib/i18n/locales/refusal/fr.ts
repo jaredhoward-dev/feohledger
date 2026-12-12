@@ -144,7 +144,7 @@ export const messages = {
 	'refusal.scheduledChangeAlreadyDue': "Votre passage à la nouvelle formule a déjà pris effet : il ne peut plus être annulé.",
 	'refusal.setupIntentNotFound': "Cette configuration de carte est introuvable. Recommencez l'ajout de la carte.",
 	'refusal.setupIntentIncomplete': "La configuration de la carte n'est pas encore terminée. Terminez la saisie de vos informations de carte et réessayez.",
-	'refusal.userRolesRequired': "Choisissez au moins un rôle pour le nouvel utilisateur.",
+	'refusal.userRolesRequired': "Choisissez au moins un rôle.",
 	'refusal.bankDetailsInvalid': "Certaines coordonnées bancaires sont manquantes ou mal formatées. Vérifiez chaque champ bancaire et réessayez.",
 	'refusal.creditMemoInvoiceSettled': "La facture est au statut {status} : plus aucun paiement ne sera effectué sur elle, un avoir appliqué ne réduirait donc rien. Laissez l'avoir ouvert et appliquez-le à la prochaine facture du fournisseur.",
 	'refusal.creditMemoNotEditable': "Seul un avoir ouvert et jamais appliqué peut être modifié (celui-ci est au statut {status}).",
@@ -562,4 +562,8 @@ export const messages = {
 	'refusal.userDeleteOpenRecordsNoList': "Cette personne ne peut pas encore être supprimée : des dossiers ouverts la nomment encore. Désactivez-la plutôt, ce qui met fin à son accès et conserve son historique, et supprimez-la une fois ces dossiers réglés.",
 	'refusal.roleInUse': "{count, plural, one {Ce rôle est encore attribué à # membre de cet espace de travail} other {Ce rôle est encore attribué à # membres de cet espace de travail}}, membres désactivés compris. Retirez-le-leur d’abord, puis supprimez-le.",
 	'refusal.membershipLeaveOpenRecords': "Vous ne pouvez pas encore quitter cet espace de travail : des dossiers ouverts vous y nomment encore (factures impayées, approbations, lots de paiement ou examens en attente d’une seconde personne). Un administrateur peut vous désactiver dès maintenant, ce qui met fin à votre accès ; quittez l’espace une fois ces dossiers réglés.",
+	'refusal.expenseReportApprovalSegregation': "Vous avez soumis cette note de frais ou y avez ajouté une ligne : quelqu’un d’autre doit donc l’approuver.",
+	'refusal.expensePreapprovalSegregation': "Vous avez émis cette demande de pré-approbation : quelqu’un d’autre doit donc la trancher.",
+	'refusal.exceptionNotErpPaidReport': "Cette exception ne porte aucun paiement signalé par l’ERP à enregistrer.",
+	'refusal.adminPasswordResetSelf': "Vous ne pouvez pas réinitialiser votre propre mot de passe ici. Modifiez-le plutôt depuis votre profil.",
 } satisfies RefusalMessages;
