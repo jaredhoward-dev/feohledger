@@ -78,7 +78,8 @@ const DEV_OUT_DIR = `.svelte-kit/e2e-${WEB_PORT || 'default'}`;
  * (`tenant-isolation.spec.ts`, `cross-tenant-writes.spec.ts`).
  *
  * Prereqs (CI handles all of these):
- *   - Postgres running on :5432
+ *   - Postgres running on :5432 (or wherever E2E_DATABASE_URL /
+ *     FEOH_DATABASE_URL points — fixtures/env.ts)
  *   - Redis running on :6379
  *   - `python backend/scripts/seed.py` has run (creates acme +
  *     techflow + the e2e tenants)

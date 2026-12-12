@@ -12,7 +12,16 @@ import {
 	type Page
 } from '@playwright/test';
 
-import { API_BASE as _API_BASE, TENANT_ROOT_URL, WEB_ORIGIN, tenantOrigin } from './env';
+import {
+	API_BASE as _API_BASE,
+	CONTROL_DB,
+	psqlArgs,
+	psqlEnv,
+	TENANT_ROOT_URL,
+	tenantDatabase,
+	WEB_ORIGIN,
+	tenantOrigin
+} from './env';
 import { PRIVACY_VERSION, TERMS_VERSION } from '#lib/legal/legalVersions.generated.ts';
 
 // `frontend/package.json` is `"type": "module"`, so the CommonJS
@@ -568,11 +577,11 @@ export async function authedTenantHeaders(
  *  inspect state the API doesn't expose (e.g. clobbering
  *  `assigned_to_id` to provoke a blocked-delete branch). */
 export function tenantPsql(query: string, slug?: string): string {
-	const db = `feoh_${slug ?? currentTenantSlug()}`;
+	const db = tenantDatabase(slug ?? currentTenantSlug());
 	const out = execFileSync(
 		'psql',
-		['-h', 'localhost', '-U', 'postgres', '-p', '5432', '-d', db, '-tAc', query],
-		{ env: { ...process.env, PGPASSWORD: 'postgres' }, stdio: ['ignore', 'pipe', 'pipe'] }
+		[...psqlArgs(db), '-tAc', query],
+		{ env: psqlEnv(), stdio: ['ignore', 'pipe', 'pipe'] }
 	);
 	return out.toString();
 }
@@ -586,18 +595,11 @@ export function tenantPsql(query: string, slug?: string): string {
  * on a lock.
  */
 export function tenantPsqlTransaction(statements: string[], slug?: string): string {
-	const db = `feoh_${slug ?? currentTenantSlug()}`;
+	const db = tenantDatabase(slug ?? currentTenantSlug());
 	const out = execFileSync(
 		'psql',
 		[
-			'-h',
-			'localhost',
-			'-U',
-			'postgres',
-			'-p',
-			'5432',
-			'-d',
-			db,
+			...psqlArgs(db),
 			'-X',
 			'-q',
 			'-tA',
@@ -609,7 +611,7 @@ export function tenantPsqlTransaction(statements: string[], slug?: string): stri
 			'-'
 		],
 		{
-			env: { ...process.env, PGPASSWORD: 'postgres' },
+			env: psqlEnv(),
 			input: statements.map((s) => `${s};\n`).join(''),
 			stdio: ['pipe', 'pipe', 'pipe']
 		}
@@ -654,8 +656,8 @@ export function chartGlCode(slug?: string): string {
 export function controlPsql(query: string): string {
 	const out = execFileSync(
 		'psql',
-		['-h', 'localhost', '-U', 'postgres', '-p', '5432', '-d', 'feohledger', '-tAc', query],
-		{ env: { ...process.env, PGPASSWORD: 'postgres' }, stdio: ['ignore', 'pipe', 'pipe'] }
+		[...psqlArgs(CONTROL_DB), '-tAc', query],
+		{ env: psqlEnv(), stdio: ['ignore', 'pipe', 'pipe'] }
 	);
 	return out.toString();
 }

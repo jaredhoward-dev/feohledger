@@ -10,13 +10,14 @@ import {
 	tenantPsql,
 	test
 } from '../fixtures/helpers';
+import { CONTROL_DB, psqlArgs, psqlEnv } from '../fixtures/env';
 
 /** psql against the CONTROL-plane DB where `organizations` lives. */
 function controlPsql(query: string): string {
 	return execFileSync(
 		'psql',
-		['-h', 'localhost', '-U', 'postgres', '-p', '5432', '-d', 'feohledger', '-tAc', query],
-		{ env: { ...process.env, PGPASSWORD: 'postgres' }, stdio: ['ignore', 'pipe', 'pipe'] }
+		[...psqlArgs(CONTROL_DB), '-tAc', query],
+		{ env: psqlEnv(), stdio: ['ignore', 'pipe', 'pipe'] }
 	).toString();
 }
 

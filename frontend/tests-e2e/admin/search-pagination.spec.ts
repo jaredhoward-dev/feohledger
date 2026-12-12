@@ -7,6 +7,7 @@ import {
 	expect,
 	test
 } from '../fixtures/helpers';
+import { CONTROL_DB, psqlArgs, psqlEnv } from '../fixtures/env';
 
 async function createUser(
 	page: import('@playwright/test').Page,
@@ -43,20 +44,13 @@ function purgeE2EUsers(): void {
 	execFileSync(
 		'psql',
 		[
-			'-h',
-			'localhost',
-			'-U',
-			'postgres',
-			'-p',
-			'5432',
-			'-d',
-			'feohledger',
+			...psqlArgs(CONTROL_DB),
 			'-v',
 			'ON_ERROR_STOP=1',
 			'-c',
 			`DELETE FROM users WHERE email LIKE '${pattern}'`
 		],
-		{ env: { ...process.env, PGPASSWORD: 'postgres' }, stdio: 'pipe' }
+		{ env: psqlEnv(), stdio: 'pipe' }
 	);
 }
 

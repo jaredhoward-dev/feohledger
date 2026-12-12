@@ -72,6 +72,7 @@ unchanged.
 |----------|---------|-------------|
 | `E2E_WEB_ORIGIN` | `http://localhost:7777` | Origin the SvelteKit app is served on, **without** a tenant subdomain. Everything else is derived from it — the per-tenant origins (`http://<slug>.localhost:7777`), the post-login landing pattern, and the `--port` the Playwright `webServer` block hands `vite dev` / `vite preview`. |
 | `PUBLIC_API_URL` | `http://localhost:8000` | Backend origin. Same variable the app reads (above): one value configures the build under test and the specs that call the API directly. |
+| `E2E_DATABASE_URL` | `FEOH_DATABASE_URL`, else `postgresql://postgres:postgres@localhost:5432/feohledger` | Postgres the suite's own `psql` fixtures connect to (setup, teardown, the migration preflight). Host, port, role and password come from it, its path is the control-plane database, and tenant databases are `<FEOH_TENANT_DB_PREFIX><slug>` on the same server. Falls back to the backend's own `FEOH_DATABASE_URL` (a `+asyncpg` driver suffix is ignored), so pointing the backend under test at a private database points the fixtures there too. |
 | `E2E_TENANT_OFFSET` | `0` | Fixed offset added to every worker's `e2e<N>` tenant index, so two independent runs don't collide on `e2e1`. |
 | `E2E_TENANT_COUNT` / `FEOH_E2E_TENANT_COUNT` | `4` | How many `e2e<N>` tenants the seed provisioned; the worker→tenant map wraps modulo this. |
 | `PLAYWRIGHT_WORKERS` | `4` (CI: `1`) | Worker count. |
