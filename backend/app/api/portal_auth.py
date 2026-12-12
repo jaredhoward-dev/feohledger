@@ -63,6 +63,7 @@ from app.services import mfa, password_reset, portal_legal_acceptance
 from app.services.audit_dispatch import dispatch_auth_audit, queue_auth_audit
 from app.services.credential_upgrade import upgrade_password_hash
 from app.services.email_adapters import EmailMessage, get_email_adapter, is_supported_locale
+from app.services.email_text import name_for_email, workspace_label_for_email
 from app.services.legal_acceptance import SOURCE_REPROMPT
 from app.services.rate_limit import (
     EMAIL_OTP_PER_ACCOUNT_PER_HOUR,
@@ -98,7 +99,7 @@ from app.utils.passwords import (
     validate_password_complexity,
     verify_password,
 )
-from app.utils.tenant_urls import portal_password_reset_url
+from app.utils.tenant_urls import portal_password_reset_url, tenant_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -914,6 +915,33 @@ async def portal_reset_password(
 # this address, and the stamp is the bank-change SoD record (decisions §283).
 
 
+def portal_reset_email(
+    *, to: str, full_name: str, org_name: str, base_url: str | None, reset_url: str
+) -> EmailMessage:
+    """The supplier-portal forgot-password mail. The customer's name goes
+    through the shared filter with the workspace's address beside it, since a
+    supplier is outside that workspace (decisions §808)."""
+    org_label = workspace_label_for_email(org_name, base_url)
+    greeting = name_for_email(full_name, fallback="there")
+    return EmailMessage(
+        to=to,
+        subject=f"Reset your {org_label} supplier-portal password",
+        body_text=(
+            f"Hi {greeting},\n\n"
+            f"We received a request to reset your {org_label} supplier-portal "
+            "password. If you made this request, choose a new one with this "
+            "link:\n\n"
+            f"  {reset_url}\n\n"
+            f"This link expires in {settings.password_reset_ttl_minutes} minutes "
+            "and works once.\n\n"
+            "If you didn't request this, you can ignore this email; your "
+            "password will not be changed.\n"
+        ),
+        links=(reset_url,),
+        preheader="Use the link in this email to choose a new supplier-portal password.",
+    )
+
+
 async def _issue_and_send_portal_reset(
     *,
     slug: str,
@@ -949,22 +977,12 @@ async def _issue_and_send_portal_reset(
             slug,
         )
     else:
-        msg = EmailMessage(
+        msg = portal_reset_email(
             to=to,
-            subject=f"Reset your {org_name} supplier-portal password",
-            body_text=(
-                f"Hi {full_name},\n\n"
-                f"We received a request to reset your {org_name} supplier-portal "
-                "password. If you made this request, choose a new one with this "
-                "link:\n\n"
-                f"  {reset_url}\n\n"
-                f"This link expires in {settings.password_reset_ttl_minutes} minutes "
-                "and works once.\n\n"
-                "If you didn't request this, you can ignore this email; your "
-                "password will not be changed.\n"
-            ),
-            links=(reset_url,),
-            preheader="Use the link in this email to choose a new supplier-portal password.",
+            full_name=full_name,
+            org_name=org_name,
+            base_url=tenant_base_url(slug, org_settings),
+            reset_url=reset_url,
         )
         try:
             await get_email_adapter().send(msg)
