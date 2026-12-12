@@ -14,13 +14,26 @@ import WorkspacePicker from './WorkspacePicker.svelte';
  * assertion in `tests-e2e/auth/workspace-switcher.spec.ts` is checked here
  * without a browser.
  */
+/**
+ * The text of a rendered fragment: comments and tags removed, repeated until
+ * nothing changes, so a removal that joins two fragments into a new tag or
+ * comment is removed too.
+ */
+function textContent(html: string): string {
+	let previous: string;
+	let text = html;
+	do {
+		previous = text;
+		text = text.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, '');
+	} while (text !== previous);
+	return text;
+}
+
 function linkNames(html: string): string[] {
 	const list = html.match(/<ul class="workspace-picker[^"]*"[^>]*>([\s\S]*?)<\/ul>/)?.[1] ?? '';
 	return [...list.matchAll(/<a\b([^>]*)>([\s\S]*?)<\/a>/g)].map(([, attrs, inner]) => {
 		expect(attrs).not.toMatch(/aria-label|title=/);
-		return inner
-			.replace(/<!--[\s\S]*?-->/g, '')
-			.replace(/<[^>]+>/g, '')
+		return textContent(inner)
 			.replace(/&amp;/g, '&')
 			.replace(/\s+/g, ' ')
 			.trim();
