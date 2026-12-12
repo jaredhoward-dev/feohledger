@@ -198,7 +198,7 @@ async def test_a_malformed_body_is_refused(realdb, body):
 
 
 @pytest.mark.asyncio
-async def test_put_merges_only_the_thresholds_and_audits_the_changed_keys(realdb):
+async def test_save_merges_only_the_thresholds_and_audits_the_changed_keys(realdb):
     await _seed(
         realdb,
         {

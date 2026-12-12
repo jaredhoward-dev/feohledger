@@ -341,10 +341,11 @@ def detect_fee_increases(
 
 #: The range a SAVED ``settings.enrichment`` billing-drift threshold may take:
 #: :func:`billing_drift_threshold_problem` refuses one outside it on save
-#: (``PATCH /api/organization/billing-drift-thresholds``, decisions §797, §803). The engine's reader,
-#: :func:`billing_drift_settings`, is wider on purpose (its docstring). ``(low,
-#: low_inclusive, high)``; ``high`` is always inclusive. None is an amount:
-#: a count of invoices, a ``difflib`` ratio and a percent, so no currency.
+#: (``PATCH /api/organization/billing-drift-thresholds``, decisions §797,
+#: §803). The engine's reader, :func:`billing_drift_settings`, is wider on
+#: purpose (its docstring). ``(low, low_inclusive, high)``; ``high`` is always
+#: inclusive. None is an amount: a count of invoices, a ``difflib`` ratio and a
+#: percent, so no currency.
 BILLING_DRIFT_THRESHOLD_BOUNDS: dict[str, tuple[Decimal, bool, Decimal]] = {
     "new_charge_min_prior_invoices": (Decimal("0"), True, Decimal("100")),
     "charge_match_similarity": (Decimal("0"), False, Decimal("1")),
