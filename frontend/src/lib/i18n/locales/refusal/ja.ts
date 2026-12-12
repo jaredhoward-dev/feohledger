@@ -135,6 +135,7 @@ export const messages = {
 	'refusal.experimentNotStartable': "開始できるのは下書きの実験だけです(この実験は {status} です)。",
 	'refusal.workflowSuggestionNotDismissable': "ステータスが {status} の提案は却下できません。",
 	'refusal.organizationHomeCurrencyInvalid': "基準通貨は USD や EUR のような3文字の通貨コードで指定してください。",
+	'refusal.billingDriftThresholdInvalid': "請求ドリフトのしきい値が許容範囲（{min}〜{max}）外です。",
 	'refusal.billingProviderUnavailable': "請求プロバイダーを利用できません。もう一度お試しください。",
 	'refusal.paymentMethodRequired': "有料プランに変更する前にカードを追加してください。",
 	'refusal.billingPaymentDeclined': "カードが拒否されたため、プランは変更されませんでした。カードを更新して、もう一度お試しください。",
