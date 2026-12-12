@@ -6,7 +6,8 @@ import {
 	entryUrl,
 	httpUrl,
 	parseMemberships,
-	pickerWorkspaces
+	pickerWorkspaces,
+	workspaceHost
 } from './workspaces.ts';
 
 /** A stand-in for `tenant.ts::isPlatformWorkspaceHost` on `example.com`. */
@@ -232,5 +233,17 @@ describe('pickerWorkspaces', () => {
 				]
 			})
 		).toEqual([{ name: 'Globex', sign_in_url: 'https://globex.example.com/login?resume=1' }]);
+	});
+});
+
+describe('workspaceHost', () => {
+	it('is the address a picker prints beside a typed name', () => {
+		expect(workspaceHost('https://acme.example.com/login?resume=1')).toBe('acme.example.com');
+		expect(workspaceHost('http://acme.localhost:7777/login')).toBe('acme.localhost:7777');
+	});
+
+	it('is empty for anything that is not an http(s) URL', () => {
+		expect(workspaceHost('javascript:alert(1)')).toBe('');
+		expect(workspaceHost('not a url')).toBe('');
 	});
 });
