@@ -42173,3 +42173,260 @@ coming back.
 - **Rejected:** one Save button, which loses the check before the save; and
   mockups first, since nothing about the layout is in question.
 - Revisit if reconciliation moves into the main Save's own confirmation.
+
+## 789. A destructive row action is quiet: a trash icon for deletes, a plain word for the rest, applied app-wide (#833 F15)
+
+**Decided** by the operator on sandbox finding F15, direction C of the mockups · `frontend/src/lib/components/ui/RowAction.svelte`, every `variant="danger"` user
+
+F15 read a boxed grey "Delete" on every invoice row as noise: the table looked
+like a column of buttons, not a list of bills. Three directions were drawn: A
+(an overflow menu), B (delete only through the bulk bar), C (a quiet trash
+icon). The operator chose C, and asked for it on every page, not only
+/invoices.
+
+- **The style is the default, not an opt-in:** `variant="danger"` itself is
+  now borderless and muted at rest, red on hover **and** on `:focus-visible`
+  (the global focus ring still draws), red-tinted when armed. A new opt-in
+  variant would be forgotten page by page; changing the default moved all of
+  them at once.
+- **Deletes get the icon, the rest keep a word.** `trash` draws an inline-SVG
+  trash glyph (no icon library, no CDN) in a 30×28 target, above WCAG 2.5.8's
+  24×24. Revoke, Void, Reject, Decline, Detach, Dismiss, Discard, Retire and
+  End are not deletes, and an icon cannot say which of them a button is, so
+  they keep their text label in the quiet style.
+- **Armed, it is the old button.** The icon gives way to "Confirm" (or the busy
+  label), with the same two clicks, the same `busy` and `reason` behaviour. The
+  icon is dropped rather than shown beside "Confirm", so the action column
+  keeps the 120px §773 sized for de "Bestätigen" and §773/§774's widths hold
+  unchanged; the column cannot shrink further for the same reason.
+- **Every per-row danger action is named for its row** (`common.rowActionAria`,
+  "Delete for INV-20419"), as /vendors already did: an icon has no text, and a
+  screen-reader user tabbing down a table heard "Delete, Delete, Delete".
+  `trash` makes `ariaLabel` required in the type, and
+  `src/lib/rowActionNames.test.ts` fails any row-level danger RowAction with no
+  `ariaLabel`, or a `.delete` / `.remove` one without `trash`. Its allow-list is
+  the danger buttons that act on the one object a page or dialog is about (the
+  ERP connection, a dialog's single file, the bulk bar), where the visible word
+  is already unambiguous.
+- **Rejected:** A, which pays off only once a row has a second action ("a menu
+  of one is a slower button") and needs a menu that escapes the table's
+  overflow clipping; B as the only path, which strands Extracting invoices
+  (their checkbox is disabled) unless the invoice dialog grows a Delete; and an
+  icon for every destructive action, which would make Void and Delete look
+  alike.
+- Revisit if a row gains a second destructive action (A then earns its menu).
+
+## 790. A card leg's History date is the day its card was issued, and says so (amends §777)
+
+**Decided** on the follow-up "Payment History shows when a payment was created" · `backend/app/schemas/payment.py`, `frontend/src/lib/utils/paymentDate.ts`
+
+§777 made History's Date column a `completed` payment's paid day
+(`completed_at`). One rail breaks that reading: a run's card leg is booked
+`completed` the moment its card is MINTED (§537), and money moves only when the
+vendor's charge clears (§543). Its `completed_at` is the issue day, so the
+column showed an unspent card as paid on the day it was sent.
+
+- **The date stays; the words change.** The cell keeps `completed_at`, the
+  value `sort=date` orders by (and `ix_payments_date_id` serves), and adds a
+  qualifier: "Card issued, not yet charged" until the charge clears, then
+  "Card issued", since the issue day is still not the charge day.
+- **The server says which:** `PaymentResponse.card_charge_settled` is `true` /
+  `false` on a `virtual_card` payment, by the card the list already joins
+  reading `CARD_SETTLED_STATUS` (no card, or an authorization only, is
+  `false`, as `payment_coverage` reads it), and `null` on every other rail.
+  The client never compares card statuses.
+- **Rejected:** showing the card's `charged_at`, which is the authorization
+  and is cleared by a lapse (§544), so it is not a paid day either; and moving
+  `completed_at` to the clearing, which changes the regulated settlement stamp
+  every cash-flow, billing-drift and reconciler reader takes, for a label.
+- **Revisit** with the stored paid timestamp the follow-up proposed, if a
+  customer needs the card leg's clearing day itself in History: it would be
+  written by the card webhook on the clearing event, and the sort and its
+  index would read it.
+
+## 791. Expense decisions refuse segregation under their own codes; every backend refusal code is stated or declared
+
+**Decided** on the follow-ups on the refusal registry and the expense refusal code · `backend/app/services/expense_controls.py`, `backend/app/api/expense_preapprovals.py`, `frontend/src/lib/api/codedRefusals.ts`
+
+Expense report approval and pre-approval decisions answered the invoice's
+`approval_segregation`, so the web told a refused expense approver "You created
+or changed this invoice…". Separately, nothing checked that a code the backend
+refuses with has a web sentence; a scan found several stated only in English.
+
+- **Own codes:** `expense_report_approval_segregation` (the owner or a line's
+  author approving a report) and `expense_preapproval_segregation` (the
+  requester approving or rejecting their own request), as
+  `requisition_approval_segregation` and `expense_report_self_reject` already
+  had. The rule stays one: both call `approval_chain.violates_segregation`;
+  only the code and sentence differ. `check_segregation` is now invoice-only.
+- Both join the segregation-holds map as `open_expenses`. Mobile does not ship
+  expense reports, so no ARB string.
+- **The guard** lives in `codedRefusals.test.ts` beside the reverse pin: it
+  resolves every `coded_refusal(...)` first argument under `backend/app` (a
+  literal, or a module constant by name, failing on an ambiguous name) and
+  requires it in the registry (`CODED_REFUSAL_CODES` ∪ `AUTH_REFUSAL_CODES`)
+  or in `NOT_STATED_BY_THE_REGISTRY` with a reason. Six locales are held by the
+  builders' `MessageKey` typing plus `messages_parity.test.ts`.
+- Declared, not stated: codes a page branches on with its own copy (the ERP
+  pick and platform-host refusals, the session keepers, the workspace
+  mismatch, the Android download), the role verdict whose control is hidden,
+  and codes only a non-browser or outdated caller can trigger (the removed
+  admin password field, a secret in the commerce settings body, the credit
+  memo's discount-offer link).
+- **Rejected:** a backend pytest parsing the TypeScript registry, which would
+  re-implement the table's key extraction (computed keys, several modules);
+  and stating every declared code anyway, which adds sentences no reader sees.
+- A code chosen at run time (a variable holding one of several) is not seen by
+  the scan; those families keep their own reverse pins.
+
+## 792. The payment queue's currency filter takes `none` for the rows that record no currency (extends §473, §675, §691)
+
+**Context.** The queue's currency chips (§691) left out the invoices that record
+no currency (§473): they counted toward "All", but `/queue?currency=` took only
+a three-letter code, so nothing could select them.
+
+**Decision.** `GET /api/payments/queue` and `/queue/ids` accept `currency=none`
+(`QUEUE_CURRENCY_NONE`), compared with `_queue_currency_unknown`, the predicate
+the run builder refuses as `currency_unknown` and the rollups group under
+`null`, so the chip's count and its rows are one set. The page adds a "No
+currency" chip after the coded ones (unknown last, as `currencyGroups` orders
+it) carrying the roster's `null` slice count, and writes `?currency=none`. A run
+refuses every such row, so `/queue/ids?currency=none` is empty and the chip
+lists rows to go and fix, never rows to pay.
+
+*Rejected.* An empty value (`currency=`), which already means "every currency".
+A three-letter sentinel such as `XXX`, which is a real ISO 4217 code ("no
+currency" transactions). An upper-case or case-insensitive `NONE`, which made
+the param's shape harder to state; only the exact lower-case value is read.
+
+## 793. Deleting an expense line deletes its receipts, after commit (amends §652)
+
+**Decided** on the follow-up "Deleting an expense leaves its receipt in object storage" · `backend/app/services/invoice_objects.py`, `backend/app/api/expenses.py`
+
+§652 keeps every replaced receipt because a reviewer may have seen it, and
+withdrew the `expense_receipt` outbox kind with that. Nothing then ever removed
+a receipt: a deleted line's current receipt, every upload it replaced and a
+legacy `{org}/expenses/{id}/{name}` key stayed in the bucket, and the DSAR
+export kept listing them from audit rows.
+
+- **What goes:** `DELETE /api/expenses/{id}` queues the line's whole folder,
+  `{org}/expenses/{id}/`, on the `pending_object_deletions` outbox (§592) with
+  owner type `expense`, in the delete's own transaction. The post-commit job
+  empties it; the retention sweep and every erasure retry a failure. One
+  folder covers the current, the replaced and the legacy keys, so no audit row
+  has to be read to find them (audit rows are not in the tenant DB in `lambda`
+  mode).
+- **Why this is not §652's case:** §652 keeps a replaced upload while the
+  line exists and can still be reviewed. A line can only be deleted loose or on
+  an unlocked (draft, rejected, cancelled) report, never once its claim is
+  submitted, approved or reimbursed (`report_unlocked_refusal`), so no paid or
+  pending claim's evidence is reachable. What a rejecting reviewer saw on a
+  line the employee then withdraws backs no money and no open decision; the
+  report's rejection and the `expense.deleted` row stay.
+- **Fail closed:** the drain empties an `expense` folder only when no
+  `expenses` row has that id and no line's `receipt_file_key` sits inside it,
+  the invoice rule's belt and braces. Only the exact `{org}/expenses/{uuid}/`
+  shape parses; a per-upload folder or the expenses root never does.
+- **A receipt upload racing the delete:** it 500'd at the locked re-read and
+  left its new object behind after the drain may already have run. It is a 404
+  inside the discard block now, so the request removes what it wrote.
+- **DSAR:** a deleted line's receipts are listed (with a reason saying they
+  are queued for removal) only while its folder is still on the outbox; once
+  emptied nothing is held and nothing is listed.
+- The orphan scan stays invoice-only; the outbox covers every delete from now
+  on, and receipts of lines deleted before this have no row (§141: no honest
+  backfill). The purge audit row's `owner_type` / `trigger` name the kind
+  (`expense_deleted`).
+- **Rejected:** a retention horizon swept from the report's reimbursement
+  (the follow-up's shape) for deleted lines, since a deleted line has no
+  reimbursement to measure from and nothing left to evidence; keeping the
+  receipts of a line once on a rejected report, since a detached line escapes
+  that signal (§652) and the rule would be half-kept.
+
+## 794. A supplier's DSAR export marks AP's fraud-control notes instead of disclosing them (amends §671)
+
+**Decided** on the follow-up on the supplier DSAR review note · `backend/app/services/privacy_export.py`
+
+§671 took the reviewer's `review_note` off every supplier surface (portal,
+outcome email) because it is AP's control note on a payee bank change, and
+handing it to whoever staged the change could tell a fraudster which check
+they failed. It left the note in the supplier's DSAR export, so the same
+reasoning was one access request away.
+
+- **Withheld, with its existence disclosed.** `_change_request_entry`'s
+  `review_note` and the vendor record's `payments_blocked_reason` (AP's
+  free-text reason for a manual block, the same kind of note) now carry
+  `FRAUD_CONTROL_NOTE_WITHHELD` when a note exists and `null` when none does,
+  in the `vendor_user` and `vendor_contact` bundles, inline and streamed. The
+  key stays, so the bundle's shape does not change and the controller can see
+  something was held back.
+- **Basis: Art. 23(1)(d), not Art. 15(4).** A note *about* the supplier is the
+  supplier's personal data, so redacting other people's data from it (the
+  Art. 15(4) treatment employee ids get) would still disclose the reasoning.
+  The restriction is the prevention and detection of crime that Member State
+  law places on Art. 15 (UK: DPA 2018 Sch. 2 para 2).
+- **The controller decides case by case.** That restriction is not blanket in
+  law, and FeohLedger is the customer's processor. The marker points the
+  customer at the note in the app (change-request history, vendor record);
+  releasing one is their call, made with their answer, not a product switch.
+- **Disclosed as before:** the request's type, status, proposed value (masked),
+  dates, the `supplier_message` written *to* the supplier, and the block and
+  its date.
+- **Sanctions adjudication `reason` / `revoke_reason` stay exported.** They
+  explain a screening outcome whose result and matched list are already in
+  the bundle; withholding them protects nothing. A sanctions block's own
+  `payments_blocked_reason` is withheld with the manual one since they share
+  the column, and it only names the list `sanctions_checks` already carries.
+- **Rejected:** exporting the note with names redacted (still discloses the
+  check); dropping the key silently (the controller could not tell a note
+  exists, and Art. 15 answers would be wrong without anyone knowing); a
+  per-request "include internal notes" flag (a second gated disclosure path
+  for a judgment the controller can make from the app).
+- Revisit if a customer needs to release notes in bulk, or counsel reads the
+  restriction differently for a jurisdiction we serve.
+
+## 795. Every migration session sets a lock and a statement timeout, and squawk's timeout rules come back on (follow-up from §685)
+
+**Decided** on the follow-up on migration timeouts · `backend/alembic/env.py`, `backend/app/migration_timeouts.py`, `backend/.squawk.toml`
+
+§685 turned squawk on and excluded `require-lock-timeout` and
+`require-statement-timeout`, because no migration session set either and the
+rules would have demanded a `SET` in every revision. A deploy migrates while
+the previous release serves (§710), so an `ALTER TABLE` waiting behind one long
+transaction also queues every later query on that table behind itself, with no
+bound.
+
+- **Where:** `alembic/env.py`, which every run goes through: control plane and
+  tenant, `deploy_migrate.sh`, `migrate_all_tenants.py`'s per-tenant children,
+  a hand-run `alembic upgrade`, offline `--sql` output. Not the deploy script,
+  which would miss the hand-run and CI paths.
+- **How:** session-level `SET lock_timeout` / `SET statement_timeout` as the
+  first statements of the run's one transaction, re-issued after every
+  revision (Alembic's `on_version_apply`). Plain `SET`, not `set_config()`:
+  squawk's rules look for that statement, and checked against the pinned
+  2.73.0 binary, a file opening with both `SET`s passes and one with
+  `set_config` does not. `check_migrations.py`'s capture now keeps those two
+  `SET`s (no other), so the rules lint what the session really runs and are
+  re-enabled.
+- **Defaults:** `FEOH_MIGRATION_LOCK_TIMEOUT=10s`,
+  `FEOH_MIGRATION_STATEMENT_TIMEOUT=30min`. The lock wait is short because the
+  run is one transaction: a timeout rolls it back whole, the re-run is safe, and
+  `migrate_all_tenants.py` still attempts every other tenant before failing the
+  deploy. The statement limit sits far above the plain `CREATE INDEX` builds and
+  backfills the revisions run (0101 measured milliseconds at 90 000 payments);
+  past it, 0092's hand-built `CONCURRENTLY` path is the answer anyway, since a
+  plain build that long blocks writes for its whole length. `0` means no limit.
+- **Values are validated** to Postgres's duration syntax at boot (they are
+  written into the `SET`), so a typo fails the process, not the deploy halfway.
+- **Override:** a revision that needs longer calls
+  `override_session_timeouts(statement_timeout=...)` first in `upgrade()`, with
+  the reason in its docstring; the after-revision restore keeps it from leaking
+  into the revisions after it in the same transaction. A one-off run raises the
+  variable on its own command (`deploy/README.md`).
+- **Rejected:** `SET LOCAL` (lost if a revision ever uses `autocommit_block`);
+  a per-revision `SET` (§685's objection, and easy to forget); a database- or
+  role-level default (`ALTER ROLE ... SET`), which would also bound the app's own
+  sessions and is invisible to squawk; no statement timeout at all, which leaves
+  a runaway backfill holding its locks until someone kills it.
+- `init_control_plane.py` builds an empty control plane with `create_all`, not
+  Alembic, so it is outside this; it only ever runs on an empty database.

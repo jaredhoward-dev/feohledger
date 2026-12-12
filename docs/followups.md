@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**164 open: 125 (c) · 13 (a) · 26 (b)** — re-derived from the file, never carried
+**158 open: 119 (c) · 13 (a) · 26 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -361,23 +361,37 @@ nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
 
-### Surfaced by the payment-run refusal registry (2026-12-12, PR #869)
+### Surfaced by the round of 2026-12-12 (PR #869)
 
-- [ ] **(c) Seven backend refusal codes have no web entry, and nothing
-      guards the registry.** A one-off scan of every literal
-      `coded_refusal(...)` code under `backend/app` found these with no
-      web registry entry, so the browser shows the server's English
-      sentence: `admin_password_field_removed`, `admin_password_reset_self`
-      (`api/admin.py`), `android_release_unavailable`
-      (`api/public_mobile.py`), `commerce_secret_in_settings`
-      (`api/commerce.py`), `credit_memo_discount_offer_invalid`
-      (`api/credit_memos.py`) and `exception_not_erp_paid_report`
-      (`api/exceptions.py`). `test_erp_refusal_codes.py` covers only ERP
-      push codes. **Durable fix:** a guard that every literal refusal code
-      the backend raises has a `codedRefusals.ts` entry and a sentence in all
-      six `locales/refusal/*` slices (or is on a declared not-shown-in-browser
-      list with its reason), then the six entries. **Trigger:** the next
-      refusal code added, or the next pass over the registry.
+- [ ] **(c) The billing-drift thresholds have no settings panel.** The
+      Fraud Detection panel now switches each billing-drift check on and
+      off and sets the late-fee grace days (§686), but the thresholds in
+      `settings.enrichment` (how large a fee increase or a new charge must
+      be to warn) are still set only through the API. **Durable fix:** a
+      thresholds group beside the switches, through the same audited
+      `PATCH /api/organization` writer, with the defaults shown.
+      **Trigger:** the first admin who asks to tune a billing-drift
+      warning, or the next change to that panel.
+
+- [ ] **(c) fake-erp's `POST /__reset` wipes every QuickBooks grant.**
+      The customer journey now connects under a realm of its own, so its
+      realm no longer collides with other specs, but an ERP spec that
+      calls `/__reset` while a journey runs still revokes the journey's
+      tokens, and its next QuickBooks call fails. **Durable fix:** a
+      reset scoped to the caller's realm (or to everything but a named
+      realm), with the shared ERP specs passing theirs. **Trigger:** the
+      first journey failure in CI that a QuickBooks 401 explains, or the
+      next change to fake-erp.
+
+- [ ] **(c) Counsel: confirm the basis for withholding AP's fraud-control
+      notes from a supplier's DSAR export.** §794 withholds the bank-change
+      review note and a manual payment-block reason under GDPR Art.
+      23(1)(d) (in the UK, DPA 2018 Sch. 2 para 2). That reading is ours,
+      not counsel's, and the restriction is not absolute. **Durable fix:**
+      counsel confirms the basis (or names the right one) for each market
+      we serve, and `backend/docs/privacy.md` § Internal fraud-control
+      notes records their answer. **Trigger:** the first supplier DSAR in
+      production, or the next counsel review of the privacy pages.
 
 ### Surfaced by multi-workspace membership, phases 4 and 5 (2026-12-10, #614, PR #864, decisions §717–§752)
 
@@ -2035,17 +2049,6 @@ the runbook, no acceptance record on signup).
       refusal localised.
       **Trigger:** the product call on whether a report is single-entity, or
       the first customer whose reimbursement run splits by entity.
-- [ ] **(c) Deleting an expense leaves its receipt in object storage.** Since
-      §652 every replaced receipt is kept on purpose (it may be what a reviewer
-      saw) and the DSAR export lists kept receipts, a deleted line's included,
-      from their audit rows. What no path does is ever remove one: a deleted
-      expense's receipts stay until a retention sweep that does not exist for
-      them yet. **Durable fix:** a retention horizon for expense receipts set
-      with the CISO (from the report's reimbursement, or the line's deletion),
-      then a sweep that queues the line's upload folders, and legacy four-part
-      keys as single objects, on the `pending_object_deletions` outbox (§592),
-      with `backend/docs/privacy.md`'s retention schedule naming it.
-      **Trigger:** that decision, or a storage-limitation question.
 - [ ] **(c) A merged duplicate's pending bank-change request does not record
       which vendor it was raised for.** `vendor_merge` moves a duplicate's
       pending requests onto the canonical vendor (refusing, since §648, when
@@ -2176,11 +2179,6 @@ the runbook, no acceptance record on signup).
       Slack" flow (per-user Slack id, unlinked on deactivation and erasure)
       and a Bot Framework app with JWT validation for Teams; only then can
       chat buttons decide. **Trigger:** a customer asking for chat approvals.
-- [ ] **(c) A supplier's DSAR export still includes the internal review
-      note.** `privacy_export._change_request_entry` exports `review_note`;
-      §671 keeps it out of every other supplier surface. **Durable fix:** a
-      GDPR Art. 15(4) call (CISO / Security Analyst) on withholding it where
-      disclosure would harm fraud prevention. **Trigger:** that decision.
 - [ ] **(c) The default rail prefers ACH over a card the vendor accepts.**
       `payee_rails` picks ACH, wire, virtual card, check in that order (§675).
       **Durable fix:** a product call on preferring the card (rebates), and a
@@ -2209,16 +2207,6 @@ the runbook, no acceptance record on signup).
       that. **Trigger:** an operator asking which run legs reached the ERP.
 ### Surfaced by the #797 re-check (2026-12-06, PR #824)
 
-- [ ] **(c) Payment History shows when a payment was created, not when it was
-      paid.** The column is labelled "Created" and reads `Payment.created_at`
-      (`frontend/src/routes/payments/+page.svelte`, History tab); a firm
-      reconciling against its bank or QuickBooks needs the paid date, which
-      no `Payment` column records today. **Durable fix:** a paid / settled
-      timestamp written where the rail confirms settlement (the settlement
-      and reconciler paths), served on the history list and shown beside
-      "Created", with a migration and money-path review. **Trigger:** the
-      next payments-history change, or a customer reconciling by paid date.
-
 ### Surfaced by issue #787 (2026-12-01, decisions §638)
 
 - [ ] **(c) Inference geography is the workspace default, not chosen per
@@ -2231,35 +2219,6 @@ the runbook, no acceptance record on signup).
 
 ### Surfaced by round 66 (2026-12-05, round PR #811, decisions §683–§691)
 
-- [ ] **(c) Expense approvals reuse the invoice refusal code.** Expense report
-      and pre-approval decisions answer `approval_segregation`, so web and
-      mobile tell the refused approver "You created or changed this
-      invoice…". **Durable fix:** their own codes (as
-      `requisition_approval_segregation` has), with copy in every web and
-      mobile locale and the backend tests moved. **Trigger:** the next
-      expense approval change.
-- [ ] **(c) No migration session sets `lock_timeout` or `statement_timeout`.**
-      That is why squawk's timeout rules are excluded in `backend/.squawk.toml`
-      (§685). **Durable fix:** set both in `alembic/env.py` or
-      `deploy_migrate.sh`, sized against the largest tenant table, then
-      re-enable the rules. **Trigger:** the first migration that rewrites a
-      large table, or the next deploy-script change.
-- [ ] **(c) The mobile edit-roles sheet can save a user with no roles.** The
-      create path refuses zero roles; whether the update path does is
-      unconfirmed. **Durable fix:** confirm the server refuses an empty role
-      list on update (add the refusal if not), then disable Save on mobile.
-      **Trigger:** the next user-management change.
-- [ ] **(c) The Fraud rules panel has no controls for the billing-drift
-      switches.** `new_charge_line_enabled`, `fee_increase_enabled`,
-      `late_fee_on_time_enabled`, `late_fee_grace_days` and
-      `charge_not_in_contract_enabled` (§686) are settable only through
-      `PATCH /api/organization`; the panel keeps them on save. **Durable
-      fix:** controls in the panel, every locale. **Trigger:** a tenant asking
-      to tune them, or the next fraud-rules panel change.
-- [ ] **(c) Queue rows with no recorded currency get no currency chip.** They
-      count toward "All", but `/queue?currency=` cannot select a null currency
-      (§691). **Durable fix:** a "no currency" filter value on the endpoint
-      and a chip. **Trigger:** a tenant with such rows.
 - [ ] **(c) The `/api/v1/invoices` `page` maximum (2026-12-03) was a breaking
       change inside v1.** `public-api-diff` (§685) would now catch it; nothing
       announced it. **Durable fix:** a public changelog entry, or an operator
