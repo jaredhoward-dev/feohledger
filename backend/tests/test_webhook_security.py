@@ -265,7 +265,7 @@ def _fake_tenant_session_factory(card):
             return empty
         # The webhook finds the card by id, unlocked, then locks it through
         # `card_locks.lock_card_in_order`, which reads the ids it locks first
-        # (decisions §799). Each column read answers from the same card.
+        # (decisions §800). Each column read answers from the same card.
         names = [d.get("name") for d in descriptions]
         if names == ["id"]:
             ids = MagicMock()
@@ -1039,7 +1039,7 @@ async def test_card_webhook_releases_dedup_claim_when_commit_fails(fake_redis):
         )
 
     # 503, not a silent 204: a processor reads any 2xx as delivered and never
-    # retries, so releasing the claim alone left nothing to reprocess (§799).
+    # retries, so releasing the claim alone left nothing to reprocess (§800).
     assert result is not None and result.status_code == 503
     db.rollback.assert_called()
     # The claim was released → a retry is NOT deduped (returns False = "first").
@@ -1653,7 +1653,7 @@ async def test_card_webhook_a_verified_event_that_fails_to_apply_asks_for_a_retr
     """A verified settlement whose transaction fails (here the commit; a deadlock
     or lock timeout alike) answers 503 so the processor redelivers it, and
     releases its dedup claim so that redelivery applies. It used to answer 204,
-    which a processor reads as delivered: the settlement was lost (§799)."""
+    which a processor reads as delivered: the settlement was lost (§800)."""
     from starlette.responses import Response
 
     body = _lithic_body("SETTLED")
@@ -1699,7 +1699,7 @@ async def test_card_webhook_an_unverified_delivery_is_still_a_silent_204(fake_re
 async def test_card_webhook_lock_exhaustion_answers_503_with_no_claim_held(fake_redis):
     """`lock_card_in_order` giving up (the ids moved on every pass, or its
     bounded wait expired) fails the verified event before its dedup claim: 503,
-    and a redelivery is not deduped (§799)."""
+    and a redelivery is not deduped (§800)."""
     from app.services import card_locks
     from app.services.webhook_security import (
         is_event_already_processed,
@@ -1730,7 +1730,7 @@ async def test_card_webhook_lock_exhaustion_answers_503_with_no_claim_held(fake_
 async def test_card_webhook_a_failure_after_commit_keeps_the_claim_and_answers_204(fake_redis):
     """Once the event's transaction commits it is applied: a failure in the
     post-commit payment-sync re-dispatch neither releases the dedup claim nor
-    asks for a redelivery, which would re-run a committed event (§799)."""
+    asks for a redelivery, which would re-run a committed event (§800)."""
     from app.services import payment_settlement_record
 
     body = _lithic_body("SETTLED")

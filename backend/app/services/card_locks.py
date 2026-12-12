@@ -1,4 +1,4 @@
-"""One lock order for a virtual card and the money rows it pays (decisions §799).
+"""One lock order for a virtual card and the money rows it pays (decisions §800).
 
 The card paths lock a ``VirtualCard`` row together with its ``Payment`` or
 ``Invoice`` row in ONE order: **payment, then invoice, then card.**
@@ -32,7 +32,7 @@ revocation) takes the last lock in the order and so needs no change.
 The paths that start from an invoice and also hold its payments used to lock
 the invoice first, the other way round. They now take their locks through
 :func:`lock_payments_then_invoices`, the same read-unlocked, lock, re-check
-shape (decisions §802), so a webhook or a void meeting one queues instead of
+shape (decisions §803), so a webhook or a void meeting one queues instead of
 deadlocking:
 
 - every record of a payment made outside FeohLedger, all of which reach
@@ -194,7 +194,7 @@ async def lock_payments_then_invoices(
     (recording a payment made outside FeohLedger, the invoice delete). The
     payment void, dispatch and card webhook lock the payment first, so taking
     the invoice first and its payment second is the cycle Postgres aborts one
-    side of (decisions §799, §802).
+    side of (decisions §800, §803).
 
     ``invoice_query`` is the caller's ``select(Invoice)`` (its id filter and
     entity scope); it is run ``FOR UPDATE`` in id order with
@@ -217,7 +217,7 @@ async def lock_payments_then_invoices(
     refresh that locked the invoice itself): the payments are then locked
     ``NOWAIT``, so it never waits on a payment while holding the invoice, and a
     payment another transaction holds raises ``LockWaitTimeout`` at once, with
-    the pass's savepoint rolled back (decisions §802).
+    the pass's savepoint rolled back (decisions §803).
     """
     ids = list(invoice_ids)
     payment_ids_q = select(Payment.id).where(Payment.invoice_id.in_(ids))

@@ -199,7 +199,7 @@ async def live_card_invoice_ids(db: AsyncSession, invoice_ids) -> set:
 def card_left_by_closed_payment_sql(invoice_id_col):
     """SQL predicate: a live card on the invoice still names a payment that is
     no longer live (voided, failed, cancelled), the card a void's card leg could
-    not confirm closed (decisions §801).
+    not confirm closed (decisions §802).
 
     No rail can pay such an invoice: every rail but ``virtual_card`` is refused
     by the live-card claim, and the card leg refuses to converge onto a card
@@ -225,7 +225,7 @@ def card_left_by_closed_payment_sql(invoice_id_col):
 async def card_left_by_closed_payment_invoice_ids(db: AsyncSession, invoice_ids) -> set:
     """Which of ``invoice_ids`` hold a live card that names a payment no longer
     live — :func:`card_left_by_closed_payment_sql` as a batch read, for the run
-    builder and ``/retry-failed`` (decisions §801)."""
+    builder and ``/retry-failed`` (decisions §802)."""
     from app.models.payment import LIVE_PAYMENT_TERMINAL_STATUSES, Payment
 
     ids = list(invoice_ids)
@@ -901,7 +901,7 @@ async def notify_vendor_of_card(
 
     # The customer's name, through the shared filter, with the workspace's
     # address beside it: the vendor is outside that workspace, and this mail
-    # carries the card-reveal link (decisions §808). The vendor's own name is
+    # carries the card-reveal link (decisions §809). The vendor's own name is
     # typed text too.
     org_name = workspace_label_for_email(
         as_email_name(org_name, fallback="Your customer"), public_url_template

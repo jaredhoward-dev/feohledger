@@ -280,7 +280,7 @@ async def main():
         await control_engine.dispose()
         raise SystemExit(EXIT_BAD_ARGS) from None
     except WorkspaceNameError as exc:
-        # Also refused before any database work (decisions §808).
+        # Also refused before any database work (decisions §809).
         print(f"error: invalid workspace name: {exc}", file=sys.stderr)
         await control_engine.dispose()
         raise SystemExit(EXIT_BAD_ARGS) from None

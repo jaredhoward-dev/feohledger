@@ -492,7 +492,7 @@ async def resolve_gl_account_id(
 
 def _row_chart(entity_id: uuid.UUID | None):
     """The chart a row in ``entity_id`` may be coded to: shared ∪ its own, or
-    shared only for a row with no entity (decisions §651, §800)."""
+    shared only for a row with no entity (decisions §651, §801)."""
     if entity_id is None:
         return GLAccount.entity_id.is_(None)
     return or_(GLAccount.entity_id.is_(None), GLAccount.entity_id == entity_id)

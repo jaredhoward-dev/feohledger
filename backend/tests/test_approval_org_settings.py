@@ -288,7 +288,7 @@ async def test_coordinator_threads_org_settings_into_resolver_apply():
     db = AsyncMock()
     db.add = MagicMock()
     # The invoice lock the coordinator takes before the row comes first
-    # (decisions §705, §802: its payments and the invoice, then the exception;
+    # (decisions §705, §803: its payments and the invoice, then the exception;
     # one statement here, `one_statement_coordinator_lock`); its result is unread.
     invoice_lock = MagicMock()
     db.execute = AsyncMock(side_effect=[invoice_lock, locked_result, invoice_result, no_chain])

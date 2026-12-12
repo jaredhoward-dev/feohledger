@@ -42448,7 +42448,7 @@ bound.
 - `init_control_plane.py` builds an empty control plane with `create_all`, not
   Alembic, so it is outside this; it only ever runs on an empty database.
 
-## 796. An armed trash row action renames itself, and every delete of a saved record arms first (follow-up from §789)
+## 797. An armed trash row action renames itself, and every delete of a saved record arms first (follow-up from §789)
 
 - **Problem:** §789 made row deletes a quiet trash icon that widens to its
   label ("Confirm") once armed. `rowActionNames.test.ts` checked that each one
@@ -42482,7 +42482,7 @@ bound.
   textually is a proxy, but every adopter already writes the condition the
   same way in both places, and the self-test pins the failure shapes.
 
-## 797. The billing-drift thresholds are set in the Fraud Detection panel, range-checked on save (follow-up from §686)
+## 798. The billing-drift thresholds are set in the Fraud Detection panel, range-checked on save (follow-up from §686)
 
 **Context.** §686's panel switches each billing-drift check on and off and
 sets the late-fee grace days, but the three thresholds in `settings.enrichment`
@@ -42544,7 +42544,7 @@ thresholds into `fraud_rules` (moves keys the engine and docs read from
 defaults (the drift the `/defaults` routes exist to prevent); refusing only on
 the client (an API client would still store a value the engine ignores).
 
-## 798. fake-erp's reset is scoped to a QuickBooks realm and never ends another run's grant (follow-up from the round of 2026-12-12)
+## 799. fake-erp's reset is scoped to a QuickBooks realm and never ends another run's grant (follow-up from the round of 2026-12-12)
 
 **Decided** on the follow-up "fake-erp's `POST /__reset` wipes every QuickBooks grant" · `tools/fake-erp/app.py`, `frontend/tests-e2e/erp/helpers.ts`, `backend/tests/test_fake_erp_reset.py`
 
@@ -42593,7 +42593,7 @@ tokens and dropped the bill it had posted: its next QuickBooks call failed
   shared one; tokens minted after a reset never repeat a kept one; other
   providers still start over; an unknown realm is refused.
 
-## 799. A card and the money rows it pays lock in one order: payment, invoice, card; a verified card event that fails to apply answers 503 (closes the §712–§714 lock-order follow-up)
+## 800. A card and the money rows it pays lock in one order: payment, invoice, card; a verified card event that fails to apply answers 503 (closes the §712–§714 lock-order follow-up)
 
 The card webhook locked the card row, then wrote the run payment
 (`record_card_spend`, a row lock) and raised exceptions naming the invoice (an
@@ -42694,7 +42694,7 @@ follows the commit. Docs: `backend/docs/virtual-cards.md` § One lock order: pay
 invoice, card; `backend/docs/payments.md` § Voiding a card payment cancels the
 card; `backend/docs/services-map.md`.
 
-## 800. A catalog item or requisition with no entity links only a shared GL account and an unstamped vendor, through the one GL resolver (follow-up from §651)
+## 801. A catalog item or requisition with no entity links only a shared GL account and an unstamped vendor, through the one GL resolver (follow-up from §651)
 
 **Context.** Two resolvers validated a GL account foreign key and judged a NULL
 entity differently. `services/gl_chart.resolve_gl_account_id` (§651, expenses)
@@ -42751,7 +42751,7 @@ A vendor re-sent unchanged on PATCH is not re-judged. A requisition's
 payee, and a currency change re-checks the stored budget, so a refusal there
 would block legacy rows on a link the user did not touch.
 
-## 801. A card run never converges onto a card that names another payment; the invoice is refused as `card_left_by_closed_payment` until that card is closed (closes the PR #873 converge follow-up)
+## 802. A card run never converges onto a card that names another payment; the invoice is refused as `card_left_by_closed_payment` until that card is closed (closes the PR #873 converge follow-up)
 
 A payment P1 mints card C (`virtual_cards.payment_id = P1`). P1 is voided, but
 the void's card leg cannot confirm the close (`not_closed_retryable`), so C
@@ -42806,7 +42806,7 @@ booking P2 `completed` on it is the §712 outcome (the vendor never paid). The
 void's intent was that C die, and the vendor already holds its reveal link from
 P1's mint; reviving it under P2 overrides that silently.
 `services/card_locks.lock_card_in_order` relies on `payment_id` moving at most
-once, from `NULL` (§799): a second move would need its relock loop re-argued.
+once, from `NULL` (§800): a second move would need its relock loop re-argued.
 And a re-point leaves P1's trail (the `card.generated` row, the void's outcome)
 describing a card that now belongs to someone else.
 
@@ -42839,9 +42839,9 @@ counted, the SQL/Python drift guard, the builder's 409 on the card rail and on
 ACH), `test_payment_run_retry.py::test_retry_skips_an_invoice_whose_card_a_voided_payment_left_open`,
 `test_payment_failure_codes.py`, `paymentQueue.test.ts` and `runRetry.test.ts`.
 
-## 802. The paths that hold an invoice and its payments lock payment, then invoice (extends §799)
+## 803. The paths that hold an invoice and its payments lock payment, then invoice (extends §800)
 
-**Problem.** §799 put every card path on one lock order (payment, invoice,
+**Problem.** §800 put every card path on one lock order (payment, invoice,
 card), and the void and a run's dispatch already took payment, then invoice.
 Several paths that start from an invoice and also hold its payments took the
 invoice first: recording a payment made outside FeohLedger, the invoice
@@ -42969,11 +42969,11 @@ fixtures (`tests/coordinator_lock_stub.py`, `tests/erp_webhook_lock_stub.py`)
 that assert the one invoice id and `live_only`; realdb tests run the real
 helper.
 
-## 803. The billing-drift thresholds get their own audited writer; the generic PATCH carries them (follow-up from §797)
+## 804. The billing-drift thresholds get their own audited writer; the generic PATCH carries them (follow-up from §798)
 
 **Decided** on the follow-up "The billing-drift thresholds save can still lose a concurrent `enrichment` change" · `backend/app/api/organization_billing_drift.py`, `backend/app/api/organization.py`, `frontend/src/lib/components/organization/billingDriftThresholds.ts`, `frontend/src/routes/organization/+page.svelte`, `backend/tests/test_organization_billing_drift.py`, `frontend/tests-e2e/organization/fraud-rules.spec.ts`
 
-§797's panel re-read `settings.enrichment` and PATCHed the whole block back
+§798's panel re-read `settings.enrichment` and PATCHed the whole block back
 with its three thresholds changed, because the PATCH merge replaces a
 top-level key whole. A save of another `enrichment` key (a price-variance
 knob, the enrichment provider) landing between that read and the PATCH was
@@ -42989,7 +42989,7 @@ reverted, with no audit row for either.
   (found in review). Each value is checked by `billing_drift_threshold_problem`
   against `BILLING_DRIFT_THRESHOLD_BOUNDS` (coded 422
   `billing_drift_threshold_invalid`, `field`, `min`, `max`, unchanged from
-  §797) and normalized as before.
+  §798) and normalized as before.
 - **Merge under the lock.** The writer takes `lock_organization`, then merges
   only the changed thresholds into the block as it stands at that moment, so
   every other `enrichment` key is the stored one, including one another session
@@ -43012,11 +43012,11 @@ reverted, with no audit row for either.
   locales; `enrichment: null` is refused only while a threshold is stored.
   The range check left `_validate_settings_patch`: with the keys carried, it
   would have refused an unrelated `enrichment` save over a value stored before
-  §797's range existed, which the engine still applies.
+  §798's range existed, which the engine still applies.
   *Back-compat:* an API caller that set the thresholds through the PATCH now
   gets a 422 naming the new path. Accepted: `/api/organization` is the app's
   own API, not the published `/api/v1` contract, the keys were settable there
-  only since §797, and a PATCH that kept writing them would keep the
+  only since §798, and a PATCH that kept writing them would keep the
   whole-block race open for every other `enrichment` writer, which is the
   defect being closed. Keeping them writable "for back-compat" was therefore
   rejected; so was refusing any `enrichment` PATCH that omits them (it would
@@ -43027,11 +43027,11 @@ reverted, with no audit row for either.
   them, and nothing when none does. `saveFraudDetection` sends that PATCH, then
   `PATCH /api/organization` with `fraud_rules` only; the re-read is gone. The
   client range check covers only the keys being sent, so a value stored before
-  §797's range existed, left untouched, no longer blocks saving the rules (it
+  §798's range existed, left untouched, no longer blocks saving the rules (it
   is still shown as the engine reads it, and refused if the admin edits it to
   another out-of-range value). Thresholds first because the panel has already
   range-checked them with the server's rule, so the one refusal a user can
-  cause there leaves nothing saved and marks the field, as §797's did. If the
+  cause there leaves nothing saved and marks the field, as §798's did. If the
   rules PATCH fails after the thresholds landed, the thresholds stay saved (a
   complete, audited change on its own) and the panel says which half landed
   (`org.fraud.rulesNotSaved`, with the PATCH's own reason) rather than a bare
@@ -43044,13 +43044,13 @@ reverted, with no audit row for either.
   no gain); rolling the thresholds back on a rules failure (a second audited
   write that can itself fail, to undo a change the admin asked for).
 - **Rejected overall:** a server-side deep merge of `enrichment` in the PATCH
-  (§797's reason: it changes that endpoint's top-level-replace semantics for
+  (§798's reason: it changes that endpoint's top-level-replace semantics for
   every client); an optimistic version check on the block (a refusal the admin
   must resolve by hand, where a key-scoped merge has nothing to conflict on;
   two admins editing the SAME threshold at once still resolve last-write-wins,
   each write audited).
 
-## 804. A stranded push's re-drive is claimed in the transaction that decides it (follow-up from §428)
+## 805. A stranded push's re-drive is claimed in the transaction that decides it (follow-up from §428)
 
 **Decided** on the follow-up "The auto-send sweep's re-drive can push one invoice twice" · `backend/app/services/erp_auto_send_sweep.py`, `backend/tests/test_erp_auto_send_sweep.py`, `backend/docs/erp-integration.md`, `backend/docs/background-sweeps.md`
 
@@ -43120,7 +43120,7 @@ both creates land, and a bill booked twice in an ERP can be paid twice from it.
   lookback failed and not possibly posted; a dispatch that raises (claim
   survives, the next tick does not dispatch again); and the no-instance case.
 
-## 805. The approval-chain conflict's check-then-insert runs under the invoice row lock, not a unique index (closes the "escalation sweep can open the same chain conflict twice" follow-up)
+## 806. The approval-chain conflict's check-then-insert runs under the invoice row lock, not a unique index (closes the "escalation sweep can open the same chain conflict twice" follow-up)
 
 **Decided** on the follow-up "The escalation sweep can open the same chain conflict twice" · `backend/app/services/approval_chain_conflict.py`, `backend/app/services/approval_escalation.py`, `backend/tests/test_approval_chain_conflict.py`, `backend/docs/workflow-design.md`
 
@@ -43187,7 +43187,7 @@ instance's lock, and while the second pass waits on it the sweep's backend
 holds no lock on `invoices` and another transaction takes the earlier
 invoice `FOR UPDATE` within a 2 s `lock_timeout`.
 
-## 806. Notification recipients load only for a named workspace, and a push registration lives only as long as the session that made it (#614 Phase 5; closes two `docs/followups.md` (c) entries)
+## 807. Notification recipients load only for a named workspace, and a push registration lives only as long as the session that made it (#614 Phase 5; closes two `docs/followups.md` (c) entries)
 
 **The unscoped recipient load.** `notification_dispatch._load_recipients`
 took an optional workspace. Without one it loaded accounts by id alone, in
@@ -43260,7 +43260,7 @@ Tests: `test_notify_event_outcome.py`, `test_assign_reviewer_scope.py`,
 `test_session_management.py`, `test_membership_preferences.py`,
 `test_logout_push_device.py`.
 
-## 807. The phone's "Needs you" carries the web's "To do today" rules; "Total billed" is its own row
+## 808. The phone's "Needs you" carries the web's "To do today" rules; "Total billed" is its own row
 
 **Decided** on the `docs/followups.md` (c) entry "Mobile's dashboard still reads like the old web one" ·
 `mobile/lib/screens/dashboard_screen.dart` · `mobile/lib/stores/invoice_store.dart` (`showStatus`) ·
@@ -43297,7 +43297,7 @@ which the web's "To do today" (`frontend/src/lib/utils/dashboardTodos.ts`) shows
 Approvals badge's number) rather than the dashboard's `open_exceptions`, so the row and the badge never
 disagree.
 
-## 808. A workspace's name reaches a mail only through the filter, is bounded when stored, and carries its address for outsiders (follow-up from §703)
+## 809. A workspace's name reaches a mail only through the filter, is bounded when stored, and carries its address for outsiders (follow-up from §703)
 
 **Decided** on the follow-up "Some mails still print a workspace's name as typed, and a name can be a sentence" · `backend/app/services/email_text.py`, `backend/app/services/workspace_names.py`, `backend/app/api/vendors.py`, `backend/app/api/portal_auth.py`, `backend/app/api/portal.py`, `backend/app/services/vendor_notifications.py`, `backend/app/services/card_issuance.py`, `backend/app/services/supplier_chat.py`, `backend/app/services/subprocessor_notices.py`, `backend/app/api/signup.py`, `backend/app/api/organization.py`, `backend/app/api/partner.py`, `backend/app/services/tenant_provisioning.py`, `backend/scripts/create_tenant.py`, `frontend/src/lib/api/codedRefusals.ts`, `frontend/src/lib/utils/workspaces.ts`, `frontend/src/lib/components/auth/WorkspacePicker.svelte`, `frontend/src/lib/components/organization/CompanyProfilePanel.svelte`, `frontend/src/routes/organization/+page.svelte`, `frontend/src/routes/admin/partner/+page.svelte`, `frontend/src/routes/signup/+page.svelte`, `backend/tests/test_email_text.py`, `backend/tests/test_email_names_static.py`, `backend/tests/test_workspace_names.py`, `backend/tests/test_partner_provision.py`
 

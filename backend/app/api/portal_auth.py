@@ -920,7 +920,7 @@ def portal_reset_email(
 ) -> EmailMessage:
     """The supplier-portal forgot-password mail. The customer's name goes
     through the shared filter with the workspace's address beside it, since a
-    supplier is outside that workspace (decisions §808)."""
+    supplier is outside that workspace (decisions §809)."""
     org_label = workspace_label_for_email(org_name, base_url)
     greeting = name_for_email(full_name, fallback="there")
     return EmailMessage(

@@ -335,7 +335,7 @@ async def test_catalog_links_refuse_another_entitys_vendor_and_gl(realdb):
 async def test_catalog_item_with_no_entity_is_coded_to_the_shared_chart_only(realdb):
     """A catalog item with no entity takes a GL account from the shared chart
     only — `services/gl_chart.resolve_gl_account_id`, the one GL resolver
-    (docs/decisions.md §800).
+    (docs/decisions.md §801).
 
     The catalogs router had its own resolver that ran `apply_entity_scope`,
     which reads a NULL entity as "no filter": an entity-less item accepted
@@ -397,7 +397,7 @@ async def test_catalog_item_with_no_entity_is_coded_to_the_shared_chart_only(rea
             mk,
             CatalogItem(
                 catalog_id=unstamped,
-                name="Coded before §800",
+                name="Coded before §801",
                 unit_price=Decimal("1.00"),
                 gl_account_id=foreign_gl,
                 organization_id=org_id,
@@ -418,7 +418,7 @@ async def test_catalog_item_with_no_entity_is_coded_to_the_shared_chart_only(rea
 
 async def test_rows_with_no_entity_link_only_shared_gl_and_unstamped_vendors(realdb):
     """A catalog or requisition with no entity belongs to no subsidiary, so it
-    may name only a shared GL account and an unstamped vendor (decisions §800).
+    may name only a shared GL account and an unstamped vendor (decisions §801).
 
     Both routers passed the row's NULL entity to `apply_entity_scope` /
     `get_vendor_in_scope`, which read NULL as "no filter": a legacy entity-less

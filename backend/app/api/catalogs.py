@@ -252,7 +252,7 @@ async def _resolve_vendor_id(
     record. An out-of-entity id is the same opaque 404 as an unknown one.
 
     ``entity_id`` is the row's own stamp, so a catalog / item with no entity
-    may name only an unstamped vendor (``row_entity=True``, decisions §800):
+    may name only an unstamped vendor (``row_entity=True``, decisions §801):
     its vendor rides onto a requisition in any entity. ``current`` (PATCH) is
     the stored vendor: re-sending it unchanged is not re-judged (§651).
     """
@@ -666,7 +666,7 @@ async def update_item(
         # An unchanged id is not re-judged (the expense rule, decisions §651):
         # re-sending the stored value is not a coding decision. A change is
         # judged against the item's own chart — `gl_chart.resolve_gl_account_id`,
-        # where an item with no entity sees the shared chart only (§800).
+        # where an item with no entity sees the shared chart only (§801).
         new_gl = (
             item.gl_account_id
             if raw_gl and item.gl_account_id and str(item.gl_account_id) == str(raw_gl)

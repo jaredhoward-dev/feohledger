@@ -978,7 +978,7 @@ const BUILDERS: Record<string, Builder> = {
 	// `api/organization.py` — `payments.home_currency` that is not a code.
 	organization_home_currency_invalid: fixed('refusal.organizationHomeCurrencyInvalid'),
 	// `api/organization_billing_drift.py` — a billing-drift threshold outside
-	// its range (decisions §797, §803). The Fraud Detection panel also marks
+	// its range (decisions §798, §804). The Fraud Detection panel also marks
 	// `params.field`; this is the sentence anywhere else.
 	billing_drift_threshold_invalid: (p, t) => {
 		const { min, max } = p;
@@ -991,7 +991,7 @@ const BUILDERS: Record<string, Builder> = {
 	},
 	// `api/organization_billing_drift.py` — `PATCH /api/organization` naming a
 	// billing-drift threshold other than the stored one: the thresholds have
-	// their own audited writer (decisions §803).
+	// their own audited writer (decisions §804).
 	billing_drift_threshold_owned: fixed('refusal.billingDriftThresholdOwned'),
 	credit_memo_invoice_settled: (p, t) => {
 		const status = str(p, 'status');
@@ -1144,7 +1144,7 @@ const BUILDERS: Record<string, Builder> = {
 	// workspaces share (#614, decisions §698).
 	account_shared_with_other_workspaces: fixed('refusal.accountSharedWithOtherWorkspaces'),
 	// `main.py::_payment_lock_contended` — payments kept being booked on the
-	// invoice while a route locked them payment-first (decisions §802).
+	// invoice while a route locked them payment-first (decisions §803).
 	// Nothing was saved; sending it again is safe.
 	payment_lock_contended: fixed('refusal.paymentLockContended'),
 	// `services/memberships.py::MEMBERSHIP_ENDED` — a write to the membership's
@@ -1302,7 +1302,7 @@ const BUILDERS: Record<string, Builder> = {
 	signup_slug_held: fixed('refusal.signupSlugHeld'),
 	signup_email_invalid: fixed('refusal.signupEmailInvalid'),
 	signup_name_has_link: fixed('refusal.signupNameHasLink'),
-	// `services/workspace_names.py` (decisions §808) — signup, the
+	// `services/workspace_names.py` (decisions §809) — signup, the
 	// organization settings page and partner provisioning: one line of at
 	// most 80 visible characters.
 	workspace_name_invalid: fixed('refusal.workspaceNameInvalid'),

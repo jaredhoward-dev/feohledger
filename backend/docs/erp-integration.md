@@ -373,7 +373,7 @@ a push through it records `erp_link_realm.MOCK_BILL_REALM`
 (`"mock:mock-company"`, `bill_realm`), so its route matches them like a real
 ERP's, and it never trusts a NULL-realm bill (decisions §538). Two or more candidates are refused rather than guessed between, a
 silent 204 like no match at all. The match is re-checked under the
-invoice row lock (taken after its live payments, decisions §802), so a confirmed re-push that replaced the bill
+invoice row lock (taken after its live payments, decisions §803), so a confirmed re-push that replaced the bill
 in between is not acted on. A correlation id that is present still decides
 alone, as before.
 
@@ -2015,7 +2015,7 @@ reasoning).
   `send_to_erp_internal`, with the same status gate, idempotency key and
   possibly-posted state, actor NULL. The claim, `erp_redrive_claimed_at` on
   the workflow instance's `state_data`, is committed in the transaction that
-  decided, under the same row lock, before the dispatch (decisions §804): the
+  decided, under the same row lock, before the dispatch (decisions §805): the
   push stamps `erp_attempt_started_at` only later, so without it a second
   replica deciding in between saw no attempt and dispatched again, and both
   reached `adapter.post_invoice`. QuickBooks, Xero, Merge.dev and NetSuite
@@ -3241,7 +3241,7 @@ One server fakes three provider surfaces by path prefix:
 `GET /health` reports liveness; `POST /__reset` restores the fixture state,
 keeping what belongs to QuickBooks realms other than `?realm=` (default
 `fake-realm-1`), so a spec's reset never revokes another run's connection
-(`tools/fake-erp/README.md` § Test hooks; decisions §798).
+(`tools/fake-erp/README.md` § Test hooks; decisions §799).
 Fixture data: purchase orders `PO-FAKE-301` (1250.00), `PO-FAKE-302` (980.50),
 `PO-FAKE-303` (4400.00) — cursor-paginated — GL accounts `6100 Fake Office
 Supplies`, `6200 Fake Software`, `6300 Fake Consulting` (Merge.dev also an

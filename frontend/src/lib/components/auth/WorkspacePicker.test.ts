@@ -40,7 +40,7 @@ describe('WorkspacePicker', () => {
 		});
 		const names = linkNames(body);
 		expect(names).toEqual(['Acme Corp (acme.localhost:7777)', 'Globex (globex.example.com)']);
-		// The e2e assertion's exact pattern (decisions §808).
+		// The e2e assertion's exact pattern (decisions §809).
 		expect(names[0]).toMatch(/^Acme Corp \(.+\)$/);
 	});
 

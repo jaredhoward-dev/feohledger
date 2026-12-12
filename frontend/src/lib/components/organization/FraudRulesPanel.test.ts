@@ -154,7 +154,7 @@ const SPECS: BillingDriftThresholdSpecs = {
 	fee_increase_tolerance_pct: { default: 5, min: 0, min_inclusive: true, max: 1000 }
 };
 
-describe('FraudRulesPanel — billing-drift thresholds (decisions §797)', () => {
+describe('FraudRulesPanel — billing-drift thresholds (decisions §798)', () => {
 	beforeAll(() => ensureSlices('settings'));
 
 	const values: BillingDriftThresholds = {

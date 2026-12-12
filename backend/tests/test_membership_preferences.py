@@ -115,7 +115,7 @@ def dispatch(realdb, monkeypatch):
     monkeypatch.setattr(nd, "_send_email_best_effort", _send)
     # Every registration here was made by a live session; the session check
     # itself is pinned in test_push_notifications.py and
-    # test_session_management.py (decisions §806).
+    # test_session_management.py (decisions §807).
     monkeypatch.setattr(
         "app.services.session_management.session_is_live",
         AsyncMock(side_effect=lambda _uid, jti: bool(jti)),
@@ -226,7 +226,7 @@ async def test_a_push_goes_only_to_the_device_registered_for_that_membership(
 
 
 async def test_a_registration_records_the_session_that_made_it(realdb, bookkeeper):
-    """The entry carries the registering session's JTI (decisions §806), so
+    """The entry carries the registering session's JTI (decisions §807), so
     the dispatcher can stop when that session ends."""
     from app.api.deps import create_access_token_with_jti
 
@@ -501,7 +501,7 @@ async def test_a_stale_device_is_dropped_from_the_membership_it_was_sent_for(
 
 
 async def test_a_recipient_with_no_membership_bound_gets_defaults_and_no_push():
-    """A recipient bound to no workspace (none reaches here since §806) gets
+    """A recipient bound to no workspace (none reaches here since §807) gets
     no workspace's devices."""
     from types import SimpleNamespace
 

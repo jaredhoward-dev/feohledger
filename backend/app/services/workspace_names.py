@@ -1,4 +1,4 @@
-"""What a workspace may be called (decisions §808).
+"""What a workspace may be called (decisions §809).
 
 A workspace's name is typed by whoever created it and is then shown to
 people outside it: suppliers in portal mail, an administrator's own staff in

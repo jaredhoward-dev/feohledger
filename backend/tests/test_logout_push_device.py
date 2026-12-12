@@ -38,7 +38,7 @@ PHONE = {"token": "fid-this-phone", "platform": "ios"}
 @pytest.fixture(autouse=True)
 def _ended_sessions_are_not_live(dispatch, monkeypatch):
     """The dispatcher's session check, as far as a sign-out moves it: every
-    ending blocklists the JTI (decisions §806). Patched after `dispatch`,
+    ending blocklists the JTI (decisions §807). Patched after `dispatch`,
     whose stand-in treats every stamped session as live."""
 
     async def _live(_user_id, jti):
@@ -145,7 +145,7 @@ async def test_a_platform_alone_still_takes_the_sessions_own_device(
 ):
     """A bare platform names no device, so the sign-out removes nothing from
     the row; the registration records its session, and the dispatcher drops
-    it instead of sending once that session has ended (decisions §806)."""
+    it instead of sending once that session has ended (decisions §807)."""
     user_id, _a, _b = bookkeeper
     client, jti = signed_in_to_b
     async with client as c:
@@ -177,7 +177,7 @@ async def test_nothing_in_the_body_stops_the_sign_out(
     """The web app sends `{}` and older clients send nothing. A body this
     route cannot read is a sign-out that names no device: the session ends
     all the same, and the workspace stops pushing to the phone because the
-    registration's session has ended (decisions §806), not because the
+    registration's session has ended (decisions §807), not because the
     sign-out touched it."""
     user_id, _a, _b = bookkeeper
     client, jti = signed_in_to_b

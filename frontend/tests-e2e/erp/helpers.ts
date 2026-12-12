@@ -40,7 +40,7 @@ export const QBO_SHARED_REALM = 'fake-realm-1';
  *  document-id assertions aren't coupled to what previous runs created.
  *  The reset names the shared QuickBooks realm, so a run connected under a
  *  realm of its own (the customer journey) keeps its grant and its bills
- *  (tools/fake-erp README § Test hooks; decisions §798).
+ *  (tools/fake-erp README § Test hooks; decisions §799).
  *  Best-effort: when the fake isn't running the specs skip anyway via
  *  `skipUnlessReachable(SERVICES.fakeErp)`, so a refused connection here
  *  must not fail the hook. */

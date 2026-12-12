@@ -652,7 +652,7 @@
 	}
 
 	let savingProfile = $state(false);
-	/** The server's refusal of the workspace name, shown under the field (decisions §808). */
+	/** The server's refusal of the workspace name, shown under the field (decisions §809). */
 	let companyNameError = $state('');
 	let savingDefaults = $state(false);
 
@@ -686,14 +686,14 @@
 	let fraudOverrides = $state<Partial<FraudRules> | null>(null);
 
 	// The billing-drift thresholds live in `settings.enrichment`, beside the
-	// price-variance knobs, not in `fraud_rules` (decisions §797). Their
+	// price-variance knobs, not in `fraud_rules` (decisions §798). Their
 	// defaults and ranges come from their own admin-only route.
 	let drift: typeof import('#lib/components/organization/billingDriftThresholds.ts') | null =
 		null;
 	let driftSpecs = $state<BillingDriftThresholdSpecs | null>(null);
 	let driftThresholds = $state<BillingDriftThresholds | null>(null);
 	// What the form was composed from (or last saved): the save sends only the
-	// thresholds that differ from it, never one the admin did not touch (§803).
+	// thresholds that differ from it, never one the admin did not touch (§804).
 	let driftLoaded: BillingDriftThresholds | null = null;
 	let driftErrors = $state<BillingDriftThresholdErrors>({});
 
@@ -1089,7 +1089,7 @@
 				.map((d) => d.trim().toLowerCase())
 				.filter((d) => d.length > 0);
 			const payload: FraudRules = { ...fraud, personal_email_domains: domains };
-			// Two writers (decisions §803): the changed thresholds through their own
+			// Two writers (decisions §804): the changed thresholds through their own
 			// audited one, which merges only those keys into
 			// `settings.enrichment` under the org row lock, then the rules
 			// through the PATCH. The line-total switch has its own panel and

@@ -90,7 +90,7 @@ async def lock_invoice_then_exception(
 ) -> tuple[APException, Invoice | None]:
     """The one exception ``scoped`` selects and its invoice, locked in the
     project's order (the invoice's live payments, then the invoice, then the
-    row; decisions §545, §581, §705, §802) and re-read, so a writer that waited
+    row; decisions §545, §581, §705, §803) and re-read, so a writer that waited
     judges the row as the other left it. 404 when the row is missing or out of
     scope.
 
@@ -126,7 +126,7 @@ async def lock_invoices_then_exceptions(db: AsyncSession, scoped) -> list[APExce
     """Every exception ``scoped`` selects, locked after their invoices' live
     payments and their invoices, each set in id order (one order for every bulk
     caller), and re-read. Payments first for the reason
-    :func:`lock_invoice_then_exception` gives (§802)."""
+    :func:`lock_invoice_then_exception` gives (§803)."""
     from app.services.card_locks import lock_payments_then_invoices
 
     found = (await db.execute(scoped)).scalars().all()
@@ -987,7 +987,7 @@ async def record_erp_payment(
         # order every ERP writer (`apply_bill_report`, the webhook, the
         # re-attempt) takes them in, so a click racing a sweep tick waits
         # rather than deadlocks; and payment before invoice, as the void,
-        # dispatch and card webhook take them (§799, §802).
+        # dispatch and card webhook take them (§800, §803).
         locked = await lock_payments_then_invoices(
             db,
             select(Invoice).where(Invoice.id == found.invoice_id),

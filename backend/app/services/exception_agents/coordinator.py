@@ -131,7 +131,7 @@ async def run_agent(
     # would see the OLD value, defeating the lock.
     #
     # The invoice's live payments, then the invoice, then the row: the
-    # project's lock order (decisions §545, §581, §705, §802), which the resolve
+    # project's lock order (decisions §545, §581, §705, §803), which the resolve
     # doors and a save's refresh take too. The resolver's refresh writes the
     # invoice anyway, so taking it later would only invert the order against a
     # reviewer resolving this row. Payments first because a resolve can

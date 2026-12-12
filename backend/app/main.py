@@ -581,7 +581,7 @@ async def _shared_account_refusal(_request: Request, _exc: SharedAccountError):
 @app.exception_handler(PaymentLockIdsMoved)
 async def _payment_lock_contended(_request: Request, _exc: PaymentLockIdsMoved):
     """Payments kept being booked on the invoices while a route took its locks
-    payment-first (`card_locks.lock_payments_then_invoices`, decisions §802).
+    payment-first (`card_locks.lock_payments_then_invoices`, decisions §803).
     Nothing was written; the request can simply be sent again."""
     from fastapi.responses import JSONResponse
 
@@ -870,7 +870,7 @@ app.include_router(organization_controls.router, prefix="/api")
 # settings.matching, PO-match tolerance per vendor / commodity (decisions §512).
 app.include_router(organization_match_rules.router, prefix="/api")
 # Hangs off /api/organization/billing-drift-thresholds — the audited writer of
-# the three billing-drift thresholds in settings.enrichment (decisions §803).
+# the three billing-drift thresholds in settings.enrichment (decisions §804).
 app.include_router(organization_billing_drift.router, prefix="/api")
 # Hangs off /api/organization/close — an administrator closing an unused
 # workspace (services/workspace_closure, decisions §306).

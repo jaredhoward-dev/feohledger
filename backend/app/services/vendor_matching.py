@@ -147,7 +147,7 @@ async def get_vendor_in_scope(
     ``entity_id`` IS the referencing row's own stamp (catalogs, requisitions),
     so ``None`` means a row with no entity: it belongs to no subsidiary and
     may name only an unstamped vendor, never one subsidiary's supplier
-    (decisions §800). Callers passing the caller's selector (a contract
+    (decisions §801). Callers passing the caller's selector (a contract
     create, which then takes the vendor's entity) keep the passthrough.
 
     An out-of-scope id gets the SAME opaque 404 as an unknown one, so the

@@ -616,7 +616,7 @@ async def test_find_conflicts_counts_an_active_delegate():
     assert [c["level"] for c in conflicts] == [0]
 
 
-# --- two callers at once open one row (decisions §805) ----------------------
+# --- two callers at once open one row (decisions §806) ----------------------
 
 
 async def _seed_stranded_chain(realdb):

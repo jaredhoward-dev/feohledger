@@ -19,7 +19,7 @@
 		fields: CompanyFields;
 		saving: boolean;
 		onsave: () => void;
-		/** The server's refusal of the name (decisions §808), shown under it. */
+		/** The server's refusal of the name (decisions §809), shown under it. */
 		nameError?: string;
 	} = $props();
 </script>
@@ -29,7 +29,7 @@
 	<div class="form-grid">
 		<label>
 			<span>{m('org.company.name')}</span>
-			<!-- The workspace-name rule's bound (decisions §808). -->
+			<!-- The workspace-name rule's bound (decisions §809). -->
 			<input
 				id="org-company-name"
 				type="text"

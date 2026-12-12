@@ -699,7 +699,7 @@ async def test_void_records_that_an_already_spent_card_could_not_be_cancelled(re
 
 
 # ---------------------------------------------------------------------------
-# A live card still naming a VOIDED payment is not converged onto (§801)
+# A live card still naming a VOIDED payment is not converged onto (§802)
 # ---------------------------------------------------------------------------
 
 
@@ -728,7 +728,7 @@ async def test_a_run_never_converges_onto_a_card_its_voided_payment_left_open(re
     invoice never reached `paid`. Worse, the close P1's void asked for may have
     gone through at the provider, so C may be dead.
 
-    The converge is refused instead (decisions §801): P2 fails before anything
+    The converge is refused instead (decisions §802): P2 fails before anything
     moves, C keeps naming P1, P1's `retry-card-cancel` closes C, and the next
     run mints a fresh card that names its own payment."""
     from app.api.payments import VoidPaymentRequest, retry_void_card_cancel, void_payment

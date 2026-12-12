@@ -373,7 +373,7 @@ def test_settings_bad_values_fall_back(bad):
     assert billing_drift_settings({"enrichment": bad}) == DEFAULT_BILLING_DRIFT_SETTINGS
 
 
-# ---------- save-side validation (decisions §797) ---------------------------
+# ---------- save-side validation (decisions §798) ---------------------------
 
 
 @pytest.mark.parametrize(
@@ -403,7 +403,7 @@ def test_threshold_problem_names_the_refused_field(bad):
     ("stored", "read_as"),
     [
         # Values the save now refuses, but a tenant may already hold: the
-        # engine reads them exactly as it did before §797, so that tenant's
+        # engine reads them exactly as it did before §798, so that tenant's
         # warnings do not change under it.
         ({"new_charge_min_prior_invoices": 2.7}, {"new_charge_min_prior_invoices": 2}),
         ({"new_charge_min_prior_invoices": True}, {"new_charge_min_prior_invoices": 1}),

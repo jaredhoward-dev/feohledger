@@ -2909,7 +2909,7 @@ async def _unregister_signed_out_device(payload: dict, device) -> None:
     Nothing else is removed here, and a sign-out that names no device reads
     no database at all. The registration records the session that made it,
     and the dispatcher drops an ended session's entry instead of sending to
-    it (decisions §806), so a sign-out with no body already stops that
+    it (decisions §807), so a sign-out with no body already stops that
     workspace's pushes. This removal is for the named device only: it takes
     the id off the row now rather than at the member's next notice.
 

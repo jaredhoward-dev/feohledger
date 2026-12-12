@@ -227,7 +227,7 @@
 	// ── Provision a brand-NEW child tenant under this partner ───────────────────
 	let showProvision = $state(false);
 	let provName = $state('');
-	/** The server's refusal of the name (decisions §808), shown under the field. */
+	/** The server's refusal of the name (decisions §809), shown under the field. */
 	let provNameError = $state('');
 	let provSlug = $state('');
 	let provEmail = $state('');
@@ -1018,7 +1018,7 @@
 			</p>
 			<label>
 				<span>{m('admin.partner.field.companyName')} <em class="required">*</em></span>
-				<!-- The workspace-name rule's bound (decisions §808). -->
+				<!-- The workspace-name rule's bound (decisions §809). -->
 				<input
 					id="provision-name-input"
 					type="text"

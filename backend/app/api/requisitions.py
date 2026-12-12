@@ -513,7 +513,7 @@ async def update_requisition(
     # link the rollup would silently drop.
     effective_currency = payload.get("currency") or req.currency
     # A vendor re-sent unchanged is not re-judged (the §651 rule): the edit
-    # modal re-sends the header, and a legacy row's vendor may predate §800.
+    # modal re-sends the header, and a legacy row's vendor may predate §801.
     to_resolve = {
         f: payload[f]
         for f in _UPDATABLE_FK_FIELDS
@@ -928,7 +928,7 @@ async def _resolve_links(
     write entity, never NULL). For a legacy requisition with no entity the
     contract and budget checks are a passthrough, but the vendor is limited to
     unstamped suppliers: it is the PO's payee, and a row that belongs to no
-    subsidiary must not name one subsidiary's supplier (decisions §800).
+    subsidiary must not name one subsidiary's supplier (decisions §801).
     """
     resolved: dict[str, uuid.UUID | None] = {}
     for field, (model, label) in _FK_TARGETS.items():
@@ -943,7 +943,7 @@ async def _resolve_links(
             # A requisition with no entity belongs to no subsidiary, so it may
             # name only an unstamped supplier — the payee `convert_requisition_to_po`
             # copies onto the PO (`vendor_matching.get_vendor_in_scope`'s
-            # `row_entity` rule, decisions §800).
+            # `row_entity` rule, decisions §801).
             stmt = stmt.where(Vendor.entity_id.is_(None))
         else:
             stmt = apply_entity_scope(stmt, model, entity_id, include_shared=True)
@@ -989,7 +989,7 @@ async def _validate_line_links(
 
     The GL goes through ``services/gl_chart.ensure_gl_accounts_in_row_chart``,
     the rule of ``resolve_gl_account_id``: a requisition with no entity is
-    coded to the shared chart only (decisions §800). ``kept_gl_ids`` are the
+    coded to the shared chart only (decisions §801). ``kept_gl_ids`` are the
     accounts the stored lines already carry; re-sending one is not re-judged
     (the §651 rule), since the edit modal re-sends every line.
     """

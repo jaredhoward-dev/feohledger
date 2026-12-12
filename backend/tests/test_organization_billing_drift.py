@@ -1,5 +1,5 @@
 """`api/organization_billing_drift` — the audited writer of the three
-billing-drift thresholds in `settings.enrichment` (decisions §803).
+billing-drift thresholds in `settings.enrichment` (decisions §804).
 
 Covers:
 
@@ -325,7 +325,7 @@ async def _wait_for_lock_waiter(mk, *, timeout: float = 15.0) -> bool:
 
 @pytest.mark.asyncio
 async def test_a_concurrent_enrichment_write_survives_the_threshold_save(realdb):
-    """The §797 gap: the panel re-read `enrichment`, then PATCHed the whole
+    """The §798 gap: the panel re-read `enrichment`, then PATCHed the whole
     block, so a write landing in between was reverted. Here another session
     holds the org row and changes `price_tolerance_pct` while the save waits on
     the lock; the save then merges its key into the block as committed."""

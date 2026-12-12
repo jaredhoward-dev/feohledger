@@ -259,7 +259,7 @@ create. For a legacy requisition with no entity, `contract_id` / `budget_id`
 are a passthrough, but `vendor_id` (the PO's payee) admits only unstamped
 vendors: a row that belongs to no subsidiary may not name one subsidiary's
 supplier. A vendor re-sent unchanged on `PATCH` is not re-judged
-(`docs/decisions.md` §800).
+(`docs/decisions.md` §801).
 
 **The line links follow the same rule.** Each line's `gl_account_id` and
 `catalog_item_id` are real FKs and used to be stored verbatim — an unknown id
@@ -273,7 +273,7 @@ so a legacy row's lines don't block a title fix. The GL check is
 `services/gl_chart.ensure_gl_accounts_in_row_chart`, the rule of
 `resolve_gl_account_id`: a requisition with no entity takes shared accounts
 only. When the lines do change, an account the stored lines already carry is
-not re-judged (decisions §800).
+not re-judged (decisions §801).
 
 ## RBAC
 

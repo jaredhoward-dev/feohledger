@@ -167,7 +167,7 @@ def test_every_owner_model_email_runs_its_names_through_the_filter():
         _assert_email_clean(message)
 
 
-# --- Every mail that names a workspace to someone outside it (decisions §808) ---
+# --- Every mail that names a workspace to someone outside it (decisions §809) ---
 
 from types import SimpleNamespace  # noqa: E402
 
@@ -341,7 +341,7 @@ class _VendorDb:
 
 async def test_the_virtual_card_mail_filters_and_addresses_the_customer_name(monkeypatch):
     """It carries the card-reveal link, so a name that forged a line or a link
-    there is the costliest place for one (decisions §808)."""
+    there is the costliest place for one (decisions §809)."""
     from decimal import Decimal
 
     from app.services import card_issuance, card_reveal, email_adapters

@@ -22,7 +22,7 @@ const SPECS: BillingDriftThresholdSpecs = {
 	fee_increase_tolerance_pct: { default: 5, min: 0, min_inclusive: true, max: 1000 }
 };
 
-describe('billing-drift thresholds (decisions §797)', () => {
+describe('billing-drift thresholds (decisions §798)', () => {
 	it('composes the stored overrides over the defaults, and a bad stored value reads as its default', () => {
 		expect(composeThresholds(SPECS, undefined)).toEqual({
 			new_charge_min_prior_invoices: 3,
@@ -77,7 +77,7 @@ describe('billing-drift thresholds (decisions §797)', () => {
 			fee_increase_tolerance_pct: 7.5
 		};
 		// Untouched: nothing to send, so a value another admin saved since
-		// this page loaded is never written back over (§803).
+		// this page loaded is never written back over (§804).
 		expect(thresholdsForSave({ ...loaded }, SPECS, loaded)).toBeNull();
 		expect(
 			thresholdsForSave(
@@ -115,7 +115,7 @@ describe('billing-drift thresholds (decisions §797)', () => {
 	});
 });
 
-describe('the Fraud Detection save (decisions §803)', () => {
+describe('the Fraud Detection save (decisions §804)', () => {
 	const THRESHOLDS = { new_charge_min_prior_invoices: 6, fee_increase_tolerance_pct: null };
 
 	function recorder(opts: { putFails?: unknown; patchFails?: unknown } = {}) {
@@ -162,7 +162,7 @@ describe('the Fraud Detection save (decisions §803)', () => {
 	});
 });
 
-describe("the page's enrichment copy after the thresholds' writer answers (§803)", () => {
+describe("the page's enrichment copy after the thresholds' writer answers (§804)", () => {
 	it('takes the stored thresholds from the answer and keeps every other key', () => {
 		const before = {
 			provider: 'mock',

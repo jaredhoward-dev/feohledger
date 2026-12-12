@@ -842,7 +842,7 @@ async def retry_erp_reported_payments(
     try:
         async with db.begin_nested():
             # Its live payments first, then the invoice: the order the void,
-            # dispatch and card webhook take (§799, §802), since the record
+            # dispatch and card webhook take (§800, §803), since the record
             # below locks those payments. NOWAIT on the payments: a PO-match
             # refresh's auto-close (`invoice_warnings._close_cleared_po_exceptions`)
             # reaches here holding the invoice it locked itself, and waiting on
@@ -1224,7 +1224,7 @@ async def apply_bill_report(
         await db.rollback()
         return SyncOutcome("unmatched")
     # Its live payments first, then the invoice: the order the void, dispatch
-    # and card webhook take (§799, §802); a cash report records a payment
+    # and card webhook take (§800, §803); a cash report records a payment
     # through `record_invoice_paid_outside`, which locks those payments.
     # Unbounded, as this wait always was: one order makes it a queue.
     locked = await lock_payments_then_invoices(

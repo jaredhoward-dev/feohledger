@@ -982,7 +982,7 @@ async def test_invoice_fetch_uses_row_lock(fake_redis):
 
     assert result is None
     # The handler must route the invoice fetch through the shared row-locked
-    # helper (payments, then the invoice: §802) — not build its own unlocked
+    # helper (payments, then the invoice: §803) — not build its own unlocked
     # `select(Invoice)` — regardless of
     # exactly what id value this flat mock's id-lookup query resolves to.
     locked_fetch.assert_awaited_once()

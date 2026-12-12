@@ -66,7 +66,7 @@ async function clearFraudOverrides(page: import('@playwright/test').Page): Promi
 		data: { settings: { fraud_rules: {} } }
 	});
 	// The billing-drift thresholds have their own writer, which clears only
-	// those three keys of `settings.enrichment` (§803).
+	// those three keys of `settings.enrichment` (§804).
 	await page.request.patch(`${API_BASE}/api/organization/billing-drift-thresholds`, {
 		headers: await authedTenantHeaders(page),
 		data: Object.fromEntries(DRIFT_THRESHOLD_KEYS.map((key) => [key, null]))
@@ -265,7 +265,7 @@ test.describe('/organization — fraud rules', () => {
 		await expect(grace).toBeDisabled();
 	});
 
-	test('billing-drift thresholds show their defaults, refuse a bad value and save (§797, §803)', async ({
+	test('billing-drift thresholds show their defaults, refuse a bad value and save (§798, §804)', async ({
 		page
 	}) => {
 		const card = page.locator('section.card', { hasText: 'Fraud Detection' });
@@ -299,7 +299,7 @@ test.describe('/organization — fraud rules', () => {
 		// Another admin changes a price-variance knob while this panel is open.
 		// The panel never sends `enrichment` whole: the thresholds' own writer
 		// merges only its three keys under the org row lock, so that change is
-		// kept, not reverted to what the page loaded (§803).
+		// kept, not reverted to what the page loaded (§804).
 		const before = {
 			...((await getOrg(page)).settings.enrichment ?? {}),
 			price_tolerance_pct: 17

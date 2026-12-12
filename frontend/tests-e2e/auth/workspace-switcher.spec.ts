@@ -514,7 +514,7 @@ test.describe('one account, two workspaces', () => {
 					.sort()
 			);
 			expect(hrefs).toEqual([`${ACME_BASE}/login`, `${home}/login`].sort());
-			// The typed name, then the address nobody but us chose (decisions §808).
+			// The typed name, then the address nobody but us chose (decisions §809).
 			await expect(picker.getByRole('link', { name: /^Acme Corp \(.+\)$/ })).toBeVisible();
 			// The list can be partial, so the mailbox is offered beside it.
 			await expect(

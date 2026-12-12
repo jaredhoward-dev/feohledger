@@ -2841,7 +2841,7 @@ async def delete_invoice(
     # payment for this invoice (the FK takes a share lock on this row) and the
     # card mint, which locks the invoice row too. Every payment the cascade
     # deletes is locked FIRST, then the invoice: the void, dispatch and card
-    # webhook take payment then invoice (§799, §802).
+    # webhook take payment then invoice (§800, §803).
     locked = await lock_payments_then_invoices(
         db, select(Invoice).where(Invoice.id == invoice_id), [invoice_id], live_only=False
     )
@@ -3071,7 +3071,7 @@ async def bulk_delete(
     # changing or a payment run (or card mint) is claiming. Without the scope,
     # another subsidiary's invoice could be deleted by id from a view that
     # never showed it. Every payment the cascade deletes is locked before the
-    # invoices, the order the void, dispatch and card webhook take (§802).
+    # invoices, the order the void, dispatch and card webhook take (§803).
     # Only the in-scope invoices' payments are locked: an id outside the
     # entity is skipped and must not hold another subsidiary's payments.
     scoped_invoices = apply_entity_scope(

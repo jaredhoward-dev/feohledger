@@ -796,7 +796,7 @@ async def _with_voided_payment(mk, invoice_id: str) -> None:
 @pytest.mark.asyncio
 async def test_locking_every_payment_first_leaves_the_refusal_unchanged(realdb):
     """The delete locks every payment of the invoice, terminal ones too, before
-    the invoice (decisions §802). A voided payment beside a live one changes
+    the invoice (decisions §803). A voided payment beside a live one changes
     nothing about the answer: the live claim still refuses, nothing is deleted,
     and an invoice with only the voided payment still deletes."""
     from app.models.payment import Payment

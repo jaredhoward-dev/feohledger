@@ -367,7 +367,7 @@ _RETRY_SAFE_FAILURE_PREFIXES = (
     "card_authorized_before",
     # A `virtual_card` payment met a live card that still names another
     # (voided) payment, whose void could not confirm the close (decisions
-    # §801). Refused before anything moved; once `retry-card-cancel` closes the
+    # §802). Refused before anything moved; once `retry-card-cancel` closes the
     # card, the re-send mints a fresh one.
     "card_linked_to_other_payment",
     # The live read of the invoice's ERP bill, immediately before the rail
@@ -961,7 +961,7 @@ async def _live_payment_invoice_numbers(
 #: amount detail.
 REFUSAL_LIVE_VIRTUAL_CARD = "live_virtual_card"
 #: A live card on the invoice still names a payment that is no longer live: the
-#: card a void's card leg could not confirm closed (decisions §801). Refused on
+#: card a void's card leg could not confirm closed (decisions §802). Refused on
 #: EVERY rail, the card one included (it will not converge onto a card another
 #: payment names), until the card is closed or, if spent, reconciled.
 REFUSAL_CARD_LEFT_BY_CLOSED_PAYMENT = "card_left_by_closed_payment"
@@ -1126,7 +1126,7 @@ async def run_refusal_reasons(
         db, ((inv.id, method_by_id.get(inv.id)) for inv in rows)
     )
     # Outranks the card claim: that one leaves the card rail open, this one
-    # closes it too (decisions §801).
+    # closes it too (decisions §802).
     from app.services.card_issuance import card_left_by_closed_payment_invoice_ids
 
     card_left_open = await card_left_by_closed_payment_invoice_ids(db, ids)

@@ -7,7 +7,7 @@ The mocked tests drive ``api/erp_webhook.erp_webhook`` against an
 ``AsyncMock`` session whose ``execute`` returns an exact, ordered list of
 results, written when the handler fetched its invoice with one locked
 statement. The handler now locks the invoice's live payments first (decisions
-§802), several statements a mock cannot serve meaningfully. The stand-in keeps
+§803), several statements a mock cannot serve meaningfully. The stand-in keeps
 the one-statement contract those sequences encode and checks what the handler
 asked for: exactly one invoice id, live payments only. The lock order itself is
 pinned against a real database by ``tests/test_invoice_payment_lock_order.py``

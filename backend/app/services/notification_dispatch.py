@@ -16,7 +16,7 @@ gets them in B.
    adapter (``mock`` by default). Post-commit, like email. A phone signed in
    to another workspace is not registered here and gets nothing, and a
    registration whose registering session has ended (expired, revoked,
-   signed out) is dropped instead of sent to (decisions §806).
+   signed out) is dropped instead of sent to (decisions §807).
 
 **The outbound legs run POST-COMMIT.** Everything that talks to a third party —
 every email, and the single Slack/Teams post — is queued onto the caller's
@@ -96,7 +96,7 @@ def membership_settings(user) -> tuple[uuid.UUID | None, dict, dict]:
     happened in.
 
     ``_load_recipients`` binds every user it returns to their membership in
-    the event's workspace and refuses to load without one (decisions §806),
+    the event's workspace and refuses to load without one (decisions §807),
     so a recipient with no membership bound does not reach the dispatcher.
     Should one ever be passed here anyway, no workspace's settings apply:
     default channels and no push at all. Falling back to "some membership of
@@ -132,7 +132,7 @@ async def _load_recipients(
     addressed outside the tenant it belongs to.
 
     **The workspace is required; ``None`` raises ``ValueError``** (decisions
-    §806). There used to be an unscoped branch for "callers with no org in
+    §807). There used to be an unscoped branch for "callers with no org in
     hand": it loaded accounts by id alone, in every workspace, bound to no
     membership, so each got the default channels whatever they had muted
     (§724). No production caller used it (every one goes through
@@ -365,7 +365,7 @@ async def notify_event(
 
     if organization_id is None:
         # Every channel is the workspace's: its preferences, its devices, its
-        # brand. Without one there is nobody it is right to address (§806).
+        # brand. Without one there is nobody it is right to address (§807).
         logger.error("notify_event: no workspace given for event_type=%s — skipping", event_type)
         return 0
 
@@ -592,7 +592,7 @@ async def notify_event(
             session_jti,
         ) in push_targets:
             # Only to a phone whose registering session is still live
-            # (decisions §806): an ended one is dropped, not sent to.
+            # (decisions §807): an ended one is dropped, not sent to.
             state = await _push_session_state(recipient_id, session_jti)
             if state != "live":
                 if state == "ended":
@@ -715,9 +715,9 @@ async def _send_push_best_effort(
 
 async def _push_session_state(user_id: uuid.UUID, jti: str | None) -> str:
     """``"live"``, ``"ended"`` or ``"unknown"``: the state of the session that
-    registered a push device (decisions §806).
+    registered a push device (decisions §807).
 
-    An entry with no session recorded (registered before §806) is
+    An entry with no session recorded (registered before §807) is
     ``"ended"``: push was never switched on in production before the stamp
     existed, so only development and test rows lack one, and the app
     registers again at its next sign-in or launch. A session store that

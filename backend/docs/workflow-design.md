@@ -455,7 +455,7 @@ invoices. One row per conflict set: it is not re-opened while a live one
 exists, nor after a person resolved or dismissed one recording the same
 stranded levels and seats (`description_params.conflict_set`, an opaque
 digest); a changed set opens a new row. The check and the insert run under the
-invoice's row lock (decisions §805), so two callers at once (two sweep
+invoice's row lock (decisions §806), so two callers at once (two sweep
 replicas, or the sweep beside an approval) open one row, with one audit row and
 one `exception.raised` webhook: the second waits for the first to commit, then
 finds its row. It runs after an approval that leaves the chain incomplete, after a

@@ -7,7 +7,7 @@ runs the real helper.
 Those tests script ``db.execute`` results in order, with one ``invoice_lock``
 entry for the invoice lock the coordinator takes before the exception row.
 The coordinator now locks the invoice's live payments, then the invoice
-(decisions §802), several statements a mock cannot serve meaningfully; the
+(decisions §803), several statements a mock cannot serve meaningfully; the
 stand-in keeps the one statement the script stands for, and checks the call:
 the exception's one invoice, live payments only. The real order is pinned by
 ``tests/test_invoice_payment_lock_order.py``."""

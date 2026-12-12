@@ -33,7 +33,7 @@
 	}: {
 		rules: FraudRules | null;
 		personalEmailDomainsText: string;
-		/** `settings.enrichment`'s billing-drift thresholds (decisions §797);
+		/** `settings.enrichment`'s billing-drift thresholds (decisions §798);
 		 *  `null` until their defaults have loaded, when the group is absent. */
 		thresholds?: BillingDriftThresholds | null;
 		thresholdSpecs?: BillingDriftThresholdSpecs | null;

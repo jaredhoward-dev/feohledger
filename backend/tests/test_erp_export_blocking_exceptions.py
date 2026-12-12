@@ -1303,7 +1303,7 @@ def _first_lock_is_on_the_invoice(fn) -> bool:
 
 
 def _locks_payments_then_invoice_before_the_row(fn) -> bool:
-    """The §802 shape of "the invoice first": the invoice's live payments, then
+    """The §803 shape of "the invoice first": the invoice's live payments, then
     the invoice, through `card_locks.lock_payments_then_invoices`, and only
     then any lock of the function's own (the exception row), never one on the
     invoice itself."""
@@ -1330,13 +1330,13 @@ def test_every_door_onto_an_exception_row_locks_the_invoice_first():
     (decisions §545, §581, §705): the invoice, then the exception row. Each
     door goes through the shared helpers and takes no lock of its own.
 
-    §802 amends the helpers and the agent coordinator: a decision can record a
+    §803 amends the helpers and the agent coordinator: a decision can record a
     payment (a cleared blocker re-attempts a kept ERP payment), so they take
     the invoice's live payments, then the invoice, through
     `lock_payments_then_invoices`, and the exception row after both. The
     invoice still precedes the row. The save's stale-row paths lock only the
     invoice (they never wait on a payment; the re-attempt they can reach locks
-    payments NOWAIT, §802)."""
+    payments NOWAIT, §803)."""
     from app.api import exceptions as api
     from app.services import invoice_warnings
     from app.services.exception_agents import coordinator

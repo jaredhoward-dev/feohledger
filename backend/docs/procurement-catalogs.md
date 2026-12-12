@@ -77,7 +77,7 @@ shared accounts (`entity_id IS NULL`) plus the accounts of the item's entity
 chart only**: it belongs to no subsidiary and a requisition line in any entity
 may order it, so an account private to one entity is refused (404 `GL account
 not found`, the same as an unknown id). A `PATCH` that re-sends the stored id
-unchanged is not re-judged; a change is (`docs/decisions.md` §800).
+unchanged is not re-judged; a change is (`docs/decisions.md` §801).
 
 The `vendor_id` of a catalog or item follows the same reading: it is judged
 against the row's own entity ∪ unstamped vendors

@@ -18,7 +18,7 @@ an ASCII one.
 
 What :func:`name_for_email` returns is an :class:`EmailName`, and a builder
 that takes a name from its caller passes it through :func:`as_email_name`, so
-no builder can print a name that skipped the filter (decisions §808). A
+no builder can print a name that skipped the filter (decisions §809). A
 reader outside the workspace also gets its address beside its name
 (:func:`workspace_label_for_email`).
 
@@ -46,7 +46,7 @@ class EmailName(str):
     link. A builder that takes a name from a caller passes it through
     :func:`as_email_name`, which filters anything that is not already one, so
     no builder can interpolate an unfiltered name whatever its caller hands it
-    (decisions §808).
+    (decisions §809).
     """
 
     __slots__ = ()

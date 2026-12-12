@@ -252,7 +252,7 @@ async def notify_supplier_of_ap_message(
 
     inv_ref = invoice.invoice_number or str(invoice.id)
     # Filtered, with the workspace's address beside it: the supplier is
-    # outside that workspace (decisions §808).
+    # outside that workspace (decisions §809).
     from app.services.email_text import (
         name_for_email,
         org_name_for_email,

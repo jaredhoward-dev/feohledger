@@ -1,4 +1,4 @@
-"""The invoice paths that hold payments lock payment, then invoice (§799, §802).
+"""The invoice paths that hold payments lock payment, then invoice (§800, §803).
 
 Recording a payment made outside FeohLedger (``POST
 /api/payments/record-outside``) and the invoice delete (single and bulk, whose
@@ -358,7 +358,7 @@ def test_the_erp_re_attempt_never_waits_on_a_payment():
     PO-match refresh's auto-close resolves a po_mismatch / quality_hold through
     `record_decision` under the invoice lock its caller took), so it locks the
     payments NOWAIT: it fails its own attempt rather than wait on a payment
-    while holding the invoice (§802)."""
+    while holding the invoice (§803)."""
     from app.services import erp_status_sync
 
     src = inspect.getsource(erp_status_sync.retry_erp_reported_payments)
@@ -395,7 +395,7 @@ async def test_a_held_payment_fails_a_nowait_pass_at_once(realdb):
 
 
 def test_no_payment_holder_waits_on_a_run_the_helper_paths_lock():
-    """The run routes lock run → payments → invoices (§802). The void and the
+    """The run routes lock run → payments → invoices (§803). The void and the
     compliance release/dismiss hold payment + invoice and then UPDATE the
     payment's run (`_recompute_parent_run_status`), the other order. That
     closes no cycle because of two facts, pinned here:

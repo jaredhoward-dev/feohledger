@@ -297,7 +297,7 @@ def notify_old_vendor_email_of_change_request(
 
     # The customer's name, through the shared filter whoever the caller was,
     # with the workspace's address beside it when the caller knows it: the
-    # address's owner is outside that workspace (decisions §808).
+    # address's owner is outside that workspace (decisions §809).
     org_name = workspace_label_for_email(
         as_email_name(org_name, fallback="your customer"), base_url
     )
@@ -546,7 +546,7 @@ async def notify_vendor_of_change_request_outcome(
     brand = get_brand_context(org_settings)
     base = tenant_base_url(org.slug, org_settings)
     # Filtered, with the workspace's address beside it: the supplier is
-    # outside that workspace (decisions §808).
+    # outside that workspace (decisions §809).
     org_name = workspace_label_for_email(org_name_for_email(org), base)
     link = f"{base}/portal/company" if base else None
 

@@ -232,7 +232,7 @@ async def get_billing_drift_threshold_defaults(
     engine reads them (`services/billing_drift`). The Fraud Detection panel
     shows each default beside its field and only stores a value that differs
     from it, so a later change to a default reaches every tenant that kept it
-    (decisions §797). Ratios and percents, never amounts: no currency."""
+    (decisions §798). Ratios and percents, never amounts: no currency."""
     from app.services.billing_drift import (
         BILLING_DRIFT_THRESHOLD_BOUNDS,
         DEFAULT_BILLING_DRIFT_SETTINGS,
@@ -458,7 +458,7 @@ async def update_organization(
     org = await lock_organization(db, org)
     if body.name is not None and body.name != org.name:
         # A stored name from before the rule re-saves untouched; a new one
-        # must meet it (decisions §808).
+        # must meet it (decisions §809).
         org.name = require_workspace_name(body.name)
     credential_changes: dict[str, list[str]] = {}
     nacha_changes: dict[str, list[str]] = {}
@@ -499,7 +499,7 @@ async def update_organization(
         # `settings.matching` has its own audited writer (decisions §512).
         guard_matching_block(body.settings, org.settings)
         # So do the three billing-drift thresholds in `settings.enrichment`
-        # (decisions §803): carried across an `enrichment` save, a different
+        # (decisions §804): carried across an `enrichment` save, a different
         # value refused. Their range is checked by that writer.
         guard_billing_drift_thresholds(body.settings, org.settings)
         # A nested credential block (`compliance.sanctions`) the body's parent

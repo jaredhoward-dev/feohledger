@@ -158,7 +158,7 @@ async def surface_segregation_conflict(
     )
     if not conflicts:
         return None
-    # Check-then-insert under the invoice's row lock (decisions §805). Nothing
+    # Check-then-insert under the invoice's row lock (decisions §806). Nothing
     # else makes the dedupe below hold: two transactions that both read "no
     # live row" both insert, each with its own audit row and `exception.raised`
     # webhook. The approval and recall doors already hold this lock

@@ -296,7 +296,7 @@ async def signup_start(
         raise HTTPException(status_code=400, detail=coded_refusal(exc.code, str(exc))) from exc
 
     # The workspace's name, checked before anything is stored or mailed
-    # (decisions §808).
+    # (decisions §809).
     company_name = require_workspace_name(body.company_name, field="company_name")
 
     # 4. Availability check at start-time (best-effort; re-checked at complete).
@@ -476,7 +476,7 @@ async def signup_complete(
     #    own through the set-password link minted below (decisions §283), so
     #    there is no credential to email and nothing to force-change.
     # A link minted before the workspace-name rule can carry a name it
-    # refuses: a coded 422 here, never the provisioning error (decisions §808).
+    # refuses: a coded 422 here, never the provisioning error (decisions §809).
     company_name = require_workspace_name(verification.company_name, field="company_name")
     try:
         provisioned = await provision_tenant(
@@ -719,7 +719,7 @@ async def continue_signup(
         )
 
     # A link minted before the workspace-name rule can carry a name it
-    # refuses: a coded 422 here, never the provisioning error (decisions §808).
+    # refuses: a coded 422 here, never the provisioning error (decisions §809).
     company_name = require_workspace_name(verification.company_name, field="company_name")
     try:
         provisioned = await provision_tenant(

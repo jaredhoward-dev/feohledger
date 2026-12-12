@@ -341,8 +341,8 @@ def detect_fee_increases(
 
 #: The range a SAVED ``settings.enrichment`` billing-drift threshold may take:
 #: :func:`billing_drift_threshold_problem` refuses one outside it on save
-#: (``PATCH /api/organization/billing-drift-thresholds``, decisions §797,
-#: §803). The engine's reader, :func:`billing_drift_settings`, is wider on
+#: (``PATCH /api/organization/billing-drift-thresholds``, decisions §798,
+#: §804). The engine's reader, :func:`billing_drift_settings`, is wider on
 #: purpose (its docstring). ``(low, low_inclusive, high)``; ``high`` is always
 #: inclusive. None is an amount: a count of invoices, a ``difflib`` ratio and a
 #: percent, so no currency.
@@ -385,7 +385,7 @@ def billing_drift_settings(org_settings: dict | None) -> dict:
     a stored value is read as it always was (a count through ``int()``, so
     ``2.7`` reads as ``2``; no upper bound on the count or the percent), so a
     tenant whose value predates the save-side range keeps the warnings it had.
-    The range applies to new saves only (decisions §797)."""
+    The range applies to new saves only (decisions §798)."""
     overrides = (org_settings or {}).get("enrichment") or {}
     out = dict(DEFAULT_BILLING_DRIFT_SETTINGS)
     if not isinstance(overrides, dict):

@@ -837,7 +837,7 @@ It shares fake-erp with anything else running, so it never calls fake-erp's
 `/__reset`; its teardown disconnects the workspace from QuickBooks. The erp/
 specs' reset names the shared realm (`resetFakeErp`,
 `/__reset?realm=fake-realm-1`), so one running alongside leaves the journey's
-own realm, its tokens and its bills intact (decisions §798). The
+own realm, its tokens and its bills intact (decisions §799). The
 workspace it signed up stays, as `signup/flow.spec.ts`'s do: a rerun signs up a
 new one, so nothing needs resetting. Locally, signup's per-IP limit
 (`FEOH_SIGNUP_RATE_LIMIT_PER_HOUR`, 5) allows two full runs an hour, which is

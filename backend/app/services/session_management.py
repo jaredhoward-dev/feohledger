@@ -450,7 +450,7 @@ async def session_is_live(user_id: uuid.UUID, jti: str | None) -> bool:
     (moved by each renewal) and its absolute deadline.
 
     For a record that outlives the session it was made in, such as a push
-    registration (decisions §806): every way a session ends lands here as one
+    registration (decisions §807): every way a session ends lands here as one
     of those four. A sign-out, an eviction and every revocation (admin
     force-logout, `revoke-others`, a password change, a role change) untrack
     and blocklist the JTI; an idle or absolute expiry passes the recorded

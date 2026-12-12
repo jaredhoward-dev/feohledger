@@ -818,7 +818,7 @@ async def test_a_stranded_push_with_no_entry_row_is_left_while_it_may_be_live(
 
 
 # ---------------------------------------------------------------------------
-# the re-drive claim (decisions §804)
+# the re-drive claim (decisions §805)
 # ---------------------------------------------------------------------------
 
 
@@ -860,7 +860,7 @@ async def _state(realdb, inv_id) -> dict:
 async def test_two_replicas_re_driving_one_push_dispatch_it_once(realdb, redriven):
     """Both replicas select the stranded push and queue on its row lock. The
     first decides, claims and dispatches; the second, given the lock, reads the
-    claim and leaves the push. Before §804 the decision was released unclaimed
+    claim and leaves the push. Before §805 the decision was released unclaimed
     and both reached `adapter.post_invoice`."""
     import asyncio
 
@@ -885,7 +885,7 @@ async def test_two_replicas_re_driving_one_push_dispatch_it_once(realdb, redrive
 async def test_a_claim_of_this_push_is_left_alone(realdb, redriven, age):
     """However old, inside the lookback: a dispatch can take long to reach its
     first attempt stamp (the export gate, ERP reference lookups), so no
-    shorter lease could tell a slow dispatch from a dead one (§804)."""
+    shorter lease could tell a slow dispatch from a dead one (§805)."""
     await _write_erp(realdb, LIVE_ERP)
     inv_id = await _seed_stranded(
         realdb,
@@ -968,7 +968,7 @@ async def test_a_dispatch_that_dies_leaves_a_claim_the_next_tick_respects(realdb
 async def test_a_stranded_push_with_no_workflow_instance_is_never_re_driven(realdb, redriven):
     """Without an instance there is nowhere to record the claim (nor, in
     `_call_erp`, an attempt), so a second replica could not see the first's:
-    landed at `failed` for a person instead (§804)."""
+    landed at `failed` for a person instead (§805)."""
     from sqlalchemy import delete
 
     from app.services.erp import ERP_PUSH_INTERRUPTED

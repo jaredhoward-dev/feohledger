@@ -1,4 +1,4 @@
-"""The audited writer of the three billing-drift thresholds (decisions §803).
+"""The audited writer of the three billing-drift thresholds (decisions §804).
 
 `settings.enrichment` holds the vendor billing-drift thresholds
 (`new_charge_min_prior_invoices`, `charge_match_similarity`,
@@ -8,7 +8,7 @@ of the thresholds used to be the generic `PATCH /api/organization`, which
 replaces a top-level block whole and writes no audit row, so the Fraud
 Detection panel had to send the whole stored block back with its three keys
 changed. A save that landed between the panel's re-read and its PATCH was lost
-(decisions §797).
+(decisions §798).
 
 Here the three keys are written on their own: admin-only, each validated
 against `billing_drift.BILLING_DRIFT_THRESHOLD_BOUNDS`, merged into the block
@@ -51,11 +51,11 @@ THRESHOLD_KEYS: tuple[str, ...] = tuple(BILLING_DRIFT_THRESHOLD_BOUNDS)
 THRESHOLDS_PATH = "/api/organization/billing-drift-thresholds"
 AUDIT_ACTION = "organization.billing_drift_thresholds_updated"
 
-#: A threshold outside its range (decisions §797). `params.field` names the
+#: A threshold outside its range (decisions §798). `params.field` names the
 #: key, so the Fraud Detection panel marks that field.
 BILLING_DRIFT_THRESHOLD_INVALID = "billing_drift_threshold_invalid"
 #: `PATCH /api/organization` naming a threshold with a value other than the
-#: stored one, or clearing a block that holds one (decisions §803).
+#: stored one, or clearing a block that holds one (decisions §804).
 #: `params.path` is this router's path.
 BILLING_DRIFT_THRESHOLD_OWNED = "billing_drift_threshold_owned"
 
@@ -79,7 +79,7 @@ class BillingDriftThresholdsBody(BaseModel):
 class BillingDriftThresholdsOut(BaseModel):
     """Each stored override as stored, `null` where the default applies. A
     value stored before the save-side range existed is returned as it is: the
-    engine's reader still applies it (`billing_drift_settings`, §797)."""
+    engine's reader still applies it (`billing_drift_settings`, §798)."""
 
     new_charge_min_prior_invoices: StrictInt | StrictFloat | StrictStr | None
     charge_match_similarity: StrictInt | StrictFloat | StrictStr | None

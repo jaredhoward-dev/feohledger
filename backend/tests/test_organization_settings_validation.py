@@ -261,11 +261,11 @@ async def test_a_stored_unresolvable_block_does_not_block_an_unrelated_save(real
         await _reset(realdb, "a")
 
 
-# ---------- billing-drift thresholds (decisions §797) -----------------------
+# ---------- billing-drift thresholds (decisions §798) -----------------------
 
 
 # The thresholds themselves are written by their own audited writer, and this
-# PATCH carries them (decisions §803): `test_organization_billing_drift.py`.
+# PATCH carries them (decisions §804): `test_organization_billing_drift.py`.
 
 
 @pytest.mark.asyncio

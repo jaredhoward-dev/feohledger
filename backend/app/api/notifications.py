@@ -267,7 +267,7 @@ async def register_device_token(
     or changed hands without a clean sign-out stops receiving the previous
     workspace's notices the moment it registers anywhere.
 
-    The entry records the registering session's JTI (decisions §806); the
+    The entry records the registering session's JTI (decisions §807); the
     dispatcher pushes to it only while that session is live.
 
     Upsert semantics: a membership has at most one stored token per platform.
@@ -288,7 +288,7 @@ async def register_device_token(
         ctrl_db, platform=body.platform, token=body.token, membership_ids=elsewhere
     )
     tokens = dict(target.device_tokens or {})
-    # The registering session rides on the entry (decisions §806): the
+    # The registering session rides on the entry (decisions §807): the
     # dispatcher sends to it only while that session is live, and drops it
     # once the session has ended however it ended, so a phone whose session
     # expired or was revoked elsewhere stops receiving this workspace's

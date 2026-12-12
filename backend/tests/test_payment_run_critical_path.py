@@ -145,7 +145,7 @@ def _create_run_db(
     (3) the unresolved payment-blocking exception gate → `.all()` of
     `(invoice_id, exception_type)` rows, (4) the live-virtual-card claim gate
     → `.scalars().all()` of invoice ids, (4b) a live card left by a closed
-    payment (decisions §801) → the same shape, (5) the live-payment backstop →
+    payment (decisions §802) → the same shape, (5) the live-payment backstop →
     `.all()` of `(invoice_id, invoice_number)`. It then `db.add(run)`,
     `db.flush()`, `db.add(payment)` per item, and `db.commit()`. We
     capture every added object so a test can inspect the created run +
@@ -201,7 +201,7 @@ def _create_run_db(
     card_sel.scalars = MagicMock(return_value=card_scalars)
 
     # (4b) A live card still naming a voided / failed payment
-    # (`card_issuance.card_left_by_closed_payment_invoice_ids`, decisions §801):
+    # (`card_issuance.card_left_by_closed_payment_invoice_ids`, decisions §802):
     # `.scalars().all()` of invoice ids. None here.
     card_left_sel = MagicMock()
     card_left_scalars = MagicMock()

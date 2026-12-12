@@ -87,7 +87,7 @@ backoff used to read as never attempted and be re-driven beside its own job.
   reaches the same decision while the first is dispatching reads it and
   leaves the push; without it both reached ``adapter.post_invoice``, and the
   ERPs that look a bill up before creating it (Sage Intacct, Business Central,
-  SYSPRO, Blackbaud, Sage Accounting) could book it twice (decisions §804). A
+  SYSPRO, Blackbaud, Sage Accounting) could book it twice (decisions §805). A
   claim holds until the lookback: a re-drive whose dispatch died before its
   first attempt is never re-driven again, and lands at ``failed`` like any
   push past the window. The dispatch goes through
@@ -386,7 +386,7 @@ def _attempt_started_at(state_data: dict | None, started_at: datetime) -> dateti
 #: lock, as the decision, BEFORE the dispatch; the push stamps
 #: ``erp.ATTEMPT_STARTED_AT_KEY`` only later, under its own gate, so without
 #: this a second replica deciding in between saw no attempt and dispatched the
-#: push again (decisions §804). Never cleared: a claim older than the push's
+#: push again (decisions §805). Never cleared: a claim older than the push's
 #: entry into ``sending_to_erp`` is an earlier push's and is ignored.
 REDRIVE_CLAIMED_AT_KEY = "erp_redrive_claimed_at"
 
@@ -463,18 +463,18 @@ async def _redrive_one(
             return _INTERRUPTED if await erp.fail_interrupted_erp_send(db, invoice_id) else _LEFT
         if instance is None:
             # Nowhere to record a claim, nor (in `_call_erp`) an attempt, so a
-            # second replica could not see this one's: a person decides (§804).
+            # second replica could not see this one's: a person decides (§805).
             return _INTERRUPTED if await erp.fail_interrupted_erp_send(db, invoice_id) else _LEFT
         if _claim_in_force(state_data, started_at):
             # Another replica (or an earlier tick) decided to re-drive this
             # push and its dispatch may still be on the way to its first
             # attempt: never a second dispatch beside it. Past the lookback
-            # the fence above lands it at `failed` (§804).
+            # the fence above lands it at `failed` (§805).
             await db.rollback()
             return _LEFT
         # Claimed in the transaction that decided, under the same row lock,
         # and committed before the dispatch: a second replica blocked on the
-        # lock reads the claim when it gets it, and leaves the push (§804).
+        # lock reads the claim when it gets it, and leaves the push (§805).
         claimed_at = datetime.now(UTC).isoformat()
         instance.state_data = {**(state_data or {}), REDRIVE_CLAIMED_AT_KEY: claimed_at}
         await db.commit()

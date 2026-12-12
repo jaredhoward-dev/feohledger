@@ -2506,7 +2506,7 @@ async def sync_vendors_from_erp_endpoint(
     # Names the customer in the notice a vendor's current address gets when
     # the ERP's email for it is staged for approval (decisions §643).
     # Already filtered, with the workspace's address beside it: the notice goes
-    # to an address outside the workspace (decisions §808).
+    # to an address outside the workspace (decisions §809).
     org_display_name = workspace_label_for_email(
         org_name_for_email(org), tenant_base_url(org.slug, org.settings)
     )
@@ -2701,7 +2701,7 @@ def _supplier_portal_names(org, full_name: str, vendor_name: str):
     """(customer label, greeting, vendor name) for a supplier-portal mail,
     each through the shared filter. The customer's name carries its
     workspace address, since a supplier is outside that workspace
-    (decisions §808)."""
+    (decisions §809)."""
     label = workspace_label_for_email(
         name_for_email(org.name, fallback="your customer"),
         tenant_base_url(org.slug, org.settings),

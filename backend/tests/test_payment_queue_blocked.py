@@ -466,7 +466,7 @@ async def _mint_card(
 
 async def _card_left_by_voided_payment(mk, org_id, invoice_id: uuid.UUID) -> None:
     """A card a payment minted, left live because the void's card leg could not
-    confirm the close (decisions §801)."""
+    confirm the close (decisions §802)."""
     pay_id = uuid.uuid4()
     async with mk() as s:
         s.add(
@@ -659,7 +659,7 @@ async def test_a_card_left_by_a_voided_payment_blocks_every_rail(realdb):
     will not converge onto a card another payment names
     (`card_linked_to_other_payment`), so no rail can pay the invoice until the
     card is closed. Blocked, with its own reason, and counted in
-    `blocked_total` (decisions §801)."""
+    `blocked_total` (decisions §802)."""
     mk = realdb.sessionmaker(TENANT)
     org_id = realdb.info(TENANT).org_id
     inv_id = await _seed_invoice(mk, org_id, number="Q-CARD-LEFT")

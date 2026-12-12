@@ -530,7 +530,7 @@ async def provision_tenant(
 
     Raises ``WorkspaceNameError`` the same way, before any database work,
     when ``company_name`` breaks the workspace-name rule
-    (``services/workspace_names``, decisions §808); the HTTP doors refuse
+    (``services/workspace_names``, decisions §809); the HTTP doors refuse
     first with a coded 422, so this stops the script or a door that forgot.
     """
     validate_slug_format(slug)

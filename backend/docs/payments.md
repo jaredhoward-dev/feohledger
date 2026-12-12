@@ -582,7 +582,7 @@ as `card_limit_exceeds_payment` (retry-safe; cancel the card and the next run
 mints one at the booked amount), beside the existing too-small refusal. Nor
 onto a card that names another payment, the card a voided payment's
 unconfirmed close left live: `card_linked_to_other_payment`, retry-safe once
-the void's `retry-card-cancel` closes it (decisions §801,
+the void's `retry-card-cancel` closes it (decisions §802,
 [virtual-cards.md](virtual-cards.md)).
 `POST /api/cards/generate` mints for the invoice net of applied credits — never
 the gross — and skips an invoice whose applied credit no longer pairs or covers
@@ -1062,7 +1062,7 @@ re-sent.
   voided, failed or cancelled payment (the card a void's card leg could not
   confirm closed). Every rail would be refused, the card one as
   `card_linked_to_other_payment`, so no attempt row is booked until the card is
-  closed (decisions §801; `card_issuance.card_left_by_closed_payment_invoice_ids`).
+  closed (decisions §802; `card_issuance.card_left_by_closed_payment_invoice_ids`).
 
 `retryable_failures` on the run detail counts only failures the endpoint will
 actually re-attempt (`api/payments.count_retryable_failures`), and the
@@ -1234,7 +1234,7 @@ two queue instead of deadlocking. (Recording an outside payment and the invoice
 delete lock the invoice before the payment; against those the webhook's wait is
 bounded and it answers 503 for a redelivery.)
 ([virtual-cards.md](virtual-cards.md) § One lock order: payment, invoice, card;
-`docs/decisions.md` §799).
+`docs/decisions.md` §800).
 
 Provider-**first**, mirroring `POST /api/cards/{id}/cancel`: the row flips to
 `cancelled` (plus a `card.cancelled` audit row tagged `via: payment_void`) only
@@ -1306,7 +1306,7 @@ provider-first path (`via: payment_void_retry` on the `card.cancelled` row) and:
 - **Is what unblocks the invoice's next card run.** Until the card is closed,
   a `virtual_card` payment for the same invoice fails
   `card_linked_to_other_payment` rather than converging onto a card that names
-  the voided payment (decisions §801), and the queue, the run builder and
+  the voided payment (decisions §802), and the queue, the run builder and
   `/retry-failed` refuse the invoice as `card_left_by_closed_payment`; the card
   it would close is never one a live payment relies on.
 
@@ -3452,7 +3452,7 @@ types already did.
 | the invoice records no currency — `invoices.currency` NULL, the one spelling of unknown since migration 0136 (decisions §473), or a legacy blank, whitespace-only or malformed value written before it; `payment_runs.payable_currency_code` → `None` for all of them, and the invoice PATCH refuses a blank or `null` with the coded 422 `invoice_currency_required` (§460). Refused on every rail, so it outranks the card-rail pin. Never read as USD (decisions §453 and the round-16 entry after it): the builder's 409 is prefixed `currency_unknown:`, a blank is left out of the mixed-currency 422 (it is no currency, not a second one), `POST /api/payments` 409s the same way, `POST /api/payments/corridor-quotes` refuses to price it, and `card_issuance.issue_card_for_invoice` refuses to mint a card for it before the provider call (`POST /api/cards/generate` refuses it first by name, `card_skip_currency_unknown`). Dispatch (`dispatch_preflight`) fails a payment whose invoice was blanked after booking as `currency_unknown`, before the processor call and retry-safe, so the order is never sent in a currency nobody recorded; `/retry-failed` skips it | `currency_unknown` | `blocked: true` |
 | an applied credit memo's vendor or currency no longer matches the invoice (a background re-extraction rewrote it after the apply) — netting it would credit the wrong supplier or subtract across currencies (`services/applied_credit_integrity`, decisions §214). Checked before `fully_credited`, whose net is computed from that same credit. `POST /api/payments` refuses it with a 409, and dispatch fails a payment booked before the change as `applied_credit_mismatch:<vendor\|currency>`, before the processor call and retry-safe. `/retry-failed` skips it. | `applied_credit_mismatch` | `blocked: true` |
 | applied credit memos cover the whole invoice — a `$0` payment a real rail rejects as `failed` | `fully_credited` | `blocked: true` |
-| a live card still names a payment that is no longer live — voided, failed or cancelled; the card a void's card leg could not confirm closed (`card_issuance.card_left_by_closed_payment_invoice_ids`, SQL twin `card_left_by_closed_payment_sql`). Refused on every rail, the card one included, since dispatch will not converge onto a card another payment names (decisions §801); outranks the card-rail pin. Close the card (the void's `retry-card-cancel`, or the Cards tab's Cancel) or, if it was spent, reconcile it | `card_left_by_closed_payment` | `blocked: true` |
+| a live card still names a payment that is no longer live — voided, failed or cancelled; the card a void's card leg could not confirm closed (`card_issuance.card_left_by_closed_payment_invoice_ids`, SQL twin `card_left_by_closed_payment_sql`). Refused on every rail, the card one included, since dispatch will not converge onto a card another payment names (decisions §802); outranks the card-rail pin. Close the card (the void's `retry-card-cancel`, or the Cards tab's Cancel) or, if it was spent, reconcile it | `card_left_by_closed_payment` | `blocked: true` |
 | a live virtual card already claims the invoice (`POST /api/cards/generate` mints one with no `Payment` row behind it) | `live_virtual_card` | `blocked: false`, `required_method: "virtual_card"` |
 | a live payment already claims the invoice (`uq_payments_one_live_per_invoice`) | `live_payment` | the row is **excluded** — see below |
 

@@ -220,7 +220,7 @@ async def _surface_conflict(
     # The invoice row lock, read fresh, BEFORE anything decides: the caller's
     # rollback released the instance lock, so an approval or a second replica may
     # have moved this invoice since. `surface_segregation_conflict` serialises
-    # its check-then-insert on this same lock (decisions §805); taking it here
+    # its check-then-insert on this same lock (decisions §806); taking it here
     # first also makes the status and implicated set it reads current. The
     # session holds no pending edits after the rollback, so `populate_existing`
     # overwrites nothing.
@@ -417,7 +417,7 @@ async def _escalate_tenant(
                             # inspection-only chain above never persists.
                             # Either way the transaction ends here: the
                             # conflict check holds the invoice row lock
-                            # (decisions §805), and a dedupe hit (the steady
+                            # (decisions §806), and a dedupe hit (the steady
                             # state of a stuck chain) left open would carry
                             # it into the next instance's lock wait, holding
                             # every approval, payment and ERP push on this

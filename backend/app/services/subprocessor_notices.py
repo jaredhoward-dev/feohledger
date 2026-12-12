@@ -205,7 +205,7 @@ def render_notice(
 
     # Typed by whoever named the workspace: through the shared filter, so a
     # name cannot add a line or a link to a notice sent from our address
-    # (decisions §808).
+    # (decisions §809).
     org_name = as_email_name(org_name, fallback="unnamed")
     recipient_name = name_for_email(recipient_name, fallback="there")
     effective = long_date(entry.effective_on)

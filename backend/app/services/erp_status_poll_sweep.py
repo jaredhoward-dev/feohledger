@@ -274,7 +274,7 @@ async def _apply_one(
 
     word = POLLED_STATUS_WORDS.get(read)
     async with AsyncSession(engine, expire_on_commit=False) as db:
-        # Its live payments first, then the invoice (§802): a "paid" read
+        # Its live payments first, then the invoice (§803): a "paid" read
         # records through `record_invoice_paid_outside`, which locks those
         # payments, and the void, dispatch and card webhook take payment then
         # invoice. Unbounded, as this wait always was.

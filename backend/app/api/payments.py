@@ -888,7 +888,7 @@ def _queue_blocked_on_every_rail():
         applied_credit_conflict_exists(),
         _queue_fully_credited(),
         # A live card naming a voided / failed payment shuts the card rail too
-        # (`REFUSAL_CARD_LEFT_BY_CLOSED_PAYMENT`, decisions §801). Already out
+        # (`REFUSAL_CARD_LEFT_BY_CLOSED_PAYMENT`, decisions §802). Already out
         # of the selectable set through `_queue_live_card_exists`.
         card_left_by_closed_payment_sql(Invoice.id),
     ]
@@ -4005,7 +4005,7 @@ EXTERNAL_PAYMENT_PAID_ON_FUTURE = "external_payment_paid_on_future"
 async def _lock_run_payments_then_invoices(db: AsyncSession, invoice_ids: set[uuid.UUID]) -> None:
     """A run route's locks after its run row: every payment of the run's
     invoices (terminal ones too: the card webhook's late clearing locks a voided
-    payment, then its invoice), then the invoices in ID order (§802)."""
+    payment, then its invoice), then the invoices in ID order (§803)."""
     if not invoice_ids:
         return
     ids = sorted(invoice_ids)
@@ -4042,7 +4042,7 @@ async def record_payment_outside(
     # a double-click serializes: the second request wakes to a `paid` invoice
     # and resolves as the idempotent replay. Its live payments are locked
     # FIRST, then the invoice: the void, dispatch and card webhook take payment
-    # then invoice, and the other order deadlocks against them (§799, §802).
+    # then invoice, and the other order deadlocks against them (§800, §803).
     # The id is resolved in scope first, unlocked: an out-of-entity invoice is a
     # 404 that must not hold another subsidiary's payments meanwhile.
     scoped_invoice = apply_entity_scope(
@@ -5195,7 +5195,7 @@ async def _execute_single_payment(
             # `completed` on a card the provider had already closed, with the
             # vendor never paid (decisions §712). Payment, invoice, then card:
             # the one order every card path takes, the webhook's included
-            # (`services/card_locks`, decisions §799). `populate_existing`
+            # (`services/card_locks`, decisions §800). `populate_existing`
             # replaces the stale identity-map copy.
             card = (
                 await db.execute(
@@ -5229,14 +5229,14 @@ async def _execute_single_payment(
                 payment.completed_at = now
                 return
             # A card that already names ANOTHER payment is not this payment's to
-            # settle on (decisions §801). The live-card slot pre-check ignores
+            # settle on (decisions §802). The live-card slot pre-check ignores
             # `payment_id`, so a card a voided payment's card leg could not
             # confirm closed (`not_closed_retryable`) reaches here still naming
             # that payment. Converging would book this payment `completed` while
             # the card's settlement landed on the voided one and this leg never
             # found its card; and the unconfirmed close may have gone through, so
             # the card may already be dead at the provider. Re-pointing the card
-            # is rejected too: `payment_id` moves at most once (§799's lock
+            # is rejected too: `payment_id` moves at most once (§800's lock
             # helper relies on it). Asked after `card_settlement_block`, so a
             # spent card still reports as spent. Refused before anything moves;
             # the void's `retry-card-cancel` (or the Cards tab's Cancel, §712)
@@ -5834,7 +5834,7 @@ async def record_run_paid_outside(
     if refusal is not None:
         raise refusal.http()
 
-    # Lock order: run → payments → invoices (§802). The run first, as every
+    # Lock order: run → payments → invoices (§803). The run first, as every
     # run route takes it; then every payment of the run's invoices, then the
     # invoices in ID order, through `lock_payments_then_invoices`: the order
     # the void, dispatch, card webhook, per-invoice record and bulk delete
@@ -6180,7 +6180,7 @@ async def export_run_nacha(
     # Who each entry pays, stamped once the file is certain (decisions §383).
     payees: list[tuple[Payment, uuid.UUID | None, dict | None]] = []
     # Every payment of the run's invoices, then every invoice in ID order, up
-    # front (run → payments → invoices, §802): the order the void, dispatch,
+    # front (run → payments → invoices, §803): the order the void, dispatch,
     # bulk delete and record-as-paid take, so none can deadlock against the
     # export. The per-payment invoice lock below is then already held.
     await _lock_run_payments_then_invoices(db, {p.invoice_id for p in payments})
@@ -6905,7 +6905,7 @@ async def retry_failed_payments(
         )
         # A live card still naming a voided / failed payment: dispatch would
         # refuse every rail (the card leg as `card_linked_to_other_payment`), so
-        # no attempt row is booked until the card is closed (decisions §801).
+        # no attempt row is booked until the card is closed (decisions §802).
         card_left_open_ids = await card_left_by_closed_payment_invoice_ids(db, invoice_ids)
         occupied_ids = set(
             (

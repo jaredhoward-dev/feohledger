@@ -1,5 +1,5 @@
 """No mail builder prints a workspace's name that skipped the filter
-(decisions §808).
+(decisions §809).
 
 A static walk over every module under ``app/`` that builds mail (it names
 ``EmailMessage``, ``send_email`` or the email catalogue). In each function it
@@ -157,7 +157,7 @@ def test_no_mail_builder_prints_an_unfiltered_workspace_name():
 
 
 def test_the_guard_catches_the_shape_it_exists_for(tmp_path):
-    """The virtual-card mail before §808 (a caller's ``org_name`` straight into
+    """The virtual-card mail before §809 (a caller's ``org_name`` straight into
     the subject), the attribute form and a catalogue keyword are caught; a
     filtered rebinding and an ``EmailName`` parameter pass."""
     app_dir = tmp_path / "app"

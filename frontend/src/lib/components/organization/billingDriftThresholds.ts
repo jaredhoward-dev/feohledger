@@ -1,5 +1,5 @@
 /**
- * The vendor billing-drift thresholds (`settings.enrichment`, decisions §797):
+ * The vendor billing-drift thresholds (`settings.enrichment`, decisions §798):
  * how many earlier invoices a vendor needs before a line reads as a new
  * charge, how close two descriptions must be to count as the same charge, and
  * how far a fee may rise before it warns. A count, a ratio and a percent —
@@ -12,7 +12,7 @@
  * reaches every tenant that kept it.
  *
  * They have their own audited writer, `PATCH /api/organization/billing-drift-thresholds`
- * (decisions §803), which merges only these three keys into the block under
+ * (decisions §804), which merges only these three keys into the block under
  * the organization row lock. The generic `PATCH /api/organization` carries
  * them and refuses a change, so the panel never sends `enrichment` there.
  */
@@ -79,7 +79,7 @@ export function thresholdInRange(
  * The form: each stored override the engine reads, else the default.
  *
  * The engine reads stored values more leniently than a save accepts them
- * (`billing_drift.billing_drift_settings`, decisions §797): a count of 150 or
+ * (`billing_drift.billing_drift_settings`, decisions §798): a count of 150 or
  * a tolerance of 2000% saved before the range check still applies. Such a
  * value is shown as stored, not replaced by the default, so the form says
  * what the engine does; the save then asks for an in-range one.
@@ -138,7 +138,7 @@ function storedForm(key: BillingDriftThresholdKey, raw: unknown, specs: BillingD
  * where the field is cleared or equal to its default (no override is stored,
  * so a later change to a default reaches this tenant). `null` when nothing
  * changed. A key the admin did not touch is never sent, so a value another
- * admin saved after this page loaded is not written back over (decisions §803).
+ * admin saved after this page loaded is not written back over (decisions §804).
  */
 export function thresholdsForSave(
 	values: BillingDriftThresholds,
@@ -191,7 +191,7 @@ export class FraudRulesNotSavedError extends Error {
 }
 
 /**
- * The Fraud Detection save: two writers, one after the other (decisions §803).
+ * The Fraud Detection save: two writers, one after the other (decisions §804).
  *
  * The changed thresholds go first, through their own audited writer. The panel has
  * already range-checked them with the server's rule, so the one refusal a user

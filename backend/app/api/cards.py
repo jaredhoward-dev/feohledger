@@ -1618,7 +1618,7 @@ async def _open_card_reconciliation_flag(
     from app.services.invoice_warning_catalog import exception_finding
 
     # Already locked: the webhook took the card's payment and invoice before the
-    # card (`services/card_locks`, decisions §799), so this read is of a row
+    # card (`services/card_locks`, decisions §800), so this read is of a row
     # this transaction holds and the flag's insert cannot race another writer
     # of the invoice. The flag's dedupe is by kind.
     invoice = await db.get(Invoice, card.invoice_id)
@@ -1965,7 +1965,7 @@ async def card_webhook(provider: str, request: Request):
             try:
                 # Find the card (and so the tenant) WITHOUT a lock: it is
                 # locked below, after the signature verifies, in the one order
-                # every card path shares (`services/card_locks`, decisions §799).
+                # every card path shares (`services/card_locks`, decisions §800).
                 # `card_provider` is filtered too — defense-in-depth. The two
                 # providers' opaque `provider_card_id` values are independently
                 # generated so a real cross-provider collision is negligible,
@@ -2025,7 +2025,7 @@ async def card_webhook(provider: str, request: Request):
                 # write the one (`record_card_spend`) and raise an exception on
                 # the other, and the void and the `virtual_card` run's converge
                 # hold those two while they lock the card: payment, invoice,
-                # card, everywhere (`services/card_locks`, decisions §799).
+                # card, everywhere (`services/card_locks`, decisions §800).
                 from app.services.card_locks import lock_card_in_order
 
                 card = await lock_card_in_order(db, card_id)
@@ -2417,7 +2417,7 @@ async def card_webhook(provider: str, request: Request):
                     # answered 204 here, so the processor never redelivered it
                     # and a settlement could be lost. 503 asks for the retry,
                     # as an unopenable credential does above; it tells nothing
-                    # to a caller who could not sign (decisions §799). Every
+                    # to a caller who could not sign (decisions §800). Every
                     # failure, not only the transient ones: an event that can
                     # never apply (a defect) is bounded by the processor's own
                     # retry schedule and then sits in its failed-delivery log,
@@ -2431,7 +2431,7 @@ async def card_webhook(provider: str, request: Request):
 
             # Committed: the event is applied and its dedup claim stands. Nothing
             # from here on may release the claim or ask for a redelivery, which
-            # would re-run a committed event (decisions §799), so the re-dispatch
+            # would re-run a committed event (decisions §800), so the re-dispatch
             # runs outside the try above, as the payment webhook's does.
             if sync_run_id is not None:
                 # The payment sync skipped this leg while its card was

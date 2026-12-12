@@ -1,6 +1,6 @@
 """One lock order for a card and the money rows it pays: payment, invoice, card.
 
-Decisions §799. The payment void and a ``virtual_card`` run's converge lock the
+Decisions §800. The payment void and a ``virtual_card`` run's converge lock the
 payment, then the invoice, then the card. The card webhook used to lock the
 card first and then write the payment and raise exceptions on the invoice, so a
 webhook and a void (or converge) on one invoice could each hold what the other
@@ -322,7 +322,7 @@ def test_the_card_webhook_takes_its_locks_through_the_one_order():
 
 
 async def test_the_webhooks_wait_is_bounded_against_an_invoice_first_path(realdb, monkeypatch):
-    """A path that holds the invoice and then wants the payment (§802 moved the
+    """A path that holds the invoice and then wants the payment (§803 moved the
     known ones onto payment-first; the bound is the webhook's defence against
     any that remain or return). The webhook's wait is bounded, so it
     gives up (the handler answers 503 and the processor redelivers) and lets go

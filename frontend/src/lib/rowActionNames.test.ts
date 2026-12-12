@@ -15,7 +15,7 @@ import { describe, expect, it } from 'vitest';
 // A trash action that deletes a saved record is the two-click confirm, and
 // arming it renames it: its `ariaLabel` switches on the `armed` condition
 // ("Delete for X" → "Confirm for X"), since at rest the icon is all a sighted
-// user sees and the name is all a screen-reader user hears (decisions §796).
+// user sees and the name is all a screen-reader user hears (decisions §797).
 
 const RAW = import.meta.glob('/src/**/*.svelte', {
 	query: '?raw',

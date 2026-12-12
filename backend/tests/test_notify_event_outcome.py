@@ -140,7 +140,7 @@ async def test_in_app_only_recipient_still_counts():
     db.add.assert_called_once()
 
 
-# --- The workspace is required (decisions §806) ------------------------------
+# --- The workspace is required (decisions §807) ------------------------------
 
 
 @pytest.mark.asyncio

@@ -313,7 +313,7 @@ async def reset(realm: str | None = None) -> dict:
     ``?realm=`` names the caller's realm; left out, it is the shared default
     company (``fake-realm-1``), which every erp/ spec connects. A run that
     picked a realm of its own (the customer journey) therefore keeps its
-    connection and its bills while a spec resets around it (decisions §798).
+    connection and its bills while a spec resets around it (decisions §799).
     There is no "everything" reset: a run ends its own realm's grant by
     revoking it, and a restarted container starts empty.
     """
@@ -4960,7 +4960,7 @@ app.include_router(netsuite_void)
 # spent refresh token is refused with invalid_grant), and the v3 routes cover
 # what the backend adapter calls. State lives under STATE["qbo"], created
 # lazily; POST /__reset clears the caller's realm's part of it and keeps every
-# other realm's (decisions §798).
+# other realm's (decisions §799).
 
 qbo = APIRouter(prefix="/qbo")
 
@@ -5007,7 +5007,7 @@ def _qbo() -> dict[str, Any]:
             "refresh_lifetime": 8726400,
             # Record Id -> the realm whose reset drops it: a bill or vendor
             # credit belongs to the realm it was posted under, a payment to
-            # its bill's (POST /__reset?realm=…, decisions §798).
+            # its bill's (POST /__reset?realm=…, decisions §799).
             "owners": {},
         }
     return STATE["qbo"]

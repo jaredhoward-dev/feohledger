@@ -729,7 +729,7 @@ async def provision_child(
     # fallback) → refuse before a database is created, as signup does.
     require_link_base(body.slug, None)
 
-    # The child's name meets the workspace-name rule (decisions §808), checked
+    # The child's name meets the workspace-name rule (decisions §809), checked
     # before the step-up so a refused name does not spend the second factor.
     child_name = require_workspace_name(body.name)
 

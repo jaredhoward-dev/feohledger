@@ -222,14 +222,14 @@ None of the three is an amount (a count, a ratio, a percent), so none names a
 currency. The ranges are `billing_drift.BILLING_DRIFT_THRESHOLD_BOUNDS`, and
 they bind the SAVE: the thresholds' one writer, `PATCH
 /api/organization/billing-drift-thresholds` (admin, `api/organization_billing_drift.py`,
-decisions §803), refuses a value outside them with the coded 422
+decisions §804), refuses a value outside them with the coded 422
 `billing_drift_threshold_invalid` (`params`: `field`, `min`, `max`). The engine's reader, `billing_drift_settings`, is deliberately wider
 and unchanged from §686: a count goes through `int()` (`2.7` reads as `2`), the
 count and the percent have no upper bound, and only an unreadable value, a
 negative one or a ratio outside `0 < x ≤ 1` falls back to its default. So a
 tenant that stored, say, a count of `150` before the save check keeps the
 warnings it had; the panel shows that stored value, and asks for an in-range
-one only when the admin changes that field (decisions §797, §803). `GET
+one only when the admin changes that field (decisions §798, §804). `GET
 /api/organization/billing-drift-thresholds/defaults` (admin) serves each
 default and range from the same table.
 
@@ -242,7 +242,7 @@ switches that read them, each with its default shown. The panel stores a
 threshold only when it differs from its default, so a later change to a default
 reaches every tenant that kept it.
 
-**The thresholds have their own audited writer** (decisions §803). `PATCH
+**The thresholds have their own audited writer** (decisions §804). `PATCH
 /api/organization/billing-drift-thresholds` takes the keys to change (one left
 out is left as stored; `null` clears an override; an unknown key is a 422),
 validates them, and merges only them into `settings.enrichment` under the organization row lock, so every other

@@ -641,7 +641,7 @@ async def erp_webhook(
             # enough to lock on directly), then re-fetch WITH a row lock
             # before evaluating/applying the transition — the documented
             # convention for any status transition, here through
-            # `lock_payments_then_invoices` (§802).
+            # `lock_payments_then_invoices` (§803).
             # Without the lock, a concurrent human approval racing this
             # webhook can silently overwrite the other, corrupting the audit
             # trail's from/to narrative.
@@ -654,7 +654,7 @@ async def erp_webhook(
                 invoice_id = await _invoice_id_by_document(db, document_ref, erp_config)
             if not invoice_id:
                 return  # no matching invoice → silent ack
-            # Its live payments first, then the invoice (§802): a "paid" report
+            # Its live payments first, then the invoice (§803): a "paid" report
             # records through `record_invoice_paid_outside`, which locks those
             # payments, and the void, dispatch and card webhook take payment
             # then invoice.

@@ -603,7 +603,7 @@ async def test_escalate_tenant_releases_the_lock_when_nothing_changes():
     assert n == 0
     session.commit.assert_not_awaited()
     # Once for the inspection-only chain, once more after the conflict check,
-    # which holds the invoice row lock (decisions §805): no transaction is left
+    # which holds the invoice row lock (decisions §806): no transaction is left
     # open into the next instance.
     assert session.rollback.await_count == 2
 

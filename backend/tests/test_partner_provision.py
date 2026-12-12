@@ -598,7 +598,7 @@ async def test_the_first_provision_needs_a_second_factor(realdb, monkeypatch):
 @pytest.mark.asyncio
 async def test_a_refused_name_is_refused_before_the_second_factor(realdb, monkeypatch):
     """A name the workspace-name rule refuses answers its coded 422 before
-    the step-up is asked for, so it never spends the proof (decisions §808)."""
+    the step-up is asked for, so it never spends the proof (decisions §809)."""
     seen = _step_up_spy(monkeypatch, refuse=False)
     slug = _unique_slug()
     async with realdb.client(key="a", role="admin") as c:

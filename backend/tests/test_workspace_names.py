@@ -1,4 +1,4 @@
-"""What a workspace may be called (decisions §808): one line of visible text,
+"""What a workspace may be called (decisions §809): one line of visible text,
 at most 80 characters, at every writer of ``organizations.name``."""
 
 from __future__ import annotations

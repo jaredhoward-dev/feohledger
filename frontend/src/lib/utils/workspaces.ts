@@ -108,7 +108,7 @@ function record(value: unknown): Record<string, unknown> | null {
 /**
  * Control (Cc), format (Cf: direction overrides, zero-width joiners) and
  * line / paragraph separator (Zl, Zp) characters: the ones the backend's
- * workspace-name rule refuses (`services/workspace_names.py`, decisions §808).
+ * workspace-name rule refuses (`services/workspace_names.py`, decisions §809).
  * A name stored before that rule can still carry one, and a trailing U+202E
  * would reverse the address printed after it, so each becomes a space.
  */
@@ -158,7 +158,7 @@ export function parseMemberships(raw: unknown, linkHost?: LinkHostCheck): Worksp
 /**
  * The host a workspace's sign-in link points at, shown beside its name to a
  * reader outside it: the name is whatever its admin typed, the address is the
- * part nobody but FeohLedger chose (decisions §808). Empty for anything that
+ * part nobody but FeohLedger chose (decisions §809). Empty for anything that
  * is not an http(s) URL.
  */
 export function workspaceHost(url: string): string {

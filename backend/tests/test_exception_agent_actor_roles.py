@@ -66,7 +66,7 @@ class _FakeSavepoint:
 
 def _mock_db(exc, invoice):
     """db.execute is awaited five times: the invoice lock the coordinator takes
-    before the row (decisions §705, §802; one statement here, see the
+    before the row (decisions §705, §803; one statement here, see the
     fixture above; its result is not read), the locked-exception read, the invoice
     fetch (each a result whose .scalar_one() yields the row), the invoice's
     workflow chain for the approver axis (decisions §420; none here), then — because

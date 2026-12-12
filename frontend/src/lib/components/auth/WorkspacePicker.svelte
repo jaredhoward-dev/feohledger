@@ -32,7 +32,7 @@
 	{#each workspaces as w (w.sign_in_url)}
 		{@const host = workspaceHost(w.sign_in_url)}
 		<!-- The address beside the typed name says which workspace this is,
-		     whatever the name claims (decisions §808). -->
+		     whatever the name claims (decisions §809). -->
 		<li>
 			<!-- <bdi> isolates the typed name's direction, so a right-to-left
 			     name (or one stored with a direction character before the

@@ -171,7 +171,7 @@ never links one provider's vendor id onto another's vendor row.
   `resetFakeErp` names it. A run under a realm of its own resets with
   `?realm=fake-realm-<its own>`; an unknown realm is a 400. There is no reset
   of every realm at once: another run's realm is ended by that run's revoke,
-  and a restarted container starts empty (decisions §798). The QuickBooks
+  and a restarted container starts empty (decisions §799). The QuickBooks
   validation rules and the `refresh_lifetime` knob are company-wide and do
   reset. Answers `{"status": "reset", "realm": …}`.
 - `POST /__set-status` `{"provider": "merge"|"netsuite"|"d365", "id": "…",
@@ -625,7 +625,7 @@ and `frontend/tests-e2e/erp/quickbooks-online-sandbox.spec.ts`. Never edit its
   `invalid_grant`); `POST /qbo/oauth2/revoke` (JSON or form `token`) ends the
   grant and is recorded.
 
-Its state is its own: the realm-scoped `POST /__reset` (decisions §798) does not clear it. Test hooks,
+Its state is its own: the realm-scoped `POST /__reset` (decisions §799) does not clear it. Test hooks,
 all under `/qbo/_admin/sandbox/`:
 
 - `POST reset` — clear connections, bills and counters.

@@ -770,7 +770,7 @@ def test_revoke_user_sessions_clears_metadata(fake_redis):
 
 
 # ---------------------------------------------------------------------------
-# session_is_live — what a push registration is checked against (§806)
+# session_is_live — what a push registration is checked against (§807)
 # ---------------------------------------------------------------------------
 
 

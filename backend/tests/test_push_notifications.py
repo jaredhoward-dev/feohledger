@@ -62,7 +62,7 @@ def _user(*, prefs=None, tokens=None, locale=None, email="u@x.test"):
 async def _notify(monkeypatch, recipients, *, sent_emails=None, session_state="live"):
     monkeypatch.setattr(nd, "_load_recipients", AsyncMock(return_value=recipients))
     if session_state is not None:
-        # The registering session's state (decisions §806); the real check is
+        # The registering session's state (decisions §807); the real check is
         # driven by the tests at the end of this section.
         monkeypatch.setattr(nd, "_push_session_state", AsyncMock(return_value=session_state))
     monkeypatch.setattr(nd, "_resolve_org_link_context", AsyncMock(return_value=("acme", {})))
@@ -211,7 +211,7 @@ async def test_drop_stale_device_token_only_removes_the_id_it_was_told_about(rea
         await s.commit()
 
 
-# ── The registering session (decisions §806) ────────────────────────────────
+# ── The registering session (decisions §807) ────────────────────────────────
 
 
 async def test_a_phone_whose_session_ended_is_dropped_not_sent_to(monkeypatch):
@@ -234,7 +234,7 @@ async def test_an_unreadable_session_store_sends_nothing_and_drops_nothing(monke
 
 async def test_the_session_check_reads_the_recipient_and_the_stamped_jti(monkeypatch):
     """The real `_push_session_state`: asked about THIS recipient's account
-    and the JTI on the entry; an entry with no JTI (registered before §806)
+    and the JTI on the entry; an entry with no JTI (registered before §807)
     is ended without asking; a store error is unknown."""
     from app.services import session_management
 

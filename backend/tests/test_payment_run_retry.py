@@ -971,7 +971,7 @@ async def test_runs_list_surfaces_the_cfo_approval_gate(realdb):
 
 
 async def test_retry_skips_an_invoice_whose_card_a_voided_payment_left_open(realdb):
-    """A card payment refused `card_linked_to_other_payment` (decisions §801)
+    """A card payment refused `card_linked_to_other_payment` (decisions §802)
     would fail the same way on every retry until the card the voided payment
     left live is closed, so `/retry-failed` books no attempt row for it."""
     from app.models.virtual_card import VirtualCard

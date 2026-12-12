@@ -1186,7 +1186,7 @@ always the two-click confirm; the only exemptions are the report editor's
 field removes, which edit an unsaved draft), and an armed `trash` RowAction
 whose `ariaLabel` does not switch on the same condition as `armed`: at rest
 the icon is all a sighted user sees, so the name is all that tells a
-screen-reader user the second press deletes (decisions §796). Its short
+screen-reader user the second press deletes (decisions §797). Its short
 allow-list is the danger buttons that act on the one object a page or dialog
 is about (a dialog's single file, the ERP connection, the bulk bar), where
 the visible label is already unambiguous. In e2e, locate these by the row

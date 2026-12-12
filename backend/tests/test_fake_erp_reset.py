@@ -3,7 +3,7 @@
 An erp/ spec resets the fake while another run (the customer journey) may be
 connected to it under a realm of its own. The reset must start the spec's
 realm and every other provider over, and leave the other realm's grant and the
-bills posted under it exactly as they were (decisions §798). In-process, over
+bills posted under it exactly as they were (decisions §799). In-process, over
 ``httpx.ASGITransport``: no container.
 """
 

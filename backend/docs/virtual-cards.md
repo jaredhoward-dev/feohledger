@@ -938,7 +938,7 @@ mid-mint.
 
 Every card path that locks a card together with the payment or invoice it pays
 takes them in one order: **the payment, then the invoice, then the card**
-(`services/card_locks.py`, `docs/decisions.md` §799).
+(`services/card_locks.py`, `docs/decisions.md` §800).
 
 - **The payment void** (and its `retry-card-cancel`) locks the payment, then the
   invoice (`_lock_payment_invoice`), then the card (`_cancel_card_for_void`).
@@ -959,7 +959,7 @@ takes them in one order: **the payment, then the invoice, then the card**
   holding the invoice and the card.
 - **Paths that hold only the card** (the hand cancel, vendor card revocation)
   take the last lock in the order and need nothing more.
-- **The invoice paths that hold payments take the same order** (§802):
+- **The invoice paths that hold payments take the same order** (§803):
   every record of a payment made outside FeohLedger (`POST
   /api/payments/record-outside`, its live payments; the exception queue's
   one-click record of an ERP-reported payment, before its exception row; the
@@ -1187,7 +1187,7 @@ so a limit-only guard would mark a payment `completed` against a card whose
 money already moved under a different, voided payment.
 
 **A card that names another payment is never converged onto** (decisions
-§801). The slot pre-check ignores `virtual_cards.payment_id`, so a card a
+§802). The slot pre-check ignores `virtual_cards.payment_id`, so a card a
 voided payment's card leg could not confirm closed (`not_closed_retryable`)
 is still found by the next run, naming the voided payment. Converging used to
 book the new payment `completed` on it while the card kept naming the old one:
@@ -1198,7 +1198,7 @@ have gone through at the provider, so the card may be dead. After
 `card_settlement_block` passes, the dispatch now fails the payment
 `card_linked_to_other_payment` before anything moves (retry-safe). It does not
 re-point the card: `payment_id` moves at most once, from `NULL` on a
-`/cards/generate` card, which `services/card_locks` relies on (§799). The
+`/cards/generate` card, which `services/card_locks` relies on (§800). The
 remedy is the void's `retry-card-cancel` (or the Cards tab's Cancel, offered
 because no live payment names the card, §712); the next run then mints a fresh
 card. Until then the queue shows the invoice blocked, and the run builder and
@@ -1267,7 +1267,7 @@ with no provider, `cards.region`) drops the sealed card secrets, audited
    transaction. If that transaction fails once the delivery has verified (a
    lock timeout, a deadlock, a lost connection), the claim is released and
    the answer is **503**, so the processor redelivers; a 204 there read as
-   delivered and the event was lost (decisions §799). That holds for every
+   delivered and the event was lost (decisions §800). That holds for every
    failure, a defect included: an event that can never apply is bounded by the
    processor's own retry schedule and then sits in its failed-delivery log,
    replayable once the defect is fixed, where a 204 would have discarded it.

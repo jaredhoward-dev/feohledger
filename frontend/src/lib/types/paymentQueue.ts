@@ -31,7 +31,7 @@ export const QUEUE_BLOCKED_REASON_KEYS: Record<string, MessageKey> = {
 	// says so rather than the "can't be paid" generic.
 	live_virtual_card: 'payments.queue.blocked.liveVirtualCard',
 	// A live card still names a voided / failed payment: no rail, the card
-	// one included, can pay until it is closed (decisions §801).
+	// one included, can pay until it is closed (decisions §802).
 	card_left_by_closed_payment: 'payments.queue.blocked.cardLeftByClosedPayment'
 	// `live_payment` is absent on purpose: an invoice a live payment holds is
 	// not a queue row at all (`_queue_base_where`), so the queue never sends it.
