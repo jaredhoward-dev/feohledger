@@ -32,14 +32,21 @@ export const FAKE_ERP_BASE = 'http://localhost:12112';
  *  :8001 asking for its own callback rather than the primary checkout's. */
 export const ERP_OAUTH_CALLBACK = `${API_BASE}/api/erp/oauth/callback`;
 
+/** The QuickBooks company every erp/ spec connects: the fake's default realm,
+ *  picked when no `fake_qbo_realm` cookie names another. */
+export const QBO_SHARED_REALM = 'fake-realm-1';
+
 /** Wipe the fake ERP's in-memory state (stored invoices + id counters) so
  *  document-id assertions aren't coupled to what previous runs created.
+ *  The reset names the shared QuickBooks realm, so a run connected under a
+ *  realm of its own (the customer journey) keeps its grant and its bills
+ *  (tools/fake-erp README § Test hooks; decisions §798).
  *  Best-effort: when the fake isn't running the specs skip anyway via
  *  `skipUnlessReachable(SERVICES.fakeErp)`, so a refused connection here
  *  must not fail the hook. */
 export async function resetFakeErp(): Promise<void> {
 	try {
-		await fetch(`${FAKE_ERP_BASE}/__reset`, {
+		await fetch(`${FAKE_ERP_BASE}/__reset?realm=${QBO_SHARED_REALM}`, {
 			method: 'POST',
 			signal: AbortSignal.timeout(2_500)
 		});

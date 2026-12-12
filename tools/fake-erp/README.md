@@ -161,7 +161,19 @@ never links one provider's vendor id onto another's vendor row.
 ## Test hooks
 
 - `GET /health` → `{"status": "ok"}`
-- `POST /__reset` → clears all in-memory state (counters + stored invoices), except the QuickBooks transaction-Id sequences (see QuickBooks Online below)
+- `POST /__reset[?realm=<QuickBooks realm>]` → clears all in-memory state
+  (counters + stored invoices) for every provider, except two things: the
+  QuickBooks transaction-Id sequence (see QuickBooks Online below), and what
+  belongs to QuickBooks realms OTHER than `realm` — their grants (codes, access
+  and refresh tokens) and the records posted under them (bills, vendor
+  credits, the payments on those bills, their `requestid` replays). `realm`
+  defaults to `fake-realm-1`, the shared company every erp/ spec connects;
+  `resetFakeErp` names it. A run under a realm of its own resets with
+  `?realm=fake-realm-<its own>`; an unknown realm is a 400. There is no reset
+  of every realm at once: another run's realm is ended by that run's revoke,
+  and a restarted container starts empty (decisions §798). The QuickBooks
+  validation rules and the `refresh_lifetime` knob are company-wide and do
+  reset. Answers `{"status": "reset", "realm": …}`.
 - `POST /__set-status` `{"provider": "merge"|"netsuite"|"d365", "id": "…",
   "status": "…"}` → force a stored invoice into a provider-native status
   (e.g. merge `PAID`, netsuite `paidInFull`, d365 `Paid`) to drive
@@ -547,7 +559,11 @@ realm: one that dies before disconnecting then strands only its realm, never
 the one every other spec connects. The company's records are shared; its
 grants are not: an access token works on the realm it was issued for only
 (403 Fault `3100` elsewhere), each realm's refresh token rotates on its own,
-and a revoke ends only its own realm's grant.
+and a revoke ends only its own realm's grant. Likewise a `POST /__reset` ends
+only the named realm's grant (default `fake-realm-1`): an erp/ spec's reset
+leaves a journey's connection, and the bills it posted, in place. Each record
+belongs to the realm it was posted under (a payment to its bill's realm) for
+that purpose only; every realm still reads all of them.
 
 **Status sync-back and BillPayment write-back** (decisions §295): bills carry
 `LinkedTxn` and `MetaData.LastUpdatedTime` like QuickBooks'. A payment is
