@@ -313,6 +313,17 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   `test/auth_gate_test.dart` § resume and the session clock (the gate).
   Timing is `lib/utils/session_clock.dart`, the web `sessionClock.ts`'s twin;
   no expiry warning yet. See `docs/authentication.md` § Session renewal
+- Device session (decisions §796) — the phone stays signed in for weeks. Sign-in
+  and MFA verify send `device_session: true` and keep the answered
+  `device_token` in secure storage; an expired token is traded at
+  `POST /api/auth/session/device` before a foreground request, and once after a
+  401 on the token held (never from the background, never while the device
+  check is up). Back after the idle window, `AuthGate` asks for Face ID /
+  fingerprint / PIN (on by default with a device session, unless chosen in
+  Settings), then trades; a failed check locks the app on sign-in with the
+  credentials kept; a refused credential signs out. Pinned by
+  `test/api/device_session_test.dart` and `test/auth_gate_test.dart` § resume
+  with a device session
 - MFA challenge login — when `POST /api/auth/login` returns an MFA challenge
   (instead of a `TokenResponse`), `AuthStore.login` reports `mfaRequired` and the
   login screen routes to `MfaScreen`. The user enters their TOTP code (or

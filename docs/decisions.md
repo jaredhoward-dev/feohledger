@@ -42447,3 +42447,80 @@ bound.
   a runaway backfill holding its locks until someone kills it.
 - `init_control_plane.py` builds an empty control plane with `create_all`, not
   Alembic, so it is outside this; it only ever runs on an empty database.
+
+## 796. The phone stays signed in with a device session, traded for fresh tokens and unlocked on the device (amends §681, §779)
+
+**Context.** §779 made the phone renew while its user works, but every
+employee session still ended at the 12-hour absolute limit of §681, and a
+phone left alone for half an hour went straight to sign-in. On a laptop that
+is right: a browser can be shared, and nothing but the session stands between
+the next person and the account. A personal phone is different. It has its own
+screen lock and a biometric check, and people expect to sign in to an app on it
+once. In practice the operator signed in on the phone one day and found it
+signed out the next.
+
+**Decision.** A password sign-in from the phone gets a long-lived **device
+session**, the native-app pattern of a rotating refresh credential (RFC 8252,
+with refresh-token rotation and reuse detection):
+
+* **Asked for, and only granted to the account's own password.** Login and MFA
+  verify take `device_session: true`; the answer adds `device_token`. A sign-in
+  an identity provider established never gets one (`is_own_proof_method`), so
+  an SSO user still comes back to the IdP within `FEOH_SSO_SESSION_ABSOLUTE_MAX_MINUTES`.
+  The web app never asks.
+* **A credential, not a longer token.** Access tokens stay one idle window
+  (30 minutes). The credential (`fdv1.<user>.<jti>.<secret>`) lives in the
+  phone's secure storage and is traded at `POST /api/auth/session/device`, with
+  no bearer token, for a fresh access token on the same session. The server
+  keeps only a keyed digest of the secret. A stolen access token is still good
+  for at most 30 minutes.
+* **30 days idle, 90 absolute** (`FEOH_DEVICE_SESSION_IDLE_DAYS`,
+  `FEOH_DEVICE_SESSION_ABSOLUTE_DAYS`). Every trade and every renewal is use and
+  moves the idle deadline. At 90 days the phone asks for the password again,
+  so a credential copied off a phone does not live for ever. Lowering either
+  limit shortens live sessions at their next trade, as §681's limits do.
+* **Rotation, with reuse detection.** Every trade rotates the secret. The one
+  it replaced is accepted for 60 seconds, so a phone that lost an answer (a
+  tunnel, the app killed mid-request) retries rather than being signed out.
+  Presented after that, it can only be a copy: the session is revoked
+  (`auth.session.revoked`, `reason: device_token_reused`) and both holders are
+  refused.
+* **Nothing that ends a session lost its power.** It is an ordinary tracked
+  session (one JTI, one list entry). Sign-out, the sessions list, a password
+  change, removing a factor, an admin, a role change, SCIM, erasure and the
+  per-workspace cap all end it, and the blocklist lasts to its `sxp`, so a trade
+  racing a revocation is refused. A trade also re-applies today's sign-in rules
+  (`_renewal_refusal`) and the client-class check, exactly as the renewal does,
+  and re-resolves the membership, so an ended membership or a deactivated
+  account cannot trade.
+* **The shared session keys only ever extend.** The per-account set and its
+  metadata hash used to be re-armed to 30 minutes by every sign-in; with a
+  record that must live for weeks between uses, a web sign-in would have
+  dropped the phone's. `app/redis._extend_ttl` never shortens a TTL.
+* **The phone decides at the unlock, in front of its user.** The client trades
+  before a foreground request with an expired token and once after a 401 on the
+  token it holds (a 401 refuses before doing anything, so the retry repeats
+  nothing). It never trades from the background, and a 401 there does not sign
+  out. Back after the idle window, `AuthGate` asks for Face ID, a fingerprint
+  or the PIN, holding trades while the prompt is up, then trades. A sign-in that
+  gets a device session turns that check on unless the person already chose in
+  Settings, so "stays signed in" does not also mean "opens for whoever picks up
+  the phone".
+
+**Rejected.**
+- *A longer access token on the phone* (days instead of minutes): a stolen
+  token would then be good for days, with no rotation to expose a copy.
+- *Raising the absolute limit for everyone*: it would weaken the browser
+  session too, where §681's reasoning still holds.
+- *A device-bound key pair (Secure Enclave / StrongBox) signing each trade*:
+  stronger against a credential copied from a backup, but it needs a native
+  key plugin on both platforms and attestation handling. The secure-storage
+  credential is the platform norm; this stays the next step if it is ever
+  needed.
+- *Exempting the phone session from the per-workspace cap*: a cap that cannot
+  evict it would let five phones hold a workspace's slots for weeks. It counts
+  like any other session.
+
+**Not done.** A workspace setting to shorten or turn off device sessions for
+its members; tracked in `docs/followups.md`. Passkey sign-in does not ask for
+one, because the phone has no passkey sign-in.
