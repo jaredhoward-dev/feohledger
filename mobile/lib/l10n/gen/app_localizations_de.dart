@@ -233,6 +233,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get invoicesFilterOverdue => 'Überfällig';
 
   @override
+  String get invoicesFilterFailed => 'Fehlgeschlagen';
+
+  @override
   String get invoicesColInvoiceNumber => 'Rechnungs-Nr.';
 
   @override
@@ -870,6 +873,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Dieser Beleg wird gerade im Buchhaltungssystem storniert. Warten Sie einige Minuten und prüfen Sie dann erneut.';
 
   @override
+  String get codedRefusalPaymentLockContended =>
+      'Die Zahlungen zu dieser Rechnung haben sich während der Aktualisierung geändert. Es wurde nichts gespeichert. Versuchen Sie es erneut.';
+
+  @override
   String get codedRefusalPartnerCapabilityRequired =>
       'Dieser Arbeitsbereich hat keinen Partnerzugang. Ein Administrator kann ihn im Web unter Organisationseinstellungen → Partnerzugang aktivieren.';
 
@@ -1352,7 +1359,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get payQueueBlockedCardLeftByClosedPayment =>
-      'Eine aktive Karte aus einer früheren, stornierten Zahlung ist für diese Rechnung noch offen — zuerst schließen (oder abgleichen, falls belastet)';
+      'Eine aktive Karte aus einer früheren Zahlung, die storniert, fehlgeschlagen oder abgebrochen wurde, ist für diese Rechnung noch offen — zuerst im Web schließen (oder abgleichen, falls belastet)';
 
   @override
   String get payQueueBlockedErpVoidInProgress =>
@@ -5786,7 +5793,7 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get homeTotalBilledDetail =>
-      'Ohne abgelehnte, ungelesene und vermutlich doppelte Rechnungen';
+      'Ohne abgelehnte, nicht lesbare und vermutlich doppelte Rechnungen';
 
   @override
   String get homeAllInvoicesDetail => 'Jeder Status, abgelehnte eingeschlossen';

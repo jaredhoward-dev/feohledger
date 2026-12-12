@@ -223,6 +223,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get invoicesFilterOverdue => '期限超過';
 
   @override
+  String get invoicesFilterFailed => '失敗';
+
+  @override
   String get invoicesColInvoiceNumber => '請求書番号';
 
   @override
@@ -818,6 +821,10 @@ class AppLocalizationsJa extends AppLocalizations {
       'この請求書は現在会計システムで無効化処理中です。数分待ってから、もう一度確認してください。';
 
   @override
+  String get codedRefusalPaymentLockContended =>
+      '更新中にこの請求書の支払いが変更されました。何も保存されていません。もう一度お試しください。';
+
+  @override
   String get codedRefusalPartnerCapabilityRequired =>
       'このワークスペースにはパートナーアクセスがありません。管理者がウェブ版の組織設定 → パートナーアクセスで有効にできます。';
 
@@ -1242,7 +1249,7 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get payQueueBlockedCardLeftByClosedPayment =>
-      '以前に取り消された支払いのカードがこの請求書でまだ有効です — 先にカードを閉じてください(使用済みの場合は照合してください)';
+      '以前の支払い（取り消し、失敗、またはキャンセル）のカードがこの請求書でまだ有効です — 先にウェブでカードを閉じてください（使用済みの場合は照合してください）';
 
   @override
   String get payQueueBlockedErpVoidInProgress =>
@@ -5505,7 +5512,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeTotalBilled => '請求額合計';
 
   @override
-  String get homeTotalBilledDetail => '却下、未読み取り、重複の疑いがある請求書を除く';
+  String get homeTotalBilledDetail => '却下された請求書、読み取れなかった請求書、重複の疑いがある請求書を除く';
 
   @override
   String get homeAllInvoicesDetail => 'すべてのステータス(却下を含む)';

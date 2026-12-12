@@ -233,6 +233,9 @@ class AppLocalizationsEs extends AppLocalizations {
   String get invoicesFilterOverdue => 'Vencidas';
 
   @override
+  String get invoicesFilterFailed => 'Fallidas';
+
+  @override
   String get invoicesColInvoiceNumber => 'N.º de factura';
 
   @override
@@ -870,6 +873,10 @@ class AppLocalizationsEs extends AppLocalizations {
       'Esta factura se está anulando en el sistema contable ahora mismo. Espere unos minutos y vuelva a comprobarlo.';
 
   @override
+  String get codedRefusalPaymentLockContended =>
+      'Los pagos de esta factura cambiaron mientras se actualizaba. No se guardó nada. Inténtelo de nuevo.';
+
+  @override
   String get codedRefusalPartnerCapabilityRequired =>
       'Este espacio de trabajo no tiene acceso de socio. Un administrador puede activarlo en la web, en Configuración de la organización → Acceso de socio.';
 
@@ -1357,7 +1364,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get payQueueBlockedCardLeftByClosedPayment =>
-      'Una tarjeta activa de un pago anterior anulado sigue abierta en esta factura: ciérrela (o concílela, si se usó) primero';
+      'Una tarjeta activa de un pago anterior anulado, fallido o cancelado sigue abierta en esta factura: ciérrela en la web (o concílela, si se usó) primero';
 
   @override
   String get payQueueBlockedErpVoidInProgress =>
@@ -5779,7 +5786,7 @@ class AppLocalizationsEs extends AppLocalizations {
 
   @override
   String get homeTotalBilledDetail =>
-      'Sin facturas rechazadas, sin leer ni posibles duplicados';
+      'Sin facturas rechazadas, ilegibles ni posibles duplicados';
 
   @override
   String get homeAllInvoicesDetail => 'Todos los estados, rechazadas incluidas';

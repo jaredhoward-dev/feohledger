@@ -456,6 +456,12 @@ abstract class AppLocalizations {
   /// **'Overdue'**
   String get invoicesFilterOverdue;
 
+  /// Invoices list status chip: invoices whose read or accounting-system send failed (status `failed`). Home's 'need fixing' row opens the list on it.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed'**
+  String get invoicesFilterFailed;
+
   /// No description provided for @invoicesColInvoiceNumber.
   ///
   /// In en, this message translates to:
@@ -1383,6 +1389,12 @@ abstract class AppLocalizations {
   /// **'This bill is being voided in the accounting system right now. Wait a few minutes, then check again.'**
   String get codedRefusalErpVoidInProgress;
 
+  /// Coded refusal `payment_lock_contended`: the invoice's payments or cards changed while the request was updating them; nothing was written.
+  ///
+  /// In en, this message translates to:
+  /// **'Payments on this invoice changed while it was being updated. Nothing was saved. Try again.'**
+  String get codedRefusalPaymentLockContended;
+
   /// Coded refusal `partner_capability_required`: an admin of a workspace without partner access opened a Partner Admin action.
   ///
   /// In en, this message translates to:
@@ -2115,10 +2127,10 @@ abstract class AppLocalizations {
   /// **'A live virtual card claims this invoice — pay it by card'**
   String get payQueueBlockedLiveVirtualCard;
 
-  /// No description provided for @payQueueBlockedCardLeftByClosedPayment.
+  /// Payment queue block reason `card_left_by_closed_payment`: a live virtual card from an earlier payment that was voided, failed or cancelled is still open on the invoice. The phone cannot close a card, so it points to the web.
   ///
   /// In en, this message translates to:
-  /// **'A live card from an earlier, voided payment is still open on this invoice — close it (or reconcile it, if spent) first'**
+  /// **'A live card from an earlier payment that was voided, failed or cancelled is still open on this invoice — close it on the web (or reconcile it, if spent) first'**
   String get payQueueBlockedCardLeftByClosedPayment;
 
   /// No description provided for @payQueueBlockedErpVoidInProgress.
@@ -8139,7 +8151,7 @@ abstract class AppLocalizations {
   /// Second line of the Home 'Total billed' row: which invoices the figure leaves out.
   ///
   /// In en, this message translates to:
-  /// **'Leaves out rejected, unread and suspected duplicate invoices'**
+  /// **'Leaves out rejected invoices, ones that couldn\'t be read and suspected duplicates'**
   String get homeTotalBilledDetail;
 
   /// Second line of the Home 'All invoices' count row: the count covers every status, unlike the billed total above it.

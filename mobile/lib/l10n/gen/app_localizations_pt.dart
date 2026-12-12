@@ -234,6 +234,9 @@ class AppLocalizationsPt extends AppLocalizations {
   String get invoicesFilterOverdue => 'Vencidas';
 
   @override
+  String get invoicesFilterFailed => 'Com falha';
+
+  @override
   String get invoicesColInvoiceNumber => 'N.º da fatura';
 
   @override
@@ -870,6 +873,10 @@ class AppLocalizationsPt extends AppLocalizations {
       'Esta conta está a ser anulada no sistema contábil neste momento. Aguarde alguns minutos e verifique novamente.';
 
   @override
+  String get codedRefusalPaymentLockContended =>
+      'Os pagamentos desta fatura mudaram enquanto era atualizada. Nada foi guardado. Tente novamente.';
+
+  @override
   String get codedRefusalPartnerCapabilityRequired =>
       'Este espaço de trabalho não tem acesso de parceiro. Um administrador pode ativá-lo na web, em Definições da organização → Acesso de parceiro.';
 
@@ -1358,7 +1365,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get payQueueBlockedCardLeftByClosedPayment =>
-      'Um cartão ativo de um pagamento anterior anulado continua aberto nesta fatura — encerre-o (ou concilie-o, se foi usado) primeiro';
+      'Um cartão ativo de um pagamento anterior anulado, com falha ou cancelado continua aberto nesta fatura — encerre-o na web (ou concilie-o, se foi usado) primeiro';
 
   @override
   String get payQueueBlockedErpVoidInProgress =>
@@ -5777,7 +5784,7 @@ class AppLocalizationsPt extends AppLocalizations {
 
   @override
   String get homeTotalBilledDetail =>
-      'Sem faturas rejeitadas, não lidas ou suspeitas de duplicidade';
+      'Sem faturas rejeitadas, ilegíveis ou suspeitas de duplicidade';
 
   @override
   String get homeAllInvoicesDetail => 'Todos os estados, rejeitadas incluídas';
@@ -6150,6 +6157,9 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get invoicesFilterOverdue => 'Vencidas';
+
+  @override
+  String get invoicesFilterFailed => 'Com falha';
 
   @override
   String get invoicesColInvoiceNumber => 'N.º da fatura';
@@ -6788,6 +6798,10 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
       'Esta conta está sendo anulada no sistema contábil agora. Aguarde alguns minutos e verifique novamente.';
 
   @override
+  String get codedRefusalPaymentLockContended =>
+      'Os pagamentos desta fatura mudaram enquanto ela era atualizada. Nada foi salvo. Tente novamente.';
+
+  @override
   String get codedRefusalPartnerCapabilityRequired =>
       'Este espaço de trabalho não tem acesso de parceiro. Um administrador pode ativá-lo na web, em Configurações da organização → Acesso de parceiro.';
 
@@ -7276,7 +7290,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get payQueueBlockedCardLeftByClosedPayment =>
-      'Um cartão ativo de um pagamento anterior anulado continua aberto nesta fatura — encerre-o (ou concilie-o, se foi usado) primeiro';
+      'Um cartão ativo de um pagamento anterior anulado, com falha ou cancelado continua aberto nesta fatura — encerre-o na web (ou concilie-o, se foi usado) primeiro';
 
   @override
   String get payQueueBlockedErpVoidInProgress =>
@@ -11695,7 +11709,7 @@ class AppLocalizationsPtBr extends AppLocalizationsPt {
 
   @override
   String get homeTotalBilledDetail =>
-      'Sem faturas rejeitadas, não lidas ou suspeitas de duplicidade';
+      'Sem faturas rejeitadas, ilegíveis ou suspeitas de duplicidade';
 
   @override
   String get homeAllInvoicesDetail => 'Todos os status, rejeitadas incluídas';
