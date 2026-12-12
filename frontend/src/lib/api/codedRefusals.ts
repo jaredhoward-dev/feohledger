@@ -123,6 +123,13 @@ export const APPROVAL_CHAIN_SEGREGATION_CONFLICT = 'approval_chain_segregation_c
  * put the (already localized) sentence under that field
  * (`backend/app/api/signup.py`). `null` when the refusal names no field.
  */
+/**
+ * A workspace name the backend's rule refused (`services/workspace_names.py`,
+ * decisions §808): signup, the organization settings page and partner
+ * provisioning each put it on their name field.
+ */
+export const WORKSPACE_NAME_INVALID = 'workspace_name_invalid';
+
 export function refusalField(params: Record<string, unknown>): string | null {
 	const field = params.field;
 	return typeof field === 'string' && field ? field : null;
