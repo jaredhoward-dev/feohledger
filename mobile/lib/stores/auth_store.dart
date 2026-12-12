@@ -245,9 +245,11 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
       notifyListeners();
       return true;
     } on ApiException catch (e) {
-      if (e.statusCode == 401) {
-        // The 401 handler in ApiClient already ran clearSession(); this is
-        // belt-and-braces for any other path that surfaces a 401.
+      // The 401 handler in ApiClient already ran clearSession(); this is
+      // belt-and-braces for any other path that surfaces a 401. A device
+      // session still held was not refused (decisions §796): its trade got
+      // no answer, and the session waits for the next one.
+      if (e.statusCode == 401 && !ApiClient().hasDeviceSession) {
         await ApiClient().clearSession();
       }
       return false;
@@ -263,11 +265,7 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
   /// [MFAChallenge] so the UI can route to the code-entry screen
   /// ([LoginOutcome.mfaRequired]). Errors set [error] and return
   /// [LoginOutcome.failure].
-  Future<LoginResult> login(
-    String email,
-    String password,
-    String tenant,
-  ) async {
+  Future<LoginResult> login(String email, String password, String tenant) async {
     _loading = true;
     _error = null;
     _errorDetail = null;
@@ -351,8 +349,8 @@ class AuthStore extends ChangeNotifier with SequencedFetch {
       // transport problem. Neither leaks why (no enumeration).
       _error = e is ApiException
           ? (e.statusCode == 401
-                ? ambientLocalizations().authInvalidCode
-                : ambientLocalizations().authVerifyCodeFailed)
+              ? ambientLocalizations().authInvalidCode
+              : ambientLocalizations().authVerifyCodeFailed)
           : describeApiError(e);
       _errorDetail = e is ApiException && e.statusCode == 401 ? e.detail : null;
       notifyListeners();

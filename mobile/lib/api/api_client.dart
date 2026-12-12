@@ -419,8 +419,10 @@ class ApiClient {
   /// [DeviceTrade.renewed]: the new token and credential are stored.
   /// [DeviceTrade.ended]: the server refused the credential (401, or 403
   /// `session_renewal_refused`) — the session is over and the caller signs
-  /// the person out. [DeviceTrade.unavailable]: no answer (offline, a 5xx);
-  /// nothing changes and a later trade may succeed.
+  /// the person out. [DeviceTrade.unavailable]: no answer, or not now
+  /// (offline, a 429, a 503 while a renewal writes the record, any 5xx);
+  /// nothing changes and a later trade may succeed. Only [DeviceTrade.ended]
+  /// ever signs a device session out.
   Future<DeviceTrade> tradeDeviceSession() {
     final pending = _trade;
     if (pending != null) return pending;
@@ -439,7 +441,6 @@ class ApiClient {
   }
 
   Future<DeviceTrade> _tradeDevice(String presented) async {
-    final held = _token;
     try {
       // No Authorization header: the access token has expired, and the
       // credential in the body is what authenticates the trade.
@@ -453,8 +454,12 @@ class ApiClient {
             body: jsonEncode({'device_token': presented}),
           )
           .timeout(_timeout);
-      // Signed out (or in again) while the trade was on its way.
-      if (_token != held || _deviceToken != presented) {
+      // Signed out (or in again) while the trade was on its way: the answer
+      // belongs to a session this phone no longer holds. A renewal that
+      // replaced only the access token meanwhile is the same session, and the
+      // rotated credential must be kept: the server has already retired the
+      // one presented.
+      if (_deviceToken != presented || _token == null) {
         return DeviceTrade.unavailable;
       }
       if (response.statusCode == 401 || response.statusCode == 403) {
@@ -483,6 +488,12 @@ class ApiClient {
   /// and never while `AuthGate` holds trades for the device check. Without a
   /// device session it is a plain send.
   ///
+  /// A device session's 401 is decided here, never by [_handleUnauthorized]:
+  /// it ends only on [DeviceTrade.ended], or when a freshly traded token is
+  /// refused too. A trade with no answer leaves the session alone, as does
+  /// a 401 from the background or behind the device check, which the unlock
+  /// in front of the person decides.
+  ///
   /// Returns the response and the token it was sent with, for the 401
   /// handling that follows.
   Future<(http.Response, String?)> _send(
@@ -501,10 +512,19 @@ class ApiClient {
         sent != null &&
         sent == _token &&
         _mayTrade) {
-      final outcome = await tradeDeviceSession();
-      if (outcome == DeviceTrade.renewed) {
-        sent = _token;
-        response = await send();
+      switch (await tradeDeviceSession()) {
+        case DeviceTrade.renewed:
+          sent = _token;
+          response = await send();
+          // The session's own fresh token was refused: nothing a trade can
+          // fix, so the session is over.
+          if (response.statusCode == 401 && sent == _token) {
+            await clearSession();
+          }
+        case DeviceTrade.ended:
+          await clearSession();
+        case DeviceTrade.unavailable:
+          break;
       }
     }
     return (response, sent);
@@ -539,10 +559,10 @@ class ApiClient {
     bool wasSignOut = false,
   }) async {
     if (_token == null || _token != sentToken) return;
-    // A device session refused in the background, or while the device check
-    // is up, is decided when the app is unlocked in front of its user, not by
-    // a push handler's request (decisions §796).
-    if (!wasSignOut && _deviceToken != null && !_mayTrade) return;
+    // A device session's 401 is decided in [_send] (decisions §796): only a
+    // refused credential ends it, never a trade that got no answer, a push
+    // handler's request in the background, or one behind the device check.
+    if (!wasSignOut && _deviceToken != null) return;
     final device = wasSignOut ? null : SessionManager.signOutDevice();
     if (device != null) {
       // Started before the teardown, which clears the credentials it is
@@ -567,7 +587,8 @@ class ApiClient {
   /// registration waits for it: the server removes whichever registration
   /// carries this phone's id, so one that overtook it would be removed by
   /// it when the person signed straight back in to the same workspace.
-  Future<void> refusedSessionSignOutSettled() async => _refusedSessionSignOut;
+  Future<void> refusedSessionSignOutSettled() async =>
+      _refusedSessionSignOut;
 
   /// How long that sign-out is given. Short, like the unregistration an
   /// asked-for sign-out sends: a registration may be waiting on it.
@@ -691,7 +712,9 @@ class ApiClient {
 
   /// Auth + tenant headers for JSON requests.
   Map<String, String> get _headers {
-    final headers = <String, String>{'Content-Type': 'application/json'};
+    final headers = <String, String>{
+      'Content-Type': 'application/json',
+    };
     if (_token != null) {
       headers['Authorization'] = 'Bearer $_token';
     }
@@ -714,8 +737,9 @@ class ApiClient {
   }
 
   Uri _uri(String path, [Map<String, String>? params]) {
-    return Uri.parse('${AppConfig.apiUrl}$path')
-        .replace(queryParameters: params);
+    return Uri.parse('${AppConfig.apiUrl}$path').replace(
+      queryParameters: params,
+    );
   }
 
   Future<Map<String, dynamic>> get(
@@ -876,9 +900,7 @@ class ApiClient {
     }
     return (
       bytes: response.bodyBytes,
-      filename: _filenameFromDisposition(
-        response.headers['content-disposition'],
-      ),
+      filename: _filenameFromDisposition(response.headers['content-disposition']),
     );
   }
 
@@ -886,11 +908,10 @@ class ApiClient {
   /// Returns null when the header is absent or has no filename.
   static String? _filenameFromDisposition(String? disposition) {
     if (disposition == null) return null;
-    final match = RegExp(
-      r'filename\*?=(?:UTF-8'
-      "''"
-      r')?"?([^";]+)"?',
-    ).firstMatch(disposition);
+    final match = RegExp(r'filename\*?=(?:UTF-8'
+            "''"
+            r')?"?([^";]+)"?')
+        .firstMatch(disposition);
     return match?.group(1)?.trim();
   }
 

@@ -161,6 +161,68 @@ void main() {
     expect(await storage.read(key: 'device_session_token'), 'fdv1.u.s1.first');
   });
 
+  for (final status in [429, 503]) {
+    test(
+      'a trade answered $status leaves the session for the next try',
+      () async {
+        onTrade = (_) async => json({'detail': 'try again'}, status);
+        nowMs = aDayLater();
+
+        await expectLater(
+          ApiClient().get('/invoices'),
+          throwsA(isA<ApiException>()),
+        );
+
+        // The request went out on the expired token, was refused, and the
+        // retry's trade got no answer either: the session is kept.
+        expect(ApiClient().hasDeviceSession, isTrue);
+        expect(
+          await storage.read(key: 'device_session_token'),
+          'fdv1.u.s1.first',
+        );
+        expect(await storage.read(key: 'auth_token'), tokenAt(t0));
+      },
+    );
+  }
+
+  test('a freshly traded token that is refused too ends the session', () async {
+    onRequest = (_) async => json({'detail': 'User not found'}, 401);
+
+    await expectLater(
+      ApiClient().get('/invoices'),
+      throwsA(isA<ApiException>()),
+    );
+
+    expect(trades(), hasLength(1));
+    expect(ApiClient().hasDeviceSession, isFalse);
+  });
+
+  test(
+    'a renewal landing during a trade keeps the rotated credential',
+    () async {
+      final gate = Completer<void>();
+      final traded = onTrade;
+      onTrade = (req) async {
+        await gate.future;
+        return traded(req);
+      };
+      nowMs = aDayLater();
+      final trade = ApiClient().tradeDeviceSession();
+      await pumpEventQueue();
+      // The in-app renewal replaces the access token meanwhile.
+      await ApiClient().setToken(tokenAt(t0 + day - 60));
+      gate.complete();
+
+      expect(await trade, DeviceTrade.renewed);
+      // The server has retired the credential presented; the rotated one is
+      // what the phone must hold.
+      expect(
+        await storage.read(key: 'device_session_token'),
+        'fdv1.u.s1.rotated',
+      );
+    },
+  );
+
   test(
     'nothing is traded from the background, and nothing ends there',
     () async {

@@ -926,10 +926,11 @@ class AdminApi {
     String id,
     List<String> roleNames, {
     String? stepUpCode,
-  }) => updateUser(id, {
-    'role_names': roleNames,
-    if (stepUpCode != null) 'step_up': {'code': stepUpCode},
-  });
+  }) =>
+      updateUser(id, {
+        'role_names': roleNames,
+        if (stepUpCode != null) 'step_up': {'code': stepUpCode},
+      });
 
   /// Activate / deactivate the user (`PATCH .../users/{id}`).
   static Future<AdminUser> setActive(String id, bool active) =>

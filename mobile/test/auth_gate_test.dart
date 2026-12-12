@@ -581,6 +581,64 @@ void main() {
       expect(ApiClient().hasDeviceSession, isTrue);
     });
 
+    testWidgets('at launch the device check comes before any request', (
+      tester,
+    ) async {
+      final events = <String>[];
+      BiometricService.instance.debugAuthenticate = () async {
+        events.add('prompt');
+        return false;
+      };
+      FlutterSecureStorage.setMockInitialValues({
+        'auth_token': tokenAt(t0),
+        'tenant_slug': 'acme',
+        'auth_token_clock': '0',
+        'device_session_token': 'fdv1.u1.s1.first',
+        'biometric_enabled': 'true',
+      });
+      final home = _homeHandler();
+      ApiClient().debugConfigure(
+        client: MockClient((req) async {
+          events.add('${req.method} ${req.url.path}');
+          return home(req);
+        }),
+        // A day after the token was minted: the restore would trade.
+        nowMs: () => (t0 + 24 * 60 * 60) * 1000,
+      );
+
+      await tester.pumpWidget(const APApp());
+      await pumpFrames(tester);
+
+      // The check failed, so nothing was restored and nothing was traded.
+      expect(events, ['prompt']);
+      expect(find.byType(LoginScreen), findsOneWidget);
+      expect(ApiClient().hasDeviceSession, isTrue);
+      // And behind the lock, a request cannot trade either.
+      await ApiClient().get('/invoices');
+      expect(
+        events,
+        isNot(contains('POST /api${ApiClient.deviceSessionPath}')),
+      );
+    });
+
+    testWidgets('behind a failed check on resume, requests trade nothing', (
+      tester,
+    ) async {
+      var pass = true;
+      BiometricService.instance.debugAuthenticate = () async => pass;
+      final (setNow, calls) = await bootSignedIn(tester, biometric: true);
+
+      pass = false;
+      setNow((t0 + 24 * 60 * 60) * 1000);
+      awayAndBack(tester);
+      await pumpFrames(tester);
+      expect(find.byType(LoginScreen), findsOneWidget);
+
+      await ApiClient().get('/invoices');
+      expect(calls, isNot(contains('POST /api${ApiClient.deviceSessionPath}')));
+      expect(ApiClient().hasDeviceSession, isTrue);
+    });
+
     testWidgets('a refused credential signs out', (tester) async {
       final (setNow, _) = await bootSignedIn(
         tester,
