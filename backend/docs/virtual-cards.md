@@ -1164,6 +1164,24 @@ ceiling and is **not** reduced by spend (a charge only sets `amount_charged`),
 so a limit-only guard would mark a payment `completed` against a card whose
 money already moved under a different, voided payment.
 
+**A card that names another payment is never converged onto** (decisions
+§801). The slot pre-check ignores `virtual_cards.payment_id`, so a card a
+voided payment's card leg could not confirm closed (`not_closed_retryable`)
+is still found by the next run, naming the voided payment. Converging used to
+book the new payment `completed` on it while the card kept naming the old one:
+a settlement landed on the voided payment (`record_card_spend` returns `None`),
+the new payment's leg never found its card (`card_leg_card`) and stayed in
+flight, and the invoice never reached `paid`. The unconfirmed close may also
+have gone through at the provider, so the card may be dead. After
+`card_settlement_block` passes, the dispatch now fails the payment
+`card_linked_to_other_payment` before anything moves (retry-safe). It does not
+re-point the card: `payment_id` moves at most once, from `NULL` on a
+`/cards/generate` card, which `services/card_locks` relies on (§799). The
+remedy is the void's `retry-card-cancel` (or the Cards tab's Cancel, offered
+because no live payment names the card, §712); the next run then mints a fresh
+card. Pinned in
+`test_payment_card_duplicate_recovery.py::test_a_run_never_converges_onto_a_card_its_voided_payment_left_open`.
+
 ### Webhook handler (`POST /cards/webhook/{provider}`)
 
 Provider charge/settlement callbacks are **unauthenticated** (they come

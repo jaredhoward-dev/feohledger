@@ -365,6 +365,11 @@ _RETRY_SAFE_FAILURE_PREFIXES = (
     # provider. Refused before anything moved; once the card is cancelled the
     # re-send mints a fresh one.
     "card_authorized_before",
+    # A `virtual_card` payment met a live card that still names another
+    # (voided) payment, whose void could not confirm the close (decisions
+    # §801). Refused before anything moved; once `retry-card-cancel` closes the
+    # card, the re-send mints a fresh one.
+    "card_linked_to_other_payment",
     # The live read of the invoice's ERP bill, immediately before the rail
     # (decisions §296): the ERP shows it paid / part-paid / deleted
     # (`erp_bill_not_open:<state>`, with a blocking exception that keeps

@@ -579,7 +579,11 @@ compares a charge with `Payment.amount`, so the `virtual_card` leg will not
 converge a payment onto an existing card whose limit differs from what the
 payment moves — `card_issuance.card_settlement_block` refuses a too-large limit
 as `card_limit_exceeds_payment` (retry-safe; cancel the card and the next run
-mints one at the booked amount), beside the existing too-small refusal.
+mints one at the booked amount), beside the existing too-small refusal. Nor
+onto a card that names another payment, the card a voided payment's
+unconfirmed close left live: `card_linked_to_other_payment`, retry-safe once
+the void's `retry-card-cancel` closes it (decisions §801,
+[virtual-cards.md](virtual-cards.md)).
 `POST /api/cards/generate` mints for the invoice net of applied credits — never
 the gross — and skips an invoice whose applied credit no longer pairs or covers
 it entirely. It takes no accepted discount: a card minted outside a run is not a
@@ -1294,6 +1298,11 @@ provider-first path (`via: payment_void_retry` on the `card.cancelled` row) and:
   `payment.void_card_cancel_retried` audit row carrying the outcome and its
   disposition — an operator needs to see that a retry happened and what the
   provider said, not only the retries that changed something.
+- **Is what unblocks the invoice's next card run.** Until the card is closed,
+  a `virtual_card` payment for the same invoice fails
+  `card_linked_to_other_payment` rather than converging onto a card that names
+  the voided payment (decisions §801); the card it would close is never one a
+  live payment relies on.
 
 The `/payments` History tab's void dialog renders this: on a non-closed verdict
 it stays open, states that the card is still live (or that it was already

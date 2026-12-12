@@ -5197,13 +5197,30 @@ async def _execute_single_payment(
                 payment.failure_reason = block
                 payment.completed_at = now
                 return
+            # A card that already names ANOTHER payment is not this payment's to
+            # settle on (decisions §801). The live-card slot pre-check ignores
+            # `payment_id`, so a card a voided payment's card leg could not
+            # confirm closed (`not_closed_retryable`) reaches here still naming
+            # that payment. Converging would book this payment `completed` while
+            # the card's settlement landed on the voided one and this leg never
+            # found its card; and the unconfirmed close may have gone through, so
+            # the card may already be dead at the provider. Re-pointing the card
+            # is rejected too: `payment_id` moves at most once (§799's lock
+            # helper relies on it). Asked after `card_settlement_block`, so a
+            # spent card still reports as spent. Refused before anything moves;
+            # the void's `retry-card-cancel` (or the Cards tab's Cancel, §712)
+            # closes the card, and the next run mints a fresh one.
+            if card.payment_id is not None and card.payment_id != payment.id:
+                payment.status = "failed"
+                payment.failure_reason = "card_linked_to_other_payment"
+                payment.completed_at = now
+                return
             # Link the card to THIS payment when nothing else owns it (a card
             # from `POST /api/cards/generate` carries no payment_id). The
             # payments list resolves a row's card via
             # `VirtualCard.payment_id == Payment.id`, so without this the UI
             # shows no card on a converged payment whose reference says
-            # `CARD-…`. Never re-point a card that already names another
-            # payment — that payment is live and the link is its badge.
+            # `CARD-…`. A card naming another payment was refused above.
             if card.payment_id is None:
                 card.payment_id = payment.id
 
