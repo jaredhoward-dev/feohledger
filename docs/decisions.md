@@ -42006,3 +42006,170 @@ the shorter wording.
   "système comptable", where wrapping costs nothing.
 - The cap is unchanged; `layout-stability.spec.ts` still picks each locale's
   longest status by character count and requires it to fit two lines.
+
+## 785. The session keeper ends a session through its client's own sign-in bounce, not a document load (amends §783)
+
+**Decided** on the `docs/followups.md` entry §783 left open ·
+`frontend/src/lib/stores/sessionKeeper.svelte.ts` (`endHere`,
+`SessionKeeperClient.bounce`) · `stores/portalSessionKeeper.svelte.ts` ·
+`lib/api.ts` (`bounceToLogin`, now exported) · `lib/portalApi.ts`
+(`bounceToPortalLogin`, now exported) · `api/signInBounce.ts` ·
+`docs/authentication.md` § Session renewal and § The bounce to sign-in is a
+client-side navigation, `backend/docs/supplier-portal.md` § Frontend
+
+**The problem.** §783 moved the 401 bounce to a client-side `goto`, but left the
+keeper's own end of session (§681, `endHere`, shared by the portal keeper since
+§780) on `window.location.href = loginPath`. That load is fired by the keeper's
+tick, and the tick can land while the user's own click is mid-navigation: the
+document load cancels it, the race #868 met on a 401. It was kept so that a page
+with unsaved edits raised the browser's leave prompt, which made the keeper the
+one place in the app where unsaved edits met the native prompt instead of the
+app's dialog. It was also a second, independent navigation: a keeper expiry and
+a 401 from a call in flight at the same moment each started their own.
+
+**Decision.** `endHere` stops the keeper, clears the token through the client,
+and hands the sign-in path to a new `SessionKeeperClient.bounce(path)`. Each
+surface wires it to its HTTP client's existing once-only bounce, not a fresh
+`createSignInBounce`: the employee keeper to `api.ts::bounceToLogin`, the
+portal keeper to `portalApi.ts::bounceToPortalLogin`. Sharing the instance is
+the point: a keeper expiry and a 401 in the same moment navigate once between
+them, and nothing starts on the sign-in page itself. Everything else is as
+before:
+
+* The token and its clock offset are cleared exactly as before, before the
+  bounce.
+* `?reason=idle` (or the plain `expired` path) and `?next=` naming the page and
+  query are built by the same `loginPath` as before.
+* The layouts already sign the app state out on arrival at sign-in
+  (`auth.forgetEndedSession` / `portalAuth.forgetEndedSession`), and the next
+  sign-in opens a fresh document (`openApp`), so no reload is needed to reset
+  the stores (§783).
+* A page with unsaved edits (`guardUnsavedChanges`) now holds the bounce in the
+  app's own unsaved-changes dialog: a cancelled `goto` resolves, so the
+  `location.replace` fallback does not fire. Stay keeps the page mounted with
+  the token gone and the keeper stopped. The next route change forgets the
+  session there (`forgetsEndedSessionAt`) and the auth wall takes the reader to
+  sign-in with that page as `next`, the same as after a 401's bounce.
+
+The client wiring reads the bounce at the call (`(path) => bounceToLogin(path)`),
+not at module load, so test files that mock `#lib/api.ts` without it still load
+the keeper.
+
+**Why not a third `createSignInBounce('/login')` inside the keeper.** Each
+instance is once-only on its own. A separate one would let a keeper expiry and
+a refused page call queue two `goto`s, which is what the once-only rule
+exists to prevent.
+
+**Why not keep the browser's leave prompt.** It is the browser's, not ours:
+different wording from every other unsaved-edit warning in the app, and it is
+reached only by a document load, which is what cancels the in-flight navigation.
+The app's dialog offers the same Stay / Leave choice.
+
+**Behaviour changes.** (1) A keeper expiry no longer cancels a navigation in
+flight. (2) Back after an expiry skips the dead page (`replace`). (3) Unsaved
+edits get the app's dialog, not the browser's prompt. (4) A keeper expiry and a
+401 landing together navigate once.
+
+**Tests.** `src/lib/stores/sessionKeeper.svelte.test.ts` (idle and 12-hour
+expiry clear the token and call `client.bounce` once with the right reason and
+`next`, never set `location.href`; a live session does not bounce; the employee
+keeper reaches `api.ts`'s bounce with `/login?reason=idle&next=…`),
+`stores/portalSessionKeeper.svelte.test.ts` (the portal keeper reaches
+`portalApi`'s bounce with `/portal/login?next=…`), and against the real modules
+`src/lib/api/sessionBounce.test.ts` and `src/lib/portalApi.test.ts` (an idle
+expiry is one `goto(…, { replace: true })`, no document load, and a 401 arriving
+while it is in flight starts no second one). The e2e expiry cases
+(`tests-e2e/auth/session-renewal.spec.ts`, `tests-e2e/portal/portal.spec.ts`)
+wait on the URL, not on a reload, so they need no change.
+
+## 786. A sign-out that ends nothing writes no `auth.logout` row
+
+**Decided** on the followup "A forced sign-out writes a second `auth.logout` row" · `backend/app/services/session_management.py` (`end_session`), `backend/app/api/auth.py` (`logout`)
+
+Since §752 the phone sends its refused token to `POST /api/auth/logout` after
+a 401, so the push device it names is removed even when the session was
+revoked elsewhere. Logout accepts a revoked but unexpired token, and it wrote
+`auth.logout` every time it was called, so one session could show two
+sign-outs: the user's own and the phone's replay, or the revocation and the
+replay. Nothing was wrong in state, but a trail that shows a person signing
+out of a session that had already ended invites the wrong question.
+
+- **The row records the sign-out that ended the session, and only that one.**
+  `end_session` now claims the blocklist entry with the same atomic `SET NX`
+  the MFA challenge uses (`claim_token_block`) and returns True only to the
+  call that claimed it. `logout` writes `auth.logout` only then. Two sign-outs
+  racing on one token write one row.
+- **The replay is still a 204 and still removes the device.** Nothing about a
+  replay is refused: the client cannot tell which call came first, and §751's
+  rule that nothing stops a sign-out holds. An entry already there is re-armed
+  to the logout's own ttl (`SETEX`), so the blocklist lasts at least as long
+  as before.
+- **Rejected: a distinct audit action for the replay** (say
+  `auth.logout.replayed`). It would record a client retry, not an act; the
+  revocation that ended the session is what an auditor needs, and it already
+  has its own record where one exists. A new action is also one more code for
+  every trail reader to explain.
+- **Rejected: keying on the session-tracking set** (a session no longer
+  tracked has ended). Untracking is not atomic with the check, the set also
+  drops entries for reasons that are not an end (expiry pruning), and a token
+  minted outside sign-in may never have been tracked; the blocklist is the one
+  record every way of ending a session writes.
+- **Accepted consequence:** a session ended by the concurrent-session cap or
+  by a revocation that writes no row of its own shows no sign-out at all when
+  its owner later presses Sign out. That is accurate (the press ended
+  nothing), and the cap and revocation paths are where such a record belongs.
+- The supplier portal's logout writes no audit row, so it had no double to
+  remove; it shares `end_session` and ignores the result.
+
+Tests: `tests/test_audit_two_workspaces.py` (twice, racing, replay after a
+membership revocation, against real Postgres and Redis),
+`tests/test_logout_push_device.py` (the replay still removes the device),
+`tests/test_auth_events.py`, `tests/test_session_management.py`.
+
+## 787. Price variance compares nothing in an unknown currency
+
+**Decided** on the follow-up "Price variance reads a missing currency as USD" · `backend/app/services/vendor_enrichment.py`,
+`backend/app/services/invoice_warnings.py`, `backend/app/api/enrichment.py`,
+`backend/app/services/payment_runs.py`
+
+`vendor_enrichment._currency_of` read a row with no currency as `USD`, so a
+currency-less draft was judged against USD history and a currency-less history
+price joined the USD baseline. That is the substitution §160 and §196 removed
+from the formatters, and §473 made NULL mean "currency unknown". The
+billing-drift checks already fail closed on it (§686).
+
+- The currency is judged by `payment_runs.payable_currency_code`, the predicate
+  a payment run uses: NULL, blank, whitespace-only and malformed codes are all
+  unknown, and a stored ` usd ` is `USD`. Price variance cannot call a code
+  known that a run would refuse as `currency_unknown`.
+- An unknown currency compares with nothing, on either side: a draft with none
+  gets no price-variance warning or exception and no advisory flag, and a
+  history price with none never joins a baseline.
+- Both callers (the persisted `invoice_warnings` rule and
+  `GET /api/enrichment/invoices/{id}/suggestions`) read only history in the
+  draft's own currency from the database (`payable_currency_matches`), so
+  other currencies' lines and currency-less ones take no place in the
+  `PRICE_HISTORY_LIMIT` window. Before, they could fill it and leave the
+  draft with no baseline.
+- Nothing reports how many lines were left out: the response has no field for
+  it, and a draft with no currency already carries the `currency_unknown`
+  refusal on every money path.
+- Open `price_variance` exceptions raised before this change stay as they are;
+  the next refresh of such an invoice raises nothing new for it.
+
+## 788. The invoice dialog keeps "Save Line Items" as its own button (#833 F17)
+
+**Decided** by the operator on sandbox finding F17 · `frontend/src/lib/components/` (invoice modal)
+
+F17 read two save buttons in the invoice dialog as one too many. #827 kept
+"Save Line Items" on purpose and nothing recorded why, so the finding kept
+coming back.
+
+- **Why it stays separate:** saving only the lines keeps the dialog open on
+  the line-total reconciliation, so the person keying a bill sees whether the
+  lines now add up to the header amount before they save, or submit, the whole
+  invoice. Folding it into Save would show that verdict only after the fact.
+- It is the secondary button, with its note, beside the primary Save (#827).
+- **Rejected:** one Save button, which loses the check before the save; and
+  mockups first, since nothing about the layout is in question.
+- Revisit if reconciliation moves into the main Save's own confirmation.

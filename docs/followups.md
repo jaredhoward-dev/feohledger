@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**171 open: 132 (c) · 13 (a) · 26 (b)** — re-derived from the file, never carried
+**164 open: 125 (c) · 13 (a) · 26 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -361,21 +361,23 @@ nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
 
-### Surfaced by the client-side sign-in bounce (2026-12-11, PR #869, decisions §782, §783)
+### Surfaced by the payment-run refusal registry (2026-12-12, PR #869)
 
-- [ ] **(c) The session keeper's own expiry is still a full-page
-      redirect.** A 401 now bounces with a client-side `goto` (§783), but
-      when the keeper itself ends an idle or 12-hour session
-      (`sessionKeeper.svelte.ts` `endHere`, shared by the portal keeper)
-      it still sets `window.location`, so at that moment it can cancel a
-      navigation already in flight, the race #868 hit. It was kept
-      because it uses the browser's leave prompt for unsaved edits.
-      **Durable fix:** route `endHere` through the same once-only bounce
-      both clients' 401s now share (`api/signInBounce.ts`), with the app's
-      own unsaved-changes dialog, for both keepers; the layouts already sign
-      the state out on arrival (`auth` / `portalAuth.forgetEndedSession`).
-      **Trigger:** the next change to either keeper, or any e2e abort at a
-      keeper expiry.
+- [ ] **(c) Seven backend refusal codes have no web entry, and nothing
+      guards the registry.** A one-off scan of every literal
+      `coded_refusal(...)` code under `backend/app` found these with no
+      web registry entry, so the browser shows the server's English
+      sentence: `admin_password_field_removed`, `admin_password_reset_self`
+      (`api/admin.py`), `android_release_unavailable`
+      (`api/public_mobile.py`), `commerce_secret_in_settings`
+      (`api/commerce.py`), `credit_memo_discount_offer_invalid`
+      (`api/credit_memos.py`) and `exception_not_erp_paid_report`
+      (`api/exceptions.py`). `test_erp_refusal_codes.py` covers only ERP
+      push codes. **Durable fix:** a guard that every literal refusal code
+      the backend raises has a `codedRefusals.ts` entry and a sentence in all
+      six `locales/refusal/*` slices (or is on a declared not-shown-in-browser
+      list with its reason), then the six entries. **Trigger:** the next
+      refusal code added, or the next pass over the registry.
 
 ### Surfaced by multi-workspace membership, phases 4 and 5 (2026-12-10, #614, PR #864, decisions §717–§752)
 
@@ -551,25 +553,6 @@ nobody re-reads outlives the thing it describes.
       `backend/docs/privacy.md` and `docs/ropa.md`. **Trigger:** the first
       erasure or access request from an employee subject, or the next
       `/audit:account-deletion-completeness` pass.
-- [ ] **(c) A forced sign-out writes a second `auth.logout` row.** The phone
-      now replays the refused token to `POST /api/auth/logout` after a 401
-      so its push device is removed (§752). Logout accepts a revoked but
-      unexpired token and writes its audit row again, so a session an admin
-      revoked shows two sign-outs. No state is wrong. **Durable fix:** skip
-      the `auth.logout` row when the token's `jti` is already blocklisted,
-      keeping the device removal. **Trigger:** the first auditor question
-      about a doubled sign-out, or the next change to `logout`.
-- [ ] **(c) The end-to-end helpers hardcode the database port.**
-      `frontend/tests-e2e` helpers call `psql -p 5432 -d feohledger`, so the
-      documented way to run a second stack against its own
-      `FEOH_DATABASE_URL` only works with a shim on `PATH` that rewrites the
-      port. Found running #864's specs against a private Postgres, which was
-      needed because the shared dev database was behind the branch's
-      migration. **Durable fix:** derive host, port and database name in
-      `tests-e2e/fixtures/env.ts` from one variable, as the web and API
-      origins already are, and have every helper read them from there.
-      **Trigger:** the next branch that adds a migration and runs Playwright
-      from a worktree.
 - [ ] **(c) Paths #864 left without a test of their own.** Each was read
       and reasoned, none is known to be wrong. Backend: the under-lock race
       refusal of the account erasure (409 with empty `blockers`);
@@ -2224,11 +2207,6 @@ the runbook, no acceptance record on signup).
       per-payment write-back outcome (written, or not needed and why) from
       `write_back_payment` and the skip paths in `_sync_one_leg`, then count
       that. **Trigger:** an operator asking which run legs reached the ERP.
-- [ ] **(c) `payment_run_no_remittance` isn't in the web refusal registry.**
-      The run-remittance 409 shows the server's English sentence. **Durable
-      fix:** map it in `codedRefusals.ts` with copy in all six locales.
-      **Trigger:** the next payments refusal change.
-
 ### Surfaced by the #797 re-check (2026-12-06, PR #824)
 
 - [ ] **(c) Payment History shows when a payment was created, not when it was
@@ -2266,9 +2244,6 @@ the runbook, no acceptance record on signup).
       `deploy_migrate.sh`, sized against the largest tenant table, then
       re-enable the rules. **Trigger:** the first migration that rewrites a
       large table, or the next deploy-script change.
-- [ ] **(c) Mobile shows `submitted` and `voided` payments as "Pending".**
-      The same fallback the compliance hold had before §690. **Durable fix:**
-      two labels in every ARB. **Trigger:** the next mobile payments change.
 - [ ] **(c) The mobile edit-roles sheet can save a user with no roles.** The
       create path refuses zero roles; whether the update path does is
       unconfirmed. **Durable fix:** confirm the server refuses an empty role
@@ -2285,20 +2260,11 @@ the runbook, no acceptance record on signup).
       count toward "All", but `/queue?currency=` cannot select a null currency
       (§691). **Durable fix:** a "no currency" filter value on the endpoint
       and a chip. **Trigger:** a tenant with such rows.
-- [ ] **(c) Payment-run emails still say "Open payment runs".** The link now
-      opens the run (§691). **Durable fix:** "Open payment run" in every email
-      locale. **Trigger:** the next run email change.
 - [ ] **(c) The `/api/v1/invoices` `page` maximum (2026-12-03) was a breaking
       change inside v1.** `public-api-diff` (§685) would now catch it; nothing
       announced it. **Durable fix:** a public changelog entry, or an operator
       call that the bound stays unannounced. **Trigger:** the next public API
       changelog edit.
-- [ ] **(c) Price variance reads a missing currency as USD.**
-      `vendor_enrichment._currency_of` defaults a currency-less invoice to
-      `USD`, the substitution §160 and §196 forbid; the billing-drift checks
-      fail closed instead (§686). **Durable fix:** compare nothing when either
-      side has no currency, as `billing_drift` does, with a test.
-      **Trigger:** now; next change to price variance at the latest.
 - [ ] **(c) Billing-drift findings have no exception-queue label.** #803's
       "Done when" asks for one; §686 keeps them as warnings that route an
       invoice to a person instead. **Durable fix:** a non-blocking
@@ -2309,13 +2275,6 @@ the runbook, no acceptance record on signup).
       variance, new charge lines and fee increases only. **Durable fix:** two
       rows worded to `billing_drift_terms.py`, with limits. **Trigger:** before
       any marketing copy names them.
-- [ ] **(c) The invoice modal's Save is clickable before the edit verdict
-      arrives.** Money fields stay disabled (fail closed) until the server's
-      `edit_financials` verdict lands, and a Save in that window sends a PATCH
-      without `amount`. Nothing is lost (nobody can type into a disabled
-      field), but the button reads as ready. **Durable fix:** disable Save, or
-      show it as loading, until the verdict arrives. **Trigger:** the next
-      invoice-modal change.
 - [ ] **(c) A workspace admin's edit of a member's name and address
       follows a rule that depends on the member's other workspaces.** §703
       and §762: the name is editable unless another workspace has the person
