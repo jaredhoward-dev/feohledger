@@ -254,8 +254,12 @@ confirm the row exists and leak its denomination. Unstamped rows (NULL
 `entity_id`) stay selectable on all three, the reason
 `vendor_matching._candidate_query` documents — a NULL means never stamped, not
 private to one subsidiary, and excluding it would break existing links rather
-than fail loudly. `entity_id is None` is a passthrough, so single-entity
-tenants are unchanged.
+than fail loudly. `entity_id` is the requisition's own stamp, never NULL on
+create. For a legacy requisition with no entity, `contract_id` / `budget_id`
+are a passthrough, but `vendor_id` (the PO's payee) admits only unstamped
+vendors: a row that belongs to no subsidiary may not name one subsidiary's
+supplier. A vendor re-sent unchanged on `PATCH` is not re-judged
+(`docs/decisions.md` §800).
 
 **The line links follow the same rule.** Each line's `gl_account_id` and
 `catalog_item_id` are real FKs and used to be stored verbatim — an unknown id
@@ -265,7 +269,11 @@ PO line the commerce sync pushes received stock by). `_validate_line_links`
 checks them against the same entity (`404 GL account not found` /
 `404 Catalog item not found`, shared rows allowed), on create and on a `PATCH`
 whose lines actually change — an unchanged re-sent line set is not re-checked,
-so a legacy row's lines don't block a title fix.
+so a legacy row's lines don't block a title fix. The GL check is
+`services/gl_chart.ensure_gl_accounts_in_row_chart`, the rule of
+`resolve_gl_account_id`: a requisition with no entity takes shared accounts
+only. When the lines do change, an account the stored lines already carry is
+not re-judged (decisions §800).
 
 ## RBAC
 

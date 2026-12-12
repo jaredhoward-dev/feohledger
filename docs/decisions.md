@@ -42644,7 +42644,7 @@ applies. Docs: `backend/docs/virtual-cards.md` § One lock order: payment,
 invoice, card; `backend/docs/payments.md` § Voiding a card payment cancels the
 card; `backend/docs/services-map.md`.
 
-## 800. A catalog item with no entity is coded to the shared chart only, through the one GL resolver (follow-up from §651)
+## 800. A catalog item or requisition with no entity links only a shared GL account and an unstamped vendor, through the one GL resolver (follow-up from §651)
 
 **Context.** Two resolvers validated a GL account foreign key and judged a NULL
 entity differently. `services/gl_chart.resolve_gl_account_id` (§651, expenses)
@@ -42678,3 +42678,25 @@ can order. Judging against the ordering requisition's entity at item-write
 time: there is no orderer when the item is written. Re-judging an unchanged id
 on every PATCH: it would 404 a rename of a legacy row over a field the user
 did not touch.
+
+**Follow-up (same round).** The same NULL-as-no-filter reading remained in two
+places. A requisition's line GL (`requisitions._validate_line_links`) ran
+`apply_entity_scope`, so a legacy requisition with no entity took any
+subsidiary's account; it now goes through
+`gl_chart.ensure_gl_accounts_in_row_chart`, the set form of
+`resolve_gl_account_id` sharing its predicate, and an account the stored lines
+already carry is not re-judged. And `vendor_matching.get_vendor_in_scope` is a
+passthrough for a NULL entity, so an entity-less catalog, item or requisition
+took any subsidiary's supplier: the payee that rides through punch-out onto a
+requisition and onto the PO. Vendors may legitimately be unstamped (NULL means
+"never stamped, selectable from every entity", the `_candidate_query` rule),
+so the rule is the GL one: a row with no entity names only an unstamped vendor.
+`get_vendor_in_scope` takes `row_entity=True` from callers whose `entity_id`
+is the referencing row's own stamp (catalogs, and the requisition header's
+`_resolve_links` applies the same filter to its vendor); callers that pass the
+caller's selector keep the passthrough, because there NULL means the
+consolidated view (a contract create, which then takes the vendor's entity).
+A vendor re-sent unchanged on PATCH is not re-judged. A requisition's
+`contract_id` / `budget_id` stay a passthrough for a NULL entity: neither is a
+payee, and a currency change re-checks the stored budget, so a refusal there
+would block legacy rows on a link the user did not touch.
