@@ -783,7 +783,7 @@ rows. Documents split along that line, *not* along "is it about the subject":
 | `Invoice.file_key` (invoice PDF) | retain | It **is** the invoice — the evidence behind a payable the erasure keeps. |
 | `Contract.file_key` | retain | The commitment that authorised the spend. |
 | `Expense.receipt_file_key` | retain | The proof behind a reimbursement that was paid. |
-| An expense receipt no line names any more (`file_key` / `previous_file_key` on an `expense.receipt_uploaded` audit row) | retain | A replacement keeps the old upload, since it may be what a rejecting reviewer saw, and a deleted line's receipt stays in storage; only the upload's audit row names it, so the walk reads it from there (as for a superseded invoice document, decisions §363). The subject's lines are those on their reports, those they created (a loose or detached line), and any line they uploaded a receipt to (which reaches a deleted one). A key outside the line's own `{org}/expenses/{id}/` prefix is ignored. |
+| An expense receipt no line names any more (`file_key` / `previous_file_key` on an `expense.receipt_uploaded` audit row) | retain | A replacement keeps the old upload while the line exists, since it may be what a rejecting reviewer saw; only the upload's audit row names it, so the walk reads it from there (as for a superseded invoice document, decisions §363). The subject's lines are those on their reports, those they created (a loose or detached line), and any line they uploaded a receipt to. Deleting a line queues its whole receipt folder on the deletion outbox (decisions §793): until the drain empties it a deleted line's receipts are still held and listed, with a reason saying they are queued for removal; after that nothing is held and nothing is listed. A key outside the line's own `{org}/expenses/{id}/` prefix is ignored. |
 | `VendorStatementReconciliation.file_key` | retain | The counterparty document a reconciliation was read from — the only answer to "did we read their statement correctly?". |
 | AP-authored chat attachment | retain | Company correspondence about an invoice, not the employee's own data. The personal data in that row is the authorship, which *is* redacted. |
 
@@ -799,6 +799,13 @@ Deleting an invoice removes its documents from storage too (`docs/decisions.md`
 `{org}/chat/{invoice}/` are queued in the delete's transaction and emptied after
 it commits, with the retention sweep retrying any failure. Nothing in the table
 above applies to them — the invoice row they were evidence for is gone.
+
+Deleting an expense line does the same for its receipts (decisions §793): the
+line's folder `{org}/expenses/{expense}/`, holding its current receipt, every
+replaced upload kept while it existed and a legacy four-part key, is queued on
+the same outbox and drained the same way, every erasure's drain included. A
+line can only be deleted while it is loose or on an unlocked report, so this
+never reaches the receipt of a submitted, approved or reimbursed claim.
 
 No row leads the per-subject walk to such a folder, so **every erasure also
 runs the orphan pass** before it: the queued folders, then one bounded page of
