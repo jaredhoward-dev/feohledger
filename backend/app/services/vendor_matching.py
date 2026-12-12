@@ -125,6 +125,7 @@ async def get_vendor_in_scope(
     *,
     org_id: uuid.UUID,
     entity_id: uuid.UUID | None,
+    row_entity: bool = False,
 ) -> Vendor:
     """Load a vendor a caller is LINKING to a row in ``entity_id``, or 404.
 
@@ -142,21 +143,22 @@ async def get_vendor_in_scope(
     (NULL) vendors, the :func:`_candidate_query` rule above — excluding an
     unstamped supplier would push the caller into minting a duplicate.
     ``entity_id is None`` is a passthrough, so single-entity tenants and the
-    consolidated view are unchanged.
+    consolidated view are unchanged — unless ``row_entity=True``, which says
+    ``entity_id`` IS the referencing row's own stamp (catalogs, requisitions),
+    so ``None`` means a row with no entity: it belongs to no subsidiary and
+    may name only an unstamped vendor, never one subsidiary's supplier
+    (decisions §800). Callers passing the caller's selector (a contract
+    create, which then takes the vendor's entity) keep the passthrough.
 
     An out-of-scope id gets the SAME opaque 404 as an unknown one, so the
     response cannot enumerate another subsidiary's vendors.
     """
-    vendor = (
-        await db.execute(
-            apply_entity_scope(
-                select(Vendor).where(Vendor.id == vendor_id, Vendor.organization_id == org_id),
-                Vendor,
-                entity_id,
-                include_shared=True,
-            )
-        )
-    ).scalar_one_or_none()
+    query = select(Vendor).where(Vendor.id == vendor_id, Vendor.organization_id == org_id)
+    if row_entity and entity_id is None:
+        query = query.where(Vendor.entity_id.is_(None))
+    else:
+        query = apply_entity_scope(query, Vendor, entity_id, include_shared=True)
+    vendor = (await db.execute(query)).scalar_one_or_none()
     if vendor is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Vendor not found")
     return vendor

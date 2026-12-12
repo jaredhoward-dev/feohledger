@@ -79,6 +79,13 @@ may order it, so an account private to one entity is refused (404 `GL account
 not found`, the same as an unknown id). A `PATCH` that re-sends the stored id
 unchanged is not re-judged; a change is (`docs/decisions.md` §800).
 
+The `vendor_id` of a catalog or item follows the same reading: it is judged
+against the row's own entity ∪ unstamped vendors
+(`vendor_matching.get_vendor_in_scope(..., row_entity=True)`), so a catalog or
+item with no entity may name only an unstamped vendor, since its vendor rides
+through punch-out onto a requisition in any entity. A vendor re-sent unchanged
+on `PATCH` is not re-judged.
+
 ### Route-ordering note
 
 The literal segments `guided-buying` and `items/{item_id}` are declared

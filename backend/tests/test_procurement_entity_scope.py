@@ -37,6 +37,7 @@ from app.models.procurement import (
     IntakeStatus,
     PunchoutSession,
     PurchaseRequisition,
+    RequisitionLineItem,
     RequisitionStatus,
 )
 from app.models.vendor import Vendor
@@ -413,6 +414,141 @@ async def test_catalog_item_with_no_entity_is_coded_to_the_shared_chart_only(rea
         r = await c.patch(f"/api/catalogs/items/{legacy}", json={"gl_account_id": None})
         assert r.status_code == 200, r.text
         assert (await _reload(mk, CatalogItem, legacy)).gl_account_id is None
+
+
+async def test_rows_with_no_entity_link_only_shared_gl_and_unstamped_vendors(realdb):
+    """A catalog or requisition with no entity belongs to no subsidiary, so it
+    may name only a shared GL account and an unstamped vendor (decisions §800).
+
+    Both routers passed the row's NULL entity to `apply_entity_scope` /
+    `get_vendor_in_scope`, which read NULL as "no filter": a legacy entity-less
+    requisition's line took any subsidiary's GL account, and an entity-less
+    catalog (or a requisition) took any subsidiary's supplier — the payee that
+    rides through punch-out onto a requisition and from there onto the PO.
+    A link the row already holds is not re-judged when re-sent unchanged.
+    """
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    async with realdb.client(key=TENANT, role="admin") as c:
+        default_id, other_id = await two_entities(c, slug=f"nlk-{_tag()}")
+        dflt, other = uuid.UUID(default_id), uuid.UUID(other_id)
+        stamped_vendor = await _add(
+            mk, Vendor(name=f"US Supplier {_tag()}", organization_id=org_id, entity_id=dflt)
+        )
+        shared_vendor = await _add(
+            mk, Vendor(name=f"Any Supplier {_tag()}", organization_id=org_id, entity_id=None)
+        )
+        entity_gl = await _add(
+            mk,
+            GLAccount(code=f"7{_tag()[:4]}", name="US", organization_id=org_id, entity_id=dflt),
+        )
+        foreign_gl = await _add(
+            mk,
+            GLAccount(code=f"9{_tag()[:4]}", name="UK", organization_id=org_id, entity_id=other),
+        )
+        shared_gl = await _add(
+            mk,
+            GLAccount(code=f"8{_tag()[:4]}", name="Shared", organization_id=org_id, entity_id=None),
+        )
+
+        # -- Catalog with no entity: vendor on the catalog and on its items.
+        catalog = await _add(
+            mk,
+            Catalog(
+                name="Legacy",
+                vendor_id=stamped_vendor,
+                organization_id=org_id,
+                entity_id=None,
+            ),
+        )
+        r = await c.post(
+            f"/api/catalogs/{catalog}/items", json={"name": "x", "vendor_id": str(stamped_vendor)}
+        )
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "Vendor not found"
+        r = await c.post(
+            f"/api/catalogs/{catalog}/items", json={"name": "ok", "vendor_id": str(shared_vendor)}
+        )
+        assert r.status_code == 201, r.text
+        item_id = r.json()["id"]
+        r = await c.patch(f"/api/catalogs/items/{item_id}", json={"vendor_id": str(stamped_vendor)})
+        assert r.status_code == 404, r.text
+        # The catalog's legacy stamped vendor, re-sent unchanged, is not re-judged…
+        r = await c.patch(
+            f"/api/catalogs/{catalog}",
+            json={"name": "Legacy renamed", "vendor_id": str(stamped_vendor)},
+        )
+        assert r.status_code == 200, r.text
+        # …but a new stamped one is refused, and an unstamped one is taken.
+        other_vendor = await _add(
+            mk, Vendor(name=f"UK Supplier {_tag()}", organization_id=org_id, entity_id=other)
+        )
+        r = await c.patch(f"/api/catalogs/{catalog}", json={"vendor_id": str(other_vendor)})
+        assert r.status_code == 404, r.text
+        r = await c.patch(f"/api/catalogs/{catalog}", json={"vendor_id": str(shared_vendor)})
+        assert r.status_code == 200, r.text
+        assert (await _reload(mk, Catalog, catalog)).vendor_id == shared_vendor
+
+        # -- Requisition with no entity: header vendor and line GL.
+        req_id = await _add(
+            mk,
+            PurchaseRequisition(
+                requisition_number=f"REQ-{_tag()}",
+                title="Legacy",
+                requester_user_id=uuid.uuid4(),
+                status=RequisitionStatus.draft,
+                total=Decimal("5.00"),
+                currency="USD",
+                vendor_id=stamped_vendor,
+                organization_id=org_id,
+                entity_id=None,
+            ),
+        )
+        await _add(
+            mk,
+            RequisitionLineItem(
+                requisition_id=req_id,
+                description="kept",
+                quantity=Decimal("1"),
+                unit_price=Decimal("5.00"),
+                total=Decimal("5.00"),
+                gl_account_id=entity_gl,
+            ),
+        )
+        path = f"/api/requisitions/{req_id}"
+        kept = {"description": "kept", "quantity": "1", "unit_price": "5.00"}
+
+        def lines(*extra):
+            return [{**kept, "gl_account_id": str(entity_gl)}, *extra]
+
+        new_line = {"description": "new", "quantity": "1", "unit_price": "1.00"}
+        # Another entity's account on a new line is refused…
+        r = await c.patch(
+            path, json={"line_items": lines({**new_line, "gl_account_id": str(foreign_gl)})}
+        )
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "GL account not found"
+        # …while the account a stored line already carries is not re-judged.
+        r = await c.patch(
+            path, json={"line_items": lines({**new_line, "gl_account_id": str(shared_gl)})}
+        )
+        assert r.status_code == 200, r.text
+        r = await c.patch(
+            path, json={"line_items": [{**kept, "quantity": "2", "gl_account_id": str(shared_gl)}]}
+        )
+        assert r.status_code == 200, r.text
+        # Once no stored line carries the entity account, it is judged: refused.
+        r = await c.patch(path, json={"line_items": [{**kept, "gl_account_id": str(entity_gl)}]})
+        assert r.status_code == 404, r.text
+
+        r = await c.patch(path, json={"title": "Legacy 2", "vendor_id": str(stamped_vendor)})
+        assert r.status_code == 200, r.text
+        r = await c.patch(path, json={"vendor_id": str(other_vendor)})
+        assert r.status_code == 404, r.text
+        assert r.json()["detail"] == "Vendor not found"
+        r = await c.patch(path, json={"vendor_id": str(shared_vendor)})
+        assert r.status_code == 200, r.text
+        assert (await _reload(mk, PurchaseRequisition, req_id)).vendor_id == shared_vendor
 
 
 async def test_requisition_line_links_are_validated_and_entity_scoped(realdb):

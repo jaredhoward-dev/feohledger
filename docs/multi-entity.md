@@ -273,7 +273,8 @@ workflow definitions (a NULL definition is org-wide). Catalog items also
 validate their `vendor_id` / `gl_account_id` against the catalog's entity ∪
 NULL, as requisitions and intake already did (the GL through
 `services/gl_chart.resolve_gl_account_id`, so an item with no entity takes a
-shared account only, decisions §800), and a contract's `vendor_id`
+shared account only, and likewise only an unstamped vendor; a legacy
+requisition with no entity takes the same two limits, decisions §800), and a contract's `vendor_id`
 is checked the same way — on create against the selected entity (the contract
 then takes the vendor's entity), on `PATCH` against the contract's own entity,
 so the consolidated view cannot re-point one subsidiary's contract at another's

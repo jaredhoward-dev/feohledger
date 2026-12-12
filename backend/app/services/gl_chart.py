@@ -486,18 +486,41 @@ async def resolve_gl_account_id(
         gl_uuid = uuid.UUID(str(raw))
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid gl_account_id") from None
-    own = (
-        GLAccount.entity_id.is_(None)
-        if entity_id is None
-        else or_(GLAccount.entity_id.is_(None), GLAccount.entity_id == entity_id)
-    )
-    exists = (
-        await db.execute(
-            select(GLAccount.id).where(
-                GLAccount.id == gl_uuid, GLAccount.organization_id == organization_id, own
+    await ensure_gl_accounts_in_row_chart(db, {gl_uuid}, organization_id, entity_id)
+    return gl_uuid
+
+
+def _row_chart(entity_id: uuid.UUID | None):
+    """The chart a row in ``entity_id`` may be coded to: shared ∪ its own, or
+    shared only for a row with no entity (decisions §651, §800)."""
+    if entity_id is None:
+        return GLAccount.entity_id.is_(None)
+    return or_(GLAccount.entity_id.is_(None), GLAccount.entity_id == entity_id)
+
+
+async def ensure_gl_accounts_in_row_chart(
+    db: AsyncSession,
+    gl_ids: set[uuid.UUID],
+    organization_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+) -> None:
+    """The set form of :func:`resolve_gl_account_id`, one query for many
+    already-parsed ids (a requisition's lines): 404 ``GL account not found``
+    unless every id names an account of the row's own chart."""
+    if not gl_ids:
+        return
+    found = set(
+        (
+            await db.execute(
+                select(GLAccount.id).where(
+                    GLAccount.id.in_(gl_ids),
+                    GLAccount.organization_id == organization_id,
+                    _row_chart(entity_id),
+                )
             )
         )
-    ).scalar_one_or_none()
-    if exists is None:
+        .scalars()
+        .all()
+    )
+    if gl_ids - found:
         raise HTTPException(status_code=404, detail="GL account not found")
-    return gl_uuid

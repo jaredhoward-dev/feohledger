@@ -235,7 +235,12 @@ async def _get_item_or_404(
 
 
 async def _resolve_vendor_id(
-    db: AsyncSession, raw: str | None, org_id: uuid.UUID, entity_id: uuid.UUID | None
+    db: AsyncSession,
+    raw: str | None,
+    org_id: uuid.UUID,
+    entity_id: uuid.UUID | None,
+    *,
+    current: uuid.UUID | None = None,
 ) -> uuid.UUID | None:
     """Coerce + validate an optional vendor_id. ``None`` clears it.
 
@@ -245,6 +250,11 @@ async def _resolve_vendor_id(
     through punch-out conversion onto a requisition and from there onto a PO,
     so an org-only check let subsidiary A's catalog point at B's supplier
     record. An out-of-entity id is the same opaque 404 as an unknown one.
+
+    ``entity_id`` is the row's own stamp, so a catalog / item with no entity
+    may name only an unstamped vendor (``row_entity=True``, decisions §800):
+    its vendor rides onto a requisition in any entity. ``current`` (PATCH) is
+    the stored vendor: re-sending it unchanged is not re-judged (§651).
     """
     if not raw:
         return None
@@ -252,7 +262,9 @@ async def _resolve_vendor_id(
         vendor_uuid = uuid.UUID(raw)
     except ValueError:
         raise HTTPException(status_code=400, detail="Invalid vendor_id")
-    await get_vendor_in_scope(db, vendor_uuid, org_id=org_id, entity_id=entity_id)
+    if current is not None and vendor_uuid == current:
+        return current
+    await get_vendor_in_scope(db, vendor_uuid, org_id=org_id, entity_id=entity_id, row_entity=True)
     return vendor_uuid
 
 
@@ -643,7 +655,9 @@ async def update_item(
 
     changed: list[str] = []
     if "vendor_id" in payload:
-        new_vendor = await _resolve_vendor_id(db, payload.pop("vendor_id"), org_id, item.entity_id)
+        new_vendor = await _resolve_vendor_id(
+            db, payload.pop("vendor_id"), org_id, item.entity_id, current=item.vendor_id
+        )
         if item.vendor_id != new_vendor:
             item.vendor_id = new_vendor
             changed.append("vendor_id")
@@ -739,7 +753,7 @@ async def update_catalog(
     changed: list[str] = []
     if "vendor_id" in payload:
         new_vendor = await _resolve_vendor_id(
-            db, payload.pop("vendor_id"), org_id, catalog.entity_id
+            db, payload.pop("vendor_id"), org_id, catalog.entity_id, current=catalog.vendor_id
         )
         if catalog.vendor_id != new_vendor:
             catalog.vendor_id = new_vendor
