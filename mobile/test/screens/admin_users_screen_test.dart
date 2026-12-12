@@ -153,6 +153,58 @@ void main() {
     });
   });
 
+  testWidgets('Apply stays disabled while no role is ticked, and says why', (
+    tester,
+  ) async {
+    var patches = 0;
+    ApiClient().debugConfigure(
+      client: MockClient((req) async {
+        if (req.method == 'PATCH') patches++;
+        if (req.url.path.endsWith('/admin/roles')) return _roles();
+        return _users([_userJson('1')]);
+      }),
+    );
+
+    await tester.pumpWidget(_host(const AdminUsersScreen()));
+    await _pumpUntil(tester, find.text('User 1'));
+    await tester.tap(find.text('User 1'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Edit roles'));
+    await tester.pumpAndSettle();
+
+    FilledButton apply() =>
+        tester.widget<FilledButton>(find.widgetWithText(FilledButton, 'Apply'));
+    final hint = find.byKey(const ValueKey('edit-roles-required'));
+    expect(apply().onPressed, isNotNull);
+    expect(hint, findsNothing);
+
+    // Unticking the only role (ap_clerk, from the seed) disables Apply.
+    final clerk = find.widgetWithText(CheckboxListTile, 'ap_clerk');
+    await tester.ensureVisible(clerk);
+    await tester.tap(clerk);
+    await tester.pump();
+    expect(apply().onPressed, isNull);
+    expect(
+      find.descendant(
+        of: hint,
+        matching: find.text('Choose at least one role.'),
+        matchRoot: true,
+      ),
+      findsOneWidget,
+    );
+    await tester.ensureVisible(find.widgetWithText(FilledButton, 'Apply'));
+    await tester.tap(find.widgetWithText(FilledButton, 'Apply'));
+    await tester.pumpAndSettle();
+    expect(patches, 0);
+
+    // Ticking one again enables it and clears the reason.
+    await tester.ensureVisible(clerk);
+    await tester.tap(clerk);
+    await tester.pump();
+    expect(apply().onPressed, isNotNull);
+    expect(hint, findsNothing);
+  });
+
   testWidgets('create-user flow POSTs the form and refreshes the list', (
     tester,
   ) async {
@@ -304,7 +356,7 @@ void main() {
     expect(
       find.descendant(
         of: hint,
-        matching: find.text('Choose at least one role for the new user.'),
+        matching: find.text('Choose at least one role.'),
         matchRoot: true,
       ),
       findsOneWidget,

@@ -5510,8 +5510,7 @@ class AppLocalizationsEs extends AppLocalizations {
       'El director financiero aprobó su lote de pago';
 
   @override
-  String get adminUsersRolesRequired =>
-      'Elija al menos un rol para el nuevo usuario.';
+  String get adminUsersRolesRequired => 'Elija al menos un rol.';
 
   @override
   String get stepUpTitle => 'Confirme que es usted';

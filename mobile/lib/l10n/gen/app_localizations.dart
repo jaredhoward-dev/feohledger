@@ -7776,10 +7776,10 @@ abstract class AppLocalizations {
   /// **'CFO approved your payment run'**
   String get notificationEventPaymentRunCfoApproved;
 
-  /// Create-user form: shown under the role checkboxes until one is chosen (Create stays disabled), and the localized `user_roles_required` refusal.
+  /// Create-user form and edit-roles sheet: shown under the role checkboxes while none is ticked (Create / Apply stays disabled), and the localized `user_roles_required` refusal (invite or role edit).
   ///
   /// In en, this message translates to:
-  /// **'Choose at least one role for the new user.'**
+  /// **'Choose at least one role.'**
   String get adminUsersRolesRequired;
 
   /// Title of the second-factor prompt a sensitive action (granting a role) asks for.

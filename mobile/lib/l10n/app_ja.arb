@@ -1430,7 +1430,7 @@
   "payRunHeldSuffix": " • {count, plural, other {{count} 件がコンプライアンス審査のため保留中}}",
   "notificationEventPaymentRunAwaitingCfo": "CFO の承認待ちの支払いバッチ",
   "notificationEventPaymentRunCfoApproved": "CFO が支払いバッチを承認しました",
-  "adminUsersRolesRequired": "新しいユーザーのロールを1つ以上選択してください。",
+  "adminUsersRolesRequired": "ロールを1つ以上選択してください。",
   "stepUpTitle": "本人確認",
   "stepUpCodeLabel": "認証コード",
   "stepUpConfirm": "確認",

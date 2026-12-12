@@ -5526,8 +5526,7 @@ class AppLocalizationsFr extends AppLocalizations {
       'Le directeur financier a approuvé votre lot de paiements';
 
   @override
-  String get adminUsersRolesRequired =>
-      'Choisissez au moins un rôle pour le nouvel utilisateur.';
+  String get adminUsersRolesRequired => 'Choisissez au moins un rôle.';
 
   @override
   String get stepUpTitle => 'Confirmez votre identité';

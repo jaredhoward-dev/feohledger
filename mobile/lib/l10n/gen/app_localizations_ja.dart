@@ -5248,7 +5248,7 @@ class AppLocalizationsJa extends AppLocalizations {
   String get notificationEventPaymentRunCfoApproved => 'CFO が支払いバッチを承認しました';
 
   @override
-  String get adminUsersRolesRequired => '新しいユーザーのロールを1つ以上選択してください。';
+  String get adminUsersRolesRequired => 'ロールを1つ以上選択してください。';
 
   @override
   String get stepUpTitle => '本人確認';

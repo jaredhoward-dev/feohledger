@@ -5478,8 +5478,7 @@ class AppLocalizationsEn extends AppLocalizations {
       'CFO approved your payment run';
 
   @override
-  String get adminUsersRolesRequired =>
-      'Choose at least one role for the new user.';
+  String get adminUsersRolesRequired => 'Choose at least one role.';
 
   @override
   String get stepUpTitle => 'Confirm it’s you';

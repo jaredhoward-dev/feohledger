@@ -513,7 +513,9 @@ class _CreateUserSheetState extends State<_CreateUserSheet> {
 
 /// Multi-select role editor — a checkbox per available system role with an
 /// Apply / Cancel footer. Returns the chosen role-name list (Apply) or null
-/// (Cancel / dismiss).
+/// (Cancel / dismiss). Apply is disabled, with the reason under the
+/// checkboxes, while no role is ticked: the server refuses a role edit that
+/// leaves the user with none (`user_roles_required`), as it does an invite.
 class _RoleEditor extends StatefulWidget {
   final List<String> available;
   final List<String> initial;
@@ -554,6 +556,18 @@ class _RoleEditorState extends State<_RoleEditor> {
                 }
               }),
             ),
+          if (_selected.isEmpty)
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 4, 16, 8),
+              child: Text(
+                l.adminUsersRolesRequired,
+                key: const ValueKey('edit-roles-required'),
+                style: TextStyle(
+                  color: Theme.of(context).colorScheme.onSurfaceVariant,
+                  fontSize: 13,
+                ),
+              ),
+            ),
           const Divider(height: 1),
           Padding(
             padding: const EdgeInsets.all(12),
@@ -566,8 +580,9 @@ class _RoleEditorState extends State<_RoleEditor> {
                 ),
                 const SizedBox(width: 8),
                 FilledButton(
-                  onPressed: () =>
-                      Navigator.of(context).pop(_selected.toList()),
+                  onPressed: _selected.isEmpty
+                      ? null
+                      : () => Navigator.of(context).pop(_selected.toList()),
                   child: Text(l.commonApply),
                 ),
               ],
