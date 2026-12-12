@@ -815,3 +815,173 @@ async def test_a_stranded_push_with_no_entry_row_is_left_while_it_may_be_live(
     assert (result.pushes_redriven, result.pushes_interrupted) == (0, 0)
     assert redriven == []
     assert await _status(realdb, inv_id) == InvoiceStatus.sending_to_erp
+
+
+# ---------------------------------------------------------------------------
+# the re-drive claim (decisions §804)
+# ---------------------------------------------------------------------------
+
+
+async def _wait_for_lock_waiters(realdb, n: int, *, timeout: float = 15.0) -> bool:
+    """True once Postgres reports at least ``n`` other backends on the tenant
+    database waiting on a lock: the server's own wait state, not a sleep."""
+    import asyncio
+
+    from sqlalchemy import text
+
+    loop = asyncio.get_running_loop()
+    deadline = loop.time() + timeout
+    while loop.time() < deadline:
+        async with realdb.sessionmaker(TENANT)() as s:
+            waiting = (
+                await s.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() "
+                        "AND pid <> pg_backend_pid() "
+                        "AND wait_event_type = 'Lock'"
+                    )
+                )
+            ).scalar_one()
+        if waiting >= n:
+            return True
+        await asyncio.sleep(0.05)
+    return False
+
+
+async def _state(realdb, inv_id) -> dict:
+    async with realdb.sessionmaker(TENANT)() as s:
+        inst = (
+            await s.execute(select(WorkflowInstance).where(WorkflowInstance.invoice_id == inv_id))
+        ).scalar_one()
+        return dict(inst.state_data or {})
+
+
+async def test_two_replicas_re_driving_one_push_dispatch_it_once(realdb, redriven):
+    """Both replicas select the stranded push and queue on its row lock. The
+    first decides, claims and dispatches; the second, given the lock, reads the
+    claim and leaves the push. Before §804 the decision was released unclaimed
+    and both reached `adapter.post_invoice`."""
+    import asyncio
+
+    await _write_erp(realdb, LIVE_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    async with realdb.sessionmaker(TENANT)() as held:
+        await held.execute(select(Invoice).where(Invoice.id == inv_id).with_for_update())
+        first = asyncio.create_task(sweep.run_auto_send_sweep_once())
+        second = asyncio.create_task(sweep.run_auto_send_sweep_once())
+        assert await _wait_for_lock_waiters(realdb, 2), "both re-drives never queued on the row"
+        await held.rollback()
+    results = await asyncio.wait_for(asyncio.gather(first, second), timeout=30)
+
+    assert redriven == [(inv_id, None, True)]
+    assert sum(r.pushes_redriven for r in results) == 1
+    assert sum(r.pushes_interrupted for r in results) == 0
+    assert sweep.REDRIVE_CLAIMED_AT_KEY in await _state(realdb, inv_id)
+
+
+@pytest.mark.parametrize("age", [timedelta(minutes=1), timedelta(minutes=9)])
+async def test_a_claim_of_this_push_is_left_alone(realdb, redriven, age):
+    """However old, inside the lookback: a dispatch can take long to reach its
+    first attempt stamp (the export gate, ERP reference lookups), so no
+    shorter lease could tell a slow dispatch from a dead one (§804)."""
+    await _write_erp(realdb, LIVE_ERP)
+    inv_id = await _seed_stranded(
+        realdb,
+        started_at=_ago(minutes=10),
+        state_data={sweep.REDRIVE_CLAIMED_AT_KEY: (datetime.now(UTC) - age).isoformat()},
+    )
+
+    result = await sweep.run_auto_send_sweep_once()
+
+    assert (result.pushes_redriven, result.pushes_interrupted) == (0, 0)
+    assert redriven == []
+    assert await _status(realdb, inv_id) == InvoiceStatus.sending_to_erp
+
+
+async def test_an_earlier_push_s_claim_does_not_hold_this_one(realdb, redriven):
+    """The key is never cleared: a claim from before this push's entry into
+    `sending_to_erp` was an earlier push's. Re-driven, and claimed afresh."""
+    await _write_erp(realdb, LIVE_ERP)
+    old = _ago(hours=2)
+    inv_id = await _seed_stranded(
+        realdb,
+        started_at=_ago(minutes=30),
+        state_data={sweep.REDRIVE_CLAIMED_AT_KEY: old.isoformat()},
+    )
+
+    result = await sweep.run_auto_send_sweep_once()
+
+    assert result.pushes_redriven == 1
+    assert redriven == [(inv_id, None, True)]
+    renewed = datetime.fromisoformat((await _state(realdb, inv_id))[sweep.REDRIVE_CLAIMED_AT_KEY])
+    assert renewed > old
+
+
+async def test_a_claimed_push_past_the_lookback_fails_not_possibly_posted(realdb, redriven):
+    """A re-drive whose dispatch died before any attempt is never re-driven
+    again; the lookback lands it at `failed` for a person, and since no attempt
+    was stamped it is not reported possibly posted."""
+    from app.services.erp import ERP_PUSH_INTERRUPTED
+
+    await _write_erp(realdb, LIVE_ERP)
+    inv_id = await _seed_stranded(
+        realdb,
+        started_at=_ago(hours=30),
+        state_data={sweep.REDRIVE_CLAIMED_AT_KEY: _ago(hours=29).isoformat()},
+    )
+
+    result = await sweep.run_auto_send_sweep_once()
+
+    assert (result.pushes_redriven, result.pushes_interrupted) == (0, 1)
+    assert redriven == []
+    (row,) = await _audit(realdb, inv_id, "invoice.erp_failed")
+    assert row.details["refusal"]["code"] == ERP_PUSH_INTERRUPTED
+    assert row.details["refusal"]["params"] == {}
+
+
+async def test_a_dispatch_that_dies_leaves_a_claim_the_next_tick_respects(realdb, monkeypatch):
+    """The claim is committed before the dispatch: a dispatch that raises
+    counts as a failure, the next tick does not dispatch again, and the push
+    stays at `sending_to_erp` until the lookback fails it."""
+    calls: list[uuid.UUID] = []
+
+    async def _dies(invoice_id, org_id, actor_id, *, inline=False):
+        calls.append(invoice_id)
+        raise RuntimeError("worker died")
+
+    monkeypatch.setattr("app.services.erp_auto_send_sweep.dispatch_erp", _dies)
+    await _write_erp(realdb, LIVE_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    first = await sweep.run_auto_send_sweep_once()
+    second = await sweep.run_auto_send_sweep_once()
+
+    assert first.invoice_failures == 1
+    assert (second.pushes_redriven, second.invoice_failures) == (0, 0)
+    assert calls == [inv_id]
+    assert await _status(realdb, inv_id) == InvoiceStatus.sending_to_erp
+    assert sweep.REDRIVE_CLAIMED_AT_KEY in await _state(realdb, inv_id)
+
+
+async def test_a_stranded_push_with_no_workflow_instance_is_never_re_driven(realdb, redriven):
+    """Without an instance there is nowhere to record the claim (nor, in
+    `_call_erp`, an attempt), so a second replica could not see the first's:
+    landed at `failed` for a person instead (§804)."""
+    from sqlalchemy import delete
+
+    from app.services.erp import ERP_PUSH_INTERRUPTED
+
+    await _write_erp(realdb, LIVE_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+    async with realdb.sessionmaker(TENANT)() as s:
+        await s.execute(delete(WorkflowInstance).where(WorkflowInstance.invoice_id == inv_id))
+        await s.commit()
+
+    result = await sweep.run_auto_send_sweep_once()
+
+    assert (result.pushes_redriven, result.pushes_interrupted) == (0, 1)
+    assert redriven == []
+    (row,) = await _audit(realdb, inv_id, "invoice.erp_failed")
+    assert row.details["refusal"]["code"] == ERP_PUSH_INTERRUPTED

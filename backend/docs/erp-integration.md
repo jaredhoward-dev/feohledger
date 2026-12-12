@@ -2010,9 +2010,27 @@ reasoning).
   `not_posted` drops it, and a push sleeping in its backoff used to be
   re-driven beside its own job; round-13 amendment). No attempt since the
   transition and inside the window (the
-  lookback, and the `configured_at` / `connected_at` floor) → re-dispatched
-  through `dispatch_erp(inline=True)` into `send_to_erp_internal`, with the
-  same status gate, idempotency key and possibly-posted state, actor NULL. No
+  lookback, and the `configured_at` / `connected_at` floor) → claimed, then
+  re-dispatched through `dispatch_erp(inline=True)` into
+  `send_to_erp_internal`, with the same status gate, idempotency key and
+  possibly-posted state, actor NULL. The claim, `erp_redrive_claimed_at` on
+  the workflow instance's `state_data`, is committed in the transaction that
+  decided, under the same row lock, before the dispatch (decisions §804): the
+  push stamps `erp_attempt_started_at` only later, so without it a second
+  replica deciding in between saw no attempt and dispatched again, and both
+  reached `adapter.post_invoice`. QuickBooks, Xero, Merge.dev and NetSuite
+  dedupe that at the provider; the look-up-then-create adapters (Sage
+  Intacct, Business Central, SYSPRO, Blackbaud, Sage Accounting) could book
+  two bills. A claim of this push holds until the lookback, with no shorter
+  lease: before its first attempt stamp a dispatch runs the export gate and
+  resolves ERP references, which can reach the ERP, so any short lease could
+  run out on a dispatch that is merely slow. A re-drive whose dispatch died
+  before any attempt is therefore never re-driven again; the lookback lands
+  it at `failed`, coded `erp_push_interrupted` and not possibly posted, for a
+  person to retry. A claim from before the push's entry is an earlier push's and is
+  ignored; an unreadable one holds until the lookback. A stranded push with
+  no workflow instance has nowhere to hold a claim (or an attempt stamp) and
+  is failed `erp_push_interrupted` instead of re-driven. No
   attempt and outside the window → `failed`, coded `erp_push_interrupted`
   (`erp.fail_interrupted_erp_send`), for a person to retry. An attempt began
   and nothing ended it → left while it is inside the lookback (it may still be
