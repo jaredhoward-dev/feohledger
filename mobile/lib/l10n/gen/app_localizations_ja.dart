@@ -5498,6 +5498,54 @@ class AppLocalizationsJa extends AppLocalizations {
   String get homeAllInvoices => 'すべての請求書';
 
   @override
+  String get homeTotalBilled => '請求額合計';
+
+  @override
+  String get homeTotalBilledDetail => '却下、未読み取り、重複の疑いがある請求書を除く';
+
+  @override
+  String get homeAllInvoicesDetail => 'すべてのステータス(却下を含む)';
+
+  @override
+  String homeAwaitingOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '別の承認者を待っている請求書 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingOthersDetail => 'レビュー中ですが、あなたの判断対象ではありません';
+
+  @override
+  String homeAwaitingReview(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'レビュー待ちの請求書 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingReviewDetail => '承認者の対応待ち';
+
+  @override
+  String homeFailedInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '修正が必要な請求書 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeFailedDetail => '読み取りまたは送信に失敗しました';
+
+  @override
   String actionRowLabel(String title, String detail) {
     return '$title、$detail';
   }

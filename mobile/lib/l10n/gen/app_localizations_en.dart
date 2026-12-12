@@ -5737,6 +5737,58 @@ class AppLocalizationsEn extends AppLocalizations {
   String get homeAllInvoices => 'All invoices';
 
   @override
+  String get homeTotalBilled => 'Total billed';
+
+  @override
+  String get homeTotalBilledDetail =>
+      'Leaves out rejected, unread and suspected duplicate invoices';
+
+  @override
+  String get homeAllInvoicesDetail => 'Every status, rejected included';
+
+  @override
+  String homeAwaitingOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count invoices waiting for another approver',
+      one: '1 invoice waiting for another approver',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingOthersDetail => 'In review, but not yours to decide';
+
+  @override
+  String homeAwaitingReview(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count invoices waiting for review',
+      one: '1 invoice waiting for review',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingReviewDetail => 'Ready for an approver';
+
+  @override
+  String homeFailedInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count invoices need fixing',
+      one: '1 invoice needs fixing',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeFailedDetail => 'Couldn\'t be read or sent';
+
+  @override
   String actionRowLabel(String title, String detail) {
     return '$title, $detail';
   }

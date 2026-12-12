@@ -8124,6 +8124,60 @@ abstract class AppLocalizations {
   /// **'All invoices'**
   String get homeAllInvoices;
 
+  /// Home tab overview row label: the billed total (decisions §702), which leaves out rejected invoices, failed reads nobody approved and suspected duplicates. Not every invoice.
+  ///
+  /// In en, this message translates to:
+  /// **'Total billed'**
+  String get homeTotalBilled;
+
+  /// Second line of the Home 'Total billed' row: which invoices the figure leaves out.
+  ///
+  /// In en, this message translates to:
+  /// **'Leaves out rejected, unread and suspected duplicate invoices'**
+  String get homeTotalBilledDetail;
+
+  /// Second line of the Home 'All invoices' count row: the count covers every status, unlike the billed total above it.
+  ///
+  /// In en, this message translates to:
+  /// **'Every status, rejected included'**
+  String get homeAllInvoicesDetail;
+
+  /// Home tab 'Needs you' row title: invoices in review that the reader may not decide (entered by them, over their limit, or held by a named approver).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 invoice waiting for another approver} other{{count} invoices waiting for another approver}}'**
+  String homeAwaitingOthers(int count);
+
+  /// Second line of the Home 'waiting for another approver' row.
+  ///
+  /// In en, this message translates to:
+  /// **'In review, but not yours to decide'**
+  String get homeAwaitingOthersDetail;
+
+  /// Home tab 'Needs you' row title: invoices ready for review, for a reader who cannot approve or whose own queue is not known.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 invoice waiting for review} other{{count} invoices waiting for review}}'**
+  String homeAwaitingReview(int count);
+
+  /// Second line of the Home 'waiting for review' row.
+  ///
+  /// In en, this message translates to:
+  /// **'Ready for an approver'**
+  String get homeAwaitingReviewDetail;
+
+  /// Home tab 'Needs you' row title: invoices whose read or ERP send failed and need fixing.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 invoice needs fixing} other{{count} invoices need fixing}}'**
+  String homeFailedInvoices(int count);
+
+  /// Second line of the Home 'invoices need fixing' row.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t be read or sent'**
+  String get homeFailedDetail;
+
   /// Screen-reader label of a Home row: its title, then its second line.
   ///
   /// In en, this message translates to:
