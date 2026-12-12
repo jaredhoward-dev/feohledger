@@ -1560,14 +1560,14 @@
 						<td class="checkbox-col">
 							<input
 								type="checkbox"
-								aria-label={m('expenses.selectAria', { name: exp.merchant ?? exp.id })}
+								aria-label={m('expenses.selectAria', { name: exp.merchant || exp.id })}
 								checked={selected.has(exp.id)}
 								onchange={() => toggleSelect(exp.id)}
 							/>
 						</td>
 						<td class="muted">{formatDate(exp.expense_date)}</td>
 						<td>
-							<RowLink onclick={() => (editing = exp)} ariaLabel={m('expenses.row.editAria', { name: exp.merchant ?? exp.id })}>
+							<RowLink onclick={() => (editing = exp)} ariaLabel={m('expenses.row.editAria', { name: exp.merchant || exp.id })}>
 								{exp.merchant ?? '—'}
 							</RowLink>
 						</td>
@@ -1589,7 +1589,7 @@
 										if (confirmDeleteId === exp.id) deleteExpense(exp.id);
 										else confirmDeleteId = exp.id;
 									}}
-									ariaLabel={m('common.rowActionAria', { action: confirmDeleteId === exp.id ? m('expenses.row.confirm') : m('expenses.row.delete'), name: exp.merchant ?? exp.id })}
+									ariaLabel={m('common.rowActionAria', { action: confirmDeleteId === exp.id ? m('expenses.row.confirm') : m('expenses.row.delete'), name: exp.merchant || exp.id })}
 									trash
 								>
 									{confirmDeleteId === exp.id ? m('expenses.row.confirm') : m('expenses.row.delete')}

@@ -596,6 +596,13 @@
 		return !!role.admin_only && !auth.isAdmin;
 	}
 	const anyRoleLocked = $derived(adminStore.roles.some(roleLocked));
+	/** Saving would leave the user with no role: the roles were changed to an
+	 *  empty set. An account that already has none (the API allowed it once)
+	 *  can still have its name or address saved; the server refuses only an
+	 *  edit that empties the roles (`user_roles_required`). */
+	const editEmptiesRoles = $derived(
+		editingUser !== null && editRoles.length === 0 && editingUser.roles.length > 0
+	);
 
 	function toggleRole(role: string, list: string[]): string[] {
 		return list.includes(role) ? list.filter((r) => r !== role) : [...list, role];
@@ -1029,7 +1036,7 @@
 						</label>
 					{/each}
 				</div>
-				{#if editRoles.length === 0}
+				{#if editEmptiesRoles}
 					<p class="modal-hint" id="edit-roles-required" data-testid="edit-roles-required">
 						{m('admin.users.roles.required')}
 					</p>
@@ -1062,8 +1069,8 @@
 				<button
 					type="submit"
 					class="btn-primary"
-					disabled={saving || editRoles.length === 0}
-					aria-describedby={editRoles.length === 0 ? 'edit-roles-required' : undefined}
+					disabled={saving || editEmptiesRoles}
+					aria-describedby={editEmptiesRoles ? 'edit-roles-required' : undefined}
 				>
 					{saving ? m('admin.users.modal.edit.saving') : m('admin.users.modal.edit.save')}
 				</button>
