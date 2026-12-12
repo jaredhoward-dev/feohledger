@@ -861,6 +861,8 @@ lifetime after sign-in (issue #808, [decisions.md](decisions.md) §681).
 | Idle timeout | `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` | `30` | Each token's lifetime. A renewal starts it again, so a session ends this long after its last renewal. |
 | Absolute limit | `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` | `720` | Fixed at sign-in (`sxp` claim). No renewal passes it; never shorter than one token lifetime. Lowering it shortens live sessions at their next renewal; raising it moves none. |
 | SSO absolute limit | `FEOH_SSO_SESSION_ABSOLUTE_MAX_MINUTES` | `480` | The absolute limit for an OIDC (`sso:`) or SAML (`saml:`) sign-in, capped at the one above. |
+| Phone device session, idle | `FEOH_DEVICE_SESSION_IDLE_DAYS` | `30` | A phone's device session (§ The phone's device session) ends this long after it was last used. |
+| Phone device session, absolute | `FEOH_DEVICE_SESSION_ABSOLUTE_DAYS` | `90` | The absolute limit for a device session, in place of the one above. Never for an SSO sign-in. |
 
 Every employee access token carries `sxp` (the session's absolute deadline, epoch
 seconds) and `rat` (when this token was minted) beside `exp`. `exp` is
@@ -957,6 +959,66 @@ request, and the gate shows sign-in. Deadlines run on the phone's clock,
 corrected by the offset measured when each token arrived (secure storage
 `auth_token_clock`). There is no expiry warning on the phone yet. Tests:
 `mobile/test/utils/session_clock_test.dart`, `mobile/test/api/session_renewal_test.dart`.
+
+#### The phone's device session
+
+The phone app stays signed in for weeks, unlocked on the device (decisions §796).
+A password sign-in (`POST /api/auth/login`, or `POST /api/auth/mfa/verify` after
+a second factor) that sends `device_session: true` gets a **device credential**
+in `TokenResponse.device_token` beside its ordinary access token. Only a sign-in
+the account's own password established gets one (`is_own_proof_method`); an SSO
+sign-in never does, and the web app never asks.
+
+- **What it is.** `fdv1.<user id>.<jti>.<secret>`: it names its session and
+  carries 256 random bits. The server stores only HMAC(HMAC(`FEOH_SECRET_KEY`,
+  "device-session"), secret) in the session's record (`dsh`), with the flag
+  `dev`, the membership (`mid`) and the idle deadline (`dlx`). The phone keeps
+  the credential in secure storage (`device_session_token`) beside the token.
+- **The session.** An ordinary tracked session with the same JTI, list entry
+  and revocations. Access tokens are still one idle window long; the session's
+  absolute deadline (`sxp`) is `FEOH_DEVICE_SESSION_ABSOLUTE_DAYS` after sign-in,
+  and it ends sooner after `FEOH_DEVICE_SESSION_IDLE_DAYS` without use (a trade
+  or a renewal moves `dlx`). The session list shows it with `device_session:
+  true` and `expires_at` = its idle deadline. The record is kept in Redis for the
+  idle window; the shared per-account keys only ever extend their TTL, so a web
+  sign-in never shortens the phone's record.
+- **The trade.** `POST /api/auth/session/device {device_token}` takes no bearer
+  token. It answers `{access_token, device_token, expires_at,
+  session_expires_at}` for the same session (same JTI and `sxp`), rotating the
+  secret every time. `401 Session has ended` for every credential that opens no
+  live session: malformed, unknown, logged out or revoked, not a device session,
+  past `dlx` or `sxp`, a deactivated account, an ended membership. `403
+  session_renewal_refused` exactly as the renewal answers it (another client
+  class; password sign-in closed; a password-only session once a second factor
+  is required). 20 trades a minute per IP and 12 per account. Audited
+  `auth.session.renewed` with `via: "device"`.
+- **A copied credential ends the session.** The record keeps the current
+  digest (`dsh`), the one the latest trade replaced (`dph`) and the last eight
+  retired before that (`dhx`, `DEVICE_SECRET_HISTORY`). The replaced one is a
+  retry of a lost answer, however late, and retires the secret that answer
+  carried. A retired one is a copy: the session is revoked
+  (`auth.session.revoked`, `reason: device_token_reused`) and both the copy and
+  the phone get 401.
+- **One writer at a time.** The trade and the renewal rewrite the session's
+  record under `session_record_lock` (a per-session `SET NX EX` lock); a second
+  writer gets 503 with `Retry-After: 1` and nothing changes.
+- **What ends it.** Everything that ends a session: sign-out, the sessions list,
+  a password change, removing a factor, an admin force-logout, a role change,
+  SCIM deprovisioning, erasure, the per-workspace session cap. Each blocklists
+  the JTI until the latest `sxp`, so a trade racing a revocation is refused.
+- **The phone** (`mobile/lib/api/api_client.dart`, `lib/main.dart`). Before a
+  foreground request with an expired token it trades, and after a 401 on the
+  token it holds it trades and sends once more; one trade at a time. Only a
+  refused credential (or a freshly traded token refused too) signs it out; a
+  trade with no answer (offline, 429, 503) keeps the session. From the
+  background it never trades, and a 401 there does not sign out: the unlock in
+  front of the person decides. At launch the device check runs before the
+  session is restored; back after the idle window, `AuthGate` asks with trades
+  held, then trades. A failed check locks the app on the sign-in screen with
+  the credentials kept and trades held until someone signs in. A sign-in that receives a credential turns
+  the device check on unless the person already chose in Settings. Tests:
+  `backend/tests/test_device_session.py`, `mobile/test/api/device_session_test.dart`,
+  `mobile/test/auth_gate_test.dart` § resume with a device session.
 
 **The supplier portal renews on the same rules** (decisions §780).
 `POST /api/portal/auth/session/renew` is the portal twin of the employee route,
@@ -2046,6 +2108,8 @@ its token gone, stays on the loading state, and lets that navigation to
 | `FEOH_ACCESS_TOKEN_EXPIRE_MINUTES` | `30`      | Token lifetime in minutes — the idle timeout; an active session renews (§ Session renewal) |
 | `FEOH_SESSION_ABSOLUTE_MAX_MINUTES` | `720`    | Absolute limit on one employee sign-in, however active |
 | `FEOH_SSO_SESSION_ABSOLUTE_MAX_MINUTES` | `480` | Absolute limit on an OIDC / SAML sign-in, capped at the one above |
+| `FEOH_DEVICE_SESSION_IDLE_DAYS` | `30` | A phone device session ends this long after its last use (§ The phone's device session) |
+| `FEOH_DEVICE_SESSION_ABSOLUTE_DAYS` | `90` | Absolute limit on a phone device session |
 | `FEOH_REDIS_URL`  | `redis://localhost:6379`   | Redis URL for blocklist + active-session tracking |
 | `FEOH_MAX_CONCURRENT_SESSIONS` | `5`        | Concurrent sessions per user **per workspace** (decisions §721). `0` disables the cap. |
 

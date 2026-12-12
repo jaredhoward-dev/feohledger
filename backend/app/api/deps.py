@@ -63,6 +63,7 @@ def create_access_token_with_jti(
     session_expires_at: int | None = None,
     issued_at: int | None = None,
     method: str | None = None,
+    device: bool = False,
 ) -> tuple[str, str]:
     """Mint an access token and return both the encoded JWT and the JTI.
 
@@ -78,7 +79,9 @@ def create_access_token_with_jti(
     can never be carried past the deadline set when its holder signed in.
     `exp` is one token lifetime (the idle timeout) from now, capped at `sxp`;
     An SSO sign-in passes its ``method`` (`sso:<provider>` / `saml:<provider>`)
-    so its deadline takes the shorter SSO limit.
+    so its deadline takes the shorter SSO limit. A phone's device session
+    (``device``, `docs/decisions.md` §796) takes the device limit; `exp` is
+    still one idle window.
     `rat` records when this token was minted, so a client can time its
     renewal without trusting its own clock against ours.
 
@@ -92,7 +95,7 @@ def create_access_token_with_jti(
     deadline = (
         session_expires_at
         if session_expires_at is not None
-        else now + absolute_session_seconds(method)
+        else now + absolute_session_seconds(method, device=device)
     )
     payload = {
         "sub": str(user_id),

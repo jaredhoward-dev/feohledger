@@ -109,6 +109,10 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   /// screen until the user authenticates again.
   bool _biometricLocked = false;
 
+  /// A device session's unlock is under way (decisions §796); a lifecycle
+  /// change the device prompt itself causes must not start a second one.
+  bool _unlocking = false;
+
   /// Last observed sign-in state, so a `loggedIn -> signed out` transition can
   /// be told apart from the notifier's other emissions (loading flags).
   bool _wasLoggedIn = false;
@@ -178,8 +182,10 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   ///
   /// Back in the foreground: a session whose token expired while the app sat
   /// in the background ends at once, with no renewal attempt, and the gate
-  /// shows sign-in (decisions §779). Otherwise re-read the profile, so a
-  /// Terms / Privacy version bump while the app sat in the background puts
+  /// shows sign-in (decisions §779) — unless it is a device session
+  /// (decisions §796), which asks for the device check when that is on and
+  /// then trades its credential for a fresh token. Otherwise re-read the
+  /// profile, so a Terms / Privacy version bump while the app sat in the background puts
   /// the accept step in front of the shell (decisions §498). The website
   /// build also re-checks for a newer APK (throttled inside the store;
   /// decisions §707).
@@ -194,18 +200,81 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   }
 
   Future<void> _resumeSession() async {
-    if (await ApiClient().endExpiredSession()) return;
+    if (_unlocking || _biometricLocked) return;
+    final api = ApiClient();
+    if (await api.endExpiredSession()) return;
+    if (api.hasDeviceSession && api.tokenExpired) {
+      _unlocking = true;
+      try {
+        if (!await _unlockDeviceSession()) return;
+      } finally {
+        _unlocking = false;
+      }
+    }
     await AuthStore.instance.refreshProfile();
+  }
+
+  /// The device check failed: lock the app on the sign-in screen with the
+  /// credentials kept, and hold the device trade until someone signs in, so
+  /// no request made behind the lock (a push handler, a store) renews the
+  /// session (decisions §796).
+  void _lock() {
+    ApiClient().holdDeviceTrade(true);
+    setState(() => _biometricLocked = true);
+  }
+
+  /// Unlock a device session whose access token expired while the app was
+  /// away (decisions §796): the device check first, when it is on, with the
+  /// credential's automatic trade held so no screen's request unlocks the
+  /// session behind the prompt; then one trade. A refused check locks the
+  /// app on the sign-in screen, as at launch, with the credentials kept. A
+  /// refused credential ends the session. No answer (offline) keeps it: the
+  /// next request in front of the person trades again. Returns whether the
+  /// resume carries on.
+  Future<bool> _unlockDeviceSession() async {
+    final api = ApiClient();
+    if (await BiometricService.instance.isEnabled) {
+      api.holdDeviceTrade(true);
+      final ok = await BiometricService.instance.authenticate();
+      if (!mounted) return false;
+      if (!ok) {
+        _lock();
+        // Nothing pushed above the gate stays readable behind the lock.
+        SchedulerBinding.instance.addPostFrameCallback((_) {
+          if (!mounted) return;
+          Navigator.maybeOf(context)?.popUntil((route) => route.isFirst);
+        });
+        return false;
+      }
+    }
+    api.holdDeviceTrade(false);
+    final outcome = await api.tradeDeviceSession();
+    if (outcome == DeviceTrade.ended) {
+      await api.clearSession();
+      return false;
+    }
+    return true;
   }
 
   Future<void> _boot() async {
     // Initialize push notifications (no-op if Firebase not configured)
     await PushService.instance.init();
 
-    final hasSession = await AuthStore.instance.init();
+    // The device check comes before the stored session is restored: the
+    // restore's first request may trade a device session's credential
+    // (decisions §796), and nothing may be renewed behind a check that then
+    // fails. Locked, the session is not restored at all; the credentials
+    // stay for the next sign-in to replace.
+    final api = ApiClient();
+    await api.init();
     var locked = false;
-    if (hasSession && await BiometricService.instance.isEnabled) {
+    if (api.hasToken && await BiometricService.instance.isEnabled) {
       locked = !await BiometricService.instance.authenticate();
+    }
+    if (locked) {
+      api.holdDeviceTrade(true);
+    } else {
+      await AuthStore.instance.init();
     }
     if (!mounted) return;
     setState(() {
@@ -252,6 +321,7 @@ class _AuthGateState extends State<AuthGate> with WidgetsBindingObserver {
   /// A successful sign-in through the gate's own login screen clears the
   /// biometric lock — the user has just proven who they are with credentials.
   void _onSignedIn() {
+    ApiClient().holdDeviceTrade(false);
     if (!_biometricLocked) return;
     setState(() => _biometricLocked = false);
     _openPendingDeepLink();

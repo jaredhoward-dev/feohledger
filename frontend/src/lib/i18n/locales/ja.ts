@@ -424,6 +424,7 @@ export const messages = {
 	'profile.sessions.thisDevice': 'この端末',
 	'profile.sessions.signedIn': 'サインイン {date}',
 	'profile.sessions.lastRenewed': "最終延長 {date}",
+	'profile.sessions.deviceSession': "モバイルアプリ、{date} までサインイン状態を維持",
 	'profile.sessions.signOut': 'サインアウト',
 	'profile.sessions.confirmSignOut': 'サインアウトを確定',
 	'profile.sessions.signOutOthers': "このワークスペースの他のセッションをサインアウト",

@@ -19,6 +19,7 @@ from app.api.deps import (
     decode_token,
     get_authenticated_user,
     get_current_user,
+    resolve_session_membership,
 )
 from app.api.permissions import effective_permissions, money_role
 from app.api.refusals import (
@@ -38,9 +39,12 @@ from app.database import control_session_factory, get_control_db
 from app.models.organization import Organization
 from app.models.user import User
 from app.models.webauthn_credential import WebAuthnCredential
+from app.redis import is_token_blocked
 from app.schemas.auth import (
     SESSION_SCOPE_ACCOUNT,
     ChangePasswordRequest,
+    DeviceSessionRequest,
+    DeviceSessionResponse,
     ForgotPasswordRequest,
     ForgotPasswordResponse,
     LegalAcceptanceRequest,
@@ -112,13 +116,18 @@ from app.services.rate_limit import (
 )
 from app.services.session_management import (
     SessionInfo,
+    SessionRecordBusy,
     describe_user_agent,
+    device_token,
     end_session,
     is_own_proof_method,
     is_sso_method,
     list_sessions,
     logout_blocklist_ttl,
+    new_device_secret,
+    parse_device_token,
     record_renewal,
+    redeem_device_secret,
     register_session,
     renewable_session,
     revoke_one_session,
@@ -126,6 +135,7 @@ from app.services.session_management import (
     revoke_other_sessions,
     revoke_user_sessions,
     session_method,
+    session_record_lock,
     user_agent_digest,
 )
 from app.services.sso import SAML_PROTOCOL, is_sso_only, sso_only_requested, sso_sign_in_available
@@ -1104,16 +1114,12 @@ async def login(
             must_enroll=factor_required and not user.mfa_enabled,
         )
 
-    token, jti = create_access_token_with_jti(
-        user.id, membership.organization_id, membership_id=membership.id
-    )
-    await register_session(
-        user.id,
-        jti,
-        ip=ip,
-        user_agent=_user_agent(request),
+    token, issued_device_token = await _start_session(
+        request,
+        user,
+        membership,
         method="password",
-        organization_id=membership.organization_id,
+        device_session=body.device_session,
     )
     await dispatch_auth_audit(
         organization_id=membership.organization_id,
@@ -1125,7 +1131,42 @@ async def login(
     return TokenResponse(
         access_token=token,
         must_change_password=user.must_change_password,
+        device_token=issued_device_token,
     )
+
+
+async def _start_session(
+    request: Request,
+    user: User,
+    membership,
+    *,
+    method: str,
+    device_session: bool,
+) -> tuple[str, str | None]:
+    """Mint and register a sign-in's session: ``(access token, device
+    credential or None)``.
+
+    ``device_session`` is the phone app's ask for a device session
+    (decisions §796). It is granted only to a sign-in the account's own
+    password established (`is_own_proof_method`): an identity provider's
+    session must come back to the IdP within its own limit.
+    """
+    device = device_session and is_own_proof_method(method)
+    token, jti = create_access_token_with_jti(
+        user.id, membership.organization_id, membership_id=membership.id, device=device
+    )
+    secret = new_device_secret()[0] if device else None
+    await register_session(
+        user.id,
+        jti,
+        ip=_client_ip(request),
+        user_agent=_user_agent(request),
+        method=method,
+        organization_id=membership.organization_id,
+        membership_id=membership.id,
+        device_secret=secret,
+    )
+    return token, (device_token(user.id, jti, secret) if secret is not None else None)
 
 
 # ---------------------------------------------------------------------------
@@ -1589,16 +1630,12 @@ async def verify_mfa(
     if not await mfa.consume_challenge_token(claims.jti):
         raise HTTPException(status_code=401, detail="MFA challenge token already used")
 
-    token, jti = create_access_token_with_jti(
-        user.id, membership.organization_id, membership_id=membership.id
-    )
-    await register_session(
-        user.id,
-        jti,
-        ip=ip,
-        user_agent=_user_agent(request),
+    token, issued_device_token = await _start_session(
+        request,
+        user,
+        membership,
         method=f"password+mfa:{body.method}",
-        organization_id=membership.organization_id,
+        device_session=body.device_session,
     )
     await dispatch_auth_audit(
         organization_id=membership.organization_id,
@@ -1617,6 +1654,7 @@ async def verify_mfa(
     return TokenResponse(
         access_token=token,
         must_change_password=user.must_change_password,
+        device_token=issued_device_token,
     )
 
 
@@ -3023,6 +3061,16 @@ def _session_ended() -> HTTPException:
     return HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Session has ended")
 
 
+def _session_busy() -> HTTPException:
+    """Another renewal or trade of the same session is writing its record
+    (`session_record_lock`): nothing changed, try again."""
+    return HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail="The session is being renewed; try again.",
+        headers={"Retry-After": "1"},
+    )
+
+
 #: Renewals per account per minute, charged only to a request from the
 #: session's own client (so a copied token looping from elsewhere cannot spend
 #: the owner's budget and end their session). The web client renews at most
@@ -3139,14 +3187,19 @@ async def renew_session(
     # Recorded BEFORE the token is handed out, and only while the session is
     # still tracked: a revocation that won the race leaves nothing to renew.
     ip = _client_ip(request)
-    if not await record_renewal(
-        user.id,
-        jti,
-        expires_at=expires_at,
-        session_expires_at=session.session_expires_at,
-        ip=ip,
-        user_agent=user_agent,
-    ):
+    try:
+        async with session_record_lock(user.id, jti):
+            recorded = await record_renewal(
+                user.id,
+                jti,
+                expires_at=expires_at,
+                session_expires_at=session.session_expires_at,
+                ip=ip,
+                user_agent=user_agent,
+            )
+    except SessionRecordBusy:
+        raise _session_busy() from None
+    if not recorded:
         raise _session_ended()
     # One row per renewal (about one per five minutes of work): the trail that
     # shows where a session was kept alive from. IP and the coarse device label
@@ -3168,6 +3221,163 @@ async def renew_session(
     )
     return SessionRenewResponse(
         access_token=token,
+        expires_at=datetime.fromtimestamp(expires_at, tz=UTC),
+        session_expires_at=datetime.fromtimestamp(session.session_expires_at, tz=UTC),
+    )
+
+
+#: Device-credential trades per client IP per minute. A phone trades once per
+#: return to the app after the idle window, so this only meters guessing.
+DEVICE_SESSION_RATE_LIMIT_PER_MINUTE = 20
+#: And per account named by the credential, so one address cannot spend a
+#: whole office's budget. A refusal is a 429, which the phone retries later
+#: and never reads as a sign-out.
+DEVICE_SESSION_ACCOUNT_RATE_LIMIT_PER_MINUTE = 12
+
+
+@router.post("/session/device", response_model=DeviceSessionResponse)
+async def trade_device_session(
+    body: DeviceSessionRequest,
+    request: Request,
+    db: AsyncSession = Depends(get_control_db),
+):
+    """Trade the phone's device credential for a fresh access token
+    (decisions §796).
+
+    No bearer token: the phone calls this when its access token has expired
+    (back after the idle window). The credential is the authentication: it
+    names its session and carries a secret whose keyed digest the session's
+    record holds. Every trade rotates the secret and answers the new
+    credential beside the token, for the same session (same JTI, same absolute
+    deadline), and moves the session's idle deadline.
+
+    401 `Session has ended` for every credential that does not open a live
+    session: malformed, unknown, revoked or logged out (blocklisted), not a
+    device session, past its idle or absolute deadline, a deactivated account,
+    or a membership the workspace has ended. A secret
+    already retired by an earlier rotation is a copy (`redeem_device_secret`):
+    the session is ended (`auth.session.revoked`, reason `device_token_reused`)
+    and the answer is the same 401. 503 when a renewal of the same session is
+    writing its record at that instant: nothing changed, try again. 403
+    `session_renewal_refused` exactly as the renewal answers it: another
+    client class, or today's sign-in rules would not grant the session
+    (`_renewal_refusal`).
+
+    Metered per client IP (`DEVICE_SESSION_RATE_LIMIT_PER_MINUTE`) before
+    anything is read, and per account the credential names. Not behind the
+    Terms / Privacy gate: it resolves no signed-in caller, and the app meets
+    the gate on its next request, as after a sign-in.
+    """
+    await check_rate_limit(
+        "auth_session_device",
+        request,
+        limit=DEVICE_SESSION_RATE_LIMIT_PER_MINUTE,
+        window_seconds=60,
+    )
+    parsed = parse_device_token(body.device_token)
+    if parsed is None:
+        raise _session_ended()
+    user_id, jti, secret = parsed
+    await check_rate_limit(
+        "auth_session_device_account",
+        limit=DEVICE_SESSION_ACCOUNT_RATE_LIMIT_PER_MINUTE,
+        window_seconds=60,
+        subject=str(user_id),
+    )
+    if await is_token_blocked(jti):
+        raise _session_ended()
+    try:
+        async with session_record_lock(user_id, jti):
+            return await _trade_locked(request, db, user_id, jti, secret)
+    except SessionRecordBusy:
+        raise _session_busy() from None
+
+
+async def _trade_locked(
+    request: Request, db: AsyncSession, user_id: uuid.UUID, jti: str, secret: str
+) -> DeviceSessionResponse:
+    """The trade, under the session record's lock: the credential is checked
+    and rotated against the same record, with no write in between."""
+    session = await redeem_device_secret(user_id, jti, secret)
+    if session is None:
+        raise _session_ended()
+    if session.reused:
+        if await revoke_one_session(user_id, jti):
+            try:
+                org_id = uuid.UUID(session.organization_id or "")
+            except ValueError:
+                org_id = None
+            if org_id is not None:
+                await dispatch_auth_audit(
+                    organization_id=org_id,
+                    actor_id=user_id,
+                    action="auth.session.revoked",
+                    entity_id=user_id,
+                    details={
+                        "scope": "single",
+                        "revoked": 1,
+                        "reason": "device_token_reused",
+                        "ip": _client_ip(request),
+                    },
+                )
+        raise _session_ended()
+
+    user = (await db.execute(select(User).where(User.id == user_id))).scalar_one_or_none()
+    if user is None or not user.is_active:
+        raise _session_ended()
+    # The membership the session was signed in through, still active: the
+    # same resolver every request's token goes through.
+    membership = await resolve_session_membership(
+        db, {"org": session.organization_id, "mid": session.membership_id}, user_id
+    )
+    if membership is None:
+        raise _session_ended()
+    bind_membership(user, membership)
+
+    user_agent = _user_agent(request)
+    if session.ua_digest is None:
+        await _refuse_renewal(request, user, "client_unverifiable")
+    if not hmac.compare_digest(session.ua_digest, user_agent_digest(user_agent)):
+        await _refuse_renewal(request, user, "client_changed")
+    refusal = await _renewal_refusal(db, user, session.method)
+    if refusal is not None:
+        await _refuse_renewal(request, user, refusal)
+
+    now = int(time.time())
+    expires_at = min(
+        now + int(settings.access_token_expire_minutes * 60), session.session_expires_at
+    )
+    rotated, _ = new_device_secret()
+    ip = _client_ip(request)
+    if not await record_renewal(
+        user_id,
+        jti,
+        expires_at=expires_at,
+        session_expires_at=session.session_expires_at,
+        ip=ip,
+        user_agent=user_agent,
+        rotated_secret=rotated,
+        retry=session.retry,
+    ):
+        raise _session_ended()
+    await dispatch_auth_audit(
+        organization_id=user.workspace_id,
+        actor_id=user.id,
+        action="auth.session.renewed",
+        entity_id=user.id,
+        details={"ip": ip, "device": describe_user_agent(user_agent), "via": "device"},
+    )
+    token, _ = create_access_token_with_jti(
+        user.id,
+        user.workspace_id,
+        membership_id=membership.id,
+        jti=jti,
+        session_expires_at=session.session_expires_at,
+        issued_at=now,
+    )
+    return DeviceSessionResponse(
+        access_token=token,
+        device_token=device_token(user_id, jti, rotated),
         expires_at=datetime.fromtimestamp(expires_at, tz=UTC),
         session_expires_at=datetime.fromtimestamp(session.session_expires_at, tz=UTC),
     )
@@ -3294,6 +3504,7 @@ def _session_to_response(info: SessionInfo, current_jti: str | None) -> SessionR
         last_renewed_at=info.last_renewed_at,
         last_ip=info.last_ip,
         last_device=info.last_device,
+        device_session=info.device_session,
     )
 
 

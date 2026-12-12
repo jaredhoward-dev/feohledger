@@ -100,4 +100,41 @@ test.describe('signed-in devices', () => {
 			await contextB.close();
 		}
 	});
+
+	test("a phone's device session is listed as staying signed in", async ({
+		page,
+		tenantClerk,
+		tenantSlug
+	}) => {
+		await signInAndWait(page, tenantClerk);
+		// The phone app's sign-in (decisions §796), made the way the app makes
+		// it: a password login that asks for a device session.
+		const phone = await page.request.post(`${API_BASE}/api/auth/login`, {
+			headers: { 'X-Tenant-Slug': tenantSlug },
+			data: { email: tenantClerk.email, password: tenantClerk.password, device_session: true }
+		});
+		expect(phone.ok()).toBe(true);
+		const body = await phone.json();
+		expect(body.device_token).toMatch(/^fdv1\./);
+
+		await page.goto('/profile?section=sessions');
+		const panel = sessionsPanel(page);
+		await expect(panel.locator('li', { hasText: 'This device' })).toHaveCount(1);
+		const phoneRow = panel.locator('li', { hasText: 'Phone app, stays signed in until' });
+		await expect(phoneRow).toHaveCount(1);
+		// The browser's own session is an ordinary one.
+		await expect(
+			panel.locator('li', { hasText: 'This device' }).getByText('stays signed in')
+		).toHaveCount(0);
+
+		// Signing the phone out from the browser ends its device session too.
+		await page.request.post(`${API_BASE}/api/auth/sessions/revoke-others`, {
+			headers: await authedTenantHeaders(page),
+			data: {}
+		});
+		const trade = await page.request.post(`${API_BASE}/api/auth/session/device`, {
+			data: { device_token: body.device_token }
+		});
+		expect(trade.status()).toBe(401);
+	});
 });

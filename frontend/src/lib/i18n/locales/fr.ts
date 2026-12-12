@@ -430,6 +430,7 @@ export const messages = {
 	'profile.sessions.thisDevice': 'Cet appareil',
 	'profile.sessions.signedIn': 'Connexion {date}',
 	'profile.sessions.lastRenewed': "Dernière prolongation {date}",
+	'profile.sessions.deviceSession': "Application mobile, reste connectée jusqu’au {date}",
 	'profile.sessions.signOut': 'Déconnecter',
 	'profile.sessions.confirmSignOut': 'Confirmer la déconnexion',
 	'profile.sessions.signOutOthers': "Déconnecter les autres sessions de cet espace de travail",

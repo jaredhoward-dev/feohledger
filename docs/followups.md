@@ -226,7 +226,7 @@ section carried its own `decisions.md` § reference, so nothing was lost by
 deleting it; that cross-reference is what makes the pruning safe, and writing
 one is what earns a future entry the right to be deleted.
 
-**158 open: 119 (c) · 13 (a) · 26 (b)** — re-derived from the file, never carried
+**159 open: 120 (c) · 13 (a) · 26 (b)** — re-derived from the file, never carried
 forward. The section heading is authoritative; where an entry also carries a
 `(c)`/`(a)`/`(b)` marker, the two agree.
 `grep -c '^- \[ \]' docs/followups.md`.
@@ -360,6 +360,21 @@ mirrors routed before it following as migration 0100 (§198). A standing note
 nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
+
+### Surfaced by the phone's device session (2026-12-12, PR #871, decisions §796)
+
+- [ ] **(c) A workspace cannot shorten or turn off device sessions.** The
+      phone stays signed in for 30 days idle and 90 in all on platform-wide
+      settings (`FEOH_DEVICE_SESSION_IDLE_DAYS` / `_ABSOLUTE_DAYS`). A
+      workspace with a stricter policy (a shared device, an auditor asking
+      for a shorter re-authentication) has no switch of its own; its
+      admins can only end sessions by hand. **Durable fix:** a
+      `settings.security.device_sessions` block (on/off, a shorter idle and
+      absolute limit), written through the audited `PATCH
+      /api/organization`, read by `_start_session` at sign-in and by the
+      trade (`_renewal_refusal`), with a Security panel row beside the MFA
+      requirement. **Trigger:** the first customer or auditor who asks, or
+      the next change to the Security settings panel.
 
 ### Surfaced by the round of 2026-12-12 (PR #869)
 

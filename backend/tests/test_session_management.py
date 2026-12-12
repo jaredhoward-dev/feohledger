@@ -60,9 +60,29 @@ class FakeRedis:
         zset.sort(key=lambda x: x[0])
         return added
 
-    async def expire(self, key, ttl) -> int:
+    async def expire(self, key, ttl, nx: bool = False, gt: bool = False) -> int:
+        # Real Redis 7: NX sets only a key with no TTL; GT only lengthens one
+        # that has a TTL (a key without one counts as infinite).
+        exists = key in self.zsets or key in self.strings or key in self.hashes
+        if not exists:
+            return 0
+        current = self.ttls.get(key)
+        if nx and current is not None:
+            return 0
+        if gt and (current is None or ttl <= current):
+            return 0
         self.ttls[key] = ttl
-        return 1 if (key in self.zsets or key in self.strings or key in self.hashes) else 0
+        return 1
+
+    async def get(self, key):
+        return self.strings.get(key)
+
+    async def ttl(self, key) -> int:
+        # Real Redis: -2 for a missing key, -1 for one with no expiry. Time
+        # does not pass here, so a TTL reads back as it was set.
+        if not (key in self.zsets or key in self.strings or key in self.hashes):
+            return -2
+        return self.ttls.get(key, -1)
 
     async def zscore(self, key, member):
         name = member.decode() if isinstance(member, bytes) else member

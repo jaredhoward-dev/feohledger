@@ -9,6 +9,10 @@ from app.schemas.notification import DeviceTokenRegister
 class LoginRequest(BaseModel):
     email: str = Field(..., max_length=320)
     password: str = Field(..., min_length=1)
+    # The phone app asks for a device session (decisions §796): the token
+    # response then also carries `device_token`. With a second factor the ask
+    # goes on `MFAVerifyRequest` instead, where the token is issued.
+    device_session: bool = False
 
 
 class LogoutRequest(BaseModel):
@@ -78,6 +82,10 @@ class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
     must_change_password: bool = False
+    # The phone's device credential, when the sign-in asked for a device
+    # session (decisions §796); kept in the phone's secure storage and traded
+    # at `POST /api/auth/session/device`. Null otherwise.
+    device_token: str | None = None
 
 
 class MFAChallengeResponse(BaseModel):
@@ -256,6 +264,8 @@ class MFAVerifyRequest(BaseModel):
     challenge_token: str = Field(..., min_length=1)
     code: str = Field(..., min_length=6, max_length=8)
     method: str = Field(..., pattern="^(totp|email)$")
+    # As on `LoginRequest` (decisions §796).
+    device_session: bool = False
 
 
 # ---- WebAuthn / passkeys (additional MFA factor) ------------------------
@@ -520,6 +530,9 @@ class SessionResponse(BaseModel):
     last_renewed_at: datetime | None = None
     last_ip: str | None = None
     last_device: str | None = None
+    # The phone's device session (decisions §796): it stays signed in until
+    # `expires_at`, its idle deadline, moved by every use.
+    device_session: bool = False
 
 
 class SessionRenewResponse(BaseModel):
@@ -556,3 +569,25 @@ class SessionRevokeResponse(BaseModel):
     """How many sessions the revoke actually ended."""
 
     revoked: int
+
+
+class DeviceSessionRequest(BaseModel):
+    """`POST /api/auth/session/device` body: the phone's device credential."""
+
+    device_token: str = Field(..., min_length=1, max_length=256)
+
+
+class DeviceSessionResponse(BaseModel):
+    """A fresh access token for the phone's device session, and the rotated
+    device credential that replaces the one presented (decisions §796).
+
+    `expires_at` is the access token's expiry (one idle window); the device
+    session itself lasts to `session_expires_at` at most, and ends sooner if
+    the phone goes `FEOH_DEVICE_SESSION_IDLE_DAYS` without using it.
+    """
+
+    access_token: str
+    token_type: str = "bearer"
+    device_token: str
+    expires_at: datetime
+    session_expires_at: datetime
