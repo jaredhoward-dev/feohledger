@@ -381,9 +381,9 @@ const MAIN_CATALOGUE: Record<ViewLocale, Record<string, string>> = {
 /**
  * The invoice status whose badge label is longest in `locale`, read from the
  * catalogue rather than named: which status that is depends on the locale and
- * moves with every retranslation (decisions §778 made `sending_to_erp` the
- * longest in en, de and pt-BR, while fr and es stay on `posted_in_erp` and ja
- * ties it with `sent_to_erp`), and a
+ * moves with every retranslation (after decisions §778 and §784,
+ * `sending_to_erp` is the longest in en, de, fr and pt-BR, es stays on
+ * `posted_in_erp` and ja ties it with `sent_to_erp`), and a
  * named status would let the §773 two-line cap pass on a chip that is not the
  * widest. Longest by characters: the labels are set uppercase in one font,
  * so character count orders them as width does for the Latin locales, and
