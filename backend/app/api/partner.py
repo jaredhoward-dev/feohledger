@@ -729,6 +729,10 @@ async def provision_child(
     # fallback) → refuse before a database is created, as signup does.
     require_link_base(body.slug, None)
 
+    # The child's name meets the workspace-name rule (decisions §808), checked
+    # before the step-up so a refused name does not spend the second factor.
+    child_name = require_workspace_name(body.name)
+
     # The FIRST workspace a partner creates asks for a second factor
     # (decisions §679): signup grants partner access with no factor at all, so
     # an open signup alone must not be able to mint databases. After the cheap
@@ -738,8 +742,6 @@ async def provision_child(
     # grows, so an unlocked 0 can only be stale towards asking.
     proof = await _provision_step_up(org, user, body.step_up, db=db, host=host)
 
-    # The child's name meets the workspace-name rule (decisions §808).
-    child_name = require_workspace_name(body.name)
     admin_name = body.owner_name or f"{child_name} Admin"
 
     # Lock the partner's row for the rest of this transaction and re-check the
