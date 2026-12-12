@@ -775,46 +775,6 @@ async def drop_ended_session_device(
         )
 
 
-async def drop_session_devices(membership_id: uuid.UUID, jti: str) -> None:
-    """Remove every device of ONE membership that session ``jti`` registered.
-
-    The sign-out's match on the session (decisions §806): the phone need not
-    name its device for the workspace it signs out of to stop pushing to it.
-    A registration made by another session (another phone of the same
-    person, or this phone signed straight back in) is left alone.
-    Best-effort.
-    """
-    from app.database import control_session_factory
-    from app.models.membership import Membership
-
-    if not jti:
-        return
-    try:
-        async with control_session_factory() as ctrl_db:
-            membership = (
-                await ctrl_db.execute(
-                    select(Membership).where(Membership.id == membership_id).with_for_update()
-                )
-            ).scalar_one_or_none()
-            if membership is None:
-                return
-            tokens = dict(membership.device_tokens or {})
-            kept = {
-                platform: entry
-                for platform, entry in tokens.items()
-                if not (isinstance(entry, dict) and entry.get("jti") == jti)
-            }
-            if kept == tokens:
-                return
-            membership.device_tokens = kept
-            await ctrl_db.commit()
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(
-            "notify_event: dropping a signed-out session's push devices failed err=%s",
-            type(exc).__name__,
-        )
-
-
 async def drop_stale_device_token(membership_id: uuid.UUID, platform: str, token: str) -> None:
     """Remove ``platform``'s stored device id from ONE membership if it is
     still ``token``.

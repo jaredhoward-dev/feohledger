@@ -269,8 +269,7 @@ async def test_a_legacy_entry_without_a_session_is_dropped_at_dispatch(monkeypat
 
 async def test_dropping_an_ended_sessions_device_is_compare_and_swap(realdb, monkeypatch):
     """Only the entry still holding that id AND that session goes: a phone
-    that registered again since (new session or new id) keeps it, and
-    `drop_session_devices` removes exactly the sign-out's own entries."""
+    that registered again since (new session or new id) keeps it."""
     from app.models.membership import Membership
 
     ctrl_mk = realdb.control_sessionmaker()
@@ -293,14 +292,12 @@ async def test_dropping_an_ended_sessions_device_is_compare_and_swap(realdb, mon
     async with ctrl_mk() as s:
         assert set((await s.execute(own)).scalar_one().device_tokens) == {"ios", "android"}
 
-    await nd.drop_session_devices(mid, "jti-old")
+    await nd.drop_ended_session_device(mid, "android", "fid-2", "jti-old")
     async with ctrl_mk() as s:
         m = (await s.execute(own)).scalar_one()
         assert m.device_tokens == {"ios": {"token": "fid-1", "jti": "jti-new"}}
-    await nd.drop_ended_session_device(mid, "ios", "fid-1", "jti-new")
-    async with ctrl_mk() as s:
-        m = (await s.execute(own)).scalar_one()
-        assert m.device_tokens == {}
+        m.device_tokens = {}
+        await s.commit()
 
 
 # ── Adapter selection ────────────────────────────────────────────────────────

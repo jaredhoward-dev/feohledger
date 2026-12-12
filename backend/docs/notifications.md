@@ -721,12 +721,11 @@ body can never refuse a sign-out: missing, malformed or oversized, it is a
 sign-out that names no device. The id travels in the body, as it does on
 `POST`, never in the URL.
 
-**The sign-out also matches on the session** (decisions §806): every entry
-of that membership that the signing-out session registered (its `jti`) is
-removed whatever the body says, so a sign-out with no body, or with a bare
-platform, still takes its own registration and nothing registered by another
-session (`notification_dispatch.drop_session_devices`). The named device
-remains for an entry registered before the session was recorded.
+**A sign-out with no device stops the pushes too, without touching the row**
+(decisions §806): it ends the session, and the dispatcher drops an entry
+whose session has ended instead of sending to it (next paragraph). The named
+device only takes the id off the row now rather than at the member's next
+notice, so a sign-out that names none reads no database at all.
 
 **A registration lives only as long as its session** (decisions §806). The
 dispatcher sends a push only while the session that registered the device is

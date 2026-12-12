@@ -35,6 +35,18 @@ pytestmark = pytest.mark.asyncio
 PHONE = {"token": "fid-this-phone", "platform": "ios"}
 
 
+@pytest.fixture(autouse=True)
+def _ended_sessions_are_not_live(dispatch, monkeypatch):
+    """The dispatcher's session check, as far as a sign-out moves it: every
+    ending blocklists the JTI (decisions §806). Patched after `dispatch`,
+    whose stand-in treats every stamped session as live."""
+
+    async def _live(_user_id, jti):
+        return bool(jti) and not await is_token_blocked(jti)
+
+    monkeypatch.setattr("app.services.session_management.session_is_live", _live)
+
+
 @pytest.fixture
 def signed_in_to_b(realdb, bookkeeper, session_redis, dispatch):
     """``(client, jti)``: the bookkeeper's session in workspace `b`, the
@@ -131,9 +143,9 @@ async def test_another_phone_registered_since_keeps_its_registration(
 async def test_a_platform_alone_still_takes_the_sessions_own_device(
     realdb, bookkeeper, signed_in_to_b, dispatch
 ):
-    """A bare platform names no device, but the registration records the
-    session that made it, so the sign-out takes this session's own and
-    nothing else (decisions §806)."""
+    """A bare platform names no device, so the sign-out removes nothing from
+    the row; the registration records its session, and the dispatcher drops
+    it instead of sending once that session has ended (decisions §806)."""
     user_id, _a, _b = bookkeeper
     client, jti = signed_in_to_b
     async with client as c:
@@ -164,8 +176,9 @@ async def test_nothing_in_the_body_stops_the_sign_out(
 ):
     """The web app sends `{}` and older clients send nothing. A body this
     route cannot read is a sign-out that names no device: the session ends
-    all the same, and the registration this session made goes with it,
-    matched on the session rather than the body (decisions §806)."""
+    all the same, and the workspace stops pushing to the phone because the
+    registration's session has ended (decisions §806), not because the
+    sign-out touched it."""
     user_id, _a, _b = bookkeeper
     client, jti = signed_in_to_b
     async with client as c:
