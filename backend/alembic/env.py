@@ -7,11 +7,16 @@ from sqlalchemy import pool
 from alembic import context
 from app.config import settings
 from app.db_engine import create_async_engine
-from app.migration_timeouts import apply_default_timeouts
+from app.migration_timeouts import apply_default_timeouts, configured_timeouts
 from app.models import Base
 from app.tenant_url import make_tenant_url
 
 config = context.config
+
+# Refuse a malformed FEOH_MIGRATION_LOCK_TIMEOUT / _STATEMENT_TIMEOUT here, before
+# anything connects: the values are written into a `SET`, and only a migration
+# run reads them, so the app's own Settings does not validate them (§795).
+configured_timeouts()
 
 # Support per-tenant migrations via FEOH_MIGRATE_TENANT env var. The tenant URL
 # is built by the app's one builder, which keeps the control URL's query string

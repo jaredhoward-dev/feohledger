@@ -22,7 +22,11 @@ They are plain ``SET`` statements, not ``set_config()``, because squawk's
 that statement before a slow one, and ``scripts/check_migrations.py`` lints the
 SQL the run really sends (``backend/docs/database.md`` § Migration safety
 checks). The values are interpolated into the statement, so they are held to
-Postgres's own duration syntax first. Reasoning: ``docs/decisions.md`` §795.
+Postgres's own duration syntax first, by the migration run itself
+(:func:`configured_timeouts`, the first thing ``alembic/env.py`` does, before it
+connects): a malformed value refuses the run, naming the variable, and leaves
+the API and the Lambda workers, which never read it, booting as before.
+Reasoning: ``docs/decisions.md`` §795.
 """
 
 from __future__ import annotations
@@ -60,14 +64,24 @@ def timeout_statements(*, lock_timeout: str | None, statement_timeout: str | Non
     return out
 
 
-def default_timeout_statements() -> list[str]:
-    """The session's configured defaults, as ``SET`` statements."""
+def configured_timeouts() -> tuple[str, str]:
+    """``(lock_timeout, statement_timeout)`` from settings, validated; a
+    ValueError naming the ``FEOH_`` variable otherwise. ``alembic/env.py`` calls
+    it before connecting, so a bad value refuses the run before any SQL."""
     from app.config import settings
 
-    return timeout_statements(
-        lock_timeout=settings.migration_lock_timeout,
-        statement_timeout=settings.migration_statement_timeout,
+    return (
+        validate_duration(settings.migration_lock_timeout, name="FEOH_MIGRATION_LOCK_TIMEOUT"),
+        validate_duration(
+            settings.migration_statement_timeout, name="FEOH_MIGRATION_STATEMENT_TIMEOUT"
+        ),
     )
+
+
+def default_timeout_statements() -> list[str]:
+    """The session's configured defaults, as ``SET`` statements."""
+    lock_timeout, statement_timeout = configured_timeouts()
+    return timeout_statements(lock_timeout=lock_timeout, statement_timeout=statement_timeout)
 
 
 def apply_default_timeouts(execute: Callable[[str], object]) -> None:

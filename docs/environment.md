@@ -313,7 +313,10 @@ step), opens its one transaction with `SET lock_timeout` and
 
 Both take a Postgres duration: a whole number with an optional unit (`us`,
 `ms`, `s`, `min`, `h`, `d`); a bare number is milliseconds, `0` means no limit.
-Anything else is refused at boot, since the value is written into the `SET`.
+Anything else is refused by the migration run itself, before it connects or
+sends any SQL, with an error naming the variable, since the value is written
+into the `SET`. The API and the Lambda workers never read these two, so a bad
+value does not stop them booting.
 To lengthen one for a single run, set the variable on that run's command
 (`deploy/README.md` § Migrations run under the old code shows the deploy's
 step run once by hand). A revision that always needs longer calls
