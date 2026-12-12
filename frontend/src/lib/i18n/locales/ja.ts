@@ -4046,6 +4046,7 @@ export const messages = {
 	'workflows.builder.webhook.timeout': 'タイムアウト（秒）',
 	'workflows.builder.webhook.url': 'エンドポイント URL',
 	'workflows.list.action.delete': '削除',
+	'workflows.list.action.confirm': '確認',
 	'workflows.list.action.export': 'エクスポート',
 	'workflows.list.action.simulate': 'シミュレーション',
 	'workflows.list.action.versions': 'バージョン',

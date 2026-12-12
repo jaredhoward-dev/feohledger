@@ -4106,6 +4106,7 @@ export const messages = {
 	'workflows.builder.webhook.timeout': 'Tiempo de espera (segundos)',
 	'workflows.builder.webhook.url': 'URL del punto de conexión',
 	'workflows.list.action.delete': 'Eliminar',
+	'workflows.list.action.confirm': 'Confirmar',
 	'workflows.list.action.export': 'Exportar',
 	'workflows.list.action.simulate': 'Simular',
 	'workflows.list.action.versions': 'Versiones',

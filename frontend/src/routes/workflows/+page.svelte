@@ -47,6 +47,10 @@
 
 	let selectedIds = $state<Set<string>>(new Set());
 	let bulkDeleting = $state(false);
+	// Row Delete is the shared two-click confirm (ui-patterns.md § Per-row
+	// actions): the first click arms the row's trash button, the second deletes.
+	let confirmDeleteId = $state<string | null>(null);
+	let deletingId = $state<string | null>(null);
 
 	/**
 	 * RBAC: redirect a non-admin instead of stranding them on this page.
@@ -230,15 +234,33 @@
 	}
 
 	async function handleDelete(wf: WorkflowDefinition) {
-		if (wf.is_default) return;
+		if (wf.is_default || deletingId) return;
+		if (confirmDeleteId !== wf.id) {
+			confirmDeleteId = wf.id;
+			return;
+		}
+		deletingId = wf.id;
 		try {
 			await workflowStore.remove(wf.id);
 			toast(m('workflows.list.deleted'), 'success');
 		} catch (e: unknown) {
 			toast(errorMessage(e, m('workflows.list.deleteFailed')), 'error');
+		} finally {
+			// Armed until the request settles, so the busy button keeps reading
+			// "Confirm" rather than reverting mid-request.
+			deletingId = null;
+			confirmDeleteId = null;
+		}
+	}
+
+	function handleWindowClick(e: MouseEvent) {
+		if (confirmDeleteId && !(e.target as HTMLElement).closest('.row-action')) {
+			confirmDeleteId = null;
 		}
 	}
 </script>
+
+<svelte:window onclick={handleWindowClick} />
 
 <PageHeader title={m('workflows.list.title')}>
 	{#snippet actions()}
@@ -350,7 +372,25 @@
 						<RowAction onclick={() => (simulateFor = wf)}>{m('workflows.list.action.simulate')}</RowAction>
 						<RowAction onclick={() => exportWorkflowToFile(wf.id, wf.name)}>{m('workflows.list.action.export')}</RowAction>
 						{#if !wf.is_default}
-							<RowAction variant="danger" onclick={() => handleDelete(wf)} ariaLabel={m('common.rowActionAria', { action: m('workflows.list.action.delete'), name: wf.name })} trash>{m('workflows.list.action.delete')}</RowAction>
+							<RowAction
+								variant="danger"
+								trash
+								armed={confirmDeleteId === wf.id}
+								busy={deletingId === wf.id}
+								disabled={deletingId !== null && deletingId !== wf.id}
+								ariaLabel={m('common.rowActionAria', {
+									action:
+										confirmDeleteId === wf.id
+											? m('workflows.list.action.confirm')
+											: m('workflows.list.action.delete'),
+									name: wf.name
+								})}
+								onclick={() => handleDelete(wf)}
+							>
+								{confirmDeleteId === wf.id
+									? m('workflows.list.action.confirm')
+									: m('workflows.list.action.delete')}
+							</RowAction>
 						{/if}
 					</td>
 				</tr>
