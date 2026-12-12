@@ -1039,14 +1039,13 @@ class AppLocalizationsDe extends AppLocalizations {
   String get invoiceStatusRejected => 'Abgelehnt';
 
   @override
-  String get invoiceStatusSendingToErp =>
-      'Wird an das Buchhaltungssystem gesendet';
+  String get invoiceStatusSendingToErp => 'Übertragung an Buchhaltung';
 
   @override
-  String get invoiceStatusSentToErp => 'An das Buchhaltungssystem gesendet';
+  String get invoiceStatusSentToErp => 'An Buchhaltung gesendet';
 
   @override
-  String get invoiceStatusPostedInErp => 'Im Buchhaltungssystem gebucht';
+  String get invoiceStatusPostedInErp => 'In Buchhaltung gebucht';
 
   @override
   String get invoiceStatusPaymentScheduled => 'Zahlung geplant';

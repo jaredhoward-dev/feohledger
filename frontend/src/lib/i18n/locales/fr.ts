@@ -695,7 +695,7 @@ export const messages = {
 	'invoices.status.rejected': 'Rejetée',
 	'invoices.status.sendingToErp': "Envoi vers le système comptable",
 	'invoices.status.sentToErp': "Envoyée au système comptable",
-	'invoices.status.postedInErp': "Comptabilisée dans le système comptable",
+	'invoices.status.postedInErp': "Comptabilisée",
 	'invoices.status.paymentScheduled': 'Paiement planifié',
 	'invoices.status.paid': 'Payée',
 	'invoices.status.done': 'Terminée',

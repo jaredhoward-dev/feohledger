@@ -243,7 +243,7 @@
   "invoiceStatusRejected": "Rejetée",
   "invoiceStatusSendingToErp": "Envoi vers le système comptable",
   "invoiceStatusSentToErp": "Envoyée au système comptable",
-  "invoiceStatusPostedInErp": "Comptabilisée dans le système comptable",
+  "invoiceStatusPostedInErp": "Comptabilisée",
   "invoiceStatusPaymentScheduled": "Paiement planifié",
   "invoiceStatusPaid": "Payée",
   "invoiceStatusDone": "Terminée",

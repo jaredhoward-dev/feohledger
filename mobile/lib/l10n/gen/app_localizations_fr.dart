@@ -1055,8 +1055,7 @@ class AppLocalizationsFr extends AppLocalizations {
   String get invoiceStatusSentToErp => 'Envoyée au système comptable';
 
   @override
-  String get invoiceStatusPostedInErp =>
-      'Comptabilisée dans le système comptable';
+  String get invoiceStatusPostedInErp => 'Comptabilisée';
 
   @override
   String get invoiceStatusPaymentScheduled => 'Paiement planifié';
