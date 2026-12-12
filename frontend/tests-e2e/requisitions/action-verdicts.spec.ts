@@ -95,11 +95,11 @@ function row(page: Page, number: string) {
 const CONTROLS = [
 	/^Submit$/,
 	/^Approve$/,
-	/^Reject$/,
+	/^Reject for REQ-/,
 	/^Convert to PO$/,
 	/^Reopen/,
 	/^Cancel$/,
-	// Delete names its row ("Delete for REQ-…"), the /experiments arrangement.
+	// Reject and Delete name their row ("Delete for REQ-…", §789).
 	/^Delete for REQ-/
 ] as const;
 
@@ -157,7 +157,7 @@ test.describe('/requisitions — controls follow the server verdict', () => {
 		expect(noteBox && btnBox && noteBox.y + noteBox.height <= btnBox.y + 1).toBe(true);
 
 		// The rest of the row is unaffected.
-		await expect(r.getByRole('button', { name: /^Reject$/ })).toBeEnabled();
+		await expect(r.getByRole('button', { name: /^Reject for REQ-/ })).toBeEnabled();
 	});
 
 	test('a status or role refusal hides the control rather than explaining it', async ({ page }) => {
