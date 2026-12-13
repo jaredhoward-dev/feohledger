@@ -47,7 +47,7 @@ def test_blank_and_missing_mean_not_set():
     "field,value",
     [
         ("country_code", "UK"),  # not ISO: the UK is GB
-            ("country_code", "EL"),  # a VAT prefix, not a country (Greece is GR)
+        ("country_code", "EL"),  # a VAT prefix, not a country (Greece is GR)
         ("country_code", "USA"),
         ("country_code", "ZZ"),
         ("country_code", 44),
