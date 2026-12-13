@@ -439,7 +439,10 @@ async def test_the_invoice_list_held_by_a_person_is_exactly_the_invoices_their_r
         await s.commit()
 
     assert (await _holds(realdb, uid))["open_invoices"] == len(held)
-    assert await segregation_holds.open_invoice_ids(realdb.info("a").db_name, uid) == held
+    assert (
+        await segregation_holds.open_record_ids(realdb.info("a").db_name, uid, "open_invoices")
+        == held
+    )
     async with realdb.client(key="a", role="admin") as c:
         listed = await c.get("/api/invoices", params={"held_by": str(uid), "page_size": 100})
         counts = await c.get("/api/invoices/counts", params={"held_by": str(uid)})
@@ -456,6 +459,83 @@ async def test_the_invoice_list_held_by_a_person_is_exactly_the_invoices_their_r
     # remove people can ask it.
     async with realdb.client(key="a", role="ap_manager") as c:
         for route in ("/api/invoices", "/api/invoices/counts", "/api/invoices/ids"):
+            answer = await c.get(route, params={"held_by": str(uid)})
+            assert answer.status_code == 403, (route, answer.text)
+
+
+async def _flag_row(realdb, key: str, uid, status: str) -> uuid.UUID:
+    async with realdb.sessionmaker(key)() as s:
+        row = APException(
+            exception_type="fraud_flag",
+            status=status,
+            raised_by_user_id=uid,
+            organization_id=realdb.info(key).org_id,
+            entity_id=await _entity(s),
+        )
+        s.add(row)
+        await s.commit()
+        return row.id
+
+
+async def _run_row(realdb, key: str, uid, status: str) -> uuid.UUID:
+    async with realdb.sessionmaker(key)() as s:
+        run = PaymentRun(
+            organization_id=realdb.info(key).org_id,
+            status=status,
+            total_amount=AMOUNT,
+            initiated_by=uid,
+            requires_cfo_approval=False,
+        )
+        s.add(run)
+        await s.commit()
+        return run.id
+
+
+@pytest.mark.parametrize(
+    ("kind", "make", "open_statuses", "closed_status", "routes"),
+    [
+        (
+            "open_exceptions",
+            _flag_row,
+            ("open", "escalated"),
+            "resolved",
+            ("/api/exceptions", "/api/exceptions/ids", "/api/exceptions/summary"),
+        ),
+        (
+            "open_payment_runs",
+            _run_row,
+            ("draft", "partial"),
+            "completed",
+            ("/api/payments/runs/",),
+        ),
+    ],
+)
+async def test_each_listable_kind_lists_exactly_the_records_its_count_counted(
+    realdb, pat, kind, make, open_statuses, closed_status, routes
+):
+    uid = pat["user_id"]
+    held = {await make(realdb, "a", uid, status) for status in open_statuses}
+    await make(realdb, "a", uid, closed_status)
+    await make(realdb, "a", uuid.uuid4(), open_statuses[0])
+    await make(realdb, "b", uid, open_statuses[0])
+
+    assert (await _holds(realdb, uid))[kind] == len(held)
+    assert await segregation_holds.open_record_ids(realdb.info("a").db_name, uid, kind) == held
+    async with realdb.client(key="a", role="admin") as c:
+        for route in routes:
+            answer = await c.get(route, params={"held_by": str(uid), "page_size": 100})
+            assert answer.status_code == 200, (route, answer.text)
+            body = answer.json()
+            if route.endswith("/summary"):
+                tallied = sum(body[k] for k in ("open", "escalated", "resolved", "dismissed"))
+                assert tallied == len(held), body
+            elif route.endswith("/ids"):
+                assert {uuid.UUID(i) for i in body["ids"]} == held
+            else:
+                assert {uuid.UUID(i["id"]) for i in body["items"]} == held
+                assert body["total"] == len(held)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        for route in routes:
             answer = await c.get(route, params={"held_by": str(uid)})
             assert answer.status_code == 403, (route, answer.text)
 

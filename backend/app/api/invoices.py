@@ -24,10 +24,10 @@ from app.api.deps import (
     ROLE_CFO,
     get_current_user,
     get_org_id,
-    holds_any_permission,
     require_roles,
 )
 from app.api.file_proxy import serve_owned_file
+from app.api.held_by import held_by_ids
 from app.api.invoice_entry import (
     ENTRY_BULK_STATUS_SOURCES,
     ENTRY_BULK_STATUS_TARGETS,
@@ -56,12 +56,11 @@ from app.api.pagination import (
     PaginationParams,
     pagination_params,
 )
-from app.api.permissions import PERM_INVOICE_APPROVE, PERM_USER_MANAGE, effective_permissions
+from app.api.permissions import PERM_INVOICE_APPROVE, effective_permissions
 from app.api.refusals import (
     coded_refusal,
     invoice_currency,
     refuse_due_before_invoice_date,
-    role_not_permitted,
 )
 from app.api.sorting import SortParams, resolve_order_by, sort_params
 from app.database import get_control_db
@@ -386,21 +385,10 @@ async def _held_by_ids(
     held_by: uuid.UUID | None, user: User, org: Organization
 ) -> set[uuid.UUID] | None:
     """``?held_by=<user id>``: the open invoices that hold that person's
-    delete or erasure (``segregation_holds.open_invoice_ids``, the same pass
-    that counts them), or ``None`` when the caller did not ask.
+    delete or erasure (``api/held_by``, decisions §819)."""
+    from app.services.segregation_holds import KIND_OPEN_INVOICES
 
-    The "show these" link of a refused removal (``docs/decisions.md`` §819),
-    so it is answered to whoever may remove people (``user.manage``) and to
-    no one else: who an invoice rests on is the removal's question, not the
-    list's. Only this workspace's database is read, so an id from another
-    workspace lists nothing."""
-    if held_by is None:
-        return None
-    if not holds_any_permission(user, (PERM_USER_MANAGE,)):
-        raise HTTPException(status_code=403, detail=role_not_permitted())
-    from app.services.segregation_holds import open_invoice_ids
-
-    return await open_invoice_ids(org.db_name, held_by)
+    return await held_by_ids(held_by, KIND_OPEN_INVOICES, user, org)
 
 
 def _narrowed(only_ids: list[uuid.UUID] | None, held: set[uuid.UUID] | None):

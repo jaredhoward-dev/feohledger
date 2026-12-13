@@ -13,7 +13,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import case, exists, func, literal, not_, or_, select, true
+from sqlalchemy import case, exists, false, func, literal, not_, or_, select, true
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +27,7 @@ from app.api.deps import (
     require_permission,
     require_roles,
 )
+from app.api.held_by import held_by_ids
 from app.api.money_filters import snap_lower_bound, snap_upper_bound
 from app.api.pagination import (
     DEFAULT_PAGE_SIZE,
@@ -196,6 +197,7 @@ from app.services.provider_credentials import (
     settings_with_secrets,
     strip_secrets,
 )
+from app.services.segregation_holds import KIND_OPEN_PAYMENT_RUNS
 from app.services.webhook_unseal_budget import record_unverified_unseal, unseal_budget_open
 from app.services.workflow_engine import (
     PAYMENT_VOID_ACTION,
@@ -4285,6 +4287,9 @@ async def list_payment_runs(
     # Only draft runs that need a CFO's sign-off and do not have it yet — the
     # dashboard and /cfo "awaiting the CFO" count reads `total` off this.
     awaiting_cfo: bool = False,
+    # The unfinished runs holding that person's delete or erasure
+    # (`api/held_by`, decisions §819): `user.manage` only.
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
     # The Runs tab a `payment.execute` holder needs to REACH a draft run's
     # RunDetailModal (where the Execute button lives). Exact match: default
@@ -4308,6 +4313,9 @@ async def list_payment_runs(
             PaymentRun.requires_cfo_approval.is_(True),
             PaymentRun.cfo_approved_at.is_(None),
         )
+    held = await held_by_ids(held_by, KIND_OPEN_PAYMENT_RUNS, user, org)
+    if held is not None:
+        query = query.where(PaymentRun.id.in_(held)) if held else query.where(false())
 
     count_query = select(func.count()).select_from(query.subquery())
     total = (await db.execute(count_query)).scalar() or 0

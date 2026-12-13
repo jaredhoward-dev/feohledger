@@ -390,3 +390,37 @@ async def test_an_intake_holds_its_requester_until_the_requisition_takes_over(
     async with realdb.client(key="a", role="admin") as c:
         assert (await c.post(f"/api/requisitions/{requisition_id}/approve")).status_code == 200
     assert await _holds(realdb, uid) == {}
+
+
+async def test_the_template_list_held_by_a_person_is_exactly_the_templates_counted(
+    realdb, pat, tidy
+):
+    """The refusal's "show these" link (decisions §819): the list, its summary
+    and the count read one set."""
+    uid = pat["user_id"]
+    held = {
+        await _template(realdb, tidy, created_by_user_id=uid),
+        await _template(realdb, tidy, created_by_user_id=uid, status=STATUS_PAUSED),
+    }
+    # Ended, or someone else's: not listed.
+    await _template(realdb, tidy, created_by_user_id=uid, status=STATUS_ENDED)
+    await _template(realdb, tidy, created_by_user_id=uuid.uuid4())
+
+    assert (await _holds(realdb, uid))["recurring_templates"] == len(held)
+    assert (
+        await segregation_holds.open_record_ids(
+            realdb.info("a").db_name, uid, "recurring_templates"
+        )
+        == held
+    )
+    async with realdb.client(key="a", role="admin") as c:
+        listed = await c.get("/api/recurring", params={"held_by": str(uid), "page_size": 100})
+        summary = await c.get("/api/recurring/summary", params={"held_by": str(uid)})
+    assert listed.status_code == 200, listed.text
+    assert {uuid.UUID(t["id"]) for t in listed.json()["items"]} == held
+    assert listed.json()["total"] == len(held)
+    assert summary.json()["total"] == len(held)
+    async with realdb.client(key="a", role="ap_manager") as c:
+        for route in ("/api/recurring", "/api/recurring/summary"):
+            answer = await c.get(route, params={"held_by": str(uid)})
+            assert answer.status_code == 403, (route, answer.text)
