@@ -44008,10 +44008,14 @@ failure branch:
   the client with an error. Then the re-lock finds the invoice off
   `sending_to_erp` and the claim reads as lost, but the committed row already
   records this push. When the committed `erp_reference` is this attempt's
-  reference in any form (an id, a number, `UNKNOWN`), or, with no instance,
-  the invoice row carries this bill's id at `sent_to_erp` / `posted_in_erp` /
-  `done` (`_already_landed`), nothing is written: no orphan number or
-  outcome-unknown flag on a completed instance, no exception, no audit row.
+  id or number, or, with no instance, the invoice row carries this bill's id
+  at `sent_to_erp` / `posted_in_erp` / `done` (`_already_landed`), nothing is
+  written: no orphan number on a completed instance, no exception, no audit
+  row. A success that named no bill (`UNKNOWN`) never counts as recorded:
+  that reference says nothing of which bill, so a committed `UNKNOWN`
+  (another writer's as easily as this push's) would hide a possible second
+  bill. It falls through to the lost-claim recorder below and is flagged,
+  at the cost of a flag on a push that did land, which a person clears.
 - **Lost meanwhile:** `_record_post_after_lost_claim`, the recorder for a
   success posted after a lost claim, since that is what it was, with an
   instance or without. The bill is merged as the orphan (a number alone as
@@ -44095,7 +44099,9 @@ lost the same way merges the number and opens the exception naming it; with
 no instance, the sweep failing the push between the rollback and the re-lock
 leaves the bill on the invoice row with the audit row and the exception; a
 number-only success whose commit landed and then raised ends `done` with
-nothing more written; a standing confirmation of another bill is withdrawn,
+nothing more written, and so does a push with no instance whose commit
+landed with the bill id on the row; an unnamed (`UNKNOWN`) success whose
+commit landed is still flagged, with the audit row and the exception; a standing confirmation of another bill is withdrawn,
 with its row, on an unwound last attempt, and the retry is handed the orphan
 alone; the no-instance failure restores the bill's link with its id; the
 failure's error names the raise's type, never its text. The retry and

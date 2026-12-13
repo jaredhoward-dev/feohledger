@@ -2122,8 +2122,10 @@ reasoning).
   with no instance put on an invoice row that holds none, an
   `invoice.erp_posted_after_lost_claim` row and the payment-blocking
   exception, no transition or counter), unless the committed row already
-  records this attempt's reference, which means the commit landed and only its
-  answer was lost: then nothing is written. Tests:
+  records this attempt's bill id or number, which means the commit landed and
+  only its answer was lost: then nothing is written. An `UNKNOWN` reference
+  never counts as recorded, so a success that named no bill is always
+  flagged. Tests:
   `tests/test_erp_auto_send_sweep.py` (§815 section).
 - **A hand-off that raises lands at `failed`.** When `dispatch_erp` raises after
   the `sending_to_erp` commit (an SQS send), `start_erp_send` moves the invoice
