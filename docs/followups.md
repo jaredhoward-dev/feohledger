@@ -361,22 +361,6 @@ nobody re-reads outlives the thing it describes.
 
 ## (c) Feature work — sized and unstarted
 
-### Surfaced by the #873 round 4 money-path review (2026-12-13, decisions §816)
-
-- [ ] **(c) A post-commit job queued before its session began a
-      transaction survives that session's rollback.**
-      `services/post_commit.queue_post_commit` appends to `session.info`, and
-      `_on_after_rollback` drops queued jobs only when a rollback event fires;
-      on a session with no transaction begun yet, `rollback()` fires none, so
-      the job stays queued and runs at that session's next commit. Every
-      caller today queues after a write or read has begun the transaction, so
-      it is not known to be reachable (found while pinning `uncommitted_work`
-      in `tests/test_post_commit_dispatch.py`). **Durable fix:** have
-      `queue_post_commit` refuse (or begin the transaction) when
-      `session.in_transaction()` is false, with a test. **Trigger:** the next
-      change to `post_commit`, or any job seen running for a decision that
-      rolled back.
-
 ### Surfaced by the round of 2026-12-12 (PR #869)
 
 - [ ] **(c) Counsel: confirm the basis for withholding AP's fraud-control
