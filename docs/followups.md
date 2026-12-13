@@ -451,15 +451,16 @@ nobody re-reads outlives the thing it describes.
 
 ### Surfaced by multi-workspace membership, phases 4 and 5 (2026-12-10, #614, PR #864, decisions §717–§752)
 
-- [ ] **(c) A refused delete or erasure counts the open records but does
-      not list them.** The refusal names each kind with its count (§754,
-      §766), so an admin knows *why* but has to hunt for *which*: a
-      rejected invoice the person entered, for instance, counts as open
-      until it is deleted, and no list starts from the person. Deactivating
-      still works, so nobody is stuck. **Durable fix:** per kind, a "show
-      these" link into the existing list page, filtered to the records in
-      this workspace that name the person (their own workspace's records,
-      so nothing leaks). **Trigger:** the first admin who asks which
+- [ ] **(c) A refused delete or erasure links only its invoices.** Its
+      `open_invoices` count links to `/invoices?held_by=<user id>`, exactly
+      the invoices counted (§819); the other ten kinds (receiving, payment
+      holds, approvals, workflows, runs, expenses, requisitions, vendor
+      reviews, recurring templates, intake) still state a count with no
+      list, so an admin hunts for those. **Durable fix:** per kind, the
+      same shape: `segregation_holds` keeps the ids its pass counted, the
+      kind's list endpoint takes `held_by` (`user.manage` only, this
+      workspace's database only) and `codedRefusals.OPEN_RECORD_LISTS`
+      gains the row. **Trigger:** the first admin who asks which non-invoice
       records hold a removal, or the next pass over the users panel.
 
 - [ ] **(c) "Email me my workspaces" cannot be sent from the phone.**

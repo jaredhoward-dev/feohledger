@@ -437,7 +437,10 @@ other removal of an admin has, §293). Each is asked of this workspace alone.
 An erasure of a `user` is **deferred** (`409 erasure_open_records`) while a
 record that is still open in this workspace rests on the person's account id
 (`services/segregation_holds`, decisions §754). `params.holds` is
-`{kind: count}`; no record and no other person is named:
+`{kind: count}`; no record and no other person is named. The admin page's
+deferred row links the `open_invoices` kind to `/invoices?held_by=<user id>`,
+the invoices that count counted, in this workspace only (`GET /api/invoices`
+`held_by`, `user.manage` only; decisions §819):
 
 | `kind` | Counts | How it is cleared |
 |---|---|---|
