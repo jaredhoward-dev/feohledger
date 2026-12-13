@@ -2496,9 +2496,10 @@ describe('the invoice bulk-status endpoint’s own skips (`api/invoices.bulk_sta
 		const codes = [...source.matchAll(/^INVOICE_[A-Z_]+ = "(invoice_[a-z_]+)"/gm)].map(
 			(x) => x[1]
 		);
-		// Five bulk-status skips, plus the delete door's claim (decisions §577)
-		// and its ERP-reversal and PEPPOL refusals (§580).
-		expect(codes).toHaveLength(8);
+		// Five bulk-status skips, plus the delete door's claim (decisions §577),
+		// its ERP-reversal and PEPPOL refusals (§580) and its open-exception
+		// refusal (§810).
+		expect(codes).toHaveLength(9);
 		for (const code of codes) {
 			expect(CODED_REFUSAL_CODES, `no sentence for "${code}"`).toContain(code);
 		}
