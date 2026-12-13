@@ -425,7 +425,7 @@ export function openRecordParts(holds: unknown, t: Translate): string[] {
 }
 
 /** The kinds a list page can show for one person, and its label: the
- *  refusal's "show these" link (decisions §819). The page's filter is
+ *  refusal's "show these" link (decisions §819, §820). The page's filter is
  *  resolved by the same server pass that counted the kind, so the list is
  *  exactly the records counted. A kind not here is stated, not linked. */
 const OPEN_RECORD_LISTS: Partial<
@@ -443,7 +443,10 @@ const OPEN_RECORD_LISTS: Partial<
 		query: { tab: 'runs' },
 		label: 'refusal.openRecords.showPaymentRuns'
 	},
-	recurring_templates: { path: '/recurring', label: 'refusal.openRecords.showRecurringTemplates' }
+	workflow_approver: { path: '/workflows', label: 'refusal.openRecords.showWorkflows' },
+	open_requisitions: { path: '/requisitions', label: 'refusal.openRecords.showRequisitions' },
+	recurring_templates: { path: '/recurring', label: 'refusal.openRecords.showRecurringTemplates' },
+	open_intake_requests: { path: '/intake', label: 'refusal.openRecords.showIntakeRequests' }
 };
 
 /** "Show these" links for the kinds in `holds` that a list page can show,

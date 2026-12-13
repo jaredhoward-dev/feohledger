@@ -15,6 +15,8 @@ export interface IntakeListParams {
 	status?: string;
 	type?: string;
 	search?: string;
+	/** The intake requests holding this person's delete or erasure (decisions §820). */
+	held_by?: string;
 	page?: number;
 	page_size?: number;
 }
@@ -24,6 +26,7 @@ export function listIntake(params: IntakeListParams = {}): Promise<IntakeListRes
 	if (params.status) qs.set('status', params.status);
 	if (params.type) qs.set('type', params.type);
 	if (params.search) qs.set('search', params.search);
+	if (params.held_by) qs.set('held_by', params.held_by);
 	qs.set('page', String(params.page ?? 1));
 	qs.set('page_size', String(params.page_size ?? 20));
 	return api.get<IntakeListResponse>(`/api/intake?${qs}`);
@@ -33,12 +36,13 @@ export function listIntake(params: IntakeListParams = {}): Promise<IntakeListRes
 // as `listIntake`, so `openCount` / `reviewCount` stop describing only the
 // loaded page.
 export function getIntakeSummary(
-	params: Pick<IntakeListParams, 'status' | 'type' | 'search'> = {}
+	params: Pick<IntakeListParams, 'status' | 'type' | 'search' | 'held_by'> = {}
 ): Promise<IntakeSummary> {
 	const qs = new URLSearchParams();
 	if (params.status) qs.set('status', params.status);
 	if (params.type) qs.set('type', params.type);
 	if (params.search) qs.set('search', params.search);
+	if (params.held_by) qs.set('held_by', params.held_by);
 	const suffix = qs.toString() ? `?${qs}` : '';
 	return api.get<IntakeSummary>(`/api/intake/summary${suffix}`);
 }

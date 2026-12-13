@@ -2229,7 +2229,7 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 	});
 
-	it('links the kinds a list can show to that list, filtered to the person (decisions §819)', () => {
+	it('links the kinds a list can show to that list, filtered to the person (decisions §819, §820)', () => {
 		const uid = '7d4c2e1a-0000-4000-8000-000000000001';
 		const every = Object.fromEntries(OPEN_RECORD_KINDS.map((kind, i) => [kind, i + 1]));
 		for (const [locale, messages] of LOCALES) {
@@ -2238,14 +2238,20 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 			expect(links.map((l) => l.kind), locale).toEqual([
 				'open_invoices',
 				'open_exceptions',
+				'workflow_approver',
 				'open_payment_runs',
-				'recurring_templates'
+				'open_requisitions',
+				'recurring_templates',
+				'open_intake_requests'
 			]);
 			expect(links.map((l) => l.href)).toEqual([
 				`/invoices?held_by=${uid}`,
 				`/exceptions?status=all&held_by=${uid}`,
+				`/workflows?held_by=${uid}`,
 				`/payments?tab=runs&held_by=${uid}`,
-				`/recurring?held_by=${uid}`
+				`/requisitions?held_by=${uid}`,
+				`/recurring?held_by=${uid}`,
+				`/intake?held_by=${uid}`
 			]);
 			for (const link of links) {
 				expect(link.label, locale).toBeTruthy();
@@ -2257,6 +2263,25 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		expect(openRecordLinks({ open_expenses: 2 }, uid, t)).toEqual([]);
 		expect(openRecordLinks({ open_invoices: 0 }, uid, t)).toEqual([]);
 		expect(openRecordLinks(every, '', t)).toEqual([]);
+	});
+
+	it('links exactly the kinds the server can list (segregation_holds.LISTABLE_KINDS)', () => {
+		// A kind linked here that the server cannot resolve would 500 its list;
+		// one the server lists but this client does not link is a count the
+		// admin cannot open.
+		const source = backendSource('services/segregation_holds.py');
+		const block = source.slice(source.indexOf('LISTABLE_KINDS = {'));
+		const constants = [...block.slice(0, block.indexOf('}')).matchAll(/(KIND_[A-Z_]+):/g)].map(
+			(x) => x[1]
+		);
+		const server = constants
+			.map((name) => source.match(new RegExp(`^${name} = "([a-z_]+)"`, 'm'))?.[1])
+			.sort();
+		const uid = '7d4c2e1a-0000-4000-8000-000000000001';
+		const every = Object.fromEntries(OPEN_RECORD_KINDS.map((kind) => [kind, 1]));
+		const t = translator(LOCALES[0][1] as Record<string, string>, LOCALES[0][0]);
+		expect(server.length).toBeGreaterThan(0);
+		expect(openRecordLinks(every, uid, t).map((l) => l.kind).sort()).toEqual(server);
 	});
 
 	it('states every portal-login refusal the backend defines, in every shipped locale', () => {

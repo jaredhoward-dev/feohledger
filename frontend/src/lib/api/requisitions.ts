@@ -14,6 +14,8 @@ import type {
 export interface RequisitionListParams {
 	status?: string;
 	search?: string;
+	/** The requisitions holding this person's delete or erasure (decisions §820). */
+	held_by?: string;
 	page?: number;
 	page_size?: number;
 }
@@ -24,6 +26,7 @@ export function listRequisitions(
 	const qs = new URLSearchParams();
 	if (params.status) qs.set('status', params.status);
 	if (params.search) qs.set('search', params.search);
+	if (params.held_by) qs.set('held_by', params.held_by);
 	qs.set('page', String(params.page ?? 1));
 	qs.set('page_size', String(params.page_size ?? 20));
 	return api.get<RequisitionListResponse>(`/api/requisitions?${qs}`);
@@ -33,11 +36,12 @@ export function listRequisitions(
 // SAME status/search filters as `listRequisitions`, so the `pendingCount` /
 // `periodTotal` KPIs can't describe only the loaded page.
 export function getRequisitionSummary(
-	params: Pick<RequisitionListParams, 'status' | 'search'> = {}
+	params: Pick<RequisitionListParams, 'status' | 'search' | 'held_by'> = {}
 ): Promise<RequisitionSummary> {
 	const qs = new URLSearchParams();
 	if (params.status) qs.set('status', params.status);
 	if (params.search) qs.set('search', params.search);
+	if (params.held_by) qs.set('held_by', params.held_by);
 	const suffix = qs.toString() ? `?${qs}` : '';
 	return api.get<RequisitionSummary>(`/api/requisitions/summary${suffix}`);
 }
