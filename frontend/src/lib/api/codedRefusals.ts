@@ -603,6 +603,17 @@ const BUILDERS: Record<string, Builder> = {
 	// unfinished, or the invoice went out over PEPPOL (decisions §580).
 	invoice_delete_erp_reversal_pending: fixed('refusal.erpReversalBlocksDelete'),
 	invoice_delete_peppol_transmitted: fixed('refusal.peppolBlocksDelete'),
+	// `DELETE /api/invoices/{id}` — an open or escalated payment-blocking
+	// exception would be cascaded away with the invoice (decisions §810).
+	// `params.exception_type` names it; a missing one falls back to the server.
+	invoice_delete_open_exception: (p, t) => {
+		const type = str(p, 'exception_type');
+		if (type === null) return null;
+		const key = exceptionTypeLabelKey(type);
+		return t('refusal.openExceptionBlocksDelete', {
+			type: key ? t(key) : exceptionTypeFallback(type)
+		});
+	},
 	// The state machine's own 409s (`services/workflow_engine.py`), reached
 	// through every door that transitions an invoice and through a
 	// `POST /bulk/status` row's skip. `params.status` / `params.target` are

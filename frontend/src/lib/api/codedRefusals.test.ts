@@ -1379,6 +1379,31 @@ describe('deleting an invoice with an unfinished ERP reversal or a PEPPOL transm
 	});
 });
 
+describe('deleting an invoice with an open payment-blocking exception (decisions §810)', () => {
+	const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
+
+	it('names the exception type in all six locales', () => {
+		for (const [loc, catalogue] of Object.entries(locales)) {
+			const t = translator(catalogue as typeof en, loc);
+			const cat = catalogue as Record<string, string>;
+			expect(cat['refusal.openExceptionBlocksDelete']).toContain('{type}');
+			const text = codedRefusalText(
+				'invoice_delete_open_exception',
+				{ exception_type: 'payment_reconciliation' },
+				t
+			);
+			expect(text).toBeTruthy();
+			expect(text).not.toContain('{type}');
+			expect(text).not.toContain('payment_reconciliation');
+		}
+	});
+
+	it('falls back to the server sentence without a type', () => {
+		const t = translator(en, 'en');
+		expect(codedRefusalText('invoice_delete_open_exception', {}, t)).toBeNull();
+	});
+});
+
 describe('Partner Admin and the link code (decisions §574)', () => {
 	const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
 

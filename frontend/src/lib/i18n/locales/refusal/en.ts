@@ -86,6 +86,7 @@ export const enRefusal = {
 	'refusal.cardBlocksDelete': "A virtual card has been issued to pay this invoice. Cancel the card before deleting the invoice.",
 	'refusal.erpReversalBlocksDelete': "A payment on this invoice is still being reversed in the accounting system, or its discount credit is still being booked there. Wait for the accounting system sync to finish it, or resolve the accounting system exception on this invoice, before deleting the invoice.",
 	'refusal.peppolBlocksDelete': "This invoice has been sent over PEPPOL, and the receiver may hold it. Issue a credit note to cancel it; the invoice and its transmission record can't be deleted.",
+	'refusal.openExceptionBlocksDelete': "An open {type} exception blocks payment of this invoice. Resolve or dismiss it before deleting the invoice.",
 	'refusal.paymentRunSegregation': "Segregation of duties: the user who created this payment run cannot also approve or execute it. A different user must.",
 	'refusal.paymentRunAwaitingCfo': "This run exceeds the organization's CFO-approval threshold and is awaiting sign-off from a user with the CFO role.",
 	'refusal.paymentCfoRequired': "This payment is above your organization's CFO sign-off threshold. Book it through a payment run for CFO approval, or ask a CFO to create it.",

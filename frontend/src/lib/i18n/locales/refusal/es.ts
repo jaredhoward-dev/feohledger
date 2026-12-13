@@ -89,6 +89,7 @@ export const messages = {
 	'refusal.cardBlocksDelete': "Se ha emitido una tarjeta virtual para pagar esta factura. Cancele la tarjeta antes de eliminar la factura.",
 	'refusal.erpReversalBlocksDelete': "Un pago de esta factura aún se está revirtiendo en el sistema contable, o su nota de crédito por descuento aún se está registrando allí. Espere a que la sincronización con el sistema contable lo termine, o resuelva la excepción del sistema contable de esta factura, antes de eliminar la factura.",
 	'refusal.peppolBlocksDelete': "Esta factura se envió por PEPPOL y es posible que el receptor la tenga. Emita una nota de crédito para anularla; la factura y su registro de transmisión no se pueden eliminar.",
+	'refusal.openExceptionBlocksDelete': "Una excepción abierta ({type}) bloquea el pago de esta factura. Resuélvala o descártela antes de eliminar la factura.",
 	'refusal.paymentRunSegregation': "Segregación de funciones: el usuario que creó esta remesa de pagos no puede también aprobarla ni ejecutarla. Debe hacerlo otro usuario.",
 	'refusal.paymentRunAwaitingCfo': "Esta remesa supera el umbral de aprobación del CFO de la organización y espera la aprobación de un usuario con el rol de CFO.",
 	'refusal.paymentCfoRequired': "Este pago supera el umbral de aprobación del CFO de su organización. Regístrelo mediante una remesa de pagos para que lo apruebe el CFO, o pida a un CFO que lo cree.",
