@@ -553,6 +553,7 @@ export const messages = {
 	'refusal.portalUserErased': "このポータルログインはプライバシー請求により消去されたため、再有効化できません。",
 	'refusal.portalUserReactivateUnavailable': "現在ログインを再有効化できません。何も変更されていません。もう一度お試しください。",
 	'refusal.openRecords.openInvoices': "{n, plural, other {本人が入力・変更・承認した未払いの請求書 # 件}}",
+	'refusal.openRecords.showInvoices': 'これらの請求書を表示',
 	'refusal.openRecords.openReceiving': "{n, plural, other {本人が入荷または検査を記録した未払いの請求書 # 件}}",
 	'refusal.openRecords.openExceptions': "{n, plural, other {本人の操作で発生した未解決の支払保留 # 件}}",
 	'refusal.openRecords.openApprovals': "{n, plural, other {本人の対応を待っている請求書または承認ステップ # 件}}",

@@ -553,6 +553,7 @@ export const messages = {
 	'refusal.portalUserErased': "Este acceso al portal se borró por una solicitud de privacidad y no se puede reactivar.",
 	'refusal.portalUserReactivateUnavailable': "No se pudo reactivar el acceso en este momento. No se cambió nada; inténtelo de nuevo.",
 	'refusal.openRecords.openInvoices': "{n, plural, one {# factura impagada que registró, modificó o aprobó} other {# facturas impagadas que registró, modificó o aprobó}}",
+	'refusal.openRecords.showInvoices': 'Ver estas facturas',
 	'refusal.openRecords.openReceiving': "{n, plural, one {# factura impagada cuya recepción o inspección registró} other {# facturas impagadas cuya recepción o inspección registró}}",
 	'refusal.openRecords.openExceptions': "{n, plural, one {# retención de pago abierta que originó su acción} other {# retenciones de pago abiertas que originaron sus acciones}}",
 	'refusal.openRecords.openApprovals': "{n, plural, one {# factura o paso de aprobación pendiente de su decisión} other {# facturas o pasos de aprobación pendientes de su decisión}}",

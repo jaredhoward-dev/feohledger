@@ -656,6 +656,7 @@ export const messages = {
 	'invoices.search.advanced': '詳細検索',
 	'invoices.search.filtersSet': '{n, plural, other {# 件のフィルターを設定済み}}',
 	'invoices.filter.myApprovals': '自分の承認',
+	'invoices.filter.heldBy': 'ユーザー削除を保留中',
 	'invoices.filter.assignedToAria': '担当者で絞り込み',
 	'invoices.filter.assignedToAny': '誰でも',
 	'invoices.bulk.selected': '{n, plural, other {#件を選択中}}',

@@ -553,6 +553,7 @@ export const messages = {
 	'refusal.portalUserErased': "Diese Portalanmeldung wurde auf eine Datenschutzanfrage hin gelöscht und kann nicht reaktiviert werden.",
 	'refusal.portalUserReactivateUnavailable': "Die Anmeldung konnte gerade nicht reaktiviert werden. Es wurde nichts geändert; versuchen Sie es erneut.",
 	'refusal.openRecords.openInvoices': "{n, plural, one {# unbezahlte Rechnung, die sie erfasst, geändert oder genehmigt hat} other {# unbezahlte Rechnungen, die sie erfasst, geändert oder genehmigt hat}}",
+	'refusal.openRecords.showInvoices': 'Diese Rechnungen anzeigen',
 	'refusal.openRecords.openReceiving': "{n, plural, one {# unbezahlte Rechnung, deren Wareneingang oder Prüfung sie erfasst hat} other {# unbezahlte Rechnungen, deren Wareneingang oder Prüfung sie erfasst hat}}",
 	'refusal.openRecords.openExceptions': "{n, plural, one {# offene Zahlungssperre, die ihre Aktion ausgelöst hat} other {# offene Zahlungssperren, die ihre Aktionen ausgelöst haben}}",
 	'refusal.openRecords.openApprovals': "{n, plural, one {# Rechnung oder Genehmigungsschritt, der auf sie wartet} other {# Rechnungen oder Genehmigungsschritte, die auf sie warten}}",

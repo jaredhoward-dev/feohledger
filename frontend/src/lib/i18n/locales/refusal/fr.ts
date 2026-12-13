@@ -553,6 +553,7 @@ export const messages = {
 	'refusal.portalUserErased': "Cet accès au portail a été effacé à la suite d’une demande de confidentialité et ne peut pas être réactivé.",
 	'refusal.portalUserReactivateUnavailable': "L’accès n’a pas pu être réactivé pour le moment. Rien n’a été modifié ; réessayez.",
 	'refusal.openRecords.openInvoices': "{n, plural, one {# facture impayée qu’elle a saisie, modifiée ou approuvée} other {# factures impayées qu’elle a saisies, modifiées ou approuvées}}",
+	'refusal.openRecords.showInvoices': 'Afficher ces factures',
 	'refusal.openRecords.openReceiving': "{n, plural, one {# facture impayée dont elle a enregistré la réception ou le contrôle} other {# factures impayées dont elle a enregistré la réception ou le contrôle}}",
 	'refusal.openRecords.openExceptions': "{n, plural, one {# blocage de paiement ouvert déclenché par son action} other {# blocages de paiement ouverts déclenchés par ses actions}}",
 	'refusal.openRecords.openApprovals': "{n, plural, one {# facture ou étape d’approbation en attente de sa décision} other {# factures ou étapes d’approbation en attente de sa décision}}",
