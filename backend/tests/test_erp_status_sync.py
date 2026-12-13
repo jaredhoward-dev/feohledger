@@ -1718,6 +1718,161 @@ async def test_the_sweep_releases_a_stale_hold_it_cannot_confirm(realdb, monkeyp
     assert erp_status_sync.FIGURE_READ_PENDING not in row.erp_report
 
 
+async def test_a_backstop_attempt_that_keeps_failing_waits_out_the_grace(realdb, monkeypatch):
+    """§822: a held row whose record raises (the job never reaches it under
+    its lock) is not re-read on every pass. The failed attempt restamps the
+    mark to the pass's time, so the next attempt, and its ERP read, comes
+    only once the grace has passed again; the row stays blocking and held."""
+    inv_id, corr, held = await _hold_with_the_job_lost(realdb, monkeypatch)
+    org = await _org(realdb)
+    first = datetime.now(UTC) + erp_status_sync.HELD_FIGURE_READ_GRACE
+    failing = AsyncMock(side_effect=RuntimeError("simulated record failure"))
+    monkeypatch.setattr(erp_status_sync, "record_erp_reported_payment", failing)
+    patcher, read = _bill_reads(await _qbo_report(corr, "250.00", [_qbo_cash("901", "250.00")]))
+    with patcher:
+        assert await erp_status_sync.resume_held_figure_reads(org, now=first) == 1
+        assert read.await_count == 1 and failing.await_count == 1
+        async with realdb.sessionmaker("a")() as s:
+            row = await _held_row(s, inv_id)
+        assert row.id == held.id and row.exception_type == "payment_reconciliation"
+        assert row.erp_report[erp_status_sync.FIGURE_READ_PENDING] == first.isoformat()
+        # The next passes inside the grace attempt nothing and read nothing.
+        within = first + erp_status_sync.HELD_FIGURE_READ_GRACE - timedelta(seconds=1)
+        assert await erp_status_sync.resume_held_figure_reads(org, now=first) == 0
+        assert await erp_status_sync.resume_held_figure_reads(org, now=within) == 0
+        assert read.await_count == 1 and failing.await_count == 1
+        # Once the grace has passed again, one more attempt.
+        again = first + erp_status_sync.HELD_FIGURE_READ_GRACE
+        assert await erp_status_sync.resume_held_figure_reads(org, now=again) == 1
+        assert read.await_count == 2 and failing.await_count == 2
+    assert await _payments(realdb, inv_id) == []
+    async with realdb.sessionmaker("a")() as s:
+        row = await _held_row(s, inv_id)
+    assert row.erp_report[erp_status_sync.FIGURE_READ_PENDING] == again.isoformat()
+
+
+async def test_the_sweep_and_a_late_original_job_book_one_payment(realdb, monkeypatch):
+    """§822: the backstop and the original job arriving late for the same
+    held row, run at once, book exactly one payment. Both read the bill with
+    no lock, then queue on the invoice's lock (held here until Postgres
+    reports both waiting); whichever gets it first records and resolves the
+    row, the other finds nothing held, and the loser's restamp touches no
+    resolved row."""
+    import asyncio
+
+    from sqlalchemy import text
+
+    inv_id, corr, held = await _hold_with_the_job_lost(realdb, monkeypatch)
+    org = await _org(realdb)
+    org_id = realdb.info("a").org_id
+    later = datetime.now(UTC) + erp_status_sync.HELD_FIGURE_READ_GRACE
+    real_job = erp_status_sync.record_held_unstated_figure
+    outcomes: list[bool] = []
+
+    async def spy(**kwargs):
+        recorded = await real_job(**kwargs)
+        outcomes.append(recorded)
+        return recorded
+
+    monkeypatch.setattr(erp_status_sync, "record_held_unstated_figure", spy)
+    mk = realdb.sessionmaker("a")
+
+    async def _waiters() -> int:
+        async with mk() as s:
+            return (
+                await s.execute(
+                    text(
+                        "SELECT count(*) FROM pg_stat_activity "
+                        "WHERE datname = current_database() "
+                        "AND pid <> pg_backend_pid() AND wait_event_type = 'Lock'"
+                    )
+                )
+            ).scalar_one()
+
+    patcher, read = _bill_reads(await _qbo_report(corr, "250.00", [_qbo_cash("901", "250.00")]))
+    with patcher:
+        async with mk() as gate:
+            await gate.execute(select(Invoice).where(Invoice.id == inv_id).with_for_update())
+            original = asyncio.create_task(
+                erp_status_sync.record_held_unstated_figure(
+                    organization_id=org_id, invoice_id=inv_id
+                )
+            )
+            sweep = asyncio.create_task(erp_status_sync.resume_held_figure_reads(org, now=later))
+            loop = asyncio.get_running_loop()
+            deadline = loop.time() + 15
+            while await _waiters() < 2:
+                assert loop.time() < deadline, "both jobs never queued on the invoice lock"
+                assert not original.done() and not sweep.done()
+                await asyncio.sleep(0.05)
+            await gate.rollback()
+        await asyncio.gather(original, sweep)
+
+    assert read.await_count == 2
+    assert sorted(outcomes) == [False, True]
+    [booked] = await _payments(realdb, inv_id)
+    assert booked.amount == Decimal("250.00") and booked.status == "completed"
+    assert (await _invoice(realdb, inv_id)).status == InvoiceStatus.paid
+    async with realdb.sessionmaker("a")() as s:
+        row = await s.get(APException, held.id)
+        assert row.status == "resolved"
+        live = [
+            r
+            for r in await erp_status_sync.live_erp_paid_reports(s, [inv_id], fresh=True)
+            if erp_status_sync.FIGURE_READ_PENDING in (r.erp_report or {})
+        ]
+    assert live == []
+
+
+async def test_a_failing_held_read_step_still_runs_the_payment_write_resumes(monkeypatch):
+    """§822: the backstop is isolated inside the pass. Its own failure (its
+    listing query raising) is logged and the pass goes on to recover
+    payment writes, voids and credits, and to move the mark."""
+    from types import SimpleNamespace
+
+    from app.services import erp_payment_writeback
+
+    class FakeQbo:
+        erp_type = "quickbooks_online"
+        supports_status_sync = True
+        bills_match_by_reference = False
+        changed_bills = AsyncMock(return_value=[])
+
+        def status_sync_on(self) -> bool:
+            return True
+
+    calls: list[str] = []
+
+    def _step(name, value=None):
+        async def run(*_a, **_k):
+            calls.append(name)
+            return value
+
+        return run
+
+    async def broken(*_a, **_k):
+        calls.append("held")
+        raise RuntimeError("simulated listing failure")
+
+    monkeypatch.setattr(
+        erp_status_sync.config_suspension, "credential_suspended", _step("s", False)
+    )
+    monkeypatch.setattr(erp_status_sync, "_resolved_erp", _step("erp", {}))
+    monkeypatch.setattr(erp_status_sync, "_adapter_or_none", lambda _c: FakeQbo())
+    monkeypatch.setattr(erp_status_sync, "reports_status_back", lambda _a: True)
+    monkeypatch.setattr(erp_status_sync, "_open_bill_ids", _step("open", []))
+    monkeypatch.setattr(erp_status_sync, "resume_held_figure_reads", broken)
+    monkeypatch.setattr(erp_payment_writeback, "resume_pending_writes", _step("writes", 0))
+    monkeypatch.setattr(erp_payment_writeback, "resume_pending_voids", _step("voids", 0))
+    monkeypatch.setattr(erp_payment_writeback, "resume_pending_credits", _step("credits", 0))
+    monkeypatch.setattr(erp_status_sync, "record_direct_mark", _step("mark", True))
+    org = SimpleNamespace(id=uuid.uuid4(), db_name="feoh_never_opened", settings={})
+    await erp_status_sync.sync_org(
+        org, now=datetime.now(UTC), result=erp_status_sync.StatusSyncResult()
+    )
+    assert calls[calls.index("held") :] == ["held", "writes", "voids", "credits", "mark"]
+
+
 def test_the_status_sync_pass_runs_the_held_figure_backstop():
     """§822: the backstop is a step of every connected tenant's pass, after
     the suspension check (no call on a suspended credential)."""

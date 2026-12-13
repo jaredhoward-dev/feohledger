@@ -62,7 +62,7 @@ from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
@@ -1270,13 +1270,20 @@ async def resume_held_figure_reads(org: Organization, *, now: datetime) -> int:
     again is safe beside a late original: it re-reads the row and the bill
     under its locks and acts only on a row still held, so whichever commits
     first clears the mark and the other finds nothing. Each job records,
-    or releases the row to a person, as it would have. Returns how many
-    invoices were read."""
+    or releases the row to a person, as it would have.
+
+    A job that leaves the mark exactly as it found it never reached the row
+    under its lock (the record raised, the org could not be read): the mark
+    is then restamped to ``now``, so that row is tried again once per
+    :data:`HELD_FIGURE_READ_GRACE`, not on every pass with an ERP read each
+    time. The restamp matches the old mark, so a row a concurrent job has
+    meanwhile recorded or released is left alone. Returns how many invoices
+    were read."""
     factory = async_sessionmaker(get_tenant_engine(org.db_name), expire_on_commit=False)
     async with factory() as db:
         rows = (
             await db.execute(
-                select(APException.invoice_id, APException.erp_report)
+                select(APException.id, APException.invoice_id, APException.erp_report)
                 .where(
                     APException.invoice_id.isnot(None),
                     APException.status.in_(("open", "escalated")),
@@ -1287,16 +1294,47 @@ async def resume_held_figure_reads(org: Organization, *, now: datetime) -> int:
             )
         ).all()
         await db.rollback()
-    stale = sorted(
-        {
-            invoice_id
-            for invoice_id, report in rows
-            if _mark_is_stale((report or {}).get(FIGURE_READ_PENDING), now=now)
-        }
-    )
+    marks: dict[uuid.UUID, list[tuple[uuid.UUID, object]]] = {}
+    for row_id, invoice_id, report in rows:
+        mark = (report or {}).get(FIGURE_READ_PENDING)
+        if _mark_is_stale(mark, now=now):
+            marks.setdefault(invoice_id, []).append((row_id, mark))
+    stale = sorted(marks)
     for invoice_id in stale:
         await record_held_unstated_figure(organization_id=org.id, invoice_id=invoice_id)
+        await _restamp_unreached_marks(factory, marks[invoice_id], now=now)
     return len(stale)
+
+
+async def _restamp_unreached_marks(
+    factory: async_sessionmaker[AsyncSession],
+    marks: list[tuple[uuid.UUID, object]],
+    *,
+    now: datetime,
+) -> None:
+    """Move a live row's :data:`FIGURE_READ_PENDING` mark to ``now`` when it
+    still carries the very mark the backstop read before its attempt: the
+    attempt failed before reaching the row, and the next one waits out the
+    grace (§822). One statement per row, its own transaction, locking that
+    row alone (and only for the update), so it takes no lock out of the
+    payment-first order (§803)."""
+    stamped = func.jsonb_build_object(FIGURE_READ_PENDING, now.isoformat())
+    async with factory() as db:
+        for row_id, mark in marks:
+            current = APException.erp_report[FIGURE_READ_PENDING]
+            same_mark = current.astext.is_(None) if mark is None else current.astext == str(mark)
+            await db.execute(
+                update(APException)
+                .where(
+                    APException.id == row_id,
+                    APException.status.in_(("open", "escalated")),
+                    APException.erp_report.has_key(FIGURE_READ_PENDING),
+                    same_mark,
+                )
+                .values(erp_report=APException.erp_report.op("||")(stamped))
+                .execution_options(synchronize_session=False)
+            )
+        await db.commit()
 
 
 async def _mark_retry_failed(db: AsyncSession, invoice_id: uuid.UUID) -> None:
@@ -2626,7 +2664,15 @@ async def sync_org(org: Organization, *, now: datetime, result: StatusSyncResult
         result.invoices_changed += await sync_bills(org, bill_ids, event_id=None)
     # A held figure read whose job never ran (decisions §822): the row is
     # recorded or released to a person here, after this pass's own reports.
-    await resume_held_figure_reads(org, now=now)
+    # Isolated: the step's own failure (its listing query, a restamp) leaves
+    # its rows blocking and marked for the next pass, and must not stall the
+    # payment-write recovery below, which a held row does not depend on. It
+    # stays ahead of those resumes so a figure the bill confirms is booked
+    # in the same pass the bill was read, as before.
+    try:
+        await resume_held_figure_reads(org, now=now)
+    except Exception:  # noqa: BLE001 — isolated step; its rows stay held for the next pass
+        logger.exception("ERP held figure read backstop failed: org=%s", org.id)
     # A payment write whose outcome went unrecorded (decisions §584) first: a
     # void it re-arms is then voided in this same pass.
     await resume_pending_writes(org)

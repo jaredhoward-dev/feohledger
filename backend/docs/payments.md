@@ -2998,7 +2998,16 @@ stays open for a person but is never recorded.
   same job for every row whose mark is older than
   `HELD_FIGURE_READ_GRACE` (15 minutes, Lambda's longest invocation), so the
   row is recorded or released to a person as the job would have (§822). A
-  second run is harmless: whichever commits first clears the mark.
+  second run is harmless: whichever commits first clears the mark. The
+  backstop runs only where the sweep runs: `FEOH_ERP_STATUS_SYNC_ENABLED` on
+  (default off; a pass every `FEOH_ERP_STATUS_SYNC_INTERVAL_SECONDS`, default
+  21600, six hours) and, per tenant, an adapter that reports status back
+  (`reports_status_back`) with an ERP credential not suspended (§703).
+  Anywhere else a lost job's row stays payment-blocking for the one-click
+  record below. An attempt that fails before reaching the row (the record
+  raising) restamps the mark to that pass, so the row is read again once per
+  `HELD_FIGURE_READ_GRACE`, not every pass; the step's own failure is logged
+  and never stops the pass's `resume_pending_writes` / `_voids` / `_credits`.
   A live double-pay row the hold refreshes in place keeps its own refusal and
   sentence, and is never read for. The read itself ends its read-only
   transaction before the round trip, so no pooled connection waits on the ERP.
