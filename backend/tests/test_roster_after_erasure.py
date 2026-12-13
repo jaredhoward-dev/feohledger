@@ -17,6 +17,7 @@ import uuid
 import pytest
 from sqlalchemy import func, select
 
+from app.models.membership import Membership
 from app.models.user import User, UserRole
 from app.services.memberships import bound_members, list_members, members_query
 from tests.test_membership_sessions import session_redis  # noqa: F401
@@ -133,6 +134,79 @@ async def test_an_erased_person_cannot_be_reached_by_id_either(
         tombstone = await s.get(User, sole_twin["user_id"])
         assert tombstone.is_active is False
         assert tombstone.email.endswith("@redacted.invalid")
+
+
+@pytest.mark.plan("scale")
+async def test_the_identity_provider_cannot_reach_an_erased_person_by_id_either(
+    realdb, bookkeeper, sole_twin, session_redis
+):
+    """SCIM's by-id routes resolve the member through the same lookup
+    (``load_listed_member``): an erased account is the IdP's 404, the same
+    for a shared person and a sole one, and nothing is written to it."""
+    from types import SimpleNamespace
+
+    from fastapi import HTTPException
+
+    from app.api import scim
+    from app.models.organization import Organization
+    from app.schemas.scim import SCIMPatchOp, SCIMPatchRequest, SCIMUserCreate
+
+    for f in (bookkeeper, sole_twin):
+        assert (await _erase_in(realdb, "a", f["email"])).status_code == 200
+    request = SimpleNamespace(base_url="http://testserver/")
+    answers = []
+    for f in (bookkeeper, sole_twin):
+        uid = f["user_id"]
+        calls = (
+            lambda org, s, uid=uid: scim.get_user(uid, request, org, s),
+            lambda org, s, uid=uid: scim.patch_user(
+                uid,
+                SCIMPatchRequest(Operations=[SCIMPatchOp(op="replace", path="active", value=True)]),
+                request,
+                org,
+                s,
+            ),
+            lambda org, s, uid=uid: scim.replace_user(
+                uid,
+                SCIMUserCreate(userName=f"revived-{uuid.uuid4().hex[:6]}@example.test"),
+                request,
+                org,
+                s,
+            ),
+            lambda org, s, uid=uid: scim.delete_user(uid, org, s),
+        )
+        per_person = []
+        for call in calls:
+            async with realdb.control_sessionmaker()() as s:
+                org = await s.get(Organization, realdb.info("a").org_id)
+                with pytest.raises(HTTPException) as exc:
+                    await call(org, s)
+                await s.rollback()
+            detail = dict(exc.value.detail)
+            detail["detail"] = detail["detail"].replace(str(uid), "<id>")
+            per_person.append((exc.value.status_code, detail))
+        answers.append(per_person)
+    assert answers[0] == answers[1]
+    assert {status for status, _ in answers[0]} == {404}
+    async with realdb.control_sessionmaker()() as s:
+        # The sole person's tombstone was neither switched back on nor renamed.
+        tombstone = await s.get(User, sole_twin["user_id"])
+        assert tombstone.is_active is False
+        assert tombstone.email.endswith("@redacted.invalid")
+        # The shared person's account is b's too, and a's IdP joined it to
+        # nothing: no membership in a came back.
+        shared = await s.get(User, bookkeeper["user_id"])
+        assert shared.email == bookkeeper["email"]
+        assert (
+            await s.execute(
+                select(func.count())
+                .select_from(Membership)
+                .where(
+                    Membership.user_id == bookkeeper["user_id"],
+                    Membership.organization_id == realdb.info("a").org_id,
+                )
+            )
+        ).scalar_one() == 0
 
 
 async def test_a_live_member_with_a_tombstone_shaped_address_stays_listed(realdb, sole_twin):
