@@ -27,8 +27,11 @@ from sqlalchemy import delete, select, update
 
 from app.api.deps import create_access_token
 from app.models.entity import Entity
+from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.membership import Membership
+from app.models.procurement import GR_SOURCE_MANUAL, GoodsReceipt, PurchaseOrder
+from app.models.quality_inspection import INSPECTION_SOURCE_MANUAL, QualityInspection
 from app.models.user import Role, UserRole
 from app.services.admin_lockout import (
     LastAdminLockout,
@@ -36,7 +39,13 @@ from app.services.admin_lockout import (
     org_has_active_admin_outside,
     role_names_for,
 )
-from app.services.approval_chain import APPROVAL_SEGREGATION
+from app.services.approval_chain import (
+    APPROVAL_SEGREGATION,
+    APPROVAL_SEGREGATION_INSPECTOR,
+    APPROVAL_SEGREGATION_RECEIVER,
+)
+from app.services.exception_lifecycle import REFUSAL_APPROVER, REFUSAL_RAISER
+from app.utils.dates import utc_today
 from tests._two_workspace import two_workspace_account
 from tests.test_membership_sessions import (  # noqa: F401
     _client_with,
@@ -334,3 +343,211 @@ async def test_leaving_and_rejoining_does_not_shed_what_the_account_did_here(
                 update(Membership).where(Membership.user_id == uid).values(is_active=True)
             )
             await s.commit()
+
+
+# ---------------------------------------------------------------------------
+# The receiver, inspector, approver and exception-raiser sets (§736)
+# ---------------------------------------------------------------------------
+
+
+async def _po_with(realdb, key: str, *, po_id: uuid.UUID, po_number: str, receiver, inspector):
+    """In workspace ``key``: a PO (the SAME id and number in both databases)
+    with a hand-entered receipt recorded by ``receiver`` and a hand-entered
+    PO-level inspection recorded by ``inspector``."""
+    async with realdb.sessionmaker(key)() as s:
+        org_id = realdb.info(key).org_id
+        entity_id = (await s.execute(select(Entity.id).where(Entity.is_default))).scalar_one()
+        s.add(
+            PurchaseOrder(
+                id=po_id,
+                po_number=po_number,
+                total=Decimal("614.00"),
+                currency="USD",
+                status="open",
+                organization_id=org_id,
+                entity_id=entity_id,
+            )
+        )
+        await s.flush()
+        s.add(
+            GoodsReceipt(
+                gr_number=f"GR-{uuid.uuid4().hex[:8]}",
+                po_id=po_id,
+                received_date=utc_today(),
+                source=GR_SOURCE_MANUAL,
+                recorded_by_user_id=receiver,
+                organization_id=org_id,
+                entity_id=entity_id,
+            )
+        )
+        s.add(
+            QualityInspection(
+                inspection_number=f"QI-{uuid.uuid4().hex[:8]}",
+                po_id=po_id,
+                result="pass",
+                inspected_date=utc_today(),
+                source=INSPECTION_SOURCE_MANUAL,
+                recorded_by_user_id=inspector,
+                organization_id=org_id,
+                entity_id=entity_id,
+            )
+        )
+        await s.commit()
+
+
+async def _po_invoice(realdb, key: str, *, invoice_id: uuid.UUID, po_number: str) -> None:
+    async with realdb.sessionmaker(key)() as s:
+        entity_id = (await s.execute(select(Entity.id).where(Entity.is_default))).scalar_one()
+        s.add(
+            Invoice(
+                id=invoice_id,
+                invoice_number=f"SOD736-{uuid.uuid4().hex[:8]}",
+                vendor_name="Two Workspace Supplies",
+                amount=Decimal("614.00"),
+                currency="USD",
+                po_number=po_number,
+                status=InvoiceStatus.ready_for_review,
+                uploaded_by_id=uuid.uuid4(),
+                organization_id=realdb.info(key).org_id,
+                entity_id=entity_id,
+            )
+        )
+        await s.commit()
+
+
+@pytest.mark.parametrize(
+    ("duty", "code"),
+    [("receiver", APPROVAL_SEGREGATION_RECEIVER), ("inspector", APPROVAL_SEGREGATION_INSPECTOR)],
+)
+async def test_receiving_or_inspecting_in_one_workspace_decides_nothing_in_the_other(
+    realdb, two_workspace_clerk, duty, code
+):
+    """The receiver and inspector sets are account ids on the workspace's own
+    receipt and inspection rows. The same PO id, PO number and invoice id in
+    both databases, the adversarial case."""
+    f = two_workspace_clerk
+    uid = f["user_id"]
+    token_b = create_access_token(uid, f["b"].org_id, f["membership_b"])
+    stranger = uuid.uuid4()
+
+    def recorders(who):
+        return {
+            "receiver": who if duty == "receiver" else stranger,
+            "inspector": who if duty == "inspector" else stranger,
+        }
+
+    # Recorded by the account in a, by someone else in b: b approves.
+    po_id, number, free = uuid.uuid4(), f"PO-736-{uuid.uuid4().hex[:6]}", uuid.uuid4()
+    await _po_with(realdb, "a", po_id=po_id, po_number=number, **recorders(uid))
+    await _po_with(realdb, "b", po_id=po_id, po_number=number, **recorders(stranger))
+    for key in ("a", "b"):
+        await _po_invoice(realdb, key, invoice_id=free, po_number=number)
+    resp = await _approve(realdb, "b", token_b, free)
+    assert resp.status_code == 200, resp.text
+    assert await _status(realdb, "a", free) == InvoiceStatus.ready_for_review
+
+    # Recorded by the account in b, by someone else in a: a's clean rows
+    # absolve nothing in b.
+    po_id, number, held = uuid.uuid4(), f"PO-736-{uuid.uuid4().hex[:6]}", uuid.uuid4()
+    await _po_with(realdb, "a", po_id=po_id, po_number=number, **recorders(stranger))
+    await _po_with(realdb, "b", po_id=po_id, po_number=number, **recorders(uid))
+    for key in ("a", "b"):
+        await _po_invoice(realdb, key, invoice_id=held, po_number=number)
+    resp = await _approve(realdb, "b", token_b, held)
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"]["code"] == code
+    assert await _status(realdb, "b", held) == InvoiceStatus.ready_for_review
+
+
+async def _flagged(
+    realdb, key: str, *, invoice_id, exception_id, exception_type, approved_by, raised_by
+) -> None:
+    """An approved invoice and a payment-blocking exception on it, the SAME
+    ids in both databases."""
+    async with realdb.sessionmaker(key)() as s:
+        org_id = realdb.info(key).org_id
+        entity_id = (await s.execute(select(Entity.id).where(Entity.is_default))).scalar_one()
+        s.add(
+            Invoice(
+                id=invoice_id,
+                invoice_number=f"SOD736-{uuid.uuid4().hex[:8]}",
+                vendor_name="Two Workspace Supplies",
+                amount=Decimal("614.00"),
+                currency="USD",
+                status=InvoiceStatus.approved,
+                uploaded_by_id=uuid.uuid4(),
+                approved_by_user_id=approved_by,
+                organization_id=org_id,
+                entity_id=entity_id,
+            )
+        )
+        await s.flush()
+        s.add(
+            APException(
+                id=exception_id,
+                invoice_id=invoice_id,
+                exception_type=exception_type,
+                status="open",
+                raised_by_user_id=raised_by,
+                organization_id=org_id,
+                entity_id=entity_id,
+            )
+        )
+        await s.commit()
+
+
+async def _exception_status(realdb, key: str, exception_id) -> str:
+    async with realdb.sessionmaker(key)() as s:
+        return (await s.get(APException, exception_id)).status
+
+
+@pytest.mark.parametrize(
+    ("duty", "exception_type", "code"),
+    [
+        ("approver", "po_mismatch", REFUSAL_APPROVER),
+        ("raiser", "fraud_flag", REFUSAL_RAISER),
+    ],
+)
+async def test_approving_or_raising_in_one_workspace_decides_nothing_in_the_others_queue(
+    realdb, two_workspace_clerk, duty, exception_type, code
+):
+    """Clearing a payment-blocking exception refuses its raiser and, on a
+    ``po_mismatch``, the invoice's approver: account ids on the workspace's
+    own rows, never another workspace's row with the same id."""
+    f = two_workspace_clerk
+    uid = f["user_id"]
+    token_b = create_access_token(uid, f["b"].org_id, f["membership_b"])
+    stranger = uuid.uuid4()
+
+    def actors(who):
+        return {
+            "approved_by": who if duty == "approver" else stranger,
+            "raised_by": who if duty == "raiser" else stranger,
+        }
+
+    async def resolve(exception_id):
+        async with _client_with(realdb, "b", token_b) as c:
+            return await c.post(
+                f"/api/exceptions/{exception_id}/resolve",
+                json={"resolution": "Checked with the supplier.", "action": "resolve"},
+            )
+
+    # The account's act is a's row: b's queue lets it clear b's.
+    invoice_id, exception_id = uuid.uuid4(), uuid.uuid4()
+    common = {"invoice_id": invoice_id, "exception_id": exception_id}
+    await _flagged(realdb, "a", exception_type=exception_type, **common, **actors(uid))
+    await _flagged(realdb, "b", exception_type=exception_type, **common, **actors(stranger))
+    resp = await resolve(exception_id)
+    assert resp.status_code == 200, resp.text
+    assert await _exception_status(realdb, "b", exception_id) == "resolved"
+    assert await _exception_status(realdb, "a", exception_id) == "open"
+
+    # The account's act is b's row: a's clean row absolves nothing.
+    invoice_id, exception_id = uuid.uuid4(), uuid.uuid4()
+    common = {"invoice_id": invoice_id, "exception_id": exception_id}
+    await _flagged(realdb, "a", exception_type=exception_type, **common, **actors(stranger))
+    await _flagged(realdb, "b", exception_type=exception_type, **common, **actors(uid))
+    resp = await resolve(exception_id)
+    assert resp.status_code == 403, resp.text
+    assert resp.json()["detail"]["code"] == code
+    assert await _exception_status(realdb, "b", exception_id) == "open"
