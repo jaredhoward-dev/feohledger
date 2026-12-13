@@ -541,3 +541,52 @@ async def test_export_tax_invalid_422_pii_free(realdb):
         assert "DE12" not in resp.text
     finally:
         await _set_company(realdb, "a", {})
+
+
+async def _set_amounts(mk, inv_id, **values) -> None:
+    async with mk() as s:
+        inv = await s.get(Invoice, uuid.UUID(inv_id))
+        for k, v in values.items():
+            setattr(inv, k, v)
+        await s.commit()
+
+
+async def test_export_refuses_a_fils_amount_in_every_format(realdb):
+    """EN 16931 allows two decimals on every document amount (BR-DEC-*), and
+    every generator states amounts at two: a KWD 1200.234 invoice went out as
+    1200.23. The export now refuses it, PII-free, before generating."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    inv_id = await _add_invoice(mk, org_id, number="INV-FILS-1")
+    await _set_amounts(
+        mk, inv_id, currency="KWD", amount=Decimal("1200.234"), tax_amount=Decimal("200.234")
+    )
+    async with realdb.client(key="a", role="ap_manager") as c:
+        for fmt in ("ubl", "cii", "fatturapa"):
+            resp = await c.get(f"/api/invoices/{inv_id}/einvoice?format={fmt}")
+            assert resp.status_code == 422, f"{fmt}: {resp.text}"
+            issues = _issues(resp)
+            assert ("payable_amount", "BR-DEC-18") in {(f, code) for f, code, _ in issues}
+            assert ("tax_total", "BR-DEC-13") in {(f, code) for f, code, _ in issues}
+            assert all("BR-DEC" in msg for _, code, msg in issues if code.startswith("BR-DEC"))
+            assert "1200.234" not in resp.text
+
+
+async def test_export_of_a_cent_grid_invoice_is_byte_identical(realdb):
+    """A dinar amount with a zero third place (KWD 1200.000) has an exact
+    two-decimal form: it exports, and its document is the same bytes as the
+    same invoice keyed at two places."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    two = await _add_invoice(mk, org_id, number="INV-GRID-1")
+    three = await _add_invoice(mk, org_id, number="INV-GRID-1")
+    await _set_amounts(mk, two, currency="KWD", amount=Decimal("1200.00"))
+    await _set_amounts(
+        mk, three, currency="KWD", amount=Decimal("1200.000"), tax_amount=Decimal("200.000")
+    )
+    async with realdb.client(key="a", role="ap_manager") as c:
+        for fmt in ("ubl", "cii"):
+            a = await c.get(f"/api/invoices/{two}/einvoice?format={fmt}")
+            b = await c.get(f"/api/invoices/{three}/einvoice?format={fmt}")
+            assert a.status_code == b.status_code == 200, (a.text, b.text)
+            assert a.content == b.content

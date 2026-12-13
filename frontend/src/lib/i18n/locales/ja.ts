@@ -5097,6 +5097,26 @@ export const messages = {
 	'invoices.modal.einvoice.rule.brCo17': 'VAT 内訳の金額は、その課税標準額に税率を乗じた金額と一致する必要があります。',
 	'invoices.modal.einvoice.rule.brCo25': '支払金額のある請求書には、支払期日または支払条件が必要です。',
 	'invoices.modal.einvoice.rule.brCo26': '売り手には、法人登記番号または VAT 識別番号が必要です。',
+	'invoices.modal.einvoice.rule.brDec09':
+		'明細行の正味金額の合計は、電子請求書では小数点以下 2 桁までしか使用できません。',
+	'invoices.modal.einvoice.rule.brDec10':
+		'文書レベルの値引きの合計は、電子請求書では小数点以下 2 桁までしか使用できません。',
+	'invoices.modal.einvoice.rule.brDec11':
+		'文書レベルの追加料金の合計は、電子請求書では小数点以下 2 桁までしか使用できません。',
+	'invoices.modal.einvoice.rule.brDec12':
+		'税抜合計金額は、電子請求書では小数点以下 2 桁までしか使用できません。',
+	'invoices.modal.einvoice.rule.brDec13':
+		'VAT 合計金額は、電子請求書では小数点以下 2 桁までしか使用できません。',
+	'invoices.modal.einvoice.rule.brDec14':
+		'税込合計金額は、電子請求書では小数点以下 2 桁までしか使用できません。',
+	'invoices.modal.einvoice.rule.brDec18':
+		'支払金額は、電子請求書では小数点以下 2 桁までしか使用できません。',
+	'invoices.modal.einvoice.rule.brDec19':
+		'VAT カテゴリの課税対象額は、電子請求書では小数点以下 2 桁までしか使用できません。',
+	'invoices.modal.einvoice.rule.brDec20':
+		'VAT カテゴリの税額は、電子請求書では小数点以下 2 桁までしか使用できません。',
+	'invoices.modal.einvoice.rule.brDec23':
+		'明細行の正味金額は、電子請求書では小数点以下 2 桁までしか使用できません。',
 	'invoices.modal.einvoice.rule.brS05': '標準税率の明細行には、0 を超える VAT 税率が必要です。',
 	'invoices.modal.einvoice.rule.peppolEn16931R120': '明細行の正味金額は、数量に単価を乗じた金額と一致する必要があります。',
 	'invoices.modal.einvoice.rule.vatCategory01': '明細行で使用されている VAT 区分ごとに、VAT 内訳に専用のグループが必要です。',

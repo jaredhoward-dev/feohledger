@@ -40,7 +40,6 @@ from app.services.e_invoice.model import (
     EInvoiceParty,
     EInvoiceTax,
 )
-from app.utils.minor_units import input_step
 
 # Namespace URIs — mirror tests/fixtures/e_invoice/cii_invoice.xml exactly.
 _NS_RSM = "urn:un:unece:uncefact:data:standard:CrossIndustryInvoice:100"
@@ -67,23 +66,8 @@ def _udt(parent: etree._Element, name: str, text: str) -> etree._Element:
     return el
 
 
-def _amount_text(d: Decimal, currency: str | None) -> str:
-    """A monetary amount as text on ``currency``'s grid — never float.
-
-    Two places, as before, unless the currency carries a third and the amount
-    uses it: a KWD ``1.234`` is ``1.234`` on the document the buyer receives,
-    not ``1.23``; a KWD ``1.230`` and every two-decimal amount still read at
-    two places, so no document that was exact before changes (decisions §823).
-    An off-grid figure rounds as it always did here (``Decimal``'s default,
-    half-even); a stored amount is already on its grid."""
-    value = d.quantize(input_step(currency))
-    if value.as_tuple().exponent < -2 and value.as_tuple().digits[-1] == 0:
-        value = value.quantize(Decimal("0.01"))
-    return str(value)
-
-
-def _rate_text(d: Decimal) -> str:
-    """A percentage rate at two places (not money: no currency grid)."""
+def _amount_text(d: Decimal) -> str:
+    """Quantize a monetary amount to 2dp and stringify — never float."""
     return str(d.quantize(Decimal("0.01")))
 
 
@@ -104,11 +88,7 @@ def _datetime_string(parent: etree._Element, d: date) -> None:
 
 
 def _ram_amount(
-    parent: etree._Element,
-    name: str,
-    value: Decimal | None,
-    grid: str | None,
-    currency: str | None = None,
+    parent: etree._Element, name: str, value: Decimal | None, currency: str | None = None
 ) -> None:
     """Emit a ``ram:`` monetary element; skipped when ``value`` is None so the
     round-trip omits absent optional fields. ``currency`` adds a currencyID
@@ -116,7 +96,7 @@ def _ram_amount(
     on TaxTotalAmount)."""
     if value is None:
         return
-    el = _ram(parent, name, _amount_text(value, grid))
+    el = _ram(parent, name, _amount_text(value))
     if currency:
         el.set("currencyID", currency)
 
@@ -186,7 +166,7 @@ def _build_line(parent: etree._Element, line: EInvoiceLine, currency: str | None
     if line.unit_price is not None:
         agreement = _ram(line_el, "SpecifiedLineTradeAgreement")
         net_price = _ram(agreement, "NetPriceProductTradePrice")
-        _ram(net_price, "ChargeAmount", _amount_text(line.unit_price, currency))
+        _ram(net_price, "ChargeAmount", _amount_text(line.unit_price))
 
     if line.quantity is not None:
         delivery = _ram(line_el, "SpecifiedLineTradeDelivery")
@@ -203,25 +183,25 @@ def _build_line(parent: etree._Element, line: EInvoiceLine, currency: str | None
             # `InvoiceLineItem.tax`, so omitting it dropped per-line tax from
             # every exported CII / Factur-X document.
             if line.tax_amount is not None:
-                _ram(line_tax, "CalculatedAmount", _amount_text(line.tax_amount, currency))
+                _ram(line_tax, "CalculatedAmount", _amount_text(line.tax_amount))
             if line.tax_rate is not None:
-                _ram(line_tax, "RateApplicablePercent", _rate_text(line.tax_rate))
+                _ram(line_tax, "RateApplicablePercent", _amount_text(line.tax_rate))
         if line.line_total is not None:
             summation = _ram(settlement, "SpecifiedTradeSettlementLineMonetarySummation")
-            _ram(summation, "LineTotalAmount", _amount_text(line.line_total, currency))
+            _ram(summation, "LineTotalAmount", _amount_text(line.line_total))
 
 
-def _build_tax(parent: etree._Element, tax: EInvoiceTax, currency: str | None) -> None:
+def _build_tax(parent: etree._Element, tax: EInvoiceTax) -> None:
     """ram:ApplicableTradeTax — the inverse of ``cii._parse_taxes``. Element
     order mirrors the fixture (CalculatedAmount, CategoryCode, BasisAmount,
     RateApplicablePercent)."""
     tax_el = _ram(parent, "ApplicableTradeTax")
-    _ram_amount(tax_el, "CalculatedAmount", tax.tax_amount, currency)
+    _ram_amount(tax_el, "CalculatedAmount", tax.tax_amount)
     if tax.category:
         _ram(tax_el, "CategoryCode", tax.category)
-    _ram_amount(tax_el, "BasisAmount", tax.taxable_amount, currency)
+    _ram_amount(tax_el, "BasisAmount", tax.taxable_amount)
     if tax.rate is not None:
-        _ram(tax_el, "RateApplicablePercent", _rate_text(tax.rate))
+        _ram(tax_el, "RateApplicablePercent", _amount_text(tax.rate))
 
 
 def _build_settlement(txn: etree._Element, doc: EInvoiceDocument) -> None:
@@ -237,7 +217,7 @@ def _build_settlement(txn: etree._Element, doc: EInvoiceDocument) -> None:
         _ram(means, "TypeCode", doc.payment_means_code)
 
     for tax in doc.taxes:
-        _build_tax(settlement, tax, doc.currency)
+        _build_tax(settlement, tax)
 
     if doc.payment_terms_note or doc.due_date is not None:
         terms = _ram(settlement, "SpecifiedTradePaymentTerms")
@@ -262,13 +242,13 @@ def _build_settlement(txn: etree._Element, doc: EInvoiceDocument) -> None:
     )
     if has_summation:
         summation = _ram(settlement, "SpecifiedTradeSettlementHeaderMonetarySummation")
-        _ram_amount(summation, "LineTotalAmount", doc.line_extension_amount, doc.currency)
-        _ram_amount(summation, "TaxBasisTotalAmount", doc.tax_exclusive_amount, doc.currency)
-        _ram_amount(summation, "TaxTotalAmount", doc.tax_total, doc.currency, currency=doc.currency)
-        _ram_amount(summation, "AllowanceTotalAmount", doc.allowance_total, doc.currency)
-        _ram_amount(summation, "ChargeTotalAmount", doc.charge_total, doc.currency)
-        _ram_amount(summation, "GrandTotalAmount", doc.tax_inclusive_amount, doc.currency)
-        _ram_amount(summation, "DuePayableAmount", doc.payable_amount, doc.currency)
+        _ram_amount(summation, "LineTotalAmount", doc.line_extension_amount)
+        _ram_amount(summation, "TaxBasisTotalAmount", doc.tax_exclusive_amount)
+        _ram_amount(summation, "TaxTotalAmount", doc.tax_total, currency=doc.currency)
+        _ram_amount(summation, "AllowanceTotalAmount", doc.allowance_total)
+        _ram_amount(summation, "ChargeTotalAmount", doc.charge_total)
+        _ram_amount(summation, "GrandTotalAmount", doc.tax_inclusive_amount)
+        _ram_amount(summation, "DuePayableAmount", doc.payable_amount)
 
 
 def generate_cii(doc: EInvoiceDocument) -> bytes:

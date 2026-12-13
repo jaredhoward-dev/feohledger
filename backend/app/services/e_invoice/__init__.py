@@ -28,6 +28,7 @@ from app.services.e_invoice.country_formats import (
     list_country_formats,
 )
 from app.services.e_invoice.detect import DetectedFormat, detect_format
+from app.services.e_invoice.en16931_rules import assert_two_decimal_amounts
 from app.services.e_invoice.facturx import extract_embedded_cii_xml
 from app.services.e_invoice.generate import generate_ubl
 from app.services.e_invoice.generate_cii import generate_cii
@@ -70,6 +71,7 @@ __all__ = [
     "parse_cii",
     "extract_embedded_cii_xml",
     "validate_document",
+    "assert_two_decimal_amounts",
     "assert_valid",
     "EInvoiceValidationError",
     "FieldError",

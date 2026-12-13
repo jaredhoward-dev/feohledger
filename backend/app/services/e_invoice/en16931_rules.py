@@ -79,7 +79,7 @@ from app.services.e_invoice.codelists import (
     vat_category_rule,
 )
 from app.services.e_invoice.model import EInvoiceDocument, EInvoiceParty
-from app.services.e_invoice.validate import FieldError
+from app.services.e_invoice.validate import EInvoiceValidationError, FieldError
 
 _CENTS = Decimal("0.01")
 _ZERO = Decimal("0")
@@ -477,3 +477,135 @@ def calculation_errors(doc: EInvoiceDocument) -> list[FieldError]:
     errors.extend(_vat_breakdown_errors(doc))
     errors.extend(_document_completeness_errors(doc))
     return errors
+
+
+# ---------------------------------------------------------------------------
+# Decimals (BR-DEC-*) — outbound only
+# ---------------------------------------------------------------------------
+
+
+def _past_cents(value: Decimal | None) -> bool:
+    """True when ``value`` has a non-zero digit past the second decimal."""
+    return value is not None and value.is_finite() and value != value.quantize(_CENTS)
+
+
+def decimal_errors(doc: EInvoiceDocument) -> list[FieldError]:
+    """Every amount the outbound document would have to round to cents.
+
+    EN 16931 (and PEPPOL BIS Billing 3.0, which carries its rules) allows two
+    decimals on every document, VAT-breakdown and line net amount (BR-DEC-*),
+    whatever the currency; the generators state amounts at two places. A
+    three-decimal currency amount with fils (KWD ``1.234``) therefore has no
+    conformant representation: stating it as ``1.234`` is rejected by a strict
+    validator, and stating it as ``1.23`` misstates the money. The export
+    refuses it instead (decisions §823). The item net price and a line's own
+    tax amount carry no BR-DEC cap, but the generators still state them at two
+    places, so a figure past the cent is refused as ``malformed`` rather than
+    rounded. A cent-grid amount (``1.230`` included) is never an error.
+
+    Outbound only: a RECEIVED document is the sender's statement and is not
+    judged by this."""
+    errors: list[FieldError] = []
+    # One literal per rule: `rule_catalog` reads the ids from the source.
+    doc_level = (
+        (
+            doc.line_extension_amount,
+            _err(
+                "line_extension_amount",
+                "BR-DEC-09",
+                "Sum of invoice line net amounts may carry at most two decimals",
+            ),
+        ),
+        (
+            doc.allowance_total,
+            _err(
+                "allowance_total",
+                "BR-DEC-10",
+                "Sum of document-level allowances may carry at most two decimals",
+            ),
+        ),
+        (
+            doc.charge_total,
+            _err(
+                "charge_total",
+                "BR-DEC-11",
+                "Sum of document-level charges may carry at most two decimals",
+            ),
+        ),
+        (
+            doc.tax_exclusive_amount,
+            _err(
+                "tax_exclusive_amount",
+                "BR-DEC-12",
+                "Invoice total without VAT may carry at most two decimals",
+            ),
+        ),
+        (
+            doc.tax_total,
+            _err(
+                "tax_total", "BR-DEC-13", "Invoice total VAT amount may carry at most two decimals"
+            ),
+        ),
+        (
+            doc.tax_inclusive_amount,
+            _err(
+                "tax_inclusive_amount",
+                "BR-DEC-14",
+                "Invoice total with VAT may carry at most two decimals",
+            ),
+        ),
+        (
+            doc.payable_amount,
+            _err(
+                "payable_amount",
+                "BR-DEC-18",
+                "Amount due for payment may carry at most two decimals",
+            ),
+        ),
+    )
+    errors.extend(err for value, err in doc_level if _past_cents(value))
+    for i, tax in enumerate(doc.taxes):
+        if _past_cents(tax.taxable_amount):
+            errors.append(
+                _err(
+                    f"taxes[{i}].taxable_amount",
+                    "BR-DEC-19",
+                    "VAT category taxable amount may carry at most two decimals",
+                )
+            )
+        if _past_cents(tax.tax_amount):
+            errors.append(
+                _err(
+                    f"taxes[{i}].tax_amount",
+                    "BR-DEC-20",
+                    "VAT category tax amount may carry at most two decimals",
+                )
+            )
+    for i, line in enumerate(doc.lines):
+        if _past_cents(line.line_total):
+            errors.append(
+                _err(
+                    f"lines[{i}].line_total",
+                    "BR-DEC-23",
+                    "Invoice line net amount may carry at most two decimals",
+                )
+            )
+        for attr in ("unit_price", "tax_amount"):
+            if _past_cents(getattr(line, attr)):
+                errors.append(
+                    FieldError(
+                        f"lines[{i}].{attr}",
+                        "malformed",
+                        "This amount has more than two decimals; the e-invoice states it to two",
+                    )
+                )
+    return errors
+
+
+def assert_two_decimal_amounts(doc: EInvoiceDocument) -> None:
+    """Raise :class:`EInvoiceValidationError` when :func:`decimal_errors` finds
+    anything — the outbound export, the supplier-portal download and the PEPPOL
+    send all call this before generating."""
+    errors = decimal_errors(doc)
+    if errors:
+        raise EInvoiceValidationError(errors)

@@ -5181,6 +5181,26 @@ export const messages = {
 		'Une facture comportant un montant à payer nécessite une date d’échéance ou des conditions de paiement.',
 	'invoices.modal.einvoice.rule.brCo26':
 		'Le vendeur doit disposer d’un numéro d’immatriculation légale ou d’un numéro de TVA.',
+	'invoices.modal.einvoice.rule.brDec09':
+		'La somme des montants nets des lignes ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec10':
+		'La somme des remises au niveau du document ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec11':
+		'La somme des frais au niveau du document ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec12':
+		'Le total hors TVA ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec13':
+		'Le montant total de TVA ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec14':
+		'Le total TTC ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec18':
+		'Le montant à payer ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec19':
+		'La base imposable d\'une catégorie de TVA ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec20':
+		'Le montant de TVA d\'une catégorie ne peut comporter que deux décimales au plus dans une facture électronique.',
+	'invoices.modal.einvoice.rule.brDec23':
+		'Le montant net d\'une ligne ne peut comporter que deux décimales au plus dans une facture électronique.',
 	'invoices.modal.einvoice.rule.brS05':
 		'Une ligne au taux normal nécessite un taux de TVA supérieur à zéro.',
 	'invoices.modal.einvoice.rule.peppolEn16931R120':

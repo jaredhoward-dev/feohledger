@@ -5175,6 +5175,26 @@ export const messages = {
 		'Uma fatura com valor a pagar precisa de uma data de vencimento ou de condições de pagamento.',
 	'invoices.modal.einvoice.rule.brCo26':
 		'O fornecedor precisa de um número de registro legal ou de um identificador de IVA.',
+	'invoices.modal.einvoice.rule.brDec09':
+		'A soma dos valores líquidos das linhas pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec10':
+		'A soma dos descontos do documento pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec11':
+		'A soma dos encargos do documento pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec12':
+		'O total sem IVA pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec13':
+		'O valor total do IVA pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec14':
+		'O total com IVA pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec18':
+		'O valor a pagar pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec19':
+		'A base tributável de uma categoria de IVA pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec20':
+		'O valor do imposto de uma categoria de IVA pode ter no máximo duas casas decimais em uma fatura eletrônica.',
+	'invoices.modal.einvoice.rule.brDec23':
+		'O valor líquido de uma linha pode ter no máximo duas casas decimais em uma fatura eletrônica.',
 	'invoices.modal.einvoice.rule.brS05':
 		'Uma linha com alíquota padrão precisa de uma alíquota de IVA acima de zero.',
 	'invoices.modal.einvoice.rule.peppolEn16931R120':

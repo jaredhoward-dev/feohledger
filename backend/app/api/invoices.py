@@ -1017,6 +1017,7 @@ async def export_einvoice(
     from app.models.entity import Entity
     from app.services.e_invoice import (
         EInvoiceValidationError,
+        assert_two_decimal_amounts,
         assert_valid,
         error_payload,
         generate_cii,
@@ -1063,6 +1064,15 @@ async def export_einvoice(
 
     buyer = _buyer_identity_from_org(org, entity_name=entity_name)
     doc = invoice_to_einvoice_document(invoice, line_items, buyer)
+
+    # Every amount must be on the cent grid: EN 16931 allows two decimals
+    # (BR-DEC-*) and every generator states amounts at two, so a fils amount
+    # would otherwise be rounded on a document a third party receives
+    # (decisions §823). Same structured 422 body as the checks below.
+    try:
+        assert_two_decimal_amounts(doc)
+    except EInvoiceValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.payload) from exc
 
     base = invoice.invoice_number or invoice.id
     if country_format is None:

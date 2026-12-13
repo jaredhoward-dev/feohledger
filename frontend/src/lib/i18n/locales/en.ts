@@ -5368,6 +5368,26 @@ export const en = {
 		'An invoice with an amount due needs a due date or payment terms.',
 	'invoices.modal.einvoice.rule.brCo26':
 		'The seller needs a legal registration number or a VAT identifier.',
+	'invoices.modal.einvoice.rule.brDec09':
+		'The sum of line net amounts can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec10':
+		'The sum of document allowances can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec11':
+		'The sum of document charges can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec12':
+		'The total without VAT can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec13':
+		'The total VAT amount can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec14':
+		'The total with VAT can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec18':
+		'The amount due can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec19':
+		'A VAT category\'s taxable amount can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec20':
+		'A VAT category\'s tax amount can have at most two decimal places in an e-invoice.',
+	'invoices.modal.einvoice.rule.brDec23':
+		'A line\'s net amount can have at most two decimal places in an e-invoice.',
 	'invoices.modal.einvoice.rule.brS05': 'A standard-rated line needs a VAT rate above zero.',
 	'invoices.modal.einvoice.rule.peppolEn16931R120':
 		'A line net amount must equal its quantity times its unit price.',

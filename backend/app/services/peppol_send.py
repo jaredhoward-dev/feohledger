@@ -58,6 +58,7 @@ from app.services.audit_dispatch import dispatch_audit
 from app.services.e_invoice import (
     BuyerIdentity,
     assert_bis3_conformant,
+    assert_two_decimal_amounts,
     assert_valid,
     generate_ubl,
     invoice_to_einvoice_document,
@@ -199,6 +200,9 @@ async def send_invoice_over_peppol(
     # can disprove ourselves must never leave the building. PII-free
     # `field: code` body, mapped to 422 at the route.
     assert_bis3_conformant(doc)
+    # BR-DEC-*: a fils amount has no two-decimal form; never round it on the
+    # wire (decisions §823).
+    assert_two_decimal_amounts(doc)
     payload = generate_ubl(doc)
 
     # 5-6. Resolve the receiver via SMP/SML (mockable, no DNS) unless the
