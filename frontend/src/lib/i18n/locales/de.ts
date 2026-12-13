@@ -1112,6 +1112,7 @@ export const messages = {
 	'payments.runs.empty': 'Noch keine Zahlungsläufe.',
 	'payments.runs.empty.errored': 'Zahlungsläufe konnten nicht geladen werden.',
 	'payments.runs.loadFailed': "Zahlungsläufe konnten nicht geladen werden.",
+	'payments.runs.filter.heldBy': 'Hält das Entfernen einer Person auf',
 	'payments.runs.erpSync': 'Verbuchung im Buchhaltungssystem wiederholen',
 	'payments.runs.recorded.all': 'Im Buchhaltungssystem verbucht',
 	'payments.runs.recorded.some': '{recorded} von {total} Zahlungen verbucht',
@@ -1682,6 +1683,7 @@ export const messages = {
 	'exceptions.tab.agents': 'KI-Agenten',
 	'exceptions.tab.aria': 'Ausnahmeansichten',
 	'exceptions.filter.open': 'Offen',
+	'exceptions.filter.heldBy': 'Hält das Entfernen einer Person auf',
 	'exceptions.filter.escalated': 'Eskaliert',
 	'exceptions.filter.resolved': 'Gelöst',
 	'exceptions.filter.dismissed': 'Verworfen',
@@ -2085,6 +2087,7 @@ export const messages = {
 	'recurring.glOffChart.title':
 		'Sachkonto {code} ist kein aktives Konto im Kontenplan dieser Vorlage, daher werden ihre Rechnungen ohne Sachkonto erstellt. Kontieren Sie die Vorlage neu.',
 	'recurring.glFilter.all': 'Jedes Sachkonto',
+	'recurring.filter.heldBy': 'Hält das Entfernen einer Person auf',
 	'recurring.glFilter.offChart': 'Sachkonto neu zuordnen',
 	'recurring.rel.today': 'heute',
 	'recurring.rel.inDays': '{n, plural, one {in # Tag} other {in # Tagen}}',

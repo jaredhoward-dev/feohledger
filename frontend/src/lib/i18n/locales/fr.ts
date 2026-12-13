@@ -1114,6 +1114,7 @@ export const messages = {
 	'payments.runs.empty': 'Aucun lot de paiement pour le moment.',
 	'payments.runs.empty.errored': 'Impossible de charger les lots de paiement.',
 	'payments.runs.loadFailed': "Impossible de charger les lots de paiement.",
+	'payments.runs.filter.heldBy': 'Bloquent le retrait d’une personne',
 	'payments.runs.erpSync': 'Relancer l’enregistrement dans le système comptable',
 	'payments.runs.recorded.all': 'Enregistré dans le système comptable',
 	'payments.runs.recorded.some': '{recorded} paiements sur {total} enregistrés',
@@ -1683,6 +1684,7 @@ export const messages = {
 	'exceptions.tab.agents': 'Agents IA',
 	'exceptions.tab.aria': 'Vues des exceptions',
 	'exceptions.filter.open': 'Ouvert',
+	'exceptions.filter.heldBy': 'Bloquent le retrait d’une personne',
 	'exceptions.filter.escalated': 'Escaladé',
 	'exceptions.filter.resolved': 'Résolu',
 	'exceptions.filter.dismissed': 'Rejeté',
@@ -2085,6 +2087,7 @@ export const messages = {
 	'recurring.glOffChart.title':
 		'Le compte {code} n’est pas un compte actif du plan de ce modèle : ses factures sont donc créées sans compte général. Réimputez le modèle.',
 	'recurring.glFilter.all': 'Tout compte général',
+	'recurring.filter.heldBy': 'Bloquent le retrait d’une personne',
 	'recurring.glFilter.offChart': 'Compte à réimputer',
 	'recurring.rel.today': "aujourd'hui",
 	'recurring.rel.inDays': '{n, plural, one {dans # jour} other {dans # jours}}',

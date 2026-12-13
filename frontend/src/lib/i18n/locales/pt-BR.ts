@@ -1115,6 +1115,7 @@ export const messages = {
 	'payments.runs.empty': 'Ainda não há lotes de pagamento.',
 	'payments.runs.empty.errored': 'Não foi possível carregar os lotes de pagamento.',
 	'payments.runs.loadFailed': "Não foi possível carregar os lotes de pagamento.",
+	'payments.runs.filter.heldBy': 'Impedem a remoção de uma pessoa',
 	'payments.runs.erpSync': 'Repetir o registro no sistema contábil',
 	'payments.runs.recorded.all': 'Registrado no sistema contábil',
 	'payments.runs.recorded.some': '{recorded} de {total} pagamentos registrados',
@@ -1684,6 +1685,7 @@ export const messages = {
 	'exceptions.tab.agents': 'Agentes de IA',
 	'exceptions.tab.aria': 'Visualizações de exceções',
 	'exceptions.filter.open': 'Aberta',
+	'exceptions.filter.heldBy': 'Impedem a remoção de uma pessoa',
 	'exceptions.filter.escalated': 'Escalada',
 	'exceptions.filter.resolved': 'Resolvida',
 	'exceptions.filter.dismissed': 'Descartada',
@@ -2086,6 +2088,7 @@ export const messages = {
 	'recurring.glOffChart.title':
 		'A conta {code} não é uma conta ativa no plano deste modelo, por isso suas faturas são geradas sem conta contábil. Reclassifique o modelo.',
 	'recurring.glFilter.all': 'Qualquer conta contábil',
+	'recurring.filter.heldBy': 'Impedem a remoção de uma pessoa',
 	'recurring.glFilter.offChart': 'Reclassificar conta',
 	'recurring.rel.today': 'hoje',
 	'recurring.rel.inDays': '{n, plural, one {em # dia} other {em # dias}}',

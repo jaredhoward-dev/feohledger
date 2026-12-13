@@ -149,7 +149,7 @@
 	}
 	// `?held_by=<user id>`: the open invoices holding that person's delete or
 	// erasure, reached from the refusal's "show these" link (decisions §819).
-	// The server resolves the set (`segregation_holds.open_invoice_ids`, the
+	// The server resolves the set (`segregation_holds.open_record_ids`, the
 	// pass that counted them) and answers it to whoever may remove people. It
 	// has no control of its own; the chip below shows it is on and clears it.
 	let heldBy = $state(initialUrlState.heldBy);

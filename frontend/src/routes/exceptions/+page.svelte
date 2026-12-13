@@ -193,6 +193,7 @@
 			// with no chip pressed.
 			severity: (EXCEPTION_SEVERITIES as readonly string[]).includes(severity) ? severity : 'all',
 			search: params.get('search') ?? '',
+			heldBy: params.get('held_by') ?? '',
 			sortField: sort.field,
 			sortOrder: sort.order
 		};
@@ -202,6 +203,10 @@
 	let statusFilter = $state(initialUrlState.status);
 	let typeFilter = $state<string | null>(initialUrlState.type);
 	let severityFilter = $state<string>(initialUrlState.severity);
+	// `?held_by=<user id>`: the open exceptions holding that person's delete or
+	// erasure, from the refusal's "show these" link (decisions §819). The server
+	// resolves the set with the pass that counted it; the chip clears it.
+	let heldBy = $state(initialUrlState.heldBy);
 	// Server-side search over invoice number + vendor (`?search=`). Never a
 	// client-side `.filter()` over the loaded page — that searches 20 rows and
 	// calls it the queue (`frontend/docs/ui-patterns.md` § Search).
@@ -254,6 +259,7 @@
 			if (statusFilter !== 'open') params.set('status', statusFilter);
 			if (typeFilter) params.set('type', typeFilter);
 			if (severityFilter !== 'all') params.set('severity', severityFilter);
+			if (heldBy) params.set('held_by', heldBy);
 			const term = search.trim();
 			if (term) params.set('search', term);
 			if (sortField) {
@@ -399,6 +405,7 @@
 		statusFilter;
 		typeFilter;
 		severityFilter;
+		heldBy;
 		reload();
 	});
 
@@ -435,6 +442,7 @@
 			if (statusFilter !== 'all') params.set('status', statusFilter);
 			if (typeFilter) params.set('type', typeFilter);
 			if (severityFilter !== 'all') params.set('severity', severityFilter);
+			if (heldBy) params.set('held_by', heldBy);
 		});
 		if (term) params.set('search', term);
 		return params;
@@ -501,7 +509,10 @@
 		const next = readUrlState(to.url.searchParams);
 		if (next.view !== view) view = next.view;
 		const chipsChanged =
-			next.status !== statusFilter || next.type !== typeFilter || next.severity !== severityFilter;
+			next.status !== statusFilter ||
+			next.type !== typeFilter ||
+			next.severity !== severityFilter ||
+			next.heldBy !== heldBy;
 		const searchChanged = next.search !== search;
 		const sortChanged = next.sortField !== sortField || next.sortOrder !== sortOrder;
 		if (searchChanged) search = next.search;
@@ -511,6 +522,7 @@
 			statusFilter = next.status;
 			typeFilter = next.type;
 			severityFilter = next.severity;
+			heldBy = next.heldBy;
 		} else if (sortChanged) {
 			applySort(next.sortField, next.sortOrder);
 		}
@@ -1232,6 +1244,17 @@
 			<!-- The same `exceptions.severity.*` keys the row's Sev cell reads, so a
 			     chip and the rows it filters cannot name one severity two ways. -->
 			<FilterChips chips={severityChips} bind:active={severityFilter} />
+			{#if heldBy}
+				<button
+					type="button"
+					class="filter-chip active"
+					aria-pressed="true"
+					onclick={() => (heldBy = '')}
+					data-testid="held-by-filter"
+				>
+					{m('exceptions.filter.heldBy')} <span aria-hidden="true">✕</span>
+				</button>
+			{/if}
 		</div>
 
 	<SearchBox
@@ -1293,7 +1316,7 @@
 		columns={COLUMNS}
 		isEmpty={exceptions.length === 0}
 		{loading}
-		filtered={!(statusFilter === 'open' && !typeFilter && severityFilter === 'all' && !appliedSearch)}
+		filtered={!(statusFilter === 'open' && !typeFilter && severityFilter === 'all' && !appliedSearch && !heldBy)}
 		emptyFiltered={m('exceptions.empty.other')}
 		empty={m('exceptions.empty.open')}
 		colspan={11}

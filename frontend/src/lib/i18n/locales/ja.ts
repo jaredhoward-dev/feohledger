@@ -1103,6 +1103,7 @@ export const messages = {
 	'payments.runs.empty': 'まだ支払いバッチはありません。',
 	'payments.runs.empty.errored': '支払いバッチを読み込めませんでした。',
 	'payments.runs.loadFailed': "支払バッチを読み込めませんでした。",
+	'payments.runs.filter.heldBy': 'ユーザー削除を保留中',
 	'payments.runs.erpSync': '会計システムへの記録を再実行',
 	'payments.runs.recorded.all': '会計システムに記録済み',
 	'payments.runs.recorded.some': '{total} 件中 {recorded} 件の支払いを記録済み',
@@ -1661,6 +1662,7 @@ export const messages = {
 	'exceptions.tab.agents': 'AIエージェント',
 	'exceptions.tab.aria': '例外ビュー',
 	'exceptions.filter.open': 'オープン',
+	'exceptions.filter.heldBy': 'ユーザー削除を保留中',
 	'exceptions.filter.escalated': 'エスカレーション済み',
 	'exceptions.filter.resolved': '解決済み',
 	'exceptions.filter.dismissed': '却下',
@@ -2053,6 +2055,7 @@ export const messages = {
 	'recurring.glOffChart.title':
 		'勘定科目 {code} はこのテンプレートの勘定科目表で有効な勘定科目ではないため、請求書は勘定科目なしで作成されます。テンプレートの勘定科目を設定し直してください。',
 	'recurring.glFilter.all': 'すべての勘定科目',
+	'recurring.filter.heldBy': 'ユーザー削除を保留中',
 	'recurring.glFilter.offChart': '勘定科目の再設定が必要',
 	'recurring.rel.today': '今日',
 	'recurring.rel.inDays': '{n, plural, other {#日後}}',
