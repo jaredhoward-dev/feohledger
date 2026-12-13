@@ -1379,6 +1379,21 @@ describe('deleting an invoice with an unfinished ERP reversal or a PEPPOL transm
 	});
 });
 
+describe('deleting a failed invoice whose ERP push may have posted (decisions §812)', () => {
+	const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
+
+	it('states the refusal in all six locales', () => {
+		for (const [loc, catalogue] of Object.entries(locales)) {
+			const t = translator(catalogue as typeof en, loc);
+			const cat = catalogue as Record<string, string>;
+			expect(cat['refusal.erpPossiblyPostedBlocksDelete']).toBeTruthy();
+			expect(codedRefusalText('invoice_delete_erp_possibly_posted', {}, t)).toBe(
+				cat['refusal.erpPossiblyPostedBlocksDelete']
+			);
+		}
+	});
+});
+
 describe('deleting an invoice with an open payment-blocking exception (decisions §810)', () => {
 	const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
 
@@ -2497,9 +2512,9 @@ describe('the invoice bulk-status endpoint’s own skips (`api/invoices.bulk_sta
 			(x) => x[1]
 		);
 		// Five bulk-status skips, plus the delete door's claim (decisions §577),
-		// its ERP-reversal and PEPPOL refusals (§580) and its open-exception
-		// refusal (§810).
-		expect(codes).toHaveLength(9);
+		// its ERP-reversal and PEPPOL refusals (§580), its open-exception
+		// refusal (§810) and its possibly-posted push refusal (§812).
+		expect(codes).toHaveLength(10);
 		for (const code of codes) {
 			expect(CODED_REFUSAL_CODES, `no sentence for "${code}"`).toContain(code);
 		}

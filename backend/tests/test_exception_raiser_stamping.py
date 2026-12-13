@@ -70,6 +70,13 @@ _NO_RAISING_ACTOR: dict[str, str] = {
         "the rail settled for an amount we did not book — the discrepancy is the "
         "processor's, arriving on a webhook"
     ),
+    "app/services/erp.py": (
+        "the ERP push posted a bill after its claim on the push was lost (decisions "
+        "§812): a second job or a writer that moved the invoice is a race between "
+        "workers, no person's act, and the push's actor is the approver whose word "
+        "the flag does not question — stamping them would bar the one person most "
+        "likely to know whether the bill is a duplicate"
+    ),
     "app/services/erp_status_sync.py": (
         "what the tenant's ERP reported — an inbound webhook authenticated by HMAC, or "
         "the change-data-capture sweep — not a control-plane user's act (moved here "

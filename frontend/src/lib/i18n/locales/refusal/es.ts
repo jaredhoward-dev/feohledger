@@ -88,6 +88,7 @@ export const messages = {
 	'refusal.paymentBlocksDelete': "FeohLedger ya está pagando esta factura: tiene un pago activo. Cancele su lote de pagos o anule el pago antes de eliminar la factura.",
 	'refusal.cardBlocksDelete': "Se ha emitido una tarjeta virtual para pagar esta factura. Cancele la tarjeta antes de eliminar la factura.",
 	'refusal.erpReversalBlocksDelete': "Un pago de esta factura aún se está revirtiendo en el sistema contable, o su nota de crédito por descuento aún se está registrando allí. Espere a que la sincronización con el sistema contable lo termine, o resuelva la excepción del sistema contable de esta factura, antes de eliminar la factura.",
+	'refusal.erpPossiblyPostedBlocksDelete': "Un envío de esta factura al sistema contable puede haber dejado allí una factura de proveedor. Reintente el envío para que la encuentre, o búsquela y anúlela en el sistema contable, antes de eliminar la factura.",
 	'refusal.peppolBlocksDelete': "Esta factura se envió por PEPPOL y es posible que el receptor la tenga. Emita una nota de crédito para anularla; la factura y su registro de transmisión no se pueden eliminar.",
 	'refusal.openExceptionBlocksDelete': "Una excepción abierta ({type}) bloquea el pago de esta factura. Resuélvala o descártela antes de eliminar la factura.",
 	'refusal.paymentRunSegregation': "Segregación de funciones: el usuario que creó esta remesa de pagos no puede también aprobarla ni ejecutarla. Debe hacerlo otro usuario.",

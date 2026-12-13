@@ -530,6 +530,93 @@ async def test_bulk_delete_skips_an_invoice_with_a_pending_erp_reversal(realdb):
 
 
 # ---------------------------------------------------------------------------
+# A `failed` push whose bill may already be in the ERP: the workflow state the
+# cascade deletes is the only local record of that bill (decisions §812).
+# ---------------------------------------------------------------------------
+
+_POSSIBLY_POSTED_STATES = {
+    "outcome_unknown": {"erp_outcome_unknown": True, "erp_retries": 1},
+    "own_orphan": {
+        "erp_outcome_unknown": False,
+        "erp_orphan_document_id": "NS-BILL-1",
+        "erp_orphan_document_own": True,
+    },
+    "reference": {"erp_outcome_unknown": False, "erp_reference": "NS-BILL-1"},
+}
+
+
+async def _as_failed(mk, invoice_id: str) -> None:
+    async with mk() as s:
+        inv = await s.get(Invoice, uuid.UUID(invoice_id))
+        inv.status = InvoiceStatus.failed
+        await s.commit()
+
+
+async def test_the_possibly_posted_states_use_the_push_s_own_keys():
+    """The fixture keys are the push's own, so the refusal reads what a push writes."""
+    from app.services import erp
+
+    assert erp.OUTCOME_UNKNOWN_KEY == "erp_outcome_unknown"
+    assert erp.ORPHAN_DOCUMENT_ID_KEY == "erp_orphan_document_id"
+    assert erp.ORPHAN_DOCUMENT_OWN_KEY == "erp_orphan_document_own"
+    for state in _POSSIBLY_POSTED_STATES.values():
+        assert erp.possibly_posted(state)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("case", sorted(_POSSIBLY_POSTED_STATES))
+async def test_delete_refuses_a_failed_push_that_may_have_posted(realdb, case):
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    inv_id = await _seed_invoice(mk, org_id, number=f"DEL-ERP-POSTED-{case}")
+    await _as_failed(mk, inv_id)
+    await _with_state(mk, org_id, inv_id, _POSSIBLY_POSTED_STATES[case])
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.delete(f"/api/invoices/{inv_id}")
+    assert resp.status_code == 409, resp.text
+    detail = resp.json()["detail"]
+    assert detail["code"] == "invoice_delete_erp_possibly_posted"
+    assert detail["params"] == {}
+    assert await _still_there(mk, inv_id)
+    assert await _deletion_rows(mk, inv_id) == []
+
+
+@pytest.mark.asyncio
+async def test_delete_goes_through_for_a_failed_push_the_erp_refused_outright(realdb):
+    """A refusal the ERP answered (nothing posted) leaves no bill to lose."""
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    inv_id = await _seed_invoice(mk, org_id, number="DEL-ERP-NOT-POSTED")
+    await _as_failed(mk, inv_id)
+    await _with_state(
+        mk, org_id, inv_id, {"erp_outcome_unknown": False, "erp_retries": 1, "last_error": "x"}
+    )
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.delete(f"/api/invoices/{inv_id}")
+    assert resp.status_code == 204, resp.text
+    assert not await _still_there(mk, inv_id)
+
+
+@pytest.mark.asyncio
+async def test_bulk_delete_skips_a_failed_push_that_may_have_posted(realdb):
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    posted = await _seed_invoice(mk, org_id, number="DEL-ERP-POSTED-B1")
+    free = await _seed_invoice(mk, org_id, number="DEL-ERP-POSTED-B2")
+    await _as_failed(mk, posted)
+    await _with_state(mk, org_id, posted, _POSSIBLY_POSTED_STATES["outcome_unknown"])
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.post("/api/invoices/bulk/delete", json={"ids": [posted, free]})
+    assert resp.status_code == 200, resp.text
+    assert resp.json() == {"deleted": 1, "skipped": [posted]}
+    assert await _still_there(mk, posted)
+    assert not await _still_there(mk, free)
+
+
+# ---------------------------------------------------------------------------
 # A PEPPOL transmission not `failed` is the local record of a legally
 # significant e-invoice the receiver may hold; the cascade erased it. Deleting
 # is refused, as the recall is (§573): a credit note corrects it (§580). A

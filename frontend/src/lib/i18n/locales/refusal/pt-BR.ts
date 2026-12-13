@@ -88,6 +88,7 @@ export const messages = {
 	'refusal.paymentBlocksDelete': "O FeohLedger já está pagando esta fatura: ela tem um pagamento ativo. Cancele o lote de pagamento ou anule o pagamento antes de excluir a fatura.",
 	'refusal.cardBlocksDelete': "Um cartão virtual foi emitido para pagar esta fatura. Cancele o cartão antes de excluir a fatura.",
 	'refusal.erpReversalBlocksDelete': "Um pagamento desta fatura ainda está sendo estornado no sistema contábil, ou seu crédito de desconto ainda está sendo lançado lá. Aguarde a sincronização com o sistema contábil concluir, ou resolva a exceção do sistema contábil desta fatura, antes de excluir a fatura.",
+	'refusal.erpPossiblyPostedBlocksDelete': "Um envio desta fatura ao sistema contábil pode ter deixado lá uma conta a pagar. Tente o envio novamente para que ele a encontre, ou localize-a e anule-a no sistema contábil, antes de excluir a fatura.",
 	'refusal.peppolBlocksDelete': "Esta fatura foi enviada pelo PEPPOL, e o destinatário pode tê-la. Emita uma nota de crédito para cancelá-la; a fatura e seu registro de transmissão não podem ser excluídos.",
 	'refusal.openExceptionBlocksDelete': "Uma exceção aberta ({type}) bloqueia o pagamento desta fatura. Resolva-a ou descarte-a antes de excluir a fatura.",
 	'refusal.paymentRunSegregation': "Segregação de funções: o usuário que criou este lote de pagamentos não pode também aprová-lo ou executá-lo. Outro usuário deve fazê-lo.",

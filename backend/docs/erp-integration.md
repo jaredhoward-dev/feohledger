@@ -2069,7 +2069,16 @@ reasoning).
   returns, the job re-locks the row and re-reads the claim before writing any
   outcome; a push no longer its own keeps the status it was moved to, and the
   bill is recorded as an `invoice.erp_posted_after_lost_claim` audit row with
-  its `erp_reference`. Tests: `tests/test_erp_auto_send_sweep.py` (§812
+  its `erp_reference`. The check reads the committed row with autoflush off:
+  `_call_erp`'s in-memory writes (the bill pair on the invoice, the new state)
+  are held back and applied only once the push is known to be still this
+  job's. On a lost claim the bill is merged into the committed state as the
+  invoice's own orphan (`ORPHAN_*`, the outcome-unknown flag left as
+  committed), so the next attempt adopts it, and a payment-blocking
+  `payment_reconciliation` exception names it; an invoice deleted meanwhile
+  gets only the audit row (`invoice_deleted: true`) and an error log. A
+  `failed` invoice whose push may have posted (`possibly_posted`) cannot be
+  deleted (409 `invoice_delete_erp_possibly_posted`). Tests: `tests/test_erp_auto_send_sweep.py` (§812
   section), `tests/test_erp_lambda.py`.
 - **A hand-off that raises lands at `failed`.** When `dispatch_erp` raises after
   the `sending_to_erp` commit (an SQS send), `start_erp_send` moves the invoice
