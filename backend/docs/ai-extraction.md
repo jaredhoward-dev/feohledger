@@ -225,7 +225,11 @@ And work a commit hands to the scope's exit
 held ERP figure read a PO-match auto-close can queue (decisions §816) runs
 before the Lambda invocation ends, not as a task its end can drop. A job that
 dies after the commit anyway (a Lambda timeout or crash) is picked up by the
-status-sync sweep (`backend/docs/payments.md` § Recording it later, §822).
+status-sync sweep (`backend/docs/payments.md` § Recording it later, §822), which
+runs only with `FEOH_ERP_STATUS_SYNC_ENABLED` on (default off, a pass every 21600 s
+by default) and only for a tenant whose adapter reports status back with an
+unsuspended ERP credential; otherwise the row stays payment-blocking for a
+person's one-click record.
 
 ### Which separator is the decimal point
 
