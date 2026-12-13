@@ -30,7 +30,9 @@ from app.services.erp_bill_confirm import (
     LAST_REFUSAL_CODE_KEY,
     WITHDRAWN_OTHER_BILL,
     WITHDRAWN_TOTAL_CHANGED,
+    audit_withdrawal,
     confirmed_bill_id,
+    take_confirmation,
     withdraw_confirmation,
 )
 from app.services.erp_export_gate import erp_export_refusal
@@ -735,8 +737,11 @@ async def send_to_erp_internal(
         # re-drive beside a slow local job) is never a second sender (§812).
         if not await _claim_push(db, invoice, instance, owner):
             return
+        posted = _PostOutcome()
+        # Set once the success path has re-checked the claim and applied its
+        # held writes: a failure after that (a transition) is this job's own.
+        adopted = False
         try:
-            posted = _PostOutcome()
             erp_ref = await _call_erp(db, invoice, erp_config, instance=instance, outcome=posted)
             # `_call_erp` committed the attempt stamp before the adapter call,
             # which released the gate's lock: the outcome is written from the
@@ -762,6 +767,9 @@ async def send_to_erp_internal(
                 invoice.erp_document_id, invoice.erp_document_url = held_document
                 if instance is not None:
                     instance.state_data = held_state
+            adopted = True
+            if posted.withdrawal is not None:
+                await audit_withdrawal(db, invoice, posted.withdrawal)
 
             await transition_invoice(
                 db,
@@ -809,6 +817,22 @@ async def send_to_erp_internal(
             return
 
         except Exception as exc:
+            # As on success: once `_call_erp` committed before the adapter
+            # call, the failure is written only if the push is still this
+            # job's, from the re-locked row. On a lost claim nothing of the
+            # failure's state, transition or retry is written: only the bill
+            # it reported, merged in, and the job stops (§812, amended again).
+            # A failure before that commit still holds the gate's lock and an
+            # uncommitted claim, and is written as before.
+            if posted.released_lock and not adopted and instance is not None:
+                held_state = instance.state_data
+                db.expire(instance, ["state_data"])
+                if not await _still_own_push(db, invoice, instance, owner):
+                    await _record_failure_after_lost_claim(db, invoice, instance, posted)
+                    return
+                instance.state_data = held_state
+                if posted.withdrawal is not None:
+                    await audit_withdrawal(db, invoice, posted.withdrawal)
             # A pre-flight refusal (vendor or account not linked to the ERP) or
             # an OAuth ERP with no usable connection fails at once: neither
             # changes on a re-send. A provider outage while refreshing a token
@@ -948,8 +972,9 @@ async def _still_own_push(
 
 @dataclass
 class _PostOutcome:
-    """What the adapter said of a successful post, for the caller that may
-    have to record the bill without adopting it (:func:`_record_post_after_lost_claim`)."""
+    """What the adapter said of a post, success or failure, for the caller
+    that may have to record the bill without adopting the outcome
+    (:func:`_record_post_after_lost_claim`, :func:`_record_failure_after_lost_claim`)."""
 
     document_id: str | None = None
     document_number: str | None = None
@@ -957,6 +982,14 @@ class _PostOutcome:
     #: Set once ``_call_erp`` committed before the adapter call, releasing the
     #: gate's row lock: only then can another writer have moved the push.
     released_lock: bool = False
+    #: The adapter created the bill itself (always so for a success).
+    document_is_own: bool = False
+    #: A failure the ERP answered outright: nothing was posted.
+    not_posted: bool = False
+    #: ``(document_id, reason)`` of a confirmation the held state dropped
+    #: (``erp_bill_confirm.take_confirmation``): audited only once the state
+    #: is applied.
+    withdrawal: tuple[str, str] | None = None
 
 
 #: The exception a bill posted after its push was lost raises (§812).
@@ -1063,6 +1096,63 @@ async def _record_post_after_lost_claim(
             ),
             raised_by_user_id=None,
         )
+    await db.commit()
+
+
+async def _record_failure_after_lost_claim(
+    db: AsyncSession,
+    invoice: Invoice,
+    instance: WorkflowInstance,
+    posted: _PostOutcome,
+) -> None:
+    """The adapter call failed, but the push was no longer this job's when it
+    returned (§812, amended again in review). No transition, retry counter,
+    error or refusal is written over what the other writer committed; only
+    what the failure says of a bill the ERP may now hold is merged in, as
+    :func:`_record_post_after_lost_claim` does for a success:
+
+    - a bill it named, as the orphan ``_call_erp`` would have recorded (its
+      own only when the adapter said it created it), unless the committed
+      state already names that bill;
+    - no bill named and no outright refusal (the adapter raised, or the ERP
+      may have acted): the outcome-unknown flag, unless already set.
+
+    The row lock :func:`_still_own_push` took is held; this commits or rolls
+    back. An invoice deleted meanwhile is left alone."""
+    logger.warning("ERP push failed for invoice %s after it stopped owning the push", invoice.id)
+    with db.no_autoflush:
+        if await _locked_push_status(db, invoice) is None:
+            await db.rollback()
+            return
+        await db.refresh(instance, attribute_names=["state_data"])
+    state = dict(instance.state_data or {})
+    changed = False
+    if posted.document_id:
+        if posted.document_id not in (
+            state.get(ORPHAN_DOCUMENT_ID_KEY),
+            state.get("erp_reference"),
+        ):
+            state[ORPHAN_DOCUMENT_ID_KEY] = posted.document_id
+            state[ORPHAN_DOCUMENT_NUMBER_KEY] = posted.document_number
+            if posted.document_is_own:
+                state[ORPHAN_DOCUMENT_OWN_KEY] = True
+                state[ORPHAN_DOCUMENT_FINGERPRINT_KEY] = posted.fingerprint
+            else:
+                state.pop(ORPHAN_DOCUMENT_OWN_KEY, None)
+                state.pop(ORPHAN_DOCUMENT_FINGERPRINT_KEY, None)
+            changed = True
+    elif posted.document_number:
+        if state.get(ORPHAN_DOCUMENT_NUMBER_KEY) != posted.document_number:
+            state[ORPHAN_DOCUMENT_NUMBER_KEY] = posted.document_number
+            changed = True
+    elif not posted.not_posted and not _outcome_unknown(state):
+        state[OUTCOME_UNKNOWN_KEY] = True
+        state.update(_final_stamp(datetime.now(UTC)))
+        changed = True
+    if not changed:
+        await db.rollback()
+        return
+    instance.state_data = state
     await db.commit()
 
 
@@ -1391,10 +1481,14 @@ async def _call_erp(
         raise
     reference = result.erp_document_id or result.erp_document_number or "UNKNOWN"
 
-    if result.success and outcome is not None:
+    if outcome is not None:
+        # A failure's bill too: on a lost claim it is merged in as the orphan
+        # the failure would have recorded (§812).
         outcome.document_id = result.erp_document_id or None
         outcome.document_number = result.erp_document_number or None
         outcome.fingerprint = result.erp_document_fingerprint
+        outcome.document_is_own = result.success or bool(result.erp_document_is_own)
+        outcome.not_posted = not result.success and bool(result.not_posted)
     if result.success:
         # The bill of record, on the invoice row so the invoice can link to it
         # (the UI reads neither state_data nor the audit row). Only the ERP's
@@ -1444,12 +1538,13 @@ async def _call_erp(
             if used:
                 new_state.pop(CONFIRMED_BILL_KEY, None)
             else:
-                new_state = await withdraw_confirmation(
-                    db,
-                    invoice,
-                    new_state,
-                    reason=WITHDRAWN_OTHER_BILL if result.success else WITHDRAWN_TOTAL_CHANGED,
-                )
+                reason = WITHDRAWN_OTHER_BILL if result.success else WITHDRAWN_TOTAL_CHANGED
+                if outcome is not None:
+                    # Held with the state: the caller writes its audit row only
+                    # if it applies the state, never on a lost claim (§812).
+                    new_state, outcome.withdrawal = take_confirmation(new_state, reason=reason)
+                else:
+                    new_state = await withdraw_confirmation(db, invoice, new_state, reason=reason)
         if result.success:
             for key in (
                 *_ORPHAN_KEYS,
