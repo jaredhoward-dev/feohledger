@@ -1101,7 +1101,7 @@ async def test_retry_decides_its_skips_under_the_invoice_lock(realdb):
         assert len(await _payments_for_invoice_in_session(s, invoice_id)) == 2
 
 
-def test_retry_failed_takes_run_then_payments_then_invoices_before_its_gates():
+async def test_retry_failed_takes_run_then_payments_then_invoices_before_its_gates():
     """Static guard (§813): the run row first, then the invoices' payments and
     the invoices through the run routes' helper, and every skip-reason read
     after it."""
