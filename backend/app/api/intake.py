@@ -18,7 +18,7 @@ import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from fastapi.responses import Response
-from sqlalchemy import func, or_, select
+from sqlalchemy import false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -30,8 +30,10 @@ from app.api.deps import (
     holds_any_role,
     require_roles,
 )
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import role_not_permitted
+from app.models.organization import Organization
 from app.models.procurement import (
     INTAKE_MATERIAL_EDIT_FIELDS,
     IntakeRequest,
@@ -61,10 +63,12 @@ from app.services.procurement_controls import (
     intake_transition_refusal,
 )
 from app.services.requisition_service import record_material_editor
+from app.services.segregation_holds import KIND_OPEN_INTAKE_REQUESTS
 from app.services.vendor_matching import get_vendor_in_scope
 from app.tenant import (
     apply_entity_scope,
     get_entity_id,
+    get_tenant,
     get_tenant_db,
     get_write_entity_id,
 )
@@ -247,13 +251,18 @@ def _intake_list_filters(
     status_filter: str | None,
     request_type: str | None,
     search: str | None,
+    only_ids: set[uuid.UUID] | None = None,
 ):
     """Apply the intake-list ``status`` / ``type`` / free-text filters.
 
     Shared by ``GET /api/intake`` and ``GET /api/intake/summary`` so the KPI
     rollup can never describe a different set than the rows it sits above.
-    Entity scope is applied by the caller.
+    Entity scope is applied by the caller. ``only_ids`` narrows to the
+    requests holding a person's removal (``held_by``, ``api/held_by``,
+    decisions §820); an empty set matches nothing.
     """
+    if only_ids is not None:
+        query = query.where(IntakeRequest.id.in_(only_ids)) if only_ids else query.where(false())
     if status_filter:
         query = query.where(IntakeRequest.status == status_filter)
     if request_type:
@@ -277,14 +286,19 @@ async def list_intake(
     status_filter: str | None = Query(None, alias="status"),
     request_type: str | None = Query(None, alias="type"),
     search: str | None = Query(None),
+    held_by: uuid.UUID | None = None,
     pagination: PaginationParams = Depends(pagination_params),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
+    org: Organization = Depends(get_tenant),
 ):
+    # The refusal counted the whole workspace (decisions §819, §820).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     base = _intake_list_filters(
         apply_entity_scope(select(IntakeRequest), IntakeRequest, entity_id),
         status_filter=status_filter,
         request_type=request_type,
         search=search,
+        only_ids=await held_by_ids(held_by, KIND_OPEN_INTAKE_REQUESTS, user, org),
     )
 
     total = int((await db.execute(select(func.count()).select_from(base.subquery()))).scalar() or 0)
@@ -311,7 +325,9 @@ async def intake_summary(
     status_filter: str | None = Query(None, alias="status"),
     request_type: str | None = Query(None, alias="type"),
     search: str | None = Query(None),
+    held_by: uuid.UUID | None = None,
     entity_id: uuid.UUID | None = Depends(get_entity_id),
+    org: Organization = Depends(get_tenant),
 ):
     """Whole-set status counts for the intake KPI row.
 
@@ -320,6 +336,7 @@ async def intake_summary(
     filtered the LOADED page for ``open`` / ``in_review`` while the "Requests"
     card beside them showed the server's whole-set ``total``.
     """
+    entity_id = held_by_entity_scope(held_by, entity_id)
     status_rows = (
         await db.execute(
             _intake_list_filters(
@@ -331,6 +348,7 @@ async def intake_summary(
                 status_filter=status_filter,
                 request_type=request_type,
                 search=search,
+                only_ids=await held_by_ids(held_by, KIND_OPEN_INTAKE_REQUESTS, user, org),
             ).group_by(IntakeRequest.status)
         )
     ).all()

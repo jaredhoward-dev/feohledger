@@ -19,7 +19,7 @@ from datetime import UTC, datetime
 from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import func, or_, select
+from sqlalchemy import false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
@@ -32,9 +32,11 @@ from app.api.deps import (
     holds_any_role,
     require_roles,
 )
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import role_not_permitted
 from app.models.contract import Contract
+from app.models.organization import Organization
 from app.models.procurement import (
     REQUISITION_MATERIAL_EDIT_FIELDS,
     Budget,
@@ -73,9 +75,11 @@ from app.services.requisition_service import (
     recompute_total,
     record_material_editor,
 )
+from app.services.segregation_holds import KIND_OPEN_REQUISITIONS
 from app.tenant import (
     apply_entity_scope,
     get_entity_id,
+    get_tenant,
     get_tenant_db,
     get_write_entity_id,
 )
@@ -281,7 +285,13 @@ async def _get_or_404(
 # ---------------------------------------------------------------------------
 
 
-def _requisition_list_filters(query, *, status_filter: str | None, search: str | None):
+def _requisition_list_filters(
+    query,
+    *,
+    status_filter: str | None,
+    search: str | None,
+    only_ids: set[uuid.UUID] | None = None,
+):
     """Apply the requisition-list ``status`` / free-text filters to ``query``.
 
     Shared by ``GET /api/requisitions`` and ``GET /api/requisitions/summary`` so
@@ -292,7 +302,15 @@ def _requisition_list_filters(query, *, status_filter: str | None, search: str |
     column the list RENDERS, and the page's own search box matched it
     client-side — covering fewer columns than the page used to would be a
     straight regression.
+
+    ``only_ids`` narrows to the requisitions holding a person's removal
+    (``held_by``, ``api/held_by``, decisions §820); an empty set matches
+    nothing.
     """
+    if only_ids is not None:
+        query = (
+            query.where(PurchaseRequisition.id.in_(only_ids)) if only_ids else query.where(false())
+        )
     if status_filter:
         query = query.where(PurchaseRequisition.status == status_filter)
     if search and search.strip():
@@ -313,13 +331,18 @@ async def list_requisitions(
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_AP_CLERK, ROLE_CFO)),
     status_filter: str | None = Query(None, alias="status"),
     search: str | None = Query(None),
+    held_by: uuid.UUID | None = None,
     pagination: PaginationParams = Depends(pagination_params),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
+    org: Organization = Depends(get_tenant),
 ):
+    # The refusal counted the whole workspace (decisions §819, §820).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     base = _requisition_list_filters(
         apply_entity_scope(select(PurchaseRequisition), PurchaseRequisition, entity_id),
         status_filter=status_filter,
         search=search,
+        only_ids=await held_by_ids(held_by, KIND_OPEN_REQUISITIONS, user, org),
     )
 
     total = int((await db.execute(select(func.count()).select_from(base.subquery()))).scalar() or 0)
@@ -347,7 +370,9 @@ async def requisition_summary(
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER, ROLE_AP_CLERK, ROLE_CFO)),
     status_filter: str | None = Query(None, alias="status"),
     search: str | None = Query(None),
+    held_by: uuid.UUID | None = None,
     entity_id: uuid.UUID | None = Depends(get_entity_id),
+    org: Organization = Depends(get_tenant),
 ):
     """Whole-set status counts + per-currency value totals for the requisitions
     KPI row.
@@ -360,6 +385,9 @@ async def requisition_summary(
     CURRENCY as exact decimal strings, never summed across currencies.
     """
     Req = PurchaseRequisition
+    # The refusal counted the whole workspace (decisions §819, §820).
+    entity_id = held_by_entity_scope(held_by, entity_id)
+    held = await held_by_ids(held_by, KIND_OPEN_REQUISITIONS, user, org)
     status_rows = (
         await db.execute(
             _requisition_list_filters(
@@ -370,6 +398,7 @@ async def requisition_summary(
                 ),
                 status_filter=status_filter,
                 search=search,
+                only_ids=held,
             ).group_by(Req.status)
         )
     ).all()
@@ -390,6 +419,7 @@ async def requisition_summary(
                 ),
                 status_filter=status_filter,
                 search=search,
+                only_ids=held,
             )
             .group_by(currency_key)
             .order_by(currency_key)

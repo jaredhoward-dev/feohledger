@@ -405,23 +405,22 @@ nobody re-reads outlives the thing it describes.
 
 ### Surfaced by multi-workspace membership, phases 4 and 5 (2026-12-10, #614, PR #864, decisions §717–§752)
 
-- [ ] **(c) A refused delete or erasure links only four of its kinds.**
-      Invoices, exceptions, payment runs and recurring templates link to
-      their lists with `held_by`, exactly the records counted (§819). The
-      other seven state a count with no list. Three have a list page and a
-      one-table set, and were not wired in the time: `open_requisitions`
-      (`/requisitions`), `open_intake_requests` (`/intake`) and
-      `workflow_approver` (`/workflows`). Four have no single list to link:
-      `open_receiving` (receipts and inspections have no list of their
-      own), `open_approvals` (invoices and workflow steps mixed),
+- [ ] **(c) A refused delete or erasure does not link its four mixed kinds.**
+      Seven kinds link to their lists with `held_by`, exactly the records
+      counted: invoices, exceptions, payment runs and recurring templates
+      (§819), requisitions, intake requests and workflow definitions
+      (§820). Four state a count with no list, because no single list
+      shows them: `open_receiving` (receipts and inspections have no list
+      of their own), `open_approvals` (invoices and workflow steps mixed),
       `open_expenses` (reports and pre-approvals mixed) and
       `open_vendor_reviews` (bank changes, sanctions reviews and portal
-      logins mixed). **Durable fix:** per kind, the same shape: the pass
-      passes `record=` to the tally, `segregation_holds.LISTABLE_KINDS`
-      gains it, the list endpoint takes `held_by` through `api/held_by`,
-      the page keeps it in the URL with a clearing chip, and
-      `codedRefusals.OPEN_RECORD_LISTS` gains the row; a mixed kind needs
-      its own list or a split into two kinds first. **Trigger:** the first
+      logins mixed). **Durable fix:** per kind, split it into one kind per
+      table (or give receiving a list of its own), then wire each the
+      §819 way: the pass passes `record=` to the tally,
+      `segregation_holds.LISTABLE_KINDS` gains it, the list endpoint takes
+      `held_by` through `api/held_by`, the page keeps it in the URL with a
+      clearing chip, and `codedRefusals.OPEN_RECORD_LISTS` gains the row
+      (the vitest pin keeps the last two in step). **Trigger:** the first
       admin who asks which of these records hold a removal, or the next
       pass over the users panel.
 
