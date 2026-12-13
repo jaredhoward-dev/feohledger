@@ -297,14 +297,14 @@ async def test_awaiting_my_decision_is_whose_turn_it_is_not_who_was_assigned(rea
     # currency, and none of the four the queue leaves out (100.00 USD each).
     assert counts.json()["total"] == listed.json()["total"] == 3
     assert counts.json()["totals"] == [
-        {"currency": "EUR", "amount": 75.0, "count": 1},
-        {"currency": "USD", "amount": 4310.0, "count": 2},
+        {"currency": "EUR", "amount": "75.00", "count": 1},
+        {"currency": "USD", "amount": "4310.00", "count": 2},
     ]
     # Each approver's own queue: the CFO's holds the two rows that name them.
     async with realdb.client(key="a", role="cfo") as c:
         theirs = (await c.get("/api/invoices/counts", params=params)).json()
     assert theirs["total"] == 2
-    assert theirs["totals"] == [{"currency": "USD", "amount": 200.0, "count": 2}]
+    assert theirs["totals"] == [{"currency": "USD", "amount": "200.00", "count": 2}]
 
 
 @pytest.mark.asyncio
