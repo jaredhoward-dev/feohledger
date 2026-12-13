@@ -11,7 +11,9 @@ tables (card_reveal_tokens/card_rebates under virtual_cards,
 supplier_chat_messages under supplier_chat_threads) needed clearing first.
 corporate_card_transactions is a separate case: it's an independently
 imported bank-statement feed reconciled TO a virtual card, not owned by the
-invoice, so it's unlinked (FK set NULL) rather than deleted.
+invoice, so it's unlinked (FK set NULL) rather than deleted. Since decisions
+§810 a virtual card is not deleted either: only a cancelled one reaches the
+cascade, and it is detached and stamped so a late clearing still finds it.
 
 Found live by exploratory persona-driven testing (approver persona).
 Runs against the opt-in `realdb` fixture (skips without `pnpm db:up`).
@@ -114,16 +116,20 @@ async def test_delete_invoice_with_virtual_card_succeeds(realdb):
         assert (
             await s.execute(select(Invoice).where(Invoice.id == uuid.UUID(invoice_id)))
         ).first() is None
-        assert (
-            await s.execute(select(VirtualCard).where(VirtualCard.id == card_id))
-        ).first() is None
+        # Kept, detached and stamped (decisions §810): a late force post on
+        # the cancelled card must still find it.
+        kept = (await s.execute(select(VirtualCard).where(VirtualCard.id == card_id))).scalar_one()
+        assert kept.invoice_id is None and kept.status == "cancelled"
+        assert kept.deleted_invoice_id == uuid.UUID(invoice_id)
+        assert kept.invoice_deleted_at is not None and kept.invoice_deleted_by_id is not None
+        # The vendor's reveal link goes; the rebate and the statement match stay
+        # on the card that survives.
         assert (
             await s.execute(select(CardRevealToken).where(CardRevealToken.card_id == card_id))
         ).first() is None
         assert (
             await s.execute(select(CardRebate).where(CardRebate.virtual_card_id == card_id))
-        ).first() is None
-        # Unlinked, not deleted — the bank-statement feed row survives.
+        ).first() is not None
         txn = (
             await s.execute(
                 select(CorporateCardTransaction).where(
@@ -131,7 +137,7 @@ async def test_delete_invoice_with_virtual_card_succeeds(realdb):
                 )
             )
         ).scalar_one()
-        assert txn.virtual_card_id is None
+        assert txn.virtual_card_id == card_id
 
 
 async def test_delete_invoice_with_applied_credit_memo_succeeds(realdb):

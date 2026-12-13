@@ -483,6 +483,80 @@ async def test_a_clearing_on_a_cancelled_card_is_flagged_never_dropped(realdb, p
     assert token not in json.dumps(flag.erp_report)
 
 
+@pytest.mark.parametrize("provider", ["lithic", "mock"])
+async def test_a_clearing_after_the_invoice_was_deleted_is_still_flagged(realdb, provider):
+    """Decisions §810: the void cancelled the card and put the invoice back to
+    `approved`, someone deleted the invoice, and the merchant's force post then
+    cleared the old card. The delete used to delete the card too, so the
+    clearing found no card and got the unknown-token 204: money that moved was
+    recorded nowhere. The delete now keeps the card, detached (no invoice, no
+    payment, the deleted invoice's id and who deleted it stamped), and the
+    clearing opens ONE invoice-less `payment_reconciliation` flag naming the
+    card and the deleted invoice, however often it is delivered."""
+    from app.models.exception import Exception as APException
+
+    card_id, pay_id, token = await _leg_with_card(realdb, provider)
+    mk = realdb.sessionmaker(TENANT)
+    async with mk() as s:
+        await s.execute(
+            Payment.__table__.update().where(Payment.id == pay_id).values(status="voided")
+        )
+        await s.commit()
+    await _cancel(realdb, card_id)
+    invoice_id = (await _card(realdb, card_id)).invoice_id
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.delete(f"/api/invoices/{invoice_id}")
+    assert resp.status_code == 204, resp.text
+
+    card = await _card(realdb, card_id)
+    assert card is not None, "the delete must keep a cancelled card"
+    assert card.invoice_id is None and card.payment_id is None
+    assert card.deleted_invoice_id == invoice_id
+    assert card.invoice_deleted_at is not None and card.invoice_deleted_by_id is not None
+    async with mk() as s:
+        assert await s.get(Payment, pay_id) is None
+
+    with patch(
+        "app.services.payment_erp_sync.dispatch_payment_sync", new=AsyncMock()
+    ) as dispatched:
+        for _ in range(2):
+            assert (
+                await _post(realdb, provider, _body(provider, token, "settlement", amount="100.00"))
+                == 204
+            )
+    dispatched.assert_not_awaited()
+
+    card = await _card(realdb, card_id)
+    assert card.status == "cancelled" and card.amount_charged is None
+    rows = await _audits(realdb, card_id, "card.settled_after_cancel")
+    assert len(rows) == 2
+    assert rows[0].details["invoice_id"] is None
+    assert rows[0].details["deleted_invoice_id"] == str(invoice_id)
+
+    async with mk() as s:
+        flags = list(
+            (
+                await s.execute(
+                    select(APException).where(
+                        APException.exception_type == "payment_reconciliation",
+                        APException.erp_report["virtual_card_id"].astext == str(card_id),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    (flag,) = flags
+    assert flag.invoice_id is None and flag.status == "open"
+    assert flag.raised_by_user_id is None
+    assert flag.description_code == "exception.card_settled_after_cancel"
+    assert flag.erp_report["kind"] == "card_settled_after_cancel"
+    assert flag.erp_report["deleted_invoice_id"] == str(invoice_id)
+    assert flag.erp_report["settled_amount"] == "100.00"
+    assert token not in json.dumps(flag.erp_report)
+
+
 @pytest.mark.parametrize(
     "event_type", ["dispute_transaction.created", "three_ds_authentication.created"]
 )
