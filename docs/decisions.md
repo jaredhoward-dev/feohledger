@@ -44816,3 +44816,35 @@ financing, ERP and e-invoice payloads, budgets, requisitions, punch-out).
   `max_digits=15, decimal_places=3`, twelve integer digits, which refused a
   13-digit invoice; it is `16, 3`. Non-money columns keep the exact-match
   rule.
+
+**Addendum (second review).**
+
+- **A NULL code is no grid.** The hook read a NULL or blank governing code as
+  `input_step(None)`, cents. Email and portal intake create an invoice with no
+  currency; extraction then writes `1234.567`, an autoflush rounded it (and
+  any line built by foreign key) to `1234.57`, and a vendor prior that set KWD
+  afterwards left a `1234.570` KWD payable seven fils short, silently. A NULL
+  or blank code now keeps the column's three places, for the header, a line
+  whose parent has no code, a payment on a code-less invoice, a card
+  transaction or event with `currency=None`, and `round_money_values`; the
+  currency-change backstop rounds the figures when a real code arrives. An
+  attribute a pending row (or a Core insert) never set takes its column's
+  Python default at INSERT, so that default is its code (`USD` on a card row).
+- **Coding a NULL invoice through the PATCH door is a 422, not a round.**
+  `refuse_places_beyond_currency` already judges an untouched figure against
+  the new code when the code changes, and NULL → USD is such a change, so a
+  `1234.567` nobody re-entered is refused naming the field. Skipping the
+  check because the figure "was never on a grid" was rejected: the reviewer
+  sees `1234.567` on the screen, and quietly storing `1234.57` when they pick
+  USD would change a figure they can see without telling them. The same
+  PATCH stating the amount on the new grid goes through. Every other writer
+  (extraction, priors) keeps the backstop's rounding.
+- **A re-read that re-codes keeps no line off grid.** A read that finds no
+  lines keeps the hand-keyed ones, which are not in its session, so the hook
+  could not re-round them. `run_extraction` now loads every line of an
+  invoice whose code the read or a vendor prior changed and rounds each on the
+  new code, so the hook docstring's "no row holds a figure off its own grid"
+  holds on that path too.
+- **The approval signs the flushed amount.** `approve_invoice` flushes before
+  `build_signature_detail`, so the digest is over the stored, grid-rounded
+  figure by construction rather than because an earlier query autoflushed.
