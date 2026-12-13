@@ -942,6 +942,15 @@ failure is still accepted, and its in-doubt ones are skipped as
 tenant, unsupported provider) stays a separate pre-flight the page reads from
 `GET /payments/execution-mode`, as for Execute.
 
+**Every skip is decided under the invoices' locks (decisions §813).** After
+the run row, `/retry-failed` locks every payment of the failed payments'
+invoices and then the invoices (`_lock_run_payments_then_invoices`, the run
+routes' order: run, payments, invoices, §803), and only then reads the skip
+reasons. A card minted, a blocker raised or a payment booked while it reads
+can no longer slip between the gate and the booking. A payment booked on
+every lock pass answers the coded 409 `payment_lock_contended`, with nothing
+booked, safe to send again.
+
 #### A retry books a NEW payment; it never re-arms the old one
 
 `Payment.correlation_id` is the **processor's idempotency key**, not a local
@@ -2957,7 +2966,11 @@ stays open for a person but is never recorded.
   in the same transaction and with the same refusals. A refusal refreshes the
   row's code and sentence; a double-pay refusal opens the blocking
   `payment_reconciliation` as a first report would. The payment is dated from
-  the report, not from the clear. Escalating records nothing.
+  the report, not from the clear. Escalating records nothing. A row kept
+  with no figure (QuickBooks, before §393) has its bill read back BEFORE the
+  re-attempt locks the invoice's payments and the invoice, and is recorded
+  only if the row and the bill are unchanged under those locks (decisions
+  §813).
 - *In one click.* `POST /api/exceptions/{id}/record-erp-payment`
   `{method, reference, paid_on, amount?}` (`payment.record_external`) records
   the payment as a user record and resolves the row as the caller, in one
