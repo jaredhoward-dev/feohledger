@@ -2812,9 +2812,10 @@ _DELETE_OPEN_EXCEPTION_MESSAGE = (
 async def _delete_refusals(db: AsyncSession, invoice_ids) -> dict[uuid.UUID, dict]:
     """The coded refusal, per invoice id, of everything that stops a hard delete
     beyond the status check: a live claim (§577), an unfinished ERP reversal
-    (§580), a bill an ERP push may have left (§812), an unresolved payment-blocking exception (§810) and a PEPPOL
-    transmission (§580), named in that order — a claim is cleared first, and a
-    transmission is never cleared."""
+    (§580) or a bill an ERP push may have left (§812), an unresolved
+    payment-blocking exception (§810) and a PEPPOL transmission (§580), named
+    in that order — a claim is cleared first, and a transmission is never
+    cleared."""
     ids = list(invoice_ids)
     if not ids:
         return {}
