@@ -552,7 +552,7 @@ async def _as_failed(mk, invoice_id: str) -> None:
         await s.commit()
 
 
-def test_the_possibly_posted_states_use_the_push_s_own_keys():
+async def test_the_possibly_posted_states_use_the_push_s_own_keys():
     """The fixture keys are the push's own, so the refusal reads what a push writes."""
     from app.services import erp
 
