@@ -37,6 +37,7 @@ from app.services.po_matching import (
     match_invoice_to_po,
 )
 from app.utils.dates import utc_today
+from app.utils.minor_units import input_step
 from app.utils.public_mail_domains import PUBLIC_MAIL_DOMAINS
 
 logger = logging.getLogger(__name__)
@@ -149,7 +150,7 @@ def _rederive_header_arithmetic(invoice: Invoice, upstream: list[dict]) -> list[
     discount = getattr(invoice, "discount_amount", None) or Decimal(0)
     expected = subtotal + tax + shipping - discount
     kept = [w for w in upstream if w.get("code") != HEADER_ARITHMETIC_CODE]
-    if abs(expected - invoice.amount) <= LINE_TOTAL_TOLERANCE:
+    if abs(expected - invoice.amount) <= line_total_tolerance(getattr(invoice, "currency", None)):
         return kept
     previous = next(w for w in upstream if w.get("code") == HEADER_ARITHMETIC_CODE)
     restated = warning(
@@ -938,9 +939,17 @@ def _price_variance_settings(org_settings: dict | None) -> dict:
 # that its header and its lines disagree.
 # ---------------------------------------------------------------------------
 
-# One cent. Line and header money columns are all Numeric(15, 2), so a sum of
-# them is exact; this only absorbs rounding in the derived net-of-tax figure.
+# One cent. Line and header money columns hold every amount on its currency's
+# grid, so a sum of them is exact; this only absorbs rounding in the derived
+# net-of-tax figure. A three-decimal currency's band is one fils instead
+# (`line_total_tolerance`, decisions §823): ten fils is not rounding.
 LINE_TOTAL_TOLERANCE = Decimal("0.01")
+
+
+def line_total_tolerance(currency: str | None) -> Decimal:
+    """The reconciliation band for ``currency``: one cent (as always), or one
+    unit of a three-decimal currency."""
+    return min(LINE_TOTAL_TOLERANCE, input_step(currency))
 
 
 def _dec(value) -> Decimal:
@@ -956,10 +965,12 @@ def line_total_reconciles(
     tax_amount: Decimal | None,
     shipping_amount: Decimal | None,
     discount_amount: Decimal | None,
+    currency: str | None = None,
 ) -> bool:
     """Pure: THE definition of "the lines reconcile with the header".
 
-    True when ``line_total`` matches, within ``LINE_TOTAL_TOLERANCE``, any of:
+    True when ``line_total`` matches, within ``line_total_tolerance(currency)``
+    (one cent; one fils for a three-decimal currency), any of:
 
     * ``amount``  — lines carry tax (the vision adapters' convention);
     * ``subtotal`` — lines are net of tax and the header states the subtotal;
@@ -981,7 +992,8 @@ def line_total_reconciles(
     if subtotal is not None:
         candidates.append(_dec(subtotal))
     candidates.append(total - _dec(tax_amount) - _dec(shipping_amount) + _dec(discount_amount))
-    return any(abs(line_total - expected) <= LINE_TOTAL_TOLERANCE for expected in candidates)
+    band = line_total_tolerance(currency)
+    return any(abs(line_total - expected) <= band for expected in candidates)
 
 
 def reconcile_line_totals(invoice: Invoice, line_total: Decimal) -> dict | None:
@@ -1000,6 +1012,7 @@ def reconcile_line_totals(invoice: Invoice, line_total: Decimal) -> dict | None:
         tax_amount=invoice.tax_amount,
         shipping_amount=invoice.shipping_amount,
         discount_amount=invoice.discount_amount,
+        currency=invoice.currency,
     ):
         return None
 
