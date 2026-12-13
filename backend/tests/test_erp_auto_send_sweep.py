@@ -22,7 +22,9 @@ Pinned here, on real Postgres:
 * the sweep is off by default and registered with the health report;
 * a push stranded at `sending_to_erp` (§428) is re-driven or failed, and never
   re-driven while its own job sleeps between attempts, nor when no audit row
-  records its entry (round-13 amendment).
+  records its entry (round-13 amendment);
+* a raise after a push adopted its outcome is unwound to the bill and retried
+  or failed from there, never committed half-landed (§815).
 """
 
 from __future__ import annotations
@@ -1738,3 +1740,203 @@ async def test_the_owner_s_write_back_keeps_a_bill_a_losing_job_merged_meanwhile
     assert state["erp_reference"] == "NS-BILL-A"
     assert erp_service.ORPHAN_DOCUMENT_ID_KEY not in state
     assert len(await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim")) == 1
+
+
+# ---------------------------------------------------------------------------
+# A raise after the push adopted its outcome (decisions §815).
+# ---------------------------------------------------------------------------
+
+
+class _AdoptingAdapter:
+    """Posts ``NS-BILL-1`` (made by this push) on the first call; any later
+    call records the own orphan it was handed and adopts it, as an adapter's
+    idempotency lookup does."""
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.handed_own_orphan: list[str | None] = []
+
+    async def post_invoice(self, payload):
+        from app.services.erp_adapters.base import ErpPostResult
+
+        self.calls += 1
+        if self.calls > 1:
+            self.handed_own_orphan.append(payload.own_orphan_document_id)
+        return ErpPostResult(
+            success=True,
+            erp_document_id=payload.own_orphan_document_id or "NS-BILL-1",
+            erp_document_is_own=True,
+            erp_document_fingerprint="fp-1",
+        )
+
+
+def _raise_once_on_call(monkeypatch, name: str, nth: int) -> list[int]:
+    """Make ``services.erp.<name>`` raise on its ``nth`` call (once), and
+    delegate every other call to the real one."""
+    from app.services import erp as erp_service
+
+    real = getattr(erp_service, name)
+    calls = [0]
+
+    async def _wrapped(*args, **kwargs):
+        calls[0] += 1
+        if calls[0] == nth:
+            raise RuntimeError(f"{name} broke")
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(erp_service, name, _wrapped)
+    return calls
+
+
+async def _instance(realdb, inv_id) -> WorkflowInstance:
+    async with realdb.sessionmaker(TENANT)() as s:
+        return (
+            await s.execute(select(WorkflowInstance).where(WorkflowInstance.invoice_id == inv_id))
+        ).scalar_one()
+
+
+@pytest.mark.parametrize(
+    "raising, nth",
+    [("transition_invoice", 2), ("complete_workflow", 1)],
+    ids=["second_transition", "complete_workflow"],
+)
+async def test_a_raise_after_the_outcome_was_adopted_is_retried_into_the_bill(
+    realdb, monkeypatch, raising, nth
+):
+    """The adapter posts and the job adopts the outcome; then the second
+    transition (`sent_to_erp` → `done`) or `complete_workflow` raises. That
+    fell into the retry branch, which committed `sent_to_erp`, the bill and
+    the error together, and the next attempt's gate found the invoice off
+    `sending_to_erp`: a half-landed success, its workflow never completed.
+    Now it is rolled back with only the bill kept as the invoice's own orphan,
+    the retry adopts that bill (no second post), and the transitions run once
+    (§815)."""
+    from app.services import erp as erp_service
+
+    monkeypatch.setattr(erp_service, "BASE_DELAY_SECONDS", 0)
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", False)
+    adapter = _AdoptingAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    _raise_once_on_call(monkeypatch, raising, nth)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    await _push(realdb, inv_id)
+
+    assert adapter.calls == 2
+    assert adapter.handed_own_orphan == ["NS-BILL-1"]
+    assert await _status(realdb, inv_id) == InvoiceStatus.done
+    # The rolled-back attempt's transitions left no trail: one confirmation.
+    assert len(await _audit(realdb, inv_id, "invoice.erp_confirmed")) == 1
+    assert len(await _audit(realdb, inv_id, "invoice.completed")) == 1
+    assert await _audit(realdb, inv_id, "invoice.erp_failed") == []
+    inst = await _instance(realdb, inv_id)
+    assert inst.state == "completed"
+    state = dict(inst.state_data or {})
+    assert state["erp_reference"] == "NS-BILL-1"
+    assert state["erp_retries"] == 2
+    assert erp_service.ORPHAN_DOCUMENT_ID_KEY not in state
+    assert (await _invoice_row(realdb, inv_id)).erp_document_id == "NS-BILL-1"
+    # The job kept its claim: nothing for a person to reconcile.
+    assert await _open_exceptions(realdb, inv_id) == []
+
+
+async def test_a_raise_after_adoption_on_the_last_attempt_fails_holding_the_bill(
+    realdb, monkeypatch
+):
+    """On the push's last attempt the same raise is a final failure. It was
+    written as `sent_to_erp → failed` over the adopted bill; now the push
+    fails from `sending_to_erp` with the bill as its own orphan (possibly
+    posted), and a person's retry adopts that bill instead of posting another
+    (§815)."""
+    from app.services import erp as erp_service
+
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", False)
+    adapter = _AdoptingAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    _raise_once_on_call(monkeypatch, "transition_invoice", 2)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(
+        realdb,
+        started_at=_ago(minutes=10),
+        state_data={"erp_retries": erp_service.MAX_RETRIES - 1},
+    )
+
+    await _push(realdb, inv_id)
+
+    assert adapter.calls == 1
+    assert await _status(realdb, inv_id) == InvoiceStatus.failed
+    assert await _audit(realdb, inv_id, "invoice.erp_confirmed") == []
+    [failed] = await _audit(realdb, inv_id, "invoice.erp_failed")
+    assert "transition_invoice broke" in failed.details["error"]
+    inst = await _instance(realdb, inv_id)
+    assert inst.state == "failed"
+    state = dict(inst.state_data or {})
+    assert "erp_reference" not in state
+    assert state[erp_service.ORPHAN_DOCUMENT_ID_KEY] == "NS-BILL-1"
+    assert state[erp_service.ORPHAN_DOCUMENT_OWN_KEY] is True
+    assert erp_service.possibly_posted(state)
+    assert (await _invoice_row(realdb, inv_id)).erp_document_id is None
+
+    # A person retries: the push adopts the bill it left and lands once.
+    async with realdb.sessionmaker(TENANT)() as s:
+        inv = await s.get(Invoice, inv_id)
+        inv.status = InvoiceStatus.sending_to_erp
+        await erp_service.reset_erp_push_budget(s, inv_id)
+        await s.commit()
+    await _push(realdb, inv_id)
+
+    assert adapter.handed_own_orphan == ["NS-BILL-1"]
+    assert await _status(realdb, inv_id) == InvoiceStatus.done
+    assert len(await _audit(realdb, inv_id, "invoice.erp_confirmed")) == 1
+
+
+async def test_a_raise_after_adoption_that_then_finds_its_claim_lost_records_only_the_bill(
+    realdb, monkeypatch
+):
+    """The second transition raises after adoption, and another job takes the
+    claim between the rollback and the re-lock. Nothing of this job's is
+    written over the new owner's state: the bill is merged as the orphan, the
+    lost-claim exception names it, and the job makes no further attempt
+    (§815, §812)."""
+    from app.services import erp as erp_service
+
+    monkeypatch.setattr(erp_service, "BASE_DELAY_SECONDS", 0)
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", False)
+    adapter = _AdoptingAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    _raise_once_on_call(monkeypatch, "transition_invoice", 2)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    real_still_own = erp_service._still_own_push
+    checks = [0]
+
+    async def _taken_before_the_second_check(db, invoice, instance, owner):
+        checks[0] += 1
+        if checks[0] == 2:
+            # After the unwind's rollback: this job holds no lock now.
+            await _take_claim(realdb, inv_id, "job-b", other_writer_key="kept")
+        return await real_still_own(db, invoice, instance, owner)
+
+    monkeypatch.setattr(erp_service, "_still_own_push", _taken_before_the_second_check)
+
+    await _push(realdb, inv_id)
+
+    assert checks[0] == 2
+    assert adapter.calls == 1
+    assert await _status(realdb, inv_id) == InvoiceStatus.sending_to_erp
+    assert await _audit(realdb, inv_id, "invoice.erp_confirmed") == []
+    assert await _audit(realdb, inv_id, "invoice.erp_failed") == []
+    state = await _state(realdb, inv_id)
+    assert state[erp_service.PUSH_OWNER_KEY] == "job-b"
+    assert state["other_writer_key"] == "kept"
+    assert "last_error" not in state
+    assert "erp_reference" not in state
+    assert state.get("erp_retries", 0) == 0
+    assert state[erp_service.ORPHAN_DOCUMENT_ID_KEY] == "NS-BILL-1"
+    assert state[erp_service.ORPHAN_DOCUMENT_OWN_KEY] is True
+    assert (await _invoice_row(realdb, inv_id)).erp_document_id is None
+    [flag] = await _open_exceptions(realdb, inv_id)
+    assert flag.exception_type == "payment_reconciliation"
+    assert flag.description_params == {"erpRef": "NS-BILL-1"}
