@@ -841,9 +841,19 @@ async def send_to_erp_internal(
             # only that bill merged in, it is retried or failed from there, so
             # the next attempt adopts the bill and re-runs the transitions
             # rather than leaving a half-landed success (§815).
+            unwound = False
             if adopted:
                 if not await _unwind_adopted_push(db, invoice, instance, owner, posted, exc):
                     return
+                # Written from here as a failure that names the bill it left,
+                # so the `invoice.erp_failed` row says where to look even with
+                # no workflow instance to hold the orphan.
+                unwound = True
+                exc = ErpPostFailedError(
+                    f"ERP push posted but did not land: {exc}",
+                    erp_document_id=posted.document_id,
+                    erp_document_number=posted.document_number,
+                )
             # As on success: once `_call_erp` committed before the adapter
             # call, the failure is written only if the push is still this
             # job's, from the re-locked row. On a lost claim nothing of the
@@ -888,7 +898,11 @@ async def send_to_erp_internal(
                         "retries": attempt + 1,
                         **_refusal_details(exc),
                         **_orphan_details(exc, instance.state_data if instance else None),
-                        **_possibly_posted_details(instance),
+                        **(
+                            {"possibly_posted": True}
+                            if unwound
+                            else _possibly_posted_details(instance)
+                        ),
                     },
                 )
                 if instance:
@@ -1295,7 +1309,8 @@ async def _unwind_adopted_push(
     `sending_to_erp` and left it half-landed for good. So everything since
     the pre-call commit is rolled back (the adopted state, the bill pair on
     the invoice row, any transition, its audit row and the outbound jobs
-    queued on the session), the row is re-locked and the claim re-read
+    queued on the session; in ``lambda`` audit mode the audit row was already
+    sent to SQS and cannot be recalled), the row is re-locked and the claim re-read
     (:func:`_still_own_push`), and only the bill is merged into the committed
     state, as the orphan the next attempt adopts and re-runs the transitions
     for. True when the push is still this job's and the caller should write
@@ -1317,15 +1332,28 @@ async def _unwind_adopted_push(
         else:
             await db.rollback()
         return False
-    if instance is not None:
-        # Every attribute, not only the state the claim check re-read: the
-        # rollback expired them all, and the next attempt's success path reads
-        # the instance's step and id (``complete_workflow``).
-        with db.no_autoflush:
-            await db.refresh(instance)
-        state = dict(instance.state_data or {})
-        if _merge_reported_bill(state, posted):
-            instance.state_data = state
+    if instance is None:
+        # Nowhere to hold an orphan: the bill id stays on the invoice row,
+        # where the recall's refusal (`review.recall_refusal`) and the delete
+        # refusal read it, so the figures are not reopened under a payable
+        # bill. The next attempt's idempotency key (`correlation_id`) finds it.
+        if posted.document_id:
+            invoice.erp_document_id = posted.document_id
+        return True
+    # Every attribute, not only the state the claim check re-read: the
+    # rollback expired them all, and the next attempt's success path reads
+    # the instance's step and id (``complete_workflow``).
+    with db.no_autoflush:
+        await db.refresh(instance)
+    state = dict(instance.state_data or {})
+    changed = _merge_reported_bill(state, posted)
+    if _outcome_unknown(state) and state.get(OUTCOME_UNKNOWN_AT_FINAL_KEY) is not True:
+        # The attempt has ended and its bill was sent by now, as
+        # ``_call_erp`` stamps a failure that names a bill (§409).
+        state.update(_final_stamp(datetime.now(UTC)))
+        changed = True
+    if changed:
+        instance.state_data = state
     return True
 
 
