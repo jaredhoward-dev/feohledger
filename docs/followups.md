@@ -407,16 +407,25 @@ nobody re-reads outlives the thing it describes.
 
 ### Surfaced by multi-workspace membership, phases 4 and 5 (2026-12-10, #614, PR #864, decisions §717–§752)
 
-- [ ] **(c) A refused delete or erasure counts the open records but does
-      not list them.** The refusal names each kind with its count (§754,
-      §766), so an admin knows *why* but has to hunt for *which*: a
-      rejected invoice the person entered, for instance, counts as open
-      until it is deleted, and no list starts from the person. Deactivating
-      still works, so nobody is stuck. **Durable fix:** per kind, a "show
-      these" link into the existing list page, filtered to the records in
-      this workspace that name the person (their own workspace's records,
-      so nothing leaks). **Trigger:** the first admin who asks which
-      records hold a removal, or the next pass over the users panel.
+- [ ] **(c) A refused delete or erasure links only four of its kinds.**
+      Invoices, exceptions, payment runs and recurring templates link to
+      their lists with `held_by`, exactly the records counted (§819). The
+      other seven state a count with no list. Three have a list page and a
+      one-table set, and were not wired in the time: `open_requisitions`
+      (`/requisitions`), `open_intake_requests` (`/intake`) and
+      `workflow_approver` (`/workflows`). Four have no single list to link:
+      `open_receiving` (receipts and inspections have no list of their
+      own), `open_approvals` (invoices and workflow steps mixed),
+      `open_expenses` (reports and pre-approvals mixed) and
+      `open_vendor_reviews` (bank changes, sanctions reviews and portal
+      logins mixed). **Durable fix:** per kind, the same shape: the pass
+      passes `record=` to the tally, `segregation_holds.LISTABLE_KINDS`
+      gains it, the list endpoint takes `held_by` through `api/held_by`,
+      the page keeps it in the URL with a clearing chip, and
+      `codedRefusals.OPEN_RECORD_LISTS` gains the row; a mixed kind needs
+      its own list or a split into two kinds first. **Trigger:** the first
+      admin who asks which of these records hold a removal, or the next
+      pass over the users panel.
 
 - [ ] **(c) "Email me my workspaces" cannot be sent from the phone.**
       `POST /api/workspace-lookup` requires hCaptcha in every deployed

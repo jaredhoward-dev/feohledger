@@ -24,7 +24,7 @@
 	import { PERM_VENDOR_BANK_CHANGE_APPROVE } from '#lib/types/admin.ts';
 	import type { StepUpProof } from '#lib/stores/auth.svelte.ts';
 	import { ApiError } from '#lib/api.ts';
-	import { openRecordParts } from '#lib/api/codedRefusals.ts';
+	import { openRecordLinks, openRecordParts } from '#lib/api/codedRefusals.ts';
 	import {
 		SUBJECT_TYPES,
 		SUBJECT_TYPE_LABEL_KEYS,
@@ -461,6 +461,10 @@
 													<li><strong>{line.what}.</strong> {line.next}</li>
 												{/each}
 											</ul>
+											<!-- Which records (decisions §819): this workspace's only. -->
+											{#each openRecordLinks(r.record_counts?.held_by, r.subject_id ?? '', m) as link (link.kind)}
+												<p><a href={link.href} data-testid="erasure-deferred-show-{link.kind}">{link.label}</a></p>
+											{/each}
 										{/if}
 										<RowAction
 											ariaLabel={m('common.rowActionAria', {

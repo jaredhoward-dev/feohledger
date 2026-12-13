@@ -415,6 +415,46 @@ export function openRecordParts(holds: unknown, t: Translate): string[] {
 	return openRecordCounts(holds).map(({ kind, count }) => t(OPEN_RECORD_KEYS[kind], { n: count }));
 }
 
+/** The kinds a list page can show for one person, and its label: the
+ *  refusal's "show these" link (decisions §819). The page's filter is
+ *  resolved by the same server pass that counted the kind, so the list is
+ *  exactly the records counted. A kind not here is stated, not linked. */
+const OPEN_RECORD_LISTS: Partial<
+	Record<OpenRecordKind, { path: string; query?: Record<string, string>; label: MessageKey }>
+> = {
+	open_invoices: { path: '/invoices', label: 'refusal.openRecords.showInvoices' },
+	// Open AND escalated hold; the queue's default chip is Open alone.
+	open_exceptions: {
+		path: '/exceptions',
+		query: { status: 'all' },
+		label: 'refusal.openRecords.showExceptions'
+	},
+	open_payment_runs: {
+		path: '/payments',
+		query: { tab: 'runs' },
+		label: 'refusal.openRecords.showPaymentRuns'
+	},
+	recurring_templates: { path: '/recurring', label: 'refusal.openRecords.showRecurringTemplates' }
+};
+
+/** "Show these" links for the kinds in `holds` that a list page can show,
+ *  filtered to `userId`'s records in this workspace. */
+export function openRecordLinks(
+	holds: unknown,
+	userId: string,
+	t: Translate
+): { kind: OpenRecordKind; href: string; label: string }[] {
+	if (!userId) return [];
+	const out: { kind: OpenRecordKind; href: string; label: string }[] = [];
+	for (const { kind, count } of openRecordCounts(holds)) {
+		const list = OPEN_RECORD_LISTS[kind];
+		if (!list) continue;
+		const query = new URLSearchParams({ ...list.query, held_by: userId });
+		out.push({ kind, href: `${list.path}?${query}`, label: t(list.label, { n: count }) });
+	}
+	return out;
+}
+
 /** A refusal that lists `params.holds`; `bare` when it holds no kind this client knows. */
 const openRecords =
 	(listed: MessageKey, bare: MessageKey): Builder =>

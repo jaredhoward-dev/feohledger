@@ -503,7 +503,7 @@ Mounted at `/api/recurring`.
 
 | Method + path | Purpose | RBAC |
 |---------------|---------|------|
-| `GET /recurring` | List (filters: `status`, `vendor_id`, `search`, `gl_off_chart`; paginated `page`) | read |
+| `GET /recurring` | List (filters: `status`, `vendor_id`, `search`, `gl_off_chart`, `held_by` — the templates holding that person's delete or erasure, exactly those the refusal counted, `user.manage` only, also on `/summary`, decisions §819; paginated `page`) | read |
 | `GET /recurring/summary` | Whole-set KPI rollup — `by_status` counts, per-currency **monthly-equivalent** spend (cadence normalised in exact Postgres numeric `amount`/{1,3,12}, the exact quotients summed per currency, and the SUM quantised once to `ROUND_HALF_UP` 2dp — not rounded per template, which would drop up to half a cent a row: three 100.00 annual templates are 25.00 a month, not 3 x 8.33 = 24.99. The frontend used to divide floats), the soonest upcoming `next_run_on` across active templates, and `gl_off_chart` — how many templates in the set carry a GL code the chart no longer accepts. Shares `_recurring_list_filters` with the list. Groups are ordered by currency code, and each page headlines the first one with the rest on a sub-line — so which currency headlines is alphabetical, never largest-total. | read |
 | `POST /recurring` | Create a template | mutate |
 | `GET /recurring/{id}` | Detail | read |

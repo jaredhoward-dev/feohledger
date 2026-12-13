@@ -31,7 +31,7 @@
 	import { isStepUpCancelled } from '#lib/utils/sensitiveStepUp.ts';
 	import { apiErrorMessage } from '#lib/utils/apiError.ts';
 	import { ApiError } from '#lib/api.ts';
-	import { openRecordParts } from '#lib/api/codedRefusals.ts';
+	import { openRecordLinks, openRecordParts } from '#lib/api/codedRefusals.ts';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 
@@ -81,6 +81,9 @@
 		canDeactivate: boolean;
 		failure: BulkFailure | null;
 		message: string;
+		/** `{kind: count}` of the open records that hold them, for the
+		    "show these" links (decisions §819). */
+		holds: unknown;
 	};
 	let notRemoved = $state<NotRemoved[]>([]);
 	let deactivatingId = $state<string | null>(null);
@@ -384,6 +387,7 @@
 					canDeactivate,
 					failure: f,
 					message: '',
+					holds: f.references?.open_records,
 				};
 			});
 		} catch (err) {
@@ -553,8 +557,11 @@
 				// The refusal's sentence advises deactivating. For someone
 				// already deactivated the causes are listed without it, from
 				// the counts the refusal carries.
-				const references = (err.detail as { references?: BulkFailure['references'] } | null)
-					?.references;
+				const detail = err.detail as {
+					references?: BulkFailure['references'];
+					params?: { holds?: unknown };
+				} | null;
+				const references = detail?.references;
 				confirmDeleteId = null;
 				notRemoved = [
 					{
@@ -566,6 +573,7 @@
 								? { user_id: id, reason: 'blocked', references }
 								: null,
 						message: err.message,
+						holds: detail?.params?.holds ?? references?.open_records,
 					},
 				];
 			} else {
@@ -1112,6 +1120,11 @@
 						? describeBulkFailure(row.failure, row.canDeactivate)
 						: row.message}
 				</p>
+				<!-- Which records: each kind a list page can show, filtered to this
+				     person's records in this workspace (decisions §819). -->
+				{#each openRecordLinks(row.holds, row.id, m) as link (link.kind)}
+					<a href={link.href} data-testid="not-removed-show-{link.kind}">{link.label}</a>
+				{/each}
 				{#if row.canDeactivate}
 					<RowAction
 						busy={deactivatingId === row.id}

@@ -3105,7 +3105,7 @@ minted virtual card is spendable, so it is a payment by another door.
 | `GET` | `/api/payments` | List payments (paginated, filterable) |
 | `GET` | `/api/payments/{id}` | Get single payment |
 | `POST` | `/api/payments` | Create individual (standalone) payment. The amount is bound server-side to the invoice amount **net of applied credit memos**; `amount` in the body is optional and only a cross-check (422 on disagreement). Always standalone — `payment_run_id` is **not** a request field (see § A standalone payment can't be injected into a run). Runs the same financial-integrity gate as a run. See § Credit memos are netted on BOTH money paths. |
-| `GET` | `/api/payments/runs/` | List payment runs (`status=` comma list; `awaiting_cfo=true` for drafts that need a CFO sign-off and lack one) |
+| `GET` | `/api/payments/runs/` | List payment runs (`status=` comma list; `awaiting_cfo=true` for drafts that need a CFO sign-off and lack one; `held_by=<user id>` narrows to the open records (unfinished runs the person created) holding the person's delete or erasure, resolved by the pass that counts them (`segregation_holds.open_record_ids`), so a refusal's "show these" link lists exactly what it counted; `user.manage` only (403 `role_not_permitted`), this workspace's database only (`api/held_by.py`, decisions §819)) |
 | `POST` | `/api/payments/runs` | Create a payment run (draft) |
 | `GET` | `/api/payments/runs/{id}` | Get payment run with its payments |
 | `POST` | `/api/payments/runs/{id}/execute` | Execute the payment run + trigger ERP sync. `draft`-only — a run stuck `executing` (worker crash mid-run) is resumed via the endpoint below, not this one. |

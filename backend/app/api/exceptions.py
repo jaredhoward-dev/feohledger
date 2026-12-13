@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi import status as http_status
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func, select
+from sqlalchemy import case, false, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -17,6 +17,7 @@ from app.api.deps import (
     require_permission,
     require_roles,
 )
+from app.api.held_by import held_by_ids
 from app.api.pagination import (
     MAX_SELECT_ALL_IDS,
     MatchingIdsResponse,
@@ -60,6 +61,7 @@ from app.services.payment_gates import (
     PAYABLE_INVOICE_STATUSES,
     PAYMENT_BLOCKING_EXCEPTION_TYPES,
 )
+from app.services.segregation_holds import KIND_OPEN_EXCEPTIONS
 from app.tenant import apply_entity_scope, get_entity_id, get_tenant, get_tenant_db
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.search import ilike_contains
@@ -436,6 +438,7 @@ def _exception_list_filters(
     assigned_to_user_id: str | None,
     search: str | None,
     invoice_joined: bool = False,
+    only_ids: set[uuid.UUID] | None = None,
 ):
     """Apply the exception-queue filters to ``query``.
 
@@ -461,6 +464,10 @@ def _exception_list_filters(
     alone and need the join added for the search leg only. An exception has at
     most one invoice, so the join cannot fan a count out — it is conditional only
     so the unsearched tallies stay single-table queries.
+
+    ``only_ids`` narrows to a set the endpoint resolved first: ``held_by``'s
+    open exceptions holding a person's removal (``api/held_by``, decisions
+    §819). An empty set matches nothing.
     """
     if status_filter and status_filter.strip() != STATUS_ALL:
         statuses = [s.strip() for s in status_filter.split(",")]
@@ -482,6 +489,8 @@ def _exception_list_filters(
         query = query.where(
             ilike_contains(Invoice.invoice_number, term) | ilike_contains(Invoice.vendor_name, term)
         )
+    if only_ids is not None:
+        query = query.where(APException.id.in_(only_ids)) if only_ids else query.where(false())
     return query
 
 
@@ -492,6 +501,7 @@ async def list_exceptions(
     severity: str | None = None,
     assigned_to_user_id: str | None = None,
     search: str | None = None,
+    held_by: uuid.UUID | None = None,
     sort: SortParams = Depends(sort_params),
     pagination: PaginationParams = Depends(pagination_params),
     db: AsyncSession = Depends(get_tenant_db),
@@ -526,6 +536,7 @@ async def list_exceptions(
         assigned_to_user_id=assigned_to_user_id,
         search=search,
         invoice_joined=True,
+        only_ids=await held_by_ids(held_by, KIND_OPEN_EXCEPTIONS, user, org),
     )
 
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar() or 0
@@ -570,7 +581,9 @@ async def list_exception_ids(
     severity: str | None = None,
     assigned_to_user_id: str | None = None,
     search: str | None = None,
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
@@ -588,6 +601,7 @@ async def list_exception_ids(
         severity=severity,
         assigned_to_user_id=assigned_to_user_id,
         search=search,
+        only_ids=await held_by_ids(held_by, KIND_OPEN_EXCEPTIONS, user, org),
     )
 
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar() or 0
@@ -605,7 +619,9 @@ async def exception_summary(
     severity: str | None = None,
     assigned_to_user_id: str | None = None,
     search: str | None = None,
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
@@ -656,6 +672,7 @@ async def exception_summary(
         "severity": severity,
         "assigned_to_user_id": assigned_to_user_id,
         "search": search,
+        "only_ids": await held_by_ids(held_by, KIND_OPEN_EXCEPTIONS, user, org),
     }
 
     async def tally(column, **own_dimension_off) -> dict:
