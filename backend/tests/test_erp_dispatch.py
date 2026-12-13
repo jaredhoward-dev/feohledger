@@ -122,7 +122,8 @@ def test_send_to_sqs_message_body_and_group_id_shape(monkeypatch):
     # The push's owner (decisions §812): one per message, so a second message
     # for the same push is a different owner and leaves it to the first.
     assert isinstance(token, str) and token
-    erp_dispatch._send_to_sqs(invoice_id, org_id, actor_id)
+    with patch.object(erp_dispatch.boto3, "client", MagicMock(return_value=client)):
+        erp_dispatch._send_to_sqs(invoice_id, org_id, actor_id)
     again = json.loads(client.send_message.call_args.kwargs["MessageBody"])
     assert again["push_token"] != token
 
