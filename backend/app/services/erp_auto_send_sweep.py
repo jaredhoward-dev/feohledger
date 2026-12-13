@@ -96,12 +96,15 @@ backoff used to read as never attempted and be re-driven beside its own job.
   state handed to the adapter. In Lambda mode the FIFO queue's per-invoice
   message group runs the re-drive after any original message, which then
   finds the invoice moved and skips (§410). In local mode the original job is
-  a task started at the commit; the re-drive relies on that task having died
-  if it has stamped no attempt within the delay. That is an inference, not a
-  lock: a job that is alive but has not reached its first adapter call after
-  the whole delay (60 s by default) would run beside the re-drive, and the
-  ERP adapter's correlation-id idempotency lookup is then what stops a second
-  bill;
+  a task started at the commit, and one that has stamped no attempt within the
+  delay is usually dead, but it may only be slow to reach its gate (a busy
+  loop, a slow credential unseal). Either way it never sends beside the
+  re-drive: each job claims the push (``erp.PUSH_OWNER_KEY``) under the row
+  lock its §410 gate takes, in the transaction that commits its attempt stamp,
+  and a job that finds another's claim leaves the push (decisions §812). The
+  sweep reads that claim with the attempt stamps (:func:`_attempt_started_at`):
+  a claim is never committed without its attempt, retry count or failure, and
+  until it commits the sweep waits on the same lock;
 * **no attempt, outside the window**: landed at ``failed`` coded
   ``erp_push_interrupted`` (``erp.fail_interrupted_erp_send``), never pushed
   on nobody's say-so: a day later the bill may have been keyed into the ERP by
@@ -358,6 +361,11 @@ def _attempt_started_at(state_data: dict | None, started_at: datetime) -> dateti
       never cleared, and the outcome stamp: one at or after the push's entry
       into ``sending_to_erp`` is an attempt of this push, an older one an
       earlier push's;
+    * ``erp.PUSH_CLAIMED_AT_KEY``, a job's claim of the push at its gate
+      (§812). It is committed only with the attempt stamp, the retry count or
+      the failure, so today it adds nothing those do not say; it is read so
+      that a claim alone would still keep a second sender away, never a lease
+      that lapses beside a living job (§805's reasoning);
     * ``erp_retries``, which every new push resets to 0 in the transaction
       that enters ``sending_to_erp`` and only a finished attempt raises. Any
       other value (a positive or an unreadable one) means an attempt of this
@@ -370,6 +378,7 @@ def _attempt_started_at(state_data: dict | None, started_at: datetime) -> dateti
         for stamp in (
             erp._stamp_time(state.get(erp.ATTEMPT_STARTED_AT_KEY)),
             erp._stamp_time(state.get(erp.OUTCOME_UNKNOWN_AT_KEY)),
+            erp._stamp_time(state.get(erp.PUSH_CLAIMED_AT_KEY)),
         )
         if stamp is not None and stamp >= started_at
     ]

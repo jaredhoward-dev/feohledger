@@ -2041,9 +2041,25 @@ reasoning).
   the lookback, otherwise failed the same way. In Lambda mode the FIFO
   queue's per-invoice group runs a re-drive after any original message, which
   then finds the invoice moved (§410); in local mode the re-drive infers from
-  the missing attempt that the original task died with its process, and if it
-  was only slow the adapter's correlation-id idempotency lookup is what stops
-  a second bill. Counters `pushes_redriven` / `pushes_interrupted`.
+  the missing attempt that the original task died with its process. If it was
+  only slow to reach its gate, it still never sends beside the re-drive: see
+  the next item. Counters `pushes_redriven` / `pushes_interrupted`.
+- **One job owns a push** (decisions §812). `send_to_erp_internal` claims the
+  push for its job (`erp_push_owner` / `erp_push_claimed_at` on the workflow
+  instance's `state_data`) under the invoice row lock its §410 gate takes,
+  re-reading the instance from the committed row first. A job that finds
+  another job's claim leaves the push (one warning, no adapter call, no audit
+  row). The claim is written in the gate's transaction and committed with the
+  attempt stamp before the adapter call (only database reads come between),
+  or with the retry counter or the failure, so it is never on the row without
+  progress the sweep reads; until it commits, a second job and the sweep wait
+  on the same lock. A job that dies before that commit leaves no claim and is
+  re-driven as before; one that dies after it is an attempt (left inside the
+  lookback, then failed possibly posted). The owner is a fresh token per local
+  job; in Lambda mode it is the SQS message's `push_token`, the same on every
+  redelivery of that message, so a redelivery resumes the push.
+  `reset_erp_push_budget` drops the claim as every new push starts. Tests:
+  `tests/test_erp_auto_send_sweep.py` (§812 section).
 - **A hand-off that raises lands at `failed`.** When `dispatch_erp` raises after
   the `sending_to_erp` commit (an SQS send), `start_erp_send` moves the invoice
   to `failed` with an `invoice.erp_failed` row (`error: "ERP send could not be

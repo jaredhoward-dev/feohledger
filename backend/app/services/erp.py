@@ -130,6 +130,23 @@ OUTCOME_UNKNOWN_AT_FINAL_KEY = "erp_outcome_unknown_at_final"
 #: (decisions §428, round-13 amendment).
 ATTEMPT_STARTED_AT_KEY = "erp_attempt_started_at"
 
+#: ``WorkflowInstance.state_data`` keys: the push's owner, an opaque token
+#: naming the one job (a local task, or one SQS message and its redeliveries)
+#: that runs this push, and when it claimed it. Written by
+#: :func:`_claim_push` under the invoice row lock the §410 gate takes, in the
+#: transaction that passes the gate; that transaction is still open when
+#: :func:`_call_erp` commits the attempt stamp before the adapter call (only
+#: database reads come between), so the claim is committed together with the
+#: attempt, or with the retry counter or the failure, never alone. A second
+#: job of the same push (the recovery sweep's re-drive beside a local job that
+#: was merely slow to start, decisions §812) blocks on that lock, then reads
+#: the claim and leaves the push; without it both passed the gate on status
+#: alone and both reached ``adapter.post_invoice``. Cleared by
+#: :func:`reset_erp_push_budget`, which every new push runs, so a claim is
+#: always this push's.
+PUSH_OWNER_KEY = "erp_push_owner"
+PUSH_CLAIMED_AT_KEY = "erp_push_claimed_at"
+
 #: The push refusal for an invoice due before it is dated (`api/refusals`).
 INVOICE_DUE_BEFORE_DATE = "invoice_due_before_date"
 
@@ -476,7 +493,9 @@ async def reset_erp_push_budget(db: AsyncSession, invoice_id: uuid.UUID) -> None
     otherwise start with no attempts left and be failed at once as
     ``erp_retries_exhausted`` (decisions §428). Only the counter: the
     outcome-unknown flag, the pending job and the orphan keys describe what may
-    already be in the ERP, and the next attempt must still read them.
+    already be in the ERP, and the next attempt must still read them. Also
+    the last push's owner claim (:data:`PUSH_OWNER_KEY`, §812), which names a
+    job, not anything in the ERP.
     """
     instance = await get_workflow_instance(db, invoice_id)
     if instance:
@@ -484,6 +503,10 @@ async def reset_erp_push_budget(db: AsyncSession, invoice_id: uuid.UUID) -> None
         # drops it, so a failure that records none cannot inherit it (§587).
         state = {**(instance.state_data or {}), "erp_retries": 0}
         state.pop(LAST_REFUSAL_CODE_KEY, None)
+        # The last push's owner ran that push only: this one's job claims
+        # afresh at its gate (§812).
+        state.pop(PUSH_OWNER_KEY, None)
+        state.pop(PUSH_CLAIMED_AT_KEY, None)
         instance.state_data = state
         instance.state = "active"
 
@@ -631,8 +654,14 @@ async def send_to_erp_internal(
     *,
     actor_id: uuid.UUID | None = None,
     erp_config: dict | None = None,
+    owner: str | None = None,
 ) -> None:
     """Run the ERP call, with bounded retries, for an invoice at `sending_to_erp`.
+
+    ``owner`` names the job running the push (:data:`PUSH_OWNER_KEY`): the
+    Lambda handler passes its SQS message's token, so a redelivery of the
+    message is the same owner; a local job passes none and gets a fresh one.
+    Only one owner ever reaches the adapter for a push (decisions §812).
 
     Any other status (a redelivered job for a push that already landed or
     failed, or whose approval was since recalled) is left exactly as it is: no
@@ -658,6 +687,7 @@ async def send_to_erp_internal(
     send, and sleeping with the connection checked out would pin a worker slot
     for the whole backoff instead of just the call.
     """
+    owner = owner or uuid.uuid4().hex
     instance = await get_workflow_instance(db, invoice.id)
     state_data = (instance.state_data if instance else None) or {}
     # Resume from whatever the last attempt recorded, so a manual
@@ -699,6 +729,10 @@ async def send_to_erp_internal(
         # dispatchers' sessions do not expire on commit), because each backoff
         # releases the lock and a concurrent push may finish meanwhile.
         if not await _push_gate_open(db, invoice):
+            return
+        # Still under the gate's row lock: another job of this push (a
+        # re-drive beside a slow local job) is never a second sender (§812).
+        if not await _claim_push(db, invoice, instance, owner):
             return
         try:
             erp_ref = await _call_erp(db, invoice, erp_config, instance=instance)
@@ -811,6 +845,55 @@ async def _push_gate_open(db: AsyncSession, invoice: Invoice) -> bool:
     )
     await db.rollback()
     return False
+
+
+async def _claim_push(
+    db: AsyncSession,
+    invoice: Invoice,
+    instance: WorkflowInstance | None,
+    owner: str,
+) -> bool:
+    """Claim the push for ``owner``, under the row lock :func:`_push_gate_open`
+    holds; False (one warning, a rollback) when another job owns it.
+
+    The instance is re-read from the committed row first: the gate's lock is
+    on the invoice, and every writer of a push's ``state_data`` (this, the
+    recovery sweep's re-drive claim, ``_fail_push``) takes that lock, so the
+    read is current. It also stops this job's later write from replaying a
+    stale copy over the sweep's claim (§805).
+
+    The claim is written, not committed: ``_call_erp`` commits it with the
+    attempt stamp, before the adapter call, in this same transaction (only
+    database reads come between), and a failure before that commits it with
+    the retry counter or the failure. A claim is never on the row without
+    the progress the recovery sweep reads, so the sweep needs no lease for it:
+    a job that dies before that commit leaves no claim and is re-driven as
+    before; one that dies after is an attempt, left inside the lookback and
+    then failed (§428). No instance: nowhere to record a claim, and nothing
+    recorded either by ``_call_erp`` (the sweep fails such a push rather than
+    re-driving it, §805)."""
+    if instance is None:
+        return True
+    await db.refresh(instance, attribute_names=["state_data"])
+    state = instance.state_data or {}
+    holder = state.get(PUSH_OWNER_KEY)
+    if holder == owner:
+        return True
+    if holder is not None:
+        # Another job of this push holds it (an unreadable holder counts: never
+        # a second sender on a claim that cannot be read). Logged before the
+        # rollback expires the row.
+        logger.warning(
+            "ERP push skipped: invoice %s is already being pushed by another job", invoice.id
+        )
+        await db.rollback()
+        return False
+    instance.state_data = {
+        **state,
+        PUSH_OWNER_KEY: owner,
+        PUSH_CLAIMED_AT_KEY: datetime.now(UTC).isoformat(),
+    }
+    return True
 
 
 async def _fail_push(
