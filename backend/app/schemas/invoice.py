@@ -11,6 +11,7 @@ from app.models.invoice_status import (
 from app.schemas.money import MoneyAmount, OptionalMoneyAmount
 from app.services.storage import invoice_file_url
 from app.services.vendor_consolidation import mask_tax_id
+from app.utils.minor_units import excess_places
 
 #: The nullable free-text columns `PATCH /api/invoices/{id}` can write. A blank
 #: one is stored as NULL: an empty form input arrives as `""`, and storing it
@@ -51,11 +52,29 @@ def _is_masked_tax_id(value) -> bool:
     return isinstance(value, str) and value.startswith("***")
 
 
+#: The header money fields an invoice body carries; each is held to its
+#: currency's input places (`utils/minor_units.input_places`).
+_MONEY_FIELDS = ("amount", "subtotal", "tax_amount", "discount_amount", "shipping_amount")
+
+
+def _refuse_excess_places(body) -> None:
+    """Refuse a money field with more decimal places than the body's currency
+    allows: a USD amount of ``1.234`` is still a 422, a KWD one is kept whole
+    (decisions §823)."""
+    for name in _MONEY_FIELDS:
+        if excess_places(getattr(body, name, None), body.currency):
+            raise ValueError(
+                f"{name} has more decimal places than {body.currency or 'the currency'} allows"
+            )
+
+
 class InvoiceBase(BaseModel):
     vendor: str = Field(..., max_length=255)
     invoice_number: str = Field(..., max_length=100)
-    # Digits match `invoices.amount` Numeric(15, 2).
-    amount: Decimal = Field(..., ge=0, max_digits=15, decimal_places=2)
+    # Digits fit `invoices.amount` Numeric(18, 3). Up to three places here;
+    # `_places_fit_currency` then holds every money field to its currency's own
+    # (two for all but the three-decimal currencies, decisions §823).
+    amount: Decimal = Field(..., ge=0, max_digits=15, decimal_places=3)
     # Required, with no default: an omitted code used to book the invoice in
     # USD (decisions §473). Raw here, like `InvoiceUpdate.currency`, so the
     # create handler's `api/refusals.invoice_currency(..., creating=True)`
@@ -76,10 +95,10 @@ class InvoiceBase(BaseModel):
     # hardcodes `new`; this field stays off the schema. See InvoiceUpdate for the
     # same reasoning on edits.
     po_number: str | None = Field(default=None, max_length=100)
-    subtotal: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
-    tax_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
-    discount_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
-    shipping_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    subtotal: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
+    tax_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
+    discount_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
+    shipping_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
     remit_to_address: str | None = None
     bill_to_address: str | None = None
     vendor_address: str | None = None
@@ -107,6 +126,11 @@ class InvoiceBase(BaseModel):
             self.__pydantic_fields_set__.discard("vendor_tax_id")
         return self
 
+    @model_validator(mode="after")
+    def _places_fit_currency(self):
+        _refuse_excess_places(self)
+        return self
+
 
 class InvoiceCreate(InvoiceBase):
     pass
@@ -115,7 +139,7 @@ class InvoiceCreate(InvoiceBase):
 class InvoiceUpdate(BaseModel):
     vendor: str | None = Field(default=None, max_length=255)
     invoice_number: str | None = Field(default=None, max_length=100)
-    amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
     # Raw on purpose: the handler shape-checks it through
     # `api/refusals.invoice_currency`, so a blank or malformed code is a coded
     # 422 a client can state, not Pydantic's list (decisions §460).
@@ -134,10 +158,10 @@ class InvoiceUpdate(BaseModel):
     # on this PATCH body would let a bare setattr bypass every one of them
     # (e.g. new → paid, or an uploader self-approving). Keep it off.
     po_number: str | None = None
-    subtotal: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
-    tax_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
-    discount_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
-    shipping_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
+    subtotal: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
+    tax_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
+    discount_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
+    shipping_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
     remit_to_address: str | None = None
     bill_to_address: str | None = None
     vendor_address: str | None = None
@@ -174,6 +198,14 @@ class InvoiceUpdate(BaseModel):
         if _is_masked_tax_id(self.vendor_tax_id):
             self.vendor_tax_id = None
             self.__pydantic_fields_set__.discard("vendor_tax_id")
+        return self
+
+    @model_validator(mode="after")
+    def _places_fit_currency(self):
+        # With no `currency` in the body the invoice's own code is not known
+        # here, so the two places every currency accepts apply; a
+        # three-decimal correction sends its currency with it.
+        _refuse_excess_places(self)
         return self
 
 
@@ -389,7 +421,10 @@ class InvoiceTotalByCurrency(BaseModel):
     """
 
     currency: str | None
-    amount: MoneyAmount
+    #: An exact decimal STRING (`schemas/money.json_money_string`), as
+    #: `/api/exceptions` `amount` is: a JSON number cannot be trusted to carry
+    #: a three-decimal currency's fils to every client (decisions §823).
+    amount: str
     count: int
 
 

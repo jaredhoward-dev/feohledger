@@ -18,6 +18,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, EntityMixin, TimestampMixin
+from app.models.money_grid import Money
 
 #: Terminal payment states — a payment in one of these no longer represents a
 #: LIVE claim on its invoice. The ONE statement of that rule (issue #575): the
@@ -54,7 +55,7 @@ class PaymentRun(Base, EntityMixin, TimestampMixin):
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
     status: Mapped[str] = mapped_column(String(30), default="draft")
-    total_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    total_amount: Mapped[Decimal | None] = mapped_column(Money())
     initiated_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -169,7 +170,7 @@ class Payment(Base, EntityMixin, TimestampMixin):
     payment_run_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("payment_runs.id"), index=True
     )
-    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Money(), nullable=False)
     method: Mapped[str | None] = mapped_column(String(50))
     status: Mapped[str] = mapped_column(String(30), default="pending")
     reference: Mapped[str | None] = mapped_column(String(255))
@@ -209,7 +210,7 @@ class Payment(Base, EntityMixin, TimestampMixin):
         ForeignKey("discount_offers.id", ondelete="SET NULL"),
         index=True,
     )
-    discount_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    discount_amount: Mapped[Decimal | None] = mapped_column(Money())
     # Lifecycle timestamps. `submitted_at` = sent to processor; `completed_at`
     # = terminal status reported. Lets us compute settlement latency for
     # ops dashboards without parsing audit logs.
@@ -271,7 +272,7 @@ class Payment(Base, EntityMixin, TimestampMixin):
     # shortfall" and fails OPEN — the same posture the verifier takes toward an
     # absent amount — which is what stops an amount-free rail from holding
     # every invoice it settles.
-    settled_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    settled_amount: Mapped[Decimal | None] = mapped_column(Money())
     settled_currency: Mapped[str | None] = mapped_column(String(3))
 
     # The rail reported a figure that does NOT fit `settled_amount`'s
@@ -294,7 +295,7 @@ class Payment(Base, EntityMixin, TimestampMixin):
     # payments; populated by `services.international_payments` when
     # the corridor needs an FX leg. See migration 0017.
     source_currency: Mapped[str | None] = mapped_column(String(3))
-    source_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    source_amount: Mapped[Decimal | None] = mapped_column(Money())
     fx_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 8))
     fx_locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     corridor: Mapped[str | None] = mapped_column(String(40))

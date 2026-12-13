@@ -47,8 +47,11 @@ Notation: `*` = any authenticated role, `admin/manager` = admin or ap_manager, `
 
 Every `Decimal` field on a request body is bounded with Pydantic `max_digits` /
 `decimal_places` matching the `Numeric(precision, scale)` of the column it lands
-in. Most money is `Numeric(15, 2)`, i.e. **13 integer digits and 2 decimal
-places**; quantities are `Numeric(12, 4)`, and a few totals are `Numeric(18, 2)`.
+in. Most money is stored as `Numeric(18, 3)` (migration 0183) and accepted at
+**15 digits and 2 decimal places**; an invoice body in a three-decimal currency
+(BHD, IQD, JOD, KWD, LYD, OMR, TND) may carry a third place, and a third place
+in any other currency is still a 422 (decisions §823). Quantities are
+`Numeric(12, 4)`, and a few totals are `Numeric(18, 2)`.
 
 - A value wider than its column returns **422** with a `decimal_max_digits`
   error. It used to pass validation and raise `NumericValueOutOfRangeError` at

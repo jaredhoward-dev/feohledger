@@ -26,7 +26,7 @@ deletable while it is live (§580), and a failed one is cleared with it.
 
 PII invariant: ``participant_value`` / ``sender_value`` hold org / tax ids that
 live legitimately on this row and inside the UBL payload, but NEVER enter a log
-line or an HTTP error body. Money (``amount``) is ``Numeric(15, 2)`` — never
+line or an HTTP error body. Money (``amount``) is ``Numeric(18, 3)`` — never
 float.
 """
 
@@ -39,7 +39,6 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     Index,
-    Numeric,
     String,
     Text,
     text,
@@ -48,6 +47,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, EntityMixin, TimestampMixin
+from app.models.money_grid import Money
 
 
 class PeppolTransmission(Base, EntityMixin, TimestampMixin):
@@ -81,7 +81,7 @@ class PeppolTransmission(Base, EntityMixin, TimestampMixin):
     failure_reason: Mapped[str | None] = mapped_column(String(255))
     transmitted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Persisted transmission-summary amount — Decimal, never float.
-    amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    amount: Mapped[Decimal | None] = mapped_column(Money())
     currency: Mapped[str | None] = mapped_column(String(3))
     # Adapter raw response (no PII; gateway echoes message id / status).
     raw_response: Mapped[dict | None] = mapped_column(JSONB)

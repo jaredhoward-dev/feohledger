@@ -4,7 +4,7 @@ policies, pre-approvals, and corporate-card-transaction reconciliation.
 Five tenant-scoped tables in one module (mirrors contract.py / supplier_chat.py
 patterns): inline ``organization_id`` + ``EntityMixin`` on every business table,
 StrEnum status types mapped to ``Enum(..., native_enum=False, length=N)`` String
-columns, money as ``Numeric(15, 2)`` (never float). A circular FK between
+columns, money as ``Numeric(18, 3)`` (never float). A circular FK between
 ``expenses.card_transaction_id`` and ``corporate_card_transactions.matched_expense_id``
 is broken with ``use_alter=True`` on one side so ``metadata.create_all`` orders
 the DDL itself. See ``backend/docs/expense-management.md``.
@@ -31,6 +31,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, EntityMixin, TimestampMixin
+from app.models.money_grid import Money
 
 
 class ExpenseReportStatus(enum.StrEnum):
@@ -89,9 +90,7 @@ class ExpenseReport(Base, EntityMixin, TimestampMixin):
     approved_by: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
 
     # --- Money (Numeric, never float) -------------------------------------
-    total_amount: Mapped[Decimal] = mapped_column(
-        Numeric(15, 2), default=Decimal("0"), nullable=False
-    )
+    total_amount: Mapped[Decimal] = mapped_column(Money(), default=Decimal("0"), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), default="USD")
 
     # --- Locked conversion into the ORG REPORTING currency (issue #157) ----
@@ -104,7 +103,7 @@ class ExpenseReport(Base, EntityMixin, TimestampMixin):
     # then fails CLOSED (CFO sign-off required). See
     # ``services/expense_currency.py``.
     reporting_currency: Mapped[str | None] = mapped_column(String(3))
-    reporting_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    reporting_amount: Mapped[Decimal | None] = mapped_column(Money())
     reporting_fx_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 8))
     reporting_fx_locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -133,7 +132,7 @@ class CorporateCardTransaction(Base, EntityMixin, TimestampMixin):
     merchant: Mapped[str | None] = mapped_column(String(255))
 
     # --- Money (Numeric, never float) -------------------------------------
-    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Money(), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), default="USD")
 
     # Provider transaction id — drives import idempotency (partial unique index).
@@ -207,7 +206,7 @@ class Expense(Base, EntityMixin, TimestampMixin):
     description: Mapped[str | None] = mapped_column(Text)
 
     # --- Money (Numeric, never float) -------------------------------------
-    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Money(), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), default="USD")
 
     # --- Locked conversion into the OWNING REPORT's currency (issue #157) --
@@ -221,7 +220,7 @@ class Expense(Base, EntityMixin, TimestampMixin):
     # *unconverted* and blocks submission rather than summing at face value.
     # See ``services/expense_currency.py``.
     converted_currency: Mapped[str | None] = mapped_column(String(3))
-    converted_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    converted_amount: Mapped[Decimal | None] = mapped_column(Money())
     converted_fx_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 8))
     converted_fx_locked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
@@ -294,7 +293,7 @@ class Expense(Base, EntityMixin, TimestampMixin):
     preapproval_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("expense_preapprovals.id"), index=True
     )
-    preapproval_drawn_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    preapproval_drawn_amount: Mapped[Decimal | None] = mapped_column(Money())
 
     # Set by `submit_report` on every line it submits, never cleared (migration
     # 0181, decisions §793). A line once in front of an approver keeps its
@@ -335,16 +334,16 @@ class ExpensePolicy(Base, EntityMixin, TimestampMixin):
     # control-plane org settings, so this is deferred rather than guessed at
     # upgrade time. See ``services/expense_policy.threshold_currency_for``.
     threshold_currency: Mapped[str | None] = mapped_column(String(3))
-    per_diem_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    per_diem_amount: Mapped[Decimal | None] = mapped_column(Money())
     # Legacy/descriptive: predates ``threshold_currency`` and was never read by
     # the engine (it is server-defaulted "USD", so treating it as authoritative
     # would re-introduce the silent-USD bug). Kept for API back-compat and kept
     # in step with ``threshold_currency`` on write.
     per_diem_currency: Mapped[str] = mapped_column(String(3), default="USD")
     mileage_rate: Mapped[Decimal | None] = mapped_column(Numeric(10, 4))
-    category_limit: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
-    requires_preapproval_above: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
-    requires_receipt_above: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    category_limit: Mapped[Decimal | None] = mapped_column(Money())
+    requires_preapproval_above: Mapped[Decimal | None] = mapped_column(Money())
+    requires_receipt_above: Mapped[Decimal | None] = mapped_column(Money())
     rules: Mapped[dict | None] = mapped_column(JSONB)
 
     organization_id: Mapped[uuid.UUID] = mapped_column(
@@ -363,7 +362,7 @@ class ExpensePreapproval(Base, EntityMixin, TimestampMixin):
     title: Mapped[str] = mapped_column(String(255), nullable=False)
 
     # --- Money (Numeric, never float) -------------------------------------
-    estimated_amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    estimated_amount: Mapped[Decimal] = mapped_column(Money(), nullable=False)
     currency: Mapped[str] = mapped_column(String(3), default="USD")
 
     category: Mapped[str | None] = mapped_column(String(100))

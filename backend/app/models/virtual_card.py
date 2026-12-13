@@ -9,6 +9,7 @@ from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, EntityMixin, TimestampMixin
+from app.models.money_grid import Money
 
 
 class VirtualCard(Base, EntityMixin, TimestampMixin):
@@ -56,8 +57,8 @@ class VirtualCard(Base, EntityMixin, TimestampMixin):
     card_provider: Mapped[str] = mapped_column(String(30), nullable=False)
     provider_card_id: Mapped[str] = mapped_column(String(255), nullable=False)
     last_four: Mapped[str | None] = mapped_column(String(4))
-    amount_limit: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
-    amount_charged: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    amount_limit: Mapped[Decimal] = mapped_column(Money(), nullable=False)
+    amount_charged: Mapped[Decimal | None] = mapped_column(Money())
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     status: Mapped[str] = mapped_column(String(30), default="created")
     expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
@@ -114,7 +115,7 @@ class CardRebate(Base, TimestampMixin):
     virtual_card_id: Mapped[uuid.UUID] = mapped_column(
         UUID(as_uuid=True), ForeignKey("virtual_cards.id"), nullable=False
     )
-    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Money(), nullable=False)
     rate: Mapped[Decimal] = mapped_column(Numeric(5, 4), nullable=False)
     status: Mapped[str] = mapped_column(String(30), default="pending")
     period: Mapped[str | None] = mapped_column(String(7))  # e.g. "2026-04"
@@ -172,7 +173,7 @@ class CardTransactionEvent(Base, TimestampMixin):
     # Major units. A lapse: the figure it named, if any (a partial reversal is
     # told apart by it). A clearing: what this clearing added (negative for a
     # refused decrease, recorded so a replay of it stays quiet).
-    amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    amount: Mapped[Decimal | None] = mapped_column(Money())
     currency: Mapped[str | None] = mapped_column(String(3))
 
     organization_id: Mapped[uuid.UUID] = mapped_column(

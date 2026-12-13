@@ -20,6 +20,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.models.base import Base, EntityMixin, TimestampMixin
+from app.models.money_grid import Money
 
 
 class ContractStatus(enum.StrEnum):
@@ -50,7 +51,7 @@ class Contract(Base, EntityMixin, TimestampMixin):
     (``services.contract_compliance`` → ``invoice_warnings``), and
     contract-based PO creation (``POST /api/contracts/{id}/create-po``).
 
-    Money is exact: every currency column is ``Numeric(15, 2)`` (never
+    Money is exact: every currency column is ``Numeric(18, 3)`` (never
     float) — the project's money-is-exact invariant.
     """
 
@@ -88,9 +89,9 @@ class Contract(Base, EntityMixin, TimestampMixin):
     # --- Money (all Numeric, never float) ---------------------------------
     currency: Mapped[str] = mapped_column(String(3), default="USD")
     # Total committed value over the life of the contract.
-    total_value: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    total_value: Mapped[Decimal | None] = mapped_column(Money())
     # Cumulative-spend ceiling for compliance monitoring. NULL = no ceiling.
-    spend_limit: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    spend_limit: Mapped[Decimal | None] = mapped_column(Money())
     # When true, spend above ``spend_limit`` is a hard violation (error-severity
     # exception); when false it is advisory (warning). See contract_compliance.
     not_to_exceed: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
@@ -154,8 +155,8 @@ class ContractLineItem(Base, TimestampMixin):
     item_code: Mapped[str | None] = mapped_column(String(100))
     description: Mapped[str | None] = mapped_column(Text)
     quantity: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
-    unit_price: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
-    total: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    unit_price: Mapped[Decimal | None] = mapped_column(Money())
+    total: Mapped[Decimal | None] = mapped_column(Money())
     gl_account: Mapped[str | None] = mapped_column(String(100))
 
     contract: Mapped[Contract] = relationship(back_populates="line_items")

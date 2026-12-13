@@ -20,6 +20,7 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship, validates
 
 from app.models.base import Base, EntityMixin, TimestampMixin
 from app.models.invoice_status import InvoiceStatus  # the one enum; re-exported
+from app.models.money_grid import Money
 
 
 class Invoice(Base, EntityMixin, TimestampMixin):
@@ -46,7 +47,7 @@ class Invoice(Base, EntityMixin, TimestampMixin):
     invoice_number: Mapped[str] = mapped_column(String(100), nullable=False)
     vendor_name: Mapped[str] = mapped_column(String(255), nullable=False)
     description: Mapped[str | None] = mapped_column(Text)
-    amount: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    amount: Mapped[Decimal] = mapped_column(Money(), nullable=False)
     # NULL means "currency unknown" (migration 0136, decisions §473): a
     # document nobody has read yet, or one whose extraction found no code, records
     # no currency rather than a guessed one (§160/§196/§200). Every money path
@@ -64,7 +65,7 @@ class Invoice(Base, EntityMixin, TimestampMixin):
     # materialized; when `currency == reporting_currency` the rate is 1 and
     # `reporting_amount == amount`. See backend/docs/multi-currency.md.
     reporting_currency: Mapped[str | None] = mapped_column(String(3))
-    reporting_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    reporting_amount: Mapped[Decimal | None] = mapped_column(Money())
     reporting_fx_rate: Mapped[Decimal | None] = mapped_column(Numeric(18, 8))
     # WHICH currency `reporting_fx_rate` was fetched FOR. Without it the row
     # records a rate but not its pair, so a currency correction between two
@@ -96,10 +97,10 @@ class Invoice(Base, EntityMixin, TimestampMixin):
     # Indexed (migration 0137): the budget PO-relief join, the PO detail's
     # invoice list and the portal / re-match "who cites this PO" reads filter it.
     po_number: Mapped[str | None] = mapped_column(String(100), index=True)
-    subtotal: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
-    tax_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
-    discount_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
-    shipping_amount: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    subtotal: Mapped[Decimal | None] = mapped_column(Money())
+    tax_amount: Mapped[Decimal | None] = mapped_column(Money())
+    discount_amount: Mapped[Decimal | None] = mapped_column(Money())
+    shipping_amount: Mapped[Decimal | None] = mapped_column(Money())
     remit_to_address: Mapped[str | None] = mapped_column(Text)
     bill_to_address: Mapped[str | None] = mapped_column(Text)
     vendor_address: Mapped[str | None] = mapped_column(Text)
@@ -367,9 +368,9 @@ class InvoiceLineItem(Base, TimestampMixin):
     item_code: Mapped[str | None] = mapped_column(String(100))
     description: Mapped[str | None] = mapped_column(Text)
     quantity: Mapped[Decimal | None] = mapped_column(Numeric(12, 4))
-    unit_price: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
-    tax: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
-    total: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    unit_price: Mapped[Decimal | None] = mapped_column(Money())
+    tax: Mapped[Decimal | None] = mapped_column(Money())
+    total: Mapped[Decimal | None] = mapped_column(Money())
     gl_account: Mapped[str | None] = mapped_column(String(100))
 
     invoice: Mapped[Invoice] = relationship(back_populates="line_items")
