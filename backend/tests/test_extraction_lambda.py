@@ -179,6 +179,48 @@ async def test_process_message_defaults_the_options_off_for_a_legacy_body():
     assert kwargs["land_in_draft"] is False
 
 
+async def test_process_message_runs_under_a_dispatch_scope_and_drains_it_before_returning():
+    """§822: the extraction runs under a `dispatch_engine_scope` bound to the
+    handler's own engines, and work a commit hands to the scope's exit (the
+    held ERP figure read, §816) runs before `_process_message` returns and
+    before the engines are disposed: never as a task the end of the Lambda
+    invocation can drop, which stranded the read's mark."""
+    from app.database import (
+        control_session_factory,
+        defer_to_dispatch_scope_exit,
+        get_tenant_engine,
+        in_dispatch_scope,
+    )
+
+    body = _body()
+    invoice = SimpleNamespace(id=uuid.UUID(body["invoice_id"]))
+    org = SimpleNamespace(id=uuid.UUID(body["org_id"]), db_name=_TENANT_DB, settings={})
+    order: list[str] = []
+    seen: dict = {}
+
+    async def _run(_db, _invoice, **_kw):
+        seen["scoped"] = in_dispatch_scope()
+        seen["control"] = control_session_factory()
+        seen["tenant_engine"] = get_tenant_engine(_TENANT_DB)
+
+        async def _job() -> None:
+            order.append("scope-exit job")
+
+        seen["deferred"] = defer_to_dispatch_scope_exit(_job)
+
+    with _harness(org=org, invoice=invoice, run_extraction=AsyncMock(side_effect=_run)) as h:
+        h.tenant_engine.dispose.side_effect = lambda: order.append("tenant dispose")
+        h.control_engine.dispose.side_effect = lambda: order.append("control dispose")
+        await extraction_lambda._process_message(body)
+
+    assert seen["scoped"] is True and seen["deferred"] is True
+    # Resolved to the handler's own engines, never the app-loop globals.
+    assert seen["tenant_engine"] is h.tenant_engine
+    assert isinstance(seen["control"], _FakeSession)
+    assert order == ["scope-exit job", "tenant dispose", "control dispose"]
+    assert in_dispatch_scope() is False
+
+
 # ---------------------------------------------------------------------------
 # short-circuits
 # ---------------------------------------------------------------------------
