@@ -45,10 +45,6 @@ CALLEE = "create_exception"
 # Raise sites with no actor whose act this exception asks a second person to
 # review. Keyed by module path relative to `backend/`; the value is why.
 _NO_RAISING_ACTOR: dict[str, str] = {
-    "app/api/cards.py": (
-        "the card webhook's flag for a clearing on a card whose invoice was deleted "
-        "(decisions §810): the card processor reported it, no user acted"
-    ),
     "app/services/invoice_warnings.py": (
         "every finding is a detector's, attributable to the invoice's own contents; "
         "`refresh_warnings` takes no actor and is reached from fifteen doors "
@@ -99,7 +95,7 @@ _NO_RAISING_ACTOR: dict[str, str] = {
     ),
 }
 
-# The sites that must pass a real VALUE. Two. First, approving a
+# The sites that must pass a real VALUE. Three. First, approving a
 # vendor bank-detail change is what re-points the money, and the flag exists to
 # get a second pair of eyes on that act. The same site raises the void's
 # re-payment flag (decisions §383), stamped with whoever re-pointed the payee
@@ -108,6 +104,8 @@ _NO_RAISING_ACTOR: dict[str, str] = {
 # service so `services/payee_stamp` need not import a router.
 # Second, the void of a settled payment (`services/settled_void_hold`): the
 # voider asserts the money is coming back, and the hold asks someone else.
+# Third, the card webhook's flag on a card whose invoice was deleted (§810):
+# the deleter is why the clearing has no invoice to land on.
 _MUST_STAMP_AN_ACTOR: dict[str, str] = {
     "app/services/vendor_bank_change.py": (
         "the bank-change approver, or for a voided payment's re-payment the vendor "
@@ -120,6 +118,12 @@ _MUST_STAMP_AN_ACTOR: dict[str, str] = {
         "is what the hold asks someone else to confirm, and clearing it is what lets "
         "the invoice be paid again — left NULL, one holder of payment.void could void, "
         "clear and re-pay alone"
+    ),
+    "app/api/cards.py": (
+        "the card webhook's flag for a clearing on a card whose invoice was deleted "
+        "(decisions §810): the processor reported the clearing, but the deleter is "
+        "why no invoice is left to carry it, so the flag is stamped with "
+        "`card.invoice_deleted_by_id` and the deleter may not clear it"
     ),
 }
 
