@@ -43859,6 +43859,8 @@ bill stands is not deletable.**
   the only local record of a payable bill on every `approved` invoice whose
   payment was voided.
 
+**Amended a fifth time.** A lost FAILURE that merges a bill id now opens the same payment-blocking `exception.erp_posted_after_lost_claim` the lost success opens (`_open_lost_claim_exception`, one helper for both recorders), so a bill a losing job left is in front of a person even after an owner's later failure naming another bill takes the single orphan slot.
+
 ## 813. The ERP payment re-attempt reads the bill before its locks; `/retry-failed` decides its skips under run, payment and invoice locks (closes two §803 follow-ups)
 
 **Problem.** Two doors on the §803 order still did part of their work on the

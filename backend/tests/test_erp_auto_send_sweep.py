@@ -1486,6 +1486,12 @@ async def test_a_failure_after_the_claim_was_taken_writes_only_its_bill(
     assert state[erp_service.ORPHAN_DOCUMENT_ID_KEY] == "NS-ORPHAN-1"
     assert state[erp_service.ORPHAN_DOCUMENT_OWN_KEY] is True
     assert erp_service.possibly_posted(state)
+    # The bill is in front of a person too, not only in the orphan slot an
+    # owner's later failure naming another bill can replace (§812).
+    [flag] = await _open_exceptions(realdb, inv_id)
+    assert flag.exception_type == "payment_reconciliation"
+    assert flag.description_code == "exception.erp_posted_after_lost_claim"
+    assert flag.description_params == {"erpRef": "NS-ORPHAN-1"}
 
 
 async def test_a_failure_before_the_attempt_is_committed_still_fails_the_push(realdb):

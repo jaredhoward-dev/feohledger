@@ -1151,36 +1151,43 @@ async def _record_post_after_lost_claim(
         details=details,
     )
     if not already_recorded:
-        from app.services.exception_service import create_exception
-        from app.services.invoice_warning_catalog import exception_finding
-
-        finding = exception_finding("erp_posted_after_lost_claim", erpRef=str(erp_ref))
-        # In a savepoint: if opening the exception raises, the bill merged in
-        # above and its audit row are still committed (they are what the next
-        # attempt and a person read), and the raise reaches the job's caller.
-        try:
-            async with db.begin_nested():
-                await create_exception(
-                    db,
-                    exception_type=LOST_CLAIM_EXCEPTION_TYPE,
-                    severity="error",
-                    invoice=invoice,
-                    organization_id=invoice.organization_id,
-                    description=finding["message"],
-                    description_code=finding.get("code"),
-                    description_params=finding.get("params"),
-                    raised_by_user_id=None,
-                )
-        except Exception as exc:
-            logger.error(
-                "Could not open the lost-claim exception for invoice %s (%s); reference %s",
-                invoice_id,
-                type(exc).__name__,
-                erp_ref,
-            )
-            await db.commit()
-            raise
+        await _open_lost_claim_exception(db, invoice, erp_ref)
     await db.commit()
+
+
+async def _open_lost_claim_exception(db: AsyncSession, invoice: Invoice, erp_ref: str) -> None:
+    """Open the payment-blocking exception naming a bill a push left in the ERP
+    after it lost its claim (§812), so a person sees it before paying or
+    retrying, whichever recorder merged the bill."""
+    from app.services.exception_service import create_exception
+    from app.services.invoice_warning_catalog import exception_finding
+
+    finding = exception_finding("erp_posted_after_lost_claim", erpRef=str(erp_ref))
+    # In a savepoint: if opening the exception raises, the bill merged in
+    # above and its audit row are still committed (they are what the next
+    # attempt and a person read), and the raise reaches the job's caller.
+    try:
+        async with db.begin_nested():
+            await create_exception(
+                db,
+                exception_type=LOST_CLAIM_EXCEPTION_TYPE,
+                severity="error",
+                invoice=invoice,
+                organization_id=invoice.organization_id,
+                description=finding["message"],
+                description_code=finding.get("code"),
+                description_params=finding.get("params"),
+                raised_by_user_id=None,
+            )
+    except Exception as exc:
+        logger.error(
+            "Could not open the lost-claim exception for invoice %s (%s); reference %s",
+            invoice.id,
+            type(exc).__name__,
+            erp_ref,
+        )
+        await db.commit()
+        raise
 
 
 async def _record_failure_after_lost_claim(
@@ -1237,6 +1244,10 @@ async def _record_failure_after_lost_claim(
         await db.rollback()
         return
     instance.state_data = state
+    if posted.document_id and state.get(ORPHAN_DOCUMENT_ID_KEY) == posted.document_id:
+        # A bill a lost failure names is in front of a person too, not only in
+        # the orphan slot an owner's later failure can replace (§812).
+        await _open_lost_claim_exception(db, invoice, posted.document_number or posted.document_id)
     await db.commit()
 
 
