@@ -31,6 +31,7 @@ from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.models.money_grid import round_money_values
 from app.models.virtual_card import CardTransactionEvent, VirtualCard
 
 KIND_LAPSE = "lapse"
@@ -53,10 +54,12 @@ def _clip(value: str | None) -> str | None:
 async def _insert(db: AsyncSession, card: VirtualCard, **values) -> bool:
     stmt = (
         pg_insert(CardTransactionEvent)
+        # A Core insert skips the flush hook's grid rounding (decisions §823).
         .values(
-            virtual_card_id=card.id,
-            organization_id=card.organization_id,
-            **values,
+            **round_money_values(
+                CardTransactionEvent,
+                {"virtual_card_id": card.id, "organization_id": card.organization_id, **values},
+            )
         )
         .on_conflict_do_nothing(index_elements=["virtual_card_id", "kind", "event_key"])
         .returning(CardTransactionEvent.id)

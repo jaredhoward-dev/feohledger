@@ -5181,6 +5181,26 @@ export const messages = {
 		'Eine Rechnung mit einem Zahlbetrag benötigt ein Fälligkeitsdatum oder Zahlungsbedingungen.',
 	'invoices.modal.einvoice.rule.brCo26':
 		'Der Verkäufer benötigt eine Handelsregisternummer oder eine USt-IdNr.',
+	'invoices.modal.einvoice.rule.brDec09':
+		'Die Summe der Nettobeträge der Positionen darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec10':
+		'Die Summe der Nachlässe auf Belegebene darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec11':
+		'Die Summe der Zuschläge auf Belegebene darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec12':
+		'Der Gesamtbetrag ohne USt. darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec13':
+		'Der USt.-Gesamtbetrag darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec14':
+		'Der Gesamtbetrag mit USt. darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec18':
+		'Der fällige Betrag darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec19':
+		'Der steuerpflichtige Betrag einer USt.-Kategorie darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec20':
+		'Der Steuerbetrag einer USt.-Kategorie darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
+	'invoices.modal.einvoice.rule.brDec23':
+		'Der Nettobetrag einer Position darf in einer E-Rechnung höchstens zwei Nachkommastellen haben.',
 	'invoices.modal.einvoice.rule.brS05':
 		'Eine regelbesteuerte Position benötigt einen USt-Satz über null.',
 	'invoices.modal.einvoice.rule.peppolEn16931R120':

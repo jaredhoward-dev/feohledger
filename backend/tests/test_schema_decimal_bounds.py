@@ -443,8 +443,54 @@ def _numeric_columns() -> dict[tuple[str, str], tuple[int, int]]:
     return out
 
 
+def _money_columns() -> set[tuple[str, str]]:
+    from app.models.money_grid import Money
+
+    return {
+        (table.name, column.name)
+        for table in Base.metadata.tables.values()
+        for column in table.columns
+        if isinstance(column.type, Money)
+    }
+
+
 DECIMAL_FIELDS = _decimal_request_fields()
 NUMERIC_COLUMNS = _numeric_columns()
+MONEY_COLUMNS = _money_columns()
+
+#: Integer digits a money INPUT accepts: the 13 every money column held before
+#: migration 0183 (``Numeric(15, 2)``). The columns now hold 15 (``Numeric(18,
+#: 3)``) so a stored total has headroom, but the widening did not change what a
+#: caller may submit — and must not shrink it either (decisions §823).
+MONEY_INPUT_INTEGER_DIGITS = 13
+
+#: Decimal places a money input may declare: two (every currency's cents) or
+#: three (a body whose currency is judged per value by
+#: ``minor_units.input_places``, which allows the third only for a
+#: three-decimal currency).
+MONEY_INPUT_PLACES = (2, 3)
+
+
+def _expected_shape(shape_key, field) -> tuple[int, int]:
+    """``(max_digits, decimal_places)`` the field must declare.
+
+    An ordinary ``Numeric`` column: exactly its own precision and scale.
+
+    A money column (``Money``, ``Numeric(18, 3)``): the input is held to the
+    currency's minor unit, not the column's scale, so a field declares two or
+    three places — fewer than or equal to the column's three, so nothing it
+    accepts is rounded by the write — and exactly
+    :data:`MONEY_INPUT_INTEGER_DIGITS` integer digits: never more than the
+    column's 15 (the overflow 500 this guard exists for), never fewer than the
+    13 accepted before 0183 (data a caller could submit yesterday)."""
+    precision, scale = NUMERIC_COLUMNS[shape_key]
+    if shape_key not in MONEY_COLUMNS:
+        return precision, scale
+    assert precision - scale >= MONEY_INPUT_INTEGER_DIGITS, shape_key
+    _, places = _declared_bounds(field)
+    if places not in MONEY_INPUT_PLACES or places > scale:
+        places = scale  # reported as a mismatch below
+    return MONEY_INPUT_INTEGER_DIGITS + places, places
 
 
 def _field_id(value: Any) -> str:
@@ -502,11 +548,13 @@ def test_bounds_match_the_column_exactly(key, field):
         "column — the map is stale (was the column renamed or retyped?)"
     )
     precision, scale = NUMERIC_COLUMNS[shape_key]
+    expected = _expected_shape(shape_key, field)
     max_digits, decimal_places = _declared_bounds(field)
-    assert (max_digits, decimal_places) == (precision, scale), (
+    assert (max_digits, decimal_places) == expected, (
         f"{key[0]}.{key[1]}.{key[2]} declares max_digits={max_digits}, "
         f"decimal_places={decimal_places} but {shape_key[0]}.{shape_key[1]} is "
-        f"Numeric({precision}, {scale}). A looser bound leaves the DataError "
+        f"Numeric({precision}, {scale}), which takes max_digits={expected[0]}, "
+        f"decimal_places={expected[1]}. A looser bound leaves the DataError "
         f"500; a tighter one rejects values the column accepts."
     )
 
@@ -580,7 +628,11 @@ def test_over_range_value_is_rejected_and_max_value_is_accepted(key, field):
     shape_key = COLUMN_FOR.get(key) or CONCEPTUAL_SHAPE.get(key)
     if shape_key is None:
         return
-    precision, scale = NUMERIC_COLUMNS[shape_key]
+    column_precision, column_scale = NUMERIC_COLUMNS[shape_key]
+    # Accept the largest value the expected input shape admits; reject one
+    # integer digit past the COLUMN (the overflow), and for a money field one
+    # past the input shape too.
+    precision, scale = _expected_shape(shape_key, field)
 
     _, cls_name, field_name = key
     # Validate the single field in isolation — building a whole valid body for
@@ -593,11 +645,15 @@ def test_over_range_value_is_rejected_and_max_value_is_accepted(key, field):
         {"__annotations__": {field_name: field.annotation}, field_name: field},
     )
 
-    with pytest.raises(ValidationError) as exc:
-        single(**{field_name: _example_over_range(precision, scale)})
-    assert any(e["type"].startswith("decimal_") for e in exc.value.errors()), (
-        f"{key} rejected an over-range value, but not for a digit reason: {exc.value.errors()}"
-    )
+    for over in {
+        _example_over_range(column_precision, column_scale),
+        _example_over_range(precision, scale),
+    }:
+        with pytest.raises(ValidationError) as exc:
+            single(**{field_name: over})
+        assert any(e["type"].startswith("decimal_") for e in exc.value.errors()), (
+            f"{key} rejected {over}, but not for a digit reason: {exc.value.errors()}"
+        )
 
     largest = _example_in_range(field, precision, scale)
     ok = single(**{field_name: largest})
@@ -624,11 +680,42 @@ def test_invoice_amount_rejects_over_range():
     """The same defect was live on the money path, not just on expenses."""
     from app.schemas.invoice import InvoiceCreate
 
-    with pytest.raises(ValidationError):
-        InvoiceCreate(vendor="Acme", invoice_number="INV-1", amount="99999999999999999999.00")
+    body = {"vendor": "Acme", "invoice_number": "INV-1", "currency": "USD"}
+    for over in ("99999999999999999999.00", "99999999999999.00"):
+        with pytest.raises(ValidationError) as exc:
+            InvoiceCreate(**body, amount=over)
+        assert any(e["type"].startswith("decimal_") for e in exc.value.errors())
 
-    ok = InvoiceCreate(vendor="Acme", invoice_number="INV-1", amount="9999999999999.99")
+    ok = InvoiceCreate(**body, amount="9999999999999.99")
     assert ok.amount == Decimal("9999999999999.99")
+    # Thirteen integer digits with a KWD amount's three places: accepted (the
+    # three-place schema once had only twelve integer digits).
+    kwd = InvoiceCreate(**{**body, "currency": "KWD"}, amount="9999999999999.999")
+    assert kwd.amount == Decimal("9999999999999.999")
+
+
+def test_the_money_rule_still_catches_an_overflowing_schema():
+    """Proves the money branch of the guard still refuses what it protects
+    against: more integer digits than the column (overflow 500), more places
+    than the column (silent rounding at the write), and fewer integer digits
+    than before 0183 (refusing data a caller could submit yesterday)."""
+    from pydantic import Field
+
+    shape = ("invoices", "amount")
+    assert shape in MONEY_COLUMNS
+    for bad in ((18, 2), (19, 3), (16, 4), (15, 3), (14, 2), (17, 2)):
+        max_digits, places = bad
+        field = Field(default=None, max_digits=max_digits, decimal_places=places)
+        assert _expected_shape(shape, field) != bad, bad
+    for good in ((15, 2), (16, 3)):
+        field = Field(default=None, max_digits=good[0], decimal_places=good[1])
+        assert _expected_shape(shape, field) == good, good
+    # A non-money Numeric column is still held to exact equality.
+    assert ("invoices", "tax_rate") not in MONEY_COLUMNS
+    assert (
+        _expected_shape(("invoices", "tax_rate"), Field(default=None))
+        == NUMERIC_COLUMNS[("invoices", "tax_rate")]
+    )
 
 
 def test_vat_request_rejects_the_quantize_overflow():

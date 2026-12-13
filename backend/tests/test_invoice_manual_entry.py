@@ -517,3 +517,80 @@ async def test_an_edit_cannot_clear_or_garble_the_currency(realdb):
         fixed = await c.patch(f"/api/invoices/{inv_id}", json={"currency": "GBP"})
         assert fixed.status_code == 200, fixed.text
         assert fixed.json()["currency"] == "GBP"
+
+
+async def _create(c, **over):
+    body = {"vendor": "Fils Co", "invoice_number": f"FILS-{uuid.uuid4().hex[:8]}"}
+    body.update(over)
+    resp = await c.post("/api/invoices", json=body)
+    assert resp.status_code == 201, resp.text
+    return resp.json()["id"]
+
+
+async def _stored(realdb, inv_id):
+    async with realdb.sessionmaker("a")() as s:
+        return (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+
+
+async def test_a_patch_without_currency_is_held_to_the_invoices_own_code(realdb):
+    """An amount-only correction of a KWD invoice was refused at three places:
+    the body has no currency, so the schema held it to two. The handler judges
+    it against the stored code (decisions §823)."""
+    async with realdb.client(key="a", role="ap_manager") as c:
+        kwd = await _create(c, amount="1234.567", currency="KWD")
+        usd = await _create(c, amount="10.00", currency="USD")
+
+        ok = await c.patch(f"/api/invoices/{kwd}", json={"amount": "1.234"})
+        assert ok.status_code == 200, ok.text
+        assert (await _stored(realdb, kwd)).amount == Decimal("1.234")
+
+        refused = await c.patch(f"/api/invoices/{usd}", json={"amount": "1.234"})
+        assert refused.status_code == 422, refused.text
+        [err] = refused.json()["detail"]
+        assert err["loc"] == ["body", "amount"]
+        assert err["msg"] == "amount has more decimal places than USD allows"
+        assert (await _stored(realdb, usd)).amount == Decimal("10.00")
+
+        too_fine = await c.patch(f"/api/invoices/{kwd}", json={"tax_amount": "0.1234"})
+        assert too_fine.status_code == 422, too_fine.text
+
+
+async def test_recoding_a_fils_invoice_to_cents_is_refused_never_rounded(realdb):
+    """PATCH {"currency": "USD"} on a KWD 1234.567 invoice kept 1234.567 as a
+    USD amount. Rounding it to 1234.57 would change money nobody edited, so
+    the re-code is refused naming the field; a figure that fits moves over."""
+    from app.models.invoice import InvoiceLineItem
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        header = await _create(c, amount="1234.567", currency="KWD")
+        refused = await c.patch(f"/api/invoices/{header}", json={"currency": "USD"})
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"][0]["loc"] == ["body", "amount"]
+        assert refused.json()["detail"][0]["msg"] == (
+            "amount has more decimal places than USD allows"
+        )
+        stored = await _stored(realdb, header)
+        assert (stored.currency, stored.amount) == ("KWD", Decimal("1234.567"))
+
+        # The same edit that also corrects the amount is fine.
+        both = await c.patch(
+            f"/api/invoices/{header}", json={"currency": "USD", "amount": "1234.57"}
+        )
+        assert both.status_code == 200, both.text
+
+        lined = await _create(c, amount="1234.560", currency="KWD")
+        async with realdb.sessionmaker("a")() as s:
+            s.add(InvoiceLineItem(invoice_id=uuid.UUID(lined), total=Decimal("9.876")))
+            await s.commit()
+        refused = await c.patch(f"/api/invoices/{lined}", json={"currency": "USD"})
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"][0]["loc"] == ["body", "line_items.total"]
+        assert (await _stored(realdb, lined)).currency == "KWD"
+
+        whole = await _create(c, amount="1234.560", currency="KWD")
+        moved = await c.patch(f"/api/invoices/{whole}", json={"currency": "BHD"})
+        assert moved.status_code == 200, moved.text
+        moved = await c.patch(f"/api/invoices/{whole}", json={"currency": "USD"})
+        assert moved.status_code == 200, moved.text
+        stored = await _stored(realdb, whole)
+        assert (stored.currency, stored.amount) == ("USD", Decimal("1234.56"))

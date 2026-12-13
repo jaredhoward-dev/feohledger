@@ -510,6 +510,8 @@ async def get_my_invoice_einvoice(
     """
     from app.models.organization import Organization
     from app.services.e_invoice import (
+        EInvoiceValidationError,
+        assert_two_decimal_amounts,
         buyer_identity_from_company,
         generate_ubl,
         invoice_to_einvoice_document,
@@ -558,6 +560,15 @@ async def get_my_invoice_einvoice(
             "portal e-invoice export has validation warnings: %s",
             "; ".join(f"{e.field}: {e.code}" for e in errors),
         )
+
+    # Unlike the soft warnings above, an amount past the cent is a hard 422:
+    # EN 16931 allows two decimals (BR-DEC-*) and stating a fils amount at two
+    # would misstate the supplier's own invoice (decisions §823). Field paths
+    # and rule ids only, never a value.
+    try:
+        assert_two_decimal_amounts(doc)
+    except EInvoiceValidationError as exc:
+        raise HTTPException(status_code=422, detail=exc.payload) from exc
 
     xml_bytes = generate_ubl(doc)
     filename = f"einvoice-{invoice.invoice_number or invoice.id}.xml"

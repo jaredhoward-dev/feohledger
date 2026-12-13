@@ -39,12 +39,15 @@ def test_einvoice_handler_filters_by_vendor_id():
 
 def test_einvoice_handler_does_not_422_on_validation():
     """The supplier export logs validation warnings field-only; it must never
-    raise an HTTPException on a tax/validation soft-warning."""
+    raise an HTTPException on a tax/validation soft-warning. Its one 422 is the
+    BR-DEC refusal of an amount past the cent, which would otherwise be
+    rounded on the document (decisions §823)."""
     src = inspect.getsource(get_my_invoice_einvoice)
     assert "validate_document" in src
-    # No 422 raise and no assert_valid in the supplier path — the document is
-    # always returned; validation only produces a logged warning.
-    assert "status_code=422" not in src
+    # No assert_valid in the supplier path, and the only 422 belongs to the
+    # decimals check — validation warnings are only ever logged.
+    assert src.count("status_code=422") == 1
+    assert src.index("assert_two_decimal_amounts(doc)") < src.index("status_code=422")
     assert "assert_valid" not in src
 
 
@@ -168,3 +171,44 @@ async def test_export_does_not_raise_on_tax_warning():
 
     resp = await get_my_invoice_einvoice(invoice_id=invoice.id, db=db, ctrl_db=ctrl, vu=vu)
     assert resp.media_type == "application/xml"
+
+
+@pytest.mark.asyncio
+async def test_a_fils_amount_is_refused_never_rounded_on_the_supplier_download():
+    """A KWD 1.234 invoice went out as 1.23 on the supplier's own document.
+    EN 16931 allows two decimals (BR-DEC-18), so the download is a 422 naming
+    the field and rule, never the value."""
+    from fastapi import HTTPException
+
+    vendor_id = uuid.uuid4()
+    invoice = _invoice(vendor_id)
+    invoice.currency = "KWD"
+    invoice.amount = Decimal("1200.234")
+    invoice.tax_amount = Decimal("200.234")
+    db = _scoped_db_returning(invoice)
+    vu = SimpleNamespace(id=uuid.uuid4(), vendor_id=vendor_id)
+
+    with pytest.raises(HTTPException) as exc:
+        await get_my_invoice_einvoice(
+            invoice_id=invoice.id, db=db, ctrl_db=_ctrl_db_returning_org(), vu=vu
+        )
+    assert exc.value.status_code == 422
+    codes = {(item["loc"][0], item["type"]) for item in exc.value.detail}
+    assert ("payable_amount", "BR-DEC-18") in codes
+    assert ("tax_total", "BR-DEC-13") in codes
+    assert "1200.234" not in str(exc.value.detail)
+
+
+@pytest.mark.asyncio
+async def test_a_dinar_amount_on_the_cent_grid_still_downloads():
+    vendor_id = uuid.uuid4()
+    invoice = _invoice(vendor_id)
+    invoice.currency = "KWD"
+    invoice.amount = Decimal("1200.230")
+    db = _scoped_db_returning(invoice)
+    vu = SimpleNamespace(id=uuid.uuid4(), vendor_id=vendor_id)
+
+    resp = await get_my_invoice_einvoice(
+        invoice_id=invoice.id, db=db, ctrl_db=_ctrl_db_returning_org(), vu=vu
+    )
+    assert parse_ubl(resp.body).payable_amount == Decimal("1200.23")

@@ -51,6 +51,56 @@ def _facts(**over):
 # ---------------------------------------------------------------------------
 
 
+def _pre_0183_digest(amount_text: str) -> str:
+    """The digest the two-place canonical form produced before migration 0183,
+    built from the literal bytes it signed (no call into the module under test)."""
+    import hashlib
+    import hmac as _hmac
+
+    msg = (
+        '{"actor_id":"22222222-2222-2222-2222-222222222222",'
+        f'"amount":"{amount_text}",'
+        '"decision":"approved",'
+        '"invoice_id":"11111111-1111-1111-1111-111111111111",'
+        '"timestamp":"2026-06-17T12:00:00+00:00"}'
+    ).encode()
+    return _hmac.new(KEY.encode(), msg, hashlib.sha256).hexdigest()
+
+
+def test_a_signature_written_over_a_two_place_amount_still_verifies():
+    """Every stored signature predates the three-place column, so it was over
+    a two-place string. Read back as ``1234.560`` or ``1234.56`` it verifies."""
+    old = _pre_0183_digest("1234.56")
+    for amount in ("1234.56", "1234.560", "1234.5600"):
+        assert verify_approval(signing_key=KEY, signature=old, **_facts(amount=Decimal(amount)))
+    assert sign_approval(signing_key=KEY, **_facts()) == old
+
+
+def test_a_fils_edit_after_approval_breaks_the_digest():
+    """A KWD ``1.234`` approved then edited to ``1.230`` must not verify; the
+    two-place canonical form read both as ``1.23`` (decisions §823)."""
+    signed = sign_approval(signing_key=KEY, **_facts(amount=Decimal("1.234")))
+    assert verify_approval(signing_key=KEY, signature=signed, **_facts(amount=Decimal("1.234")))
+    for edited in ("1.230", "1.23", "1.235", "1.233"):
+        assert not verify_approval(
+            signing_key=KEY, signature=signed, **_facts(amount=Decimal(edited))
+        ), edited
+
+
+def test_canonical_amount_is_injective_over_three_places():
+    assert sig._canonical_amount(Decimal("1.234")) == "1.234"
+    assert sig._canonical_amount(Decimal("1.230")) == "1.23"
+    assert sig._canonical_amount(Decimal("100")) == "100.00"
+    assert sig._canonical_amount(Decimal("0")) == "0.00"
+    assert sig._canonical_amount(Decimal("-5.005")) == "-5.005"
+    seen = {}
+    for i in range(0, 3000):
+        d = Decimal(i).scaleb(-3)
+        c = sig._canonical_amount(d)
+        assert c not in seen, (d, seen.get(c))
+        seen[c] = d
+
+
 def test_sign_then_verify_roundtrips():
     facts = _facts()
     signature = sign_approval(signing_key=KEY, **facts)

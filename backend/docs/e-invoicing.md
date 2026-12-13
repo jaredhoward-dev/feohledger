@@ -164,6 +164,21 @@ The `EInvoiceDocument` model is a full bidirectional representation, so outbound
 generation reuses it as-is — **no model change**. Pure modules (no DB, no
 network, on by default, no new dependency):
 
+### Amounts past the cent are refused, not rounded (BR-DEC)
+
+EN 16931 allows two decimals on every document, VAT-breakdown and line net
+amount (BR-DEC-09 to -14, -18, -19, -20, -23), whatever the currency, and the
+generators below state amounts at two places. A three-decimal currency amount
+with fils (KWD `1.234`) therefore has no conformant form, and stating it as
+`1.23` would misstate the money. `en16931_rules.assert_two_decimal_amounts`
+refuses such a document before generation at every outbound door: the staff
+export (`GET /api/invoices/{id}/einvoice`, every format), the supplier-portal
+download and the PEPPOL send. The 422 is the usual structured body, one item
+per amount, typed with its BR-DEC rule id (the item net price and a line's tax
+amount, which have no BR-DEC cap but are still stated at two places, are
+`malformed`). A cent-grid amount, `1.230` included, exports byte-identically.
+Inbound documents are not judged by it (decisions §823).
+
 ### `generate_ubl(doc) -> bytes`
 
 Serializes an `EInvoiceDocument` to UBL 2.1 Invoice XML (UTF-8 + declaration).

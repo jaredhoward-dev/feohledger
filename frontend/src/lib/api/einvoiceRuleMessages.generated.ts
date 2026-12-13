@@ -51,6 +51,26 @@ export const E_INVOICE_RULE_MESSAGE_KEYS = {
 	'BR-CO-25': 'invoices.modal.einvoice.rule.brCo25',
 	// The seller requires a legal registration or VAT identifier
 	'BR-CO-26': 'invoices.modal.einvoice.rule.brCo26',
+	// Sum of invoice line net amounts may carry at most two decimals
+	'BR-DEC-09': 'invoices.modal.einvoice.rule.brDec09',
+	// Sum of document-level allowances may carry at most two decimals
+	'BR-DEC-10': 'invoices.modal.einvoice.rule.brDec10',
+	// Sum of document-level charges may carry at most two decimals
+	'BR-DEC-11': 'invoices.modal.einvoice.rule.brDec11',
+	// Invoice total without VAT may carry at most two decimals
+	'BR-DEC-12': 'invoices.modal.einvoice.rule.brDec12',
+	// Invoice total VAT amount may carry at most two decimals
+	'BR-DEC-13': 'invoices.modal.einvoice.rule.brDec13',
+	// Invoice total with VAT may carry at most two decimals
+	'BR-DEC-14': 'invoices.modal.einvoice.rule.brDec14',
+	// Amount due for payment may carry at most two decimals
+	'BR-DEC-18': 'invoices.modal.einvoice.rule.brDec18',
+	// VAT category taxable amount may carry at most two decimals
+	'BR-DEC-19': 'invoices.modal.einvoice.rule.brDec19',
+	// VAT category tax amount may carry at most two decimals
+	'BR-DEC-20': 'invoices.modal.einvoice.rule.brDec20',
+	// Invoice line net amount may carry at most two decimals
+	'BR-DEC-23': 'invoices.modal.einvoice.rule.brDec23',
 	'BR-E-01': 'invoices.modal.einvoice.rule.vatCategory01',
 	'BR-E-05': 'invoices.modal.einvoice.rule.vatCategory05',
 	'BR-E-08': 'invoices.modal.einvoice.rule.vatCategory08',

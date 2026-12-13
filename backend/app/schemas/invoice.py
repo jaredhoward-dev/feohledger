@@ -71,10 +71,11 @@ def _refuse_excess_places(body) -> None:
 class InvoiceBase(BaseModel):
     vendor: str = Field(..., max_length=255)
     invoice_number: str = Field(..., max_length=100)
-    # Digits fit `invoices.amount` Numeric(18, 3). Up to three places here;
+    # 13 integer digits (what every money input took before 0183; the column
+    # `invoices.amount` Numeric(18, 3) holds 15). Up to three places here;
     # `_places_fit_currency` then holds every money field to its currency's own
     # (two for all but the three-decimal currencies, decisions §823).
-    amount: Decimal = Field(..., ge=0, max_digits=15, decimal_places=3)
+    amount: Decimal = Field(..., ge=0, max_digits=16, decimal_places=3)
     # Required, with no default: an omitted code used to book the invoice in
     # USD (decisions §473). Raw here, like `InvoiceUpdate.currency`, so the
     # create handler's `api/refusals.invoice_currency(..., creating=True)`
@@ -95,10 +96,10 @@ class InvoiceBase(BaseModel):
     # hardcodes `new`; this field stays off the schema. See InvoiceUpdate for the
     # same reasoning on edits.
     po_number: str | None = Field(default=None, max_length=100)
-    subtotal: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
-    tax_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
-    discount_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
-    shipping_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
+    subtotal: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
+    tax_amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
+    discount_amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
+    shipping_amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     remit_to_address: str | None = None
     bill_to_address: str | None = None
     vendor_address: str | None = None
@@ -139,7 +140,7 @@ class InvoiceCreate(InvoiceBase):
 class InvoiceUpdate(BaseModel):
     vendor: str | None = Field(default=None, max_length=255)
     invoice_number: str | None = Field(default=None, max_length=100)
-    amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
+    amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     # Raw on purpose: the handler shape-checks it through
     # `api/refusals.invoice_currency`, so a blank or malformed code is a coded
     # 422 a client can state, not Pydantic's list (decisions §460).
@@ -158,10 +159,10 @@ class InvoiceUpdate(BaseModel):
     # on this PATCH body would let a bare setattr bypass every one of them
     # (e.g. new → paid, or an uploader self-approving). Keep it off.
     po_number: str | None = None
-    subtotal: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
-    tax_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
-    discount_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
-    shipping_amount: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=3)
+    subtotal: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
+    tax_amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
+    discount_amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
+    shipping_amount: Decimal | None = Field(default=None, ge=0, max_digits=16, decimal_places=3)
     remit_to_address: str | None = None
     bill_to_address: str | None = None
     vendor_address: str | None = None
@@ -203,9 +204,12 @@ class InvoiceUpdate(BaseModel):
     @model_validator(mode="after")
     def _places_fit_currency(self):
         # With no `currency` in the body the invoice's own code is not known
-        # here, so the two places every currency accepts apply; a
-        # three-decimal correction sends its currency with it.
-        _refuse_excess_places(self)
+        # here: the field's three places cap it, and the PATCH handler holds
+        # every money field to the code the invoice will have after the edit
+        # (`api/invoices.refuse_places_beyond_currency`). Held here too when the
+        # body names its currency, so a bad body fails before any read.
+        if self.currency is not None:
+            _refuse_excess_places(self)
         return self
 
 

@@ -289,3 +289,14 @@ def test_no_float_in_amount_text():
     # Decimal ROUND_HALF_EVEN: 100.005 -> 100.00.
     assert back.payable_amount == Decimal("100.00")
     assert isinstance(back.payable_amount, Decimal)
+
+
+def test_a_three_place_cent_grid_amount_generates_the_same_bytes():
+    """The columns are three places since 0183 (decisions §823); an amount
+    read back as ``1190.000`` must state exactly what ``1190.00`` did."""
+    two = _full_doc()
+    three = _full_doc()
+    three.payable_amount = Decimal("1190.000")
+    three.tax_inclusive_amount = Decimal("1190.000")
+    three.lines[0].line_total = Decimal("600.000")
+    assert generate_ubl(two) == generate_ubl(three)

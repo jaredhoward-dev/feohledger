@@ -5174,6 +5174,26 @@ export const messages = {
 		'Una factura con importe a pagar necesita una fecha de vencimiento o condiciones de pago.',
 	'invoices.modal.einvoice.rule.brCo26':
 		'El vendedor necesita un número de registro legal o un identificador de IVA.',
+	'invoices.modal.einvoice.rule.brDec09':
+		'La suma de los importes netos de las líneas puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec10':
+		'La suma de los descuentos del documento puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec11':
+		'La suma de los cargos del documento puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec12':
+		'El total sin IVA puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec13':
+		'El importe total del IVA puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec14':
+		'El total con IVA puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec18':
+		'El importe a pagar puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec19':
+		'La base imponible de una categoría de IVA puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec20':
+		'El importe del impuesto de una categoría de IVA puede tener como máximo dos decimales en una factura electrónica.',
+	'invoices.modal.einvoice.rule.brDec23':
+		'El importe neto de una línea puede tener como máximo dos decimales en una factura electrónica.',
 	'invoices.modal.einvoice.rule.brS05':
 		'Una línea con tipo general necesita un tipo de IVA superior a cero.',
 	'invoices.modal.einvoice.rule.peppolEn16931R120':

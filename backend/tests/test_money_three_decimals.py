@@ -115,11 +115,17 @@ def test_four_places_are_refused_even_for_kwd():
         _create(amount="1.2345", currency="KWD")
 
 
-def test_a_patch_without_its_currency_is_held_to_two_places():
+def test_a_patch_without_its_currency_is_left_to_the_handler():
+    """The body alone cannot know the invoice's code: three places pass the
+    schema and `refuse_places_beyond_currency` judges them against the code
+    the invoice will have (decisions §823). Four never pass."""
     assert InvoiceUpdate(amount="1.23").amount == Decimal("1.23")
-    with pytest.raises(ValidationError, match="more decimal places"):
-        InvoiceUpdate(amount="1.234")
+    assert InvoiceUpdate(amount="1.234").amount == Decimal("1.234")
+    with pytest.raises(ValidationError):
+        InvoiceUpdate(amount="1.2345")
     assert InvoiceUpdate(amount="1.234", currency="OMR").amount == Decimal("1.234")
+    with pytest.raises(ValidationError, match="more decimal places"):
+        InvoiceUpdate(amount="1.234", currency="USD")
 
 
 # --- the flush hook ----------------------------------------------------------
@@ -163,11 +169,204 @@ def test_a_line_item_rounds_in_its_loaded_invoice_currency():
 
 
 def test_a_row_whose_currency_is_not_on_it_keeps_three_places():
-    """A payment's code is its invoice's, read only with a query: rounding it
-    to cents would drop a dinar payment's fils, so it is left to the column."""
+    """A payment's code is its invoice's: with the invoice not in memory,
+    rounding it to cents would drop a dinar payment's fils, so it is left to
+    the column."""
     p = Payment(amount=Decimal("1.234"))
     round_money_on(p)
     assert p.amount == Decimal("1.234")
+
+
+# --- parents found in the session, never by a query --------------------------
+
+
+def _persistent(session, obj):
+    """Attach ``obj`` as if loaded from the database (identity map), no IO."""
+    from sqlalchemy.orm import make_transient_to_detached
+
+    make_transient_to_detached(obj)
+    session.add(obj)
+    return obj
+
+
+def _flush_hook(session):
+    from app.models.money_grid import _round_money
+
+    _round_money(session, None, None)
+
+
+def _session():
+    from sqlalchemy.orm import Session
+
+    return Session()
+
+
+def test_a_line_built_with_the_foreign_key_only_rounds_on_its_loaded_invoice():
+    """Production builds lines as `InvoiceLineItem(invoice_id=...)` (extraction,
+    PUT line-items, the portal): the parent is found in the identity map."""
+    import uuid
+
+    s = _session()
+    usd = _persistent(s, Invoice(id=uuid.uuid4(), amount=Decimal("1"), currency="USD"))
+    kwd = _persistent(s, Invoice(id=uuid.uuid4(), amount=Decimal("1"), currency="KWD"))
+    a = InvoiceLineItem(invoice_id=usd.id, total=Decimal("9.876"), unit_price=Decimal("1.005"))
+    b = InvoiceLineItem(invoice_id=kwd.id, total=Decimal("9.876"), unit_price=Decimal("1.0005"))
+    s.add_all([a, b])
+    _flush_hook(s)
+    assert (a.total, a.unit_price) == (Decimal("9.88"), Decimal("1.01"))
+    assert (b.total, b.unit_price) == (Decimal("9.876"), Decimal("1.001"))
+
+
+def test_a_line_whose_invoice_is_pending_in_the_same_flush_rounds_on_it():
+    import uuid
+
+    s = _session()
+    inv = Invoice(id=uuid.uuid4(), amount=Decimal("1"), currency="USD")
+    line = InvoiceLineItem(invoice_id=inv.id, total=Decimal("2.345"))
+    s.add_all([inv, line])
+    _flush_hook(s)
+    assert line.total == Decimal("2.35")
+
+
+def test_a_line_whose_invoice_is_not_in_memory_keeps_three_places():
+    import uuid
+
+    s = _session()
+    line = InvoiceLineItem(invoice_id=uuid.uuid4(), total=Decimal("2.345"))
+    s.add(line)
+    _flush_hook(s)
+    assert line.total == Decimal("2.345")
+
+
+def test_a_po_line_built_with_the_foreign_key_only_rounds_on_its_po():
+    import uuid
+
+    from app.models.procurement import POLineItem, PurchaseOrder
+
+    s = _session()
+    po = _persistent(s, PurchaseOrder(id=uuid.uuid4(), total=Decimal("1"), currency="EUR"))
+    dinar = _persistent(s, PurchaseOrder(id=uuid.uuid4(), total=Decimal("1"), currency="BHD"))
+    a = POLineItem(po_id=po.id, unit_price=Decimal("3.335"), total=Decimal("6.675"))
+    b = POLineItem(po_id=dinar.id, unit_price=Decimal("3.335"))
+    s.add_all([a, b])
+    _flush_hook(s)
+    assert (a.unit_price, a.total) == (Decimal("3.34"), Decimal("6.68"))
+    assert b.unit_price == Decimal("3.335")
+
+
+def test_a_currency_change_re_rounds_the_figures_it_governs():
+    """Re-coding a KWD 1234.567 invoice to USD in a flush (any writer but the
+    PATCH door, which refuses it) puts the untouched figures on the cent grid,
+    its lines included, never a USD amount with a third place."""
+    import uuid
+
+    s = _session()
+    inv = _persistent(
+        s,
+        Invoice(
+            id=uuid.uuid4(),
+            amount=Decimal("1234.567"),
+            tax_amount=Decimal("12.345"),
+            currency="KWD",
+            reporting_amount=Decimal("4016.123"),
+            reporting_currency="KWD",
+        ),
+    )
+    line = _persistent(
+        s, InvoiceLineItem(id=uuid.uuid4(), invoice_id=inv.id, total=Decimal("9.876"))
+    )
+    other = _persistent(
+        s, InvoiceLineItem(id=uuid.uuid4(), invoice_id=uuid.uuid4(), total=Decimal("9.876"))
+    )
+    inv.currency = "USD"
+    _flush_hook(s)
+    assert inv.amount == Decimal("1234.57")
+    assert inv.tax_amount == Decimal("12.35")
+    # Governed by its own code, which did not change.
+    assert inv.reporting_amount == Decimal("4016.123")
+    assert line.total == Decimal("9.88")
+    assert other.total == Decimal("9.876")
+
+
+def test_an_untouched_row_is_not_re_rounded():
+    import uuid
+
+    s = _session()
+    inv = _persistent(s, Invoice(id=uuid.uuid4(), amount=Decimal("1.234"), currency="USD"))
+    inv.notes = "edited"
+    _flush_hook(s)
+    assert inv.amount == Decimal("1.234")
+
+
+def test_a_payment_rounds_on_its_invoice_in_the_session():
+    import uuid
+
+    s = _session()
+    usd = _persistent(s, Invoice(id=uuid.uuid4(), amount=Decimal("1"), currency="USD"))
+    kwd = _persistent(s, Invoice(id=uuid.uuid4(), amount=Decimal("1"), currency="KWD"))
+    a = Payment(invoice_id=usd.id, amount=Decimal("12.345"))
+    b = Payment(invoice_id=kwd.id, amount=Decimal("12.345"))
+    s.add_all([a, b])
+    _flush_hook(s)
+    assert a.amount == Decimal("12.35")
+    assert b.amount == Decimal("12.345")
+
+
+def test_a_settlement_with_no_reported_currency_rounds_on_the_leg_the_verifier_used():
+    """The verifier compared a currency-less settlement on the invoice's grid;
+    the hook used to round it to cents, so a KWD 1.234 settled read 1.23."""
+    import uuid
+
+    s = _session()
+    kwd = _persistent(s, Invoice(id=uuid.uuid4(), amount=Decimal("1.234"), currency="KWD"))
+    usd = _persistent(s, Invoice(id=uuid.uuid4(), amount=Decimal("1"), currency="USD"))
+    p = _persistent(
+        s, Payment(id=uuid.uuid4(), invoice_id=kwd.id, amount=Decimal("1.234"), source_amount=None)
+    )
+    q = _persistent(
+        s, Payment(id=uuid.uuid4(), invoice_id=usd.id, amount=Decimal("12.35"), source_amount=None)
+    )
+    # A USD invoice paid from a KWD source: the settlement could be either leg.
+    r = _persistent(
+        s,
+        Payment(
+            id=uuid.uuid4(),
+            invoice_id=usd.id,
+            amount=Decimal("12.35"),
+            source_amount=Decimal("3.789"),
+            source_currency="KWD",
+        ),
+    )
+    lost = Payment(invoice_id=uuid.uuid4(), amount=Decimal("1"))
+    s.add(lost)
+    p.settled_amount, p.settled_currency = Decimal("1.234"), None
+    q.settled_amount, q.settled_currency = Decimal("12.345"), None
+    r.settled_amount, r.settled_currency = Decimal("3.789"), None
+    lost.settled_amount = Decimal("1.234")
+    _flush_hook(s)
+    assert p.settled_amount == Decimal("1.234")
+    assert q.settled_amount == Decimal("12.35")
+    assert r.settled_amount == Decimal("3.789")
+    assert lost.settled_amount == Decimal("1.234")
+    assert r.source_amount == Decimal("3.789")
+
+
+def test_a_core_insert_rounds_its_values_onto_the_row_currency():
+    """`insert_card_txn_once` writes through `pg_insert(...).values(...)`,
+    which no flush hook sees: a USD feed row of 12.345 was stored as such."""
+    from app.models.expense import CorporateCardTransaction
+    from app.models.money_grid import round_money_values
+
+    usd = round_money_values(
+        CorporateCardTransaction, {"amount": Decimal("12.345"), "currency": "USD"}
+    )
+    kwd = round_money_values(
+        CorporateCardTransaction, {"amount": Decimal("12.3456"), "currency": "KWD"}
+    )
+    none = round_money_values(CorporateCardTransaction, {"amount": Decimal("12.345")})
+    assert usd["amount"] == Decimal("12.35")
+    assert kwd["amount"] == Decimal("12.346")
+    assert none["amount"] == Decimal("12.35")  # the column default, USD
 
 
 def test_a_yen_figure_is_left_whole():
