@@ -403,18 +403,6 @@ nobody re-reads outlives the thing it describes.
       own address), with the same answer for every address. **Trigger:** a
       partner firm's staff asking for it, or the first phone-only user of a
       shared account.
-- [ ] **(c) Three-decimal currencies are stored to two decimals.** Money
-      columns are `Numeric(15, 2)`, so a BHD, KWD, OMR, JOD or TND invoice
-      loses its third decimal at write; the phone's formatter already shows
-      the currency's own minor units and has nothing to show. Found while
-      checking the phone's Home figures. **Durable fix:** widen the money
-      columns to the largest minor unit supported (a tenant migration over
-      every amount column, with the line-total and payment reconciliation
-      tolerances re-read), then send `totals[].amount` on
-      `/api/invoices/counts` as a string, as `/api/exceptions` `amount`
-      already is, and make `exactMoneyFromJson`'s number branch keep the
-      digits sent. **Trigger:** the first customer invoicing in a
-      three-decimal currency.
 - [ ] **(c) An erased account is marked only by its address.** The roster,
       the by-id admin and SCIM routes and the name resolver treat an account
       as erased when it has the tombstone address
@@ -1906,17 +1894,25 @@ the runbook, no acceptance record on signup).
 
 ### Surfaced by the round-55 audits (2026-12-01, decisions §618–§624)
 
-- [ ] **(c) Three-decimal currencies cannot be represented.** KWD, BHD, OMR,
-      JOD, TND, LYD and IQD carry three minor-unit digits, but `Invoice.amount`,
-      `Payment.amount` and the other money columns are `Numeric(15, 2)` and the
-      schemas require 2 dp, so `utils/minor_units.quantize_money` caps them at
-      2 dp and a fils / baisa amount is lost on entry. **Durable fix:** widen
-      the money columns to `Numeric(18, 3)` (tenant migration, fanned out), let
-      schema validation accept up to `exponent_for(currency)` places, raise
-      `MONEY_COLUMN_SCALE` to 3, and audit the `_CENTS` quantizers
-      (payment_settlement, tax, financing, ERP payloads). **Trigger:** the first
-      tenant or vendor invoicing in a three-decimal currency, or a payment rail
-      onboarding for the Gulf states.
+- [ ] **(c) Three-decimal currencies are not yet exact everywhere.** Migration
+      0183 stores and reconciles them to the fils (decisions §823); what is left:
+      the `Numeric(18, 2)` columns (`bank_statements` / `bank_transactions`,
+      `positive_pay_files.total_amount`, `vendor_statement_*`) and the one-cent
+      tolerances of bank reconciliation and Positive Pay; request schemas other
+      than the invoice body still at `decimal_places=2` (payments, credit memos,
+      expenses, line items, POs, contracts, approve-with-corrections);
+      `approval_signature._canonical_amount` quantizes to 0.01, so the signature
+      cannot tell two fils amounts in the same cent apart (changing it needs a
+      versioned canonical form so existing signatures still verify); and the
+      fixed-cent quantizers in analytics, budgets, requisitions / punch-out,
+      the exception-agent resolvers, e-invoice country formats and the ERP
+      payloads. The flush hook leaves `payments.amount`, line items with no
+      loaded parent, `payment_runs.total_amount` and `card_rebates` at three
+      places unrounded. **Durable fix:** widen the `(18, 2)` columns to
+      `(21, 3)`, apply `minor_units.input_places` to every money input, version
+      the signature's canonical amount, and route the remaining quantizers
+      through `quantize_money`. **Trigger:** the first tenant or vendor
+      invoicing in a three-decimal currency, or a Gulf-state payment rail.
 - [ ] **(c) The card webhook still scans every tenant for a well-formed
       forgery.** §619's shape gate stops deliveries that could never verify,
       but a well-formed forged Lithic delivery, or any Nium delivery carrying a
