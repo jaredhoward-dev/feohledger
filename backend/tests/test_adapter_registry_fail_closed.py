@@ -537,7 +537,7 @@ async def _seed_bis3_invoice(realdb) -> uuid.UUID:
     async with realdb.control_sessionmaker()() as s:
         org = (await s.execute(select(Organization).where(Organization.id == org_id))).scalar_one()
         cfg = dict(org.settings or {})
-        cfg["company"] = {"name": "Buyer Co", "country_code": "DE"}
+        cfg["company"] = {"country_code": "DE"}
         org.settings = cfg
         await s.commit()
 

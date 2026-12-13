@@ -92,6 +92,7 @@ from app.schemas.portal import (
 from app.schemas.vendor import validate_bank_routing_fields
 from app.services import discount_offers as offers_svc
 from app.services.audit_dispatch import dispatch_audit
+from app.services.email_text import org_name_for_email
 from app.services.exception_lifecycle import record_decision
 from app.services.extraction_dispatch import dispatch_extraction
 from app.services.invoice_warnings import refresh_document_duplicate, refresh_warnings
@@ -549,7 +550,8 @@ async def get_my_invoice_einvoice(
         [line.strip() for line in address.splitlines() if line.strip()] if address else []
     )
     buyer = BuyerIdentity(
-        name=company.get("name") or (org.name if org else "Customer"),
+        # The workspace's one name, never `settings.company.name` (§811).
+        name=org.name if org else "Customer",
         tax_id=company.get("tax_id"),
         address_lines=address_lines,
         city=company.get("city"),
@@ -1711,11 +1713,10 @@ async def update_my_company(
             commit=False,
         )
         # Queued for after the commit below, to the address being replaced.
-        company = (org.settings or {}).get("company") or {}
         notify_old_vendor_email_of_change_request(
             db,
             old_email=old_email,
-            org_name=company.get("name") or org.name,
+            org_name=org_name_for_email(org),
             org_settings=org.settings,
             base_url=tenant_base_url(org.slug, org.settings),
             locale=await vendor_notice_locale(

@@ -435,11 +435,10 @@ async def _stage_ap_email_change(
             "new_domain": email_domain(proposed),
         },
     )
-    company = (org.settings or {}).get("company") or {}
     notify_old_vendor_email_of_change_request(
         db,
         old_email=vendor.email,
-        org_name=company.get("name") or org.name,
+        org_name=org_name_for_email(org),
         org_settings=org.settings,
         base_url=tenant_base_url(org.slug, org.settings),
         locale=await vendor_notice_locale(db, vendor.id, vendor.email),

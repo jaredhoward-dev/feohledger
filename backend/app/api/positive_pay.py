@@ -121,15 +121,16 @@ def _file_to_response(row: PositivePayFile) -> PositivePayFileResponse:
 def _resolve_company_account(org: Organization) -> tuple[str, str]:
     """Pull ``(company_name, originating_account_number)`` from org settings.
 
-    Company name from ``settings.company.name``; the originating cheque account
+    Company name is the workspace's one name, ``organizations.name`` (never a
+    ``settings.company.name``, decisions §811); the originating cheque account
     from ``settings.payments.check_account_number`` (falling back to
-    ``payments.account_number``). Both default to ``""`` when unset — the
+    ``payments.account_number``), ``""`` when unset — the
     formatter still renders a valid (account-less) file and ``account_last4``
     becomes ``None``. The account number is a full number used only inside the
     rendered file; it never enters a log or the audit trail.
     """
     settings_dict = org.settings or {}
-    company = (settings_dict.get("company") or {}).get("name") or ""
+    company = org.name or ""
     payments = settings_dict.get("payments") or {}
     account = payments.get("check_account_number") or payments.get("account_number") or ""
     return company, account

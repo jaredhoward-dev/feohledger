@@ -796,7 +796,7 @@ async def test_a_downgraded_tenant_can_still_save_unrelated_settings(realdb):
     await _write_settings(realdb, erp=dict(LIVE_ERP))
     async with realdb.client(key="a") as c:
         resp = await c.patch(
-            "/api/organization", json={"settings": {"company": {"name": "Acme Holdings"}}}
+            "/api/organization", json={"settings": {"company": {"address": "1 Main St"}}}
         )
     assert resp.status_code == 200, resp.text
 
