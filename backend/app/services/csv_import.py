@@ -250,7 +250,7 @@ CSV_VENDOR_CODE_AMBIGUOUS = "csv_vendor_code_ambiguous"
 #: supplier), `vendor` (the linked vendor's name).
 CSV_VENDOR_CODE_IS_ERP_LINK = "csv_vendor_code_is_erp_link"
 #: An `amount` that is blank, unparseable, negative or wider than
-#: `Numeric(15, 2)`. Params: `value`.
+#: 13 integer digits. Params: `value`.
 CSV_AMOUNT_INVALID = "csv_amount_invalid"
 #: A blank `currency` cell (or no `currency` column). A missing currency stays
 #: missing (decisions §160/§196/§200), so the row is refused, never read as USD.

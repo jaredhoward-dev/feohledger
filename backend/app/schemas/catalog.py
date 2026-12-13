@@ -47,7 +47,7 @@ class CatalogItemBase(BaseModel):
     sku: str | None = Field(default=None, max_length=100)
     name: str = Field(..., max_length=255)
     description: str | None = None
-    # Digits match `catalog_items.unit_price` Numeric(15, 2). A catalog list
+    # Digits match `catalog_items.unit_price` Numeric(18, 3). A catalog list
     # price is never negative.
     unit_price: Decimal | None = Field(default=None, ge=0, max_digits=15, decimal_places=2)
     currency: CurrencyCode = "USD"

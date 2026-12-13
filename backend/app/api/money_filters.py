@@ -18,8 +18,9 @@ was written to exclude; an upper bound of ``99.99999999999999999`` does the same
 in the other direction. Rounding a bound to nearest is never right, because the
 direction of the comparison decides which way is safe.
 
-Money columns are a fixed grid (``Numeric(15, 2)`` — every stored amount is a
-whole number of cents), so the exact answer is to snap the bound onto that grid
+Money columns are a fixed grid (``Numeric(18, 3)`` since migration 0183 — every
+stored amount is a whole number of fils, and of cents for a two-decimal
+currency), so the exact answer is to snap the bound onto that grid
 in the direction that preserves the set: a lower bound rounds UP (the smallest
 representable amount that still satisfies ``>=``), an upper bound rounds DOWN.
 That is exact for a bound of any precision, and it derives the scale from the

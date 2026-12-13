@@ -30,7 +30,7 @@ class BudgetBase(BaseModel):
     period: str | None = Field(default=None, max_length=20)
     period_start: date | None = None
     period_end: date | None = None
-    # Digits match `budgets.amount` Numeric(15, 2). An allocation is never
+    # Digits match `budgets.amount` Numeric(18, 3). An allocation is never
     # negative — `0` already expresses a frozen budget.
     amount: Decimal = Field(ge=0, max_digits=15, decimal_places=2)
     currency: CurrencyCode = "USD"

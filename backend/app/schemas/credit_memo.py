@@ -12,7 +12,7 @@ from app.schemas.money import MoneyAmount
 
 #: Shared by create and PATCH so the two cannot validate a memo differently.
 MemoNumber = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)]
-#: Digits match `credit_memos.amount` Numeric(15, 2); strictly positive, since a
+#: Digits match `credit_memos.amount` Numeric(18, 3); strictly positive, since a
 #: zero or negative credit is not a credit.
 MemoAmount = Annotated[Decimal, Field(gt=0, max_digits=15, decimal_places=2)]
 #: Blank means "not asserted"; anything else must be a real ISO 4217 shape.

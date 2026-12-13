@@ -22,7 +22,7 @@ class CardResponse(BaseModel):
     card_provider: str
     last_four: str | None
     # Money is exact: Decimal in Python (never float), serialised to a JSON
-    # number for the SPA. The DB columns are Numeric(15, 2).
+    # number for the SPA. The DB columns are Numeric(18, 3).
     amount_limit: MoneyAmount
     amount_charged: OptionalMoneyAmount = None
     currency: str

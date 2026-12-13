@@ -1,6 +1,6 @@
 """Money-typed annotations for request and response schemas.
 
-The DB stores money as ``Numeric(15, 2)`` and the workflow / payment
+The DB stores money as ``Numeric(18, 3)`` (migration 0183) and the workflow / payment
 code uses ``Decimal`` throughout, but response schemas used to retype
 those values to ``float`` at the API boundary, which collapses any
 amount beyond ~$9 quadrillion and reintroduces float rounding for
@@ -21,7 +21,7 @@ earlier version of this docstring said it did.
 For JavaScript clients that need *exact* arithmetic on these values,
 switch to ``Decimal | None`` with Pydantic's default string
 serialisation. JS ``Number`` is fine for display + comparison up to
-roughly 2**53 cents (~$90 trillion); accounts-payable amounts sit
+roughly 2**53 minor units (~$90 trillion in cents, ~9 trillion in fils); accounts-payable amounts sit
 comfortably below that.
 """
 
