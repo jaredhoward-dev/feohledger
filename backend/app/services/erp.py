@@ -75,6 +75,8 @@ ATTEMPT_INVOICE_DATES_KEY = "erp_attempt_invoice_dates"
 #: own ids — never the provider's response body. A later successful push clears
 #: them (its ``erp_reference`` names the bill of record); a failure that reports
 #: no document leaves them, since the earlier bill is still there.
+#: The bill of record a confirmed push left (`state_data`): the ERP holds it.
+ERP_REFERENCE_KEY = "erp_reference"
 ORPHAN_DOCUMENT_ID_KEY = "erp_orphan_document_id"
 ORPHAN_DOCUMENT_NUMBER_KEY = "erp_orphan_document_number"
 _ORPHAN_KEYS = (ORPHAN_DOCUMENT_ID_KEY, ORPHAN_DOCUMENT_NUMBER_KEY)
@@ -239,7 +241,7 @@ def possibly_posted(state_data: dict | None) -> bool:
         _outcome_unknown(state)
         or state.get(PENDING_JOB_KEY)
         or any(state.get(key) for key in _ORPHAN_KEYS)
-        or state.get("erp_reference")
+        or state.get(ERP_REFERENCE_KEY)
     )
 
 
@@ -741,6 +743,8 @@ async def send_to_erp_internal(
         # Set once the success path has re-checked the claim and applied its
         # held writes: a failure after that (a transition) is this job's own.
         adopted = False
+        lost_ref: str | None = None
+        push_error: Exception | None = None
         try:
             erp_ref = await _call_erp(db, invoice, erp_config, instance=instance, outcome=posted)
             # `_call_erp` committed the attempt stamp before the adapter call,
@@ -760,13 +764,26 @@ async def send_to_erp_internal(
                 if instance is not None:
                     db.expire(instance, ["state_data"])
                 if not await _still_own_push(db, invoice, instance, owner):
-                    await _record_post_after_lost_claim(
-                        db, invoice, instance, erp_ref, posted, actor_id=actor_id
-                    )
-                    return
-                invoice.erp_document_id, invoice.erp_document_url = held_document
-                if instance is not None:
-                    instance.state_data = held_state
+                    # Recorded outside this `try`: a raise while recording
+                    # it is not the push's failure, which would roll back the
+                    # merged bill, its audit row and its exception (§812).
+                    lost_ref = erp_ref
+                else:
+                    invoice.erp_document_id, invoice.erp_document_url = held_document
+                    if instance is not None:
+                        instance.state_data = _rebase_held_state(
+                            held_state, instance.state_data, posted
+                        )
+        except Exception as exc:  # noqa: BLE001 — re-raised just below, into the failure path
+            push_error = exc
+        if lost_ref is not None:
+            await _record_post_after_lost_claim(
+                db, invoice, instance, lost_ref, posted, actor_id=actor_id
+            )
+            return
+        try:
+            if push_error is not None:
+                raise push_error
             adopted = True
             if posted.withdrawal is not None:
                 await audit_withdrawal(db, invoice, posted.withdrawal)
@@ -830,7 +847,7 @@ async def send_to_erp_internal(
                 if not await _still_own_push(db, invoice, instance, owner):
                     await _record_failure_after_lost_claim(db, invoice, instance, posted)
                     return
-                instance.state_data = held_state
+                instance.state_data = _rebase_held_state(held_state, instance.state_data, posted)
                 if posted.withdrawal is not None:
                     await audit_withdrawal(db, invoice, posted.withdrawal)
             # A pre-flight refusal (vendor or account not linked to the ERP) or
@@ -970,6 +987,41 @@ async def _still_own_push(
         return (instance.state_data or {}).get(PUSH_OWNER_KEY) == owner
 
 
+#: Every key that records a bill an attempt left behind.
+_ORPHAN_RECORD_KEYS = (*_ORPHAN_KEYS, ORPHAN_DOCUMENT_OWN_KEY, ORPHAN_DOCUMENT_FINGERPRINT_KEY)
+
+
+def _rebase_held_state(held: dict | None, committed: dict | None, posted: "_PostOutcome") -> dict:
+    """The held state to write once the push is known to be still this job's,
+    rebased onto the committed row :func:`_still_own_push` just re-read.
+
+    The held state was built from the row as it stood before the adapter
+    call. Another job that lost this push meanwhile may have merged the bill
+    it posted into the row as the orphan (:func:`_record_post_after_lost_claim`,
+    :func:`_record_failure_after_lost_claim`); written back as held, that
+    record would be gone, and the next attempt would find the bill as someone
+    else's instead of adopting it. So when the committed orphan record differs
+    from the one this job committed before its call, the committed one is
+    kept, unless this attempt's own result replaces it: a success (its bill is
+    the bill of record) or a failure that named a bill (§812, amended a
+    fourth time)."""
+    out = dict(held or {})
+    replaces = posted.success or bool(posted.document_id or posted.document_number)
+    if replaces or posted.precall_state is None:
+        return out
+    committed = committed or {}
+    before = {k: posted.precall_state.get(k) for k in _ORPHAN_RECORD_KEYS}
+    now = {k: committed.get(k) for k in _ORPHAN_RECORD_KEYS}
+    if before == now:
+        return out
+    for key in _ORPHAN_RECORD_KEYS:
+        if key in committed:
+            out[key] = committed[key]
+        else:
+            out.pop(key, None)
+    return out
+
+
 @dataclass
 class _PostOutcome:
     """What the adapter said of a post, success or failure, for the caller
@@ -982,8 +1034,15 @@ class _PostOutcome:
     #: Set once ``_call_erp`` committed before the adapter call, releasing the
     #: gate's row lock: only then can another writer have moved the push.
     released_lock: bool = False
-    #: The adapter created the bill itself (always so for a success).
+    #: The adapter said it created the bill itself (``erp_document_is_own``),
+    #: success or failure: a success that adopted a bill it found or one a
+    #: person confirmed did not, and that bill is never recorded as ours.
     document_is_own: bool = False
+    #: The ``state_data`` committed before the adapter call, for
+    #: :func:`_rebase_held_state`.
+    precall_state: dict | None = None
+    #: The adapter answered success.
+    success: bool = False
     #: A failure the ERP answered outright: nothing was posted.
     not_posted: bool = False
     #: ``(document_id, reason)`` of a confirmation the held state dropped
@@ -1017,7 +1076,11 @@ async def _record_post_after_lost_claim(
     - an audit row and an error log name the reference;
     - a payment-blocking ``payment_reconciliation`` exception names the bill
       to a person before anyone pays or retries, unless the committed state
-      already records this very bill as the invoice's.
+      already records this very bill as the invoice's. Opened in a savepoint:
+      if it raises, the rest is still committed and the raise propagates.
+
+    Called outside the push's failure handling, so a raise here is never
+    taken for the push's own failure (which would roll all of it back).
 
     An invoice deleted meanwhile is not touched: the audit row and the error
     log are all that is left to find the bill by."""
@@ -1057,8 +1120,15 @@ async def _record_post_after_lost_claim(
             if posted.document_id:
                 state[ORPHAN_DOCUMENT_ID_KEY] = posted.document_id
                 state[ORPHAN_DOCUMENT_NUMBER_KEY] = posted.document_number
-                state[ORPHAN_DOCUMENT_OWN_KEY] = True
-                state[ORPHAN_DOCUMENT_FINGERPRINT_KEY] = posted.fingerprint
+                # Ours only when the adapter said it created it: a found or
+                # confirmed bill marked ours would skip the shared-key
+                # refusal next time (§572, §587).
+                if posted.document_is_own:
+                    state[ORPHAN_DOCUMENT_OWN_KEY] = True
+                    state[ORPHAN_DOCUMENT_FINGERPRINT_KEY] = posted.fingerprint
+                else:
+                    state.pop(ORPHAN_DOCUMENT_OWN_KEY, None)
+                    state.pop(ORPHAN_DOCUMENT_FINGERPRINT_KEY, None)
             elif posted.document_number:
                 state[ORPHAN_DOCUMENT_NUMBER_KEY] = posted.document_number
             elif not _outcome_unknown(state):
@@ -1085,17 +1155,31 @@ async def _record_post_after_lost_claim(
         from app.services.invoice_warning_catalog import exception_finding
 
         finding = exception_finding("erp_posted_after_lost_claim", erpRef=str(erp_ref))
-        await create_exception(
-            db,
-            exception_type=LOST_CLAIM_EXCEPTION_TYPE,
-            severity="error",
-            invoice=invoice,
-            organization_id=invoice.organization_id,
-            description=finding["message"],
-            description_code=finding.get("code"),
-            description_params=finding.get("params"),
-            raised_by_user_id=None,
-        )
+        # In a savepoint: if opening the exception raises, the bill merged in
+        # above and its audit row are still committed (they are what the next
+        # attempt and a person read), and the raise reaches the job's caller.
+        try:
+            async with db.begin_nested():
+                await create_exception(
+                    db,
+                    exception_type=LOST_CLAIM_EXCEPTION_TYPE,
+                    severity="error",
+                    invoice=invoice,
+                    organization_id=invoice.organization_id,
+                    description=finding["message"],
+                    description_code=finding.get("code"),
+                    description_params=finding.get("params"),
+                    raised_by_user_id=None,
+                )
+        except Exception as exc:
+            logger.error(
+                "Could not open the lost-claim exception for invoice %s (%s); reference %s",
+                invoice_id,
+                type(exc).__name__,
+                erp_ref,
+            )
+            await db.commit()
+            raise
     await db.commit()
 
 
@@ -1456,16 +1540,18 @@ async def _call_erp(
         # The attempt's start, NOT final: if this attempt dies before its end
         # is committed, the next read restamps it (§409).
         attempt_started = datetime.now(UTC).isoformat()
-        instance.state_data = {
+        precall_state = {
             **state,
             OUTCOME_UNKNOWN_KEY: True,
             OUTCOME_UNKNOWN_AT_KEY: attempt_started,
             OUTCOME_UNKNOWN_AT_FINAL_KEY: False,
             ATTEMPT_STARTED_AT_KEY: attempt_started,
         }
+        instance.state_data = precall_state
         await db.commit()
         if outcome is not None:
             outcome.released_lock = True
+            outcome.precall_state = precall_state
     try:
         result = await adapter.post_invoice(payload)
     except BaseException:
@@ -1487,8 +1573,11 @@ async def _call_erp(
         outcome.document_id = result.erp_document_id or None
         outcome.document_number = result.erp_document_number or None
         outcome.fingerprint = result.erp_document_fingerprint
-        outcome.document_is_own = result.success or bool(result.erp_document_is_own)
+        # Only what the adapter says it created: a success that adopted a
+        # bill it found or a person confirmed is not this push's own (§397).
+        outcome.document_is_own = bool(result.erp_document_is_own)
         outcome.not_posted = not result.success and bool(result.not_posted)
+        outcome.success = bool(result.success)
     if result.success:
         # The bill of record, on the invoice row so the invoice can link to it
         # (the UI reads neither state_data nor the audit row). Only the ERP's

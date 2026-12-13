@@ -606,6 +606,8 @@ const BUILDERS: Record<string, Builder> = {
 	// `DELETE /api/invoices/{id}` — a `failed` push may have left a bill in the
 	// ERP, and the cascade would delete its only local record (decisions §812).
 	invoice_delete_erp_possibly_posted: fixed('refusal.erpPossiblyPostedBlocksDelete'),
+	// ...and a confirmed push's bill that still stands there (§812, amended).
+	invoice_delete_erp_bill_stands: fixed('refusal.erpBillStandsBlocksDelete'),
 	// `DELETE /api/invoices/{id}` — an open or escalated payment-blocking
 	// exception would be cascaded away with the invoice (decisions §810).
 	// `params.exception_type` names it; a missing one falls back to the server.

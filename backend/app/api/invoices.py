@@ -2785,6 +2785,18 @@ _DELETE_ERP_POSSIBLY_POSTED_MESSAGE = (
     "finds that bill, or find and void it in the ERP, before deleting the invoice."
 )
 
+#: A confirmed push's bill (`services.erp.ERP_REFERENCE_KEY`) on an invoice
+#: that is deletable again: a payment voided back to `approved` (§580, §646),
+#: or a later push of it that failed. The bill stands in the ERP, payable there,
+#: and neither a retry nor a recall is open to take it away from `approved`
+#: (the recall refuses while an ERP bill holds the invoice, §374), so the
+#: invoice stays as its record here (decisions §812, amended a fourth time).
+INVOICE_DELETE_ERP_BILL_STANDS = "invoice_delete_erp_bill_stands"
+_DELETE_ERP_BILL_STANDS_MESSAGE = (
+    "This invoice's bill was posted to the ERP and still stands there, payable. The "
+    "invoice is that bill's record here and can't be deleted."
+)
+
 #: Any outbound PEPPOL transmission not `failed` (`sending` counts: its outcome
 #: is unknown) is the local record of an e-invoice the receiver may hold. A
 #: transmitted e-invoice is corrected by a credit note, not erased — the rule
@@ -2834,12 +2846,16 @@ async def _delete_refusals(db: AsyncSession, invoice_ids) -> dict[uuid.UUID, dic
             .with_for_update()
         )
     ).all()
-    from app.services.erp import possibly_posted
+    from app.services.erp import ERP_REFERENCE_KEY, possibly_posted
 
     for inv_id, state in states:
         if inv_id not in refusals and any((state or {}).get(k) for k in _ERP_PENDING_KEYS):
             refusals[inv_id] = coded_refusal(
                 INVOICE_DELETE_ERP_REVERSAL_PENDING, _DELETE_ERP_REVERSAL_MESSAGE
+            )
+        elif inv_id not in refusals and (state or {}).get(ERP_REFERENCE_KEY):
+            refusals[inv_id] = coded_refusal(
+                INVOICE_DELETE_ERP_BILL_STANDS, _DELETE_ERP_BILL_STANDS_MESSAGE
             )
         elif inv_id not in refusals and possibly_posted(state):
             refusals[inv_id] = coded_refusal(

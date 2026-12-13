@@ -534,15 +534,28 @@ async def test_bulk_delete_skips_an_invoice_with_a_pending_erp_reversal(realdb):
 # cascade deletes is the only local record of that bill (decisions §812).
 # ---------------------------------------------------------------------------
 
-_POSSIBLY_POSTED_STATES = {
-    "outcome_unknown": {"erp_outcome_unknown": True, "erp_retries": 1},
-    "own_orphan": {
-        "erp_outcome_unknown": False,
-        "erp_orphan_document_id": "NS-BILL-1",
-        "erp_orphan_document_own": True,
-    },
-    "reference": {"erp_outcome_unknown": False, "erp_reference": "NS-BILL-1"},
-}
+
+def _possibly_posted_states() -> dict[str, dict]:
+    """One state per kind of evidence `possibly_posted` reads, each built from
+    the push's own key constants, so a renamed key fails here, not in a field."""
+    from app.services import erp
+
+    return {
+        "outcome_unknown": {erp.OUTCOME_UNKNOWN_KEY: True, "erp_retries": 1},
+        "pending_job": {erp.OUTCOME_UNKNOWN_KEY: False, erp.PENDING_JOB_KEY: "JOB-1"},
+        "own_orphan": {
+            erp.OUTCOME_UNKNOWN_KEY: False,
+            erp.ORPHAN_DOCUMENT_ID_KEY: "NS-BILL-1",
+            erp.ORPHAN_DOCUMENT_OWN_KEY: True,
+        },
+        "orphan_number": {
+            erp.OUTCOME_UNKNOWN_KEY: False,
+            erp.ORPHAN_DOCUMENT_NUMBER_KEY: "BILL-0001",
+        },
+    }
+
+
+_POSSIBLY_POSTED_CASES = sorted(_possibly_posted_states())
 
 
 async def _as_failed(mk, invoice_id: str) -> None:
@@ -552,25 +565,35 @@ async def _as_failed(mk, invoice_id: str) -> None:
         await s.commit()
 
 
-async def test_the_possibly_posted_states_use_the_push_s_own_keys():
-    """The fixture keys are the push's own, so the refusal reads what a push writes."""
+async def test_the_possibly_posted_states_cover_every_kind_of_evidence():
+    """Each fixture state is possibly posted on ONE kind of evidence, and
+    together they cover every kind `possibly_posted` reads: a key it starts
+    reading with no case here fails this test."""
     from app.services import erp
 
-    assert erp.OUTCOME_UNKNOWN_KEY == "erp_outcome_unknown"
-    assert erp.ORPHAN_DOCUMENT_ID_KEY == "erp_orphan_document_id"
-    assert erp.ORPHAN_DOCUMENT_OWN_KEY == "erp_orphan_document_own"
-    for state in _POSSIBLY_POSTED_STATES.values():
+    evidence = {
+        erp.OUTCOME_UNKNOWN_KEY,
+        erp.PENDING_JOB_KEY,
+        *erp._ORPHAN_KEYS,
+        erp.ERP_REFERENCE_KEY,
+    }
+    covered = set()
+    for state in _possibly_posted_states().values():
         assert erp.possibly_posted(state)
+        covered |= {k for k in evidence if state.get(k)}
+    # The bill of record has its own refusal (below) and its own case.
+    assert covered | {erp.ERP_REFERENCE_KEY} == evidence
+    assert erp.possibly_posted({erp.ERP_REFERENCE_KEY: "NS-BILL-1"})
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("case", sorted(_POSSIBLY_POSTED_STATES))
+@pytest.mark.parametrize("case", _POSSIBLY_POSTED_CASES)
 async def test_delete_refuses_a_failed_push_that_may_have_posted(realdb, case):
     mk = realdb.sessionmaker(TENANT)
     org_id = realdb.info(TENANT).org_id
     inv_id = await _seed_invoice(mk, org_id, number=f"DEL-ERP-POSTED-{case}")
     await _as_failed(mk, inv_id)
-    await _with_state(mk, org_id, inv_id, _POSSIBLY_POSTED_STATES[case])
+    await _with_state(mk, org_id, inv_id, _possibly_posted_states()[case])
 
     async with realdb.client(key=TENANT, role="admin") as c:
         resp = await c.delete(f"/api/invoices/{inv_id}")
@@ -580,6 +603,37 @@ async def test_delete_refuses_a_failed_push_that_may_have_posted(realdb, case):
     assert detail["params"] == {}
     assert await _still_there(mk, inv_id)
     assert await _deletion_rows(mk, inv_id) == []
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [InvoiceStatus.approved, InvoiceStatus.failed])
+async def test_delete_refuses_an_invoice_whose_confirmed_bill_stands(realdb, status):
+    """Pushed, paid, then the payment voided back to `approved` (§580, §646):
+    the state keeps the bill of record, which stands in the ERP. No retry or
+    recall is open from there to take it away, so the refusal says the invoice
+    is that bill's record rather than naming exits that are not open; a later
+    push of it that failed is refused the same way (§812)."""
+    from app.services import erp
+
+    mk = realdb.sessionmaker(TENANT)
+    org_id = realdb.info(TENANT).org_id
+    inv_id = await _seed_invoice(mk, org_id, number=f"DEL-ERP-STANDS-{status.value}")
+    if status is InvoiceStatus.failed:
+        await _as_failed(mk, inv_id)
+    await _with_state(
+        mk, org_id, inv_id, {erp.OUTCOME_UNKNOWN_KEY: False, erp.ERP_REFERENCE_KEY: "NS-BILL-1"}
+    )
+
+    async with realdb.client(key=TENANT, role="admin") as c:
+        resp = await c.delete(f"/api/invoices/{inv_id}")
+        bulk = await c.post("/api/invoices/bulk/delete", json={"ids": [inv_id]})
+    assert resp.status_code == 409, resp.text
+    detail = resp.json()["detail"]
+    assert detail["code"] == "invoice_delete_erp_bill_stands"
+    assert detail["params"] == {}
+    assert bulk.status_code == 200, bulk.text
+    assert bulk.json() == {"deleted": 0, "skipped": [inv_id]}
+    assert await _still_there(mk, inv_id)
 
 
 @pytest.mark.asyncio
@@ -606,7 +660,7 @@ async def test_bulk_delete_skips_a_failed_push_that_may_have_posted(realdb):
     posted = await _seed_invoice(mk, org_id, number="DEL-ERP-POSTED-B1")
     free = await _seed_invoice(mk, org_id, number="DEL-ERP-POSTED-B2")
     await _as_failed(mk, posted)
-    await _with_state(mk, org_id, posted, _POSSIBLY_POSTED_STATES["outcome_unknown"])
+    await _with_state(mk, org_id, posted, _possibly_posted_states()["outcome_unknown"])
 
     async with realdb.client(key=TENANT, role="admin") as c:
         resp = await c.post("/api/invoices/bulk/delete", json={"ids": [posted, free]})

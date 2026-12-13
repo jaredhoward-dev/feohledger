@@ -994,12 +994,15 @@ async def test_a_stranded_push_with_no_workflow_instance_is_never_re_driven(real
 
 class _GatedAdapter:
     """An ERP adapter whose FIRST ``post_invoice`` waits on ``release``, so a
-    second job can run while the first is mid-call; later calls answer at once."""
+    second job can run while the first is mid-call; later calls answer at once.
+    Each success says the adapter created that bill (``own``), unless told it
+    adopted one it found."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, own: bool = True) -> None:
         import asyncio
 
         self.calls = 0
+        self.own = own
         self.entered = asyncio.Event()
         self.release = asyncio.Event()
 
@@ -1010,7 +1013,12 @@ class _GatedAdapter:
         if self.calls == 1:
             self.entered.set()
             await self.release.wait()
-        return ErpPostResult(success=True, erp_document_id=f"NS-BILL-{self.calls}")
+        return ErpPostResult(
+            success=True,
+            erp_document_id=f"NS-BILL-{self.calls}",
+            erp_document_is_own=self.own,
+            erp_document_fingerprint="fp-1" if self.own else None,
+        )
 
 
 async def _push(realdb, inv_id) -> None:
@@ -1562,3 +1570,165 @@ async def test_a_success_that_keeps_its_claim_writes_the_withdrawal(realdb, monk
     [row] = await _audit(realdb, inv_id, ACTION_INVOICE_ERP_BILL_CONFIRMATION_WITHDRAWN)
     assert row.details["erp_document_id"] == "CONFIRMED-1"
     assert confirmed_bill_id(await _state(realdb, inv_id)) is None
+
+
+async def test_a_lost_success_that_adopted_a_found_bill_is_not_recorded_as_ours(
+    realdb, monkeypatch
+):
+    """The adapter's success adopted a bill it found (Business Central's look-up,
+    or a person's confirmation) rather than creating one, and the claim was
+    lost meanwhile. The bill is merged in as the orphan but NOT as this
+    invoice's own: marked ours, the next push would skip the shared-key
+    refusal and adopt a bill a person never confirmed (§572, §587, §812)."""
+    import asyncio
+
+    from app.services import erp as erp_service
+
+    adapter = _GatedAdapter(own=False)
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    job = asyncio.create_task(_push(realdb, inv_id))
+    await asyncio.wait_for(adapter.entered.wait(), timeout=15)
+    await _take_claim(realdb, inv_id, "job-b")
+    adapter.release.set()
+    await asyncio.wait_for(job, timeout=15)
+
+    state = await _state(realdb, inv_id)
+    assert state[erp_service.ORPHAN_DOCUMENT_ID_KEY] == "NS-BILL-1"
+    assert erp_service.ORPHAN_DOCUMENT_OWN_KEY not in state
+    assert erp_service.ORPHAN_DOCUMENT_FINGERPRINT_KEY not in state
+    assert erp_service.possibly_posted(state)
+    [flag] = await _open_exceptions(realdb, inv_id)
+    assert flag.exception_type == "payment_reconciliation"
+
+
+async def test_a_raise_opening_the_lost_claim_exception_keeps_the_bill_and_its_trail(
+    realdb, monkeypatch
+):
+    """Opening the exception raises after a lost claim. That is not the push's
+    failure: the failure path would roll back the merged bill and its audit
+    row. Both are committed, no failure is written over the other writer, and
+    the raise reaches the job's caller (§812)."""
+    import asyncio
+
+    from app.services import erp as erp_service
+    from app.services import exception_service
+
+    async def _raising_create_exception(*args, **kwargs):
+        raise RuntimeError("exception store down")
+
+    monkeypatch.setattr(exception_service, "create_exception", _raising_create_exception)
+    adapter = _GatedAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    job = asyncio.create_task(_push(realdb, inv_id))
+    await asyncio.wait_for(adapter.entered.wait(), timeout=15)
+    await _take_claim(realdb, inv_id, "job-b")
+    adapter.release.set()
+    with pytest.raises(RuntimeError, match="exception store down"):
+        await asyncio.wait_for(job, timeout=15)
+
+    assert adapter.calls == 1
+    assert await _status(realdb, inv_id) == InvoiceStatus.sending_to_erp
+    assert await _audit(realdb, inv_id, "invoice.erp_failed") == []
+    assert len(await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim")) == 1
+    state = await _state(realdb, inv_id)
+    assert state[erp_service.PUSH_OWNER_KEY] == "job-b"
+    assert state[erp_service.ORPHAN_DOCUMENT_ID_KEY] == "NS-BILL-1"
+    assert state[erp_service.ORPHAN_DOCUMENT_OWN_KEY] is True
+    assert "last_error" not in state
+
+
+class _TwoHolderAdapter:
+    """Call 1 (job A) waits on ``release_a`` and posts ``NS-BILL-A``; call 2
+    (job B) waits on ``release_b`` and fails retryably naming no bill; any later
+    call records the orphan it was handed as its own and answers at once."""
+
+    def __init__(self) -> None:
+        import asyncio
+
+        self.calls = 0
+        self.entered_a = asyncio.Event()
+        self.release_a = asyncio.Event()
+        self.entered_b = asyncio.Event()
+        self.release_b = asyncio.Event()
+        self.handed_own_orphan: list[str | None] = []
+
+    async def post_invoice(self, payload):
+        from app.services.erp_adapters.base import ErpPostResult
+
+        self.calls += 1
+        if self.calls == 1:
+            self.entered_a.set()
+            await self.release_a.wait()
+            return ErpPostResult(
+                success=True,
+                erp_document_id="NS-BILL-A",
+                erp_document_is_own=True,
+                erp_document_fingerprint="fp-a",
+            )
+        if self.calls == 2:
+            self.entered_b.set()
+            await self.release_b.wait()
+            return ErpPostResult(success=False, retryable=True, message="ERP timed out")
+        self.handed_own_orphan.append(payload.own_orphan_document_id)
+        return ErpPostResult(
+            success=True,
+            erp_document_id=payload.own_orphan_document_id or "NS-BILL-NEW",
+            erp_document_is_own=True,
+        )
+
+
+async def test_the_owner_s_write_back_keeps_a_bill_a_losing_job_merged_meanwhile(
+    realdb, monkeypatch
+):
+    """Two holders of one push in turn. Job A is inside the adapter when the
+    push is failed under it and a person retries; job B claims and commits
+    its pre-call state. A then posts, loses the claim and merges its bill in as
+    the invoice's own orphan. B's call then fails: it still owns the push, and
+    wrote back the state it built before A's bill existed, dropping the orphan,
+    so the next attempt found that bill as someone else's (or posted again).
+    B's write-back is rebased onto the committed row: the orphan stays, and
+    B's retry adopts it (§812, amended a fourth time)."""
+    import asyncio
+
+    from app.services import erp as erp_service
+
+    monkeypatch.setattr(erp_service, "BASE_DELAY_SECONDS", 0)
+    adapter = _TwoHolderAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    job_a = asyncio.create_task(_push(realdb, inv_id))
+    await asyncio.wait_for(adapter.entered_a.wait(), timeout=15)
+    # The sweep fails the push past its lookback; a person retries it, which
+    # drops A's claim with the budget (as `retry_erp` does).
+    async with realdb.sessionmaker(TENANT)() as s:
+        inv = await s.get(Invoice, inv_id)
+        inv.status = InvoiceStatus.sending_to_erp
+        await erp_service.reset_erp_push_budget(s, inv_id)
+        await s.commit()
+    job_b = asyncio.create_task(_push(realdb, inv_id))
+    await asyncio.wait_for(adapter.entered_b.wait(), timeout=15)
+
+    adapter.release_a.set()
+    await asyncio.wait_for(job_a, timeout=15)
+    merged = await _state(realdb, inv_id)
+    assert merged[erp_service.ORPHAN_DOCUMENT_ID_KEY] == "NS-BILL-A"
+    assert merged[erp_service.ORPHAN_DOCUMENT_OWN_KEY] is True
+
+    adapter.release_b.set()
+    await asyncio.wait_for(job_b, timeout=15)
+
+    assert adapter.calls == 3
+    assert adapter.handed_own_orphan == ["NS-BILL-A"]
+    assert await _status(realdb, inv_id) == InvoiceStatus.done
+    state = await _state(realdb, inv_id)
+    assert state["erp_reference"] == "NS-BILL-A"
+    assert erp_service.ORPHAN_DOCUMENT_ID_KEY not in state
+    assert len(await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim")) == 1

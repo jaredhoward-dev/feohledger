@@ -2078,7 +2078,14 @@ reasoning).
   `payment_reconciliation` exception names it; an invoice deleted meanwhile
   gets only the audit row (`invoice_deleted: true`) and an error log. A
   `failed` invoice whose push may have posted (`possibly_posted`) cannot be
-  deleted (409 `invoice_delete_erp_possibly_posted`). A failure returned after the
+  deleted (409 `invoice_delete_erp_possibly_posted`), nor can any invoice
+  whose state keeps a confirmed bill (`erp_reference`, e.g. a payment voided
+  back to `approved`): 409 `invoice_delete_erp_bill_stands`. A lost success
+  records its bill as the invoice's own only when the adapter said it created
+  it (`erp_document_is_own`); the owner's write-back is rebased onto the
+  committed row so it keeps an orphan a losing job merged meanwhile
+  (`_rebase_held_state`); and a raise while recording a lost success commits
+  the merge and audit row before it propagates (§812, amended a fourth time). A failure returned after the
   pre-call commit is written the same way: on a lost claim only the bill it
   reported (or, with none named and no outright refusal, the outcome-unknown
   flag) is merged in, with no transition, counter or retry; a failure before

@@ -43809,6 +43809,56 @@ one adapter call; a due-date refusal still lands `failed`; a lost claim on a
 success writes no withdrawal row and the confirmation stands, while a success
 that keeps its claim writes it.
 
+**Amended a fourth time in review: the owner's write-back keeps a lost job's
+bill, a lost success records only a bill it made as ours, and an invoice whose
+bill stands is not deletable.**
+
+- **Rebased write-back.** The owner's held state was still built before its
+  call. Another job that lost the push meanwhile could merge its bill into
+  the committed row as the orphan (the sweep fails a push past the lookback,
+  a person retries, the new job claims and calls; the first job then returns,
+  loses the claim and merges); the owner's write-back then dropped that
+  record, and the next push found the bill as someone else's (refused
+  `erp_bill_key_shared`) or posted another. Both write-backs, success and
+  failure, now go through `_rebase_held_state`: `_call_erp` records the state
+  it committed before the call (`_PostOutcome.precall_state`), and when the
+  committed orphan keys differ from it, the committed ones are kept, unless
+  this attempt's own result replaces them (a success, whose bill is the bill
+  of record and whose duplicate the lost job's exception already names; or a
+  failure that named a bill, the single orphan slot `_call_erp` has always
+  written). Pinned by a two-holder test whose second job's retry adopts the
+  first job's bill.
+- **Ours only when made.** A lost success recorded its bill as the invoice's
+  own (`document_is_own = result.success or …`). A Business Central success
+  that adopted a found or confirmed bill does not set `erp_document_is_own`
+  (§397), so the merge marked a hand-keyed bill ours with no fingerprint, and
+  the next push exempted it from the shared-key refusal (§572) and adopted it
+  without the confirmation §587 asks for. `_PostOutcome.document_is_own` is
+  now `result.erp_document_is_own` alone, and the success merge writes own +
+  fingerprint only then, dropping both otherwise, as `_call_erp`'s failure
+  merge does.
+- **A raise while recording a lost success is not the push's failure.**
+  `_record_post_after_lost_claim` ran inside the push's `try`, so a raise in
+  it (opening the exception) took the failure path, which rolled back the
+  merged bill, the audit row and the exception. It now runs after the `try`,
+  and the exception is opened in a savepoint: if it raises, the merge and the
+  audit row are committed, an error log names the reference, and the raise
+  reaches the job's caller.
+- **A confirmed bill that stands refuses the delete with its own message.**
+  The possibly-posted refusal also refused an invoice pushed, paid and then
+  voided back to `approved` (§580, §646): its state keeps `erp_reference`.
+  Refusing is right, since that bill stands in the ERP, payable there, and
+  the invoice is its only record here. But the message named a retry, which
+  is not open from `approved`, and the recall refuses while an ERP bill holds
+  the invoice (§374). Such a state (any status) now refuses 409
+  `invoice_delete_erp_bill_stands`, saying the invoice is that bill's record
+  and cannot be deleted; `invoice_delete_erp_possibly_posted` keeps the
+  failed push's evidence (outcome unknown, a pending ERP job, orphan keys),
+  for which retrying is open. Localized in all six web locales.
+  **Why not limit the check to a failed push.** The cascade would then delete
+  the only local record of a payable bill on every `approved` invoice whose
+  payment was voided.
+
 ## 813. The ERP payment re-attempt reads the bill before its locks; `/retry-failed` decides its skips under run, payment and invoice locks (closes two §803 follow-ups)
 
 **Problem.** Two doors on the §803 order still did part of their work on the

@@ -1392,6 +1392,17 @@ describe('deleting a failed invoice whose ERP push may have posted (decisions §
 			);
 		}
 	});
+
+	it('says a confirmed bill that stands keeps the invoice, in all six locales', () => {
+		for (const [loc, catalogue] of Object.entries(locales)) {
+			const t = translator(catalogue as typeof en, loc);
+			const cat = catalogue as Record<string, string>;
+			expect(cat['refusal.erpBillStandsBlocksDelete']).toBeTruthy();
+			expect(codedRefusalText('invoice_delete_erp_bill_stands', {}, t)).toBe(
+				cat['refusal.erpBillStandsBlocksDelete']
+			);
+		}
+	});
 });
 
 describe('deleting an invoice with an open payment-blocking exception (decisions §810)', () => {
