@@ -1752,10 +1752,13 @@ class _AdoptingAdapter:
     call records the own orphan it was handed and adopts it, as an adapter's
     idempotency lookup does."""
 
-    def __init__(self, *, own: bool = True, number_only: bool = False) -> None:
+    def __init__(
+        self, *, own: bool = True, number_only: bool = False, unnamed: bool = False
+    ) -> None:
         self.calls = 0
         self.own = own
         self.number_only = number_only
+        self.unnamed = unnamed
         self.handed_own_orphan: list[str | None] = []
         self.handed_confirmed: list[str | None] = []
 
@@ -1770,6 +1773,9 @@ class _AdoptingAdapter:
             # A success naming the bill by its number alone (no id the ERP
             # can be addressed by).
             return ErpPostResult(success=True, erp_document_number="BILL-42")
+        if self.unnamed:
+            # A success naming no bill at all: its reference is "UNKNOWN".
+            return ErpPostResult(success=True)
         return ErpPostResult(
             success=True,
             erp_document_id=payload.own_orphan_document_id or "NS-BILL-1",
@@ -2291,3 +2297,97 @@ async def test_an_unwound_success_keeps_the_withdrawal_of_a_confirmed_other_bill
     assert adapter.handed_own_orphan == ["NS-BILL-1"]
     assert await _status(realdb, inv_id) == InvoiceStatus.done
     assert len(await _audit(realdb, inv_id, ACTION_INVOICE_ERP_BILL_CONFIRMATION_WITHDRAWN)) == 1
+
+
+def _commit_lands_then_raises_after(monkeypatch, name: str, when) -> None:
+    """Once ``services.erp.<name>`` has run with arguments ``when`` accepts,
+    the next commit reaches the database and then raises, as a connection
+    lost after the server committed does."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.services import erp as erp_service
+
+    armed = [False]
+    real = getattr(erp_service, name)
+    real_commit = AsyncSession.commit
+
+    async def _arming(*args, **kwargs):
+        result = await real(*args, **kwargs)
+        if when(*args, **kwargs):
+            armed[0] = True
+        return result
+
+    async def _commit(self):
+        if armed[0]:
+            armed[0] = False
+            await real_commit(self)
+            raise RuntimeError("connection lost after commit")
+        return await real_commit(self)
+
+    monkeypatch.setattr(erp_service, name, _arming)
+    monkeypatch.setattr(AsyncSession, "commit", _commit)
+
+
+async def test_an_unnamed_success_whose_commit_landed_is_still_flagged(realdb, monkeypatch):
+    """The same landed commit, for a success that named no bill: its
+    reference is ``UNKNOWN``, which says nothing of which bill, so a committed
+    ``UNKNOWN`` (this push's or another writer's) is never taken as this bill
+    recorded. It is recorded as a lost claim's: the audit row, the
+    outcome-unknown flag and the payment-blocking exception (§815)."""
+    from app.services import erp as erp_service
+
+    monkeypatch.setattr(erp_service, "BASE_DELAY_SECONDS", 0)
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", False)
+    adapter = _AdoptingAdapter(unnamed=True)
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+    _commit_lands_then_raises_after(monkeypatch, "complete_workflow", lambda *a, **k: True)
+
+    await _push(realdb, inv_id)
+
+    assert adapter.calls == 1
+    assert await _status(realdb, inv_id) == InvoiceStatus.done
+    state = await _state(realdb, inv_id)
+    assert state["erp_reference"] == "UNKNOWN"
+    assert state[erp_service.OUTCOME_UNKNOWN_KEY] is True
+    [row] = await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim")
+    assert row.details["erp_reference"] == "UNKNOWN"
+    [flag] = await _open_exceptions(realdb, inv_id)
+    assert flag.exception_type == "payment_reconciliation"
+    assert flag.description_params == {"erpRef": "UNKNOWN"}
+
+
+async def test_a_push_with_no_instance_whose_commit_landed_writes_nothing_more(realdb, monkeypatch):
+    """No workflow instance, and the commit of the push's success reached the
+    database before it raised. The invoice row carries this bill's id at
+    `done`: the push landed, and nothing more is written (§815)."""
+    from sqlalchemy import delete
+
+    from app.services import erp as erp_service
+
+    monkeypatch.setattr(erp_service, "BASE_DELAY_SECONDS", 0)
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", False)
+    adapter = _AdoptingAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+    async with realdb.sessionmaker(TENANT)() as s:
+        await s.execute(delete(WorkflowInstance).where(WorkflowInstance.invoice_id == inv_id))
+        await s.commit()
+    _commit_lands_then_raises_after(
+        monkeypatch,
+        "transition_invoice",
+        lambda db, invoice, target, **kwargs: target is InvoiceStatus.done,
+    )
+
+    await _push(realdb, inv_id)
+
+    assert adapter.calls == 1
+    assert await _status(realdb, inv_id) == InvoiceStatus.done
+    assert (await _invoice_row(realdb, inv_id)).erp_document_id == "NS-BILL-1"
+    assert len(await _audit(realdb, inv_id, "invoice.erp_confirmed")) == 1
+    assert len(await _audit(realdb, inv_id, "invoice.completed")) == 1
+    assert await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim") == []
+    assert await _audit(realdb, inv_id, "invoice.erp_failed") == []
+    assert await _open_exceptions(realdb, inv_id) == []

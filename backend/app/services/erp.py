@@ -1349,9 +1349,10 @@ async def _unwind_adopted_push(
     and the job stops:
 
     - the committed row already records this bill as the invoice's
-      (``erp_reference`` is ``erp_ref``, in any form, or with no instance the
-      invoice row carries its id at a landed status): the commit landed and
-      only its answer was lost, so nothing is written;
+      (``erp_reference`` is ``erp_ref`` as an id or a number, never
+      ``UNKNOWN``, or with no instance the invoice row carries its id at a
+      landed status): the commit landed and only its answer was lost, so
+      nothing is written;
     - otherwise it is a success posted after a lost claim, recorded as one
       (:func:`_record_post_after_lost_claim`: the bill merged in, an
       ``invoice.erp_posted_after_lost_claim`` row and the payment-blocking
@@ -1426,9 +1427,14 @@ async def _already_landed(
     """After an unwind found the claim gone: did this push's own commit land,
     and only its answer fail (§815)? Read from the committed row, under the
     lock :func:`_still_own_push` holds and with autoflush off. With an
-    instance, its committed ``erp_reference`` is this attempt's reference in
-    any form (an id, a number or ``UNKNOWN``); with none, the invoice row
-    carries this bill's id at a status a landed push leaves."""
+    instance, its committed ``erp_reference`` is this attempt's id or
+    number; with none, the invoice row carries this bill's id at a status a
+    landed push leaves. A success that named no bill (``UNKNOWN``) never
+    counts: that reference says nothing of which bill, so another writer's
+    ``UNKNOWN`` would hide this one; it is recorded as a lost claim's and
+    flagged."""
+    if not (posted.document_id or posted.document_number):
+        return False
     # Absent when the row is gone: the rollback expired it and the re-lock
     # found nothing to reload it from.
     status = sa_inspect(invoice).dict.get("status")
