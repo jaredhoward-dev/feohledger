@@ -79,7 +79,16 @@ async def _process_message(body: dict) -> None:
                 return
 
             # Invoice is already in sending_to_erp state — run the ERP call
-            await send_to_erp_internal(db, invoice, actor_id=actor_id, erp_config=erp_config)
+            # The message's token owns the push, so a redelivery of this
+            # message resumes it; a message from before the token existed
+            # gets a fresh owner (decisions §812).
+            await send_to_erp_internal(
+                db,
+                invoice,
+                actor_id=actor_id,
+                erp_config=erp_config,
+                owner=body.get("push_token"),
+            )
         except Exception:
             await db.rollback()
             raise

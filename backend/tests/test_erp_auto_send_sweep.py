@@ -985,3 +985,179 @@ async def test_a_stranded_push_with_no_workflow_instance_is_never_re_driven(real
     assert redriven == []
     (row,) = await _audit(realdb, inv_id, "invoice.erp_failed")
     assert row.details["refusal"]["code"] == ERP_PUSH_INTERRUPTED
+
+
+# ---------------------------------------------------------------------------
+# The push's own claim (decisions §812): a re-drive beside a living job.
+# ---------------------------------------------------------------------------
+
+
+class _GatedAdapter:
+    """An ERP adapter whose FIRST ``post_invoice`` waits on ``release``, so a
+    second job can run while the first is mid-call; later calls answer at once."""
+
+    def __init__(self) -> None:
+        import asyncio
+
+        self.calls = 0
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def post_invoice(self, payload):
+        from app.services.erp_adapters.base import ErpPostResult
+
+        self.calls += 1
+        if self.calls == 1:
+            self.entered.set()
+            await self.release.wait()
+        return ErpPostResult(success=True, erp_document_id=f"NS-BILL-{self.calls}")
+
+
+async def _push(realdb, inv_id) -> None:
+    """What `erp_dispatch._run_local` does once it has a tenant session."""
+    from app.services.erp import send_to_erp_internal
+
+    async with realdb.sessionmaker(TENANT)() as s:
+        inv = await s.get(Invoice, inv_id)
+        await send_to_erp_internal(s, inv, actor_id=None, erp_config=MOCK_ERP)
+
+
+async def test_two_jobs_of_one_push_with_a_slow_pre_adapter_step_post_it_once(realdb, monkeypatch):
+    """The first job passes its gate and sits in a slow step before the adapter
+    (the export gate here), holding the row lock; the second queues on that
+    lock. The first then commits its attempt and enters the adapter; the
+    second, given the lock, finds the invoice still at `sending_to_erp`.
+    Before §812 it passed the gate on that status alone and posted a second
+    time; now it reads the first job's claim and leaves the push."""
+    import asyncio
+
+    from app.services import erp as erp_service
+
+    adapter = _GatedAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    slow = asyncio.Event()
+    real_gate = erp_service.erp_export_refusal
+    gate_calls = 0
+
+    async def _slow_gate(db, invoice, **kwargs):
+        nonlocal gate_calls
+        gate_calls += 1
+        if gate_calls == 1:
+            await slow.wait()
+        return await real_gate(db, invoice, **kwargs)
+
+    monkeypatch.setattr(erp_service, "erp_export_refusal", _slow_gate)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    first = asyncio.create_task(_push(realdb, inv_id))
+    while gate_calls == 0:
+        await asyncio.sleep(0.01)
+    second = asyncio.create_task(_push(realdb, inv_id))
+    assert await _wait_for_lock_waiters(realdb, 1), "the second job never queued on the row"
+    slow.set()
+    await asyncio.wait_for(adapter.entered.wait(), timeout=15)
+    # The second job finishes while the first is still inside the adapter.
+    await asyncio.wait_for(second, timeout=15)
+    adapter.release.set()
+    await asyncio.wait_for(first, timeout=15)
+
+    assert adapter.calls == 1
+    assert await _status(realdb, inv_id) == InvoiceStatus.done
+    assert len(await _audit(realdb, inv_id, "invoice.erp_confirmed")) == 1
+    assert erp_service.PUSH_OWNER_KEY in await _state(realdb, inv_id)
+
+
+async def test_a_re_drive_beside_a_job_slow_to_start_posts_once(realdb, monkeypatch):
+    """The local job of a push has not reached its gate after the whole delay
+    (a busy loop, a slow credential unseal), so the sweep re-drives the push.
+    The re-drive claims it and is mid-call when the original job arrives: the
+    original reads the claim and leaves, and the bill is posted once (§812)."""
+    import asyncio
+
+    from app.services import erp as erp_service
+
+    adapter = _GatedAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+
+    async def _run(invoice_id, org_id, actor_id, *, inline=False):
+        await _push(realdb, invoice_id)
+
+    monkeypatch.setattr("app.services.erp_auto_send_sweep.dispatch_erp", _run)
+    await _write_erp(realdb, LIVE_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    tick = asyncio.create_task(sweep.run_auto_send_sweep_once())
+    await asyncio.wait_for(adapter.entered.wait(), timeout=15)
+    await asyncio.wait_for(_push(realdb, inv_id), timeout=15)  # the original, late
+    adapter.release.set()
+    result = await asyncio.wait_for(tick, timeout=15)
+
+    assert result.pushes_redriven == 1
+    assert adapter.calls == 1
+    assert len(await _audit(realdb, inv_id, "invoice.erp_confirmed")) == 1
+
+
+async def test_a_job_that_dies_before_its_first_commit_is_still_re_driven(
+    realdb, redriven, monkeypatch
+):
+    """A job that passed its gate and died before anything committed (here,
+    cancelled in its pre-adapter step) leaves no claim: it was written in the
+    transaction that died. The push reads as never attempted and the sweep
+    re-drives it as before, rather than stranding it until the lookback (§812)."""
+    import asyncio
+
+    from app.services import erp as erp_service
+
+    async def _dies(db, invoice, **kwargs):
+        raise asyncio.CancelledError
+
+    monkeypatch.setattr(erp_service, "erp_export_refusal", _dies)
+    await _write_erp(realdb, LIVE_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+    with pytest.raises(asyncio.CancelledError):
+        await _push(realdb, inv_id)
+    assert erp_service.PUSH_OWNER_KEY not in await _state(realdb, inv_id)
+
+    result = await sweep.run_auto_send_sweep_once()
+
+    assert result.pushes_redriven == 1
+    assert redriven == [(inv_id, None, True)]
+
+
+async def test_a_new_push_drops_the_last_push_s_owner(realdb):
+    """Every new push resets the budget and the owner with it: a claim names a
+    job of one push, and the next push's job must not read it as another
+    job's (§812)."""
+    from app.services.erp import PUSH_CLAIMED_AT_KEY, PUSH_OWNER_KEY, reset_erp_push_budget
+
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(
+        realdb,
+        started_at=_ago(minutes=10),
+        state_data={
+            "erp_retries": 3,
+            PUSH_OWNER_KEY: "an-earlier-job",
+            PUSH_CLAIMED_AT_KEY: _ago(days=1).isoformat(),
+        },
+    )
+    async with realdb.sessionmaker(TENANT)() as s:
+        await reset_erp_push_budget(s, inv_id)
+        await s.commit()
+
+    state = await _state(realdb, inv_id)
+    assert PUSH_OWNER_KEY not in state and PUSH_CLAIMED_AT_KEY not in state
+    assert state["erp_retries"] == 0
+
+
+def test_a_claim_alone_reads_as_an_attempt():
+    """A claim is committed only with an attempt today; read on its own it
+    still keeps a second sender away, and an earlier push's is ignored (§812)."""
+    from app.services.erp import PUSH_CLAIMED_AT_KEY
+
+    started = _ago(minutes=10)
+    claimed = _ago(minutes=5)
+    assert sweep._attempt_started_at({PUSH_CLAIMED_AT_KEY: claimed.isoformat()}, started) == claimed
+    assert (
+        sweep._attempt_started_at({PUSH_CLAIMED_AT_KEY: _ago(hours=1).isoformat()}, started) is None
+    )

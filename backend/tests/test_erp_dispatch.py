@@ -113,11 +113,18 @@ def test_send_to_sqs_message_body_and_group_id_shape(monkeypatch):
     # FIFO ordering keyed on the invoice — relies on content-based dedup.
     assert send["MessageGroupId"] == str(invoice_id)
     body = json.loads(send["MessageBody"])
+    token = body.pop("push_token")
     assert body == {
         "invoice_id": str(invoice_id),
         "org_id": str(org_id),
         "actor_id": str(actor_id),
     }
+    # The push's owner (decisions §812): one per message, so a second message
+    # for the same push is a different owner and leaves it to the first.
+    assert isinstance(token, str) and token
+    erp_dispatch._send_to_sqs(invoice_id, org_id, actor_id)
+    again = json.loads(client.send_message.call_args.kwargs["MessageBody"])
+    assert again["push_token"] != token
 
 
 async def test_dispatch_erp_inline_awaits_the_send_on_a_worker_loop(monkeypatch):

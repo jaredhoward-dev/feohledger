@@ -134,6 +134,19 @@ async def test_process_message_routes_to_tenant_db_and_sends():
     h.tenant_engine.dispose.assert_awaited_once()
 
 
+@pytest.mark.parametrize("token", ["a1b2c3", None])
+async def test_the_message_s_token_owns_the_push(token):
+    """A redelivery carries the same body, so the same token: it resumes the
+    push as its owner. A message from before the token existed passes none
+    and the push gives it a fresh owner (decisions §812)."""
+    body = _body(**({"push_token": token} if token else {}))
+    invoice = SimpleNamespace(id=uuid.UUID(body["invoice_id"]))
+    org = SimpleNamespace(id=uuid.UUID(body["org_id"]), db_name="feoh_acme", settings={})
+    with _harness(org=org, invoice=invoice) as h:
+        await erp_lambda._process_message(body)
+    assert h.send.await_args.kwargs["owner"] == token
+
+
 async def test_process_message_unknown_org_short_circuits_without_tenant_engine():
     with _harness(org=None, invoice=None) as h:
         await erp_lambda._process_message(_body())

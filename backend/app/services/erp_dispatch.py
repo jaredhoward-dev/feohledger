@@ -88,6 +88,11 @@ def _send_to_sqs(
                 "invoice_id": str(invoice_id),
                 "org_id": str(org_id),
                 "actor_id": str(actor_id) if actor_id is not None else None,
+                # The push's owner token (`erp.PUSH_OWNER_KEY`, decisions
+                # §812): one per message, the same on every redelivery of it,
+                # so a redelivery resumes the push and any other job of it
+                # leaves it to this one.
+                "push_token": uuid.uuid4().hex,
             }
         ),
         MessageGroupId=str(invoice_id),
