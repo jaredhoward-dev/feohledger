@@ -736,13 +736,29 @@ async def send_to_erp_internal(
         if not await _claim_push(db, invoice, instance, owner):
             return
         try:
-            erp_ref = await _call_erp(db, invoice, erp_config, instance=instance)
+            posted = _PostOutcome()
+            erp_ref = await _call_erp(db, invoice, erp_config, instance=instance, outcome=posted)
             # `_call_erp` committed the attempt stamp before the adapter call,
             # which released the gate's lock: the outcome is written from the
             # committed row, re-locked, never from this job's memory of it.
+            # Its in-memory writes (the bill on the invoice, the new state,
+            # built from the state read BEFORE the call) are held back until
+            # the push is known to be still this job's: flushed first, they
+            # would write this job's own claim back over another's, and pass
+            # the check that reads it (§812, amended in review).
+            held_document = (invoice.erp_document_id, invoice.erp_document_url)
+            held_state = instance.state_data if instance is not None else None
+            db.expire(invoice, ["erp_document_id", "erp_document_url"])
+            if instance is not None:
+                db.expire(instance, ["state_data"])
             if not await _still_own_push(db, invoice, instance, owner):
-                await _record_post_after_lost_claim(db, invoice, erp_ref, actor_id=actor_id)
+                await _record_post_after_lost_claim(
+                    db, invoice, instance, erp_ref, posted, actor_id=actor_id
+                )
                 return
+            invoice.erp_document_id, invoice.erp_document_url = held_document
+            if instance is not None:
+                instance.state_data = held_state
 
             await transition_invoice(
                 db,
@@ -913,27 +929,108 @@ async def _still_own_push(
     a push at `sending_to_erp` (§812). Every writer that moves a claimed push
     off `sending_to_erp` checks the claim first, so this holds unless one
     bypassed it; then the outcome is not written over whatever that writer
-    left (a `failed` a person may already have retried, a new job's claim)."""
-    if await _locked_push_status(db, invoice) is not InvoiceStatus.sending_to_erp:
-        return False
-    if instance is None:
-        return True
-    await db.refresh(instance, attribute_names=["state_data"])
-    return (instance.state_data or {}).get(PUSH_OWNER_KEY) == owner
+    left (a `failed` a person may already have retried, a new job's claim).
+
+    Read with autoflush off: nothing this job holds in memory may reach the
+    row before the answer is known. That also keeps the lock order: the
+    invoice row is locked first, the instance only read (§581)."""
+    with db.no_autoflush:
+        if await _locked_push_status(db, invoice) is not InvoiceStatus.sending_to_erp:
+            return False
+        if instance is None:
+            return True
+        await db.refresh(instance, attribute_names=["state_data"])
+        return (instance.state_data or {}).get(PUSH_OWNER_KEY) == owner
+
+
+@dataclass
+class _PostOutcome:
+    """What the adapter said of a successful post, for the caller that may
+    have to record the bill without adopting it (:func:`_record_post_after_lost_claim`)."""
+
+    document_id: str | None = None
+    document_number: str | None = None
+    fingerprint: object = None
+
+
+#: The exception a bill posted after its push was lost raises (§812).
+LOST_CLAIM_EXCEPTION_TYPE = "payment_reconciliation"
 
 
 async def _record_post_after_lost_claim(
-    db: AsyncSession, invoice: Invoice, erp_ref: str, *, actor_id: uuid.UUID | None
+    db: AsyncSession,
+    invoice: Invoice,
+    instance: WorkflowInstance | None,
+    erp_ref: str,
+    posted: _PostOutcome,
+    *,
+    actor_id: uuid.UUID | None,
 ) -> None:
     """The adapter posted, but the push was no longer this job's when it
-    returned. The status is left as the other writer set it; the bill the
-    ERP holds is recorded on the trail (an audit row, no transition) and
-    logged, so whoever looks at the invoice can find it there (§812)."""
+    returned (§812). The status is left as the other writer set it, and so is
+    everything in the committed state but what describes this bill:
+
+    - the bill is merged in as this invoice's own orphan (``ORPHAN_*``), so
+      the invoice reads as possibly posted and the next attempt adopts it
+      rather than posting a second; the outcome-unknown flag stays as the
+      other writer committed it (set True only when the adapter named no
+      bill at all, so nothing else would say one may exist);
+    - an audit row and an error log name the reference;
+    - a payment-blocking ``payment_reconciliation`` exception names the bill
+      to a person before anyone pays or retries, unless the committed state
+      already records this very bill as the invoice's.
+
+    An invoice deleted meanwhile is not touched: the audit row and the error
+    log are all that is left to find the bill by."""
+    invoice_id = invoice.id
     logger.error(
         "ERP push posted for invoice %s after it stopped owning the push; reference %s",
-        invoice.id,
+        invoice_id,
         erp_ref,
     )
+    with db.no_autoflush:
+        status = await _locked_push_status(db, invoice)
+    details: dict = {"erp_reference": erp_ref, "status": status.value if status else None}
+    if status is None:
+        details["invoice_deleted"] = True
+        await dispatch_audit(
+            db,
+            correlation_id=invoice.correlation_id,
+            organization_id=invoice.organization_id,
+            actor_id=actor_id,
+            action="invoice.erp_posted_after_lost_claim",
+            entity_type="invoice",
+            entity_id=invoice_id,
+            details=details,
+        )
+        await db.commit()
+        return
+
+    already_recorded = False
+    if instance is not None:
+        await db.refresh(instance, attribute_names=["state_data"])
+        state = dict(instance.state_data or {})
+        already_recorded = bool(posted.document_id) and (
+            state.get("erp_reference") == posted.document_id
+            or invoice.erp_document_id == posted.document_id
+        )
+        if not already_recorded:
+            if posted.document_id:
+                state[ORPHAN_DOCUMENT_ID_KEY] = posted.document_id
+                state[ORPHAN_DOCUMENT_NUMBER_KEY] = posted.document_number
+                state[ORPHAN_DOCUMENT_OWN_KEY] = True
+                state[ORPHAN_DOCUMENT_FINGERPRINT_KEY] = posted.fingerprint
+            elif posted.document_number:
+                state[ORPHAN_DOCUMENT_NUMBER_KEY] = posted.document_number
+            elif not _outcome_unknown(state):
+                state[OUTCOME_UNKNOWN_KEY] = True
+                state.update(_final_stamp(datetime.now(UTC)))
+            instance.state_data = state
+    else:
+        already_recorded = bool(posted.document_id) and (
+            invoice.erp_document_id == posted.document_id
+        )
+
     await dispatch_audit(
         db,
         correlation_id=invoice.correlation_id,
@@ -941,9 +1038,25 @@ async def _record_post_after_lost_claim(
         actor_id=actor_id,
         action="invoice.erp_posted_after_lost_claim",
         entity_type="invoice",
-        entity_id=invoice.id,
-        details={"erp_reference": erp_ref, "status": invoice.status.value},
+        entity_id=invoice_id,
+        details=details,
     )
+    if not already_recorded:
+        from app.services.exception_service import create_exception
+
+        await create_exception(
+            db,
+            exception_type=LOST_CLAIM_EXCEPTION_TYPE,
+            severity="error",
+            invoice=invoice,
+            organization_id=invoice.organization_id,
+            description=(
+                f"The ERP holds bill {erp_ref} for this invoice, posted by a push that "
+                "no longer owned it. Check the ERP for a second bill before paying or "
+                "retrying."
+            ),
+            raised_by_user_id=None,
+        )
     await db.commit()
 
 
@@ -1138,6 +1251,7 @@ async def _call_erp(
     erp_config: dict | None = None,
     *,
     instance: WorkflowInstance | None = None,
+    outcome: _PostOutcome | None = None,
 ) -> str:
     """Send invoice to the configured ERP via the adapter pattern.
 
@@ -1269,6 +1383,10 @@ async def _call_erp(
         raise
     reference = result.erp_document_id or result.erp_document_number or "UNKNOWN"
 
+    if result.success and outcome is not None:
+        outcome.document_id = result.erp_document_id or None
+        outcome.document_number = result.erp_document_number or None
+        outcome.fingerprint = result.erp_document_fingerprint
     if result.success:
         # The bill of record, on the invoice row so the invoice can link to it
         # (the UI reads neither state_data nor the audit row). Only the ERP's

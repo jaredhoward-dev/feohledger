@@ -1251,3 +1251,150 @@ async def test_a_post_after_the_push_was_taken_away_writes_no_status(realdb, mon
     assert await _audit(realdb, inv_id, "invoice.erp_confirmed") == []
     [row] = await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim")
     assert row.details["erp_reference"] == "NS-BILL-1"
+    # The bill is named to a person before anyone pays or retries (§812).
+    [flag] = await _open_exceptions(realdb, inv_id)
+    assert flag.exception_type == "payment_reconciliation"
+    assert "NS-BILL-1" in flag.description
+    # ...and recorded as this invoice's own, so the next attempt adopts it.
+    state = await _state(realdb, inv_id)
+    assert state[erp_service.ORPHAN_DOCUMENT_ID_KEY] == "NS-BILL-1"
+    assert state[erp_service.ORPHAN_DOCUMENT_OWN_KEY] is True
+    assert erp_service.possibly_posted(state)
+
+
+async def _open_exceptions(realdb, inv_id) -> list:
+    from app.models.exception import Exception as APException
+
+    async with realdb.sessionmaker(TENANT)() as s:
+        return list(
+            (await s.execute(select(APException).where(APException.invoice_id == inv_id)))
+            .scalars()
+            .all()
+        )
+
+
+async def _invoice_row(realdb, inv_id) -> Invoice | None:
+    async with realdb.sessionmaker(TENANT)() as s:
+        return await s.get(Invoice, inv_id)
+
+
+async def test_a_claim_taken_while_the_invoice_stays_sending_is_not_overwritten(
+    realdb, monkeypatch
+):
+    """Another job takes the claim while this one is inside the adapter, and
+    the invoice stays at `sending_to_erp`. This job's in-memory state still
+    carries its own claim: flushed before the ownership check, it would write
+    itself back as the owner, pass the check, confirm, and leave the other
+    job to post a second bill (§812, amended in review). It confirms nothing,
+    and the other job's claim survives."""
+    import asyncio
+
+    from app.services import erp as erp_service
+
+    adapter = _GatedAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    job = asyncio.create_task(_push(realdb, inv_id))
+    await asyncio.wait_for(adapter.entered.wait(), timeout=15)
+    async with realdb.sessionmaker(TENANT)() as s:
+        inst = (
+            await s.execute(select(WorkflowInstance).where(WorkflowInstance.invoice_id == inv_id))
+        ).scalar_one()
+        inst.state_data = {**(inst.state_data or {}), erp_service.PUSH_OWNER_KEY: "job-b"}
+        await s.commit()
+    adapter.release.set()
+    await asyncio.wait_for(job, timeout=15)
+
+    assert await _status(realdb, inv_id) == InvoiceStatus.sending_to_erp
+    assert await _audit(realdb, inv_id, "invoice.erp_confirmed") == []
+    state = await _state(realdb, inv_id)
+    assert state[erp_service.PUSH_OWNER_KEY] == "job-b"
+    assert state[erp_service.ORPHAN_DOCUMENT_ID_KEY] == "NS-BILL-1"
+    assert state[erp_service.ORPHAN_DOCUMENT_OWN_KEY] is True
+    assert (await _invoice_row(realdb, inv_id)).erp_document_id is None
+    assert len(await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim")) == 1
+
+
+async def test_a_lost_claim_keeps_the_failure_s_outcome_unknown(realdb, monkeypatch):
+    """The push is failed under the job (as the recovery sweep fails an
+    interrupted one), leaving the outcome unknown and a refusal code. The bill
+    the job then gets back is merged in as the invoice's own orphan; nothing
+    of the failure's state is replaced by the job's stale copy, so the invoice
+    still reads as possibly posted and the bill is not posted twice (§405)."""
+    import asyncio
+
+    from app.services import erp as erp_service
+
+    adapter = _GatedAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    job = asyncio.create_task(_push(realdb, inv_id))
+    await asyncio.wait_for(adapter.entered.wait(), timeout=15)
+    async with realdb.sessionmaker(TENANT)() as s:
+        inv = await s.get(Invoice, inv_id)
+        inv.status = InvoiceStatus.failed
+        inst = (
+            await s.execute(select(WorkflowInstance).where(WorkflowInstance.invoice_id == inv_id))
+        ).scalar_one()
+        inst.state_data = {
+            **(inst.state_data or {}),
+            erp_service.OUTCOME_UNKNOWN_KEY: True,
+            erp_service.LAST_REFUSAL_CODE_KEY: "erp_push_interrupted",
+        }
+        await s.commit()
+    adapter.release.set()
+    await asyncio.wait_for(job, timeout=15)
+
+    assert await _status(realdb, inv_id) == InvoiceStatus.failed
+    state = await _state(realdb, inv_id)
+    assert state[erp_service.OUTCOME_UNKNOWN_KEY] is True
+    assert state[erp_service.LAST_REFUSAL_CODE_KEY] == "erp_push_interrupted"
+    assert state[erp_service.ORPHAN_DOCUMENT_ID_KEY] == "NS-BILL-1"
+    assert state[erp_service.ORPHAN_DOCUMENT_OWN_KEY] is True
+    assert "erp_reference" not in state
+    assert (await _invoice_row(realdb, inv_id)).erp_document_id is None
+    [flag] = await _open_exceptions(realdb, inv_id)
+    assert flag.exception_type == "payment_reconciliation"
+
+
+async def test_a_bill_posted_for_an_invoice_deleted_meanwhile_is_still_on_the_trail(
+    realdb, monkeypatch, caplog
+):
+    """The invoice is deleted while its job is inside the adapter. Nothing of
+    the job's reaches a row that is gone (no StaleDataError on a flush, no
+    broken session): the bill is on an audit row and an error log naming the
+    reference, the only places left to find it (§812)."""
+    import asyncio
+    import logging
+
+    from sqlalchemy import delete
+
+    from app.models.workflow import WorkflowStep
+    from app.services import erp as erp_service
+
+    adapter = _GatedAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    job = asyncio.create_task(_push(realdb, inv_id))
+    await asyncio.wait_for(adapter.entered.wait(), timeout=15)
+    async with realdb.sessionmaker(TENANT)() as s:
+        inst_ids = select(WorkflowInstance.id).where(WorkflowInstance.invoice_id == inv_id)
+        await s.execute(delete(WorkflowStep).where(WorkflowStep.instance_id.in_(inst_ids)))
+        await s.execute(delete(WorkflowInstance).where(WorkflowInstance.invoice_id == inv_id))
+        await s.execute(delete(Invoice).where(Invoice.id == inv_id))
+        await s.commit()
+    with caplog.at_level(logging.ERROR, logger=erp_service.logger.name):
+        adapter.release.set()
+        await asyncio.wait_for(job, timeout=15)
+
+    assert await _invoice_row(realdb, inv_id) is None
+    [row] = await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim")
+    assert row.details["erp_reference"] == "NS-BILL-1"
+    assert row.details["invoice_deleted"] is True
+    assert any("NS-BILL-1" in r.getMessage() for r in caplog.records)
