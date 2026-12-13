@@ -182,6 +182,7 @@ export const enAudit = {
 	'audit.action.invoice.erp_budget_resend_refused': "Re-send to the accounting system after the call allowance reset held back",
 	'audit.action.invoice.erp_confirmed': "Confirmed by the accounting system",
 	'audit.action.invoice.erp_failed': "Send to accounting system failed",
+	'audit.action.invoice.erp_posted_after_lost_claim': "Posted to accounting system after the send was taken over",
 	'audit.action.invoice.erp_retried': "Send to accounting system retried",
 	'audit.action.invoice.erp_status_posted_in_erp': "Posted in accounting system",
 	'audit.action.invoice.erp_submitted': "Sent to accounting system",

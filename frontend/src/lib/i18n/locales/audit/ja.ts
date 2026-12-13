@@ -179,6 +179,7 @@ export const messages = {
 	'audit.action.invoice.erp_budget_resend_refused': "呼び出し枠のリセット後の会計システムへの再送信を保留",
 	'audit.action.invoice.erp_confirmed': "会計システムが確認",
 	'audit.action.invoice.erp_failed': "会計システムへの送信失敗",
+	'audit.action.invoice.erp_posted_after_lost_claim': "送信が引き継がれた後に会計システムへ計上",
 	'audit.action.invoice.erp_retried': "会計システムへの送信を再試行",
 	'audit.action.invoice.erp_status_posted_in_erp': "会計システムに計上",
 	'audit.action.invoice.erp_submitted': "会計システムに送信",

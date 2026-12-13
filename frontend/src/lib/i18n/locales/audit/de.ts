@@ -179,6 +179,7 @@ export const messages = {
 	'audit.action.invoice.erp_budget_resend_refused': "Erneute Übertragung an das Buchhaltungssystem nach Zurücksetzen des Aufrufkontingents zurückgehalten",
 	'audit.action.invoice.erp_confirmed': "Vom Buchhaltungssystem bestätigt",
 	'audit.action.invoice.erp_failed': "Übertragung an das Buchhaltungssystem fehlgeschlagen",
+	'audit.action.invoice.erp_posted_after_lost_claim': "Im Buchhaltungssystem gebucht, nachdem die Übertragung übernommen wurde",
 	'audit.action.invoice.erp_retried': "Übertragung an das Buchhaltungssystem wiederholt",
 	'audit.action.invoice.erp_status_posted_in_erp': "Im Buchhaltungssystem gebucht",
 	'audit.action.invoice.erp_submitted': "An das Buchhaltungssystem gesendet",

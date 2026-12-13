@@ -179,6 +179,7 @@ export const messages = {
 	'audit.action.invoice.erp_budget_resend_refused': "Renvoi vers le système comptable après réinitialisation du quota d'appels retenu",
 	'audit.action.invoice.erp_confirmed': "Confirmée par le système comptable",
 	'audit.action.invoice.erp_failed': "Échec de l'envoi vers le système comptable",
+	'audit.action.invoice.erp_posted_after_lost_claim': "Comptabilisée dans le système comptable après la reprise de l'envoi",
 	'audit.action.invoice.erp_retried': "Envoi vers le système comptable relancé",
 	'audit.action.invoice.erp_status_posted_in_erp': "Comptabilisée dans le système comptable",
 	'audit.action.invoice.erp_submitted': "Envoyée au système comptable",

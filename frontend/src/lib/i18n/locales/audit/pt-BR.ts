@@ -179,6 +179,7 @@ export const messages = {
 	'audit.action.invoice.erp_budget_resend_refused': "Reenvio ao sistema contábil após a redefinição da cota de chamadas retido",
 	'audit.action.invoice.erp_confirmed': "Confirmada pelo sistema contábil",
 	'audit.action.invoice.erp_failed': "Falha no envio ao sistema contábil",
+	'audit.action.invoice.erp_posted_after_lost_claim': "Lançada no sistema contábil depois que o envio foi assumido",
 	'audit.action.invoice.erp_retried': "Envio ao sistema contábil repetido",
 	'audit.action.invoice.erp_status_posted_in_erp': "Lançada no sistema contábil",
 	'audit.action.invoice.erp_submitted': "Enviada ao sistema contábil",
