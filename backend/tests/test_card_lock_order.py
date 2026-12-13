@@ -345,3 +345,90 @@ async def test_the_webhooks_wait_is_bounded_against_an_invoice_first_path(realdb
             )
             await event_side.rollback()
         await invoice_side.rollback()
+
+
+async def test_a_clearing_queued_behind_the_invoice_delete_opens_the_invoice_less_flag(realdb):
+    """Decisions §810, observed on the lock table. The void cancelled the card
+    and put the invoice back to `approved`; the delete holds the VOIDED payment
+    (`live_only=False`: the cascade deletes it) and the invoice. A force post
+    arriving now queues on that payment. The delete detaches the card and
+    commits; the webhook's next pass finds both ids NULL, locks the card alone,
+    answers 204 and opens the invoice-less flag naming the deleted invoice."""
+    from app.api.invoices import (
+        _audit_invoice_deleted,
+        _delete_invoice_cascade,
+        _delete_refusals,
+    )
+    from app.models.exception import Exception as APException
+    from app.services.card_locks import lock_payments_then_invoices
+    from tests.test_card_authorization_lapse import _body, _cancel, _leg_with_card, _post
+
+    card_id, pay_id, token = await _leg_with_card(realdb, "mock")
+    mk = realdb.sessionmaker(TENANT)
+    async with mk() as s:
+        await s.execute(
+            Payment.__table__.update().where(Payment.id == pay_id).values(status="voided")
+        )
+        await s.commit()
+    await _cancel(realdb, card_id)
+    async with mk() as s:
+        inv_id = (await s.get(VirtualCard, card_id)).invoice_id
+    deleter = realdb.info(TENANT).users["admin"]
+
+    async with mk() as delete_side:
+        locked = await lock_payments_then_invoices(
+            delete_side, select(Invoice).where(Invoice.id == inv_id), [inv_id], live_only=False
+        )
+        assert [i.id for i in locked] == [inv_id]
+        assert await _delete_refusals(delete_side, [inv_id]) == {}
+
+        clearing = asyncio.create_task(
+            _post(realdb, "mock", _body("mock", token, "settlement", amount="100.00"))
+        )
+        try:
+            waiting = await _await_lock_wait(mk)
+            assert waiting is not None, "the clearing never queued behind the delete"
+            assert "payments" in waiting, waiting
+            assert not clearing.done()
+
+            await _audit_invoice_deleted(delete_side, locked[0], actor_id=deleter, bulk=False)
+            await _delete_invoice_cascade(delete_side, inv_id, actor_id=deleter)
+            await delete_side.commit()
+        except BaseException:
+            clearing.cancel()
+            raise
+
+    assert await asyncio.wait_for(clearing, timeout=15) == 204
+    async with mk() as s:
+        card = await s.get(VirtualCard, card_id)
+        assert card.invoice_id is None and card.deleted_invoice_id == inv_id
+        flags = list(
+            (
+                await s.execute(
+                    select(APException).where(
+                        APException.exception_type == "payment_reconciliation",
+                        APException.erp_report["virtual_card_id"].astext == str(card_id),
+                    )
+                )
+            )
+            .scalars()
+            .all()
+        )
+    (flag,) = flags
+    assert flag.invoice_id is None and flag.status == "open"
+    assert flag.erp_report["deleted_invoice_id"] == str(inv_id)
+    assert flag.raised_by_user_id == deleter
+
+
+def test_both_invoice_delete_doors_lock_every_payment_the_cascade_deletes():
+    """Static guard: the single and the bulk delete lock the invoice's payments
+    with `live_only=False`, so a voided payment the cascade deletes is held too
+    and a card webhook naming it queues instead of racing the cascade (§803,
+    §810)."""
+    from app.api import invoices
+
+    for door in (invoices.delete_invoice, invoices.bulk_delete):
+        src = inspect.getsource(door)
+        assert "lock_payments_then_invoices(" in src, door.__name__
+        assert "live_only=False" in src, door.__name__
+        assert "_delete_invoice_cascade(" in src, door.__name__
