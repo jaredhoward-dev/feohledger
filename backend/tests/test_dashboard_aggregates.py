@@ -1259,6 +1259,7 @@ async def test_overdue_list_filter_returns_exactly_the_rows_the_dashboard_counts
     assert {row["status"] for row in body["items"]} == {"approved", "ready_for_review"}
     assert sorted(row["currency"] for row in body["items"]).count("EUR") == 1
     assert counts["total"] == 15
+
     # `/counts` prices the rows it counts, so over the overdue set its money
     # is the dashboard's `overdue_total`, row for row.
     # `/counts` sends each amount as an exact decimal string (decisions §823)

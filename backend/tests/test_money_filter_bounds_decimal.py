@@ -2,7 +2,7 @@
 
 `amount_min` / `amount_max` on the invoice and payment lists (and `materiality`
 on the vendor-statement close-readiness gate) were declared `float | None` and
-then converted with `Decimal(str(value))` before reaching a money column (`Numeric(18, 3)` since 0183)
+then converted with `Decimal(str(value))` before reaching a money (`Numeric(18, 3)`)
 column. `Decimal(str(f))` recovers the shortest repr, so an ordinary two-decimal
 bound round-trips — which is why this never produced a visible bug — but a bound
 given to more precision than a double holds is silently re-rounded on the way
