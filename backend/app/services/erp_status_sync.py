@@ -1028,7 +1028,12 @@ def _queue_held_figure_read(db: AsyncSession, *, org: Organization, invoice_id: 
     hands the job to the scope's exit instead
     (``database.defer_to_dispatch_scope_exit``), when the dispatcher's
     session has closed: still after the commit, still holding no lock, and
-    still dropped with a decision that rolls back.
+    still dropped with a decision that rolls back. Every dispatcher that can
+    commit such a decision (the local extraction worker, the extraction
+    Lambda) runs under one, so the read finishes before its job returns.
+    A job that dies after the commit anyway (a Lambda timeout, a stopped
+    process) leaves the mark for the status-sync sweep's backstop
+    (:func:`resume_held_figure_reads`, §822).
     """
     from app.database import defer_to_dispatch_scope_exit
     from app.services.post_commit import enqueue_post_commit
@@ -1112,9 +1117,11 @@ async def record_held_unstated_figure(*, organization_id: uuid.UUID, invoice_id:
     bill again: fail closed, never a figure read for another state. A record
     the gates refuse replaces that reason with its own (still blocking). The
     mark is dropped wherever the job reaches the row under its lock; an exit
-    before that (no org, no held row, the record raising) leaves it, which is
-    harmless: only this job reads it, and only a new hold queues the job.
-    Commits. Returns whether a payment was recorded.
+    before that (no org, no held row, the record raising) leaves it, and so
+    does a job that never ran (its loop ended first): the status-sync sweep
+    runs this job again for a mark older than :data:`HELD_FIGURE_READ_GRACE`
+    (:func:`resume_held_figure_reads`, §822). Safe to run twice: the second
+    finds no held row. Commits. Returns whether a payment was recorded.
     """
     try:
         async with control_session_factory() as ctrl:
@@ -1226,6 +1233,70 @@ def _release_hold(row: APException) -> None:
     report = row.erp_report or {}
     if FIGURE_READ_PENDING in report:
         row.erp_report = {k: v for k, v in report.items() if k != FIGURE_READ_PENDING}
+
+
+#: How old a :data:`FIGURE_READ_PENDING` mark must be before the status-sync
+#: sweep reads the row itself (:func:`resume_held_figure_reads`). The job is
+#: queued when the decision commits and normally clears the mark within
+#: seconds; a mark older than this belongs to a job that will never run (a
+#: Lambda invocation that timed out or crashed after the commit, a process
+#: that stopped with the task queued). Fifteen minutes is AWS Lambda's
+#: longest invocation, so no live job can still hold a mark this old (§822).
+HELD_FIGURE_READ_GRACE = timedelta(minutes=15)
+
+
+def _mark_is_stale(mark: object, *, now: datetime) -> bool:
+    """True when the hold's mark is older than the grace, or unreadable (a
+    mark nobody can date was never going to be cleared by its job)."""
+    try:
+        at = datetime.fromisoformat(str(mark))
+    except ValueError:
+        return True
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=UTC)
+    return at <= now - HELD_FIGURE_READ_GRACE
+
+
+async def resume_held_figure_reads(org: Organization, *, now: datetime) -> int:
+    """The durable backstop for the held figure read (§816, §822): run
+    :func:`record_held_unstated_figure` for every row of ``org`` still
+    carrying a :data:`FIGURE_READ_PENDING` mark older than
+    :data:`HELD_FIGURE_READ_GRACE`. Called per org by the status-sync sweep.
+
+    The job that queued the mark runs once, after its decision commits,
+    from whichever loop committed it; nothing re-queues it if it never ran.
+    The row is payment-blocking throughout (fails closed), but its sentence
+    promises an automatic record that would never come. Running the job
+    again is safe beside a late original: it re-reads the row and the bill
+    under its locks and acts only on a row still held, so whichever commits
+    first clears the mark and the other finds nothing. Each job records,
+    or releases the row to a person, as it would have. Returns how many
+    invoices were read."""
+    factory = async_sessionmaker(get_tenant_engine(org.db_name), expire_on_commit=False)
+    async with factory() as db:
+        rows = (
+            await db.execute(
+                select(APException.invoice_id, APException.erp_report)
+                .where(
+                    APException.invoice_id.isnot(None),
+                    APException.status.in_(("open", "escalated")),
+                    APException.erp_report["kind"].astext == ERP_REPORT_PAID_NOT_RECORDED,
+                    APException.erp_report.has_key(FIGURE_READ_PENDING),
+                )
+                .order_by(APException.invoice_id)
+            )
+        ).all()
+        await db.rollback()
+    stale = sorted(
+        {
+            invoice_id
+            for invoice_id, report in rows
+            if _mark_is_stale((report or {}).get(FIGURE_READ_PENDING), now=now)
+        }
+    )
+    for invoice_id in stale:
+        await record_held_unstated_figure(organization_id=org.id, invoice_id=invoice_id)
+    return len(stale)
 
 
 async def _mark_retry_failed(db: AsyncSession, invoice_id: uuid.UUID) -> None:
@@ -2553,6 +2624,9 @@ async def sync_org(org: Organization, *, now: datetime, result: StatusSyncResult
     result.bills_read += len(set(bill_ids))
     if bill_ids:
         result.invoices_changed += await sync_bills(org, bill_ids, event_id=None)
+    # A held figure read whose job never ran (decisions §822): the row is
+    # recorded or released to a person here, after this pass's own reports.
+    await resume_held_figure_reads(org, now=now)
     # A payment write whose outcome went unrecorded (decisions §584) first: a
     # void it re-arms is then voided in this same pass.
     await resume_pending_writes(org)

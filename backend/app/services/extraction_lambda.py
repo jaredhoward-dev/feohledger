@@ -51,38 +51,60 @@ async def _process_message(body: dict) -> None:
     tenant_engine = create_async_engine(tenant_url)
     tenant_factory = async_sessionmaker(tenant_engine, expire_on_commit=False)
 
-    async with tenant_factory() as db:
-        try:
-            from app.models.invoice import Invoice
-            from app.services.extraction import run_extraction
-            from app.services.extraction_dispatch import ExtractionOptions
+    # Imported here, like `run_extraction` below: `app.database` reaches
+    # `app.config`, which this module must not load at import time.
+    from app.database import dispatch_engine_scope
 
-            result = await db.execute(select(Invoice).where(Invoice.id == invoice_id))
-            invoice = result.scalar_one_or_none()
-            if not invoice:
-                return
+    try:
+        # The whole message runs under a dispatcher scope, as `local` mode's
+        # worker does (`extraction_dispatch._run_local`): every
+        # `control_session_factory()` / `get_tenant_engine()` underneath
+        # resolves to these engines, on this loop, instead of the app-loop
+        # globals; and work a commit hands to the scope's exit (the held ERP
+        # figure read, decisions §816, §822) runs before this coroutine
+        # returns, so before the invocation ends rather than as a task the
+        # end of the invocation can freeze or drop. `tenant_factory() as db`
+        # closes first, so that work gets the connection back.
+        async with (
+            dispatch_engine_scope(
+                control_sessionmaker=control_factory,
+                tenant_engines={org.db_name: tenant_engine},
+            ),
+            tenant_factory() as db,
+        ):
+            try:
+                from app.models.invoice import Invoice
+                from app.services.extraction import run_extraction
+                from app.services.extraction_dispatch import ExtractionOptions
 
-            # The dispatcher puts the re-extraction guards on the SQS body;
-            # ignoring them here would make `lambda` mode re-link the vendor and
-            # re-enter auto-approve on a supplier resubmission, which is exactly
-            # what the flags exist to prevent. Absent keys decode to False.
-            options = ExtractionOptions.from_payload(body)
-            await run_extraction(
-                db,
-                invoice,
-                actor_id=actor_id,
-                # The org's settings decide BYOK vs platform (and so whether
-                # this read is billable — decisions §253), the GL chart hints
-                # and the auto-approve config. Omitted, every lambda-mode
-                # extraction ran as `platform` on our key, a BYOK org included.
-                org_settings=org.settings,
-                skip_vendor_match=options.skip_vendor_match,
-                suppress_auto_approve=options.suppress_auto_approve,
-                land_in_draft=options.land_in_draft,
-            )
-        except Exception:
-            await db.rollback()
-            raise
-        finally:
-            await tenant_engine.dispose()
-            await control_engine.dispose()
+                result = await db.execute(select(Invoice).where(Invoice.id == invoice_id))
+                invoice = result.scalar_one_or_none()
+                if not invoice:
+                    return
+
+                # The dispatcher puts the re-extraction guards on the SQS body;
+                # ignoring them here would make `lambda` mode re-link the vendor
+                # and re-enter auto-approve on a supplier resubmission, which is
+                # exactly what the flags exist to prevent. Absent keys decode to
+                # False.
+                options = ExtractionOptions.from_payload(body)
+                await run_extraction(
+                    db,
+                    invoice,
+                    actor_id=actor_id,
+                    # The org's settings decide BYOK vs platform (and so whether
+                    # this read is billable — decisions §253), the GL chart
+                    # hints and the auto-approve config. Omitted, every
+                    # lambda-mode extraction ran as `platform` on our key, a
+                    # BYOK org included.
+                    org_settings=org.settings,
+                    skip_vendor_match=options.skip_vendor_match,
+                    suppress_auto_approve=options.suppress_auto_approve,
+                    land_in_draft=options.land_in_draft,
+                )
+            except Exception:
+                await db.rollback()
+                raise
+    finally:
+        await tenant_engine.dispose()
+        await control_engine.dispose()

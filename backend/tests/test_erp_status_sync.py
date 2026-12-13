@@ -16,7 +16,7 @@ the paid_on / payment_method the generic ERP webhook now accepts.
 from __future__ import annotations
 
 import uuid
-from datetime import date, timedelta
+from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from unittest.mock import AsyncMock, patch
 
@@ -1651,6 +1651,95 @@ async def test_a_dispatcher_scope_decision_that_rolls_back_reads_nothing(realdb,
     async with realdb.sessionmaker("a")() as s:
         row = await s.get(APException, row_id)
     assert row.status == "open" and row.exception_type == "erp_reconciliation"
+
+
+async def _hold_with_the_job_lost(realdb, monkeypatch):
+    """Commit a decision that holds the kept row for the figure read, with
+    the read's job never running: what a Lambda invocation that ends (a
+    timeout, a crash) right after the commit leaves behind (§822)."""
+    inv_id, corr, flag_id, row_id = await _legacy_qbo_row(realdb, monkeypatch, blocking=False)
+    with patch.object(erp_status_sync, "_queue_held_figure_read") as lost:
+        async with realdb.sessionmaker("a")() as s:
+            (await s.get(APException, flag_id)).status = "dismissed"
+            await erp_status_sync.retry_erp_reported_payments(
+                s, invoice_id=inv_id, organization_id=realdb.info("a").org_id
+            )
+            await s.commit()
+        await drain_post_commit()
+    lost.assert_called_once()
+    async with realdb.sessionmaker("a")() as s:
+        held = await _held_row(s, inv_id)
+    assert held.erp_report[erp_status_sync.FIGURE_READ_PENDING]
+    return inv_id, corr, held
+
+
+async def test_the_sweep_reads_a_held_figure_whose_job_never_ran(realdb, monkeypatch):
+    """§822: a held figure read whose job was lost is not stranded. The
+    status-sync sweep's backstop leaves a fresh mark alone (its job may be
+    running), then, once the mark is older than the grace, reads the bill
+    and books the figure exactly as the job would have."""
+    inv_id, corr, held = await _hold_with_the_job_lost(realdb, monkeypatch)
+    org = await _org(realdb)
+    marked = datetime.fromisoformat(held.erp_report[erp_status_sync.FIGURE_READ_PENDING])
+    patcher, read = _bill_reads(await _qbo_report(corr, "250.00", [_qbo_cash("901", "250.00")]))
+    with patcher:
+        assert await erp_status_sync.resume_held_figure_reads(org, now=marked) == 0
+        read.assert_not_awaited()
+        later = marked + erp_status_sync.HELD_FIGURE_READ_GRACE
+        assert await erp_status_sync.resume_held_figure_reads(org, now=later) == 1
+    read.assert_awaited_once_with(BILL)
+    [booked] = await _payments(realdb, inv_id)
+    assert booked.amount == Decimal("250.00") and booked.status == "completed"
+    assert (await _invoice(realdb, inv_id)).status == InvoiceStatus.paid
+    async with realdb.sessionmaker("a")() as s:
+        assert (await s.get(APException, held.id)).status == "resolved"
+    # Run again: nothing held is left, nothing is read.
+    patcher, again = _bill_reads(await _qbo_report(corr, "250.00", [_qbo_cash("901", "250.00")]))
+    with patcher:
+        assert await erp_status_sync.resume_held_figure_reads(org, now=later) == 0
+    again.assert_not_awaited()
+
+
+async def test_the_sweep_releases_a_stale_hold_it_cannot_confirm(realdb, monkeypatch):
+    """§822, fail closed: when the backstop's read cannot confirm a figure
+    the row stays payment-blocking for a person, its mark dropped (so its
+    sentence points at the one-click record), and nothing is booked."""
+    inv_id, _corr, held = await _hold_with_the_job_lost(realdb, monkeypatch)
+    org = await _org(realdb)
+    later = datetime.now(UTC) + erp_status_sync.HELD_FIGURE_READ_GRACE
+    patcher, _read = _bill_reads(RuntimeError("simulated read failure"))
+    with patcher:
+        assert await erp_status_sync.resume_held_figure_reads(org, now=later) == 1
+    assert await _payments(realdb, inv_id) == []
+    async with realdb.sessionmaker("a")() as s:
+        row = await _held_row(s, inv_id)
+    assert row.id == held.id and row.exception_type == "payment_reconciliation"
+    assert row.erp_report["refusal_code"] == "erp_paid_amount_unconfirmed"
+    assert erp_status_sync.FIGURE_READ_PENDING not in row.erp_report
+
+
+def test_the_status_sync_pass_runs_the_held_figure_backstop():
+    """§822: the backstop is a step of every connected tenant's pass, after
+    the suspension check (no call on a suspended credential)."""
+    import inspect
+
+    src = inspect.getsource(erp_status_sync.sync_org)
+    assert src.index("credential_suspended(") < src.index("resume_held_figure_reads(org")
+
+
+@pytest.mark.parametrize(
+    ("mark", "stale"),
+    [
+        ("2026-12-13T10:00:00+00:00", False),
+        ("2026-12-13T09:45:00+00:00", True),
+        ("2026-12-13T09:45:00", True),
+        ("not a time", True),
+        (None, True),
+    ],
+)
+def test_a_held_figure_mark_is_stale_after_the_grace(mark, stale):
+    now = datetime(2026, 12, 13, 10, 0, tzinfo=UTC)
+    assert erp_status_sync._mark_is_stale(mark, now=now) is stale
 
 
 async def test_the_hold_refreshing_a_double_pay_row_keeps_its_own_refusal(realdb, monkeypatch):
