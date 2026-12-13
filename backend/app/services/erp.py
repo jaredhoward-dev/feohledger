@@ -1158,10 +1158,18 @@ async def _record_post_after_lost_claim(
     if instance is not None:
         await db.refresh(instance, attribute_names=["state_data"])
         state = dict(instance.state_data or {})
-        already_recorded = bool(posted.document_id) and (
-            state.get("erp_reference") == posted.document_id
-            or invoice.erp_document_id == posted.document_id
-        )
+        # As :func:`_already_landed` reads a landed commit: the committed
+        # ``erp_reference`` names this bill (its id, or the number a
+        # number-only success adopts), never ``UNKNOWN``. Read at any status,
+        # so a landed push whose invoice moved on to payment does not have its
+        # own bill re-filed as an orphan and flagged.
+        already_recorded = (
+            bool(posted.document_id)
+            and (
+                state.get("erp_reference") == posted.document_id
+                or invoice.erp_document_id == posted.document_id
+            )
+        ) or _names_this_bill(state.get("erp_reference"), erp_ref)
         if not already_recorded:
             if posted.document_id:
                 state[ORPHAN_DOCUMENT_ID_KEY] = posted.document_id
@@ -1403,11 +1411,12 @@ async def _unwind_adopted_push(
         # ``_call_erp`` stamps a failure that names a bill (§409).
         state.update(_final_stamp(datetime.now(UTC)))
         changed = True
-    if posted.withdrawal is not None:
+    if posted.withdrawal is not None and confirmed_bill_id(state) == posted.withdrawal[0]:
         # The success refuted a person's confirmation of another bill, and
         # the rollback restored it: left standing beside the bill this push
         # posted, the next attempt would be handed both, and the trail would
-        # never say the confirmation went (§588).
+        # never say the confirmation went (§588). Only that confirmation: one
+        # a person made of yet another bill meanwhile was never refuted.
         state, withdrawal = take_confirmation(state, reason=posted.withdrawal[1])
         if withdrawal is not None:
             changed = True
@@ -1443,8 +1452,14 @@ async def _already_landed(
     if instance is not None:
         with db.no_autoflush:
             await db.refresh(instance, attribute_names=["state_data"])
-        return (instance.state_data or {}).get("erp_reference") == erp_ref
+        return _names_this_bill((instance.state_data or {}).get("erp_reference"), erp_ref)
     return bool(posted.document_id) and invoice.erp_document_id == posted.document_id
+
+
+def _names_this_bill(committed: object, erp_ref: str) -> bool:
+    """Does a committed ``erp_reference`` name this push's bill? Only a named
+    reference does: ``UNKNOWN`` says nothing of which bill (§815)."""
+    return bool(erp_ref) and erp_ref != "UNKNOWN" and committed == erp_ref
 
 
 #: Where a push that landed leaves the invoice, before anything after it.

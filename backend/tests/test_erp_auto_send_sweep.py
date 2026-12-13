@@ -2328,6 +2328,116 @@ def _commit_lands_then_raises_after(monkeypatch, name: str, when) -> None:
     monkeypatch.setattr(AsyncSession, "commit", _commit)
 
 
+async def test_a_landed_number_only_success_whose_invoice_moved_on_is_not_flagged(
+    realdb, monkeypatch
+):
+    """The commit of a number-only success landed and answered an error, and
+    the invoice moved on to payment before the unwind re-locked it. Off a
+    landed status the unwind records a lost claim's success, and that record
+    read only a bill id as already recorded: the invoice's own bill was filed
+    as an orphan number and a blocking exception opened on it. A committed
+    ``erp_reference`` naming this bill is this bill recorded (§815)."""
+    from sqlalchemy import update
+
+    from app.services import erp as erp_service
+
+    monkeypatch.setattr(erp_service, "BASE_DELAY_SECONDS", 0)
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", False)
+    adapter = _AdoptingAdapter(number_only=True)
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+    _commit_lands_then_raises_after(monkeypatch, "complete_workflow", lambda *a, **k: True)
+
+    async def _moved_on() -> None:
+        async with realdb.sessionmaker(TENANT)() as s:
+            await s.execute(
+                update(Invoice)
+                .where(Invoice.id == inv_id)
+                .values(status=InvoiceStatus.payment_scheduled)
+            )
+            await s.commit()
+
+    _claim_taken_after_the_unwind_s_rollback(monkeypatch, _moved_on)
+
+    await _push(realdb, inv_id)
+
+    assert adapter.calls == 1
+    assert await _status(realdb, inv_id) == InvoiceStatus.payment_scheduled
+    state = await _state(realdb, inv_id)
+    assert state["erp_reference"] == "BILL-42"
+    assert erp_service.ORPHAN_DOCUMENT_NUMBER_KEY not in state
+    assert state.get(erp_service.OUTCOME_UNKNOWN_KEY) is not True
+    assert await _open_exceptions(realdb, inv_id) == []
+    # The lost claim's audit row still names the reference.
+    [row] = await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim")
+    assert row.details["erp_reference"] == "BILL-42"
+
+
+async def test_an_unwound_success_leaves_a_confirmation_made_meanwhile_of_another_bill(
+    realdb, monkeypatch
+):
+    """The push's success withdrew a person's confirmation of CONFIRMED-1,
+    then a transition raised. Between the unwind's rollback and its re-lock a
+    person confirmed CONFIRMED-2. The re-applied withdrawal is CONFIRMED-1's
+    alone: CONFIRMED-2 was never refuted, so it stands and no withdrawal row
+    names it (§815, §588)."""
+    from app.services import erp as erp_service
+    from app.services.erp_bill_confirm import (
+        ACTION_INVOICE_ERP_BILL_CONFIRMATION_WITHDRAWN,
+        CONFIRMED_BILL_KEY,
+        confirmed_bill_id,
+    )
+
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", False)
+    adapter = _AdoptingAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    _raise_once_on_call(monkeypatch, "transition_invoice", 2)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(
+        realdb,
+        started_at=_ago(minutes=10),
+        state_data={
+            "erp_retries": erp_service.MAX_RETRIES - 1,
+            CONFIRMED_BILL_KEY: {"document_id": "CONFIRMED-1"},
+        },
+    )
+
+    async def _confirm_another() -> None:
+        async with realdb.sessionmaker(TENANT)() as s:
+            inst = (
+                await s.execute(
+                    select(WorkflowInstance).where(WorkflowInstance.invoice_id == inv_id)
+                )
+            ).scalar_one()
+            inst.state_data = {
+                **(inst.state_data or {}),
+                CONFIRMED_BILL_KEY: {"document_id": "CONFIRMED-2"},
+            }
+            await s.commit()
+
+    real = erp_service._still_own_push
+    checks = [0]
+
+    async def _wrapped(db, invoice, instance, owner):
+        # The unwind's claim check is the second (the success path's first).
+        checks[0] += 1
+        if checks[0] == 2:
+            await _confirm_another()
+        return await real(db, invoice, instance, owner)
+
+    monkeypatch.setattr(erp_service, "_still_own_push", _wrapped)
+
+    await _push(realdb, inv_id)
+
+    assert checks[0] >= 2
+    assert await _status(realdb, inv_id) == InvoiceStatus.failed
+    state = await _state(realdb, inv_id)
+    assert confirmed_bill_id(state) == "CONFIRMED-2"
+    assert state[erp_service.ORPHAN_DOCUMENT_ID_KEY] == "NS-BILL-1"
+    assert await _audit(realdb, inv_id, ACTION_INVOICE_ERP_BILL_CONFIRMATION_WITHDRAWN) == []
+
+
 async def test_an_unnamed_success_whose_commit_landed_is_still_flagged(realdb, monkeypatch):
     """The same landed commit, for a success that named no bill: its
     reference is ``UNKNOWN``, which says nothing of which bill, so a committed
