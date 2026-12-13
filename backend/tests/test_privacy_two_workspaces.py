@@ -845,6 +845,70 @@ async def test_account_erasure_needs_confirm_and_never_orphans_a_workspace(reald
         assert user.is_active is True and user.email == realdb.email("a")
 
 
+async def test_a_workspace_rejoined_between_the_check_and_the_lock_refuses_with_no_blockers(
+    realdb, bookkeeper, session_redis, monkeypatch
+):
+    """The blockers are read before the step-up and the account lock; a
+    membership that becomes active again in between (an invitation accepted
+    at the same moment) is caught under the lock by ``erase_user``. The
+    answer is the same 409 with an EMPTY ``blockers`` list (asking again
+    states what now holds it), and nothing is erased."""
+    from app.api import account_privacy
+
+    f = bookkeeper
+    uid = f["user_id"]
+    token_a = await _sign_in(realdb, "a", f)
+    token_b = await _sign_in(realdb, "b", f)
+    async with _client_with(realdb, "a", token_a) as c:
+        left = await c.post("/api/auth/memberships/leave", json={"step_up": {"password": PASSWORD}})
+    assert left.status_code == 204, left.text
+
+    real_step_up = account_privacy.require_account_step_up
+
+    async def step_up_then_rejoin(*args, **kwargs):
+        proofs = await real_step_up(*args, **kwargs)
+        # Past the blocker check, before the account lock: a is joined again
+        # (leaving deleted the old membership row).
+        async with realdb.control_sessionmaker()() as s:
+            await add_member(
+                s,
+                await s.get(User, uid),
+                organization_id=f["a"].org_id,
+                role_ids=[await _system_role(s, "ap_clerk")],
+            )
+            await s.commit()
+        return proofs
+
+    monkeypatch.setattr(account_privacy, "require_account_step_up", step_up_then_rejoin)
+    raced = await _erase_my_account(realdb, "b", token_b)
+    assert raced.status_code == 409, raced.text
+    detail = raced.json()["detail"]
+    assert detail["code"] == "account_erasure_blocked"
+    assert detail["params"]["blockers"] == []
+
+    # Nothing was erased, and the session that asked still works.
+    async with realdb.control_sessionmaker()() as s:
+        user = await s.get(User, uid)
+        assert (user.email, user.is_active) == (f["email"], True)
+        assert user.hashed_password == f["hashed"]
+        assert (
+            await s.execute(select(WebAuthnCredential).where(WebAuthnCredential.user_id == uid))
+        ).scalars().all() != []
+    async with realdb.sessionmaker("b")() as s:
+        assert await s.get(Notification, f["rows_b"]["notification"]) is not None
+        assert (await s.execute(select(DataSubjectRequest))).scalars().all() == []
+    async with _client_with(realdb, "b", token_b) as c:
+        assert (await c.get("/api/auth/me")).status_code == 200
+
+    # Asking again states what now holds the account, before any password.
+    monkeypatch.setattr(account_privacy, "require_account_step_up", real_step_up)
+    again = await _erase_my_account(realdb, "b", token_b, password=None)
+    assert again.status_code == 409, again.text
+    assert [(b["kind"], b["slug"]) for b in again.json()["detail"]["params"]["blockers"]] == [
+        ("workspace_member", f["a"].slug)
+    ]
+
+
 # ---------------------------------------------------------------------------
 # A former member: what a workspace still holds after someone left
 # ---------------------------------------------------------------------------
