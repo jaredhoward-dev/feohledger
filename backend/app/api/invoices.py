@@ -3143,8 +3143,9 @@ async def bulk_delete(
     # reported as skipped rather than silently dropped from the count.
     found = {inv.id for inv in invoices}
     skipped: list[str] = [str(i) for i in ids if i not in found]
-    # A live claim, an unfinished ERP reversal or a PEPPOL transmission skips
-    # the row, as the single delete refuses it (decisions §577, §580).
+    # A live claim, an unfinished ERP reversal, an unresolved payment-blocking
+    # exception or a PEPPOL transmission skips the row, as the single delete
+    # refuses it (decisions §577, §580, §810).
     refused = await _delete_refusals(db, found)
     for inv in invoices:
         if inv.status in IMMUTABLE_STATUSES or inv.id in refused:
