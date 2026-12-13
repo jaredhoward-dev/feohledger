@@ -810,6 +810,77 @@ async def test_the_account_is_erased_only_once_the_person_has_left_every_other_w
         assert fact not in json.dumps(row.details)
 
 
+async def test_both_self_service_routes_ask_for_the_second_factor_when_one_is_enrolled(
+    realdb, bookkeeper, session_redis, monkeypatch
+):
+    """The suite runs with MFA off, where the account's step-up is its
+    password alone. With MFA on and a TOTP factor enrolled, the person's own
+    export and their own account erasure each ask for the password AND the
+    second factor, refuse the password alone, and record both proofs."""
+    import pyotp
+
+    from app.api import auth as auth_api
+    from tests.sealed_fakes import sealed_user_seed
+
+    f = bookkeeper
+    uid = f["user_id"]
+    token_a = await _sign_in(realdb, "a", f)
+    # Leave a (MFA still off) so the erasure has nothing else holding it.
+    async with _client_with(realdb, "a", token_a) as c:
+        left = await c.post("/api/auth/memberships/leave", json={"step_up": {"password": PASSWORD}})
+    assert left.status_code == 204, left.text
+
+    monkeypatch.setattr(auth_api.settings, "mfa_enabled", True)
+    monkeypatch.setattr(auth_api.settings, "environment", "development")
+    secret = pyotp.random_base32()
+    async with realdb.control_sessionmaker()() as s:
+        user = await s.get(User, uid)
+        user.mfa_enabled, user.mfa_secret = True, sealed_user_seed(uid, secret)
+        await s.commit()
+    totp = pyotp.TOTP(secret)
+    # With a second factor enrolled, only a session that signed in with it is
+    # the account's own proof (decisions §768): recorded as the sign-in does.
+    from app.api.deps import create_access_token_with_jti
+    from app.services.session_management import register_session
+
+    method = "password+mfa:totp"
+    token_b, jti = create_access_token_with_jti(
+        uid, f["b"].org_id, membership_id=f["membership_b"], method=method
+    )
+    await register_session(uid, jti, method=method, organization_id=f["b"].org_id)
+
+    async def post(route: str, step_up: dict):
+        body = {"step_up": step_up} | ({"confirm": True} if route.endswith("erasure") else {})
+        async with _client_with(realdb, "b", token_b) as c:
+            return await c.post(route, json=body)
+
+    # A code is single use: each route gets its own, the current step's and
+    # the next one's (both inside the verifier's one-step window).
+    for step, (route, action) in enumerate(
+        (
+            ("/api/auth/account/export", "auth.account.exported"),
+            ("/api/auth/account/erasure", "privacy.erasure"),
+        )
+    ):
+        password_only = await post(route, {"password": PASSWORD})
+        assert password_only.status_code == 403, (route, password_only.text)
+        detail = password_only.json()["detail"]
+        assert detail["code"] == "account_step_up_required", route
+        assert detail["needs"] == ["password", "second_factor"], route
+        assert await _audit_rows(realdb, "b", action, actor_id=uid) == [], route
+
+        code = totp.at(datetime.now(UTC), counter_offset=step)
+        both = await post(route, {"password": PASSWORD, "code": code})
+        assert both.status_code == 200, (route, both.text)
+        (row,) = await _audit_rows(realdb, "b", action, actor_id=uid)
+        assert row.details["step_up"] == ["password", "totp"], route
+
+    async with realdb.control_sessionmaker()() as s:
+        user = await s.get(User, uid)
+        assert user.email == f"erased+{uid}@redacted.invalid"
+        assert (user.mfa_enabled, user.mfa_secret) == (False, None)
+
+
 async def test_account_erasure_needs_confirm_and_never_orphans_a_workspace(realdb, session_redis):
     """The seeded admin of a is its last admin (and may be its owner): their
     own request is refused with what holds the account, and nothing changes."""
@@ -991,6 +1062,54 @@ async def test_a_workspace_exports_and_erases_what_it_still_holds_of_someone_who
         assert (user.email, user.full_name) == (f["email"], "Bea Bookkeeper")
     async with realdb.sessionmaker("b")() as s:
         assert await s.get(Notification, f["rows_b"]["notification"]) is not None
+
+
+async def test_a_workspace_that_ended_the_membership_erases_after_the_account_was_deleted(
+    realdb, bookkeeper, session_redis
+):
+    """a ENDED the person's membership (the row stays); the person then
+    deleted their account from b, which an ended membership does not block.
+    a's erasure afterwards, by the account id its trail names, still reaches
+    a's records of them: it completes, and once only."""
+    f = bookkeeper
+    uid = f["user_id"]
+    async with realdb.client(key="a", role="admin") as c:
+        ended = await c.patch(f"/api/admin/users/{uid}", json={"is_active": False})
+    assert ended.status_code == 200, ended.text
+
+    token_b = await _sign_in(realdb, "b", f)
+    deleted = await _erase_my_account(realdb, "b", token_b)
+    assert deleted.status_code == 200, deleted.text
+    async with realdb.control_sessionmaker()() as s:
+        assert (await s.get(User, uid)).email == f"erased+{uid}@redacted.invalid"
+        kept = await s.get(Membership, f["membership_a"])
+        assert kept is not None and kept.is_active is False
+    # a's records of the person are a's own to erase: still there.
+    async with realdb.sessionmaker("a")() as s:
+        assert await s.get(Notification, f["rows_a"]["notification"]) is not None
+
+    async with realdb.client(key="a", role="admin") as c:
+        erased = await c.post(
+            "/api/privacy/erasure",
+            json={"subject_type": "user", "identifier": str(uid), "confirm": True},
+        )
+        assert erased.status_code == 200, erased.text
+        assert erased.json()["status"] == "completed"
+        assert erased.json()["record_counts"]["notifications_deleted"] == 1
+        again = await c.post(
+            "/api/privacy/erasure",
+            json={"subject_type": "user", "identifier": str(uid), "confirm": True},
+        )
+        assert again.status_code == 200 and again.json()["status"] == "noop", again.text
+
+    async with realdb.sessionmaker("a")() as s:
+        assert await s.get(Notification, f["rows_a"]["notification"]) is None
+        msg = await s.get(SupplierChatMessage, f["rows_a"]["message"])
+        assert (msg.author_name, msg.body) == (None, "ACME chat line")
+        assert (await s.get(AuditLog, f["rows_a"]["audit"])).actor_id == uid
+        assert (await s.get(Invoice, f["rows_a"]["invoice"])).amount == Decimal("4200.50")
+        requests = (await s.execute(select(DataSubjectRequest))).scalars().all()
+        assert sorted(r.status for r in requests) == ["completed", "noop"]
 
 
 # ---------------------------------------------------------------------------
