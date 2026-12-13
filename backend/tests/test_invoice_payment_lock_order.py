@@ -253,6 +253,7 @@ def test_the_invoice_paths_take_their_locks_through_the_one_order():
         payments.record_run_paid_outside,
         payments.export_run_nacha,
         payments.verify_run_nacha,
+        payments.retry_failed_payments,
     ):
         src = inspect.getsource(fn)
         helper = src.index("_lock_run_payments_then_invoices(")

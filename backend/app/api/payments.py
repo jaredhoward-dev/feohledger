@@ -4002,14 +4002,17 @@ def _refuse_future_paid_on(paid_on) -> None:
 EXTERNAL_PAYMENT_PAID_ON_FUTURE = "external_payment_paid_on_future"
 
 
-async def _lock_run_payments_then_invoices(db: AsyncSession, invoice_ids: set[uuid.UUID]) -> None:
+async def _lock_run_payments_then_invoices(
+    db: AsyncSession, invoice_ids: set[uuid.UUID]
+) -> list[Invoice]:
     """A run route's locks after its run row: every payment of the run's
     invoices (terminal ones too: the card webhook's late clearing locks a voided
-    payment, then its invoice), then the invoices in ID order (§803)."""
+    payment, then its invoice), then the invoices in ID order (§803). Returns
+    the invoices, current under their locks."""
     if not invoice_ids:
-        return
+        return []
     ids = sorted(invoice_ids)
-    await lock_payments_then_invoices(
+    return await lock_payments_then_invoices(
         db, select(Invoice).where(Invoice.id.in_(ids)), ids, live_only=False
     )
 
@@ -6870,11 +6873,16 @@ async def retry_failed_payments(
     vendor_refused_ids: set[uuid.UUID] = set()
     voiding_ids: set[uuid.UUID] = set()
     if invoice_ids:
+        # Every skip reason below is decided under the invoices' locks, taken
+        # after the run's and the invoices' payments, the order every run route
+        # and the void, dispatch and card webhook share (run, payments,
+        # invoices; §803, §813). Read unlocked, a card minted, a blocker raised
+        # or a payment booked between the read and the booking slipped past
+        # this gate, caught only by dispatch's own checks and
+        # `uq_payments_one_live_per_invoice`. A payment booked on every pass is
+        # the coded 409 `payment_lock_contended`: nothing booked, safe to retry.
         invoices = {
-            inv.id: inv
-            for inv in (await db.execute(select(Invoice).where(Invoice.id.in_(invoice_ids))))
-            .scalars()
-            .all()
+            inv.id: inv for inv in await _lock_run_payments_then_invoices(db, set(invoice_ids))
         }
         payable_ids = {
             iid for iid, inv in invoices.items() if inv.status.value in PAYABLE_INVOICE_STATUSES

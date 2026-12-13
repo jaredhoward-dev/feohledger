@@ -1365,6 +1365,112 @@ async def test_a_legacy_quickbooks_row_the_bill_cannot_confirm_is_held_for_a_per
         assert await blocking_exception_types(s, [inv_id]) == {inv_id: "payment_reconciliation"}
 
 
+async def _clear_flag_directly(realdb, flag_id) -> None:
+    """The blocker cleared with no request, so the re-attempt below runs in a
+    transaction that holds nothing of the decision's."""
+    async with realdb.sessionmaker("a")() as s:
+        (await s.get(APException, flag_id)).status = "resolved"
+        await s.commit()
+
+
+async def _re_attempt(realdb, inv_id) -> bool:
+    async with realdb.sessionmaker("a")() as s:
+        recorded = await erp_status_sync.retry_erp_reported_payments(
+            s, invoice_id=inv_id, organization_id=realdb.info("a").org_id
+        )
+        await s.commit()
+    return recorded
+
+
+async def test_the_re_attempt_reads_the_bill_before_it_locks_anything(realdb, monkeypatch):
+    """§813: the ERP round trip happens before the re-attempt locks the
+    invoice's payments and the invoice. While QuickBooks is being read,
+    another transaction can lock the invoice at once (NOWAIT): the re-attempt
+    holds no lock on it across the ERP's latency."""
+    from sqlalchemy.exc import DBAPIError
+
+    inv_id, corr, flag_id, _row_id = await _legacy_qbo_row(realdb, monkeypatch, blocking=False)
+    await _clear_flag_directly(realdb, flag_id)
+    report = await _qbo_report(corr, "250.00", [_qbo_cash("901", "250.00")])
+    free_during_read: list[bool] = []
+
+    async def _read(_bill_id):
+        async with realdb.sessionmaker("a")() as probe:
+            try:
+                await probe.execute(
+                    select(Invoice.id).where(Invoice.id == inv_id).with_for_update(nowait=True)
+                )
+                free_during_read.append(True)
+            except DBAPIError:
+                free_during_read.append(False)
+            finally:
+                await probe.rollback()
+        return report
+
+    from app.services.erp_adapters.quickbooks_online import QuickBooksOnlineAdapter
+
+    with patch.object(QuickBooksOnlineAdapter, "bill_report", new=AsyncMock(side_effect=_read)):
+        assert await _re_attempt(realdb, inv_id) is True
+
+    assert free_during_read == [True]
+    [booked] = await _payments(realdb, inv_id)
+    assert booked.amount == Decimal("250.00") and booked.status == "completed"
+
+
+@pytest.mark.parametrize("change", ["bill_reposted", "row_refreshed"])
+async def test_the_re_attempt_refuses_when_the_row_or_bill_moved_during_the_read(
+    realdb, monkeypatch, change
+):
+    """§813: what was read back counts only for the row and the bill it was
+    read for. A change committed while QuickBooks was being read (the invoice
+    now names another bill, or the kept row was refreshed with other facts) is
+    seen under the locks: nothing is booked, and the row points at the
+    one-click record, which reads the bill again."""
+    inv_id, corr, flag_id, row_id = await _legacy_qbo_row(realdb, monkeypatch, blocking=False)
+    await _clear_flag_directly(realdb, flag_id)
+    report = await _qbo_report(corr, "250.00", [_qbo_cash("901", "250.00")])
+
+    async def _read(_bill_id):
+        async with realdb.sessionmaker("a")() as other:
+            if change == "bill_reposted":
+                instance = (
+                    await other.execute(
+                        select(WorkflowInstance).where(WorkflowInstance.invoice_id == inv_id)
+                    )
+                ).scalar_one()
+                instance.state_data = {**(instance.state_data or {}), "erp_reference": "777"}
+            else:
+                row = await other.get(APException, row_id)
+                row.erp_report = {**(row.erp_report or {}), "paid_on": utc_today().isoformat()}
+            await other.commit()
+        return report
+
+    from app.services.erp_adapters.quickbooks_online import QuickBooksOnlineAdapter
+
+    with patch.object(QuickBooksOnlineAdapter, "bill_report", new=AsyncMock(side_effect=_read)):
+        assert await _re_attempt(realdb, inv_id) is False
+
+    assert await _payments(realdb, inv_id) == []
+    assert (await _invoice(realdb, inv_id)).status == InvoiceStatus.posted_in_erp
+    async with realdb.sessionmaker("a")() as s:
+        row = await s.get(APException, row_id)
+    assert row.status == "open" and row.exception_type == "erp_reconciliation"
+    assert row.erp_report.get("retry_failed_at")
+    assert row.description_code == "exception.erp_paid_retry_failed"
+
+
+def test_the_re_attempt_reads_the_erp_only_ahead_of_its_locks():
+    """Static guard (§813): inside the re-attempt, the read back is called
+    only by the read-ahead, which runs before `lock_payments_then_invoices`."""
+    import inspect
+
+    src = inspect.getsource(erp_status_sync.retry_erp_reported_payments)
+    assert "read_back_unstated_figure(" not in src
+    assert src.index("_read_unstated_figure_ahead(") < src.index("lock_payments_then_invoices(")
+    ahead = inspect.getsource(erp_status_sync._read_unstated_figure_ahead)
+    assert "lock_payments_then_invoices" not in ahead and "with_for_update" not in ahead
+
+
 async def test_the_one_click_on_a_legacy_quickbooks_row_books_only_the_bills_figure(
     realdb, monkeypatch
 ):

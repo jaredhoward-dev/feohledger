@@ -1022,3 +1022,104 @@ async def test_retry_skips_an_invoice_whose_card_a_voided_payment_left_open(real
     assert r.json()["skip_reasons"] == ["card_left_by_closed_payment"]
     async with mk() as s:
         assert len(await _payments_for_invoice_in_session(s, invoice_id)) == 2
+
+
+async def test_retry_decides_its_skips_under_the_invoice_lock(realdb):
+    """`/retry-failed` locks run, then the invoices' payments, then the
+    invoices, and only then reads its skip reasons (§803, §813). A void that
+    holds the invoice while it leaves a live card on a voided payment makes the
+    retry queue on the invoice (observed in `pg_locks`, never a sleep); once
+    that commits, the retry judges what it left and skips the invoice as
+    `card_left_by_closed_payment`, booking nothing. Read unlocked, the card was
+    not yet visible and an attempt row was booked for dispatch to refuse."""
+    import asyncio
+
+    from app.models.virtual_card import VirtualCard
+    from tests.test_card_lock_order import _await_lock_wait
+
+    org_id = realdb.info(TENANT).org_id
+    mk = realdb.sessionmaker(TENANT)
+    run_id, (payment_id,) = await _seed_run(
+        mk,
+        org_id,
+        run_status="failed",
+        payments=[("RETRY-UNDER-LOCK-1", "failed", "card_linked_to_other_payment")],
+    )
+    async with mk() as s:
+        failed = await s.get(Payment, uuid.UUID(payment_id))
+        failed.method = "virtual_card"
+        invoice_id = failed.invoice_id
+        await s.commit()
+
+    async def _retry():
+        with _ambient_patches():
+            async with realdb.client(key=TENANT, role="admin") as c:
+                return await c.post(f"/api/payments/runs/{run_id}/retry-failed")
+
+    async with mk() as holder:
+        await holder.execute(select(Invoice.id).where(Invoice.id == invoice_id).with_for_update())
+        voided = Payment(
+            invoice_id=invoice_id,
+            amount=Decimal("100.00"),
+            method="virtual_card",
+            status="voided",
+            correlation_id=uuid.uuid4(),
+        )
+        holder.add(voided)
+        await holder.flush()
+        holder.add(
+            VirtualCard(
+                organization_id=org_id,
+                invoice_id=invoice_id,
+                payment_id=voided.id,
+                card_provider="mock",
+                provider_card_id=f"mock_{uuid.uuid4().hex[:12]}",
+                last_four="4242",
+                amount_limit=Decimal("100.00"),
+                currency="USD",
+                status="created",
+            )
+        )
+        await holder.flush()
+
+        task = asyncio.create_task(_retry())
+        try:
+            waiting = await _await_lock_wait(mk)
+            assert waiting is not None, "the retry never queued on the invoice"
+            assert "invoices" in waiting, waiting
+            assert not task.done()
+            await holder.commit()
+        except BaseException:
+            task.cancel()
+            raise
+
+    r = await asyncio.wait_for(task, timeout=30)
+    assert r.status_code == 200, r.text
+    assert r.json()["payments_retried"] == 0, r.json()
+    assert r.json()["skip_reasons"] == ["card_left_by_closed_payment"], r.json()
+    async with mk() as s:
+        assert len(await _payments_for_invoice_in_session(s, invoice_id)) == 2
+
+
+async def test_retry_failed_takes_run_then_payments_then_invoices_before_its_gates():
+    """Static guard (§813): the run row first, then the invoices' payments and
+    the invoices through the run routes' helper, and every skip-reason read
+    after it."""
+    import inspect
+
+    from app.api import payments
+
+    src = inspect.getsource(payments.retry_failed_payments)
+    helper = src.index("_lock_run_payments_then_invoices(")
+    assert src.index("_get_scoped_run(") < helper
+    for gate in (
+        "blocked_invoice_ids(",
+        "erp_void_pending_invoice_ids(",
+        "inactive_vendor_statuses(",
+        "applied_credit_conflicts(",
+        "card_claimed_invoice_ids(",
+        "card_left_by_closed_payment_invoice_ids(",
+        "LIVE_PAYMENT_TERMINAL_STATUSES",
+    ):
+        assert helper < src.index(gate), gate
+    assert "select(Invoice).where(Invoice.id.in_(invoice_ids))" not in src
