@@ -1398,3 +1398,167 @@ async def test_a_bill_posted_for_an_invoice_deleted_meanwhile_is_still_on_the_tr
     assert row.details["erp_reference"] == "NS-BILL-1"
     assert row.details["invoice_deleted"] is True
     assert any("NS-BILL-1" in r.getMessage() for r in caplog.records)
+
+
+class _GatedFailingAdapter:
+    """An ERP adapter whose first ``post_invoice`` waits on ``release`` and
+    then fails with ``result``; any later call is counted and fails the same."""
+
+    def __init__(self, result) -> None:
+        import asyncio
+
+        self.calls = 0
+        self.result = result
+        self.entered = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def post_invoice(self, payload):
+        self.calls += 1
+        if self.calls == 1:
+            self.entered.set()
+            await self.release.wait()
+        return self.result
+
+
+async def _take_claim(realdb, inv_id, owner: str, **extra) -> None:
+    from app.services import erp as erp_service
+
+    async with realdb.sessionmaker(TENANT)() as s:
+        inst = (
+            await s.execute(select(WorkflowInstance).where(WorkflowInstance.invoice_id == inv_id))
+        ).scalar_one()
+        inst.state_data = {**(inst.state_data or {}), erp_service.PUSH_OWNER_KEY: owner, **extra}
+        await s.commit()
+
+
+@pytest.mark.parametrize("retryable", [True, False])
+async def test_a_failure_after_the_claim_was_taken_writes_only_its_bill(
+    realdb, monkeypatch, retryable
+):
+    """Another job takes the claim while this one is inside the adapter, and
+    the adapter then fails, retryably or finally, naming a bill it left. The
+    failure was written from the job's memory: its counter and error over the
+    other job's state (its claim included), and a final one moved the invoice
+    to `failed` under the other job. Now nothing of the failure is written but
+    the bill, merged in as the orphan; no transition, and no further attempt
+    (§812, amended again in review)."""
+    import asyncio
+
+    from app.services import erp as erp_service
+    from app.services.erp_adapters.base import ErpPostResult
+
+    monkeypatch.setattr(erp_service, "BASE_DELAY_SECONDS", 0)
+    adapter = _GatedFailingAdapter(
+        ErpPostResult(
+            success=False,
+            retryable=retryable,
+            message="ERP post failed",
+            erp_document_id="NS-ORPHAN-1",
+            erp_document_is_own=True,
+        )
+    )
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    job = asyncio.create_task(_push(realdb, inv_id))
+    await asyncio.wait_for(adapter.entered.wait(), timeout=15)
+    await _take_claim(realdb, inv_id, "job-b", other_writer_key="kept")
+    adapter.release.set()
+    await asyncio.wait_for(job, timeout=15)
+
+    assert adapter.calls == 1
+    assert await _status(realdb, inv_id) == InvoiceStatus.sending_to_erp
+    assert await _audit(realdb, inv_id, "invoice.erp_failed") == []
+    state = await _state(realdb, inv_id)
+    assert state[erp_service.PUSH_OWNER_KEY] == "job-b"
+    assert state["other_writer_key"] == "kept"
+    assert "last_error" not in state
+    assert state.get("erp_retries", 0) == 0
+    assert state[erp_service.ORPHAN_DOCUMENT_ID_KEY] == "NS-ORPHAN-1"
+    assert state[erp_service.ORPHAN_DOCUMENT_OWN_KEY] is True
+    assert erp_service.possibly_posted(state)
+
+
+async def test_a_failure_before_the_attempt_is_committed_still_fails_the_push(realdb):
+    """A refusal before ``_call_erp``'s pre-call commit (a due date before the
+    invoice date) still holds the gate's lock and an uncommitted claim; it is
+    the job's own failure and lands at `failed` as before (§812)."""
+    from datetime import date
+
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+    async with realdb.sessionmaker(TENANT)() as s:
+        inv = await s.get(Invoice, inv_id)
+        inv.invoice_date = date(2026, 6, 10)
+        inv.due_date = date(2026, 6, 1)
+        await s.commit()
+
+    await _push(realdb, inv_id)
+
+    assert await _status(realdb, inv_id) == InvoiceStatus.failed
+    [row] = await _audit(realdb, inv_id, "invoice.erp_failed")
+    assert row.details["refusal"]["code"] == "invoice_due_before_date"
+
+
+async def test_a_lost_claim_on_a_success_writes_no_confirmation_withdrawal(realdb, monkeypatch):
+    """A person confirmed another bill as this invoice's; the push posts a
+    different one, which withdraws the confirmation, but the claim was taken
+    meanwhile. The held state that dropped the confirmation is discarded, and
+    so is its withdrawal row: the confirmation still stands (§812, §588)."""
+    import asyncio
+
+    from app.services import erp as erp_service
+    from app.services.erp_bill_confirm import (
+        ACTION_INVOICE_ERP_BILL_CONFIRMATION_WITHDRAWN,
+        CONFIRMED_BILL_KEY,
+        confirmed_bill_id,
+    )
+
+    adapter = _GatedAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(
+        realdb,
+        started_at=_ago(minutes=10),
+        state_data={CONFIRMED_BILL_KEY: {"document_id": "CONFIRMED-1"}},
+    )
+
+    job = asyncio.create_task(_push(realdb, inv_id))
+    await asyncio.wait_for(adapter.entered.wait(), timeout=15)
+    await _take_claim(realdb, inv_id, "job-b")
+    adapter.release.set()
+    await asyncio.wait_for(job, timeout=15)
+
+    assert await _audit(realdb, inv_id, ACTION_INVOICE_ERP_BILL_CONFIRMATION_WITHDRAWN) == []
+    assert len(await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim")) == 1
+    state = await _state(realdb, inv_id)
+    assert confirmed_bill_id(state) == "CONFIRMED-1"
+    assert state[erp_service.PUSH_OWNER_KEY] == "job-b"
+
+
+async def test_a_success_that_keeps_its_claim_writes_the_withdrawal(realdb, monkeypatch):
+    """The same success with the claim still the job's: the held state is
+    applied, and its withdrawal row with it (§588)."""
+    from app.services import erp as erp_service
+    from app.services.erp_bill_confirm import (
+        ACTION_INVOICE_ERP_BILL_CONFIRMATION_WITHDRAWN,
+        CONFIRMED_BILL_KEY,
+        confirmed_bill_id,
+    )
+
+    adapter = _GatedAdapter()
+    adapter.release.set()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(
+        realdb,
+        started_at=_ago(minutes=10),
+        state_data={CONFIRMED_BILL_KEY: {"document_id": "CONFIRMED-1"}},
+    )
+
+    await _push(realdb, inv_id)
+
+    [row] = await _audit(realdb, inv_id, ACTION_INVOICE_ERP_BILL_CONFIRMATION_WITHDRAWN)
+    assert row.details["erp_document_id"] == "CONFIRMED-1"
+    assert confirmed_bill_id(await _state(realdb, inv_id)) is None
