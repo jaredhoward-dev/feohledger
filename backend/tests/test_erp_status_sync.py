@@ -1725,6 +1725,53 @@ def test_the_erp_is_read_only_after_the_decision_and_ahead_of_any_lock():
     assert read_back.index("_end_read_transaction(db)") < read_back.index("_read_bill(")
 
 
+@pytest.mark.parametrize("reader", ["one_click", "held"])
+@pytest.mark.parametrize("work", ["dirty", "flushed", "post_commit_job", "savepoint"])
+async def test_the_figure_readers_refuse_a_session_that_has_written(
+    realdb, monkeypatch, reader, work
+):
+    """§816: the read-back ends its caller's transaction with a COMMIT before
+    it calls out, so a session holding a write (pending, or already flushed),
+    a queued post-commit job or an open savepoint is refused before the
+    reader's first query: nothing is committed behind the caller's back, no
+    job fires early, and the ERP is never read."""
+    from app.services.post_commit import enqueue_post_commit
+
+    inv_id, _, _, row_id = await _legacy_qbo_row(realdb, monkeypatch, blocking=True)
+    async with realdb.control_sessionmaker()() as ctrl:
+        org = await ctrl.get(Organization, realdb.info("a").org_id)
+    ran: list[bool] = []
+
+    async def _job() -> None:
+        ran.append(True)
+
+    patcher, read = _bill_reads(RuntimeError("must not be read"))
+    async with realdb.sessionmaker("a")() as s:
+        row = await s.get(APException, row_id)
+        if work in ("dirty", "flushed"):
+            row.description = "tampered"
+            if work == "flushed":
+                await s.flush()
+        elif work == "post_commit_job":
+            enqueue_post_commit(s, _job, name="test-job")
+        nested = await s.begin_nested() if work == "savepoint" else None
+        with patcher, pytest.raises(RuntimeError, match="ERP figure read-back reached with"):
+            if reader == "one_click":
+                await erp_status_sync.read_kept_figure_ahead(s, row, org=org)
+            else:
+                await erp_status_sync._read_held_figure_ahead(s, invoice_id=inv_id, org=org)
+        assert s.in_transaction()
+        if nested is not None:
+            await nested.rollback()
+        await s.rollback()
+    await drain_post_commit()
+    read.assert_not_awaited()
+    assert ran == []
+    async with realdb.sessionmaker("a")() as s:
+        stored = await s.get(APException, row_id)
+    assert stored.description == "QuickBooks Online reports this bill paid"
+
+
 @pytest.mark.parametrize("change", [None, "bill_reposted"])
 async def test_the_one_click_reads_the_bill_before_it_locks(realdb, monkeypatch, change):
     """§816: the one-click reads the bill before it locks the invoice's
