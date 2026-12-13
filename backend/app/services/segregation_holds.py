@@ -209,11 +209,16 @@ class _Tally:
     def __init__(self, user_ids: Iterable[uuid.UUID]) -> None:
         self.ids: dict[str, uuid.UUID] = {str(u): u for u in user_ids}
         self.counts: dict[uuid.UUID, Counter[str]] = {u: Counter() for u in self.ids.values()}
+        #: The invoices counted as :data:`KIND_OPEN_INVOICES`, per person: the
+        #: set ``GET /api/invoices?held_by=`` lists (:func:`open_invoice_ids`).
+        self.invoices: dict[uuid.UUID, set[uuid.UUID]] = {u: set() for u in self.ids.values()}
 
-    def add(self, user_id: object, kind: str) -> None:
+    def add(self, user_id: object, kind: str, *, invoice_id: uuid.UUID | None = None) -> None:
         person = self.ids.get(str(user_id))
         if person is not None:
             self.counts[person][kind] += 1
+            if invoice_id is not None:
+                self.invoices[person].add(invoice_id)
 
     def result(self) -> dict[uuid.UUID, dict[str, int]]:
         return {
@@ -295,7 +300,7 @@ async def _invoices(session: AsyncSession, tally: _Tally) -> set[uuid.UUID]:
                 implicated_actors(inv) | approver_ids(inv, instance) | deciders.get(inv.id, set())
             )
             for person in wanted & shaped:
-                tally.add(person, KIND_OPEN_INVOICES)
+                tally.add(person, KIND_OPEN_INVOICES, invoice_id=inv.id)
             for person in (wanted & (receivers[inv.id] | inspectors[inv.id])) - shaped:
                 tally.add(person, KIND_OPEN_RECEIVING)
 
@@ -713,6 +718,18 @@ async def open_records(
 async def open_records_for(db_name: str, user_id: uuid.UUID) -> dict[str, int]:
     """:func:`open_records` for one person."""
     return (await open_records(db_name, [user_id]))[user_id]
+
+
+async def open_invoice_ids(db_name: str, user_id: uuid.UUID) -> set[uuid.UUID]:
+    """The invoices :func:`open_records` counts as :data:`KIND_OPEN_INVOICES`
+    for ``user_id`` in the workspace whose database is ``db_name``: the same
+    pass, so the list a refusal links to is exactly the records it counted
+    (``docs/decisions.md`` §819). Only that workspace's database is read."""
+    tally = _Tally([user_id])
+    factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
+    async with factory() as session:
+        await _invoices(session, tally)
+    return tally.invoices[user_id]
 
 
 class HeldByOpenRecords(Exception):

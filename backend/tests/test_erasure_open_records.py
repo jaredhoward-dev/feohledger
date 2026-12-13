@@ -406,6 +406,61 @@ async def test_a_delete_goes_through_once_the_invoice_is_done(realdb, pat):
 
 
 # ---------------------------------------------------------------------------
+# "Show these": the list a refusal links to is the records it counted (§819)
+# ---------------------------------------------------------------------------
+
+
+async def test_the_invoice_list_held_by_a_person_is_exactly_the_invoices_their_removal_counts(
+    realdb, pat
+):
+    uid = pat["user_id"]
+    held = {
+        await _invoice(realdb, uploaded_by_id=uid),
+        await _invoice(realdb, uploaded_by_id=uid, status=InvoiceStatus.rejected),
+        await _invoice(realdb, segregation_actor_ids=[str(uid)]),
+    }
+    # Settled, or nothing to do with them: not listed.
+    await _invoice(realdb, uploaded_by_id=uid, status=InvoiceStatus.done)
+    await _invoice(realdb, uploaded_by_id=uuid.uuid4())
+    # The same id on another workspace's invoice is that workspace's business.
+    async with realdb.sessionmaker("b")() as s:
+        s.add(
+            Invoice(
+                invoice_number=f"INV-{uuid.uuid4().hex[:8]}",
+                vendor_name="Harbour Freight Lines",
+                amount=AMOUNT,
+                currency="USD",
+                status=InvoiceStatus.ready_for_review,
+                organization_id=realdb.info("b").org_id,
+                entity_id=await _entity(s),
+                uploaded_by_id=uid,
+            )
+        )
+        await s.commit()
+
+    assert (await _holds(realdb, uid))["open_invoices"] == len(held)
+    assert await segregation_holds.open_invoice_ids(realdb.info("a").db_name, uid) == held
+    async with realdb.client(key="a", role="admin") as c:
+        listed = await c.get("/api/invoices", params={"held_by": str(uid), "page_size": 100})
+        counts = await c.get("/api/invoices/counts", params={"held_by": str(uid)})
+        ids = await c.get("/api/invoices/ids", params={"held_by": str(uid)})
+        refused = await c.delete(f"/api/admin/users/{uid}")
+    assert listed.status_code == 200, listed.text
+    assert {uuid.UUID(i["id"]) for i in listed.json()["items"]} == held
+    assert listed.json()["total"] == len(held)
+    assert counts.json()["total"] == len(held)
+    assert {uuid.UUID(i) for i in ids.json()["ids"]} == held
+    assert refused.json()["detail"]["params"]["holds"]["open_invoices"] == len(held)
+
+    # Who an invoice rests on is the removal's question: only whoever may
+    # remove people can ask it.
+    async with realdb.client(key="a", role="ap_manager") as c:
+        for route in ("/api/invoices", "/api/invoices/counts", "/api/invoices/ids"):
+            answer = await c.get(route, params={"held_by": str(uid)})
+            assert answer.status_code == 403, (route, answer.text)
+
+
+# ---------------------------------------------------------------------------
 # A shared member and a sole member are answered alike
 # ---------------------------------------------------------------------------
 

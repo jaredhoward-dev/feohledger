@@ -24,6 +24,7 @@ from app.api.deps import (
     ROLE_CFO,
     get_current_user,
     get_org_id,
+    holds_any_permission,
     require_roles,
 )
 from app.api.file_proxy import serve_owned_file
@@ -55,8 +56,13 @@ from app.api.pagination import (
     PaginationParams,
     pagination_params,
 )
-from app.api.permissions import PERM_INVOICE_APPROVE, effective_permissions
-from app.api.refusals import coded_refusal, invoice_currency, refuse_due_before_invoice_date
+from app.api.permissions import PERM_INVOICE_APPROVE, PERM_USER_MANAGE, effective_permissions
+from app.api.refusals import (
+    coded_refusal,
+    invoice_currency,
+    refuse_due_before_invoice_date,
+    role_not_permitted,
+)
 from app.api.sorting import SortParams, resolve_order_by, sort_params
 from app.database import get_control_db
 from app.models.agent_decision import AgentDecision
@@ -376,6 +382,36 @@ async def _awaiting_ids(
     return queue.ids if queue is not None else None
 
 
+async def _held_by_ids(
+    held_by: uuid.UUID | None, user: User, org: Organization
+) -> set[uuid.UUID] | None:
+    """``?held_by=<user id>``: the open invoices that hold that person's
+    delete or erasure (``segregation_holds.open_invoice_ids``, the same pass
+    that counts them), or ``None`` when the caller did not ask.
+
+    The "show these" link of a refused removal (``docs/decisions.md`` §819),
+    so it is answered to whoever may remove people (``user.manage``) and to
+    no one else: who an invoice rests on is the removal's question, not the
+    list's. Only this workspace's database is read, so an id from another
+    workspace lists nothing."""
+    if held_by is None:
+        return None
+    if not holds_any_permission(user, (PERM_USER_MANAGE,)):
+        raise HTTPException(status_code=403, detail=role_not_permitted())
+    from app.services.segregation_holds import open_invoice_ids
+
+    return await open_invoice_ids(org.db_name, held_by)
+
+
+def _narrowed(only_ids: list[uuid.UUID] | None, held: set[uuid.UUID] | None):
+    """Both resolved sets at once: ``None`` when neither was asked for."""
+    if held is None:
+        return only_ids
+    if only_ids is None:
+        return sorted(held)
+    return [i for i in only_ids if i in held]
+
+
 #: What ``GET /api/invoices?include=`` may name.
 _LIST_INCLUDES = frozenset({"review_actions"})
 
@@ -397,6 +433,7 @@ async def list_invoices(
     vendor_id: uuid.UUID | None = None,
     overdue: bool = False,
     awaiting_my_decision: bool = False,
+    held_by: uuid.UUID | None = None,
     include: str | None = None,
     sort: SortParams = Depends(sort_params),
     db: AsyncSession = Depends(get_tenant_db),
@@ -420,7 +457,9 @@ async def list_invoices(
             detail=f"Unknown include: {', '.join(sorted(unknown))}",
         )
     queue = await _awaiting(awaiting_my_decision, db, user, org, entity_id)
-    only_ids = queue.ids if queue is not None else None
+    only_ids = _narrowed(
+        queue.ids if queue is not None else None, await _held_by_ids(held_by, user, org)
+    )
     # Scope to the selected entity (None = consolidated, all entities).
     query = apply_entity_scope(select(Invoice), Invoice, entity_id)
     query = _invoice_list_filters(
@@ -515,6 +554,7 @@ async def invoice_counts(
     vendor_id: uuid.UUID | None = None,
     overdue: bool = False,
     awaiting_my_decision: bool = False,
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
     user: User = Depends(get_current_user),
@@ -542,7 +582,10 @@ async def invoice_counts(
     `count` adds up to `total`. `?awaiting_my_decision=true` therefore answers
     both "how many invoices await my decision" and "what are they worth".
     """
-    only_ids = await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id)
+    only_ids = _narrowed(
+        await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id),
+        await _held_by_ids(held_by, user, org),
+    )
     # The dashboard's grouping key (`dashboard_metrics.overdue_and_due_soon`):
     # one code per currency however it was typed, blank as unknown.
     ccy = func.nullif(func.upper(func.trim(Invoice.currency)), "")
@@ -620,6 +663,7 @@ async def list_invoice_ids(
     vendor_id: uuid.UUID | None = None,
     overdue: bool = False,
     awaiting_my_decision: bool = False,
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
     user: User = Depends(get_current_user),
@@ -637,7 +681,10 @@ async def list_invoice_ids(
     the same set) plus `exclude_status`, used by the frontend to drop the
     system-managed statuses a row's checkbox is already disabled for.
     """
-    only_ids = await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id)
+    only_ids = _narrowed(
+        await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id),
+        await _held_by_ids(held_by, user, org),
+    )
     query = apply_entity_scope(select(Invoice.id, Invoice.updated_at), Invoice, entity_id)
     query = _invoice_list_filters(
         query,
