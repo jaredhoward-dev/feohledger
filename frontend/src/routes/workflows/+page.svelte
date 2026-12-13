@@ -1,4 +1,5 @@
 <script lang="ts">
+	import RemovableFilterChip from '#lib/components/ui/RemovableFilterChip.svelte';
 	import type { WorkflowDefinition } from '#lib/types/workflow.ts';
 	import LoadMoreFooter from '#lib/components/ui/LoadMoreFooter.svelte';
 	import { STEP_TYPE_LABELS } from '#lib/types/workflow.ts';
@@ -306,15 +307,11 @@
 
 	{#if heldBy}
 		<div class="filter-row">
-			<button
-				type="button"
-				class="filter-chip active"
-				aria-pressed="true"
-				onclick={() => (heldBy = '')}
-				data-testid="held-by-filter"
-			>
-				{m('workflows.filter.heldBy')} <span aria-hidden="true">✕</span>
-			</button>
+			<RemovableFilterChip
+				label={m('workflows.filter.heldBy')}
+				onclear={() => (heldBy = '')}
+				testId="held-by-filter"
+			/>
 		</div>
 	{/if}
 

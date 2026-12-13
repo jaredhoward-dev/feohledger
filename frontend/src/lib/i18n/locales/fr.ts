@@ -458,6 +458,7 @@ export const messages = {
 	'common.all': 'Toutes',
 	'common.search': 'Rechercher',
 	'common.clear': 'Effacer',
+	'common.filter.clear': 'Retirer le filtre : {label}',
 	'common.apply': 'Appliquer',
 	'common.tableRegion': 'Tableau de données',
 
