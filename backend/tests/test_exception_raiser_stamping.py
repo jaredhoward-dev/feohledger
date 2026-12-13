@@ -14,15 +14,15 @@ never passed ``uploaded_by_id``, so an importer could approve what they had just
 imported — ``docs/decisions.md`` §131). It reads as an oversight and behaves as
 an exemption.
 
-*Over-stamping* is the one specific to this column, and it is worse. Nine of the
-eleven raise sites are detectors or sweeps; several run from a door that DOES
+*Over-stamping* is the one specific to this column, and it is worse. Most raise
+sites are detectors or sweeps; several run from a door that DOES
 have a user in scope who did not cause the finding — ``refresh_warnings`` is
 re-run by whoever next PATCHes the invoice, and a Positive Pay return is
 imported by an operator who did not alter the cheque. Stamping those actors
 would bar a bystander from clearing a flag they had no hand in *and* absolve
 whoever really caused it, which is the same manufactured refusal / absolution
 §141 and §152 refused to produce by backfilling. So a literal ``None`` is not
-merely tolerated here: at ten of the eleven sites it is the correct answer, and
+merely tolerated here: at every site in ``_NO_RAISING_ACTOR`` it is the correct answer, and
 it has to be argued for rather than inferred.
 
 ``create_exception`` is the ONE construction site for an ``Exception`` row
