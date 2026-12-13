@@ -2524,8 +2524,9 @@ describe('the invoice bulk-status endpoint’s own skips (`api/invoices.bulk_sta
 		);
 		// Five bulk-status skips, plus the delete door's claim (decisions §577),
 		// its ERP-reversal and PEPPOL refusals (§580), its open-exception
-		// refusal (§810) and its possibly-posted push refusal (§812).
-		expect(codes).toHaveLength(10);
+		// refusal (§810), its possibly-posted push refusal and its standing-bill
+		// refusal (§812).
+		expect(codes).toHaveLength(11);
 		for (const code of codes) {
 			expect(CODED_REFUSAL_CODES, `no sentence for "${code}"`).toContain(code);
 		}
