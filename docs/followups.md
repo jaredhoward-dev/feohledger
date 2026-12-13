@@ -451,17 +451,25 @@ nobody re-reads outlives the thing it describes.
 
 ### Surfaced by multi-workspace membership, phases 4 and 5 (2026-12-10, #614, PR #864, decisions §717–§752)
 
-- [ ] **(c) A refused delete or erasure links only its invoices.** Its
-      `open_invoices` count links to `/invoices?held_by=<user id>`, exactly
-      the invoices counted (§819); the other ten kinds (receiving, payment
-      holds, approvals, workflows, runs, expenses, requisitions, vendor
-      reviews, recurring templates, intake) still state a count with no
-      list, so an admin hunts for those. **Durable fix:** per kind, the
-      same shape: `segregation_holds` keeps the ids its pass counted, the
-      kind's list endpoint takes `held_by` (`user.manage` only, this
-      workspace's database only) and `codedRefusals.OPEN_RECORD_LISTS`
-      gains the row. **Trigger:** the first admin who asks which non-invoice
-      records hold a removal, or the next pass over the users panel.
+- [ ] **(c) A refused delete or erasure links only four of its kinds.**
+      Invoices, exceptions, payment runs and recurring templates link to
+      their lists with `held_by`, exactly the records counted (§819). The
+      other seven state a count with no list. Three have a list page and a
+      one-table set, and were not wired in the time: `open_requisitions`
+      (`/requisitions`), `open_intake_requests` (`/intake`) and
+      `workflow_approver` (`/workflows`). Four have no single list to link:
+      `open_receiving` (receipts and inspections have no list of their
+      own), `open_approvals` (invoices and workflow steps mixed),
+      `open_expenses` (reports and pre-approvals mixed) and
+      `open_vendor_reviews` (bank changes, sanctions reviews and portal
+      logins mixed). **Durable fix:** per kind, the same shape: the pass
+      passes `record=` to the tally, `segregation_holds.LISTABLE_KINDS`
+      gains it, the list endpoint takes `held_by` through `api/held_by`,
+      the page keeps it in the URL with a clearing chip, and
+      `codedRefusals.OPEN_RECORD_LISTS` gains the row; a mixed kind needs
+      its own list or a split into two kinds first. **Trigger:** the first
+      admin who asks which of these records hold a removal, or the next
+      pass over the users panel.
 
 - [ ] **(c) "Email me my workspaces" cannot be sent from the phone.**
       `POST /api/workspace-lookup` requires hCaptcha in every deployed
