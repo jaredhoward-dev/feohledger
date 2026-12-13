@@ -44676,6 +44676,39 @@ figure booked, a second run reads nothing; a stale hold whose read fails is
 released to a person with nothing booked; the backstop is a step of
 `sync_org` after the suspension check; the mark's staleness bound).
 
+**Addendum (review fixes).**
+
+- **A failing backstop attempt backs off.** `resume_held_figure_reads` re-ran
+  `record_held_unstated_figure` on every status-sync pass for a row whose
+  record kept raising, one ERP bill read per pass per row. After each attempt
+  the sweep now restamps a live row's `figure_read_pending_at` to the pass's
+  `now` when the row still carries the exact mark the sweep read before the
+  attempt (`_restamp_unreached_marks`): the job never reached it under its
+  lock. The row is then retried once per `HELD_FIGURE_READ_GRACE`. The
+  restamp matches the old mark and a live status, so a row a concurrent job
+  recorded or released is untouched. It locks only that one exception row,
+  for one UPDATE in its own transaction, holding nothing else, so it adds no
+  lock-order edge (§803). Reusing the mark was chosen over an attempt counter:
+  the mark already gates the sweep, and a counter would need its own
+  threshold. Restamping *before* the attempt (a claim) was rejected: the
+  late original job compares the row's facts byte for byte
+  (`_ReadAhead.still_holds`), so a pre-attempt restamp would have made a
+  healthy original release the row to a person.
+- **The step cannot stall payment-write recovery.** `sync_org` now catches
+  and logs a failure of `resume_held_figure_reads` (its listing query, a
+  restamp), so `resume_pending_writes`, `resume_pending_voids` and
+  `resume_pending_credits` still run for that org and the mark still moves.
+  The step stays before them, so a figure the bill confirms is booked in the
+  pass that read it; a held row does not depend on those resumes.
+- **The sweep and a late original book one payment.** Pinned by a realdb test
+  that runs both at once against an invoice lock held until Postgres reports
+  both waiting.
+- **Scope, stated in the docs.** The backstop runs only where the sweep runs:
+  `FEOH_ERP_STATUS_SYNC_ENABLED` on (default off; a pass every
+  `FEOH_ERP_STATUS_SYNC_INTERVAL_SECONDS`, default 21600) and, per tenant, an
+  adapter that reports status back with an unsuspended ERP credential.
+  Elsewhere a lost job's row stays payment-blocking for the one-click record.
+
 ## 823. Three-decimal currencies are stored to the fils (closes the §618 round-55 entry in part)
 
 **Context.** Every tenant money column was `Numeric(15, 2)`, so a BHD / IQD /
@@ -44731,3 +44764,55 @@ Positive Pay, vendor statement reconciliation) and their one-cent tolerances;
 the other request schemas still at `decimal_places=2`; `approval_signature`'s
 2-dp canonical amount; the remaining fixed-cent quantizers (analytics, tax,
 financing, ERP and e-invoice payloads, budgets, requisitions, punch-out).
+
+**Addendum (review fixes).**
+
+- **Signature canonical form.** `approval_signature._canonical_amount` is now
+  two places unless the third is used, then three (`1.234` → `"1.234"`,
+  `1.230` / `100` → `"1.23"` / `"100.00"`). Every signature written before
+  0183 was over a `Numeric(15, 2)` amount, whose third place is zero, so it
+  re-derives byte-identically with no version field. The form is injective
+  over the column's three places (a non-zero third place always yields three
+  digits ending non-zero, every other value two), so a fils edit after
+  approval breaks the digest. A versioned canonical form was rejected: it
+  would add a field every verifier must branch on for no stored row that
+  needs it.
+- **Parent currency from the identity map.** Production builds line items
+  with the foreign key only (extraction, PUT line-items, the portal, PO
+  lines), so the hook found no loaded parent and rounded nothing. It now
+  reads the loaded relationship, else the session's own parent row by
+  foreign key (identity map, or pending in `session.new`): no IO, and it
+  covers every future construction site. A parent not in the session keeps
+  the column's three places (never cents). `payments.amount` rounds on its
+  invoice found the same way; a settlement with no reported currency rounds
+  on the leg the verifier compared it on when every candidate leg shares one
+  grid, else keeps three places. Attributes are read from the row's loaded
+  state only, never by a load inside the flush.
+- **Currency-change rule.** A PATCH that re-codes an invoice is judged
+  against the new code for every header and line figure it governs, touched
+  or not, and a figure that would lose a place is a 422 naming the field
+  (`amount has more decimal places than USD allows`): money nobody edited is
+  never silently rounded. A PATCH without `currency` is judged against the
+  invoice's stored code (an amount-only KWD correction is no longer refused).
+  For every other writer the flush hook re-rounds the governed figures, its
+  in-session lines included, so no row holds a figure off its own grid.
+- Core inserts onto money columns (`insert_card_txn_once`, the card
+  transaction memory) round through `money_grid.round_money_values`.
+- **Outbound e-invoices refuse a fils amount.** EN 16931 caps every
+  document, VAT-breakdown and line net amount at two decimals (BR-DEC-09 to
+  -14, -18, -19, -20, -23; checked against the EN 16931 schematron), whatever
+  the currency, and PEPPOL BIS Billing 3.0 carries those rules. Stating
+  `1.234` breaks a strict validator; stating `1.23` misstates the money. So
+  the generators stay at two places (byte-identical for every cent-grid
+  invoice, `1.230` included), and the staff export in every format, the
+  supplier-portal download and the PEPPOL send refuse an invoice with an
+  amount past the cent with a PII-free 422 naming the BR-DEC rule
+  (`en16931_rules.assert_two_decimal_amounts`). The item net price and a
+  line's tax amount have no BR-DEC cap but are still stated at two places, so
+  they are refused as `malformed`. Received documents are not judged by it.
+- **Money input bounds.** A money request field declares two or three places
+  and exactly 13 integer digits (what `Numeric(15, 2)` took): never more than
+  the `Numeric(18, 3)` column, never fewer than before. The invoice body had
+  `max_digits=15, decimal_places=3`, twelve integer digits, which refused a
+  13-digit invoice; it is `16, 3`. Non-money columns keep the exact-match
+  rule.
