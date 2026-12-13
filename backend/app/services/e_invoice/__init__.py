@@ -31,7 +31,11 @@ from app.services.e_invoice.detect import DetectedFormat, detect_format
 from app.services.e_invoice.facturx import extract_embedded_cii_xml
 from app.services.e_invoice.generate import generate_ubl
 from app.services.e_invoice.generate_cii import generate_cii
-from app.services.e_invoice.mapper import BuyerIdentity, invoice_to_einvoice_document
+from app.services.e_invoice.mapper import (
+    BuyerIdentity,
+    buyer_identity_from_company,
+    invoice_to_einvoice_document,
+)
 from app.services.e_invoice.model import (
     EInvoiceDocument,
     EInvoiceFormat,
@@ -80,6 +84,7 @@ __all__ = [
     "generate_cii",
     "invoice_to_einvoice_document",
     "BuyerIdentity",
+    "buyer_identity_from_company",
     "validate_tax_document",
     "validate_tax_id",
     "validate_tax_rate",

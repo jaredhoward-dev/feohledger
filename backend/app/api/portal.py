@@ -510,7 +510,7 @@ async def get_my_invoice_einvoice(
     """
     from app.models.organization import Organization
     from app.services.e_invoice import (
-        BuyerIdentity,
+        buyer_identity_from_company,
         generate_ubl,
         invoice_to_einvoice_document,
         validate_document,
@@ -544,20 +544,10 @@ async def get_my_invoice_einvoice(
             select(Organization).where(Organization.id == invoice.organization_id)
         )
     ).scalar_one_or_none()
-    company = ((org.settings or {}).get("company") if org else None) or {}
-    address = company.get("address")
-    address_lines = (
-        [line.strip() for line in address.splitlines() if line.strip()] if address else []
-    )
-    buyer = BuyerIdentity(
-        # The workspace's one name, never `settings.company.name` (§811).
-        name=org.name if org else "Customer",
-        tax_id=company.get("tax_id"),
-        address_lines=address_lines,
-        city=company.get("city"),
-        postal_code=company.get("postal_code"),
-        country_code=company.get("country_code"),
-        email=company.get("email"),
+    # The workspace's one name, never `settings.company.name` (§811); the rest
+    # of the party from the one builder the staff export uses too (§817).
+    buyer = buyer_identity_from_company(
+        org.name if org else "Customer", org.settings if org else None
     )
 
     doc = invoice_to_einvoice_document(invoice, line_items, buyer)

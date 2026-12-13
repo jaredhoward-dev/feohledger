@@ -131,6 +131,37 @@ class BuyerIdentity:
     email: str | None = None
 
 
+def buyer_identity_from_company(name: str, org_settings: object) -> BuyerIdentity:
+    """Our buyer party, named ``name``, from the org's ``settings["company"]``.
+
+    The one builder both e-invoice exports use (staff and supplier portal).
+    The free-text ``address`` becomes the address lines; city, postal code,
+    country and email come only through ``company_contact_fields``, which
+    re-checks each stored value against the company-profile rule, so a key a
+    raw PATCH stored before the rule never reaches a document (decisions
+    §817). The name is the caller's: ``organizations.name`` or an entity's,
+    never ``settings.company.name`` (§811). PII (tax id, address) lives inside
+    the generated document by design; it never enters a log line here.
+    """
+    from app.schemas.organization import company_contact_fields
+
+    settings = org_settings if isinstance(org_settings, dict) else {}
+    company = settings.get("company")
+    company = company if isinstance(company, dict) else {}
+    address = company.get("address")
+    tax_id = company.get("tax_id")
+    contact = company_contact_fields(company)
+    return BuyerIdentity(
+        name=name,
+        tax_id=tax_id if isinstance(tax_id, str) and tax_id.strip() else None,
+        address_lines=_split_address(address if isinstance(address, str) else None),
+        city=contact["city"],
+        postal_code=contact["postal_code"],
+        country_code=contact["country_code"],
+        email=contact["email"],
+    )
+
+
 def _split_address(address: str | None) -> list[str]:
     """Split a multi-line address string into address lines (one per line)."""
     if not address:

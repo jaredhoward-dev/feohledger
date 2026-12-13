@@ -4,7 +4,7 @@ import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm.attributes import flag_modified
@@ -27,6 +27,7 @@ from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.auth import STEP_UP_OPERATION_SCIM_TOKEN_MINT, MFAStepUpRequest
 from app.schemas.organization import (
+    COMPANY_CONTACT_KEYS,
     BrandConfig,
     BrandingResponse,
     CompanyProfile,
@@ -255,6 +256,46 @@ async def get_billing_drift_threshold_defaults(
 #: `PATCH /api/organization` with a `payments.home_currency` that is not a
 #: three-letter code (decisions §473, amended).
 HOME_CURRENCY_SETTING_INVALID = "organization_home_currency_invalid"
+#: A structured company-profile key (`CompanyProfile.city`, `postal_code`,
+#: `country_code`, `email`) that fails its rule; `params.field` names it, so
+#: the company panel marks that field (decisions §817).
+COMPANY_FIELD_INVALID = "organization_company_field_invalid"
+
+
+def _validate_company_patch(incoming: dict) -> None:
+    """Check and normalize, in place, the company profile's structured address
+    and contact email (`CompanyProfile`'s rule, decisions §817).
+
+    Only the keys sent are checked: the profile's free-text keys stay as
+    lenient as they were, and a key left out is simply not stored (the save
+    replaces the whole `company` block, as it always has). A failing key is a
+    422 naming the field, never echoing the value (an address is PII).
+    """
+    company = incoming["company"]
+    if not isinstance(company, dict):
+        raise HTTPException(status_code=422, detail="company must be an object.")
+    sent = {k: company[k] for k in COMPANY_CONTACT_KEYS if k in company}
+    try:
+        checked = CompanyProfile.model_validate(sent)
+    except ValidationError as exc:
+        field = str(exc.errors()[0]["loc"][0]) if exc.errors() else "company"
+        raise HTTPException(
+            status_code=422,
+            detail=coded_refusal(
+                COMPANY_FIELD_INVALID,
+                _COMPANY_FIELD_MESSAGES.get(field, f"company.{field} is not valid."),
+                field=field,
+            ),
+        ) from None
+    incoming["company"] = {**company, **{k: getattr(checked, k) for k in sent}}
+
+
+_COMPANY_FIELD_MESSAGES = {
+    "city": "The city must be one line of at most 120 characters.",
+    "postal_code": "The postal code must be one line of at most 20 characters.",
+    "country_code": "The country must be a two-letter ISO country code such as US or GB.",
+    "email": "Enter a valid email address.",
+}
 
 
 def _validate_settings_patch(incoming: dict) -> None:
@@ -287,6 +328,9 @@ def _validate_settings_patch(incoming: dict) -> None:
     Raises `HTTPException(422)` naming the offending field; returns `None`
     when everything present is well-typed.
     """
+    if "company" in incoming:
+        _validate_company_patch(incoming)
+
     invoice_defaults = incoming.get("invoice_defaults")
     if isinstance(invoice_defaults, dict) and "currency" in invoice_defaults:
         # The one shape rule (decisions §381), stored uppercased: a lowercase
@@ -461,6 +505,7 @@ async def update_organization(
         # must meet it (decisions §809).
         org.name = require_workspace_name(body.name)
     credential_changes: dict[str, list[str]] = {}
+    company_changes: list[str] = []
     nacha_changes: dict[str, list[str]] = {}
     # Sealed secrets a save leaves pointing somewhere new, per block, with the
     # audited reason: dropped below, in this transaction.
@@ -740,6 +785,14 @@ async def update_organization(
                     else None,
                 )
 
+        # The company profile is who the workspace is on every document it
+        # issues (the e-invoice buyer party, decisions §817): a change to it is
+        # audited by key name, never value (an address and an email are PII).
+        if "company" in incoming_settings:
+            company_changes = _changed_key_names(
+                (org.settings or {}).get("company"), incoming_settings.get("company")
+            )
+
         # Merge incoming keys into existing settings (don't replace the whole dict)
         existing = dict(org.settings or {})
         prior_brand = existing.get("brand")
@@ -788,6 +841,22 @@ async def update_organization(
                     "changed": changed,
                     **({"nacha_changed": nacha_changes[block]} if block in nacha_changes else {}),
                 },
+            )
+        except Exception:
+            await db.rollback()
+            raise HTTPException(
+                status_code=503,
+                detail="The change could not be recorded in the audit trail, so it was not saved.",
+            ) from None
+    if company_changes:
+        try:
+            await record_auth_audit_or_raise(
+                organization_id=org.id,
+                actor_id=user.id,
+                action="organization.company_profile_updated",
+                entity_type="organization",
+                entity_id=org.id,
+                details={"changed": company_changes},
             )
         except Exception:
             await db.rollback()
