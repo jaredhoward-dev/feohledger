@@ -1261,7 +1261,13 @@ async def test_overdue_list_filter_returns_exactly_the_rows_the_dashboard_counts
     assert counts["total"] == 15
     # `/counts` prices the rows it counts, so over the overdue set its money
     # is the dashboard's `overdue_total`, row for row.
-    assert counts["totals"] == dash["overdue_total"]
+    # `/counts` sends each amount as an exact decimal string (decisions §823)
+    # and the dashboard as a JSON number, so compare the values, not the wire.
+    def _priced(rows):
+        return [(r["currency"], Decimal(str(r["amount"])), r["count"]) for r in rows]
+
+    assert _priced(counts["totals"]) == _priced(dash["overdue_total"])
+    assert all(isinstance(r["amount"], str) for r in counts["totals"])
     assert counts["counts"] == {"approved": 14, "ready_for_review": 1}
     assert ids["total"] == 15
     assert set(ids["ids"]) == {row["id"] for row in body["items"]}

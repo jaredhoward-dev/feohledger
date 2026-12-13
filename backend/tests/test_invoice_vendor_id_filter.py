@@ -171,7 +171,7 @@ async def test_counts_and_ids_resolve_the_same_set_as_the_list(realdb):
         "counts": {"new": 3, "approved": 2},
         "total": 5,
         # The money of those five rows, and only those.
-        "totals": [{"currency": "USD", "amount": 500.0, "count": 5}],
+        "totals": [{"currency": "USD", "amount": "500.00", "count": 5}],
     }
     assert set(ids.json()["ids"]) == listed
     assert ids.json()["total"] == 5

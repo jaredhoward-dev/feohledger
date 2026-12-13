@@ -2,7 +2,7 @@
 
 `amount_min` / `amount_max` on the invoice and payment lists (and `materiality`
 on the vendor-statement close-readiness gate) were declared `float | None` and
-then converted with `Decimal(str(value))` before reaching a `Numeric(15, 2)`
+then converted with `Decimal(str(value))` before reaching a money column (`Numeric(18, 3)` since 0183)
 column. `Decimal(str(f))` recovers the shortest repr, so an ordinary two-decimal
 bound round-trips — which is why this never produced a visible bug — but a bound
 given to more precision than a double holds is silently re-rounded on the way
@@ -15,7 +15,7 @@ Retyping the parameter `Decimal | None` is necessary but NOT sufficient, which
 is the part worth remembering. FastAPI hands a query parameter to pydantic as
 the raw string, so the exact value now reaches the query builder — but
 SQLAlchemy types a comparison's bind parameter from the column and the asyncpg
-dialect renders a bind cast, `invoices.amount >= $1::NUMERIC(15, 2)`, so
+dialect renders a bind cast, `invoices.amount >= $1::NUMERIC(18, 3)`, so
 Postgres rounds the over-precise bound back onto the boundary anyway. The bound
 is therefore snapped onto the column's own 2dp grid in the direction of the
 comparison (`app/api/money_filters.py`): a lower bound rounds UP, an upper bound
@@ -248,7 +248,7 @@ def test_the_bind_cast_that_makes_snapping_necessary_is_still_rendered():
 
     This is the non-obvious half of the bug: with the parameter correctly typed
     `Decimal`, SQLAlchemy still types the bind parameter from the column and the
-    asyncpg dialect renders `>= $1::NUMERIC(15, 2)`, which rounds an over-precise
+    asyncpg dialect renders `>= $1::NUMERIC(18, 3)` (migration 0183), which rounds an over-precise
     bound to nearest — straight back onto the boundary row. If SQLAlchemy ever
     stops emitting that cast the snap becomes redundant rather than wrong, but
     the reasoning in `api/money_filters` would need revisiting, so assert it.
@@ -261,26 +261,27 @@ def test_the_bind_cast_that_makes_snapping_necessary_is_still_rendered():
         .where(Invoice.amount >= Decimal(ABOVE_100))
         .compile(dialect=postgresql.asyncpg.dialect())
     )
-    assert "NUMERIC(15, 2)" in compiled
+    assert "NUMERIC(18, 3)" in compiled
 
 
 def test_snapping_moves_a_bound_onto_the_grid_without_changing_the_set():
-    """A money column is a whole number of cents, so the only values a bound can
-    ever admit or exclude sit on that grid. Snapping picks the nearest grid
-    point that keeps the comparison's meaning."""
-    # Lower bound rounds UP: nothing on the grid lies in (100.00, 100.01).
-    assert snap_lower_bound(Decimal(ABOVE_100), Invoice.amount) == Decimal("100.01")
-    assert snap_lower_bound(Decimal("100.005"), Invoice.amount) == Decimal("100.01")
+    """A money column is a whole number of its finest minor unit (the fils,
+    since migration 0183 widened it to `Numeric(18, 3)`), so the only values a
+    bound can ever admit or exclude sit on that grid. Snapping picks the nearest
+    grid point that keeps the comparison's meaning."""
+    # Lower bound rounds UP: nothing on the grid lies in (100.000, 100.001).
+    assert snap_lower_bound(Decimal(ABOVE_100), Invoice.amount) == Decimal("100.001")
+    assert snap_lower_bound(Decimal("100.0005"), Invoice.amount) == Decimal("100.001")
     # Upper bound rounds DOWN — the mirror.
-    assert snap_upper_bound(Decimal(BELOW_100), Invoice.amount) == Decimal("99.99")
-    assert snap_upper_bound(Decimal("100.005"), Invoice.amount) == Decimal("100.00")
+    assert snap_upper_bound(Decimal(BELOW_100), Invoice.amount) == Decimal("99.999")
+    assert snap_upper_bound(Decimal("100.0005"), Invoice.amount) == Decimal("100.000")
     # A bound already on the grid is untouched, in both directions.
-    for bound in ("100.00", "0.01", "-5.25"):
+    for bound in ("100.00", "0.01", "-5.25", "1.234"):
         assert snap_lower_bound(Decimal(bound), Invoice.amount) == Decimal(bound)
         assert snap_upper_bound(Decimal(bound), Invoice.amount) == Decimal(bound)
     # Negatives round by direction, not by magnitude.
-    assert snap_lower_bound(Decimal("-100.001"), Invoice.amount) == Decimal("-100.00")
-    assert snap_upper_bound(Decimal("-100.001"), Invoice.amount) == Decimal("-100.01")
+    assert snap_lower_bound(Decimal("-100.0001"), Invoice.amount) == Decimal("-100.000")
+    assert snap_upper_bound(Decimal("-100.0001"), Invoice.amount) == Decimal("-100.001")
 
 
 def test_snapping_never_raises_on_a_hostile_bound():
