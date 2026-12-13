@@ -229,6 +229,15 @@ def _record(message_id: str, body) -> dict:
     return {"messageId": message_id, "body": body if isinstance(body, str) else json.dumps(body)}
 
 
+def _without_push_token(module, body: dict) -> dict:
+    """The ERP worker hands each message its push owner token (decisions §812),
+    added from the SQS messageId when the body carries none; the other workers
+    pass the body through unchanged. Compare the rest of the body."""
+    if module is erp_lambda and isinstance(body, dict):
+        return {k: v for k, v in body.items() if k != "push_token"}
+    return body
+
+
 @pytest.fixture
 def no_ambient_loop():
     """Start with no current event loop, as a fresh Lambda container on Python
@@ -252,7 +261,10 @@ def test_handler_runs_each_record_on_a_real_loop(module, no_ambient_loop):
     with patch.object(module, "_process_message", new=AsyncMock(side_effect=seen.append)):
         result = module.handler(event, None)
     assert result == {"batchItemFailures": []}
-    assert seen == bodies
+    assert [_without_push_token(module, b) for b in seen] == bodies
+    if module is erp_lambda:
+        # A message queued with no token owns its push by its SQS messageId (§812).
+        assert [b["push_token"] for b in seen] == ["sqs:m0", "sqs:m1"]
 
 
 @pytest.mark.parametrize("module", ALL_WORKERS)
@@ -294,6 +306,7 @@ def test_partial_batch_reports_only_the_failed_messages(module, no_ambient_loop)
     seen: list[dict] = []
 
     async def _process(body):
+        body = _without_push_token(module, body)
         if body == bad:
             raise RuntimeError("boom")
         seen.append(body)
