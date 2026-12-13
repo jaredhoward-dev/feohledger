@@ -56,7 +56,10 @@ from app.services.exception_lifecycle import (
     workflow_instances_for,
 )
 from app.services.memberships import load_member
-from app.services.payment_gates import PAYMENT_BLOCKING_EXCEPTION_TYPES
+from app.services.payment_gates import (
+    PAYABLE_INVOICE_STATUSES,
+    PAYMENT_BLOCKING_EXCEPTION_TYPES,
+)
 from app.tenant import apply_entity_scope, get_entity_id, get_tenant, get_tenant_db
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.search import ilike_contains
@@ -634,11 +637,18 @@ async def exception_summary(
     that default.
 
     `payment_blocking` is how many of the `open` + `escalated` exceptions are
-    of a type that holds a payment (`payment_gates.PAYMENT_BLOCKING_EXCEPTION_TYPES`,
-    which stops a run while the exception is open or escalated). It is counted
-    in the status tally's own statement, so it honours the filters that tally
-    honours (type, severity, assignee, search; not status) and is never more
-    than `open + escalated`.
+    holding a payment the run gate would otherwise make: of a type that holds a
+    payment (`payment_gates.PAYMENT_BLOCKING_EXCEPTION_TYPES`, which stops a run
+    while the exception is open or escalated) AND linked to an invoice at a
+    payable status (`payment_gates.PAYABLE_INVOICE_STATUSES`, the set the
+    payment queue offers). A flag linked to no invoice, or to one already paid,
+    done, or not yet approved, holds no payment and is not counted (decisions
+    §814). It counts exceptions, not invoices: two flags on one payable invoice
+    are two, and each alone would stop it, so "2 are holding a payment" under
+    the exceptions figure is true of both. It is counted in the status tally's
+    own statement, so it honours the filters that tally honours (type,
+    severity, assignee, search; not status) and is never more than
+    `open + escalated`.
     """
     filters = {
         "status_filter": status_filter,
@@ -660,7 +670,13 @@ async def exception_summary(
     # The status tally and `payment_blocking` in ONE statement: the second
     # count is a subset of the first's rows, so the response can never report
     # more payment-blocking exceptions than unresolved ones.
-    blocking = APException.exception_type.in_(PAYMENT_BLOCKING_EXCEPTION_TYPES)
+    # Holding a payment = a blocking type on an invoice the payment queue would
+    # otherwise offer (decisions §814). A subquery rather than a join: the
+    # search filter joins `Invoice` on its own, and an IN cannot fan a count out.
+    payable_invoice_ids = select(Invoice.id).where(Invoice.status.in_(PAYABLE_INVOICE_STATUSES))
+    blocking = APException.exception_type.in_(
+        PAYMENT_BLOCKING_EXCEPTION_TYPES
+    ) & APException.invoice_id.in_(payable_invoice_ids)
     status_rows = (
         await db.execute(
             _exception_list_filters(
