@@ -5,6 +5,7 @@
 
 import 'dart:convert';
 
+import 'package:firebase_messaging/firebase_messaging.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
@@ -36,6 +37,8 @@ void main() {
 
   tearDown(() {
     PushService.debugPushLiveOverride = null;
+    PushService.debugPermissionAnswer = null;
+    PushService.instance.debugResetPermission();
     PushService.instance.debugPermissionRequests = 0;
     PushService.instance.debugSetRegistration(null);
     ApiClient().debugConfigure();
@@ -163,5 +166,49 @@ void main() {
     await PushService.instance.init();
 
     expect(PushService.instance.debugPermissionRequests, 1);
+  });
+
+  group('when the OS refuses notification permission', () {
+    setUp(() {
+      PushService.debugPermissionAnswer = () async => AuthorizationStatus.denied;
+    });
+
+    test('the device is not registered with the backend', () async {
+      PushService.instance.debugSetRegistration('fid-123');
+
+      await PushService.instance.init();
+      await PushService.instance.registerWithBackend();
+
+      expect(PushService.instance.debugPermissionRequests, 1);
+      expect(requests, isEmpty);
+    });
+
+    test('a registration kept from an earlier launch is still named at sign-out', () async {
+      FlutterSecureStorage.setMockInitialValues({
+        'push_registration_id': 'fid-earlier',
+      });
+
+      await PushService.instance.init();
+
+      expect(PushService.instance.signOutDevice?.token, 'fid-earlier');
+      await PushService.instance.registerWithBackend();
+      expect(requests, isEmpty);
+    });
+
+    test('a later launch with permission granted registers again', () async {
+      PushService.instance.debugSetRegistration('fid-123');
+      await PushService.instance.init();
+      await PushService.instance.registerWithBackend();
+      expect(requests, isEmpty);
+
+      // A fresh launch, permission granted in the system settings meanwhile.
+      PushService.instance.debugResetPermission();
+      PushService.debugPermissionAnswer = () async => AuthorizationStatus.authorized;
+      await PushService.instance.init();
+      await PushService.instance.registerWithBackend();
+
+      expect(requests, hasLength(1));
+      expect(jsonDecode(requests.single.body)['token'], 'fid-123');
+    });
   });
 }
