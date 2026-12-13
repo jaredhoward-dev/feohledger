@@ -44104,28 +44104,50 @@ for a non-blocking refusal, and the row stays blocking. That is stricter than
 before, when a currency refusal left the row non-blocking. A decision that
 rolls back drops the hold and the job together.
 
-*Not under a dispatcher scope.* The PO-match refresh's auto-close runs inside
-extraction's `dispatch_engine_scope`. There, post-commit work runs inline
-while the committing session still holds the scope's one connection, so the
-job's own session would wait out the pool timeout (the case
-`erp_send.queue_auto_send` refuses). In a scope the re-attempt holds the row
-blocking with no mark and queues nothing, and the row is left for the
-one-click. The same goes when a live blocking `paid_not_recorded` row would be
-refreshed in place by the hold: `_keep_erp_paid_report` keeps one live row per
-invoice, so that row is a person's double-pay refusal and stays theirs.
+*Under a dispatcher scope, at the scope's exit.* The PO-match refresh's
+auto-close runs inside extraction's `dispatch_engine_scope`. There, post-commit
+work runs inline while the committing session still holds the scope's one
+connection, so the job's own session would wait out the pool timeout (the case
+`erp_send.schedule_auto_send` refuses). So in a scope the decision's commit
+queues not the job but its hand-off to the scope's exit
+(`database.defer_to_dispatch_scope_exit`). `dispatch_engine_scope` runs that
+work when its body is done, after every session opened inside it has closed,
+still on the scope's engines and loop, before it unbinds them. The row is held
+and marked as on the app loop, and recorded automatically, as before this
+change; a decision that rolls back queues nothing. A first cut held the row
+for the one-click with no read; review found that left every such auto-close
+to a person where it used to record.
+
+*A double-pay row keeps its reason.* When a live blocking `paid_not_recorded`
+row would be refreshed in place by the hold, the hold is not marked:
+`_keep_erp_paid_report` keeps one live row per invoice, so that row is a
+person's double-pay refusal and stays theirs. The hold's
+`erp_paid_amount_unconfirmed` blocks, but says nothing about paying twice, so
+`_keep_erp_paid_report` refreshes that row's payment facts and keeps its own
+`refusal_code` and sentence (a first cut replaced them, since the hold's type
+blocks). Only a double-pay refusal replaces a double-pay row's reason.
+
+*Neither read holds a connection.* `read_back_unstated_figure` ends the
+caller's transaction (a commit of a transaction that has only read, so nothing
+loaded is expired for a later async lazy load; a session with an unflushed
+write is refused) after its last database read and before the credential
+unseal and the ERP round trip. The job's session and the request's are both
+`expire_on_commit=False`.
 
 *The one-click reads first.* `read_kept_figure_ahead` reads the row's bill
 before `lock_payments_then_invoices`. Under the locks the route re-reads the
 row and the bill (`posted_bill`, under no autoflush) and books only what
 `still_holds`. A row or bill that moved answers 409
 `erp_paid_amount_unconfirmed` with nothing written, and the next click reads
-again. The read now comes before the route's clearing verdict
-(`record_erp_payment_refusal`), which needs the locked invoice and workflow
-instance. So a caller holding `payment.record_external` whom the verdict then
-refuses still causes one bill read. That read is bounded
-(`_bounded_bill_report`, the org-wide unreachable hold) and writes nothing.
-Running the verdict unlocked first would load the workflow instance into the
-identity map ahead of the lock, a stale-read hazard worse than the read.
+again. Before the read, the route runs its verdict unlocked
+(`record_erp_payment_refusal(..., precheck=True)`): an ERP-paid row, open, the
+queue's role on a blocking row, the recorder's segregation on the invoice
+(which the lock re-reads with `populate_existing`). It leaves out only the
+blocking row's clearing segregation check, which needs the workflow instance:
+loading that ahead of the lock would put a stale copy in the identity map. So
+the precheck never refuses what the full verdict would take, a caller refused
+409 or 403 causes no bill read, and the full verdict runs again under the
+locks.
 
 **Why hold the row blocking, not leave it non-blocking until the job.**
 Between the commit and the job, nothing else would stop a run paying a bill
@@ -44135,7 +44157,7 @@ and points at the one-click. The mark exists so the job acts only on a row the
 re-attempt held for it, never on an unconfirmed row a person was already
 deciding, or on an older double-pay row the hold refreshed in place (that
 keeps its own `refusal_code`, which the job requires to be
-`erp_paid_amount_unconfirmed`).
+`erp_paid_amount_unconfirmed`, and is never marked).
 
 **Why not keep the read in the transaction and release the caller's locks
 first.** The caller's locks are the decision itself (§545, §803). Releasing
@@ -44162,7 +44184,14 @@ the still-blocking row. A static guard checks that the
 re-attempt never reads the ERP, that the job reads, then ends its
 transaction, then locks, and that the one-click reads before its locks. The
 one-click reads with the invoice free, books the bill's figure, and refuses
-409 with nothing written for a bill re-posted during the read.
+409 with nothing written for a bill re-posted during the read. Under a
+dispatcher scope nothing is read while the dispatcher's session is open, and
+the figure is booked at the scope's exit; a rollback there reads nothing. A
+double-pay row refreshed by the hold keeps its refusal code and sentence. A
+one-click refused for a resolved row, or for a CFO (who may record but not
+clear a blocking row), reads nothing, and the request's session is out of its
+transaction during the read. `tests/test_dispatch_engine_scope.py` pins the
+scope-exit queue itself.
 
 ## 817. The e-invoice buyer's address and country are company-profile fields, validated where they are written and re-checked where they are read (follow-up from §811)
 

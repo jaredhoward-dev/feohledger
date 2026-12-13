@@ -1569,6 +1569,130 @@ async def test_a_refused_figure_record_names_its_own_reason_on_the_held_row(real
     assert erp_status_sync.FIGURE_READ_PENDING not in row.erp_report
 
 
+async def test_a_dispatcher_scope_reads_the_held_figure_when_the_scope_exits(realdb, monkeypatch):
+    """§816 under a dispatcher's `dispatch_engine_scope` (the PO-match
+    refresh's auto-close inside extraction): post-commit work runs inline
+    there while the committing session still holds the scope's ONE tenant
+    connection, so the read is handed to the scope's exit instead. Nothing
+    is read while that session is open; once the scope exits the bill is
+    read on the scope's own engines and the figure is booked, as on the app
+    loop. A short pool timeout makes a job that waited for the connection
+    fail here rather than pass slowly."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.database import _make_tenant_url, dispatch_engine_scope, in_dispatch_scope
+
+    inv_id, corr, flag_id, row_id = await _legacy_qbo_row(realdb, monkeypatch, blocking=False)
+    info = realdb.info("a")
+    pool = {"pool_size": 1, "max_overflow": 0, "pool_timeout": 3}
+    tenant_engine = create_async_engine(_make_tenant_url(info.db_name), **pool)
+    ctrl_engine = create_async_engine(realdb.control_db_url(), **pool)
+    patcher, read = _bill_reads(await _qbo_report(corr, "250.00", [_qbo_cash("901", "250.00")]))
+    try:
+        with patcher:
+            async with dispatch_engine_scope(
+                control_sessionmaker=async_sessionmaker(ctrl_engine, expire_on_commit=False),
+                tenant_engines={info.db_name: tenant_engine},
+            ):
+                async with async_sessionmaker(tenant_engine, expire_on_commit=False)() as s:
+                    assert in_dispatch_scope()
+                    (await s.get(APException, flag_id)).status = "dismissed"
+                    assert (
+                        await erp_status_sync.retry_erp_reported_payments(
+                            s, invoice_id=inv_id, organization_id=info.org_id
+                        )
+                        is False
+                    )
+                    await s.commit()
+                    # Committed and held, but not read while this session is open.
+                    read.assert_not_awaited()
+                    held = await _held_row(s, inv_id)
+                    assert held.exception_type == "payment_reconciliation"
+                    assert held.erp_report[erp_status_sync.FIGURE_READ_PENDING]
+            read.assert_awaited_once()
+    finally:
+        await tenant_engine.dispose()
+        await ctrl_engine.dispose()
+
+    [booked] = await _payments(realdb, inv_id)
+    assert booked.amount == Decimal("250.00") and booked.status == "completed"
+    assert (await _invoice(realdb, inv_id)).status == InvoiceStatus.paid
+
+
+async def test_a_dispatcher_scope_decision_that_rolls_back_reads_nothing(realdb, monkeypatch):
+    """The scope-exit hand-off is queued by the commit, so a decision under a
+    dispatcher scope that rolls back reads nothing at the scope's exit."""
+    from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+    from app.database import _make_tenant_url, dispatch_engine_scope
+
+    inv_id, corr, flag_id, row_id = await _legacy_qbo_row(realdb, monkeypatch, blocking=False)
+    info = realdb.info("a")
+    tenant_engine = create_async_engine(
+        _make_tenant_url(info.db_name), pool_size=1, max_overflow=0, pool_timeout=3
+    )
+    patcher, read = _bill_reads(await _qbo_report(corr, "250.00", [_qbo_cash("901", "250.00")]))
+    try:
+        with patcher:
+            async with dispatch_engine_scope(
+                control_sessionmaker=realdb.control_sessionmaker(),
+                tenant_engines={info.db_name: tenant_engine},
+            ):
+                async with async_sessionmaker(tenant_engine, expire_on_commit=False)() as s:
+                    (await s.get(APException, flag_id)).status = "dismissed"
+                    await erp_status_sync.retry_erp_reported_payments(
+                        s, invoice_id=inv_id, organization_id=info.org_id
+                    )
+                    await s.rollback()
+    finally:
+        await tenant_engine.dispose()
+    read.assert_not_awaited()
+    assert await _payments(realdb, inv_id) == []
+    async with realdb.sessionmaker("a")() as s:
+        row = await s.get(APException, row_id)
+    assert row.status == "open" and row.exception_type == "erp_reconciliation"
+
+
+async def test_the_hold_refreshing_a_double_pay_row_keeps_its_own_refusal(realdb, monkeypatch):
+    """§816: when the invoice's live blocking `paid_not_recorded` row is an
+    older double-pay refusal, the unconfirmed-figure hold refreshes it in
+    place and it keeps its own refusal code and sentence (the reason a
+    person must decide), with no read mark acted on and nothing read."""
+    inv_id, corr, flag_id, row_id = await _legacy_qbo_row(realdb, monkeypatch, blocking=False)
+    org_id = realdb.info("a").org_id
+    double_pay_id = uuid.uuid4()
+    async with realdb.sessionmaker("a")() as s:
+        kept = await s.get(APException, row_id)
+        s.add(
+            APException(
+                id=double_pay_id,
+                organization_id=org_id,
+                invoice_id=inv_id,
+                exception_type="payment_reconciliation",
+                severity="error",
+                description="A FeohLedger payment run holds this invoice",
+                status="open",
+                erp_report={**kept.erp_report, "refusal_code": "external_payment_in_run"},
+            )
+        )
+        await s.commit()
+    patcher, read = _bill_reads(await _qbo_report(corr, "250.00", [_qbo_cash("901", "250.00")]))
+    with patcher:
+        await _dismiss_flag(realdb, flag_id)
+
+    read.assert_not_awaited()
+    assert await _payments(realdb, inv_id) == []
+    async with realdb.sessionmaker("a")() as s:
+        row = await _held_row(s, inv_id)
+        superseded = await s.get(APException, row_id)
+    assert row.id == double_pay_id
+    assert row.erp_report["refusal_code"] == "external_payment_in_run"
+    assert row.description == "A FeohLedger payment run holds this invoice"
+    assert row.description_code != "exception.erp_paid_retry_failed"
+    assert erp_status_sync.FIGURE_READ_PENDING not in row.erp_report
+    assert superseded.status != "open"
+
+
 def test_the_erp_is_read_only_after_the_decision_and_ahead_of_any_lock():
     """Static guard (§816): the re-attempt, which runs in the decision's
     transaction under its caller's locks, never reads the ERP; the post-commit
@@ -1591,9 +1715,14 @@ def test_the_erp_is_read_only_after_the_decision_and_ahead_of_any_lock():
         assert "lock_payments_then_invoices" not in body and "with_for_update" not in body
     one_click = inspect.getsource(exceptions_api.record_erp_payment)
     assert "read_back_unstated_figure(" not in one_click
-    assert one_click.index("read_kept_figure_ahead(") < one_click.index(
-        "lock_payments_then_invoices("
+    assert (
+        one_click.index("record_erp_payment_refusal(")
+        < one_click.index("read_kept_figure_ahead(")
+        < one_click.index("lock_payments_then_invoices(")
     )
+    # Both readers end their transaction before the round trip.
+    read_back = inspect.getsource(erp_status_sync.read_back_unstated_figure)
+    assert read_back.index("_end_read_transaction(db)") < read_back.index("_read_bill(")
 
 
 @pytest.mark.parametrize("change", [None, "bill_reposted"])
@@ -1638,6 +1767,60 @@ async def test_the_one_click_reads_the_bill_before_it_locks(realdb, monkeypatch,
     async with realdb.sessionmaker("a")() as s:
         row = await s.get(APException, row_id)
     assert row.status == "open" and row.erp_report["refusal_code"] == "external_payment_in_run"
+
+
+@pytest.mark.parametrize("refused", ["not_open", "role"])
+async def test_the_one_click_refuses_before_it_reads_the_erp(realdb, monkeypatch, refused):
+    """§816: a caller the one-click would refuse (a row no longer open: 409; a
+    CFO, who may record a payment made outside but not clear a blocking row:
+    403) is refused before the bill is read, so a refusal never costs an ERP
+    round trip, and nothing is written."""
+    inv_id, corr, _, row_id = await _legacy_qbo_row(realdb, monkeypatch, blocking=True)
+    if refused == "not_open":
+        async with realdb.sessionmaker("a")() as s:
+            (await s.get(APException, row_id)).status = "resolved"
+            await s.commit()
+    patcher, read = _bill_reads(await _qbo_report(corr, "250.00", [_qbo_cash("901", "250.00")]))
+    body = {"method": "check", "reference": BILL, "paid_on": utc_today().isoformat()}
+    role = "cfo" if refused == "role" else "admin"
+    with patcher:
+        async with realdb.client(key="a", role=role) as c:
+            res = await c.post(f"/api/exceptions/{row_id}/record-erp-payment", json=body)
+    assert res.status_code == (409 if refused == "not_open" else 403), res.text
+    read.assert_not_awaited()
+    assert await _payments(realdb, inv_id) == []
+
+
+async def test_the_one_click_holds_no_transaction_open_during_the_erp_read(realdb, monkeypatch):
+    """§816: the one-click ends its read-only transaction before it calls out,
+    so the ERP's latency holds no pooled connection: during the read the
+    request's session is not in a transaction."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    inv_id, corr, _, row_id = await _legacy_qbo_row(realdb, monkeypatch, blocking=True)
+    report = await _qbo_report(corr, "250.00", [_qbo_cash("901", "250.00")])
+    sessions: list[AsyncSession] = []
+    real_read_ahead = erp_status_sync.read_kept_figure_ahead
+
+    async def _spy(db, row, *, org):
+        sessions.append(db)
+        return await real_read_ahead(db, row, org=org)
+
+    monkeypatch.setattr(erp_status_sync, "read_kept_figure_ahead", _spy)
+    during: list[bool] = []
+
+    async def _read(_bill_id):
+        during.append(sessions[0].in_transaction())
+        return report
+
+    from app.services.erp_adapters.quickbooks_online import QuickBooksOnlineAdapter
+
+    body = {"method": "check", "reference": BILL, "paid_on": utc_today().isoformat()}
+    with patch.object(QuickBooksOnlineAdapter, "bill_report", new=AsyncMock(side_effect=_read)):
+        async with realdb.client(key="a", role="admin") as c:
+            res = await c.post(f"/api/exceptions/{row_id}/record-erp-payment", json=body)
+    assert res.status_code == 201, res.text
+    assert during == [False]
 
 
 async def test_the_one_click_on_a_legacy_quickbooks_row_books_only_the_bills_figure(
