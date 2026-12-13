@@ -23,7 +23,7 @@ Payment Optimization**.
 | `source` | `supplier` (proposed via portal/negotiation) \| `system` (derived from static terms) \| `financing` (funded by an SCF marketplace) |
 | `status` | `offered` → `accepted` → `captured`, or `declined` / `expired` |
 | `tiers` | JSONB sliding scale: `[{"days": 5, "percent": "3.00"}, …]`. **`percent` is a Decimal-string** (JSON has no Decimal) |
-| `base_amount` | `Numeric(15,2)` — the amount the discount applies to (invoice amount, or summed open balance for a bulk offer) |
+| `base_amount` | `Money()` / `Numeric(18, 3)` (`backend/docs/database.md` § 0183) — the amount the discount applies to (invoice amount, or summed open balance for a bulk offer) |
 | `accepted_tier` / `accepted_at` / `accepted_by` | the chosen rung + who/when |
 | `captured_amount` / `captured_at` | realized savings once `captured` |
 | `financing_provider` | set when `source == financing` |

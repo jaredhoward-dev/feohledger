@@ -23,7 +23,7 @@ the underlying activity.
 `gl_account`. `dimension_value` is the specific value tracked (e.g.
 `"Engineering"`, `"Project X"`, `"CC-100"`, `"6000"`). `period` is a free-form
 label (`"2026"`, `"2026-Q2"`) bounded by optional `period_start` / `period_end`.
-`amount` is the allocation (`Numeric(15, 2)`, never float). Every budget carries
+`amount` is the allocation (`Money()` / `Numeric(18, 3)` (`backend/docs/database.md` § 0183), never float). Every budget carries
 a nullable `entity_id` (subsidiary scope, `EntityMixin`).
 
 ## Compute-on-read spend model

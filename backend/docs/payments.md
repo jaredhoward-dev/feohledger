@@ -3185,8 +3185,8 @@ minted virtual card is spendable, so it is a payment by another door.
 
 Both amount bounds are parsed as `Decimal`, never `float` — money is exact
 (root `CLAUDE.md` § Project invariants), and a bound routed through a double is
-re-rounded before it ever reaches the `Numeric(15, 2)` column it is compared
-against. They are then snapped onto that column's own two-decimal grid in the
+re-rounded before it ever reaches the `Money()` / `Numeric(18, 3)` (`backend/docs/database.md` § 0183) column it is compared
+against. They are then snapped onto that column's own grid (its scale, three places) in the
 direction of the comparison (`amount_min` rounds up, `amount_max` rounds down,
 via `app/api/money_filters.py`), because SQLAlchemy casts the bind parameter to
 the column's scale — so an over-precise bound would otherwise be rounded to
