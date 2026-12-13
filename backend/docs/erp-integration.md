@@ -2108,14 +2108,24 @@ reasoning).
   made it, `_merge_reported_bill`, the same merge a lost failure uses). The
   unknown-outcome stamp is made final, and the raise is carried on as an
   `ErpPostFailedError` naming the bill, so a final `invoice.erp_failed` row
-  names it with `possibly_posted: true`. With no workflow instance the bill id
-  stays on the invoice row (`erp_document_id`), which keeps the recall and the
+  names it with `possibly_posted: true` (the error names the raise by type
+  only, never its text). A confirmation of another bill the success withdrew
+  is withdrawn again on the committed state, with its audit row. With no
+  workflow instance the bill id and its link stay on the invoice row
+  (`erp_document_id` / `erp_document_url`), which keeps the recall and the
   delete refused. The
   ordinary retry or final failure is then written from that state: the next
   attempt (or a person's retry of the `failed` push) adopts the bill and runs
   the transitions once. A claim lost between the rollback and the re-lock is
-  recorded as a lost claim's bill (`_record_failure_after_lost_claim`: the
-  orphan and the payment-blocking exception, no transition or counter). Tests:
+  recorded as a success posted after a lost claim
+  (`_record_post_after_lost_claim`, instance or none: the bill merged in, or
+  with no instance put on an invoice row that holds none, an
+  `invoice.erp_posted_after_lost_claim` row and the payment-blocking
+  exception, no transition or counter), unless the committed row already
+  records this attempt's bill id or number, which means the commit landed and
+  only its answer was lost: then nothing is written. An `UNKNOWN` reference
+  never counts as recorded, so a success that named no bill is always
+  flagged. Tests:
   `tests/test_erp_auto_send_sweep.py` (§815 section).
 - **A hand-off that raises lands at `failed`.** When `dispatch_erp` raises after
   the `sending_to_erp` commit (an SQS send), `start_erp_send` moves the invoice

@@ -43986,27 +43986,63 @@ failure branch:
   when the adapter said it created it (§572, §587); a number alone; or, with
   neither, the outcome-unknown flag. The pre-call unknown-outcome stamp is
   made final (the attempt has ended with the bill sent, as `_call_erp` stamps
-  a failure that names a bill, §409). The raise is carried on as an
-  `ErpPostFailedError` naming the bill, so the `invoice.erp_failed` row of a
-  final failure names it and carries `possibly_posted: true`. The ordinary
-  branch then writes the
-  retry counter and error, or the final failure (`sending_to_erp → failed`,
+  a failure that names a bill, §409). If the success had withdrawn a
+  person's confirmation of another bill (`posted.withdrawal`, §588), the
+  rollback restored it and dropped its audit row; left so, the committed
+  state would hold the confirmation beside the orphan and the next attempt
+  would be handed both. So `take_confirmation` is re-applied to the committed
+  state and `audit_withdrawal` writes the
+  `invoice.erp_bill_confirmation_withdrawn` row again. The raise is carried
+  on as an `ErpPostFailedError` naming the bill, so the `invoice.erp_failed`
+  row of a final failure names it and carries `possibly_posted: true`. Its
+  message names the raise by type only (`ERP push posted but did not land:
+  RuntimeError`), as the unwind's log line does: the raise's text (a
+  `DBAPIError` carries the SQL and its parameters) would otherwise reach
+  `last_error`, the append-only audit row and the UI. The ordinary branch
+  then writes the retry counter and error, or the final failure (`sending_to_erp → failed`,
   its `invoice.erp_failed` row carrying the orphan), from that state. The
   next attempt, or a person's retry of the `failed` push, hands the adapter
   that bill as `own_orphan_document_id`, adopts it rather than posting
   another, and runs the transitions once.
-- **Lost meanwhile:** `_record_failure_after_lost_claim`, as for a failure
-  returned after the claim was taken. The bill is merged as the orphan and
-  the payment-blocking `exception.erp_posted_after_lost_claim` names it. No
-  transition, counter or error is written over the new owner's state, and
-  the job stops.
+- **Landed after all:** a commit can reach the database and still answer
+  the client with an error. Then the re-lock finds the invoice off
+  `sending_to_erp` and the claim reads as lost, but the committed row already
+  records this push. When the committed `erp_reference` is this attempt's
+  id or number, or, with no instance, the invoice row carries this bill's id
+  at `sent_to_erp` / `posted_in_erp` / `done` (`_already_landed`), nothing is
+  written: no orphan number on a completed instance, no exception, no audit
+  row. A success that named no bill (`UNKNOWN`) never counts as recorded:
+  that reference says nothing of which bill, so a committed `UNKNOWN`
+  (another writer's as easily as this push's) would hide a possible second
+  bill. It falls through to the lost-claim recorder below and is flagged,
+  at the cost of a flag on a push that did land, which a person clears.
+- **Lost meanwhile:** `_record_post_after_lost_claim`, the recorder for a
+  success posted after a lost claim, since that is what it was, with an
+  instance or without. The bill is merged as the orphan (a number alone as
+  the orphan number; nothing named, the outcome-unknown flag), an
+  `invoice.erp_posted_after_lost_claim` row names the reference, and the
+  payment-blocking `exception.erp_posted_after_lost_claim` names it whatever
+  form it takes. No transition, counter or error is written over the new
+  owner's state, and the job stops. An earlier draft used
+  `_record_failure_after_lost_claim`, the failure recorder: it wrote no audit
+  row, opened no exception for a number-only or `UNKNOWN` reference, and with
+  no instance did nothing but roll back, so the bill lived only in a log
+  line. With no instance that case is real: the push holds the gate's row
+  lock through the attempt, the unwind's rollback releases it, and the §428
+  recovery sweep can take the lock and `_fail_push` the invoice to `failed`
+  with no bill on the row before the re-lock. Now, with no instance, the
+  recorder also puts the bill id (and its link) on the invoice row when that
+  holds none, so `review.recall_refusal` refuses the recall while the ERP may
+  hold a payable bill. With an instance the confirmation withdrawal is not
+  re-applied, as on any lost claim (§812).
 
 **No workflow instance.** There is no state to hold the orphan, and the
 rollback cleared the bill pair on the invoice. A final failure would then have
 landed `failed` with nothing naming the bill, and `review.recall_refusal`,
 which reads `invoice.erp_document_id` or the possibly-posted state, would have
 let the figures be reopened under a bill the ERP can pay. So with no instance
-the bill id is put back on the invoice row (`erp_document_id`) and committed
+the bill id is put back on the invoice row (`erp_document_id`, with its
+`erp_document_url` so the invoice still links to it) and committed
 with the retry or the failure. That keeps the recall and the delete refused,
 and the failure row names the bill. The next attempt's idempotency key
 (`correlation_id`) finds the same bill.
@@ -44018,7 +44054,7 @@ row reads as possibly posted, and the §428 sweep fails it after the lookback
 for a person, so it fails closed. The bill id is then only in the error log.
 
 `_merge_reported_bill` is the merge `_record_failure_after_lost_claim` already
-did, moved out so both recorders use one rule. `_locked_push_status` now reads
+did, moved out so it and the unwind's still-owned path use one rule. `_locked_push_status` now reads
 the invoice id from the identity map (`_invoice_id`), since after the
 rollback `invoice.id` is expired and an async session cannot lazy-load it.
 
@@ -44057,8 +44093,20 @@ from the commit itself is unwound and lands on the retry; a push with no
 instance whose second transition keeps raising ends `failed` with the bill on
 the invoice row and on the failure row; a claim taken between the rollback
 and the re-lock leaves the new owner's state and status untouched, merges the
-bill as the orphan and opens the lost-claim exception, after one adapter call.
-The retry and final-failure tests fail on the code before this change.
+bill as the orphan, writes the `invoice.erp_posted_after_lost_claim` row and
+opens the lost-claim exception, after one adapter call; a number-only success
+lost the same way merges the number and opens the exception naming it; with
+no instance, the sweep failing the push between the rollback and the re-lock
+leaves the bill on the invoice row with the audit row and the exception; a
+number-only success whose commit landed and then raised ends `done` with
+nothing more written, and so does a push with no instance whose commit
+landed with the bill id on the row; an unnamed (`UNKNOWN`) success whose
+commit landed is still flagged, with the audit row and the exception; a standing confirmation of another bill is withdrawn,
+with its row, on an unwound last attempt, and the retry is handed the orphan
+alone; the no-instance failure restores the bill's link with its id; the
+failure's error names the raise's type, never its text. The retry and
+final-failure tests fail on the code before this change, and the later ones
+on the first version of the unwind.
 
 ## 816. A cleared blocker's ERP figure read runs after the decision commits; the one-click reads before its locks (closes a §813 follow-up)
 

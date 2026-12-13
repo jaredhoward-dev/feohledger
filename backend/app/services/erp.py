@@ -843,14 +843,19 @@ async def send_to_erp_internal(
             # rather than leaving a half-landed success (§815).
             unwound = False
             if adopted:
-                if not await _unwind_adopted_push(db, invoice, instance, owner, posted, exc):
+                if not await _unwind_adopted_push(
+                    db, invoice, instance, owner, posted, erp_ref, exc, actor_id=actor_id
+                ):
                     return
                 # Written from here as a failure that names the bill it left,
                 # so the `invoice.erp_failed` row says where to look even with
-                # no workflow instance to hold the orphan.
+                # no workflow instance to hold the orphan. The raise is named
+                # by its type alone, as the unwind's log line names it: its
+                # text (a DBAPIError's SQL and parameters) would reach
+                # `last_error`, the append-only audit row and the UI.
                 unwound = True
                 exc = ErpPostFailedError(
-                    f"ERP push posted but did not land: {exc}",
+                    f"ERP push posted but did not land: {type(exc).__name__}",
                     erp_document_id=posted.document_id,
                     erp_document_number=posted.document_number,
                 )
@@ -1054,6 +1059,9 @@ class _PostOutcome:
 
     document_id: str | None = None
     document_number: str | None = None
+    #: The ERP's link to a successful post's bill, as written onto the
+    #: invoice row; restored with the id when an unwind keeps it there (§815).
+    document_url: str | None = None
     fingerprint: object = None
     #: Set once ``_call_erp`` committed before the adapter call, releasing the
     #: gate's row lock: only then can another writer have moved the push.
@@ -1087,10 +1095,13 @@ async def _record_post_after_lost_claim(
     posted: _PostOutcome,
     *,
     actor_id: uuid.UUID | None,
+    audit_keys: tuple[object, object] | None = None,
 ) -> None:
     """The adapter posted, but the push was no longer this job's when it
-    returned (§812). The status is left as the other writer set it, and so is
-    everything in the committed state but what describes this bill:
+    returned (§812), or it posted, the job adopted it, something after that
+    raised and the unwind found the claim gone (§815). The status is left as
+    the other writer set it, and so is everything in the committed state but
+    what describes this bill:
 
     - the bill is merged in as this invoice's own orphan (``ORPHAN_*``), so
       the invoice reads as possibly posted and the next attempt adopts it
@@ -1106,9 +1117,16 @@ async def _record_post_after_lost_claim(
     Called outside the push's failure handling, so a raise here is never
     taken for the push's own failure (which would roll all of it back).
 
+    With no workflow instance (only an unwound push, §815: one with no
+    instance never releases the gate's lock before adopting) the bill id goes
+    onto the invoice row when that holds none, where the recall's and the
+    delete's refusals read it.
+
     An invoice deleted meanwhile is not touched: the audit row and the error
-    log are all that is left to find the bill by."""
-    invoice_id = invoice.id
+    log are all that is left to find the bill by. ``audit_keys`` (its
+    correlation id and organization id) are for that case after a rollback,
+    which expired them with nothing left to reload them from."""
+    invoice_id = _invoice_id(invoice)
     logger.error(
         "ERP push posted for invoice %s after it stopped owning the push; reference %s",
         invoice_id,
@@ -1119,10 +1137,14 @@ async def _record_post_after_lost_claim(
     details: dict = {"erp_reference": erp_ref, "status": status.value if status else None}
     if status is None:
         details["invoice_deleted"] = True
+        correlation_id, organization_id = audit_keys or (
+            invoice.correlation_id,
+            invoice.organization_id,
+        )
         await dispatch_audit(
             db,
-            correlation_id=invoice.correlation_id,
-            organization_id=invoice.organization_id,
+            correlation_id=correlation_id,
+            organization_id=organization_id,
             actor_id=actor_id,
             action="invoice.erp_posted_after_lost_claim",
             entity_type="invoice",
@@ -1163,6 +1185,9 @@ async def _record_post_after_lost_claim(
         already_recorded = bool(posted.document_id) and (
             invoice.erp_document_id == posted.document_id
         )
+        if posted.document_id and not invoice.erp_document_id:
+            invoice.erp_document_id = posted.document_id
+            invoice.erp_document_url = posted.document_url
 
     await dispatch_audit(
         db,
@@ -1221,13 +1246,11 @@ async def _record_failure_after_lost_claim(
     posted: _PostOutcome,
 ) -> None:
     """The adapter call failed, but the push was no longer this job's when it
-    returned (§812, amended again in review); or it succeeded, the job
-    adopted it, something after that raised, and the unwind found the claim
-    gone (§815). No transition, retry counter, error or refusal is written
-    over what the other writer committed; only what the outcome says of a
-    bill the ERP may now hold is merged in (:func:`_merge_reported_bill`), as
-    :func:`_record_post_after_lost_claim` does for a success, and a bill id
-    merged opens the lost-claim exception.
+    returned (§812, amended again in review). No transition, retry counter,
+    error or refusal is written over what the other writer committed; only
+    what the outcome says of a bill the ERP may now hold is merged in
+    (:func:`_merge_reported_bill`), as :func:`_record_post_after_lost_claim`
+    does for a success, and a bill id merged opens the lost-claim exception.
 
     The row lock :func:`_still_own_push` took is held; this commits or rolls
     back. An invoice deleted meanwhile is left alone."""
@@ -1264,8 +1287,9 @@ def _merge_reported_bill(state: dict, posted: _PostOutcome) -> bool:
     - no bill named and no outright refusal (the adapter raised, or the ERP
       may have acted): the outcome-unknown flag, unless already set.
 
-    Shared by a job that lost its claim (:func:`_record_failure_after_lost_claim`)
-    and one whose adopted success raised before it landed
+    Shared by a failed job that lost its claim
+    (:func:`_record_failure_after_lost_claim`) and one whose adopted success
+    raised before it landed and still owns the push
     (:func:`_unwind_adopted_push`)."""
     if posted.document_id:
         if posted.document_id in (state.get(ORPHAN_DOCUMENT_ID_KEY), state.get("erp_reference")):
@@ -1297,7 +1321,10 @@ async def _unwind_adopted_push(
     instance: WorkflowInstance | None,
     owner: str,
     posted: _PostOutcome,
+    erp_ref: str,
     exc: BaseException,
+    *,
+    actor_id: uuid.UUID | None,
 ) -> bool:
     """The adapter posted and the job adopted the outcome, then something
     after the adoption raised (a transition, ``complete_workflow``, the
@@ -1308,37 +1335,61 @@ async def _unwind_adopted_push(
     over them, and the next attempt's §410 gate then found the invoice off
     `sending_to_erp` and left it half-landed for good. So everything since
     the pre-call commit is rolled back (the adopted state, the bill pair on
-    the invoice row, any transition, its audit row and the outbound jobs
-    queued on the session; in ``lambda`` audit mode the audit row was already
-    sent to SQS and cannot be recalled), the row is re-locked and the claim re-read
-    (:func:`_still_own_push`), and only the bill is merged into the committed
-    state, as the orphan the next attempt adopts and re-runs the transitions
-    for. True when the push is still this job's and the caller should write
-    the ordinary retry or final failure from that state; False when it is
-    not, in which case the bill was recorded as a lost claim's
-    (:func:`_record_failure_after_lost_claim`) and the job stops."""
+    the invoice row, any transition, its audit row, a confirmation withdrawal
+    and the outbound jobs queued on the session; in ``lambda`` audit mode the
+    audit row was already sent to SQS and cannot be recalled), the row is
+    re-locked and the claim re-read (:func:`_still_own_push`), and only what
+    the success decided about bills is re-applied to the committed state: the
+    bill, as the orphan the next attempt adopts and re-runs the transitions
+    for, and the withdrawal of a person's confirmation of another bill
+    (``posted.withdrawal``), with its audit row.
+
+    True when the push is still this job's and the caller should write the
+    ordinary retry or final failure from that state. False when it is not,
+    and the job stops:
+
+    - the committed row already records this bill as the invoice's
+      (``erp_reference`` is ``erp_ref`` as an id or a number, never
+      ``UNKNOWN``, or with no instance the invoice row carries its id at a
+      landed status): the commit landed and only its answer was lost, so
+      nothing is written;
+    - otherwise it is a success posted after a lost claim, recorded as one
+      (:func:`_record_post_after_lost_claim`: the bill merged in, an
+      ``invoice.erp_posted_after_lost_claim`` row and the payment-blocking
+      exception), instance or none."""
     invoice_id = _invoice_id(invoice)
+    # Read before the rollback expires them: an invoice deleted meanwhile has
+    # no row to reload them from, and its audit row still needs them.
+    loaded = sa_inspect(invoice).dict
+    audit_keys = (loaded.get("correlation_id"), loaded.get("organization_id"))
     logger.error(
         "ERP push for invoice %s posted but did not land (%s); reference %s kept for the "
         "next attempt",
         invoice_id,
         type(exc).__name__,
-        posted.document_id or posted.document_number or "UNKNOWN",
+        erp_ref,
     )
     await db.rollback()
     if not await _still_own_push(db, invoice, instance, owner):
-        if instance is not None:
-            await _record_failure_after_lost_claim(db, invoice, instance, posted)
-        else:
+        if await _already_landed(db, invoice, instance, erp_ref, posted):
+            logger.warning(
+                "ERP push for invoice %s had landed; its commit's answer was lost", invoice_id
+            )
             await db.rollback()
+            return False
+        await _record_post_after_lost_claim(
+            db, invoice, instance, erp_ref, posted, actor_id=actor_id, audit_keys=audit_keys
+        )
         return False
     if instance is None:
-        # Nowhere to hold an orphan: the bill id stays on the invoice row,
-        # where the recall's refusal (`review.recall_refusal`) and the delete
+        # Nowhere to hold an orphan: the bill stays on the invoice row, where
+        # the recall's refusal (`review.recall_refusal`) and the delete
         # refusal read it, so the figures are not reopened under a payable
-        # bill. The next attempt's idempotency key (`correlation_id`) finds it.
+        # bill, and the invoice still links to it. The next attempt's
+        # idempotency key (`correlation_id`) finds it.
         if posted.document_id:
             invoice.erp_document_id = posted.document_id
+            invoice.erp_document_url = posted.document_url
         return True
     # Every attribute, not only the state the claim check re-read: the
     # rollback expired them all, and the next attempt's success path reads
@@ -1352,9 +1403,54 @@ async def _unwind_adopted_push(
         # ``_call_erp`` stamps a failure that names a bill (§409).
         state.update(_final_stamp(datetime.now(UTC)))
         changed = True
+    if posted.withdrawal is not None:
+        # The success refuted a person's confirmation of another bill, and
+        # the rollback restored it: left standing beside the bill this push
+        # posted, the next attempt would be handed both, and the trail would
+        # never say the confirmation went (§588).
+        state, withdrawal = take_confirmation(state, reason=posted.withdrawal[1])
+        if withdrawal is not None:
+            changed = True
+            await audit_withdrawal(db, invoice, withdrawal)
     if changed:
         instance.state_data = state
     return True
+
+
+async def _already_landed(
+    db: AsyncSession,
+    invoice: Invoice,
+    instance: WorkflowInstance | None,
+    erp_ref: str,
+    posted: _PostOutcome,
+) -> bool:
+    """After an unwind found the claim gone: did this push's own commit land,
+    and only its answer fail (§815)? Read from the committed row, under the
+    lock :func:`_still_own_push` holds and with autoflush off. With an
+    instance, its committed ``erp_reference`` is this attempt's id or
+    number; with none, the invoice row carries this bill's id at a status a
+    landed push leaves. A success that named no bill (``UNKNOWN``) never
+    counts: that reference says nothing of which bill, so another writer's
+    ``UNKNOWN`` would hide this one; it is recorded as a lost claim's and
+    flagged."""
+    if not (posted.document_id or posted.document_number):
+        return False
+    # Absent when the row is gone: the rollback expired it and the re-lock
+    # found nothing to reload it from.
+    status = sa_inspect(invoice).dict.get("status")
+    if status not in _LANDED_STATUSES:
+        return False
+    if instance is not None:
+        with db.no_autoflush:
+            await db.refresh(instance, attribute_names=["state_data"])
+        return (instance.state_data or {}).get("erp_reference") == erp_ref
+    return bool(posted.document_id) and invoice.erp_document_id == posted.document_id
+
+
+#: Where a push that landed leaves the invoice, before anything after it.
+_LANDED_STATUSES = frozenset(
+    {InvoiceStatus.sent_to_erp, InvoiceStatus.posted_in_erp, InvoiceStatus.done}
+)
 
 
 async def _fail_push(
@@ -1714,6 +1810,8 @@ async def _call_erp(
         invoice.erp_document_url = erp_document_url(
             config, result.erp_document_id, company_code=result.erp_company_code
         )
+        if outcome is not None:
+            outcome.document_url = invoice.erp_document_url
 
     if instance is not None:
         new_state = dict(state)

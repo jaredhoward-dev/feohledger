@@ -1752,17 +1752,30 @@ class _AdoptingAdapter:
     call records the own orphan it was handed and adopts it, as an adapter's
     idempotency lookup does."""
 
-    def __init__(self, *, own: bool = True) -> None:
+    def __init__(
+        self, *, own: bool = True, number_only: bool = False, unnamed: bool = False
+    ) -> None:
         self.calls = 0
         self.own = own
+        self.number_only = number_only
+        self.unnamed = unnamed
         self.handed_own_orphan: list[str | None] = []
+        self.handed_confirmed: list[str | None] = []
 
     async def post_invoice(self, payload):
         from app.services.erp_adapters.base import ErpPostResult
 
         self.calls += 1
+        self.handed_confirmed.append(payload.confirmed_bill_id)
         if self.calls > 1:
             self.handed_own_orphan.append(payload.own_orphan_document_id)
+        if self.number_only:
+            # A success naming the bill by its number alone (no id the ERP
+            # can be addressed by).
+            return ErpPostResult(success=True, erp_document_number="BILL-42")
+        if self.unnamed:
+            # A success naming no bill at all: its reference is "UNKNOWN".
+            return ErpPostResult(success=True)
         return ErpPostResult(
             success=True,
             erp_document_id=payload.own_orphan_document_id or "NS-BILL-1",
@@ -1836,6 +1849,8 @@ async def test_a_raise_after_the_outcome_was_adopted_is_retried_into_the_bill(
     state = dict(inst.state_data or {})
     assert state["erp_reference"] == "NS-BILL-1"
     assert state["erp_retries"] == 2
+    # The raise is named by its type alone: its text never reaches the state.
+    assert state["last_error"] == "ERP push posted but did not land: RuntimeError"
     assert erp_service.ORPHAN_DOCUMENT_ID_KEY not in state
     assert (await _invoice_row(realdb, inv_id)).erp_document_id == "NS-BILL-1"
     # The job kept its claim: nothing for a person to reconcile.
@@ -1869,7 +1884,10 @@ async def test_a_raise_after_adoption_on_the_last_attempt_fails_holding_the_bill
     assert await _status(realdb, inv_id) == InvoiceStatus.failed
     assert await _audit(realdb, inv_id, "invoice.erp_confirmed") == []
     [failed] = await _audit(realdb, inv_id, "invoice.erp_failed")
-    assert "transition_invoice broke" in failed.details["error"]
+    # The raise's type, never its text (a DBAPIError's carries SQL and
+    # parameters) on the append-only row.
+    assert failed.details["error"] == "ERP push posted but did not land: RuntimeError"
+    assert "broke" not in str(failed.details)
     inst = await _instance(realdb, inv_id)
     assert inst.state == "failed"
     state = dict(inst.state_data or {})
@@ -1946,6 +1964,9 @@ async def test_a_raise_after_adoption_that_then_finds_its_claim_lost_records_onl
     [flag] = await _open_exceptions(realdb, inv_id)
     assert flag.exception_type == "payment_reconciliation"
     assert flag.description_params == {"erpRef": "NS-BILL-1"}
+    # Recorded as the success it was, posted after a lost claim.
+    [row] = await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim")
+    assert row.details["erp_reference"] == "NS-BILL-1"
 
 
 async def test_a_found_bill_unwound_after_adoption_is_not_recorded_as_ours(realdb, monkeypatch):
@@ -2042,6 +2063,9 @@ async def test_a_push_with_no_instance_unwound_on_failure_keeps_the_bill_on_the_
         return await real(db, invoice, target, **kwargs)
 
     monkeypatch.setattr(erp_service, "transition_invoice", _done_never_lands)
+    monkeypatch.setattr(
+        erp_service, "erp_document_url", lambda config, doc, **_: f"https://erp.example/{doc}"
+    )
     await _write_erp(realdb, MOCK_ERP)
     inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
     async with realdb.sessionmaker(TENANT)() as s:
@@ -2056,4 +2080,314 @@ async def test_a_push_with_no_instance_unwound_on_failure_keeps_the_bill_on_the_
     [failed] = await _audit(realdb, inv_id, "invoice.erp_failed")
     assert failed.details["erp_document_id"] == "NS-BILL-1"
     assert failed.details["possibly_posted"] is True
+    row = await _invoice_row(realdb, inv_id)
+    assert row.erp_document_id == "NS-BILL-1"
+    # The link goes back with the id, so the invoice still opens the bill.
+    assert row.erp_document_url == "https://erp.example/NS-BILL-1"
+
+
+def _claim_taken_after_the_unwind_s_rollback(monkeypatch, take) -> list[int]:
+    """Run ``take()`` (another writer) just before the unwind's claim check:
+    its rollback has released every lock this job held. The check is the
+    first ``_still_own_push`` call of a push with no instance, the second of
+    one with an instance (the success path's own comes first)."""
+    from app.services import erp as erp_service
+
+    real = erp_service._still_own_push
+    checks = [0]
+
+    async def _wrapped(db, invoice, instance, owner):
+        checks[0] += 1
+        if checks[0] == (1 if instance is None else 2):
+            await take()
+        return await real(db, invoice, instance, owner)
+
+    monkeypatch.setattr(erp_service, "_still_own_push", _wrapped)
+    return checks
+
+
+async def test_a_push_with_no_instance_unwound_after_a_lost_claim_still_records_the_bill(
+    realdb, monkeypatch
+):
+    """No workflow instance: the push holds the gate's lock through the
+    attempt, and the unwind's rollback releases it. The recovery sweep then
+    fails the push (`failed`, no bill on the row) before the re-lock. The
+    unwind found the claim gone and only rolled back, so the bill lived in a
+    log line alone and a recall could reopen the figures under a payable bill
+    in the ERP. Now it is recorded as a success posted after a lost claim: the
+    bill on the invoice row (the recall's refusal reads it), the audit row and
+    the payment-blocking exception (§815, §812)."""
+    from sqlalchemy import delete
+
+    from app.services import erp as erp_service
+
+    monkeypatch.setattr(erp_service, "BASE_DELAY_SECONDS", 0)
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", False)
+    adapter = _AdoptingAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    _raise_once_on_call(monkeypatch, "transition_invoice", 2)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+    async with realdb.sessionmaker(TENANT)() as s:
+        await s.execute(delete(WorkflowInstance).where(WorkflowInstance.invoice_id == inv_id))
+        await s.commit()
+
+    async def _sweep_fails_it():
+        async with realdb.sessionmaker(TENANT)() as s:
+            inv = await s.get(Invoice, inv_id)
+            inv.status = InvoiceStatus.failed
+            await s.commit()
+
+    checks = _claim_taken_after_the_unwind_s_rollback(monkeypatch, _sweep_fails_it)
+
+    await _push(realdb, inv_id)
+
+    assert checks[0] == 1
+    assert adapter.calls == 1
+    assert await _status(realdb, inv_id) == InvoiceStatus.failed
+    assert await _audit(realdb, inv_id, "invoice.erp_confirmed") == []
+    assert await _audit(realdb, inv_id, "invoice.erp_failed") == []
     assert (await _invoice_row(realdb, inv_id)).erp_document_id == "NS-BILL-1"
+    [row] = await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim")
+    assert row.details["erp_reference"] == "NS-BILL-1"
+    assert row.details["status"] == "failed"
+    [flag] = await _open_exceptions(realdb, inv_id)
+    assert flag.exception_type == "payment_reconciliation"
+    assert flag.description_params == {"erpRef": "NS-BILL-1"}
+
+
+async def test_a_number_only_success_unwound_after_a_lost_claim_opens_the_exception(
+    realdb, monkeypatch
+):
+    """The adopted success named its bill by number alone, and the unwind
+    found the claim taken. Recorded through the failure path, a number opened
+    no exception and wrote no audit row, so nothing in front of a person said
+    a bill was posted. It is recorded as the success it was (§815, §812)."""
+    from app.services import erp as erp_service
+
+    monkeypatch.setattr(erp_service, "BASE_DELAY_SECONDS", 0)
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", False)
+    adapter = _AdoptingAdapter(number_only=True)
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    _raise_once_on_call(monkeypatch, "transition_invoice", 2)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+    _claim_taken_after_the_unwind_s_rollback(
+        monkeypatch, lambda: _take_claim(realdb, inv_id, "job-b")
+    )
+
+    await _push(realdb, inv_id)
+
+    assert adapter.calls == 1
+    assert await _status(realdb, inv_id) == InvoiceStatus.sending_to_erp
+    state = await _state(realdb, inv_id)
+    assert state[erp_service.PUSH_OWNER_KEY] == "job-b"
+    assert state[erp_service.ORPHAN_DOCUMENT_NUMBER_KEY] == "BILL-42"
+    assert erp_service.possibly_posted(state)
+    [row] = await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim")
+    assert row.details["erp_reference"] == "BILL-42"
+    [flag] = await _open_exceptions(realdb, inv_id)
+    assert flag.exception_type == "payment_reconciliation"
+    assert flag.description_params == {"erpRef": "BILL-42"}
+
+
+async def test_a_commit_that_landed_but_answered_an_error_writes_nothing_more(realdb, monkeypatch):
+    """The commit of a number-only success reached the database, and the
+    client still saw an error. The unwind finds the invoice off
+    `sending_to_erp` and took it for a lost claim, writing the orphan number
+    (or the outcome-unknown flag) onto a landed, completed instance. The
+    committed `erp_reference` is this attempt's: it landed, and nothing more
+    is written (§815)."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.services import erp as erp_service
+
+    monkeypatch.setattr(erp_service, "BASE_DELAY_SECONDS", 0)
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", False)
+    adapter = _AdoptingAdapter(number_only=True)
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+
+    armed = [False]
+    real_complete = erp_service.complete_workflow
+    real_commit = AsyncSession.commit
+
+    async def _arming_complete(*args, **kwargs):
+        await real_complete(*args, **kwargs)
+        armed[0] = True
+
+    async def _commit(self):
+        if armed[0]:
+            armed[0] = False
+            await real_commit(self)
+            raise RuntimeError("connection lost after commit")
+        return await real_commit(self)
+
+    monkeypatch.setattr(erp_service, "complete_workflow", _arming_complete)
+    monkeypatch.setattr(AsyncSession, "commit", _commit)
+
+    await _push(realdb, inv_id)
+
+    assert adapter.calls == 1
+    assert await _status(realdb, inv_id) == InvoiceStatus.done
+    assert len(await _audit(realdb, inv_id, "invoice.erp_confirmed")) == 1
+    assert await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim") == []
+    assert await _open_exceptions(realdb, inv_id) == []
+    inst = await _instance(realdb, inv_id)
+    assert inst.state == "completed"
+    state = dict(inst.state_data or {})
+    assert state["erp_reference"] == "BILL-42"
+    assert erp_service.ORPHAN_DOCUMENT_NUMBER_KEY not in state
+    assert state.get(erp_service.OUTCOME_UNKNOWN_KEY) is not True
+
+
+async def test_an_unwound_success_keeps_the_withdrawal_of_a_confirmed_other_bill(
+    realdb, monkeypatch
+):
+    """A person confirmed CONFIRMED-1 as this invoice's bill; the push posts
+    NS-BILL-1, which withdraws the confirmation, then a transition raises on
+    the push's last attempt. The rollback restored the confirmation and lost
+    its withdrawal row, so the failed push kept both bills and a person's
+    retry was handed the confirmation beside the orphan. The withdrawal is
+    re-applied to the committed state, with its audit row (§815, §588)."""
+    from app.services import erp as erp_service
+    from app.services.erp_bill_confirm import (
+        ACTION_INVOICE_ERP_BILL_CONFIRMATION_WITHDRAWN,
+        CONFIRMED_BILL_KEY,
+        WITHDRAWN_OTHER_BILL,
+        confirmed_bill_id,
+    )
+
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", False)
+    adapter = _AdoptingAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    _raise_once_on_call(monkeypatch, "transition_invoice", 2)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(
+        realdb,
+        started_at=_ago(minutes=10),
+        state_data={
+            "erp_retries": erp_service.MAX_RETRIES - 1,
+            CONFIRMED_BILL_KEY: {"document_id": "CONFIRMED-1"},
+        },
+    )
+
+    await _push(realdb, inv_id)
+
+    assert adapter.handed_confirmed == ["CONFIRMED-1"]
+    assert await _status(realdb, inv_id) == InvoiceStatus.failed
+    state = await _state(realdb, inv_id)
+    assert confirmed_bill_id(state) is None
+    assert CONFIRMED_BILL_KEY not in state
+    assert state[erp_service.ORPHAN_DOCUMENT_ID_KEY] == "NS-BILL-1"
+    [row] = await _audit(realdb, inv_id, ACTION_INVOICE_ERP_BILL_CONFIRMATION_WITHDRAWN)
+    assert row.details["erp_document_id"] == "CONFIRMED-1"
+    assert row.details["reason"] == WITHDRAWN_OTHER_BILL
+
+    # A person retries: the push is handed the orphan alone and adopts it.
+    async with realdb.sessionmaker(TENANT)() as s:
+        inv = await s.get(Invoice, inv_id)
+        inv.status = InvoiceStatus.sending_to_erp
+        await erp_service.reset_erp_push_budget(s, inv_id)
+        await s.commit()
+    await _push(realdb, inv_id)
+
+    assert adapter.handed_confirmed == ["CONFIRMED-1", None]
+    assert adapter.handed_own_orphan == ["NS-BILL-1"]
+    assert await _status(realdb, inv_id) == InvoiceStatus.done
+    assert len(await _audit(realdb, inv_id, ACTION_INVOICE_ERP_BILL_CONFIRMATION_WITHDRAWN)) == 1
+
+
+def _commit_lands_then_raises_after(monkeypatch, name: str, when) -> None:
+    """Once ``services.erp.<name>`` has run with arguments ``when`` accepts,
+    the next commit reaches the database and then raises, as a connection
+    lost after the server committed does."""
+    from sqlalchemy.ext.asyncio import AsyncSession
+
+    from app.services import erp as erp_service
+
+    armed = [False]
+    real = getattr(erp_service, name)
+    real_commit = AsyncSession.commit
+
+    async def _arming(*args, **kwargs):
+        result = await real(*args, **kwargs)
+        if when(*args, **kwargs):
+            armed[0] = True
+        return result
+
+    async def _commit(self):
+        if armed[0]:
+            armed[0] = False
+            await real_commit(self)
+            raise RuntimeError("connection lost after commit")
+        return await real_commit(self)
+
+    monkeypatch.setattr(erp_service, name, _arming)
+    monkeypatch.setattr(AsyncSession, "commit", _commit)
+
+
+async def test_an_unnamed_success_whose_commit_landed_is_still_flagged(realdb, monkeypatch):
+    """The same landed commit, for a success that named no bill: its
+    reference is ``UNKNOWN``, which says nothing of which bill, so a committed
+    ``UNKNOWN`` (this push's or another writer's) is never taken as this bill
+    recorded. It is recorded as a lost claim's: the audit row, the
+    outcome-unknown flag and the payment-blocking exception (§815)."""
+    from app.services import erp as erp_service
+
+    monkeypatch.setattr(erp_service, "BASE_DELAY_SECONDS", 0)
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", False)
+    adapter = _AdoptingAdapter(unnamed=True)
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+    _commit_lands_then_raises_after(monkeypatch, "complete_workflow", lambda *a, **k: True)
+
+    await _push(realdb, inv_id)
+
+    assert adapter.calls == 1
+    assert await _status(realdb, inv_id) == InvoiceStatus.done
+    state = await _state(realdb, inv_id)
+    assert state["erp_reference"] == "UNKNOWN"
+    assert state[erp_service.OUTCOME_UNKNOWN_KEY] is True
+    [row] = await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim")
+    assert row.details["erp_reference"] == "UNKNOWN"
+    [flag] = await _open_exceptions(realdb, inv_id)
+    assert flag.exception_type == "payment_reconciliation"
+    assert flag.description_params == {"erpRef": "UNKNOWN"}
+
+
+async def test_a_push_with_no_instance_whose_commit_landed_writes_nothing_more(realdb, monkeypatch):
+    """No workflow instance, and the commit of the push's success reached the
+    database before it raised. The invoice row carries this bill's id at
+    `done`: the push landed, and nothing more is written (§815)."""
+    from sqlalchemy import delete
+
+    from app.services import erp as erp_service
+
+    monkeypatch.setattr(erp_service, "BASE_DELAY_SECONDS", 0)
+    monkeypatch.setattr(settings, "erp_status_sync_enabled", False)
+    adapter = _AdoptingAdapter()
+    monkeypatch.setattr(erp_service, "get_erp_adapter", lambda config: adapter)
+    await _write_erp(realdb, MOCK_ERP)
+    inv_id = await _seed_stranded(realdb, started_at=_ago(minutes=10))
+    async with realdb.sessionmaker(TENANT)() as s:
+        await s.execute(delete(WorkflowInstance).where(WorkflowInstance.invoice_id == inv_id))
+        await s.commit()
+    _commit_lands_then_raises_after(
+        monkeypatch,
+        "transition_invoice",
+        lambda db, invoice, target, **kwargs: target is InvoiceStatus.done,
+    )
+
+    await _push(realdb, inv_id)
+
+    assert adapter.calls == 1
+    assert await _status(realdb, inv_id) == InvoiceStatus.done
+    assert (await _invoice_row(realdb, inv_id)).erp_document_id == "NS-BILL-1"
+    assert len(await _audit(realdb, inv_id, "invoice.erp_confirmed")) == 1
+    assert len(await _audit(realdb, inv_id, "invoice.completed")) == 1
+    assert await _audit(realdb, inv_id, "invoice.erp_posted_after_lost_claim") == []
+    assert await _audit(realdb, inv_id, "invoice.erp_failed") == []
+    assert await _open_exceptions(realdb, inv_id) == []
