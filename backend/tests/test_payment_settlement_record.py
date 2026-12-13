@@ -308,3 +308,63 @@ async def test_a_settled_leg_with_nothing_stamped_reads_the_cards_figure(realdb)
 async def test_a_non_card_payment_with_no_figure_still_fails_open(realdb):
     leg = await _leg(realdb, card_status=None, method="ach")
     assert (await _coverage(realdb, leg)).state == COVERAGE_COVERED
+
+
+async def test_a_dinar_settlement_with_no_reported_currency_keeps_its_fils(realdb):
+    """A rail reporting KWD 1.234 with no currency was verified on the
+    invoice's fils grid but stored rounded to cents (1.23), so coverage then
+    read the payment as a fils short (decisions §823)."""
+    from app.services.payment_settlement import OUTCOME_MATCHED
+    from app.services.payment_settlement_record import record_settlement
+
+    org_id = realdb.info(TENANT).org_id
+    inv_id, corr, pay_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    async with realdb.sessionmaker(TENANT)() as s:
+        ent = (await s.execute(select(Entity.id).where(Entity.is_default))).scalar_one()
+        s.add(
+            Invoice(
+                id=inv_id,
+                entity_id=ent,
+                invoice_number=f"PSR-{uuid.uuid4().hex[:8]}",
+                vendor_name="Dinar Vendor",
+                amount=Decimal("1.234"),
+                currency="KWD",
+                status=InvoiceStatus.payment_scheduled,
+                organization_id=org_id,
+                correlation_id=corr,
+                uploaded_by_id=None,  # seeded directly; no employee created it
+            )
+        )
+        await s.flush()
+        s.add(
+            Payment(
+                id=pay_id,
+                invoice_id=inv_id,
+                amount=Decimal("1.234"),
+                method="ach",
+                status="completed",
+                correlation_id=corr,
+            )
+        )
+        await s.commit()
+
+    async with realdb.sessionmaker(TENANT)() as s:
+        invoice = await s.get(Invoice, inv_id)
+        payment = await s.get(Payment, pay_id)
+        verdict = await record_settlement(
+            s,
+            payment=payment,
+            adapter=None,
+            invoice=invoice,
+            reported_amount=Decimal("1.234"),
+            reported_currency=None,
+        )
+        assert verdict.outcome == OUTCOME_MATCHED
+        await s.commit()
+
+    async with realdb.sessionmaker(TENANT)() as s:
+        payment = await s.get(Payment, pay_id)
+        assert payment.settled_amount == Decimal("1.234")
+        assert payment.settled_currency is None
+        coverage = await payment_coverage(s, payment, "KWD")
+        assert coverage.state == COVERAGE_COVERED

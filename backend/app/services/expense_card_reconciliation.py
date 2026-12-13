@@ -33,6 +33,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.models.expense import CorporateCardTransaction, Expense
+from app.models.money_grid import round_money_values
 from app.models.virtual_card import VirtualCard
 from app.services.card_issuance import CARD_SPENT_STATUSES
 from app.services.vendor_matching import _normalize, _similarity
@@ -155,7 +156,9 @@ async def insert_card_txn_once(db: AsyncSession, txn: CorporateCardTransaction) 
     }
     stmt = (
         pg_insert(CorporateCardTransaction)
-        .values(**values)
+        # A Core insert never reaches the flush hook that puts money on its
+        # currency's grid, and the column no longer rounds to cents (§823).
+        .values(**round_money_values(CorporateCardTransaction, values))
         .on_conflict_do_nothing(
             index_elements=["organization_id", "external_txn_id"],
             index_where=text("external_txn_id IS NOT NULL"),

@@ -527,14 +527,17 @@ def _parse_bool(raw: str | None) -> bool:
 def _parse_decimal(raw: str | None) -> Decimal | None:
     """Parse a money cell, or ``None`` if it is unusable.
 
-    Both call sites write the result into a ``Numeric(15, 2)`` column and turn a
-    ``None`` into an ``ImportRowError``, so the magnitude check belongs here: an
-    over-range cell used to parse fine and then raise
+    Both call sites write the result into a money column (``Numeric(18, 3)``)
+    and turn a ``None`` into an ``ImportRowError``, so the magnitude check
+    belongs here: an over-range cell used to parse fine and then raise
     ``NumericValueOutOfRangeError`` at the flush, aborting an import that had
     already written earlier rows. It is now one named bad row among the others.
-    Scale is NOT enforced — Postgres rounds it, and refusing a migration row
-    because the customer's old system carried a third decimal loses more than it
-    protects (see ``services/numeric_bounds``).
+    Scale is NOT refused — refusing a migration row because the customer's old
+    system carried an extra decimal loses more than it protects (see
+    ``services/numeric_bounds``). It is rounded at the write instead, half-up
+    onto the row's currency grid: the invoice flush by ``models/money_grid``'s
+    hook, the card-feed insert by ``money_grid.round_money_values``. The column
+    itself no longer rounds a dollar amount to cents (decisions §823).
     """
     if raw is None or raw == "":
         return None
