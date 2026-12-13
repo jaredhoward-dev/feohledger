@@ -325,6 +325,12 @@ _ACTION_PHRASES: dict[str, tuple[str, bool]] = {
     "invoice.erp_retried": ("resubmitted to ERP", _PASSIVE),
     "invoice.erp_confirmed": ("accepted by the ERP", _PASSIVE),
     "invoice.erp_failed": ("failed to post to the ERP", _ACTIVE),
+    # A push posted its bill after another job had taken the push over
+    # (decisions §812): the ERP may hold a second bill for this invoice.
+    "invoice.erp_posted_after_lost_claim": (
+        "posted to the ERP by a push that no longer owned it",
+        _PASSIVE,
+    ),
     # Approval was configured to start the push and a gate refused it; the
     # invoice stayed `approved` (decisions §304).
     "invoice.erp_auto_send_refused": ("held back from the automatic ERP send", _PASSIVE),
