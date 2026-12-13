@@ -88,6 +88,7 @@ from app.services.invoice_warning_catalog import (
     exception_finding,
 )
 from app.services.payment_methods import RailPart, rail_breakdown_json, rail_parts_from_json
+from app.services.post_commit import uncommitted_work
 from app.services.workflow_engine import transition_invoice
 from app.utils.dates import utc_today
 
@@ -983,15 +984,22 @@ async def read_kept_figure_ahead(
     """The queue's one-click record: read back the figure of a kept row that
     states none BEFORE the route locks anything (§816), and what it was read
     for; None when the row states a figure or names no invoice. Unlocked:
-    the route re-checks under its locks (:meth:`_ReadAhead.still_holds`)."""
+    the route re-checks under its locks (:meth:`_ReadAhead.still_holds`).
+
+    The read ENDS the caller's transaction (:func:`read_back_unstated_figure`),
+    so a caller that has written anything is refused before the first query
+    (:func:`_refuse_uncommitted_work`), and every read runs with autoflush off.
+    """
+    _refuse_uncommitted_work(db)
     facts = dict(row.erp_report or {})
     if row.invoice_id is None or facts.get("amount"):
         return None
-    invoice = await db.get(Invoice, row.invoice_id)
-    if invoice is None:
-        return None
-    bill = await _posted_bill(db, row.invoice_id)
-    figure = await read_back_unstated_figure(db, invoice=invoice, org=org, facts=facts)
+    with db.no_autoflush:
+        invoice = await db.get(Invoice, row.invoice_id)
+        if invoice is None:
+            return None
+        bill = await _posted_bill(db, row.invoice_id)
+        figure = await read_back_unstated_figure(db, invoice=invoice, org=org, facts=facts)
     return _ReadAhead(row_id=row.id, facts=facts, bill=bill, figure=figure)
 
 
@@ -1035,6 +1043,9 @@ def _queue_held_figure_read(db: AsyncSession, *, org: Organization, invoice_id: 
         return
 
     async def _defer() -> None:
+        # Only ever from a post-commit job, as here: queued directly inside
+        # the transaction, the job would still run at the scope's exit after
+        # that transaction rolled back.
         if not defer_to_dispatch_scope_exit(_job):
             # The scope ended before the commit (never, for a dispatcher's
             # own session): the hold stays for the one-click record.
@@ -1049,20 +1060,24 @@ async def _read_held_figure_ahead(
     """Read back the figure of the invoice's row held for this read
     (:data:`FIGURE_READ_PENDING`), with no lock taken; None when no such row
     is live or the invoice is no longer recordable. The caller re-checks
-    under its locks (:meth:`_ReadAhead.still_holds`)."""
-    rows = [
-        row
-        for row in await live_erp_paid_reports(db, [invoice_id], fresh=True)
-        if _held_for_read(row)
-    ]
-    if not rows:
-        return None
-    facts = dict(rows[0].erp_report or {})
-    invoice = await db.get(Invoice, invoice_id, populate_existing=True)
-    if invoice is None or invoice.status not in ERP_PAID_RECORDABLE:
-        return None
-    bill = await _posted_bill(db, invoice_id)
-    figure = await read_back_unstated_figure(db, invoice=invoice, org=org, facts=facts)
+    under its locks (:meth:`_ReadAhead.still_holds`). Like
+    :func:`read_kept_figure_ahead`, refuses a session that has written and
+    reads with autoflush off: the read ends the transaction."""
+    _refuse_uncommitted_work(db)
+    with db.no_autoflush:
+        rows = [
+            row
+            for row in await live_erp_paid_reports(db, [invoice_id], fresh=True)
+            if _held_for_read(row)
+        ]
+        if not rows:
+            return None
+        facts = dict(rows[0].erp_report or {})
+        invoice = await db.get(Invoice, invoice_id, populate_existing=True)
+        if invoice is None or invoice.status not in ERP_PAID_RECORDABLE:
+            return None
+        bill = await _posted_bill(db, invoice_id)
+        figure = await read_back_unstated_figure(db, invoice=invoice, org=org, facts=facts)
     return _ReadAhead(row_id=rows[0].id, facts=facts, bill=bill, figure=figure)
 
 
@@ -1265,17 +1280,31 @@ class ReadBackFigure:
     parts: tuple[RailPart, ...] = ()
 
 
+def _refuse_uncommitted_work(db: AsyncSession) -> None:
+    """Raise unless committing ``db`` now would only end a read.
+
+    The figure read-back ends its caller's transaction with a COMMIT before it
+    calls out (§816), so a caller holding a write (pending or already
+    flushed), a queued post-commit job (the commit would fire it early) or an
+    open savepoint would have it committed behind its back. That is a caller
+    bug, refused before the reader's first query: a query of its own would
+    autoflush a pending write into the transaction first.
+    """
+    reason = uncommitted_work(db)
+    if reason is not None:
+        raise RuntimeError(f"ERP figure read-back reached with {reason}")
+
+
 async def _end_read_transaction(db: AsyncSession) -> None:
     """End a transaction that has only read, keeping what it loaded.
 
     A commit, not a rollback: a rollback expires every loaded instance, and an
     expired attribute read later in async code is a lazy load that raises. The
     callers' sessions are ``expire_on_commit=False``, so a commit keeps them.
-    A session holding an unflushed write is a caller bug: committing would
-    write it, so it is refused rather than ended.
+    Checked again here (:func:`_refuse_uncommitted_work`): the readers refuse
+    first, before any query, and nothing between may have written.
     """
-    if db.new or db.dirty or db.deleted:
-        raise RuntimeError("ERP figure read-back reached with unflushed writes")
+    _refuse_uncommitted_work(db)
     await db.commit()
 
 
@@ -1299,10 +1328,14 @@ async def read_back_unstated_figure(
     org-wide unreachable hold): the row's ERP must be the one connected now,
     the invoice must name its bill and the company it was posted to, and that
     company must be the connected one. Anything short of a bill paid wholly in
-    cash, read now, is ``amount`` None. Never writes, and is never called
-    holding a lock: it ENDS the caller's transaction (a commit of a
-    transaction that has only read) before the credentials and the ERP are
-    reached, so the round trip holds no pooled connection either.
+    cash, read now, is ``amount`` None. Writes nothing of its own, and is
+    never called holding a lock, but it COMMITS: it ends the caller's
+    transaction before the credentials and the ERP are reached, so the round
+    trip holds no pooled connection either. That commit must only end a read,
+    so it is refused (``RuntimeError``) on a session holding any write, a
+    queued post-commit job or an open savepoint; its callers
+    (:func:`read_kept_figure_ahead`, :func:`_read_held_figure_ahead`) refuse
+    the same before their first query and read with autoflush off.
     """
     from app.services.erp_adapters.dispatcher import (
         resolve_adapter_key,
