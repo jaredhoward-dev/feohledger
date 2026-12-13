@@ -1,15 +1,15 @@
 <script lang="ts">
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
+	import CountrySelect from '#lib/components/ui/CountrySelect.svelte';
 	import Modal from '#lib/components/ui/Modal.svelte';
 	import { toast } from '#lib/components/ui/Toast.svelte';
-	import { currentLocale, m } from '#lib/i18n/store.svelte.ts';
+	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { MessageKey } from '#lib/i18n/messages.ts';
 	import { api } from '#lib/api.ts';
 	import { auth } from '#lib/stores/auth.svelte.ts';
 	import type { Vendor } from '#lib/types/vendor.ts';
 	import { errorMessage } from '#lib/utils/apiError.ts';
 	import {
-		COUNTRY_CODES,
 		LAYOUT_FIELDS,
 		apBankChangePayload,
 		bankLayout,
@@ -80,18 +80,6 @@
 	const requiredNumbers = $derived(new Set<BankField>(layout ? LAYOUT_FIELDS[layout] : []));
 	const isUK = $derived(layout === 'gb');
 
-	const regionNames = $derived(new Intl.DisplayNames([currentLocale()], { type: 'region' }));
-	const countryOptions = $derived(
-		COUNTRY_CODES.map((code) => ({ code, name: regionNames.of(code) ?? code })).sort((a, b) =>
-			a.name.localeCompare(b.name, currentLocale())
-		)
-	);
-	// A stored country outside the list (a free-text value from before the
-	// select) is still offered, so opening the dialog never silently drops it.
-	const storedCountryMissing = $derived(
-		form.country !== '' && !COUNTRY_CODES.includes(form.country.toUpperCase())
-	);
-
 	const FIELD_LABEL: Record<BankField, MessageKey> = {
 		bank_name: 'vendors.bank.bankName',
 		country: 'vendors.bank.destinationCountry',
@@ -152,15 +140,11 @@
 	>
 		<label>
 			<span>{m('vendors.bank.destinationCountry')}</span>
-			<select bind:value={form.country} data-testid="vendor-bank-country">
-				<option value="">{m('vendors.bank.countryPlaceholder')}</option>
-				{#if storedCountryMissing}
-					<option value={form.country}>{form.country}</option>
-				{/if}
-				{#each countryOptions as option (option.code)}
-					<option value={option.code}>{option.name}</option>
-				{/each}
-			</select>
+			<CountrySelect
+				bind:value={form.country}
+				placeholder={m('vendors.bank.countryPlaceholder')}
+				testid="vendor-bank-country"
+			/>
 		</label>
 		<label>
 			<span>{m('vendors.bank.bankName')}</span>

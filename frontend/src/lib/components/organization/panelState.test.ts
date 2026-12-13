@@ -9,8 +9,13 @@ vi.mock('#lib/i18n/store.svelte.ts', async () => {
 	};
 });
 
-const { CARD_REGIONS, EXTRACTION_PROVIDERS, cardAutoProvider, extractionProviderLabel } =
-	await import('./panelState');
+const {
+	CARD_REGIONS,
+	EXTRACTION_PROVIDERS,
+	cardAutoProvider,
+	companyRefusalField,
+	extractionProviderLabel
+} = await import('./panelState');
 
 describe('cardAutoProvider', () => {
 	// Every listed region resolves to the provider the table names for it, so
@@ -50,5 +55,22 @@ describe('extractionProviderLabel', () => {
 
 	it('shows an unknown provider by its raw value rather than nothing', () => {
 		expect(extractionProviderLabel('acme_ocr')).toBe('acme_ocr');
+	});
+});
+
+describe('companyRefusalField', () => {
+	const refusal = (field: unknown) => ({
+		code: 'organization_company_field_invalid',
+		params: { field }
+	});
+
+	it.each(['city', 'postal_code', 'country_code', 'email'])('marks %s', (field) => {
+		expect(companyRefusalField(refusal(field))).toBe(field);
+	});
+
+	it('marks nothing for another code or a field the panel does not show', () => {
+		expect(companyRefusalField(refusal('address'))).toBeNull();
+		expect(companyRefusalField(refusal(undefined))).toBeNull();
+		expect(companyRefusalField({ code: 'workspace_name_invalid', params: { field: 'city' } })).toBeNull();
 	});
 });

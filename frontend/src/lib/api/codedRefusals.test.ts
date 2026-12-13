@@ -308,6 +308,18 @@ describe('codedRefusalText', () => {
 		);
 	});
 
+	it('states a refused company-profile field by the field it names', () => {
+		expect(
+			codedRefusalText('organization_company_field_invalid', { field: 'country_code' }, deT)
+		).toBe(de['refusal.organizationCompanyFieldInvalid.countryCode']);
+		expect(codedRefusalText('organization_company_field_invalid', { field: 'email' }, deT)).toBe(
+			de['refusal.organizationCompanyFieldInvalid.email']
+		);
+		// An unknown field falls back to the server's sentence.
+		expect(codedRefusalText('organization_company_field_invalid', { field: 'x' }, deT)).toBeNull();
+		expect(codedRefusalText('organization_company_field_invalid', {}, deT)).toBeNull();
+	});
+
 	it('states a too-short password with its minimum, and only with one', () => {
 		expect(codedRefusalText('password_too_short', { min_length: 12 }, deT)).toBe(
 			de['refusal.passwordTooShort'].replace('{min}', '12')

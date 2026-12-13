@@ -81,6 +81,7 @@ import { requisitionStatusLabelKey } from '#lib/types/requisition.ts';
 import { contractStatusLabelKey } from '#lib/types/contract.ts';
 
 import {
+	COMPANY_FIELD_INVALID,
 	CREDENTIAL_BLOCK_UNOPENABLE,
 	INVOICE_ENTRY_WINDOW_CLOSED,
 	INVOICE_REQUIRED_FIELDS_MISSING,
@@ -93,6 +94,7 @@ import {
 // The codes a page branches on live in `refusalCodes.ts`, so a page can key on
 // one without bundling this registry (`refusalRegistry.svelte.ts`).
 export {
+	COMPANY_FIELD_INVALID,
 	CREDENTIAL_BLOCK_UNOPENABLE,
 	INVOICE_ENTRY_WINDOW_CLOSED,
 	INVOICE_REQUIRED_FIELDS_MISSING,
@@ -391,6 +393,13 @@ function transitionNamed(key: MessageKey, params: Params, t: Translate): string 
 type Builder = (params: Params, t: Translate) => string | null;
 
 /** A refusal whose sentence names nothing. */
+const COMPANY_FIELD_REFUSAL_KEYS: Record<string, MessageKey> = {
+	city: 'refusal.organizationCompanyFieldInvalid.city',
+	postal_code: 'refusal.organizationCompanyFieldInvalid.postalCode',
+	country_code: 'refusal.organizationCompanyFieldInvalid.countryCode',
+	email: 'refusal.organizationCompanyFieldInvalid.email'
+};
+
 const fixed =
 	(key: MessageKey): Builder =>
 	(_params, t) =>
@@ -993,6 +1002,13 @@ const BUILDERS: Record<string, Builder> = {
 	},
 	// `api/organization.py` — `payments.home_currency` that is not a code.
 	organization_home_currency_invalid: fixed('refusal.organizationHomeCurrencyInvalid'),
+	// `api/organization.py` — a structured company-profile field (city, postal
+	// code, country, contact email) that fails its rule (decisions §817);
+	// `params.field` names it, and the company panel marks that field.
+	[COMPANY_FIELD_INVALID]: (p, t) => {
+		const key = COMPANY_FIELD_REFUSAL_KEYS[str(p, 'field') ?? ''];
+		return key ? t(key) : null;
+	},
 	// `api/organization_billing_drift.py` — a billing-drift threshold outside
 	// its range (decisions §798, §804). The Fraud Detection panel also marks
 	// `params.field`; this is the sentence anywhere else.
