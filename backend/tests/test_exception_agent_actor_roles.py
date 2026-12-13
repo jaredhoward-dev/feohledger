@@ -22,6 +22,7 @@ import pytest
 from app.models.invoice import InvoiceStatus
 from app.services.exception_agents.base import ACTION_AUTO_RESOLVED, AgentEvaluation
 from app.services.exception_agents.coordinator import run_agent
+from tests.coordinator_lock_stub import one_statement_coordinator_lock  # noqa: F401 — opt-in fixture
 
 
 def _exception():
@@ -65,7 +66,8 @@ class _FakeSavepoint:
 
 def _mock_db(exc, invoice):
     """db.execute is awaited five times: the invoice lock the coordinator takes
-    before the row (decisions §705; its result is not read), the locked-exception read, the invoice
+    before the row (decisions §705, §803; one statement here, see the
+    fixture above; its result is not read), the locked-exception read, the invoice
     fetch (each a result whose .scalar_one() yields the row), the invoice's
     workflow chain for the approver axis (decisions §420; none here), then — because
     resolving a payment-blocking `po_mismatch` may unblock a payment the ERP
@@ -89,6 +91,7 @@ def _mock_db(exc, invoice):
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_coordinator_lock")
 async def test_actor_roles_threaded_into_resolver_apply():
     exc = _exception()
     invoice = SimpleNamespace(
@@ -163,6 +166,7 @@ async def test_actor_roles_threaded_into_resolver_apply():
 
 
 @pytest.mark.asyncio
+@pytest.mark.usefixtures("one_statement_coordinator_lock")
 async def test_missing_actor_roles_fails_closed_to_escalation():
     """A run whose actor roles are unknown must NOT self-approve on a fabricated
     set — it escalates. The resolver's ``apply`` is never reached."""

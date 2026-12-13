@@ -27,6 +27,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.file_proxy import serve_owned_file
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.invoice_entry import (
     ENTRY_BULK_STATUS_SOURCES,
     ENTRY_BULK_STATUS_TARGETS,
@@ -56,7 +57,11 @@ from app.api.pagination import (
     pagination_params,
 )
 from app.api.permissions import PERM_INVOICE_APPROVE, effective_permissions
-from app.api.refusals import coded_refusal, invoice_currency, refuse_due_before_invoice_date
+from app.api.refusals import (
+    coded_refusal,
+    invoice_currency,
+    refuse_due_before_invoice_date,
+)
 from app.api.sorting import SortParams, resolve_order_by, sort_params
 from app.database import get_control_db
 from app.models.agent_decision import AgentDecision
@@ -65,7 +70,6 @@ from app.models.credit_memo import CreditMemo
 from app.models.discount import DiscountOffer
 from app.models.entity import Entity
 from app.models.exception import Exception as ExceptionModel
-from app.models.expense import CorporateCardTransaction
 from app.models.invoice import Invoice, InvoiceExtractionResult, InvoiceLineItem
 from app.models.invoice import InvoiceStatus as DBInvoiceStatus
 from app.models.invoice_status import POST_APPROVAL_LOCKED_STATUSES
@@ -81,7 +85,7 @@ from app.models.supplier_chat import (
 from app.models.user import User
 from app.models.vendor import Vendor
 from app.models.vendor_statement_recon import VendorStatementReconLine
-from app.models.virtual_card import CardRebate, CardRevealToken, VirtualCard
+from app.models.virtual_card import CardRevealToken, VirtualCard
 from app.models.workflow import WorkflowInstance, WorkflowStep
 from app.schemas.invoice import (
     AuditSummaryResponse,
@@ -112,6 +116,7 @@ from app.services import audit_summary
 from app.services.applied_credit_integrity import refuse_edit_stranding_applied_credits
 from app.services.audit_access import build_field_diff
 from app.services.audit_dispatch import dispatch_audit
+from app.services.card_locks import lock_payments_then_invoices
 from app.services.csv_import import MAX_CSV_IMPORT_SIZE, import_invoices_csv
 from app.services.erp_export_gate import live_claims
 from app.services.erp_payment_writeback import (
@@ -130,6 +135,7 @@ from app.services.invoice_warnings import (
 )
 from app.services.memberships import bound_members, members_query
 from app.services.open_ap_due import overdue_invoice_ids
+from app.services.payment_runs import blocking_exception_types
 from app.services.report_export import csv_safe_cell
 from app.services.storage import (
     invoice_file_display_name,
@@ -375,6 +381,25 @@ async def _awaiting_ids(
     return queue.ids if queue is not None else None
 
 
+async def _held_by_ids(
+    held_by: uuid.UUID | None, user: User, org: Organization
+) -> set[uuid.UUID] | None:
+    """``?held_by=<user id>``: the open invoices that hold that person's
+    delete or erasure (``api/held_by``, decisions §819)."""
+    from app.services.segregation_holds import KIND_OPEN_INVOICES
+
+    return await held_by_ids(held_by, KIND_OPEN_INVOICES, user, org)
+
+
+def _narrowed(only_ids: list[uuid.UUID] | None, held: set[uuid.UUID] | None):
+    """Both resolved sets at once: ``None`` when neither was asked for."""
+    if held is None:
+        return only_ids
+    if only_ids is None:
+        return sorted(held)
+    return [i for i in only_ids if i in held]
+
+
 #: What ``GET /api/invoices?include=`` may name.
 _LIST_INCLUDES = frozenset({"review_actions"})
 
@@ -396,6 +421,7 @@ async def list_invoices(
     vendor_id: uuid.UUID | None = None,
     overdue: bool = False,
     awaiting_my_decision: bool = False,
+    held_by: uuid.UUID | None = None,
     include: str | None = None,
     sort: SortParams = Depends(sort_params),
     db: AsyncSession = Depends(get_tenant_db),
@@ -409,6 +435,8 @@ async def list_invoices(
     serves, batched over the page) — so an approvals queue offers its swipe
     actions from one request instead of one verdict read per row. Opt-in: the
     plain list never runs the approval gates."""
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     includes = {part.strip() for part in (include or "").split(",") if part.strip()}
     unknown = includes - _LIST_INCLUDES
     if unknown:
@@ -419,7 +447,9 @@ async def list_invoices(
             detail=f"Unknown include: {', '.join(sorted(unknown))}",
         )
     queue = await _awaiting(awaiting_my_decision, db, user, org, entity_id)
-    only_ids = queue.ids if queue is not None else None
+    only_ids = _narrowed(
+        queue.ids if queue is not None else None, await _held_by_ids(held_by, user, org)
+    )
     # Scope to the selected entity (None = consolidated, all entities).
     query = apply_entity_scope(select(Invoice), Invoice, entity_id)
     query = _invoice_list_filters(
@@ -514,6 +544,7 @@ async def invoice_counts(
     vendor_id: uuid.UUID | None = None,
     overdue: bool = False,
     awaiting_my_decision: bool = False,
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
     user: User = Depends(get_current_user),
@@ -541,7 +572,12 @@ async def invoice_counts(
     `count` adds up to `total`. `?awaiting_my_decision=true` therefore answers
     both "how many invoices await my decision" and "what are they worth".
     """
-    only_ids = await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id)
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
+    only_ids = _narrowed(
+        await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id),
+        await _held_by_ids(held_by, user, org),
+    )
     # The dashboard's grouping key (`dashboard_metrics.overdue_and_due_soon`):
     # one code per currency however it was typed, blank as unknown.
     ccy = func.nullif(func.upper(func.trim(Invoice.currency)), "")
@@ -619,6 +655,7 @@ async def list_invoice_ids(
     vendor_id: uuid.UUID | None = None,
     overdue: bool = False,
     awaiting_my_decision: bool = False,
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
     org: Organization = Depends(get_tenant),
     user: User = Depends(get_current_user),
@@ -636,7 +673,12 @@ async def list_invoice_ids(
     the same set) plus `exclude_status`, used by the frontend to drop the
     system-managed statuses a row's checkbox is already disabled for.
     """
-    only_ids = await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id)
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
+    only_ids = _narrowed(
+        await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id),
+        await _held_by_ids(held_by, user, org),
+    )
     query = apply_entity_scope(select(Invoice.id, Invoice.updated_at), Invoice, entity_id)
     query = _invoice_list_filters(
         query,
@@ -938,29 +980,13 @@ async def regenerate_invoice_summary(
 
 
 def _buyer_identity_from_org(org: Organization, entity_name: str | None = None):
-    """Build the AccountingCustomerParty (buyer = us) identity from the org's
-    `settings["company"]` profile, with an optional entity-name override.
+    """The buyer party (us) for an e-invoice export: the org's company profile
+    (`e_invoice.buyer_identity_from_company`, shared with the supplier portal's
+    export, decisions §817), named by `organizations.name` (§811) unless an
+    entity name overrides it."""
+    from app.services.e_invoice import buyer_identity_from_company
 
-    The company address is a single string in settings → split into lines by
-    the mapper. PII (tax id, address) lives inside the generated document by
-    design; it never enters a log line here.
-    """
-    from app.services.e_invoice import BuyerIdentity
-
-    company = (org.settings or {}).get("company") or {}
-    address = company.get("address")
-    address_lines = (
-        [line.strip() for line in address.splitlines() if line.strip()] if address else []
-    )
-    return BuyerIdentity(
-        name=entity_name or company.get("name") or org.name,
-        tax_id=company.get("tax_id"),
-        address_lines=address_lines,
-        city=company.get("city"),
-        postal_code=company.get("postal_code"),
-        country_code=company.get("country_code"),
-        email=company.get("email"),
-    )
+    return buyer_identity_from_company(entity_name or org.name, org.settings)
 
 
 @router.get("/{invoice_id}/einvoice")
@@ -2770,6 +2796,30 @@ _ERP_PENDING_KEYS = (
     PENDING_WRITES_KEY,
 )
 
+#: A push whose bill may already be in the ERP (`services.erp.possibly_posted`:
+#: an outcome never learned, an unconfirmed ERP job, a bill an attempt left
+#: behind, or a confirmed reference) on an invoice that is deletable again — a
+#: `failed` push, or a recall from one. The cascade deletes the workflow state
+#: that is the only local record of that bill, and the bill would stand in the
+#: ERP, payable there, with nothing here naming it (decisions §812).
+INVOICE_DELETE_ERP_POSSIBLY_POSTED = "invoice_delete_erp_possibly_posted"
+_DELETE_ERP_POSSIBLY_POSTED_MESSAGE = (
+    "An ERP push of this invoice may have left a bill in the ERP. Retry the push so it "
+    "finds that bill, or find and void it in the ERP, before deleting the invoice."
+)
+
+#: A confirmed push's bill (`services.erp.ERP_REFERENCE_KEY`) on an invoice
+#: that is deletable again: a payment voided back to `approved` (§580, §646),
+#: or a later push of it that failed. The bill stands in the ERP, payable there,
+#: and neither a retry nor a recall is open to take it away from `approved`
+#: (the recall refuses while an ERP bill holds the invoice, §374), so the
+#: invoice stays as its record here (decisions §812, amended a fourth time).
+INVOICE_DELETE_ERP_BILL_STANDS = "invoice_delete_erp_bill_stands"
+_DELETE_ERP_BILL_STANDS_MESSAGE = (
+    "This invoice's bill was posted to the ERP and still stands there, payable. The "
+    "invoice is that bill's record here and can't be deleted."
+)
+
 #: Any outbound PEPPOL transmission not `failed` (`sending` counts: its outcome
 #: is unknown) is the local record of an e-invoice the receiver may hold. A
 #: transmitted e-invoice is corrected by a credit note, not erased — the rule
@@ -2781,11 +2831,26 @@ _DELETE_PEPPOL_MESSAGE = (
 )
 
 
+#: An open or escalated payment-blocking exception on the invoice
+#: (`payment_gates.PAYMENT_BLOCKING_EXCEPTION_TYPES`) is the record of something
+#: a person must still reconcile — a card that cleared after its cancel (§549), a
+#: settled payment that was voided (§646), a duplicate or fraud flag. The cascade
+#: would delete it with the invoice, so the delete waits until it is resolved or
+#: dismissed by someone the segregation rule allows (decisions §810).
+INVOICE_DELETE_OPEN_EXCEPTION = "invoice_delete_open_exception"
+_DELETE_OPEN_EXCEPTION_MESSAGE = (
+    "This invoice has an open exception that blocks its payment. Resolve or dismiss "
+    "the exception before deleting the invoice."
+)
+
+
 async def _delete_refusals(db: AsyncSession, invoice_ids) -> dict[uuid.UUID, dict]:
     """The coded refusal, per invoice id, of everything that stops a hard delete
-    beyond the status check: a live claim (§577), an unfinished ERP reversal and
-    a PEPPOL transmission (§580), named in that order — a claim is cleared
-    first, and a transmission is never cleared."""
+    beyond the status check: a live claim (§577), an unfinished ERP reversal
+    (§580) or a bill an ERP push may have left (§812), an unresolved
+    payment-blocking exception (§810) and a PEPPOL transmission (§580), named
+    in that order — a claim is cleared first, and a transmission is never
+    cleared."""
     ids = list(invoice_ids)
     if not ids:
         return {}
@@ -2804,11 +2869,35 @@ async def _delete_refusals(db: AsyncSession, invoice_ids) -> dict[uuid.UUID, dic
             .with_for_update()
         )
     ).all()
+    from app.services.erp import ERP_REFERENCE_KEY, possibly_posted
+
     for inv_id, state in states:
         if inv_id not in refusals and any((state or {}).get(k) for k in _ERP_PENDING_KEYS):
             refusals[inv_id] = coded_refusal(
                 INVOICE_DELETE_ERP_REVERSAL_PENDING, _DELETE_ERP_REVERSAL_MESSAGE
             )
+        elif inv_id not in refusals and (state or {}).get(ERP_REFERENCE_KEY):
+            refusals[inv_id] = coded_refusal(
+                INVOICE_DELETE_ERP_BILL_STANDS, _DELETE_ERP_BILL_STANDS_MESSAGE
+            )
+        elif inv_id not in refusals and possibly_posted(state):
+            refusals[inv_id] = coded_refusal(
+                INVOICE_DELETE_ERP_POSSIBLY_POSTED, _DELETE_ERP_POSSIBLY_POSTED_MESSAGE
+            )
+    # The same predicate the payment run reads (open or escalated), so a flag
+    # that holds the money also holds the delete. Read after the invoice locks
+    # the doors hold: the card webhook takes payment then invoice (§803), so a
+    # flag it is opening on this invoice has committed before this read, or
+    # waits and finds the card detached (§810).
+    for inv_id, exception_type in (await blocking_exception_types(db, ids)).items():
+        refusals.setdefault(
+            inv_id,
+            coded_refusal(
+                INVOICE_DELETE_OPEN_EXCEPTION,
+                _DELETE_OPEN_EXCEPTION_MESSAGE,
+                exception_type=exception_type,
+            ),
+        )
     transmitted = (
         await db.execute(
             select(PeppolTransmission.invoice_id)
@@ -2838,8 +2927,15 @@ async def delete_invoice(
     # Row-locked: the status and live-claim reads below decide a hard delete,
     # and the lock is what serialises them against a payment run inserting a
     # payment for this invoice (the FK takes a share lock on this row) and the
-    # card mint, which locks the invoice row too.
-    invoice = await get_invoice_for_update(db, invoice_id)
+    # card mint, which locks the invoice row too. Every payment the cascade
+    # deletes is locked FIRST, then the invoice: the void, dispatch and card
+    # webhook take payment then invoice (§800, §803).
+    locked = await lock_payments_then_invoices(
+        db, select(Invoice).where(Invoice.id == invoice_id), [invoice_id], live_only=False
+    )
+    if not locked:
+        raise HTTPException(status_code=404, detail="Invoice not found")
+    invoice = locked[0]
     if invoice.status in IMMUTABLE_STATUSES:
         raise HTTPException(status_code=409, detail="Cannot delete invoice in this status")
     refusal = (await _delete_refusals(db, [invoice.id])).get(invoice.id)
@@ -2849,8 +2945,9 @@ async def delete_invoice(
     # `_delete_invoice_cascade` deliberately does not touch `audit_log`, so this
     # row (and the invoice's whole prior trail) survives the delete — which is
     # the point. A hard delete that cascades exceptions, payments, workflow
-    # instances, extraction results, chat threads and virtual cards was the one
-    # destructive tenant operation leaving no record of who did it.
+    # instances, extraction results and chat threads (and detaches cancelled
+    # virtual cards, §810) was the one destructive tenant operation leaving no
+    # record of who did it.
     await _audit_invoice_deleted(db, invoice, actor_id=user.id, bulk=False)
     await _delete_invoice_cascade(db, invoice_id, actor_id=user.id)
     await db.commit()
@@ -2862,10 +2959,20 @@ async def _audit_invoice_deleted(
     """PII-free terminal record for a hard invoice delete.
 
     Carries the invoice NUMBER and status — the business reference an auditor
-    needs to tie the deletion to the document — and nothing else. No vendor
-    address, no tax id, no bank details; the same posture as the chat and
-    approval rows above.
+    needs to tie the deletion to the document — and the cancelled virtual cards
+    the cascade detaches rather than deletes (decisions §810): their ids and last
+    four, the same reference a card row's own audit carries, so the trail shows
+    which surviving cards this delete left without an invoice. No vendor
+    address, no tax id, no bank details, no full card number; the same posture
+    as the chat and approval rows above.
     """
+    detached = (
+        await db.execute(
+            select(VirtualCard.id, VirtualCard.last_four)
+            .where(VirtualCard.invoice_id == invoice.id)
+            .order_by(VirtualCard.id)
+        )
+    ).all()
     await dispatch_audit(
         db,
         correlation_id=invoice.correlation_id,
@@ -2878,6 +2985,9 @@ async def _audit_invoice_deleted(
             "invoice_number": invoice.invoice_number,
             "status": getattr(invoice.status, "value", str(invoice.status)),
             "bulk": bulk,
+            "detached_cards": [
+                {"id": str(card_id), "last_four": last_four} for card_id, last_four in detached
+            ],
         },
     )
 
@@ -2896,7 +3006,10 @@ async def _delete_invoice_cascade(
     IntegrityError (500) the moment an invoice with one of those child rows
     is deleted, rather than a clean error or a real cascade. Records genuinely
     OWNED BY the invoice (created because of it) are deleted outright, same
-    as the original six tables below. Records that independently reference
+    as the original six tables below — except a virtual card: only a cancelled
+    one reaches here (§577), and it is detached and stamped, never deleted, so
+    a late clearing on it still finds the row (decisions §810). Records that
+    independently reference
     the invoice from an external/reconciliation feed — a corporate-card
     statement import, a vendor-statement reconciliation line, the other side
     of an inter-company mirror pair — are unlinked (FK set NULL) instead,
@@ -2909,8 +3022,8 @@ async def _delete_invoice_cascade(
     reaching here are only ``failed`` ones — `_delete_refusals` refuses any
     other (§580) — and are deleted: they never left.
     """
-    # Grandchildren first: supplier chat messages (child of chat threads),
-    # and virtual card reveal tokens / rebates (children of virtual_cards).
+    # Grandchildren first: supplier chat messages (child of chat threads) and
+    # virtual card reveal tokens (children of the cards detached below).
     thread_ids_q = select(SupplierChatThread.id).where(SupplierChatThread.invoice_id == invoice_id)
     # Its stored documents go too, once this transaction commits: the folders
     # are queued in it, so a rolled-back delete keeps them (decisions §592).
@@ -2919,16 +3032,26 @@ async def _delete_invoice_cascade(
         sa_delete(SupplierChatMessage).where(SupplierChatMessage.thread_id.in_(thread_ids_q))
     )
 
+    # Virtual cards outlive the invoice (decisions §810). Only a cancelled card
+    # reaches here (a live one refuses the delete, §577), and a merchant's force
+    # post can still clear it: the card webhook must find the row to open the
+    # settlement-after-cancel flag (§549), so the card is detached and stamped,
+    # the PEPPOL shape (§586), never deleted. Its payment is deleted below, so
+    # the card's link to it goes; its rebate, its corporate-card match and its
+    # transaction memory stay on the card. A reveal token is the vendor's link
+    # to a card that will never be spendable again, so it goes.
     card_ids_q = select(VirtualCard.id).where(VirtualCard.invoice_id == invoice_id)
     await db.execute(sa_delete(CardRevealToken).where(CardRevealToken.card_id.in_(card_ids_q)))
-    await db.execute(sa_delete(CardRebate).where(CardRebate.virtual_card_id.in_(card_ids_q)))
-    # A corporate-card statement transaction is an independently-imported
-    # bank feed row reconciled TO a virtual card, not owned by it — unlink
-    # rather than delete, mirroring the app's own /unmatch semantics.
     await db.execute(
-        sa_update(CorporateCardTransaction)
-        .where(CorporateCardTransaction.virtual_card_id.in_(card_ids_q))
-        .values(virtual_card_id=None)
+        sa_update(VirtualCard)
+        .where(VirtualCard.invoice_id == invoice_id)
+        .values(
+            invoice_id=None,
+            payment_id=None,
+            deleted_invoice_id=invoice_id,
+            invoice_deleted_by_id=actor_id,
+            invoice_deleted_at=func.now(),
+        )
     )
 
     # Workflow steps (child of workflow_instances).
@@ -2963,7 +3086,6 @@ async def _delete_invoice_cascade(
         CreditMemo,
         DiscountOffer,
         SupplierChatThread,
-        VirtualCard,
     ):
         await db.execute(sa_delete(model).where(model.invoice_id == invoice_id))
 
@@ -3062,21 +3184,26 @@ async def bulk_delete(
     # live-claim reads below cannot come from a row a concurrent approval is
     # changing or a payment run (or card mint) is claiming. Without the scope,
     # another subsidiary's invoice could be deleted by id from a view that
-    # never showed it.
-    result = await db.execute(
-        apply_entity_scope(select(Invoice).where(Invoice.id.in_(ids)), Invoice, entity_id)
-        .order_by(Invoice.id)
-        .with_for_update()
+    # never showed it. Every payment the cascade deletes is locked before the
+    # invoices, the order the void, dispatch and card webhook take (§803).
+    # Only the in-scope invoices' payments are locked: an id outside the
+    # entity is skipped and must not hold another subsidiary's payments.
+    scoped_invoices = apply_entity_scope(
+        select(Invoice).where(Invoice.id.in_(ids)), Invoice, entity_id
     )
-    invoices = result.scalars().all()
+    in_scope = list(
+        (await db.execute(scoped_invoices.with_only_columns(Invoice.id))).scalars().all()
+    )
+    invoices = await lock_payments_then_invoices(db, scoped_invoices, in_scope, live_only=False)
 
     deleted = 0
     # An id that does not exist, or sits outside the selected entity, is
     # reported as skipped rather than silently dropped from the count.
     found = {inv.id for inv in invoices}
     skipped: list[str] = [str(i) for i in ids if i not in found]
-    # A live claim, an unfinished ERP reversal or a PEPPOL transmission skips
-    # the row, as the single delete refuses it (decisions §577, §580).
+    # A live claim, an unfinished ERP reversal, an unresolved payment-blocking
+    # exception or a PEPPOL transmission skips the row, as the single delete
+    # refuses it (decisions §577, §580, §810).
     refused = await _delete_refusals(db, found)
     for inv in invoices:
         if inv.status in IMMUTABLE_STATUSES or inv.id in refused:

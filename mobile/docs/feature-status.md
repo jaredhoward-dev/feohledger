@@ -13,13 +13,24 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   work** — invoices to approve (the approvals queue's `pendingTotal`, for
   `invoice.approve`) → the Approvals tab on To approve; open exceptions (the
   `/exceptions/summary` tally, admin / AP manager) → Approvals on Exceptions;
-  invoices overdue (`overdue_count`) → the Invoices tab on its Overdue view.
+  invoices waiting for another approver (`pipeline.ready_for_review` less the
+  reader's own queue, for `invoice.approve` once that queue is read) or, for
+  anyone else or before the queue lands, the plain "waiting for review" count
+  → the Invoices tab on Ready for Review; invoices that need fixing
+  (`pipeline.failed`, everyone) → the Invoices tab on Failed
+  (`DashboardScreen.onShowStatus` → `InvoiceStore.showStatus`, every other
+  filter cleared); invoices overdue (`overdue_count`) → the Invoices tab on
+  its Overdue view. The review and failed rows follow the web's "To do today"
+  (`frontend/src/lib/utils/dashboardTodos.ts`) rule for rule.
   Each row is left out when the role cannot open its page or its count is
   zero; with no rows it says "Nothing needs you right now" only when every
   count was read. Then **totals as full-width rows** (due in the next 7 days,
   overdue — one figure per currency), owed by age as a bar + legend over the
   API's five bands (61–90 days was previously dropped), the cash-flow forecast
-  row (CFO / admin), the book total and top vendors. Gaps, for want of a
+  row (CFO / admin), the overview — **"Total billed"** (`total_amount`, the
+  billed book of decisions §702: no rejected invoice, no failed read nobody
+  approved, no suspected duplicate) and, as its own row, the count of all
+  invoices in every status — and top vendors. Gaps, for want of a
   backend figure: the approvals row has no money total (no aggregate over the
   `awaiting_my_decision` queue), the overdue row no "oldest is N days late"
   (no oldest-overdue figure on `/api/dashboard`), and the exceptions row does
@@ -33,7 +44,7 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   `unconverted_count`** — invoices with no rate into the reporting currency,
   added at FACE value rather than dropped — beside the figure it touches, via
   the shared `PartialConversionNote`: one line per money total
-  (`reporting.unconverted_count` for All invoices,
+  (`reporting.unconverted_count` for Total billed,
   `upcoming_unconverted_count` for the legacy Upcoming row), one for the aging band set
   (`aging_reporting.unconverted_count`, a single count by the API's design),
   and one for the top-five vendor ranking (the sum over the rows it renders)
@@ -456,6 +467,10 @@ Parity direction is set in `frontend/CLAUDE.md` § Web vs Mobile feature parity.
   the web app exposes (company profile + invoice defaults) via `GET/PATCH
   /api/organization`. ERP credentials, payment/webhook secrets, extraction keys
   and SSO are deliberately NOT surfaced. Admin-only (More → Set up this
-  workspace → Workspace settings); the company `logo_url` set
-  on web is carried through unedited so a save doesn't drop it.
+  workspace → Workspace settings); the company `logo_url`, VAT registration
+  number and Companies House number set on web are carried through unedited
+  so a save doesn't drop them. The structured city, postal code, two-letter
+  country code and contact email the e-invoice buyer party reads are edited
+  here too (country and email shape-checked before the save; the backend's
+  rule is the authority, decisions §817).
 

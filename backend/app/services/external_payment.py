@@ -747,11 +747,14 @@ async def record_invoice_paid_outside(
     ``answering_exception_ids`` names exceptions this record ANSWERS, so they do
     not refuse it on the blocking-exception gate, nor, for a person's record,
     on :func:`erp_split_refusal` (a kept ERP split is booked by its row only).
-    One caller passes any: the exception queue's one-click record of an
+    Two callers pass any: the exception queue's one-click record of an
     ERP-reported payment (`api/exceptions.record_erp_payment`), whose own row
     is payment-blocking by design, and which has already applied that row's clearing rules to the
-    caller under lock. Every other gate still runs, and every refusal is raised
-    before anything is written or audited. On success that row is resolved by
+    caller under lock; and the post-commit figure read
+    (`erp_status_sync.record_held_unstated_figure`), whose row the re-attempt
+    held blocking only while the bill was read (decisions §816). Every other
+    gate still runs, and every refusal is raised before anything is written
+    or audited. On success that row is resolved by
     `erp_status_sync.close_erp_paid_reports`, as ``actor_name`` (decisions §319).
 
     **Idempotent**: replaying the same record (same reference and paid-on date)

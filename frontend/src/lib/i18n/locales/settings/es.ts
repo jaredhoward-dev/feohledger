@@ -54,7 +54,13 @@ export const messages = {
 	'org.company.vatNumber': 'Número de registro de IVA',
 	'org.company.companiesHouseNumber': 'Número de Companies House',
 	'org.company.address': 'Dirección',
-	'org.company.addressPlaceholder': 'Calle, ciudad, estado, código postal',
+	'org.company.addressPlaceholder': 'Dirección, estado / región',
+	'org.company.city': 'Ciudad',
+	'org.company.postalCode': 'Código postal',
+	'org.company.country': 'País',
+	'org.company.countryNone': 'Sin definir',
+	'org.company.email': 'Correo de contacto',
+	'org.company.einvoiceHint': 'La ciudad, el código postal, el país y el correo aparecen como comprador en las facturas electrónicas que exporta.',
 	'org.company.phone': 'Teléfono',
 	'org.company.website': 'Sitio web',
 	'org.company.save': 'Guardar perfil',
@@ -556,6 +562,20 @@ export const messages = {
 	'org.security.mfaEnforcementInactive':
 		'Esto está guardado, pero aún no se aplica: la autenticación de dos factores está desactivada en toda la plataforma para este despliegue. Los usuarios no verán la solicitud hasta que se active.',
 	'org.security.save': 'Guardar',
+	'org.security.deviceSessions':
+		'Inicio de sesión en la app móvil',
+	'org.security.deviceSessionsHint':
+		'La app móvil de FeohLedger puede mantener la sesión iniciada en un teléfono y se desbloquea con el bloqueo de pantalla del propio teléfono. Desactívelo, o acorte su duración, si su espacio de trabajo necesita que las personas inicien sesión con más frecuencia.',
+	'org.security.deviceSessionsEnabled':
+		'Mantener la sesión iniciada en la app móvil',
+	'org.security.deviceIdleDays':
+		'Cerrar sesión tras estos días sin uso',
+	'org.security.deviceAbsoluteDays':
+		'Cerrar sesión tras estos días en total',
+	'org.security.deviceLimitHelp':
+		'De 1 a {max} días. Déjelo en blanco para {max}.',
+	'org.security.deviceSessionsChange':
+		'Un cambio se aplica a los teléfonos con la sesión ya iniciada la próxima vez que se usen.',
 	// /organization -> Single Sign-On panel (PUT /api/organization/sso)
 	'orgSso.title': 'Inicio de sesión único',
 	'orgSso.hint':
@@ -678,6 +698,14 @@ export const messages = {
 	'org.fraud.lateFeeOnTime': "Recargo por mora tras un pago puntual",
 	'org.fraud.lateFeeOnTimeHint': "Marca un recargo por mora o cargo financiero cuando la factura anterior de este proveedor se pagó por completo antes de su vencimiento, más los días de gracia indicados abajo.",
 	'org.fraud.lateFeeGraceDays': "Días de gracia tras el vencimiento",
+	'org.fraud.newChargeMinPriorInvoices': "Facturas anteriores necesarias antes de que una línea se considere nueva",
+	'org.fraud.chargeMatchSimilarity': "Coincidencia de descripción para contar como el mismo cargo (0 a 1)",
+	'org.fraud.feeIncreaseTolerancePct': "Aumento de cargo permitido antes de avisar (%)",
+	'org.fraud.thresholdDefault': "Predeterminado: {value}",
+	'org.fraud.thresholdRange': "Introduce un número de {min} a {max}.",
+	'org.fraud.thresholdRangeWhole': "Introduce un número entero de {min} a {max}.",
+	'org.fraud.thresholdRangeAbove': "Introduce un número mayor que {min} y hasta {max}.",
+	'org.fraud.rulesNotSaved': "Se guardaron los umbrales de desviación de facturación, pero no el resto de las reglas de fraude: {reason}",
 	'org.fraud.chargeNotInContract': "Cargo no incluido en el contrato",
 	'org.fraud.chargeNotInContractHint': "Marca una línea que no coincide con ninguna partida ni cargo permitido del contrato vinculado. Solo se ejecuta cuando ese contrato tiene partidas en la moneda de la factura.",
 	'org.fraud.resetDefaults': 'Restablecer valores predeterminados',

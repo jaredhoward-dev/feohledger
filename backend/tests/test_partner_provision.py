@@ -596,6 +596,23 @@ async def test_the_first_provision_needs_a_second_factor(realdb, monkeypatch):
 
 
 @pytest.mark.asyncio
+async def test_a_refused_name_is_refused_before_the_second_factor(realdb, monkeypatch):
+    """A name the workspace-name rule refuses answers its coded 422 before
+    the step-up is asked for, so it never spends the proof (decisions §809)."""
+    seen = _step_up_spy(monkeypatch, refuse=False)
+    slug = _unique_slug()
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.post(
+            "/api/partner/children/provision",
+            json={"name": "Bad\u202eCo", "slug": slug, "admin_email": f"a@{slug}.test"},
+        )
+    assert resp.status_code == 422, resp.text
+    assert resp.json()["detail"]["code"] == "workspace_name_invalid"
+    assert seen == []
+    assert await _cap_state(realdb) == (None, 0)
+
+
+@pytest.mark.asyncio
 async def test_later_provisions_ask_for_nothing(realdb, monkeypatch):
     from tests.partner_capability_helpers import set_child_cap
 

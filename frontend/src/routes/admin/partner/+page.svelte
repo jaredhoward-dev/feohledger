@@ -12,6 +12,9 @@
 	import { toast } from '#lib/components/ui/Toast.svelte';
 	import LoadError from '#lib/components/ui/LoadError.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
+	import { tick } from 'svelte';
+	import { ApiError } from '#lib/api.ts';
+	import { WORKSPACE_NAME_INVALID } from '#lib/api/refusalCodes.ts';
 	import { planCodeLabel } from '#lib/types/planFeatures.ts';
 	import { ROLE_LABEL_KEYS, roleLabelKey } from '#lib/types/admin.ts';
 	import LoadingState from '#lib/components/ui/LoadingState.svelte';
@@ -224,6 +227,8 @@
 	// ── Provision a brand-NEW child tenant under this partner ───────────────────
 	let showProvision = $state(false);
 	let provName = $state('');
+	/** The server's refusal of the name (decisions §809), shown under the field. */
+	let provNameError = $state('');
 	let provSlug = $state('');
 	let provEmail = $state('');
 	let provOwnerName = $state('');
@@ -237,6 +242,7 @@
 
 	function openProvision() {
 		provName = '';
+		provNameError = '';
 		provSlug = '';
 		provEmail = '';
 		provOwnerName = '';
@@ -274,6 +280,13 @@
 			// Refresh the children list so the new tenant appears immediately.
 			await load();
 		} catch (e) {
+			if (e instanceof ApiError && e.code === WORKSPACE_NAME_INVALID) {
+				// On the field it is about, announced by focusing it (WCAG 3.3.1).
+				provNameError = e.message;
+				await tick();
+				document.getElementById('provision-name-input')?.focus();
+				return;
+			}
 			toast(e instanceof Error ? e.message : m('admin.partner.toast.provisionFailed'), 'error');
 		} finally {
 			provisioning = false;
@@ -1005,13 +1018,21 @@
 			</p>
 			<label>
 				<span>{m('admin.partner.field.companyName')} <em class="required">*</em></span>
+				<!-- The workspace-name rule's bound (decisions §809). -->
 				<input
+					id="provision-name-input"
 					type="text"
 					bind:value={provName}
-					maxlength="200"
+					maxlength="80"
+					oninput={() => (provNameError = '')}
+					aria-invalid={provNameError ? 'true' : undefined}
+					aria-describedby={provNameError ? 'provision-name-error' : undefined}
 					placeholder={m('admin.partner.field.companyNamePlaceholder')}
 					data-testid="provision-name-input"
 				/>
+				{#if provNameError}
+					<small id="provision-name-error" class="field-error">{provNameError}</small>
+				{/if}
 			</label>
 			<label>
 				<span>{m('admin.partner.field.slug')} <em class="required">*</em></span>
@@ -1057,6 +1078,9 @@
 </Modal>
 
 <style>
+	.field-error {
+		color: var(--danger);
+	}
 	.page-hint {
 		margin: 0;
 		color: var(--text-muted);

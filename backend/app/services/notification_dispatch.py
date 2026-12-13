@@ -14,7 +14,9 @@ gets them in B.
    phone FOR THEIR MEMBERSHIP IN THAT WORKSPACE (``memberships.device_tokens``,
    decisions §725), one short push per device through the configured push
    adapter (``mock`` by default). Post-commit, like email. A phone signed in
-   to another workspace is not registered here and gets nothing.
+   to another workspace is not registered here and gets nothing, and a
+   registration whose registering session has ended (expired, revoked,
+   signed out) is dropped instead of sent to (decisions §807).
 
 **The outbound legs run POST-COMMIT.** Everything that talks to a third party —
 every email, and the single Slack/Teams post — is queued onto the caller's
@@ -93,11 +95,13 @@ def membership_settings(user) -> tuple[uuid.UUID | None, dict, dict]:
     membership ``user`` is bound to: the settings of the workspace the event
     happened in.
 
-    A recipient with NO membership bound (only the unscoped
-    ``_load_recipients`` call, which no production caller makes) has no
-    workspace, so no workspace's settings apply: default channels, and no
-    push at all. Falling back to "some membership of the account" would send
-    one workspace's notice to a phone signed in to another.
+    ``_load_recipients`` binds every user it returns to their membership in
+    the event's workspace and refuses to load without one (decisions §807),
+    so a recipient with no membership bound does not reach the dispatcher.
+    Should one ever be passed here anyway, no workspace's settings apply:
+    default channels and no push at all. Falling back to "some membership of
+    the account" would send one workspace's notice to a phone signed in to
+    another.
     """
     membership = getattr(user, "membership", None)
     if membership is None:
@@ -111,7 +115,7 @@ def membership_settings(user) -> tuple[uuid.UUID | None, dict, dict]:
 
 async def _load_recipients(
     recipient_user_ids: list[uuid.UUID],
-    organization_id: uuid.UUID | None = None,
+    organization_id: uuid.UUID,
 ) -> dict[uuid.UUID, object]:
     """Load control-plane User rows for the given ids, keyed by id.
 
@@ -125,9 +129,17 @@ async def _load_recipients(
     reaches here from a caller that failed to scope its own lookup (the
     invoice-assign route did) is simply not found, so the notification — an
     email carrying this tenant's invoice number, vendor and amount — is never
-    addressed outside the tenant it belongs to. ``None`` (the default) keeps the
-    old unscoped behaviour for callers with no org in hand; every production
-    caller goes through ``notify_event``, which always has one.
+    addressed outside the tenant it belongs to.
+
+    **The workspace is required; ``None`` raises ``ValueError``** (decisions
+    §807). There used to be an unscoped branch for "callers with no org in
+    hand": it loaded accounts by id alone, in every workspace, bound to no
+    membership, so each got the default channels whatever they had muted
+    (§724). No production caller used it (every one goes through
+    ``notify_event``, whose fourteen call sites each pass a NOT NULL
+    ``organization_id`` column or a workspace id they were handed), so it
+    was a door with nobody behind it, and the next caller to forget the
+    workspace would have walked through it silently.
 
     "In the org" means an ACTIVE MEMBER of it (#614 Phase 2, decisions §698),
     each returned bound to that membership: an account whose home is
@@ -138,18 +150,16 @@ async def _load_recipients(
     from app.models.user import User
     from app.services.memberships import bound_members, members_query
 
+    if organization_id is None:
+        raise ValueError("notification recipients are loaded for one workspace; none was given")
     unique_ids = list({uid for uid in recipient_user_ids if uid is not None})
     if not unique_ids:
         return {}
 
     async with control_session_factory() as ctrl_db:
-        if organization_id is not None:
-            users = await bound_members(
-                ctrl_db, members_query(organization_id).where(User.id.in_(unique_ids))
-            )
-        else:
-            result = await ctrl_db.execute(select(User).where(User.id.in_(unique_ids)))
-            users = result.scalars().all()
+        users = await bound_members(
+            ctrl_db, members_query(organization_id).where(User.id.in_(unique_ids))
+        )
     return {u.id: u for u in users}
 
 
@@ -353,6 +363,12 @@ async def notify_event(
     if not settings.notifications_enabled:
         return 0
 
+    if organization_id is None:
+        # Every channel is the workspace's: its preferences, its devices, its
+        # brand. Without one there is nobody it is right to address (§807).
+        logger.error("notify_event: no workspace given for event_type=%s — skipping", event_type)
+        return 0
+
     if event_type not in NOTIFICATION_EVENT_TYPES:
         logger.warning("notify_event: unknown event_type=%s — skipping", event_type)
         return 0
@@ -360,7 +376,7 @@ async def notify_event(
     if rendered is None:
         if invoice_ctx is None:
             logger.warning("notify_event: no invoice_ctx or rendered for %s — skipping", event_type)
-            return
+            return 0
         try:
             rendered = render(event_type, invoice_ctx)
         except Exception:  # noqa: BLE001 — never let a template bug break a transition
@@ -380,9 +396,10 @@ async def notify_event(
     # caller's commit); the outbound sends are collected and handed to
     # `post_commit` instead of awaited here.
     email_targets: list[tuple[uuid.UUID, str, str | None]] = []
-    #: (membership id, platform, device token, locale) — one per device
-    #: registered for the recipient's membership in THIS workspace.
-    push_targets: list[tuple[uuid.UUID, str, str, str | None]] = []
+    #: (membership id, platform, device token, locale, account id, registering
+    #: session's JTI) — one per device registered for the recipient's
+    #: membership in THIS workspace.
+    push_targets: list[tuple[uuid.UUID, str, str, str | None, uuid.UUID, str | None]] = []
     #: Recipients something was actioned for — see this function's docstring.
     notified = 0
 
@@ -421,10 +438,19 @@ async def notify_event(
         # in-app preference rather than adding a fourth switch per event.
         if channels["in_app"]:
             for platform, registration in devices.items():
-                token = registration.get("token") if isinstance(registration, dict) else None
+                if not isinstance(registration, dict):
+                    continue
+                token = registration.get("token")
                 if token and membership_id is not None:
                     push_targets.append(
-                        (membership_id, platform, token, getattr(user, "locale", None))
+                        (
+                            membership_id,
+                            platform,
+                            token,
+                            getattr(user, "locale", None),
+                            recipient_id,
+                            registration.get("jti"),
+                        )
                     )
 
         if channels["in_app"] or (channels["email"] and getattr(user, "email", None)):
@@ -557,7 +583,26 @@ async def notify_event(
         # (the bell's line), plus opaque ids for the tap to open the screen.
         # Last, so a slow push service delays neither the emails nor the chat
         # post queued in this same job.
-        for push_membership_id, platform, token, recipient_locale in push_targets:
+        push_policy = await _resolve_device_policy(organization_id) if push_targets else None
+        for (
+            push_membership_id,
+            platform,
+            token,
+            recipient_locale,
+            recipient_id,
+            session_jti,
+        ) in push_targets:
+            # Only to a phone whose registering session is still live
+            # (decisions §807): an ended one is dropped, not sent to.
+            if push_policy is None:
+                continue
+            state = await _push_session_state(recipient_id, session_jti, push_policy)
+            if state != "live":
+                if state == "ended":
+                    await drop_ended_session_device(
+                        push_membership_id, platform, token, session_jti
+                    )
+                continue
             push_title = final_rendered.title
             if invoice_ctx is not None and recipient_locale:
                 try:
@@ -669,6 +714,100 @@ async def _send_push_best_effort(
         return
     if result.stale:
         await drop_stale_device_token(membership_id, platform, token)
+
+
+async def _resolve_device_policy(organization_id: uuid.UUID):
+    """The workspace's device-session policy (decisions §818); off for a
+    workspace that no longer exists. ``None`` when its settings cannot be
+    read: the caller then sends nothing and drops nothing this time, as for a
+    session store it cannot read, so a transient error neither pushes past
+    the policy nor loses the device."""
+    from app.database import control_session_factory
+    from app.models.organization import Organization
+    from app.services.device_session_policy import device_session_policy, policy_off
+
+    try:
+        async with control_session_factory() as ctrl_db:
+            row = (
+                await ctrl_db.execute(
+                    select(Organization.settings).where(Organization.id == organization_id)
+                )
+            ).first()
+    except Exception as exc:  # noqa: BLE001 — never break dispatch on the settings read
+        logger.warning("notify_event: device policy read failed err=%s", type(exc).__name__)
+        return None
+    if row is None:
+        return policy_off()
+    return device_session_policy(row[0] or {})
+
+
+async def _push_session_state(
+    user_id: uuid.UUID, jti: str | None, device_policy: object | None = None
+) -> str:
+    """``"live"``, ``"ended"`` or ``"unknown"``: the state of the session that
+    registered a push device (decisions §807).
+
+    An entry with no session recorded (registered before §807) is
+    ``"ended"``: push was never switched on in production before the stamp
+    existed, so only development and test rows lack one, and the app
+    registers again at its next sign-in or launch. A session store that
+    cannot be read is ``"unknown"``: nothing is sent this time and nothing is
+    dropped, so the device is not lost to a transient error.
+
+    ``device_policy`` is the workspace's device-session policy (decisions
+    §818): a phone whose device session it has ended (turned off, or a
+    shorter limit passed) is ``"ended"`` even if it never came back to be
+    refused.
+    """
+    from app.services.session_management import session_is_live
+
+    if not jti:
+        return "ended"
+    try:
+        return "live" if await session_is_live(user_id, jti, device_policy) else "ended"
+    except Exception as exc:  # noqa: BLE001 — never break dispatch on the session store
+        logger.warning("notify_event: push session check failed err=%s", type(exc).__name__)
+        return "unknown"
+
+
+async def drop_ended_session_device(
+    membership_id: uuid.UUID, platform: str, token: str, jti: str | None
+) -> None:
+    """Remove ``platform``'s device from ONE membership if it is still
+    ``token`` registered by session ``jti`` (``None``: registered with no
+    session recorded).
+
+    Compare-and-swap on both: a phone that registered again since, under a
+    new session or with a new id, keeps that registration. Best-effort.
+    """
+    from app.database import control_session_factory
+    from app.models.membership import Membership
+
+    try:
+        async with control_session_factory() as ctrl_db:
+            membership = (
+                await ctrl_db.execute(
+                    select(Membership).where(Membership.id == membership_id).with_for_update()
+                )
+            ).scalar_one_or_none()
+            if membership is None:
+                return
+            tokens = dict(membership.device_tokens or {})
+            current = tokens.get(platform)
+            if (
+                not isinstance(current, dict)
+                or current.get("token") != token
+                or current.get("jti") != jti
+            ):
+                return
+            tokens.pop(platform)
+            membership.device_tokens = tokens
+            await ctrl_db.commit()
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(
+            "notify_event: dropping an ended session's push device failed err=%s",
+            type(exc).__name__,
+        )
 
 
 async def drop_stale_device_token(membership_id: uuid.UUID, platform: str, token: str) -> None:

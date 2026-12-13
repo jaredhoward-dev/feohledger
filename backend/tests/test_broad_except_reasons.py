@@ -41,7 +41,7 @@ _REASON = re.compile(r"#\s*noqa:\s*[A-Z0-9, ]*BLE001\s*(?:—|–|-|:)\s*\S")
 #: and drop the count.
 _RATCHET: dict[str, int] = {
     "api/admin.py": 1,
-    "api/cards.py": 2,
+    "api/cards.py": 1,
     "api/erp_webhook.py": 1,
     "api/organization.py": 1,
     "api/payments.py": 2,

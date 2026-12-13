@@ -49,6 +49,7 @@
  * in), so it stays unit-testable under vitest's node environment.
  */
 import type { MessageKey } from '#lib/i18n/messages.ts';
+import { getActiveFormatLocale } from '#lib/i18n/formatLocale.ts';
 import { formatMoney } from '#lib/utils/money.ts';
 import { formatPercent } from '#lib/utils/percent.ts';
 import { invoiceStatusLabelKey } from '#lib/types/invoice.ts';
@@ -80,23 +81,27 @@ import { requisitionStatusLabelKey } from '#lib/types/requisition.ts';
 import { contractStatusLabelKey } from '#lib/types/contract.ts';
 
 import {
+	COMPANY_FIELD_INVALID,
 	CREDENTIAL_BLOCK_UNOPENABLE,
 	INVOICE_ENTRY_WINDOW_CLOSED,
 	INVOICE_REQUIRED_FIELDS_MISSING,
 	INVOICE_STALE_APPROVAL,
 	INVOICE_STALE_EDIT,
-	SIGNUP_EMAIL_HAS_WORKSPACE
+	SIGNUP_EMAIL_HAS_WORKSPACE,
+	WORKSPACE_NAME_INVALID
 } from '#lib/api/refusalCodes.ts';
 
 // The codes a page branches on live in `refusalCodes.ts`, so a page can key on
 // one without bundling this registry (`refusalRegistry.svelte.ts`).
 export {
+	COMPANY_FIELD_INVALID,
 	CREDENTIAL_BLOCK_UNOPENABLE,
 	INVOICE_ENTRY_WINDOW_CLOSED,
 	INVOICE_REQUIRED_FIELDS_MISSING,
 	INVOICE_STALE_APPROVAL,
 	INVOICE_STALE_EDIT,
-	SIGNUP_EMAIL_HAS_WORKSPACE
+	SIGNUP_EMAIL_HAS_WORKSPACE,
+	WORKSPACE_NAME_INVALID
 };
 
 type Translate = (key: MessageKey, params?: Record<string, string | number>) => string;
@@ -388,6 +393,13 @@ function transitionNamed(key: MessageKey, params: Params, t: Translate): string 
 type Builder = (params: Params, t: Translate) => string | null;
 
 /** A refusal whose sentence names nothing. */
+const COMPANY_FIELD_REFUSAL_KEYS: Record<string, MessageKey> = {
+	city: 'refusal.organizationCompanyFieldInvalid.city',
+	postal_code: 'refusal.organizationCompanyFieldInvalid.postalCode',
+	country_code: 'refusal.organizationCompanyFieldInvalid.countryCode',
+	email: 'refusal.organizationCompanyFieldInvalid.email'
+};
+
 const fixed =
 	(key: MessageKey): Builder =>
 	(_params, t) =>
@@ -410,6 +422,46 @@ const OPEN_RECORD_KEYS: Record<OpenRecordKind, MessageKey> = {
 /** The kinds of open record that still name a person, each with its count. */
 export function openRecordParts(holds: unknown, t: Translate): string[] {
 	return openRecordCounts(holds).map(({ kind, count }) => t(OPEN_RECORD_KEYS[kind], { n: count }));
+}
+
+/** The kinds a list page can show for one person, and its label: the
+ *  refusal's "show these" link (decisions §819). The page's filter is
+ *  resolved by the same server pass that counted the kind, so the list is
+ *  exactly the records counted. A kind not here is stated, not linked. */
+const OPEN_RECORD_LISTS: Partial<
+	Record<OpenRecordKind, { path: string; query?: Record<string, string>; label: MessageKey }>
+> = {
+	open_invoices: { path: '/invoices', label: 'refusal.openRecords.showInvoices' },
+	// Open AND escalated hold; the queue's default chip is Open alone.
+	open_exceptions: {
+		path: '/exceptions',
+		query: { status: 'all' },
+		label: 'refusal.openRecords.showExceptions'
+	},
+	open_payment_runs: {
+		path: '/payments',
+		query: { tab: 'runs' },
+		label: 'refusal.openRecords.showPaymentRuns'
+	},
+	recurring_templates: { path: '/recurring', label: 'refusal.openRecords.showRecurringTemplates' }
+};
+
+/** "Show these" links for the kinds in `holds` that a list page can show,
+ *  filtered to `userId`'s records in this workspace. */
+export function openRecordLinks(
+	holds: unknown,
+	userId: string,
+	t: Translate
+): { kind: OpenRecordKind; href: string; label: string }[] {
+	if (!userId) return [];
+	const out: { kind: OpenRecordKind; href: string; label: string }[] = [];
+	for (const { kind, count } of openRecordCounts(holds)) {
+		const list = OPEN_RECORD_LISTS[kind];
+		if (!list) continue;
+		const query = new URLSearchParams({ ...list.query, held_by: userId });
+		out.push({ kind, href: `${list.path}?${query}`, label: t(list.label, { n: count }) });
+	}
+	return out;
 }
 
 /** A refusal that lists `params.holds`; `bare` when it holds no kind this client knows. */
@@ -600,6 +652,22 @@ const BUILDERS: Record<string, Builder> = {
 	// unfinished, or the invoice went out over PEPPOL (decisions §580).
 	invoice_delete_erp_reversal_pending: fixed('refusal.erpReversalBlocksDelete'),
 	invoice_delete_peppol_transmitted: fixed('refusal.peppolBlocksDelete'),
+	// `DELETE /api/invoices/{id}` — a `failed` push may have left a bill in the
+	// ERP, and the cascade would delete its only local record (decisions §812).
+	invoice_delete_erp_possibly_posted: fixed('refusal.erpPossiblyPostedBlocksDelete'),
+	// ...and a confirmed push's bill that still stands there (§812, amended).
+	invoice_delete_erp_bill_stands: fixed('refusal.erpBillStandsBlocksDelete'),
+	// `DELETE /api/invoices/{id}` — an open or escalated payment-blocking
+	// exception would be cascaded away with the invoice (decisions §810).
+	// `params.exception_type` names it; a missing one falls back to the server.
+	invoice_delete_open_exception: (p, t) => {
+		const type = str(p, 'exception_type');
+		if (type === null) return null;
+		const key = exceptionTypeLabelKey(type);
+		return t('refusal.openExceptionBlocksDelete', {
+			type: key ? t(key) : exceptionTypeFallback(type)
+		});
+	},
 	// The state machine's own 409s (`services/workflow_engine.py`), reached
 	// through every door that transitions an invoice and through a
 	// `POST /bulk/status` row's skip. `params.status` / `params.target` are
@@ -974,6 +1042,38 @@ const BUILDERS: Record<string, Builder> = {
 	},
 	// `api/organization.py` — `payments.home_currency` that is not a code.
 	organization_home_currency_invalid: fixed('refusal.organizationHomeCurrencyInvalid'),
+	// `api/organization.py` — a structured company-profile field (city, postal
+	// code, country, contact email) that fails its rule (decisions §817);
+	// `params.field` names it, and the company panel marks that field.
+	[COMPANY_FIELD_INVALID]: (p, t) => {
+		const key = COMPANY_FIELD_REFUSAL_KEYS[str(p, 'field') ?? ''];
+		return key ? t(key) : null;
+	},
+	// `api/organization.py` — a mobile-app sign-in policy limit outside 1 to the
+	// platform's own (decisions §818): `params.field` names the limit and
+	// `params.max_days` its ceiling; a block of the wrong shape names none.
+	organization_device_sessions_invalid: (p, t) => {
+		const field = str(p, 'field');
+		if ((field === 'idle_days' || field === 'absolute_days') && typeof p.max_days === 'number')
+			return t('refusal.organizationDeviceSessionsInvalid.limit', { max: p.max_days });
+		return field === 'device_sessions' ? t('refusal.organizationDeviceSessionsInvalid.shape') : null;
+	},
+	// `api/organization_billing_drift.py` — a billing-drift threshold outside
+	// its range (decisions §798, §804). The Fraud Detection panel also marks
+	// `params.field`; this is the sentence anywhere else.
+	billing_drift_threshold_invalid: (p, t) => {
+		const { min, max } = p;
+		if (typeof min !== 'number' || typeof max !== 'number') return null;
+		const fmt = new Intl.NumberFormat(getActiveFormatLocale(), { maximumFractionDigits: 2 });
+		return t('refusal.billingDriftThresholdInvalid', {
+			min: fmt.format(min),
+			max: fmt.format(max)
+		});
+	},
+	// `api/organization_billing_drift.py` — `PATCH /api/organization` naming a
+	// billing-drift threshold other than the stored one: the thresholds have
+	// their own audited writer (decisions §804).
+	billing_drift_threshold_owned: fixed('refusal.billingDriftThresholdOwned'),
 	credit_memo_invoice_settled: (p, t) => {
 		const status = str(p, 'status');
 		return status === null
@@ -1124,6 +1224,10 @@ const BUILDERS: Record<string, Builder> = {
 	// password reset, delete, erasure, SSO re-link) on an account other
 	// workspaces share (#614, decisions §698).
 	account_shared_with_other_workspaces: fixed('refusal.accountSharedWithOtherWorkspaces'),
+	// `main.py::_payment_lock_contended` — payments kept being booked on the
+	// invoice while a route locked them payment-first (decisions §803).
+	// Nothing was saved; sending it again is safe.
+	payment_lock_contended: fixed('refusal.paymentLockContended'),
 	// `services/memberships.py::MEMBERSHIP_ENDED` — a write to the membership's
 	// own settings (notification preferences, push devices, out of office)
 	// from a session whose membership ended meanwhile (#614 Phase 5).
@@ -1279,6 +1383,10 @@ const BUILDERS: Record<string, Builder> = {
 	signup_slug_held: fixed('refusal.signupSlugHeld'),
 	signup_email_invalid: fixed('refusal.signupEmailInvalid'),
 	signup_name_has_link: fixed('refusal.signupNameHasLink'),
+	// `services/workspace_names.py` (decisions §809) — signup, the
+	// organization settings page and partner provisioning: one line of at
+	// most 80 visible characters.
+	workspace_name_invalid: fixed('refusal.workspaceNameInvalid'),
 	captcha_required: fixed('refusal.captchaRequired'),
 	captcha_unavailable: fixed('refusal.captchaUnavailable'),
 	captcha_failed: fixed('refusal.captchaFailed'),

@@ -60,6 +60,7 @@ Map<String, dynamic> _meBody(
 Map<String, dynamic> _dashboardBody({
   bool overdue = false,
   int overdueCount = 2,
+  Map<String, int>? pipeline,
 }) =>
     {
       if (overdue) ...{
@@ -71,7 +72,7 @@ Map<String, dynamic> _dashboardBody({
       },
       'total_invoices': 3,
       'total_amount': 4200,
-      'pipeline': {'ready_for_review': 1, 'approved': 2},
+      'pipeline': pipeline ?? {'ready_for_review': 1, 'approved': 2},
       'vendor_spend': [
         {'vendor': 'Acme', 'amount': 1000, 'invoice_count': 2},
       ],
@@ -111,6 +112,7 @@ MockClient _homeClient(
   int? paymentBlocking,
   int? overdueOldestDays,
   Map<String, dynamic>? counts,
+  Map<String, int>? pipeline,
 }) {
   return MockClient((req) async {
     final path = req.url.path;
@@ -155,7 +157,11 @@ MockClient _homeClient(
     }
     if (req.method == 'GET' && path == '/api/dashboard') {
       return _json({
-        ..._dashboardBody(overdue: overdue, overdueCount: overdueCount),
+        ..._dashboardBody(
+          overdue: overdue,
+          overdueCount: overdueCount,
+          pipeline: pipeline,
+        ),
         'overdue_oldest_days': ?overdueOldestDays,
       });
     }
@@ -268,6 +274,7 @@ void main() {
     int? paymentBlocking,
     int? overdueOldestDays,
     Map<String, dynamic>? counts,
+    Map<String, int>? pipeline,
   }) async {
     ApiClient().debugConfigure(
       client: _homeClient(
@@ -282,6 +289,7 @@ void main() {
         paymentBlocking: paymentBlocking,
         overdueOldestDays: overdueOldestDays,
         counts: counts,
+        pipeline: pipeline,
       ),
     );
     final result =
@@ -1032,7 +1040,13 @@ void main() {
   testWidgets('nothing waiting: one calm line instead of an empty card', (
     tester,
   ) async {
-    await loginAs(['admin'], overdue: true, overdueCount: 0);
+    // Nothing in review and nothing failed either.
+    await loginAs(
+      ['admin'],
+      overdue: true,
+      overdueCount: 0,
+      pipeline: {'approved': 3},
+    );
     await pumpHome(tester);
     await pumpUntil(tester, find.text('Nothing needs you right now.'));
 
@@ -1046,8 +1060,19 @@ void main() {
     tester,
   ) async {
     // The tally fails; nothing else is waiting.
-    await loginAs(['ap_manager'], overdue: true, overdueCount: 0);
-    final inner = _homeClient(['ap_manager'], overdue: true, overdueCount: 0);
+    const calm = {'approved': 3};
+    await loginAs(
+      ['ap_manager'],
+      overdue: true,
+      overdueCount: 0,
+      pipeline: calm,
+    );
+    final inner = _homeClient(
+      ['ap_manager'],
+      overdue: true,
+      overdueCount: 0,
+      pipeline: calm,
+    );
     ApiClient().debugConfigure(
       client: MockClient((req) {
         if (req.url.path == '/api/exceptions/summary') {
@@ -1161,6 +1186,42 @@ void main() {
         tester
             .widget<FilterChip>(find.widgetWithText(FilterChip, 'Overdue'))
             .selected,
+        isTrue,
+      );
+    });
+  }
+
+  // ── The status tap-throughs (waiting for review, needs fixing) ────────
+
+  // Each opens the Invoices tab filtered to the one status its count is
+  // read from (`pipeline`), every other filter cleared, so the list holds
+  // exactly the rows the row counted.
+  for (final (role, key, status, chip) in [
+    ('ap_clerk', 'home-needs-awaiting-review', 'ready_for_review', 'Review'),
+    ('ap_clerk', 'home-needs-failed', 'failed', 'Failed'),
+    ('admin', 'home-needs-awaiting-others', 'ready_for_review', 'Review'),
+  ]) {
+    testWidgets('$role: tapping $key opens the Invoices tab on $status', (
+      tester,
+    ) async {
+      await loginAs([role], pipeline: {'ready_for_review': 2, 'failed': 1});
+      InvoiceStore.instance.setSearch('stale search');
+      await pumpHome(tester);
+
+      final row = find.byKey(ValueKey(key));
+      await pumpUntil(tester, row);
+      await tester.tap(row);
+      await tester.pump(const Duration(milliseconds: 50));
+
+      expect(navLabels(tester)[selectedIndex(tester)], 'Invoices');
+      expect(find.byType(InvoicesScreen).hitTestable(), findsOneWidget);
+      expect(InvoiceStore.instance.statusFilter, status);
+      expect(InvoiceStore.instance.overdueOnly, isFalse);
+      expect(InvoiceStore.instance.searchQuery, isNull);
+      // The filter it set is on screen as a selected chip, so it can be seen
+      // and cleared.
+      expect(
+        tester.widget<FilterChip>(find.widgetWithText(FilterChip, chip)).selected,
         isTrue,
       );
     });

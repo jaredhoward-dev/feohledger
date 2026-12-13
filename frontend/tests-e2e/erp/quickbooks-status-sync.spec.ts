@@ -19,6 +19,7 @@ import {
 	erpReferenceFromAudit,
 	getInvoice,
 	qboStatusSyncEnabled,
+	QBO_SHARED_REALM,
 	resetFakeErp,
 	sendToErpAndAwaitTerminal,
 	syncErpGlAccounts,
@@ -45,7 +46,7 @@ import {
  */
 
 const PROVIDER = 'quickbooks_online';
-const REALM = 'fake-realm-1';
+const REALM = QBO_SHARED_REALM;
 /** backend/.env.development's FEOH_ERP_QBO_WEBHOOK_VERIFIER_TOKEN. */
 const VERIFIER_TOKEN = process.env.E2E_QBO_WEBHOOK_VERIFIER_TOKEN ?? 'dev-qbo-webhook-verifier';
 

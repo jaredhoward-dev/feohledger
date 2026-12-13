@@ -1498,6 +1498,18 @@ DIRECT_EXCEPTION_SPECS: tuple[WarningSpec, ...] = (
         "from a new payment run until this is resolved.",
         {"lastFour": "text"},
     ),
+    # `services/erp._record_post_after_lost_claim`: the adapter posted a bill
+    # after another job had taken the push over (decisions §812), so the ERP
+    # may now hold two bills for one invoice. The reference names the bill.
+    WarningSpec(
+        EXCEPTION_PREFIX + "erp_posted_after_lost_claim",
+        "payment_reconciliation",
+        "The ERP holds bill {erpRef} for this invoice, posted by a push that no longer "
+        "owned it, so a second bill may exist there. Check the ERP for a duplicate before "
+        "paying or retrying — this invoice is blocked from a new payment run until this "
+        "is resolved.",
+        {"erpRef": "text"},
+    ),
     # `api/cards._record_settlement_refusal`: a clearing on a card not yet
     # settled stated no usable figure (decisions §557, §562). Money may have
     # moved, so the card is held as possibly spent and the invoice blocked.

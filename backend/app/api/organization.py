@@ -4,7 +4,7 @@ import logging
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, HTTPException, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, ValidationError
 from sqlalchemy import select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 from sqlalchemy.orm.attributes import flag_modified
@@ -17,6 +17,7 @@ from app.api.deps import (
     require_entitlement,
     require_roles,
 )
+from app.api.organization_billing_drift import guard_billing_drift_thresholds
 from app.api.organization_controls import AUDIT_UNWRITABLE_DETAIL, guard_owned_keys
 from app.api.organization_match_rules import guard_matching_block
 from app.api.refusals import coded_refusal, credential_block_unopenable_detail
@@ -26,6 +27,7 @@ from app.models.organization import Organization
 from app.models.user import User
 from app.schemas.auth import STEP_UP_OPERATION_SCIM_TOKEN_MINT, MFAStepUpRequest
 from app.schemas.organization import (
+    COMPANY_CONTACT_KEYS,
     BrandConfig,
     BrandingResponse,
     CompanyProfile,
@@ -34,7 +36,7 @@ from app.schemas.organization import (
     OrganizationResponse,
     UpdateOrganizationRequest,
 )
-from app.services import config_suspension
+from app.services import config_suspension, device_session_policy
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.billing.entitlements import live_plan_codes
 from app.services.billing.plan_catalog import FEATURE_SCIM
@@ -75,6 +77,7 @@ from app.services.provider_credentials import (
 )
 from app.services.sso import generate_scim_token, set_scim_hash
 from app.services.sso_settings import SCIM_BEARER_HASH_KEY
+from app.services.workspace_names import require_workspace_name
 from app.tenant import get_tenant, lock_organization, normalize_custom_domain
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.tenant_urls import is_under_platform_domain
@@ -165,6 +168,30 @@ def _org_response(org: Organization, *, is_admin: bool, plan: str) -> Organizati
             **mfa_cfg,
             "enforcement_active": bool(mfa_cfg.get("required")) and settings.mfa_enabled,
         }
+    if is_admin:
+        # Advisory, like `enforcement_active`: the platform's device-session
+        # limits a workspace may shorten but not lengthen, so the Security
+        # panel can say how far (decisions §818). Never stored: a PATCH that
+        # sends it back has it dropped (`_validate_security_patch`). A copy of
+        # the block, so the live settings dict is never touched.
+        # The stored block is shown capped at those limits: a limit saved
+        # before the operator lowered the platform's is in force as the
+        # platform's, and the panel resends what it shows on every Security
+        # save (an MFA toggle included), so it must show a valid one.
+        security = raw.get("security")
+        security = dict(security) if isinstance(security, dict) else {}
+        if "device_sessions" in security:
+            security["device_sessions"] = device_session_policy.clamped_block(
+                security["device_sessions"]
+            )
+        raw = dict(raw)
+        raw["security"] = {
+            **security,
+            DEVICE_SESSION_LIMITS_KEY: {
+                "idle_days": settings.device_session_idle_days,
+                "absolute_days": settings.device_session_absolute_days,
+            },
+        }
     return OrganizationResponse(
         id=str(org.id),
         name=org.name,
@@ -222,12 +249,129 @@ async def get_fraud_rule_defaults(
     return DEFAULT_FRAUD_RULES
 
 
+@router.get("/billing-drift-thresholds/defaults")
+async def get_billing_drift_threshold_defaults(
+    user: User = Depends(require_roles(ROLE_ADMIN)),
+):
+    """The billing-drift thresholds' defaults and allowed ranges, as the warning
+    engine reads them (`services/billing_drift`). The Fraud Detection panel
+    shows each default beside its field and only stores a value that differs
+    from it, so a later change to a default reaches every tenant that kept it
+    (decisions §798). Ratios and percents, never amounts: no currency."""
+    from app.services.billing_drift import (
+        BILLING_DRIFT_THRESHOLD_BOUNDS,
+        DEFAULT_BILLING_DRIFT_SETTINGS,
+    )
+
+    def _num(v: object) -> int | float:
+        return v if isinstance(v, int) else float(v)  # type: ignore[arg-type]
+
+    return {
+        key: {
+            "default": _num(DEFAULT_BILLING_DRIFT_SETTINGS[key]),
+            "min": _num(low),
+            "min_inclusive": low_inclusive,
+            "max": _num(high),
+        }
+        for key, (low, low_inclusive, high) in BILLING_DRIFT_THRESHOLD_BOUNDS.items()
+    }
+
+
 #: `PATCH /api/organization` with a `payments.home_currency` that is not a
 #: three-letter code (decisions §473, amended).
 HOME_CURRENCY_SETTING_INVALID = "organization_home_currency_invalid"
+#: A structured company-profile key (`CompanyProfile.city`, `postal_code`,
+#: `country_code`, `email`) that fails its rule; `params.field` names it, so
+#: the company panel marks that field (decisions §817).
+COMPANY_FIELD_INVALID = "organization_company_field_invalid"
+#: A `security.device_sessions` block that fails its rule: `params.field` is
+#: the limit at fault (`idle_days` / `absolute_days`, with the platform's
+#: `max_days`) or `device_sessions` for a block of the wrong shape (§818).
+DEVICE_SESSIONS_INVALID = "organization_device_sessions_invalid"
 
 
-def _validate_settings_patch(incoming: dict) -> None:
+def _validate_company_patch(incoming: dict) -> None:
+    """Check and normalize, in place, the company profile's structured address
+    and contact email (`CompanyProfile`'s rule, decisions §817).
+
+    Only the keys sent are checked: the profile's free-text keys stay as
+    lenient as they were, and a key left out is simply not stored (the save
+    replaces the whole `company` block, as it always has). A failing key is a
+    422 naming the field, never echoing the value (an address is PII).
+    """
+    company = incoming["company"]
+    if not isinstance(company, dict):
+        raise HTTPException(status_code=422, detail="company must be an object.")
+    sent = {k: company[k] for k in COMPANY_CONTACT_KEYS if k in company}
+    try:
+        checked = CompanyProfile.model_validate(sent)
+    except ValidationError as exc:
+        field = str(exc.errors()[0]["loc"][0]) if exc.errors() else "company"
+        raise HTTPException(
+            status_code=422,
+            detail=coded_refusal(
+                COMPANY_FIELD_INVALID,
+                _COMPANY_FIELD_MESSAGES.get(field, f"company.{field} is not valid."),
+                field=field,
+            ),
+        ) from None
+    incoming["company"] = {**company, **{k: getattr(checked, k) for k in sent}}
+
+
+_COMPANY_FIELD_MESSAGES = {
+    "city": "The city must be one line of at most 120 characters.",
+    "postal_code": "The postal code must be one line of at most 20 characters.",
+    "country_code": "The country must be a two-letter ISO country code such as US or GB.",
+    "email": "Enter a valid email address.",
+}
+
+
+#: The advisory platform limits `_org_response` adds to an admin's
+#: `settings.security` (never stored).
+DEVICE_SESSION_LIMITS_KEY = "device_session_limits"
+
+
+def _validate_security_patch(incoming: dict, stored_settings: object = None) -> None:
+    """`settings.security`: an object, and its `device_sessions` block a valid
+    policy (`services/device_session_policy.validate_policy`: on/off and a
+    shorter idle and absolute limit, never a longer one, decisions §818),
+    stored in its canonical form. A malformed block is refused here rather
+    than stored, since the sign-in reads one it cannot parse as "off". A limit
+    resent unchanged from ``stored_settings`` that the platform's has since
+    dropped below is stored as the platform's, not refused."""
+    if "security" not in incoming:
+        return
+    security = incoming["security"]
+    if not isinstance(security, dict):
+        raise HTTPException(status_code=422, detail="security must be an object.")
+    security.pop(DEVICE_SESSION_LIMITS_KEY, None)
+    if "device_sessions" in security:
+        try:
+            security["device_sessions"] = device_session_policy.validate_policy(
+                security["device_sessions"], _device_sessions_block(stored_settings)
+            )
+        except device_session_policy.DeviceSessionPolicyInvalid as exc:
+            params: dict[str, object] = {"field": exc.field}
+            if exc.max_days is not None:
+                params["max_days"] = exc.max_days
+            raise HTTPException(
+                status_code=422,
+                detail=coded_refusal(
+                    DEVICE_SESSIONS_INVALID,
+                    "The mobile app sign-in policy was refused: each limit is a whole "
+                    "number of days from 1 to the platform's own.",
+                    **params,
+                ),
+            ) from None
+
+
+def _device_sessions_block(org_settings: object) -> object:
+    """The stored `security.device_sessions` block, or None."""
+    security = org_settings.get("security") if isinstance(org_settings, dict) else None
+    return security.get("device_sessions") if isinstance(security, dict) else None
+
+
+def _validate_settings_patch(incoming: dict, stored_settings: object = None) -> None:
     """Reject the specific type-confusion holes a careless PATCH can sneak
     through for the well-known settings sub-keys this endpoint understands.
 
@@ -257,6 +401,10 @@ def _validate_settings_patch(incoming: dict) -> None:
     Raises `HTTPException(422)` naming the offending field; returns `None`
     when everything present is well-typed.
     """
+    _validate_security_patch(incoming, stored_settings)
+    if "company" in incoming:
+        _validate_company_patch(incoming)
+
     invoice_defaults = incoming.get("invoice_defaults")
     if isinstance(invoice_defaults, dict) and "currency" in invoice_defaults:
         # The one shape rule (decisions §381), stored uppercased: a lowercase
@@ -426,9 +574,12 @@ async def update_organization(
     # row lock (`tenant.lock_organization`) or a concurrent audited writer —
     # `PUT /organization/sso`, the SCIM group writes — is silently reverted.
     org = await lock_organization(db, org)
-    if body.name is not None:
-        org.name = body.name
+    if body.name is not None and body.name != org.name:
+        # A stored name from before the rule re-saves untouched; a new one
+        # must meet it (decisions §809).
+        org.name = require_workspace_name(body.name)
     credential_changes: dict[str, list[str]] = {}
+    company_changes: list[str] = []
     nacha_changes: dict[str, list[str]] = {}
     # Sealed secrets a save leaves pointing somewhere new, per block, with the
     # audited reason: dropped below, in this transaction.
@@ -460,12 +611,16 @@ async def update_organization(
                     ),
                 ) from None
             body.settings["payments"] = {**incoming_payments, "nacha": carried}
-        _validate_settings_patch(body.settings)
+        _validate_settings_patch(body.settings, org.settings)
         # Two single keys have their own audited writer
         # (`api/organization_controls`); carry them, refuse a change.
         guard_owned_keys(body.settings, org.settings)
         # `settings.matching` has its own audited writer (decisions §512).
         guard_matching_block(body.settings, org.settings)
+        # So do the three billing-drift thresholds in `settings.enrichment`
+        # (decisions §804): carried across an `enrichment` save, a different
+        # value refused. Their range is checked by that writer.
+        guard_billing_drift_thresholds(body.settings, org.settings)
         # A nested credential block (`compliance.sanctions`) the body's parent
         # omits is carried, not reset: merge semantics below the top level.
         body.settings = _carry_omitted_nested_blocks(body.settings, org.settings)
@@ -634,6 +789,22 @@ async def update_organization(
                     "conflicts, and audited."
                 ),
             )
+        # A workspace has one name, `organizations.name`, written through the
+        # top-level `name` above under the stored-name rule (decisions §809).
+        # `settings.company` is the rest of the company profile and no screen
+        # sends a name in it; one stored there was a second, unchecked name the
+        # mails used to prefer. Refused, like every key with another writer,
+        # rather than dropped: a 200 that silently did not store what was sent
+        # would leave the caller believing the name changed (decisions §811).
+        incoming_company = body.settings.get("company")
+        if isinstance(incoming_company, dict) and "name" in incoming_company:
+            raise HTTPException(
+                status_code=422,
+                detail=(
+                    "company.name is not a setting: the workspace's name is the "
+                    "top-level `name` of this request."
+                ),
+            )
 
         # "Require MFA for all users" is a per-org toggle, but MFA itself only
         # runs when the platform master switch (`FEOH_MFA_ENABLED`) is on —
@@ -688,6 +859,20 @@ async def update_organization(
                     else None,
                 )
 
+        # `security` merges one level down, so a save of one of its blocks
+        # never drops another (decisions §818).
+        prior_security = (org.settings or {}).get("security")
+        if "security" in incoming_settings and isinstance(prior_security, dict):
+            incoming_settings["security"] = {**prior_security, **incoming_settings["security"]}
+        device_sessions_before = _device_sessions_block(org.settings)
+        # The company profile is who the workspace is on every document it
+        # issues (the e-invoice buyer party, decisions §817): a change to it is
+        # audited by key name, never value (an address and an email are PII).
+        if "company" in incoming_settings:
+            company_changes = _changed_key_names(
+                (org.settings or {}).get("company"), incoming_settings.get("company")
+            )
+
         # Merge incoming keys into existing settings (don't replace the whole dict)
         existing = dict(org.settings or {})
         prior_brand = existing.get("brand")
@@ -736,6 +921,49 @@ async def update_organization(
                     "changed": changed,
                     **({"nacha_changed": nacha_changes[block]} if block in nacha_changes else {}),
                 },
+            )
+        except Exception:
+            await db.rollback()
+            raise HTTPException(
+                status_code=503,
+                detail="The change could not be recorded in the audit trail, so it was not saved.",
+            ) from None
+    # The phone's device-session policy decides how long a member's phone
+    # stays signed in, so a change to it is recorded first, like a provider
+    # configuration change: no row, nothing saved (decisions §818). The
+    # values are the policy itself, never a secret.
+    if body.settings is not None and "security" in body.settings:
+        device_sessions_after = _device_sessions_block(org.settings)
+        if device_sessions_after != device_sessions_before:
+            try:
+                await record_auth_audit_or_raise(
+                    organization_id=org.id,
+                    actor_id=user.id,
+                    action="organization.device_sessions_updated",
+                    entity_type="organization",
+                    entity_id=org.id,
+                    details={
+                        "before": device_sessions_before,
+                        "after": device_sessions_after,
+                    },
+                )
+            except Exception:
+                await db.rollback()
+                raise HTTPException(
+                    status_code=503,
+                    detail=(
+                        "The change could not be recorded in the audit trail, so it was not saved."
+                    ),
+                ) from None
+    if company_changes:
+        try:
+            await record_auth_audit_or_raise(
+                organization_id=org.id,
+                actor_id=user.id,
+                action="organization.company_profile_updated",
+                entity_type="organization",
+                entity_id=org.id,
+                details={"changed": company_changes},
             )
         except Exception:
             await db.rollback()

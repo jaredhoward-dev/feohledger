@@ -9,6 +9,11 @@ vi.mock('$app/env', () => ({ browser: false }));
 import { ensureSlices } from '#lib/i18n/store.svelte.ts';
 import FraudRulesPanel from './FraudRulesPanel.svelte';
 import type { FraudRules } from './panelState.ts';
+import type {
+	BillingDriftThresholdErrors,
+	BillingDriftThresholds,
+	BillingDriftThresholdSpecs
+} from './billingDriftThresholds.ts';
 
 /**
  * Organization → Fraud detection carries the vendor billing-drift switches
@@ -59,11 +64,19 @@ function rules(overrides: Partial<FraudRules> = {}): FraudRules {
 
 /** The server render with Svelte's hydration comments and scoping classes
  *  stripped, so the assertions read the markup as written. */
-function html(r: FraudRules): string {
+function html(
+	r: FraudRules,
+	drift: {
+		thresholds?: BillingDriftThresholds | null;
+		thresholdSpecs?: BillingDriftThresholdSpecs | null;
+		thresholdErrors?: BillingDriftThresholdErrors;
+	} = {}
+): string {
 	return normalize(render(FraudRulesPanel, {
 		props: {
 			rules: r,
 			personalEmailDomainsText: r.personal_email_domains.join('\n'),
+			...drift,
 			readOnly: false,
 			saving: false,
 			onsave: () => {},
@@ -131,5 +144,82 @@ describe('FraudRulesPanel — vendor billing drift', () => {
 		const block = /DEFAULT_FRAUD_RULES[^=]*=\s*\{([\s\S]*?)\n\}/.exec(py!);
 		expect(block, 'DEFAULT_FRAUD_RULES not found — did it move?').not.toBeNull();
 		for (const key of BILLING_DRIFT_KEYS) expect(block![1]).toContain(`"${key}"`);
+	});
+});
+
+/** The specs as `GET /api/organization/billing-drift-thresholds/defaults` serves them. */
+const SPECS: BillingDriftThresholdSpecs = {
+	new_charge_min_prior_invoices: { default: 3, min: 0, min_inclusive: true, max: 100 },
+	charge_match_similarity: { default: 0.85, min: 0, min_inclusive: false, max: 1 },
+	fee_increase_tolerance_pct: { default: 5, min: 0, min_inclusive: true, max: 1000 }
+};
+
+describe('FraudRulesPanel — billing-drift thresholds (decisions §798)', () => {
+	beforeAll(() => ensureSlices('settings'));
+
+	const values: BillingDriftThresholds = {
+		new_charge_min_prior_invoices: 6,
+		charge_match_similarity: 0.9,
+		fee_increase_tolerance_pct: 7.5
+	};
+
+	function field(body: string, key: string): string {
+		const f = body.match(
+			new RegExp(`<label data-testid="drift-threshold-${key}">[\\s\\S]*?</label>`)
+		);
+		expect(f, `no threshold field ${key}`).not.toBeNull();
+		return f![0];
+	}
+
+	it('is absent until the thresholds and their defaults have loaded', () => {
+		const body = html(rules());
+		expect(body).not.toContain('drift-threshold-');
+	});
+
+	it('shows each threshold with its value, range and default', () => {
+		const body = html(rules(), { thresholds: values, thresholdSpecs: SPECS });
+		const count = field(body, 'new_charge_min_prior_invoices');
+		expect(count).toContain('Earlier invoices needed before a line reads as new');
+		expect(count).toMatch(/value="6"/);
+		expect(count).toMatch(/step="1"/);
+		expect(count).toContain('Default: 3');
+		const ratio = field(body, 'charge_match_similarity');
+		expect(ratio).toMatch(/value="0.9"/);
+		expect(ratio).toMatch(/max="1"/);
+		expect(ratio).toContain('Default: 0.85');
+		const pct = field(body, 'fee_increase_tolerance_pct');
+		expect(pct).toContain('(%)');
+		expect(pct).toMatch(/value="7.5"/);
+		expect(pct).toContain('Default: 5');
+	});
+
+	it('disables a threshold while every check that reads it is off', () => {
+		const off = html(rules({ new_charge_line_enabled: false }), {
+			thresholds: values,
+			thresholdSpecs: SPECS
+		});
+		expect(field(off, 'new_charge_min_prior_invoices')).toMatch(/\sdisabled/);
+		// the match ratio is still read by the fee-increase check
+		expect(field(off, 'charge_match_similarity')).not.toMatch(/\sdisabled/);
+		const bothOff = html(rules({ new_charge_line_enabled: false, fee_increase_enabled: false }), {
+			thresholds: values,
+			thresholdSpecs: SPECS
+		});
+		expect(field(bothOff, 'charge_match_similarity')).toMatch(/\sdisabled/);
+		expect(field(bothOff, 'fee_increase_tolerance_pct')).toMatch(/\sdisabled/);
+	});
+
+	it('marks a refused field and says why', () => {
+		const body = html(rules(), {
+			thresholds: { ...values, charge_match_similarity: 1.5 },
+			thresholdSpecs: SPECS,
+			thresholdErrors: { charge_match_similarity: 'Enter a number above 0, up to 1.' }
+		});
+		const ratio = field(body, 'charge_match_similarity');
+		expect(ratio).toMatch(/aria-invalid="true"/);
+		expect(ratio).toContain('role="alert"');
+		expect(ratio).toContain('Enter a number above 0, up to 1.');
+		expect(ratio).toMatch(/aria-describedby="[^"]*drift-threshold-charge_match_similarity-error/);
+		expect(field(body, 'fee_increase_tolerance_pct')).not.toContain('aria-invalid');
 	});
 });

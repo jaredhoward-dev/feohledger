@@ -36,7 +36,7 @@ import {
  * a person picks a company on Intuit's consent screen: `connectSandbox` appends
  * `fake_company=sandbox` to the authorize URL the backend hands out. Its realm,
  * tokens and data are its own, so quickbooks-online.spec.ts (the default
- * company) never sees them; its state survives the fake's global /__reset and
+ * company) never sees them; its state survives the fake's /__reset and
  * is cleared by /qbo/_admin/sandbox/reset before each test here.
  *
  * The backend's in-process replay of the same fixture is

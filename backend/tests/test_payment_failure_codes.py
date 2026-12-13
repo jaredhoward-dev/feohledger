@@ -41,6 +41,7 @@ from app.services.payment_failure_codes import PAYMENT_FAILURE_CODES, payment_fa
         ("increase_not_configured", "not_configured"),
         ("card_issuance_failed", "card"),
         ("card_limit_exceeds_payment", "card"),
+        ("card_linked_to_other_payment", "card"),
         ("adapter_error:TimeoutError", "card"),
         ("column_no_counterparty", "payee_details_missing"),
         ("increase_no_external_account", "payee_details_missing"),

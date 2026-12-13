@@ -267,6 +267,7 @@ def notify_old_vendor_email_of_change_request(
     org_settings: dict | None,
     locale: str | None,
     requested_by_staff: bool = False,
+    base_url: str | None = None,
 ) -> None:
     """Tell the vendor's CURRENT contact address that a change to it was asked
     for: by a supplier-portal login (decisions §639) or, with
@@ -292,7 +293,14 @@ def notify_old_vendor_email_of_change_request(
     from app.services.branding import get_brand_context
     from app.services.email_adapters.email_catalogue import translate
     from app.services.email_adapters.layout import email_note, email_paragraph
+    from app.services.email_text import as_email_name, workspace_label_for_email
 
+    # The customer's name, through the shared filter whoever the caller was,
+    # with the workspace's address beside it when the caller knows it: the
+    # address's owner is outside that workspace (decisions §809).
+    org_name = workspace_label_for_email(
+        as_email_name(org_name, fallback="your customer"), base_url
+    )
     subject = translate("vendor_email_change.subject", locale, org=org_name)
     # The portal wording says someone signed in to the supplier's account,
     # which is untrue of a change an employee keyed; each requester gets its own.
@@ -525,6 +533,7 @@ async def notify_vendor_of_change_request_outcome(
 
     from app.services.branding import get_brand_context
     from app.services.email_adapters.layout import email_note, email_paragraph
+    from app.services.email_text import org_name_for_email, workspace_label_for_email
     from app.utils.tenant_urls import tenant_base_url
 
     vendor_id = req.vendor_id
@@ -534,9 +543,11 @@ async def notify_vendor_of_change_request_outcome(
     # control note and never leaves the AP app.
     note = (getattr(req, "supplier_message", None) or "").strip() or None
     org_settings = org.settings or {}
-    org_name = (org_settings.get("company") or {}).get("name") or org.name
     brand = get_brand_context(org_settings)
     base = tenant_base_url(org.slug, org_settings)
+    # Filtered, with the workspace's address beside it: the supplier is
+    # outside that workspace (decisions §809).
+    org_name = workspace_label_for_email(org_name_for_email(org), base)
     link = f"{base}/portal/company" if base else None
 
     # Read inside the caller's transaction; only the sends wait for its commit.

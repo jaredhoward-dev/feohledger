@@ -133,11 +133,7 @@ PINNED: dict[str, dict[str, tuple[int, str, str]]] = {
         "members_query": (1, MEMBERS, "the roster query itself"),
     },
     "app/services/notification_dispatch.py": {
-        "_load_recipients": (
-            2,
-            MEMBERS,
-            "members_query when a workspace is given, as every production caller does",
-        ),
+        "_load_recipients": (1, MEMBERS, "members_query of the event's workspace, always"),
         "resolve_role_user_ids": (1, MEMBERS, "role holders of one workspace"),
     },
     "app/services/onboarding.py": {

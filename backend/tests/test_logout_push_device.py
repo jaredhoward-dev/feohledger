@@ -35,6 +35,18 @@ pytestmark = pytest.mark.asyncio
 PHONE = {"token": "fid-this-phone", "platform": "ios"}
 
 
+@pytest.fixture(autouse=True)
+def _ended_sessions_are_not_live(dispatch, monkeypatch):
+    """The dispatcher's session check, as far as a sign-out moves it: every
+    ending blocklists the JTI (decisions §807). Patched after `dispatch`,
+    whose stand-in treats every stamped session as live."""
+
+    async def _live(_user_id, jti, _device_policy=None):
+        return bool(jti) and not await is_token_blocked(jti)
+
+    monkeypatch.setattr("app.services.session_management.session_is_live", _live)
+
+
 @pytest.fixture
 def signed_in_to_b(realdb, bookkeeper, session_redis, dispatch):
     """``(client, jti)``: the bookkeeper's session in workspace `b`, the
@@ -70,7 +82,7 @@ async def test_signing_out_stops_that_workspaces_pushes_to_the_phone(
     async with client as c:
         await _register(c)
         # The person's tablet is registered in their other workspace.
-        await _store(realdb, membership_a, {"ios": {"token": "fid-tablet"}})
+        await _store(realdb, membership_a, {"ios": {"token": "fid-tablet", "jti": "tablet"}})
         assert (await dispatch("b", user_id))[2] == ["fid-this-phone"]
 
         r = await c.post("/api/auth/logout", json={"device": PHONE})
@@ -106,14 +118,21 @@ async def test_another_phone_registered_since_keeps_its_registration(
     realdb, bookkeeper, signed_in_to_b, dispatch
 ):
     """Two phones on one platform in one workspace: the membership holds the
-    one that registered last. The first phone signing out names its own id,
-    which is no longer the one stored, so the second phone is still pushed."""
-    user_id, _a, _b = bookkeeper
+    one that registered last, under its own session. The first phone signing
+    out names its own id, which is no longer the one stored, and its session
+    is not the one that registered it, so the second phone is still pushed."""
+    user_id, _a, membership_b = bookkeeper
     client, jti = signed_in_to_b
+    first_auth = client.headers["Authorization"]
+    other_token, _other_jti = create_access_token_with_jti(
+        user_id, realdb.info("b").org_id, membership_id=membership_b
+    )
     async with client as c:
         await _register(c)
+        # The second phone registers under its own session.
+        c.headers["Authorization"] = f"Bearer {other_token}"
         await _register(c, {"token": "fid-other-phone", "platform": "ios"})
-
+        c.headers["Authorization"] = first_auth
         r = await c.post("/api/auth/logout", json={"device": PHONE})
         assert r.status_code == 204, r.text
 
@@ -121,9 +140,12 @@ async def test_another_phone_registered_since_keeps_its_registration(
     assert (await dispatch("b", user_id))[2] == ["fid-other-phone"]
 
 
-async def test_a_platform_alone_unregisters_nothing(realdb, bookkeeper, signed_in_to_b, dispatch):
-    """Without the device id the server cannot tell this phone from another,
-    so it removes nothing rather than guess."""
+async def test_a_platform_alone_still_takes_the_sessions_own_device(
+    realdb, bookkeeper, signed_in_to_b, dispatch
+):
+    """A bare platform names no device, so the sign-out removes nothing from
+    the row; the registration records its session, and the dispatcher drops
+    it instead of sending once that session has ended (decisions §807)."""
     user_id, _a, _b = bookkeeper
     client, jti = signed_in_to_b
     async with client as c:
@@ -132,7 +154,7 @@ async def test_a_platform_alone_unregisters_nothing(realdb, bookkeeper, signed_i
         assert r.status_code == 204, r.text
 
     assert await is_token_blocked(jti)
-    assert (await dispatch("b", user_id))[2] == ["fid-this-phone"]
+    assert (await dispatch("b", user_id))[2] == []
 
 
 @pytest.mark.parametrize(
@@ -154,7 +176,9 @@ async def test_nothing_in_the_body_stops_the_sign_out(
 ):
     """The web app sends `{}` and older clients send nothing. A body this
     route cannot read is a sign-out that names no device: the session ends
-    all the same, and no registration is touched."""
+    all the same, and the workspace stops pushing to the phone because the
+    registration's session has ended (decisions §807), not because the
+    sign-out touched it."""
     user_id, _a, _b = bookkeeper
     client, jti = signed_in_to_b
     async with client as c:
@@ -163,7 +187,7 @@ async def test_nothing_in_the_body_stops_the_sign_out(
         assert r.status_code == 204, r.text
 
     assert await is_token_blocked(jti)
-    assert (await dispatch("b", user_id))[2] == ["fid-this-phone"]
+    assert (await dispatch("b", user_id))[2] == []
 
 
 async def test_a_failure_to_unregister_does_not_stop_the_sign_out(

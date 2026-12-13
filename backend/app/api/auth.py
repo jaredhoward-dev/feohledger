@@ -89,6 +89,7 @@ from app.services.audit_dispatch import dispatch_auth_audit, queue_auth_audit
 from app.services.billing.entitlements import get_entitlements, has_entitlement
 from app.services.billing.plan_catalog import ALL_FEATURES
 from app.services.credential_upgrade import upgrade_password_hash
+from app.services.device_session_policy import device_session_policy
 from app.services.email_adapters import (
     EmailMessage,
     get_email_adapter,
@@ -117,7 +118,9 @@ from app.services.rate_limit import (
 from app.services.session_management import (
     SessionInfo,
     SessionRecordBusy,
+    absolute_session_seconds,
     describe_user_agent,
+    device_policy_deadline,
     device_token,
     end_session,
     is_own_proof_method,
@@ -1116,6 +1119,7 @@ async def login(
 
     token, issued_device_token = await _start_session(
         request,
+        db,
         user,
         membership,
         method="password",
@@ -1137,6 +1141,7 @@ async def login(
 
 async def _start_session(
     request: Request,
+    db: AsyncSession,
     user: User,
     membership,
     *,
@@ -1149,11 +1154,32 @@ async def _start_session(
     ``device_session`` is the phone app's ask for a device session
     (decisions §796). It is granted only to a sign-in the account's own
     password established (`is_own_proof_method`): an identity provider's
-    session must come back to the IdP within its own limit.
+    session must come back to the IdP within its own limit. And only where
+    the workspace signed in to allows device sessions, held to its limits
+    when it has shortened them (`settings.security.device_sessions`,
+    decisions §818); turned off, the phone gets an ordinary session and no
+    credential, which the app reads as "sign in again next time".
     """
     device = device_session and is_own_proof_method(method)
+    policy = None
+    device_deadline = None
+    if device:
+        org = await _load_user_org(db, membership.organization_id)
+        policy = device_session_policy(org.settings if org is not None else None)
+        if org is None or not policy.enabled:
+            device = False
+            policy = None
+        else:
+            device_deadline = int(time.time()) + max(
+                min(absolute_session_seconds(method, device=True), policy.absolute_seconds),
+                int(settings.access_token_expire_minutes * 60),
+            )
     token, jti = create_access_token_with_jti(
-        user.id, membership.organization_id, membership_id=membership.id, device=device
+        user.id,
+        membership.organization_id,
+        membership_id=membership.id,
+        device=device,
+        session_expires_at=device_deadline,
     )
     secret = new_device_secret()[0] if device else None
     await register_session(
@@ -1165,6 +1191,8 @@ async def _start_session(
         organization_id=membership.organization_id,
         membership_id=membership.id,
         device_secret=secret,
+        device_session_expires_at=device_deadline,
+        device_idle_limit=policy.idle_seconds if policy is not None else None,
     )
     return token, (device_token(user.id, jti, secret) if secret is not None else None)
 
@@ -1632,6 +1660,7 @@ async def verify_mfa(
 
     token, issued_device_token = await _start_session(
         request,
+        db,
         user,
         membership,
         method=f"password+mfa:{body.method}",
@@ -2944,13 +2973,18 @@ async def _unregister_signed_out_device(payload: dict, device) -> None:
     """Remove ``device`` from the membership this session acted through, if it
     is still the registration stored there.
 
+    Nothing else is removed here, and a sign-out that names no device reads
+    no database at all. The registration records the session that made it,
+    and the dispatcher drops an ended session's entry instead of sending to
+    it (decisions §807), so a sign-out with no body already stops that
+    workspace's pushes. This removal is for the named device only: it takes
+    the id off the row now rather than at the member's next notice.
+
     Which membership is the token's own claim (`mid`), never anything the
     request says, so a sign-out reaches only the workspace it signs out of.
-    Compare-and-swap on the device id (`drop_stale_device_token`): a
-    membership stores one device per platform and does not record which
-    session registered it, so the id is the only thing that tells this phone
-    from another phone of the same person that registered since. The other
-    phone's registration is a different id and is left alone.
+    Compare-and-swap on the device id (`drop_stale_device_token`), so
+    another phone of the same person that registered since keeps its
+    registration.
 
     Only a session's own access token counts. A second-factor challenge
     carries `mid` too and is issued on the password alone, before the sign-in
@@ -3035,6 +3069,36 @@ async def _renewal_refusal(db: AsyncSession, user: User, method: str | None) -> 
     if method == "password" and await _password_alone_no_longer_signs_in(db, user):
         return "second_factor_required"
     return None
+
+
+async def _device_policy_refusal(
+    db: AsyncSession, user: User, *, issued_at: float, last_used_at: float, deadline: int
+) -> tuple[str | None, int, int | None]:
+    """Judge a device session by its workspace's device-session policy in
+    force NOW (`settings.security.device_sessions`, decisions §818):
+    ``(refusal reason or None, absolute deadline, idle limit in seconds)``.
+
+    Off: refused `device_sessions_off`. A shorter limit already passed,
+    measured from sign-in (absolute) or from the latest use (idle): refused
+    `device_session_expired`. So a workspace that turns device sessions off
+    or shortens them reaches the ones already open at their next trade or
+    renewal. Otherwise the deadline is ``deadline`` capped at sign-in + the
+    workspace's absolute limit, and the idle limit is the workspace's (the
+    caller records the next idle deadline with it). A workspace that cannot
+    be loaded refuses, as it does for every other renewal rule.
+    """
+    org = await _load_user_org(db, user.workspace_id)
+    if org is None:
+        return "device_sessions_off", deadline, None
+    policy = device_session_policy(org.settings)
+    ends = device_policy_deadline(issued_at, last_used_at, policy)
+    if not policy.enabled or ends is None:
+        return "device_sessions_off", deadline, None
+    if int(time.time()) >= ends:
+        return "device_session_expired", deadline, None
+    floor = int(settings.access_token_expire_minutes * 60)
+    capped = min(deadline, int(issued_at) + max(policy.absolute_seconds, floor))
+    return None, capped, policy.idle_seconds
 
 
 async def _password_alone_no_longer_signs_in(db: AsyncSession, user: User) -> bool:
@@ -3181,9 +3245,19 @@ async def renew_session(
     refusal = await _renewal_refusal(db, user, session.method)
     if refusal is not None:
         await _refuse_renewal(request, user, refusal)
-    expires_at = min(
-        now + int(settings.access_token_expire_minutes * 60), session.session_expires_at
-    )
+    session_expires_at = session.session_expires_at
+    idle_limit = None
+    if session.device:
+        refusal, session_expires_at, idle_limit = await _device_policy_refusal(
+            db,
+            user,
+            issued_at=session.issued_at,
+            last_used_at=session.last_used_at,
+            deadline=session_expires_at,
+        )
+        if refusal is not None:
+            await _refuse_renewal(request, user, refusal)
+    expires_at = min(now + int(settings.access_token_expire_minutes * 60), session_expires_at)
     # Recorded BEFORE the token is handed out, and only while the session is
     # still tracked: a revocation that won the race leaves nothing to renew.
     ip = _client_ip(request)
@@ -3193,9 +3267,10 @@ async def renew_session(
                 user.id,
                 jti,
                 expires_at=expires_at,
-                session_expires_at=session.session_expires_at,
+                session_expires_at=session_expires_at,
                 ip=ip,
                 user_agent=user_agent,
+                device_idle_limit=idle_limit,
             )
     except SessionRecordBusy:
         raise _session_busy() from None
@@ -3216,13 +3291,13 @@ async def renew_session(
         user.workspace_id,
         membership_id=user.membership.id,
         jti=jti,
-        session_expires_at=session.session_expires_at,
+        session_expires_at=session_expires_at,
         issued_at=now,
     )
     return SessionRenewResponse(
         access_token=token,
         expires_at=datetime.fromtimestamp(expires_at, tz=UTC),
-        session_expires_at=datetime.fromtimestamp(session.session_expires_at, tz=UTC),
+        session_expires_at=datetime.fromtimestamp(session_expires_at, tz=UTC),
     )
 
 
@@ -3342,22 +3417,30 @@ async def _trade_locked(
     refusal = await _renewal_refusal(db, user, session.method)
     if refusal is not None:
         await _refuse_renewal(request, user, refusal)
+    refusal, session_expires_at, idle_limit = await _device_policy_refusal(
+        db,
+        user,
+        issued_at=session.issued_at,
+        last_used_at=session.last_used_at,
+        deadline=session.session_expires_at,
+    )
+    if refusal is not None:
+        await _refuse_renewal(request, user, refusal)
 
     now = int(time.time())
-    expires_at = min(
-        now + int(settings.access_token_expire_minutes * 60), session.session_expires_at
-    )
+    expires_at = min(now + int(settings.access_token_expire_minutes * 60), session_expires_at)
     rotated, _ = new_device_secret()
     ip = _client_ip(request)
     if not await record_renewal(
         user_id,
         jti,
         expires_at=expires_at,
-        session_expires_at=session.session_expires_at,
+        session_expires_at=session_expires_at,
         ip=ip,
         user_agent=user_agent,
         rotated_secret=rotated,
         retry=session.retry,
+        device_idle_limit=idle_limit,
     ):
         raise _session_ended()
     await dispatch_auth_audit(
@@ -3372,14 +3455,14 @@ async def _trade_locked(
         user.workspace_id,
         membership_id=membership.id,
         jti=jti,
-        session_expires_at=session.session_expires_at,
+        session_expires_at=session_expires_at,
         issued_at=now,
     )
     return DeviceSessionResponse(
         access_token=token,
         device_token=device_token(user_id, jti, rotated),
         expires_at=datetime.fromtimestamp(expires_at, tz=UTC),
-        session_expires_at=datetime.fromtimestamp(session.session_expires_at, tz=UTC),
+        session_expires_at=datetime.fromtimestamp(session_expires_at, tz=UTC),
     )
 
 

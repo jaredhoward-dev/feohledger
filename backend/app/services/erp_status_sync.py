@@ -66,7 +66,7 @@ from sqlalchemy import func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from app.config import settings
-from app.database import control_session_factory, get_tenant_engine
+from app.database import control_session_factory, get_tenant_engine, in_dispatch_scope
 from app.models.exception import Exception as APException
 from app.models.invoice import Invoice, InvoiceStatus
 from app.models.invoice_status import PAYABLE_STATUSES
@@ -74,6 +74,7 @@ from app.models.organization import Organization
 from app.models.payment import Payment
 from app.models.workflow import WorkflowInstance
 from app.services import config_suspension
+from app.services.card_locks import lock_payments_then_invoices
 from app.services.erp_adapters.base import (
     ErpAdapter,
     ErpBillReport,
@@ -87,7 +88,8 @@ from app.services.invoice_warning_catalog import (
     exception_finding,
 )
 from app.services.payment_methods import RailPart, rail_breakdown_json, rail_parts_from_json
-from app.services.workflow_engine import get_invoice_for_update, transition_invoice
+from app.services.post_commit import uncommitted_work
+from app.services.workflow_engine import transition_invoice
 from app.utils.dates import utc_today
 
 logger = logging.getLogger(__name__)
@@ -418,8 +420,18 @@ async def _keep_erp_paid_report(
 
     if blocking:
         row = blocking[0]
-        row.erp_report = _merged_report(row.erp_report, erp_report, keep_refusal=not new_blocking)
-        if new_blocking:
+        # A row held only for the post-commit bill read (§816) says why it is
+        # held, not why a record was refused: whatever the record now refuses
+        # replaces its reason and sentence. It stays blocking.
+        held = _held_for_read(row)
+        # The unconfirmed-figure hold blocks too, but says nothing about paying
+        # twice: refreshed into an older double-pay row, that row keeps its
+        # own refusal and sentence, the reason a person must decide (§816).
+        double_pay = new_blocking and erp_report.get("refusal_code") != ERP_PAID_AMOUNT_UNCONFIRMED
+        row.erp_report = _merged_report(
+            row.erp_report, erp_report, keep_refusal=not double_pay and not held
+        )
+        if double_pay or held:
             _set_finding(row, finding)
         await _supersede(db, invoice, others)
         return False
@@ -514,6 +526,7 @@ async def record_erp_reported_payment(
     amount: Decimal | None = None,
     amount_currency: str | None = None,
     payment_parts: Sequence[RailPart] = (),
+    answering: frozenset[uuid.UUID] = frozenset(),
 ) -> bool:
     """Book the ERP's `Paid` as a payment made outside FeohLedger.
 
@@ -547,6 +560,11 @@ async def record_erp_reported_payment(
     the 1099 splits by it, only when the parts sum exactly to what is booked
     (decisions §396). A refused record keeps it beside the amount, so the
     re-attempt and the one-click book the same split.
+
+    ``answering`` names the kept row this record answers, so it does not refuse
+    it on the blocking-exception gate: only the post-commit figure read
+    (:func:`record_held_unstated_figure`), whose row the re-attempt held
+    payment-blocking while the bill was read (§816).
     """
     from app.services.external_payment import (
         ExternalPaymentRefused,
@@ -595,6 +613,7 @@ async def record_erp_reported_payment(
             amount=amount,
             amount_currency=amount_currency,
             rail_parts=payment_parts,
+            answering_exception_ids=answering,
         )
     except ExternalPaymentRefused as exc:
         # When FeohLedger itself still has a claim on paying this invoice — a
@@ -806,11 +825,21 @@ async def retry_erp_reported_payments(
 
     A row that states no cash figure, from an ERP whose bills read back (a
     QuickBooks row kept before §393), is never recorded at FeohLedger's own
-    figure: the bill is read again under the invoice lock
-    (:func:`read_back_unstated_figure`), the figure it states now goes through
-    the record's amount and currency checks, and a read that confirms none
-    re-raises the row as payment-blocking for a person
-    (:func:`hold_unconfirmed_erp_payment`).
+    figure: the bill is read again (:func:`read_back_unstated_figure`), the
+    figure it states now goes through the record's amount and currency checks,
+    and a read that confirms none re-raises the row as payment-blocking for a
+    person (:func:`hold_unconfirmed_erp_payment`). The read never runs in
+    this transaction (§816): every caller that clears a blocker (the resolve
+    routes, the agent coordinator, the PO-match refresh's auto-close) reaches
+    here holding the invoice and the exception row, and an ERP round trip
+    under those held every void, dispatch and card webhook on the invoice for
+    the ERP's whole latency. So such a row is held payment-blocking HERE (no
+    run may pay a bill the ERP reports paid while it is read), marked
+    :data:`FIGURE_READ_PENDING`, and the read is queued to run after the
+    decision commits (:func:`record_held_unstated_figure`), holding nothing;
+    that job then locks payments, invoice and row and books the figure only
+    if the row and the bill it names are exactly what was read back. A
+    decision that rolls back drops the job with the hold.
 
     Same transaction as the decision that triggered it; never commits.
     Idempotent: nothing is live once it succeeds. Returns whether a payment
@@ -833,6 +862,7 @@ async def retry_erp_reported_payments(
         return False
     if org is None:
         return False
+    read_queued = False
     # In a SAVEPOINT: this is a follow-on to the decision that triggered it. A
     # failure of ours here (a lock timeout, a bug) must not undo a person's
     # clearing of a duplicate or fraud flag. It rolls back only this attempt —
@@ -840,14 +870,22 @@ async def retry_erp_reported_payments(
     # failure: `record_erp_reported_payment` turns it into the refreshed row.
     try:
         async with db.begin_nested():
-            invoice = (
-                await db.execute(
-                    select(Invoice)
-                    .where(Invoice.id == invoice_id)
-                    .with_for_update()
-                    .execution_options(populate_existing=True)
-                )
-            ).scalar_one_or_none()
+            # Its live payments first, then the invoice: the order the void,
+            # dispatch and card webhook take (§800, §803), since the record
+            # below locks those payments. NOWAIT on the payments: a PO-match
+            # refresh's auto-close (`invoice_warnings._close_cleared_po_exceptions`)
+            # reaches here holding the invoice it locked itself, and waiting on
+            # a payment then would be the cycle. A payment another transaction
+            # holds fails this attempt at once (`LockWaitTimeout`, caught below:
+            # the kept row is marked for the one-click record), never the void.
+            locked = await lock_payments_then_invoices(
+                db,
+                select(Invoice).where(Invoice.id == invoice_id),
+                [invoice_id],
+                live_only=True,
+                payments_nowait=True,
+            )
+            invoice = locked[0] if locked else None
             if invoice is None or invoice.status not in ERP_PAID_RECORDABLE:
                 # Paid some other way, voided back, or not posted yet: no longer
                 # the question the row asked, so a person reads it as it stands.
@@ -856,7 +894,8 @@ async def retry_erp_reported_payments(
             # writer takes before touching these rows, and re-read rather than
             # served from the identity map — so a withdrawal the sweep committed
             # while this transaction waited is seen, and never recorded.
-            fresh = _candidates(await live_erp_paid_reports(db, [invoice_id], fresh=True))
+            live = await live_erp_paid_reports(db, [invoice_id], fresh=True)
+            fresh = _candidates(live)
             if not fresh:
                 return False
             facts = fresh[0].erp_report or {}
@@ -867,17 +906,23 @@ async def retry_erp_reported_payments(
                 return False
             currency = facts.get("amount_currency")
             parts = rail_parts_from_json(facts.get("payment_parts")) if amount is not None else ()
-            if amount is None:
+            if amount is None and _figure_read_back(facts):
                 # No figure stated (a QuickBooks row kept before §393): never
-                # booked at FeohLedger's own figure. The bill is read again
-                # under this lock, and a figure it cannot confirm goes to a
-                # person, blocking.
-                figure = await read_back_unstated_figure(db, invoice=invoice, org=org, facts=facts)
-                if figure.needed:
-                    if figure.amount is None:
-                        await hold_unconfirmed_erp_payment(db, invoice, org=org, facts=facts)
-                        return False
-                    amount, currency, parts = figure.amount, figure.currency, figure.parts
+                # booked at FeohLedger's own figure, and the bill is never
+                # read here, under the caller's locks (§816). Held blocking
+                # in this transaction; read and recorded after it commits.
+                # Marked for the job only when the hold opens a row of its
+                # own: one live row per invoice (`_keep_erp_paid_report`), so
+                # a live blocking row here, which the hold would refresh in
+                # place, is a person's (a double-pay refusal) and stays so.
+                # Under a dispatcher's `dispatch_engine_scope` (the PO-match
+                # refresh runs in extraction's) the job waits for the scope's
+                # exit (`_queue_held_figure_read`).
+                read_queued = len(live) == len(fresh)
+                await hold_unconfirmed_erp_payment(
+                    db, invoice, org=org, facts=facts, read_pending=read_queued
+                )
+                return False
             return await record_erp_reported_payment(
                 db,
                 invoice,
@@ -899,6 +944,288 @@ async def retry_erp_reported_payments(
         )
         await _mark_retry_failed(db, invoice_id)
         return False
+    finally:
+        if read_queued:
+            # After the savepoint released: queued on the decision's session,
+            # so it runs once that commits, and is dropped if it rolls back.
+            _queue_held_figure_read(db, org=org, invoice_id=invoice_id)
+
+
+@dataclass(frozen=True)
+class _ReadAhead:
+    """A kept row's figure, read from its bill before the re-attempt locks,
+    and exactly what it was read for (§813)."""
+
+    row_id: uuid.UUID
+    facts: dict
+    bill: tuple[str | None, str | None]
+    figure: ReadBackFigure
+
+    def still_holds(self, row: APException, bill: tuple[str | None, str | None]) -> bool:
+        """The row under the lock is the one read for, with the same facts,
+        and the invoice still names the same bill in the same company."""
+        return row.id == self.row_id and (row.erp_report or {}) == self.facts and bill == self.bill
+
+
+async def _posted_bill(db: AsyncSession, invoice_id: uuid.UUID) -> tuple[str | None, str | None]:
+    """The bill and company the invoice was posted to, read from the
+    database (a column read, never the identity map's copy)."""
+    state = (
+        await db.execute(
+            select(WorkflowInstance.state_data).where(WorkflowInstance.invoice_id == invoice_id)
+        )
+    ).scalar_one_or_none() or {}
+    return (state.get("erp_reference"), state.get("erp_realm"))
+
+
+async def read_kept_figure_ahead(
+    db: AsyncSession, row: APException, *, org: Organization
+) -> _ReadAhead | None:
+    """The queue's one-click record: read back the figure of a kept row that
+    states none BEFORE the route locks anything (§816), and what it was read
+    for; None when the row states a figure or names no invoice. Unlocked:
+    the route re-checks under its locks (:meth:`_ReadAhead.still_holds`).
+
+    The read ENDS the caller's transaction (:func:`read_back_unstated_figure`),
+    so a caller that has written anything is refused before the first query
+    (:func:`_refuse_uncommitted_work`), and every read runs with autoflush off.
+    """
+    _refuse_uncommitted_work(db)
+    facts = dict(row.erp_report or {})
+    if row.invoice_id is None or facts.get("amount"):
+        return None
+    with db.no_autoflush:
+        invoice = await db.get(Invoice, row.invoice_id)
+        if invoice is None:
+            return None
+        bill = await _posted_bill(db, row.invoice_id)
+        figure = await read_back_unstated_figure(db, invoice=invoice, org=org, facts=facts)
+    return _ReadAhead(row_id=row.id, facts=facts, bill=bill, figure=figure)
+
+
+async def posted_bill(db: AsyncSession, invoice_id: uuid.UUID) -> tuple[str | None, str | None]:
+    """:func:`_posted_bill`, for the one-click's re-check under its locks."""
+    return await _posted_bill(db, invoice_id)
+
+
+def _figure_read_back(facts: dict) -> bool:
+    """Does a kept row with no stated figure take its figure from the bill?
+    True for the ERPs whose bills read back (QuickBooks, Xero); the rest
+    record what is owed here, as their first report did. A local check, no
+    round trip: :func:`read_back_unstated_figure` decides the rest after."""
+    from app.services.erp_adapters.dispatcher import status_sync_adapter_keys
+
+    return str(facts.get("erp_type") or "") in status_sync_adapter_keys()
+
+
+def _queue_held_figure_read(db: AsyncSession, *, org: Organization, invoice_id: uuid.UUID) -> None:
+    """Queue :func:`record_held_unstated_figure` to run once ``db`` commits.
+
+    Under a dispatcher's ``dispatch_engine_scope`` post-commit work runs
+    inline while the committing session still holds the scope's one
+    connection, so the job's own session would wait out the pool timeout
+    (the case ``erp_send.schedule_auto_send`` refuses). There the commit
+    hands the job to the scope's exit instead
+    (``database.defer_to_dispatch_scope_exit``), when the dispatcher's
+    session has closed: still after the commit, still holding no lock, and
+    still dropped with a decision that rolls back.
+    """
+    from app.database import defer_to_dispatch_scope_exit
+    from app.services.post_commit import enqueue_post_commit
+
+    org_id = org.id
+
+    async def _job() -> None:
+        await record_held_unstated_figure(organization_id=org_id, invoice_id=invoice_id)
+
+    if not in_dispatch_scope():
+        enqueue_post_commit(db, _job, name="erp-paid-figure-read")
+        return
+
+    async def _defer() -> None:
+        # Only ever from a post-commit job, as here: queued directly inside
+        # the transaction, the job would still run at the scope's exit after
+        # that transaction rolled back.
+        if not defer_to_dispatch_scope_exit(_job):
+            # The scope ended before the commit (never, for a dispatcher's
+            # own session): the hold stays for the one-click record.
+            logger.warning("ERP-reported payment figure read not queued: invoice=%s", invoice_id)
+
+    enqueue_post_commit(db, _defer, name="erp-paid-figure-read-deferred")
+
+
+async def _read_held_figure_ahead(
+    db: AsyncSession, *, invoice_id: uuid.UUID, org: Organization
+) -> _ReadAhead | None:
+    """Read back the figure of the invoice's row held for this read
+    (:data:`FIGURE_READ_PENDING`), with no lock taken; None when no such row
+    is live or the invoice is no longer recordable. The caller re-checks
+    under its locks (:meth:`_ReadAhead.still_holds`). Like
+    :func:`read_kept_figure_ahead`, refuses a session that has written and
+    reads with autoflush off: the read ends the transaction."""
+    _refuse_uncommitted_work(db)
+    with db.no_autoflush:
+        rows = [
+            row
+            for row in await live_erp_paid_reports(db, [invoice_id], fresh=True)
+            if _held_for_read(row)
+        ]
+        if not rows:
+            return None
+        facts = dict(rows[0].erp_report or {})
+        invoice = await db.get(Invoice, invoice_id, populate_existing=True)
+        if invoice is None or invoice.status not in ERP_PAID_RECORDABLE:
+            return None
+        bill = await _posted_bill(db, invoice_id)
+        figure = await read_back_unstated_figure(db, invoice=invoice, org=org, facts=facts)
+    return _ReadAhead(row_id=rows[0].id, facts=facts, bill=bill, figure=figure)
+
+
+def _held_for_read(row: APException) -> bool:
+    """A blocking row the re-attempt held for the post-commit read (§816):
+    the mark, an unconfirmed refusal, and still no figure stated."""
+    report = row.erp_report or {}
+    return (
+        bool(report.get(FIGURE_READ_PENDING))
+        and report.get("refusal_code") == ERP_PAID_AMOUNT_UNCONFIRMED
+        and not report.get("amount")
+    )
+
+
+async def record_held_unstated_figure(*, organization_id: uuid.UUID, invoice_id: uuid.UUID) -> bool:
+    """Read the bill of a row the re-attempt held for it, then record (§816).
+
+    Runs after the decision that cleared the blocker commits, in its own
+    session, so the ERP round trip is charged to no lock at all: the read
+    first, in a transaction that takes none and is ended before any is
+    taken. Then the invoice's live payments, the invoice (payment before
+    invoice, §803) and the row are locked, the row and the invoice's bill
+    re-read from the database with no autoflush, and the figure is recorded
+    only if :meth:`_ReadAhead.still_holds`: the same row, byte-equal facts,
+    the same bill and company. The record answers the held row, so its own
+    hold does not refuse it; every other gate runs.
+
+    Anything else leaves the row blocking for a person: the row moved or
+    another took its place, the invoice was re-posted or is no longer
+    recordable, the bill confirms no figure, the read failed. That is the
+    hold's own sentence, pointing at the one-click record, which reads the
+    bill again: fail closed, never a figure read for another state. A record
+    the gates refuse replaces that reason with its own (still blocking). The
+    mark is dropped wherever the job reaches the row under its lock; an exit
+    before that (no org, no held row, the record raising) leaves it, which is
+    harmless: only this job reads it, and only a new hold queues the job.
+    Commits. Returns whether a payment was recorded.
+    """
+    try:
+        async with control_session_factory() as ctrl:
+            org = await ctrl.get(Organization, organization_id)
+    except Exception:  # noqa: BLE001 — best-effort follow-on; the row stays held
+        logger.exception(
+            "ERP-reported payment figure read: org unreadable: org=%s", organization_id
+        )
+        return False
+    if org is None:
+        return False
+    factory = async_sessionmaker(get_tenant_engine(org.db_name), expire_on_commit=False)
+    async with factory() as db:
+        try:
+            read_ahead = await _read_held_figure_ahead(db, invoice_id=invoice_id, org=org)
+        except Exception:  # noqa: BLE001 — the read failed: the row is a person's
+            logger.exception(
+                "ERP-reported payment figure read failed: invoice=%s org=%s",
+                invoice_id,
+                organization_id,
+            )
+            read_ahead = None
+            failed = True
+        else:
+            failed = False
+        # End the read's transaction before any lock is taken.
+        await db.rollback()
+        if read_ahead is None and not failed:
+            return False
+        try:
+            locked = await lock_payments_then_invoices(
+                db,
+                select(Invoice).where(Invoice.id == invoice_id),
+                [invoice_id],
+                live_only=True,
+            )
+            invoice = locked[0] if locked else None
+            with db.no_autoflush:
+                held = [
+                    row
+                    for row in await live_erp_paid_reports(db, [invoice_id], fresh=True)
+                    if _held_for_read(row)
+                ]
+                row = None
+                if held:
+                    row = (
+                        await db.execute(
+                            select(APException)
+                            .where(APException.id == held[0].id)
+                            .with_for_update()
+                            .execution_options(populate_existing=True)
+                        )
+                    ).scalar_one()
+                bill = await _posted_bill(db, invoice_id)
+            if row is None:
+                await db.rollback()
+                return False
+            if (
+                failed
+                or read_ahead is None
+                or invoice is None
+                or invoice.status not in ERP_PAID_RECORDABLE
+                or row.status != "open"
+                or not _held_for_read(row)
+                or not read_ahead.still_holds(row, bill)
+                or (read_ahead.figure.needed and read_ahead.figure.amount is None)
+            ):
+                _release_hold(row)
+                await db.commit()
+                return False
+            facts = read_ahead.facts
+            figure = read_ahead.figure
+            amount, currency, parts = (None, None, ())
+            if figure.needed:
+                amount, currency, parts = figure.amount, figure.currency, figure.parts
+            recorded = await record_erp_reported_payment(
+                db,
+                invoice,
+                org=org,
+                erp_type=str(facts.get("erp_type") or ""),
+                erp_document_id=facts.get("erp_document_id"),
+                event_id=facts.get("event_id"),
+                paid_on=date.fromisoformat(str(facts.get("paid_on"))),
+                method=reported_payment_method(facts.get("method")),
+                paid_on_reported=bool(facts.get("paid_on_reported")),
+                amount=amount,
+                amount_currency=currency,
+                payment_parts=parts,
+                answering=frozenset({row.id}),
+            )
+            if not recorded:
+                # Refused: the record refreshed the kept row (or raised another)
+                # with its reason; this row, if still live, is a person's now.
+                _release_hold(row)
+            await db.commit()
+            return recorded
+        except Exception:  # noqa: BLE001 — best-effort follow-on; ids only in the log
+            logger.exception(
+                "ERP-reported payment figure record failed: invoice=%s org=%s",
+                invoice_id,
+                organization_id,
+            )
+            await db.rollback()
+            return False
+
+
+def _release_hold(row: APException) -> None:
+    """Drop the read's mark: the row stays blocking, for a person."""
+    report = row.erp_report or {}
+    if FIGURE_READ_PENDING in report:
+        row.erp_report = {k: v for k, v in report.items() if k != FIGURE_READ_PENDING}
 
 
 async def _mark_retry_failed(db: AsyncSession, invoice_id: uuid.UUID) -> None:
@@ -929,6 +1256,12 @@ async def _mark_retry_failed(db: AsyncSession, invoice_id: uuid.UUID) -> None:
 #: and a person decides (decisions §393).
 ERP_PAID_AMOUNT_UNCONFIRMED = "erp_paid_amount_unconfirmed"
 
+#: ``erp_report`` key on a row :func:`retry_erp_reported_payments` held
+#: payment-blocking for the post-commit bill read (§816): when it was held.
+#: Only a row carrying it is recorded automatically by
+#: :func:`record_held_unstated_figure`; any other unconfirmed row is a person's.
+FIGURE_READ_PENDING = "figure_read_pending_at"
+
 
 @dataclass(frozen=True)
 class ReadBackFigure:
@@ -947,6 +1280,34 @@ class ReadBackFigure:
     parts: tuple[RailPart, ...] = ()
 
 
+def _refuse_uncommitted_work(db: AsyncSession) -> None:
+    """Raise unless committing ``db`` now would only end a read.
+
+    The figure read-back ends its caller's transaction with a COMMIT before it
+    calls out (§816), so a caller holding a write (pending or already
+    flushed), a queued post-commit job (the commit would fire it early) or an
+    open savepoint would have it committed behind its back. That is a caller
+    bug, refused before the reader's first query: a query of its own would
+    autoflush a pending write into the transaction first.
+    """
+    reason = uncommitted_work(db)
+    if reason is not None:
+        raise RuntimeError(f"ERP figure read-back reached with {reason}")
+
+
+async def _end_read_transaction(db: AsyncSession) -> None:
+    """End a transaction that has only read, keeping what it loaded.
+
+    A commit, not a rollback: a rollback expires every loaded instance, and an
+    expired attribute read later in async code is a lazy load that raises. The
+    callers' sessions are ``expire_on_commit=False``, so a commit keeps them.
+    Checked again here (:func:`_refuse_uncommitted_work`): the readers refuse
+    first, before any query, and nothing between may have written.
+    """
+    _refuse_uncommitted_work(db)
+    await db.commit()
+
+
 async def read_back_unstated_figure(
     db: AsyncSession, *, invoice: Invoice, org: Organization, facts: dict
 ) -> ReadBackFigure:
@@ -956,9 +1317,10 @@ async def read_back_unstated_figure(
     adapter stated no figure then. Recording it as it stands books what the
     invoice owes HERE, which is not what left whenever a credit memo or an
     early-payment discount applies only here (owed 240.00, the bill shows
-    250.00 paid by cheque, 240.00 booked). So the bill is read again, by the
-    caller, under the invoice lock it already holds, and only a figure the
-    bill states now is recorded: the record's own amount and currency checks
+    250.00 paid by cheque, 240.00 booked). So the bill is read again, and only
+    a figure the bill states now is recorded (the re-attempt reads before its
+    locks and re-checks under them, §813; the one-click record under the
+    invoice lock its request took): the record's own amount and currency checks
     then decide, the way they do for a fresh report.
 
     Read through the same connection checks the dispatch-time read uses
@@ -966,7 +1328,14 @@ async def read_back_unstated_figure(
     org-wide unreachable hold): the row's ERP must be the one connected now,
     the invoice must name its bill and the company it was posted to, and that
     company must be the connected one. Anything short of a bill paid wholly in
-    cash, read now, is ``amount`` None. Never writes.
+    cash, read now, is ``amount`` None. Writes nothing of its own, and is
+    never called holding a lock, but it COMMITS: it ends the caller's
+    transaction before the credentials and the ERP are reached, so the round
+    trip holds no pooled connection either. That commit must only end a read,
+    so it is refused (``RuntimeError``) on a session holding any write, a
+    queued post-commit job or an open savepoint; its callers
+    (:func:`read_kept_figure_ahead`, :func:`_read_held_figure_ahead`) refuse
+    the same before their first query and read with autoflush off.
     """
     from app.services.erp_adapters.dispatcher import (
         resolve_adapter_key,
@@ -1001,6 +1370,9 @@ async def read_back_unstated_figure(
         or realm != connection_realm(erp_config)
     ):
         return unconfirmed
+    # Every database read is done: end the caller's transaction so no pooled
+    # connection waits on the credential unseal or the ERP (§816).
+    await _end_read_transaction(db)
     # The adapter reads with the stored credentials (`settings.erp` holds none
     # of them), as `_bill_to_read`'s does.
     adapter = _adapter_or_none(await _credentialed_erp(org) or {})
@@ -1028,7 +1400,12 @@ async def read_back_unstated_figure(
 
 
 async def hold_unconfirmed_erp_payment(
-    db: AsyncSession, invoice: Invoice, *, org: Organization, facts: dict
+    db: AsyncSession,
+    invoice: Invoice,
+    *,
+    org: Organization,
+    facts: dict,
+    read_pending: bool = False,
 ) -> None:
     """Re-raise a kept ERP payment whose figure could not be confirmed as a
     payment-BLOCKING row for a person. Never commits.
@@ -1041,8 +1418,14 @@ async def hold_unconfirmed_erp_payment(
     in place).
     The sentence says the record did not happen automatically and points at
     the one-click record, which reads the bill again.
+
+    ``read_pending`` marks the row as held only while the post-commit read
+    (:func:`record_held_unstated_figure`) reads the bill (§816); that read
+    acts on a row carrying the mark and nothing else, and drops it when it
+    leaves the row to a person.
     """
     erp_type = facts.get("erp_type")
+    facts = {k: v for k, v in facts.items() if k != FIGURE_READ_PENDING}
     await open_erp_reconciliation_exception(
         db,
         invoice,
@@ -1054,6 +1437,7 @@ async def hold_unconfirmed_erp_payment(
             "kind": ERP_REPORT_PAID_NOT_RECORDED,
             "refusal_code": ERP_PAID_AMOUNT_UNCONFIRMED,
             "reported_at": datetime.now(UTC).isoformat(),
+            **({FIGURE_READ_PENDING: datetime.now(UTC).isoformat()} if read_pending else {}),
         },
     )
 
@@ -1214,7 +1598,18 @@ async def apply_bill_report(
     if invoice_id is None:
         await db.rollback()
         return SyncOutcome("unmatched")
-    invoice = await get_invoice_for_update(db, invoice_id)
+    # Its live payments first, then the invoice: the order the void, dispatch
+    # and card webhook take (§800, §803); a cash report records a payment
+    # through `record_invoice_paid_outside`, which locks those payments.
+    # Unbounded, as this wait always was: one order makes it a queue.
+    locked = await lock_payments_then_invoices(
+        db, select(Invoice).where(Invoice.id == invoice_id), [invoice_id], live_only=True
+    )
+    if not locked:
+        # Deleted between the match and the lock.
+        await db.rollback()
+        return SyncOutcome("unmatched")
+    invoice = locked[0]
     status = invoice.status
     detail = _bill_report_detail(report, erp_type, event_id)
     action = "unchanged"

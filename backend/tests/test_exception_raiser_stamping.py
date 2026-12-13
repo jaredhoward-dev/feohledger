@@ -14,15 +14,15 @@ never passed ``uploaded_by_id``, so an importer could approve what they had just
 imported — ``docs/decisions.md`` §131). It reads as an oversight and behaves as
 an exemption.
 
-*Over-stamping* is the one specific to this column, and it is worse. Nine of the
-eleven raise sites are detectors or sweeps; several run from a door that DOES
+*Over-stamping* is the one specific to this column, and it is worse. Most raise
+sites are detectors or sweeps; several run from a door that DOES
 have a user in scope who did not cause the finding — ``refresh_warnings`` is
 re-run by whoever next PATCHes the invoice, and a Positive Pay return is
 imported by an operator who did not alter the cheque. Stamping those actors
 would bar a bystander from clearing a flag they had no hand in *and* absolve
 whoever really caused it, which is the same manufactured refusal / absolution
 §141 and §152 refused to produce by backfilling. So a literal ``None`` is not
-merely tolerated here: at ten of the eleven sites it is the correct answer, and
+merely tolerated here: at every site in ``_NO_RAISING_ACTOR`` it is the correct answer, and
 it has to be argued for rather than inferred.
 
 ``create_exception`` is the ONE construction site for an ``Exception`` row
@@ -70,6 +70,13 @@ _NO_RAISING_ACTOR: dict[str, str] = {
         "the rail settled for an amount we did not book — the discrepancy is the "
         "processor's, arriving on a webhook"
     ),
+    "app/services/erp.py": (
+        "the ERP push posted a bill after its claim on the push was lost (decisions "
+        "§812): a second job or a writer that moved the invoice is a race between "
+        "workers, no person's act, and the push's actor is the approver whose word "
+        "the flag does not question — stamping them would bar the one person most "
+        "likely to know whether the bill is a duplicate"
+    ),
     "app/services/erp_status_sync.py": (
         "what the tenant's ERP reported — an inbound webhook authenticated by HMAC, or "
         "the change-data-capture sweep — not a control-plane user's act (moved here "
@@ -95,7 +102,7 @@ _NO_RAISING_ACTOR: dict[str, str] = {
     ),
 }
 
-# The sites that must pass a real VALUE. Two. First, approving a
+# The sites that must pass a real VALUE. Three. First, approving a
 # vendor bank-detail change is what re-points the money, and the flag exists to
 # get a second pair of eyes on that act. The same site raises the void's
 # re-payment flag (decisions §383), stamped with whoever re-pointed the payee
@@ -104,6 +111,8 @@ _NO_RAISING_ACTOR: dict[str, str] = {
 # service so `services/payee_stamp` need not import a router.
 # Second, the void of a settled payment (`services/settled_void_hold`): the
 # voider asserts the money is coming back, and the hold asks someone else.
+# Third, the card webhook's flag on a card whose invoice was deleted (§810):
+# the deleter is why the clearing has no invoice to land on.
 _MUST_STAMP_AN_ACTOR: dict[str, str] = {
     "app/services/vendor_bank_change.py": (
         "the bank-change approver, or for a voided payment's re-payment the vendor "
@@ -116,6 +125,12 @@ _MUST_STAMP_AN_ACTOR: dict[str, str] = {
         "is what the hold asks someone else to confirm, and clearing it is what lets "
         "the invoice be paid again — left NULL, one holder of payment.void could void, "
         "clear and re-pay alone"
+    ),
+    "app/api/cards.py": (
+        "the card webhook's flag for a clearing on a card whose invoice was deleted "
+        "(decisions §810): the processor reported the clearing, but the deleter is "
+        "why no invoice is left to carry it, so the flag is stamped with "
+        "`card.invoice_deleted_by_id` and the deleter may not clear it"
     ),
 }
 

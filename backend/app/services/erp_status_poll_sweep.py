@@ -270,11 +270,24 @@ async def _apply_one(
     *,
     not_before: datetime | None,
 ) -> str:
-    from app.services.workflow_engine import get_invoice_for_update
+    from app.services.card_locks import lock_payments_then_invoices
 
     word = POLLED_STATUS_WORDS.get(read)
     async with AsyncSession(engine, expire_on_commit=False) as db:
-        invoice = await get_invoice_for_update(db, candidate.invoice_id)
+        # Its live payments first, then the invoice (§803): a "paid" read
+        # records through `record_invoice_paid_outside`, which locks those
+        # payments, and the void, dispatch and card webhook take payment then
+        # invoice. Unbounded, as this wait always was.
+        locked = await lock_payments_then_invoices(
+            db,
+            select(Invoice).where(Invoice.id == candidate.invoice_id),
+            [candidate.invoice_id],
+            live_only=True,
+        )
+        if not locked:
+            await db.rollback()
+            return _UNCHANGED
+        invoice = locked[0]
         still = (
             await db.execute(
                 _candidates_query(

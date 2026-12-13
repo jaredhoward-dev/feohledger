@@ -63,6 +63,7 @@ async def _phone_sign_in(account, *, method="password", device_session=True, use
     """Sign in as login / MFA verify do, through the shared session start."""
     return await auth_api._start_session(
         _request(user_agent),
+        _db_returning(account),
         account,
         account.home_membership,
         method=method,
@@ -535,3 +536,202 @@ async def test_a_revocation_blocklists_for_the_device_deadline(fake_redis, polic
     assert (
         fake_redis.ttls[f"token:blocked:{jti}"] >= settings.device_session_absolute_days * DAY - 5
     )
+
+
+# ---------------------------------------------------------------------------
+# The push registration follows the device session (decisions §807)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_a_device_sessions_push_registration_outlives_its_access_tokens(fake_redis, policy):
+    """A push registration is stamped with the session's JTI and sent to
+    while `session_is_live`. A device session's access tokens expire every
+    half hour and each trade keeps the JTI, so the registration stays live
+    through an idle phone and through every trade, up to the idle deadline."""
+    from app.services import notification_dispatch as nd
+
+    account = _account()
+    token, device_token = await _phone_sign_in(account)
+    jti = jwt_hs256.decode(token)["jti"]
+    assert await nd._push_session_state(account.id, jti) == "live"
+
+    # The access token has run out on a phone left on a desk.
+    record = _record(fake_redis, account, jti)
+    record["exp"] = str(int(time.time()) - 60)
+    _write_record(fake_redis, account, jti, record)
+    assert await session_management.session_is_live(account.id, jti) is True
+
+    answer = await _trade(device_token, account)
+    assert jwt_hs256.decode(answer.access_token)["jti"] == jti
+    assert await nd._push_session_state(account.id, jti) == "live"
+    again = await _trade(answer.device_token, account)
+    assert jwt_hs256.decode(again.access_token)["jti"] == jti
+    assert await nd._push_session_state(account.id, jti) == "live"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("ending", ["logout", "revoked", "idle", "absolute", "lowered"])
+async def test_a_device_sessions_push_registration_ends_with_it(fake_redis, policy, ending):
+    from app.services import notification_dispatch as nd
+
+    account = _account()
+    token, _device_token = await _phone_sign_in(account)
+    jti = jwt_hs256.decode(token)["jti"]
+    lowered = None
+    if ending == "logout":
+        await auth_api.logout(_request(), authorization=f"Bearer {token}")
+    elif ending == "revoked":
+        await session_management.revoke_user_sessions(account.id)
+    elif ending in ("idle", "absolute"):
+        record = _record(fake_redis, account, jti)
+        record["dlx" if ending == "idle" else "sxp"] = str(int(time.time()) - 1)
+        _write_record(fake_redis, account, jti, record)
+    else:
+        fake_redis.zsets[f"active_jtis:{account.id}"] = [(float(time.time() - 10 * DAY), jti)]
+        lowered = patch.object(settings, "device_session_absolute_days", 5)
+        lowered.start()
+    try:
+        assert await session_management.session_is_live(account.id, jti) is False
+        assert await nd._push_session_state(account.id, jti) == "ended"
+    finally:
+        if lowered is not None:
+            lowered.stop()
+
+
+# ---------------------------------------------------------------------------
+# A workspace's own device-session policy (decisions §818)
+# ---------------------------------------------------------------------------
+
+
+def _ws_policy(**block) -> dict:
+    return {"security": {"device_sessions": block}}
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_that_turned_device_sessions_off_gets_none(fake_redis, policy):
+    policy.org_settings = _ws_policy(enabled=False)
+    account = _account()
+    token, device_token = await _phone_sign_in(account)
+    assert device_token is None
+    claims = jwt_hs256.decode(token)
+    # An ordinary session: the web's absolute limit, no device record.
+    assert claims["sxp"] <= int(time.time()) + settings.session_absolute_max_minutes * 60 + 5
+    assert "dev" not in _record(fake_redis, account, claims["jti"])
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_policy_block_reads_as_off(fake_redis, policy):
+    policy.org_settings = _ws_policy(enabled="yes")
+    _, device_token = await _phone_sign_in(_account())
+    assert device_token is None
+
+
+@pytest.mark.asyncio
+async def test_shortened_limits_bind_at_sign_in(fake_redis, policy):
+    policy.org_settings = _ws_policy(enabled=True, idle_days=2, absolute_days=7)
+    account = _account()
+    before = int(time.time())
+    token, device_token = await _phone_sign_in(account)
+    assert device_token is not None
+    claims = jwt_hs256.decode(token)
+    assert before + 7 * DAY <= claims["sxp"] <= before + 7 * DAY + 5
+    record = _record(fake_redis, account, claims["jti"])
+    assert int(record["sxp"]) <= before + 7 * DAY + 5
+    assert before + 2 * DAY <= int(record["dlx"]) <= before + 2 * DAY + 5
+
+
+@pytest.mark.asyncio
+async def test_a_workspace_cannot_lengthen_the_platform_limits(fake_redis, policy):
+    # A stored value above the platform's (saved before the operator lowered
+    # it) reads as the platform's.
+    policy.org_settings = _ws_policy(enabled=True, idle_days=500, absolute_days=500)
+    account = _account()
+    before = int(time.time())
+    token, _ = await _phone_sign_in(account)
+    claims = jwt_hs256.decode(token)
+    assert claims["sxp"] <= before + settings.device_session_absolute_days * DAY + 5
+    record = _record(fake_redis, account, claims["jti"])
+    assert int(record["dlx"]) <= before + settings.device_session_idle_days * DAY + 5
+
+
+@pytest.mark.asyncio
+async def test_turning_device_sessions_off_refuses_an_open_one_at_its_next_trade(
+    fake_redis, policy
+):
+    account = _account()
+    _, device_token = await _phone_sign_in(account)
+    policy.org_settings = _ws_policy(enabled=False)
+    with pytest.raises(HTTPException) as exc:
+        await _trade(device_token, account)
+    assert _refusal(exc) == "device_sessions_off"
+
+
+@pytest.mark.asyncio
+async def test_turning_device_sessions_off_refuses_an_in_app_renewal(fake_redis, policy):
+    account = _account()
+    token, _ = await _phone_sign_in(account)
+    principal = await _resolve(token, account)
+    policy.org_settings = _ws_policy(enabled=False)
+    with pytest.raises(HTTPException) as exc:
+        await auth_api.renew_session(
+            request=_request(), user=principal, db=_fake_db(account=account)
+        )
+    assert _refusal(exc) == "device_sessions_off"
+
+
+@pytest.mark.asyncio
+async def test_a_shorter_absolute_limit_ends_an_older_session_at_its_next_trade(fake_redis, policy):
+    account = _account()
+    _, device_token = await _phone_sign_in(account)
+    _, jti, _ = session_management.parse_device_token(device_token)
+    # Signed in ten days ago; the workspace now allows seven.
+    fake_redis.zsets[f"active_jtis:{account.id}"] = [(float(int(time.time()) - 10 * DAY), jti)]
+    policy.org_settings = _ws_policy(enabled=True, absolute_days=7)
+    with pytest.raises(HTTPException) as exc:
+        await _trade(device_token, account)
+    assert _refusal(exc) == "device_session_expired"
+
+
+@pytest.mark.asyncio
+async def test_a_shorter_idle_limit_is_measured_from_the_last_use(fake_redis, policy):
+    account = _account()
+    _, device_token = await _phone_sign_in(account)
+    _, jti, _ = session_management.parse_device_token(device_token)
+    issued = int(time.time()) - 5 * DAY
+    fake_redis.zsets[f"active_jtis:{account.id}"] = [(float(issued), jti)]
+    record = _record(fake_redis, account, jti)
+    # Last used three days ago; the workspace now signs out after two idle.
+    record["rnw"] = str(int(time.time()) - 3 * DAY)
+    _write_record(fake_redis, account, jti, record)
+    policy.org_settings = _ws_policy(enabled=True, idle_days=2)
+    with pytest.raises(HTTPException) as exc:
+        await _trade(device_token, account)
+    assert _refusal(exc) == "device_session_expired"
+
+
+@pytest.mark.asyncio
+async def test_a_shortened_policy_still_trades_within_it_and_caps_the_deadline(fake_redis, policy):
+    account = _account()
+    _, device_token = await _phone_sign_in(account)
+    _, jti, _ = session_management.parse_device_token(device_token)
+    issued = int(time.time()) - DAY
+    fake_redis.zsets[f"active_jtis:{account.id}"] = [(float(issued), jti)]
+    policy.org_settings = _ws_policy(enabled=True, idle_days=2, absolute_days=7)
+    answer = await _trade(device_token, account)
+    assert jwt_hs256.decode(answer.access_token)["sxp"] <= issued + 7 * DAY
+    record = _record(fake_redis, account, jti)
+    assert int(record["sxp"]) <= issued + 7 * DAY
+    assert int(record["dlx"]) <= int(time.time()) + 2 * DAY + 5
+
+
+@pytest.mark.asyncio
+async def test_push_liveness_reads_the_workspace_policy(fake_redis, policy):
+    from app.services.device_session_policy import device_session_policy
+
+    account = _account()
+    _, device_token = await _phone_sign_in(account)
+    _, jti, _ = session_management.parse_device_token(device_token)
+    assert await session_management.session_is_live(account.id, jti, device_session_policy({}))
+    off = device_session_policy(_ws_policy(enabled=False))
+    assert not await session_management.session_is_live(account.id, jti, off)

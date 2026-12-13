@@ -35,6 +35,7 @@ import {
 	SIGNUP_EMAIL_HAS_WORKSPACE,
 	codedRefusalText,
 	localizeApiDetail,
+	openRecordLinks,
 	refusalField
 } from './codedRefusals';
 
@@ -308,12 +309,56 @@ describe('codedRefusalText', () => {
 		);
 	});
 
+	it('states a refused company-profile field by the field it names', () => {
+		expect(
+			codedRefusalText('organization_company_field_invalid', { field: 'country_code' }, deT)
+		).toBe(de['refusal.organizationCompanyFieldInvalid.countryCode']);
+		expect(codedRefusalText('organization_company_field_invalid', { field: 'email' }, deT)).toBe(
+			de['refusal.organizationCompanyFieldInvalid.email']
+		);
+		// An unknown field falls back to the server's sentence.
+		expect(codedRefusalText('organization_company_field_invalid', { field: 'x' }, deT)).toBeNull();
+		expect(codedRefusalText('organization_company_field_invalid', {}, deT)).toBeNull();
+	});
+
+	it('states a refused device-session limit with its ceiling', () => {
+		expect(
+			codedRefusalText(
+				'organization_device_sessions_invalid',
+				{ field: 'idle_days', max_days: 30 },
+				deT
+			)
+		).toBe(de['refusal.organizationDeviceSessionsInvalid.limit'].replace('{max}', '30'));
+		expect(codedRefusalText('organization_device_sessions_invalid', { field: 'device_sessions' }, deT)).toBe(
+			de['refusal.organizationDeviceSessionsInvalid.shape']
+		);
+		// A limit without its ceiling, or an unknown field, falls back to the server's sentence.
+		expect(codedRefusalText('organization_device_sessions_invalid', { field: 'idle_days' }, deT)).toBeNull();
+		expect(codedRefusalText('organization_device_sessions_invalid', { field: 'x' }, deT)).toBeNull();
+	});
+
 	it('states a too-short password with its minimum, and only with one', () => {
 		expect(codedRefusalText('password_too_short', { min_length: 12 }, deT)).toBe(
 			de['refusal.passwordTooShort'].replace('{min}', '12')
 		);
 		expect(codedRefusalText('password_too_short', {}, deT)).toBeNull();
 		expect(codedRefusalText('password_too_short', { min_length: '12' }, deT)).toBeNull();
+	});
+
+	it('states a refused billing-drift threshold with its range, in the reader\'s digits', () => {
+		setActiveFormatLocale('de');
+		try {
+			expect(
+				codedRefusalText(
+					'billing_drift_threshold_invalid',
+					{ field: 'charge_match_similarity', min: 0, max: 1.5 },
+					deT
+				)
+			).toBe(de['refusal.billingDriftThresholdInvalid'].replace('{min}', '0').replace('{max}', '1,5'));
+		} finally {
+			setActiveFormatLocale(null);
+		}
+		expect(codedRefusalText('billing_drift_threshold_invalid', { field: 'x' }, deT)).toBeNull();
 	});
 
 	it('states a refused workspace closure only when it can read the blockers', () => {
@@ -1363,6 +1408,57 @@ describe('deleting an invoice with an unfinished ERP reversal or a PEPPOL transm
 	});
 });
 
+describe('deleting a failed invoice whose ERP push may have posted (decisions §812)', () => {
+	const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
+
+	it('states the refusal in all six locales', () => {
+		for (const [loc, catalogue] of Object.entries(locales)) {
+			const t = translator(catalogue as typeof en, loc);
+			const cat = catalogue as Record<string, string>;
+			expect(cat['refusal.erpPossiblyPostedBlocksDelete']).toBeTruthy();
+			expect(codedRefusalText('invoice_delete_erp_possibly_posted', {}, t)).toBe(
+				cat['refusal.erpPossiblyPostedBlocksDelete']
+			);
+		}
+	});
+
+	it('says a confirmed bill that stands keeps the invoice, in all six locales', () => {
+		for (const [loc, catalogue] of Object.entries(locales)) {
+			const t = translator(catalogue as typeof en, loc);
+			const cat = catalogue as Record<string, string>;
+			expect(cat['refusal.erpBillStandsBlocksDelete']).toBeTruthy();
+			expect(codedRefusalText('invoice_delete_erp_bill_stands', {}, t)).toBe(
+				cat['refusal.erpBillStandsBlocksDelete']
+			);
+		}
+	});
+});
+
+describe('deleting an invoice with an open payment-blocking exception (decisions §810)', () => {
+	const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
+
+	it('names the exception type in all six locales', () => {
+		for (const [loc, catalogue] of Object.entries(locales)) {
+			const t = translator(catalogue as typeof en, loc);
+			const cat = catalogue as Record<string, string>;
+			expect(cat['refusal.openExceptionBlocksDelete']).toContain('{type}');
+			const text = codedRefusalText(
+				'invoice_delete_open_exception',
+				{ exception_type: 'payment_reconciliation' },
+				t
+			);
+			expect(text).toBeTruthy();
+			expect(text).not.toContain('{type}');
+			expect(text).not.toContain('payment_reconciliation');
+		}
+	});
+
+	it('falls back to the server sentence without a type', () => {
+		const t = translator(en, 'en');
+		expect(codedRefusalText('invoice_delete_open_exception', {}, t)).toBeNull();
+	});
+});
+
 describe('Partner Admin and the link code (decisions §574)', () => {
 	const locales = { en, de, fr, es, 'pt-BR': ptBR, ja } as const;
 
@@ -1536,6 +1632,7 @@ describe('the self-service signup refusals (issue #635 finding 18)', () => {
 		['captcha_failed', 'refusal.captchaFailed'],
 		['signup_email_send_failed', 'refusal.signupEmailSendFailed'],
 		['signup_link_invalid', 'refusal.signupLinkInvalid'],
+		['workspace_name_invalid', 'refusal.workspaceNameInvalid'],
 		['signup_unavailable', 'refusal.signupUnavailable'],
 		['signup_provisioning_failed', 'refusal.signupProvisioningFailed'],
 		['legal_acceptance_required', 'refusal.legalAcceptanceRequired'],
@@ -2132,6 +2229,36 @@ describe('why /cards/generate minted nothing, and the CSV near-duplicate rows', 
 		}
 	});
 
+	it('links the kinds a list can show to that list, filtered to the person (decisions §819)', () => {
+		const uid = '7d4c2e1a-0000-4000-8000-000000000001';
+		const every = Object.fromEntries(OPEN_RECORD_KINDS.map((kind, i) => [kind, i + 1]));
+		for (const [locale, messages] of LOCALES) {
+			const t = translator(messages as Record<string, string>, locale);
+			const links = openRecordLinks(every, uid, t);
+			expect(links.map((l) => l.kind), locale).toEqual([
+				'open_invoices',
+				'open_exceptions',
+				'open_payment_runs',
+				'recurring_templates'
+			]);
+			expect(links.map((l) => l.href)).toEqual([
+				`/invoices?held_by=${uid}`,
+				`/exceptions?status=all&held_by=${uid}`,
+				`/payments?tab=runs&held_by=${uid}`,
+				`/recurring?held_by=${uid}`
+			]);
+			for (const link of links) {
+				expect(link.label, locale).toBeTruthy();
+				expect(link.label, locale).not.toContain('refusal.');
+			}
+		}
+		const t = translator(LOCALES[0][1] as Record<string, string>, LOCALES[0][0]);
+		// No count of a linkable kind, or no person to filter on: no link.
+		expect(openRecordLinks({ open_expenses: 2 }, uid, t)).toEqual([]);
+		expect(openRecordLinks({ open_invoices: 0 }, uid, t)).toEqual([]);
+		expect(openRecordLinks(every, '', t)).toEqual([]);
+	});
+
 	it('states every portal-login refusal the backend defines, in every shipped locale', () => {
 		const codes = [
 			...backendSource('api/vendors.py').matchAll(/^PORTAL_USER_[A-Z_]+ = "(portal_user_[a-z_]+)"/gm)
@@ -2454,9 +2581,11 @@ describe('the invoice bulk-status endpoint’s own skips (`api/invoices.bulk_sta
 		const codes = [...source.matchAll(/^INVOICE_[A-Z_]+ = "(invoice_[a-z_]+)"/gm)].map(
 			(x) => x[1]
 		);
-		// Five bulk-status skips, plus the delete door's claim (decisions §577)
-		// and its ERP-reversal and PEPPOL refusals (§580).
-		expect(codes).toHaveLength(8);
+		// Five bulk-status skips, plus the delete door's claim (decisions §577),
+		// its ERP-reversal and PEPPOL refusals (§580), its open-exception
+		// refusal (§810), its possibly-posted push refusal and its standing-bill
+		// refusal (§812).
+		expect(codes).toHaveLength(11);
 		for (const code of codes) {
 			expect(CODED_REFUSAL_CODES, `no sentence for "${code}"`).toContain(code);
 		}

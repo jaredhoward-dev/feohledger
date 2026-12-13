@@ -462,7 +462,7 @@
 					oninput={() => clearFieldError('company_name')}
 					required
 					minlength="2"
-					maxlength="255"
+					maxlength="80"
 					autocomplete="organization"
 					aria-invalid={fieldErrors.company_name ? 'true' : undefined}
 					aria-describedby={fieldErrors.company_name ? 'signup-company-error' : undefined}

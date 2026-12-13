@@ -11,10 +11,21 @@
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import { m } from '#lib/i18n/store.svelte.ts';
 	import type { FraudRules } from './panelState.ts';
+	import type { MessageKey } from '#lib/i18n/messages.ts';
+	import { formatThreshold } from './billingDriftThresholds.ts';
+	import type {
+		BillingDriftThresholdErrors,
+		BillingDriftThresholdKey,
+		BillingDriftThresholds,
+		BillingDriftThresholdSpecs
+	} from './billingDriftThresholds.ts';
 
 	let {
 		rules: fraud = $bindable(),
 		personalEmailDomainsText = $bindable(),
+		thresholds = $bindable(null),
+		thresholdSpecs = null,
+		thresholdErrors = {},
 		readOnly,
 		saving,
 		onsave,
@@ -22,12 +33,56 @@
 	}: {
 		rules: FraudRules | null;
 		personalEmailDomainsText: string;
+		/** `settings.enrichment`'s billing-drift thresholds (decisions §798);
+		 *  `null` until their defaults have loaded, when the group is absent. */
+		thresholds?: BillingDriftThresholds | null;
+		thresholdSpecs?: BillingDriftThresholdSpecs | null;
+		/** Per-field refusals, from the page's own check or the server's 422. */
+		thresholdErrors?: BillingDriftThresholdErrors;
 		readOnly: boolean;
 		saving: boolean;
 		onsave: () => void;
 		onreset: () => void;
 	} = $props();
+
+	/** The input's `step`: whole invoices, a hundredth of the match ratio, a tenth of a percent. */
+	const STEP: Record<BillingDriftThresholdKey, string> = {
+		new_charge_min_prior_invoices: '1',
+		charge_match_similarity: '0.01',
+		fee_increase_tolerance_pct: '0.1'
+	};
+	const LABEL: Record<BillingDriftThresholdKey, MessageKey> = {
+		new_charge_min_prior_invoices: 'org.fraud.newChargeMinPriorInvoices',
+		charge_match_similarity: 'org.fraud.chargeMatchSimilarity',
+		fee_increase_tolerance_pct: 'org.fraud.feeIncreaseTolerancePct'
+	};
 </script>
+
+{#snippet thresholdField(key: BillingDriftThresholdKey, disabled: boolean)}
+	{#if thresholds && thresholdSpecs}
+		{@const spec = thresholdSpecs[key]}
+		{@const error = thresholdErrors[key]}
+		<label data-testid={`drift-threshold-${key}`}>
+			<span>{m(LABEL[key])}</span>
+			<input
+				type="number"
+				min={spec.min}
+				max={spec.max}
+				step={STEP[key]}
+				bind:value={thresholds[key]}
+				{disabled}
+				aria-invalid={error ? 'true' : undefined}
+				aria-describedby={`drift-threshold-${key}-hint${error ? ` drift-threshold-${key}-error` : ''}`}
+			/>
+			<small class="field-hint" id={`drift-threshold-${key}-hint`}>
+				{m('org.fraud.thresholdDefault', { value: formatThreshold(spec.default) })}
+			</small>
+			{#if error}
+				<small class="field-error" id={`drift-threshold-${key}-error`} role="alert">{error}</small>
+			{/if}
+		</label>
+	{/if}
+{/snippet}
 
 {#if readOnly || fraud}
 	<section class="card org-panel">
@@ -216,6 +271,17 @@
 						</span>
 					</span>
 				</label>
+				{#if thresholds && thresholdSpecs}
+					<!-- The match ratio is read by both the new-charge and the
+					     fee-increase checks, so it is off only when both are. -->
+					<div class="threshold-row" data-testid="fraud-drift-thresholds-new-charge">
+						{@render thresholdField('new_charge_min_prior_invoices', !fraud.new_charge_line_enabled)}
+						{@render thresholdField(
+							'charge_match_similarity',
+							!fraud.new_charge_line_enabled && !fraud.fee_increase_enabled
+						)}
+					</div>
+				{/if}
 
 				<label class="switch-row">
 					<input type="checkbox" bind:checked={fraud.fee_increase_enabled} />
@@ -226,6 +292,11 @@
 						</span>
 					</span>
 				</label>
+				{#if thresholds && thresholdSpecs}
+					<div class="threshold-row" data-testid="fraud-drift-thresholds-fee-increase">
+						{@render thresholdField('fee_increase_tolerance_pct', !fraud.fee_increase_enabled)}
+					</div>
+				{/if}
 
 				<label class="switch-row">
 					<input type="checkbox" bind:checked={fraud.late_fee_on_time_enabled} />
@@ -511,6 +582,20 @@
 	.threshold-row textarea:disabled {
 		opacity: 0.5;
 		cursor: not-allowed;
+	}
+
+	.threshold-row .field-hint {
+		font-size: 0.76rem;
+		color: var(--text-muted);
+	}
+
+	.threshold-row .field-error {
+		font-size: 0.78rem;
+		color: var(--danger);
+	}
+
+	.threshold-row input[aria-invalid='true'] {
+		border-color: var(--danger);
 	}
 
 	.btn-link {

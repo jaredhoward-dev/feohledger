@@ -32,8 +32,16 @@ interface FraudRules {
 }
 
 interface OrgResponse {
-	settings: { fraud_rules?: Partial<FraudRules> };
+	settings: { fraud_rules?: Partial<FraudRules>; enrichment?: Record<string, unknown> | null };
 }
+
+const THRESHOLDS_PATH = '/api/organization/billing-drift-thresholds';
+
+const DRIFT_THRESHOLD_KEYS = [
+	'new_charge_min_prior_invoices',
+	'charge_match_similarity',
+	'fee_increase_tolerance_pct'
+];
 
 async function getOrg(page: import('@playwright/test').Page): Promise<OrgResponse> {
 	const resp = await page.request.get(`${API_BASE}/api/organization`, {
@@ -57,6 +65,22 @@ async function clearFraudOverrides(page: import('@playwright/test').Page): Promi
 		headers: await authedTenantHeaders(page),
 		data: { settings: { fraud_rules: {} } }
 	});
+	// The billing-drift thresholds have their own writer, which clears only
+	// those three keys of `settings.enrichment` (§804).
+	await page.request.patch(`${API_BASE}/api/organization/billing-drift-thresholds`, {
+		headers: await authedTenantHeaders(page),
+		data: Object.fromEntries(DRIFT_THRESHOLD_KEYS.map((key) => [key, null]))
+	});
+	// …and the marker value the thresholds spec plants, never a seeded one.
+	// The PATCH carries the (now cleared) thresholds across this save.
+	const enrichment = { ...((await getOrg(page)).settings.enrichment ?? {}) };
+	if (enrichment.price_tolerance_pct === 17) {
+		delete enrichment.price_tolerance_pct;
+		await page.request.patch(`${API_BASE}/api/organization`, {
+			headers: await authedTenantHeaders(page),
+			data: { settings: { enrichment } }
+		});
+	}
 }
 
 /**
@@ -239,6 +263,88 @@ test.describe('/organization — fraud rules', () => {
 		// Turning the late-fee check off disables its grace days.
 		await sw('Late fee after an on-time payment').uncheck();
 		await expect(grace).toBeDisabled();
+	});
+
+	test('billing-drift thresholds show their defaults, refuse a bad value and save (§798, §804)', async ({
+		page
+	}) => {
+		const card = page.locator('section.card', { hasText: 'Fraud Detection' });
+		const field = (key: string) => card.getByTestId(`drift-threshold-${key}`);
+		const input = (key: string) => field(key).locator('input[type="number"]');
+
+		await expect(input('new_charge_min_prior_invoices')).toHaveValue('3');
+		await expect(field('new_charge_min_prior_invoices')).toContainText('Default: 3');
+		await expect(input('charge_match_similarity')).toHaveValue('0.85');
+		await expect(field('charge_match_similarity')).toContainText('Default: 0.85');
+		await expect(input('fee_increase_tolerance_pct')).toHaveValue('5');
+		await expect(field('fee_increase_tolerance_pct')).toContainText('Default: 5');
+
+		// Out of range: marked on its field, and nothing is sent.
+		let writes = 0;
+		page.on('request', (r) => {
+			if (r.method() === 'PATCH' && r.url().endsWith('/api/organization')) writes += 1;
+			if (r.method() === 'PATCH' && r.url().endsWith(THRESHOLDS_PATH)) writes += 1;
+		});
+		await input('charge_match_similarity').fill('1.5');
+		await card.getByRole('button', { name: 'Save' }).click();
+		await expect(input('charge_match_similarity')).toHaveAttribute('aria-invalid', 'true');
+		await expect(field('charge_match_similarity').getByRole('alert')).toHaveText(
+			'Enter a number above 0, up to 1.'
+		);
+		expect(writes).toBe(0);
+
+		await input('charge_match_similarity').fill('0.85');
+		await input('new_charge_min_prior_invoices').fill('6');
+		await input('fee_increase_tolerance_pct').fill('7.5');
+		// Another admin changes a price-variance knob while this panel is open.
+		// The panel never sends `enrichment` whole: the thresholds' own writer
+		// merges only its three keys under the org row lock, so that change is
+		// kept, not reverted to what the page loaded (§804).
+		const before = {
+			...((await getOrg(page)).settings.enrichment ?? {}),
+			price_tolerance_pct: 17
+		};
+		await page.request.patch(`${API_BASE}/api/organization`, {
+			headers: await authedTenantHeaders(page),
+			data: { settings: { enrichment: before } }
+		});
+		const thresholdsSaved = page.waitForResponse(
+			(r) => r.url().endsWith(THRESHOLDS_PATH) && r.request().method() === 'PATCH'
+		);
+		const rulesSaved = page.waitForResponse(
+			(r) => r.url().endsWith('/api/organization') && r.request().method() === 'PATCH'
+		);
+		await card.getByRole('button', { name: 'Save' }).click();
+		const thresholdsResp = await thresholdsSaved;
+		expect(thresholdsResp.ok()).toBe(true);
+		// Only the changed keys are sent; the match ratio was put back to its
+		// loaded default, so it is not.
+		expect(thresholdsResp.request().postDataJSON()).toEqual({
+			new_charge_min_prior_invoices: 6,
+			fee_increase_tolerance_pct: 7.5
+		});
+		const patch = await rulesSaved;
+		expect(patch.ok()).toBe(true);
+		expect(patch.request().postDataJSON().settings).not.toHaveProperty('enrichment');
+		await expect(input('charge_match_similarity')).not.toHaveAttribute('aria-invalid', 'true');
+
+		const after = (await getOrg(page)).settings.enrichment ?? {};
+		expect(after.new_charge_min_prior_invoices).toBe(6);
+		expect(after.fee_increase_tolerance_pct).toBe(7.5);
+		// A value equal to its default is not stored as an override.
+		expect(after).not.toHaveProperty('charge_match_similarity');
+		expect(after.price_tolerance_pct).toBe(17);
+		// The rest of the block is left as stored.
+		for (const [key, value] of Object.entries(before)) {
+			if (!DRIFT_THRESHOLD_KEYS.includes(key)) expect(after[key]).toEqual(value);
+		}
+
+		// The fee tolerance is off with the fee-increase check.
+		await card
+			.locator('label.switch-row', { hasText: 'Fee increase' })
+			.locator('input[type="checkbox"]')
+			.uncheck();
+		await expect(input('fee_increase_tolerance_pct')).toBeDisabled();
 	});
 
 	test('Reset to defaults reverts the form (without saving)', async ({ page }) => {

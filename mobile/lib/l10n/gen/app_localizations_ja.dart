@@ -223,6 +223,9 @@ class AppLocalizationsJa extends AppLocalizations {
   String get invoicesFilterOverdue => '期限超過';
 
   @override
+  String get invoicesFilterFailed => '失敗';
+
+  @override
   String get invoicesColInvoiceNumber => '請求書番号';
 
   @override
@@ -818,6 +821,10 @@ class AppLocalizationsJa extends AppLocalizations {
       'この請求書は現在会計システムで無効化処理中です。数分待ってから、もう一度確認してください。';
 
   @override
+  String get codedRefusalPaymentLockContended =>
+      '更新中にこの請求書の支払いが変更されました。何も保存されていません。もう一度お試しください。';
+
+  @override
   String get codedRefusalPartnerCapabilityRequired =>
       'このワークスペースにはパートナーアクセスがありません。管理者がウェブ版の組織設定 → パートナーアクセスで有効にできます。';
 
@@ -1241,6 +1248,10 @@ class AppLocalizationsJa extends AppLocalizations {
       '有効なバーチャルカードがこの請求書を押さえています — カードで支払ってください';
 
   @override
+  String get payQueueBlockedCardLeftByClosedPayment =>
+      '以前の支払い（取り消し、失敗、またはキャンセル）のカードがこの請求書でまだ有効です — 先にウェブでカードを閉じてください（使用済みの場合は照合してください）';
+
+  @override
   String get payQueueBlockedErpVoidInProgress =>
       '会計システムで請求書を無効化処理中です — 無効化が完了するまでお待ちください';
 
@@ -1643,6 +1654,28 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get orgSettingsTaxId => '税務ID';
+
+  @override
+  String get orgSettingsCity => '市区町村';
+
+  @override
+  String get orgSettingsPostalCode => '郵便番号';
+
+  @override
+  String get orgSettingsCountryCode => '国コード';
+
+  @override
+  String get orgSettingsCountryCodeHelp =>
+      '2文字（例: JP、US）。エクスポートする電子請求書に買い手として記載されます。';
+
+  @override
+  String get orgSettingsCountryCodeInvalid => '2文字の国コードを入力してください（例: JP、US）';
+
+  @override
+  String get orgSettingsContactEmail => '連絡先メール';
+
+  @override
+  String get orgSettingsEmailInvalid => '有効なメールアドレスを入力してください';
 
   @override
   String get orgSettingsCurrency => 'デフォルト通貨';
@@ -4082,6 +4115,11 @@ class AppLocalizationsJa extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionErpPostedAfterLostClaim(String erpRef) {
+    return 'ERP にはこの請求書の伝票 $erpRef があり、すでに担当ではなくなった送信によって登録されたため、ERP に二重の伝票が存在する可能性があります。支払いや再試行の前に ERP で重複を確認してください。解決するまで、この請求書は新しい支払実行の対象になりません。';
+  }
+
+  @override
   String exceptionDescriptionCardSettlementRefused(String lastFour) {
     return '末尾 $lastFour のカードの決済は有効な金額がなかったため拒否されました。記録されないままカードで資金が動いた可能性があります。カード発行会社でその請求を確認してください。解決するまで、このカードは取消できず、この請求書は新しい支払実行の対象外です。';
   }
@@ -5496,6 +5534,54 @@ class AppLocalizationsJa extends AppLocalizations {
 
   @override
   String get homeAllInvoices => 'すべての請求書';
+
+  @override
+  String get homeTotalBilled => '請求額合計';
+
+  @override
+  String get homeTotalBilledDetail => '却下された請求書、読み取れなかった請求書、重複の疑いがある請求書を除く';
+
+  @override
+  String get homeAllInvoicesDetail => 'すべてのステータス(却下を含む)';
+
+  @override
+  String homeAwaitingOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '別の承認者を待っている請求書 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingOthersDetail => 'レビュー中ですが、あなたの判断対象ではありません';
+
+  @override
+  String homeAwaitingReview(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: 'レビュー待ちの請求書 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingReviewDetail => '承認者の対応待ち';
+
+  @override
+  String homeFailedInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '修正が必要な請求書 $count 件',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeFailedDetail => '読み取りまたは送信に失敗しました';
 
   @override
   String actionRowLabel(String title, String detail) {

@@ -221,6 +221,8 @@ ERP_PRODUCER_MODULES = (
 #: findings for them (compliance hold reasons, settlement discrepancies).
 DIRECT_EXCEPTION_PRODUCER_MODULES = (
     "app/api/positive_pay.py",
+    # A bill posted after the push was taken over (decisions §812).
+    "app/services/erp.py",
     # The payee-change flag, raised for an approved bank change (moved out of
     # `api/vendors`) and for the void's re-payment.
     "app/services/vendor_bank_change.py",

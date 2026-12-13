@@ -407,6 +407,14 @@ route did, and stamped a foreign tenant's user onto `Invoice.assigned_to_id`);
 without it, the `invoice_assigned` email — invoice number, vendor name and
 amount — would have been addressed outside the tenant it belongs to.
 
+**The workspace is required** (decisions §807). `_load_recipients` raises on a
+missing `organization_id`, and `notify_event` refuses one (logs, returns `0`)
+before loading anyone. There used to be an unscoped branch that loaded accounts
+by id alone, bound to no membership, so each got the default channels whatever
+they had muted; no caller used it. Each of `notify_event`'s call sites passes a
+NOT NULL `organization_id` column (invoice, contract, exception) or the
+workspace id its own caller resolved.
+
 ## Preferences
 
 **Per membership** (#614 Phase 5, decisions §724): stored on the
@@ -525,6 +533,34 @@ nobody validated for control characters — an organisation name, a vendor name.
 `subject` to a space on construction (`email_adapters/base.header_line`), so a
 line break can neither inject a header nor make the SMTP adapter's `email`
 policy refuse the message. Guard: `tests/test_smtp_email_adapter.py`.
+
+**A workspace's name reaches a mail only as an `EmailName`** (decisions §809).
+`services/email_text.name_for_email` is the one filter (one line, no control or
+direction characters, no markup, no link, at most 80 characters), and what it
+returns is an `EmailName`, a `str` subclass nothing else makes. A builder that
+takes a name from its caller passes it through `as_email_name`, which keeps an
+`EmailName` as it is and filters anything else, so no caller can hand a builder
+a raw name: the owner-model, invitation, set-password and workspace-lookup mails,
+the supplier-portal invitation, reset notice and forgot-password mail
+(`api/vendors.portal_invitation_email` / `portal_reset_notice_email`,
+`api/portal_auth.portal_reset_email`), the vendor notices that name the customer
+(`services/vendor_notifications`), the virtual-card mail
+(`card_issuance.notify_vendor_of_card`), the supplier-chat portal-link mail
+(`supplier_chat.notify_supplier_of_ap_message`) and the sub-processor notice
+(`subprocessor_notices.render_notice`). A builder that never calls
+`as_email_name` is not stopped by the type, so `tests/test_email_names_static.py`
+walks every mail-building module and fails on a workspace-name variable
+(`org_name`, `company_name`, ...) printed without first being bound from the
+filter, or on `org.name` printed directly. `org_name_for_email(org)` reads the name
+a workspace goes by in mail, `organizations.name` and nothing else (a
+`settings.company.name` is never read, and the settings PATCH refuses one,
+decisions §811), already filtered. **A reader outside the workspace also gets its address:** the supplier
+mails print `workspace_label_for_email(name, base_url)`, `Acme
+(acme.example.com)`, since the host is the part nobody but FeohLedger chose; the
+workspace-lookup mail already pairs every name with its sign-in link. Stored
+names are bounded too (`services/workspace_names`, below in
+`docs/self-service-signup.md`). Guard: `tests/test_email_text.py` builds every
+one of those mails with a hostile name.
 
 ## Localized email
 
@@ -662,7 +698,9 @@ workspace's pushes whichever workspace the phone was signed in to. Still a
 **separate column** from `notification_prefs`: a device token is per-device
 registration state that rotates and gets replaced, not a per-event delivery
 preference, and the two have unrelated shapes. Shape:
-`{"ios": {"token": "...", "updated_at": "<iso8601>"}, "android": {...}}`.
+`{"ios": {"token": "...", "updated_at": "<iso8601>", "jti": "<session>"}, "android": {...}}`.
+`jti` is the session that registered the device (decisions §807); see
+§ A registration lives only as long as its session, below.
 
 **Unregistering**: `DELETE /api/notifications/device-token?platform=…` removes
 the caller's registration for that platform from the current membership. The
@@ -678,25 +716,42 @@ a phone nobody was signed in on. So `POST /api/auth/logout` takes an optional
 body `{"device": {"token": "...", "platform": "ios"|"android"}}`, the
 registration of the device signing out, and removes it from the membership
 the session's own token names (`mid`), after the session is ended. It is a
-compare-and-swap on the device id (`drop_stale_device_token`): a membership
-holds one device per platform and does not record which session registered
-it, so the id is what tells this phone from another phone of the same person
-that registered since, and the other phone keeps its registration. A platform
-with no id removes nothing. The body can never refuse a sign-out: missing,
-malformed or oversized, it is a sign-out that names no device. The id travels
-in the body, as it does on `POST`, never in the URL.
+compare-and-swap on the device id (`drop_stale_device_token`), so another
+phone of the same person that registered since keeps its registration. The
+body can never refuse a sign-out: missing, malformed or oversized, it is a
+sign-out that names no device. The id travels in the body, as it does on
+`POST`, never in the URL.
 
-What still leaves a registration behind: a session that **expires**, and one
-that is **revoked** from elsewhere (the session list, an admin force-logout,
-a password change). Nothing links a registration to the session that made
-it, so ending a session by any path other than its own sign-out cannot find
-its device. The phone's own sign-out on a refused token covers the revoked
-case when it sends `device` (the route accepts a revoked token for this,
-and writes no `auth.logout` row for it: the session had already ended, so
-the replay signs nothing out, decisions §786).
-Such a leftover lasts only until the phone registers again, anywhere (next
-paragraph); what remains open is a phone that never registers again, tracked
-in `docs/followups.md`.
+**A sign-out with no device stops the pushes too, without touching the row**
+(decisions §807): it ends the session, and the dispatcher drops an entry
+whose session has ended instead of sending to it (next paragraph). The named
+device only takes the id off the row now rather than at the member's next
+notice, so a sign-out that names none reads no database at all.
+
+**A registration lives only as long as its session** (decisions §807). The
+dispatcher sends a push only while the session that registered the device is
+live (`session_management.session_is_live`: tracked, not blocklisted, before
+its recorded token expiry and its absolute deadline), and otherwise drops the
+entry, compare-and-swap on both the id and the session, instead of sending.
+That covers every way a session ends, including the ones nothing on the
+phone hears about: an idle or absolute **expiry**, an admin force-logout,
+`revoke-others`, a password change, a role change, an eviction past the
+session cap, and a sign-out made offline. The revoke paths themselves do not
+touch `memberships`: the check at send time is the one place every ending
+shows, an expiry has no event to hook, and a revocation runs inside requests
+that may already hold the membership row. A device id of an ended session
+therefore stays on the row until the member's next notice, the phone's next
+registration, or a sign-out, and is never sent to. A session store that
+cannot be read sends nothing that time and drops nothing. **An entry with no
+`jti`** (registered before §807) counts as ended and is dropped at its first
+notice: push was never on in production before the stamp, and the app
+registers again on every sign-in. **On the phone** the session is its device session (decisions §796): a trade
+mints the next access token on the same JTI, so the registration stays live
+through every trade, and liveness reads the device session's idle deadline
+(30 days between uses), not the half-hour access token. A phone left on a
+desk keeps getting pushes until the device session ends. A phone signed in
+through SSO gets no device session, so its pushes stop one idle window after
+its last foreground request (§779), until it signs in again.
 
 **One device, one membership at a time** (decisions §755). A
 registration removes the same `(platform, token)` from every OTHER

@@ -378,6 +378,22 @@ env:
   # main catalogue, 99,737 bytes). Next trims: /organization and /payments
   # are level, so the shell and the main catalogue (a route's copy into a
   # slice) come first.
+  # 2026-12-12 — no ceiling change. PR #873 went red at 499 KB (shell 207,
+  # heaviest route 92 /organization). Root cause: the organization page
+  # imported WORKSPACE_NAME_INVALID from api/codedRefusals.ts, the coded-
+  # refusal registry the shell loads lazily, so the route bundled all of it
+  # again (10.6 KB gzipped). The constant moved to api/refusalCodes.ts, and
+  # /payments, which bundled the registry the same way for codedRefusalText
+  # since #649, now reads it through api/refusalRegistry.svelte.ts.
+  # refusalCodes.imports.test.ts guards both (a constant from refusalCodes.ts
+  # must not come from the registry; only three named pages may import the
+  # registry statically). /organization's two largest panels, ERP connection
+  # and PO match rules, became awaited imports of their section like the
+  # others. Measured locally: gated 467 KB of 480 (477,385 bytes, 14,135
+  # left; shell 207, heaviest route 59 /admin, then /invoices 58, /payments
+  # 56; /organization 48), largest chunk 98 (the main catalogue, 100,217
+  # bytes). Next trims: the shell, then the main catalogue (a route's copy
+  # into a slice).
   MAX_TOTAL_KB: 480
   MAX_LARGEST_CHUNK_KB: 100
 

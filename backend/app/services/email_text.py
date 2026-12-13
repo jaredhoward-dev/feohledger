@@ -16,6 +16,12 @@ client makes it a link), whitespace collapsed, and a bounded length. A
 script's: an internationalised name, or its ``xn--`` form, is defanged like
 an ASCII one.
 
+What :func:`name_for_email` returns is an :class:`EmailName`, and a builder
+that takes a name from its caller passes it through :func:`as_email_name`, so
+no builder can print a name that skipped the filter (decisions §809). A
+reader outside the workspace also gets its address beside its name
+(:func:`workspace_label_for_email`).
+
 :func:`name_on_one_line` is the lighter filter for a name shown as plain text
 on one of the app's own screens before the reader is inside the workspace
 (the list a sign-in on the wrong page answers with): one line, no control or
@@ -30,6 +36,62 @@ import unicodedata
 
 #: A name longer than this is cut, with an ellipsis.
 MAX_NAME_LENGTH = 80
+
+
+class EmailName(str):
+    """A name that has been through :func:`name_for_email`.
+
+    Only :func:`name_for_email` makes one, so holding an ``EmailName`` is the
+    proof a builder needs that the text is one line, carries no markup and no
+    link. A builder that takes a name from a caller passes it through
+    :func:`as_email_name`, which filters anything that is not already one, so
+    no builder can interpolate an unfiltered name whatever its caller hands it
+    (decisions §809).
+    """
+
+    __slots__ = ()
+
+
+def as_email_name(value: object, *, fallback: str = "") -> EmailName:
+    """``value`` as an :class:`EmailName`: unchanged if it already is one,
+    otherwise filtered by :func:`name_for_email`."""
+    if isinstance(value, EmailName) and value:
+        return value
+    return name_for_email(value, fallback=fallback)
+
+
+def org_name_for_email(org: object, *, fallback: str = "your customer") -> EmailName:
+    """The name a workspace goes by in mail, filtered: ``organizations.name``,
+    the one name every surface shows. A ``settings.company.name`` stored
+    before §811 is never read (decisions §811)."""
+    return name_for_email(getattr(org, "name", ""), fallback=fallback)
+
+
+def workspace_label_for_email(name: object, base_url: str | None) -> EmailName:
+    """A workspace's name with its address beside it, for a reader outside
+    the workspace (a supplier, someone looking up their sign-in page): the
+    address is the part nobody but FeohLedger chose, so it says which
+    workspace this is whatever the name claims. ``Acme (acme.example.com)``."""
+    label = as_email_name(name)
+    host = _host_of(base_url)
+    if not host:
+        return label
+    return EmailName(f"{label} ({host})" if label else host)
+
+
+def _host_of(base_url: str | None) -> str:
+    from urllib.parse import urlsplit
+
+    if not base_url:
+        return ""
+    try:
+        host = urlsplit(base_url).hostname or ""
+    except ValueError:
+        return ""
+    # A host is ASCII letters, digits, dots and hyphens; anything else is not
+    # printed.
+    return host if re.fullmatch(r"[a-z0-9.-]{1,253}", host) else ""
+
 
 _SCHEME_URL = re.compile(r"(?i)\b[a-z][a-z0-9+.-]*://\S*")
 _WWW = re.compile(r"(?i)\bwww\.\S*")
@@ -52,16 +114,20 @@ def _printable(text: str) -> str:
     )
 
 
-def name_for_email(value: object, *, fallback: str = "", max_length: int = MAX_NAME_LENGTH) -> str:
+def name_for_email(
+    value: object, *, fallback: str = "", max_length: int = MAX_NAME_LENGTH
+) -> EmailName:
     """``value`` made safe to print in an email body or subject: one line,
     no markup, no link. ``fallback`` when nothing is left."""
+    if isinstance(value, EmailName) and value and len(value) <= max_length:
+        return value
     text = unicodedata.normalize("NFKC", str(value or ""))
     text = _printable(text).translate(_DOT_LOOKALIKES)
     text = _SCHEME_URL.sub(" ", text)
     text = _WWW.sub(" ", text)
     text = _DOMAIN.sub(lambda m: m.group(0).replace(".", "[.]"), text)
     text = _MARKUP.sub("", text)
-    return _one_bounded_line(text, max_length) or fallback
+    return EmailName(_one_bounded_line(text, max_length) or fallback)
 
 
 def name_on_one_line(

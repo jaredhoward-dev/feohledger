@@ -13,7 +13,7 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from pydantic import BaseModel, Field, field_validator
-from sqlalchemy import case, exists, func, literal, not_, or_, select, true
+from sqlalchemy import case, exists, false, func, literal, not_, or_, select, true
 from sqlalchemy.exc import IntegrityError, SQLAlchemyError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -27,6 +27,7 @@ from app.api.deps import (
     require_permission,
     require_roles,
 )
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.money_filters import snap_lower_bound, snap_upper_bound
 from app.api.pagination import (
     DEFAULT_PAGE_SIZE,
@@ -73,7 +74,12 @@ from app.services.applied_credit_integrity import (
     applied_credit_conflicts,
 )
 from app.services.audit_access import log_access
-from app.services.card_issuance import card_cancel_disposition
+from app.services.card_issuance import (
+    card_cancel_disposition,
+    card_left_by_closed_payment_invoice_ids,
+    card_left_by_closed_payment_sql,
+)
+from app.services.card_locks import lock_payments_then_invoices
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.currency_conversion import (
     card_currency_sql,
@@ -191,6 +197,7 @@ from app.services.provider_credentials import (
     settings_with_secrets,
     strip_secrets,
 )
+from app.services.segregation_holds import KIND_OPEN_PAYMENT_RUNS
 from app.services.webhook_unseal_budget import record_unverified_unseal, unseal_budget_open
 from app.services.workflow_engine import (
     PAYMENT_VOID_ACTION,
@@ -882,6 +889,10 @@ def _queue_blocked_on_every_rail():
         _queue_currency_unknown(),
         applied_credit_conflict_exists(),
         _queue_fully_credited(),
+        # A live card naming a voided / failed payment shuts the card rail too
+        # (`REFUSAL_CARD_LEFT_BY_CLOSED_PAYMENT`, decisions §802). Already out
+        # of the selectable set through `_queue_live_card_exists`.
+        card_left_by_closed_payment_sql(Invoice.id),
     ]
     if CARD_CLAIM_ONLY_METHOD is None:
         clauses.append(_queue_live_card_exists())
@@ -3993,6 +4004,21 @@ def _refuse_future_paid_on(paid_on) -> None:
 EXTERNAL_PAYMENT_PAID_ON_FUTURE = "external_payment_paid_on_future"
 
 
+async def _lock_run_payments_then_invoices(
+    db: AsyncSession, invoice_ids: set[uuid.UUID]
+) -> list[Invoice]:
+    """A run route's locks after its run row: every payment of the run's
+    invoices (terminal ones too: the card webhook's late clearing locks a voided
+    payment, then its invoice), then the invoices in ID order (§803). Returns
+    the invoices, current under their locks."""
+    if not invoice_ids:
+        return []
+    ids = sorted(invoice_ids)
+    return await lock_payments_then_invoices(
+        db, select(Invoice).where(Invoice.id.in_(ids)), ids, live_only=False
+    )
+
+
 @router.post("/record-outside", response_model=PaymentResponse)
 async def record_payment_outside(
     body: RecordPaymentOutsideRequest,
@@ -4019,14 +4045,23 @@ async def record_payment_outside(
     _refuse_future_paid_on(body.paid_on)
     # Entity-scoped like every by-id money route here, and locked FOR UPDATE so
     # a double-click serializes: the second request wakes to a `paid` invoice
-    # and resolves as the idempotent replay.
-    invoice = (
-        await db.execute(
-            apply_entity_scope(
-                select(Invoice).where(Invoice.id == body.invoice_id), Invoice, entity_id
-            ).with_for_update()
-        )
-    ).scalar_one_or_none()
+    # and resolves as the idempotent replay. Its live payments are locked
+    # FIRST, then the invoice: the void, dispatch and card webhook take payment
+    # then invoice, and the other order deadlocks against them (§800, §803).
+    # The id is resolved in scope first, unlocked: an out-of-entity invoice is a
+    # 404 that must not hold another subsidiary's payments meanwhile.
+    scoped_invoice = apply_entity_scope(
+        select(Invoice).where(Invoice.id == body.invoice_id), Invoice, entity_id
+    )
+    in_scope = list(
+        (await db.execute(scoped_invoice.with_only_columns(Invoice.id))).scalars().all()
+    )
+    locked = (
+        await lock_payments_then_invoices(db, scoped_invoice, in_scope, live_only=True)
+        if in_scope
+        else []
+    )
+    invoice = locked[0] if locked else None
     if invoice is None:
         raise HTTPException(status_code=404, detail="Invoice not found")
 
@@ -4252,6 +4287,9 @@ async def list_payment_runs(
     # Only draft runs that need a CFO's sign-off and do not have it yet — the
     # dashboard and /cfo "awaiting the CFO" count reads `total` off this.
     awaiting_cfo: bool = False,
+    # The unfinished runs holding that person's delete or erasure
+    # (`api/held_by`, decisions §819): `user.manage` only.
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
     # The Runs tab a `payment.execute` holder needs to REACH a draft run's
     # RunDetailModal (where the Execute button lives). Exact match: default
@@ -4261,6 +4299,8 @@ async def list_payment_runs(
     entity_id: uuid.UUID | None = Depends(get_entity_id),
     org: Organization = Depends(get_tenant),
 ):
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     query = apply_entity_scope(select(PaymentRun), PaymentRun, entity_id)
 
     if status_filter:
@@ -4275,6 +4315,9 @@ async def list_payment_runs(
             PaymentRun.requires_cfo_approval.is_(True),
             PaymentRun.cfo_approved_at.is_(None),
         )
+    held = await held_by_ids(held_by, KIND_OPEN_PAYMENT_RUNS, user, org)
+    if held is not None:
+        query = query.where(PaymentRun.id.in_(held)) if held else query.where(false())
 
     count_query = select(func.count()).select_from(query.subquery())
     total = (await db.execute(count_query)).scalar() or 0
@@ -5104,9 +5147,10 @@ async def _execute_single_payment(
         # invoice.
         card = await find_live_card_for_invoice(db, invoice.id)
         minted = False
-        # Minted or converged, this payment settles on a card for this vendor.
-        _stamp_payee()
         if card is None:
+            # About to ask the provider to mint: this payment's card is for
+            # this vendor, so the instruction is stamped before the call.
+            _stamp_payee()
             contact.mark_called(payment)
             issue = await issue_card_for_invoice(
                 db=db,
@@ -5162,8 +5206,10 @@ async def _execute_single_payment(
             # a cancel or a charge committed since was invisible here: the link
             # below waited out the cancel's lock and this payment was booked
             # `completed` on a card the provider had already closed, with the
-            # vendor never paid (decisions §712). Invoice, then card: the void's
-            # order. `populate_existing` replaces the stale identity-map copy.
+            # vendor never paid (decisions §712). Payment, invoice, then card:
+            # the one order every card path takes, the webhook's included
+            # (`services/card_locks`, decisions §800). `populate_existing`
+            # replaces the stale identity-map copy.
             card = (
                 await db.execute(
                     select(VirtualCard)
@@ -5195,15 +5241,38 @@ async def _execute_single_payment(
                 payment.failure_reason = block
                 payment.completed_at = now
                 return
+            # A card that already names ANOTHER payment is not this payment's to
+            # settle on (decisions §802). The live-card slot pre-check ignores
+            # `payment_id`, so a card a voided payment's card leg could not
+            # confirm closed (`not_closed_retryable`) reaches here still naming
+            # that payment. Converging would book this payment `completed` while
+            # the card's settlement landed on the voided one and this leg never
+            # found its card; and the unconfirmed close may have gone through, so
+            # the card may already be dead at the provider. Re-pointing the card
+            # is rejected too: `payment_id` moves at most once (§800's lock
+            # helper relies on it). Asked after `card_settlement_block`, so a
+            # spent card still reports as spent. Refused before anything moves;
+            # the void's `retry-card-cancel` (or the Cards tab's Cancel, §712)
+            # closes the card, and the next run mints a fresh one.
+            if card.payment_id is not None and card.payment_id != payment.id:
+                payment.status = "failed"
+                payment.failure_reason = "card_linked_to_other_payment"
+                payment.completed_at = now
+                return
             # Link the card to THIS payment when nothing else owns it (a card
             # from `POST /api/cards/generate` carries no payment_id). The
             # payments list resolves a row's card via
             # `VirtualCard.payment_id == Payment.id`, so without this the UI
             # shows no card on a converged payment whose reference says
-            # `CARD-…`. Never re-point a card that already names another
-            # payment — that payment is live and the link is its badge.
+            # `CARD-…`. A card naming another payment was refused above.
             if card.payment_id is None:
                 card.payment_id = payment.id
+            # Converging instructs nothing at a provider, so the payee is
+            # stamped only here, once every converge refusal above has passed:
+            # a payment refused on the card carries no stamp (`_stamp_payee`).
+            # A mint that lost its race was stamped before its provider call
+            # and is re-stamped here with the same payee.
+            _stamp_payee()
 
         payment.status = "completed"
         payment.provider = card.card_provider
@@ -5778,20 +5847,19 @@ async def record_run_paid_outside(
     if refusal is not None:
         raise refusal.http()
 
-    # Lock order: run → invoices → payments, the order the per-invoice record
-    # takes (invoice → its payments), so the two can't deadlock on a shared
-    # invoice. Read the payments once unlocked to learn which invoices to lock.
-    # The invoices themselves are locked in ID order — the order `bulk/status`
-    # and `bulk/delete` take them in — or a bulk action over two invoices of
-    # this run, taken the other way round, deadlocks against it.
+    # Lock order: run → payments → invoices (§803). The run first, as every
+    # run route takes it; then every payment of the run's invoices, then the
+    # invoices in ID order, through `lock_payments_then_invoices`: the order
+    # the void, dispatch, card webhook, per-invoice record and bulk delete
+    # take, so none of them can deadlock against this on a shared invoice.
+    # Read the payments once unlocked to learn which invoices those are.
     payment_query = (
         select(Payment)
         .where(Payment.payment_run_id == run.id)
         .order_by(Payment.created_at.asc(), Payment.id.asc())
     )
     staged = (await db.execute(payment_query)).scalars().all()
-    for invoice_id in sorted({p.invoice_id for p in staged}):
-        await get_invoice_for_update(db, invoice_id)
+    await _lock_run_payments_then_invoices(db, {p.invoice_id for p in staged})
     payments = active_run_payments(
         (await db.execute(payment_query.with_for_update())).scalars().all()
     )
@@ -6124,12 +6192,11 @@ async def export_run_nacha(
     entries = []
     # Who each entry pays, stamped once the file is certain (decisions §383).
     payees: list[tuple[Payment, uuid.UUID | None, dict | None]] = []
-    # Every invoice is locked up front, in ID order — the order `bulk/status`,
-    # `bulk/delete` and record-as-paid take them in — so a bulk action over two
-    # of this run's invoices cannot deadlock against the export. The per-
-    # payment lock below is then already held.
-    for invoice_id in sorted({p.invoice_id for p in payments}):
-        await get_invoice_for_update(db, invoice_id)
+    # Every payment of the run's invoices, then every invoice in ID order, up
+    # front (run → payments → invoices, §803): the order the void, dispatch,
+    # bulk delete and record-as-paid take, so none can deadlock against the
+    # export. The per-payment invoice lock below is then already held.
+    await _lock_run_payments_then_invoices(db, {p.invoice_id for p in payments})
     checked: list[tuple[Payment, Invoice]] = []
     for payment in payments:
         # Locked like the dispatcher locks it: the checks below decide on the
@@ -6392,9 +6459,8 @@ async def verify_run_nacha(
     if refusal is not None:
         raise refusal.http()
 
-    # Locked in invoice-ID order, as the export takes them (see there).
-    for invoice_id in sorted({p.invoice_id for p in payments}):
-        await get_invoice_for_update(db, invoice_id)
+    # Payments, then invoices in ID order, as the export takes them (see there).
+    await _lock_run_payments_then_invoices(db, {p.invoice_id for p in payments})
     invoices = [await get_invoice_for_update(db, p.invoice_id) for p in payments]
 
     from app.services.erp_status_sync import (
@@ -6811,16 +6877,22 @@ async def retry_failed_payments(
     payable_ids: set[uuid.UUID] = set()
     blocked_ids: set[uuid.UUID] = set()
     card_claimed_ids: set[uuid.UUID] = set()
+    card_left_open_ids: set[uuid.UUID] = set()
     occupied_ids: set[uuid.UUID] = set()
     credit_conflict_ids: set[uuid.UUID] = set()
     vendor_refused_ids: set[uuid.UUID] = set()
     voiding_ids: set[uuid.UUID] = set()
     if invoice_ids:
+        # Every skip reason below is decided under the invoices' locks, taken
+        # after the run's and the invoices' payments, the order every run route
+        # and the void, dispatch and card webhook share (run, payments,
+        # invoices; §803, §813). Read unlocked, a card minted, a blocker raised
+        # or a payment booked between the read and the booking slipped past
+        # this gate, caught only by dispatch's own checks and
+        # `uq_payments_one_live_per_invoice`. A payment booked on every pass is
+        # the coded 409 `payment_lock_contended`: nothing booked, safe to retry.
         invoices = {
-            inv.id: inv
-            for inv in (await db.execute(select(Invoice).where(Invoice.id.in_(invoice_ids))))
-            .scalars()
-            .all()
+            inv.id: inv for inv in await _lock_run_payments_then_invoices(db, set(invoice_ids))
         }
         payable_ids = {
             iid for iid, inv in invoices.items() if inv.status.value in PAYABLE_INVOICE_STATUSES
@@ -6849,6 +6921,10 @@ async def retry_failed_payments(
         card_claimed_ids = await card_claimed_invoice_ids(
             db, ((p.invoice_id, p.method) for p in failed_payments)
         )
+        # A live card still naming a voided / failed payment: dispatch would
+        # refuse every rail (the card leg as `card_linked_to_other_payment`), so
+        # no attempt row is booked until the card is closed (decisions §802).
+        card_left_open_ids = await card_left_by_closed_payment_invoice_ids(db, invoice_ids)
         occupied_ids = set(
             (
                 await db.execute(
@@ -6879,6 +6955,9 @@ async def retry_failed_payments(
             continue
         if payment.invoice_id in currency_unknown_ids:
             skipped.append("currency_unknown")
+            continue
+        if payment.invoice_id in card_left_open_ids:
+            skipped.append("card_left_by_closed_payment")
             continue
         if payment.invoice_id in card_claimed_ids:
             skipped.append("invoice_has_live_card")

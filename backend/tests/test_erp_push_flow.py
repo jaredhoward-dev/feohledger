@@ -46,7 +46,7 @@ from collections import namedtuple
 from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import ANY, AsyncMock, patch
 
 import pytest
 
@@ -539,7 +539,7 @@ async def test_send_to_erp_internal_passes_org_erp_config_to_call_erp():
     ):
         await send_to_erp_internal(db, inv, erp_config=cfg)
 
-    call_erp.assert_awaited_once_with(db, inv, cfg, instance=inst)
+    call_erp.assert_awaited_once_with(db, inv, cfg, instance=inst, outcome=ANY)
 
 
 @pytest.mark.asyncio

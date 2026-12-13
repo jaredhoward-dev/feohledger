@@ -4,7 +4,7 @@ import uuid
 from datetime import datetime
 from decimal import Decimal
 
-from sqlalchemy import DateTime, ForeignKey, Index, Numeric, String, text
+from sqlalchemy import CheckConstraint, DateTime, ForeignKey, Index, Numeric, String, text
 from sqlalchemy.dialects.postgresql import UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -26,12 +26,26 @@ class VirtualCard(Base, EntityMixin, TimestampMixin):
             unique=True,
             postgresql_where=text("status <> 'cancelled'"),
         ),
+        # Only a cancelled card outlives its invoice, detached and stamped with
+        # when it was (decisions §810). Text matches migration 0182 verbatim.
+        CheckConstraint(
+            "invoice_id IS NOT NULL OR (status = 'cancelled' AND invoice_deleted_at IS NOT NULL)",
+            name="ck_virtual_cards_detached_cancelled",
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(UUID(as_uuid=True), primary_key=True, default=uuid.uuid4)
-    invoice_id: Mapped[uuid.UUID] = mapped_column(
-        UUID(as_uuid=True), ForeignKey("invoices.id"), nullable=False
+    # NULL only on a cancelled card whose invoice was deleted (decisions §810):
+    # the delete detaches it instead of deleting it, so a merchant's late force
+    # post still finds the card and opens the settlement-after-cancel flag
+    # (§549). The stamps below say when, by whom (a control-plane user id, no
+    # cross-database FK) and which invoice, the PEPPOL detach shape (§586).
+    invoice_id: Mapped[uuid.UUID | None] = mapped_column(
+        UUID(as_uuid=True), ForeignKey("invoices.id"), nullable=True
     )
+    invoice_deleted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    invoice_deleted_by_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
+    deleted_invoice_id: Mapped[uuid.UUID | None] = mapped_column(UUID(as_uuid=True))
     payment_id: Mapped[uuid.UUID | None] = mapped_column(
         UUID(as_uuid=True), ForeignKey("payments.id")
     )

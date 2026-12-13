@@ -70,6 +70,22 @@ expenses + contracts schemas. Optional `vendor_id` / `gl_account_id` are
 validated against the tenant's `vendors` / `gl_accounts` (a cross-tenant or
 unknown id is a 404).
 
+An item's `gl_account_id` is judged against the item's own chart by
+`services/gl_chart.resolve_gl_account_id`, the resolver expenses use too: the
+shared accounts (`entity_id IS NULL`) plus the accounts of the item's entity
+(on create, its catalog's). **An item with no entity is coded to the shared
+chart only**: it belongs to no subsidiary and a requisition line in any entity
+may order it, so an account private to one entity is refused (404 `GL account
+not found`, the same as an unknown id). A `PATCH` that re-sends the stored id
+unchanged is not re-judged; a change is (`docs/decisions.md` §801).
+
+The `vendor_id` of a catalog or item follows the same reading: it is judged
+against the row's own entity ∪ unstamped vendors
+(`vendor_matching.get_vendor_in_scope(..., row_entity=True)`), so a catalog or
+item with no entity may name only an unstamped vendor, since its vendor rides
+through punch-out onto a requisition in any entity. A vendor re-sent unchanged
+on `PATCH` is not re-judged.
+
 ### Route-ordering note
 
 The literal segments `guided-buying` and `items/{item_id}` are declared

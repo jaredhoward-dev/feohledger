@@ -1,5 +1,6 @@
 <script lang="ts">
-	import type { Component } from 'svelte';
+	import { tick, type Component } from 'svelte';
+	import { WORKSPACE_NAME_INVALID } from '#lib/api/refusalCodes.ts';
 	import HelpTip from '#lib/components/help/HelpTip.svelte';
 	import { page } from '$app/state';
 	import { api, ApiError } from '#lib/api.ts';
@@ -40,9 +41,7 @@
 	import { errorMessage } from '#lib/utils/apiError.ts';
 	import { setupStepDone, setupStepHref, type SetupStepId } from '#lib/utils/onboarding.ts';
 	import type { OnboardingResponse } from '#lib/types/analytics.ts';
-	import ErpConnectionPanel from '#lib/components/organization/ErpConnectionPanel.svelte';
 	import LineTotalCheckPanel from '#lib/components/organization/LineTotalCheckPanel.svelte';
-	import MatchRulesPanel from '#lib/components/organization/MatchRulesPanel.svelte';
 	import AgentAutonomyPanel from '#lib/components/organization/AgentAutonomyPanel.svelte';
 	import CompanyProfilePanel from '#lib/components/organization/CompanyProfilePanel.svelte';
 	import EmailIntakePanel from '#lib/components/organization/EmailIntakePanel.svelte';
@@ -51,16 +50,24 @@
 	import ExtractionPanel from '#lib/components/organization/ExtractionPanel.svelte';
 	import CardsPanel from '#lib/components/organization/CardsPanel.svelte';
 	import SecurityPanel from '#lib/components/organization/SecurityPanel.svelte';
+	import {
+		deviceSessionForm,
+		deviceSessionPatch,
+		type DeviceSessionForm,
+		type SecuritySettings
+	} from '#lib/types/deviceSessions.ts';
 	import PlanPanel from '#lib/components/organization/PlanPanel.svelte';
 	import DataSyncPanel from '#lib/components/organization/DataSyncPanel.svelte';
 	import GettingStartedPanel from '#lib/components/organization/GettingStartedPanel.svelte';
 	import InvoiceDefaultsPanel from '#lib/components/organization/InvoiceDefaultsPanel.svelte';
 	import {
 		cardAutoProvider,
+		companyRefusalField,
 		extractionProviderLabel,
 		type BrandingFields,
 		type CardsFields,
 		type ChatFields,
+		type CompanyContactField,
 		type CompanyFields,
 		type ExtractionFields,
 		type NachaFields,
@@ -71,6 +78,14 @@
 		type InvoiceDefaultsFields
 	} from '#lib/components/organization/panelState.ts';
 	import { withoutOwnedFraudKeys } from '#lib/types/orgControls.ts';
+	// Types only: the module itself rides the Fraud Detection panel's lazy
+	// chunk (`drift` below), so it costs this route's budget nothing.
+	import type {
+		BillingDriftThresholdErrors,
+		BillingDriftThresholdKey,
+		BillingDriftThresholds,
+		BillingDriftThresholdSpecs
+	} from '#lib/components/organization/billingDriftThresholds.ts';
 	import type { StoredErpConfig } from '#lib/types/erpConnection.ts';
 	import {
 		FEATURE_ERP_INTEGRATIONS,
@@ -90,6 +105,12 @@
 		logo_url: string;
 		vat_registration_number?: string;
 		companies_house_number?: string;
+		// Structured address + contact email (decisions §817); absent on a
+		// profile saved before them.
+		city?: string;
+		postal_code?: string;
+		country_code?: string;
+		email?: string;
 	}
 
 	interface InvoiceDefaults {
@@ -105,6 +126,7 @@
 		invoice_defaults: InvoiceDefaults;
 		erp?: StoredErpConfig;
 		fraud_rules?: Partial<FraudRules>;
+		security?: SecuritySettings;
 	}
 
 	interface OrgResponse {
@@ -137,7 +159,11 @@
 		website: '',
 		taxId: '',
 		vatNumber: '',
-		companiesHouseNumber: ''
+		companiesHouseNumber: '',
+		city: '',
+		postalCode: '',
+		countryCode: '',
+		email: ''
 	});
 	let invoiceDefaults = $state<InvoiceDefaultsFields>({
 		currency: 'USD',
@@ -551,7 +577,11 @@
 				website: data.settings.company.website,
 				taxId: data.settings.company.tax_id,
 				vatNumber: data.settings.company.vat_registration_number ?? '',
-				companiesHouseNumber: data.settings.company.companies_house_number ?? ''
+				companiesHouseNumber: data.settings.company.companies_house_number ?? '',
+				city: data.settings.company.city ?? '',
+				postalCode: data.settings.company.postal_code ?? '',
+				countryCode: data.settings.company.country_code ?? '',
+				email: data.settings.company.email ?? ''
 			};
 			invoiceDefaults = {
 				currency: data.settings.invoice_defaults.currency,
@@ -584,6 +614,8 @@
 				| Record<string, unknown>
 				| undefined;
 			mfaRequired = (mfaCfg?.required as boolean) ?? false;
+			// The phone's device session (decisions §818).
+			deviceSessions = deviceSessionForm(data.settings.security);
 
 			// Fraud rules — this read carries only the org's OVERRIDES. The
 			// canonical defaults they layer onto come from an admin-only endpoint
@@ -645,10 +677,16 @@
 	}
 
 	let savingProfile = $state(false);
+	/** The server's refusal of the workspace name, shown under the field (decisions §809). */
+	let companyNameError = $state('');
+	let companyFieldErrors = $state<Partial<Record<CompanyContactField, string>>>({});
 	let savingDefaults = $state(false);
 
 	// Security
 	let mfaRequired = $state(false);
+	let deviceSessions = $state<DeviceSessionForm>(deviceSessionForm(undefined));
+	// The platform's limits a workspace may shorten (admin read only).
+	let deviceSessionLimits = $derived(org?.settings.security?.device_session_limits);
 	let savingSecurity = $state(false);
 	// Advisory, computed server-side on every read (never persisted) — whether
 	// "require MFA" is actually enforced right now, or a silent no-op because
@@ -676,11 +714,31 @@
 	// same fact as `{}` ("this org overrides nothing").
 	let fraudOverrides = $state<Partial<FraudRules> | null>(null);
 
+	// The billing-drift thresholds live in `settings.enrichment`, beside the
+	// price-variance knobs, not in `fraud_rules` (decisions §798). Their
+	// defaults and ranges come from their own admin-only route.
+	let drift: typeof import('#lib/components/organization/billingDriftThresholds.ts') | null =
+		null;
+	let driftSpecs = $state<BillingDriftThresholdSpecs | null>(null);
+	let driftThresholds = $state<BillingDriftThresholds | null>(null);
+	// What the form was composed from (or last saved): the save sends only the
+	// thresholds that differ from it, never one the admin did not touch (§804).
+	let driftLoaded: BillingDriftThresholds | null = null;
+	let driftErrors = $state<BillingDriftThresholdErrors>({});
+
+	function storedEnrichment(): unknown {
+		return (org?.settings as unknown as Record<string, unknown> | undefined)?.enrichment;
+	}
+
 	/** Compose the form from (defaults ⊕ overrides), once both have landed. */
 	function composeFraud() {
 		if (!fraudDefaults || fraudOverrides === null) return;
 		fraud = { ...fraudDefaults, ...fraudOverrides };
 		personalEmailDomainsText = fraud.personal_email_domains.join('\n');
+		if (drift && driftSpecs) {
+			driftThresholds = drift.composeThresholds(driftSpecs, storedEnrichment());
+			driftLoaded = { ...driftThresholds };
+		}
 	}
 
 	$effect(() => {
@@ -704,7 +762,18 @@
 
 	async function loadFraudDefaults() {
 		try {
-			fraudDefaults = await api.get<FraudRules>('/api/organization/fraud-rules/defaults');
+			// A failed thresholds read leaves only that group absent (the
+			// panel renders it only with its specs), not the whole panel.
+			const [rules, specs, lib] = await Promise.all([
+				api.get<FraudRules>('/api/organization/fraud-rules/defaults'),
+				api
+					.get<BillingDriftThresholdSpecs>('/api/organization/billing-drift-thresholds/defaults')
+					.catch(() => null),
+				import('#lib/components/organization/billingDriftThresholds.ts').catch(() => null)
+			]);
+			drift = lib;
+			driftSpecs = lib ? specs : null;
+			fraudDefaults = rules;
 			composeFraud();
 		} catch {
 			// Non-fatal, and deliberately not substituted: a hardcoded client-side
@@ -849,6 +918,8 @@
 
 	async function saveProfile() {
 		savingProfile = true;
+		companyNameError = '';
+		companyFieldErrors = {};
 		try {
 			await patchSettings(m('org.section.companySaved'), {
 				company: {
@@ -858,10 +929,29 @@
 					tax_id: company.taxId,
 					vat_registration_number: company.vatNumber,
 					companies_house_number: company.companiesHouseNumber,
+					city: company.city,
+					postal_code: company.postalCode,
+					country_code: company.countryCode,
+					email: company.email,
 					logo_url: org?.settings.company.logo_url ?? '',
 				},
 			});
 		} catch (err) {
+			if (err instanceof ApiError && err.code === WORKSPACE_NAME_INVALID) {
+				// On the field it is about, announced by focusing it (WCAG 3.3.1).
+				companyNameError = errorMessage(err, m('org.toast.saveFailed'));
+				await tick();
+				document.getElementById('org-company-name')?.focus();
+				return;
+			}
+			const field = err instanceof ApiError ? companyRefusalField(err) : null;
+			if (field) {
+				// Under the field it names, focused (WCAG 3.3.1, decisions §817).
+				companyFieldErrors = { [field]: errorMessage(err, m('org.toast.saveFailed')) };
+				await tick();
+				document.getElementById(`org-company-${field}`)?.focus();
+				return;
+			}
 			toast(errorMessage(err, m('org.toast.saveFailed')), 'error');
 		} finally {
 			savingProfile = false;
@@ -998,6 +1088,7 @@
 		try {
 			await patchSettings(m('org.section.securitySaved'), {
 				mfa: { required: mfaRequired },
+				security: { device_sessions: deviceSessionPatch(deviceSessions) },
 			});
 		} catch (err) {
 			toast(errorMessage(err, m('org.toast.saveFailed')), 'error');
@@ -1006,8 +1097,34 @@
 		}
 	}
 
+	/** The sentence a refused threshold field shows, in the reader's language. */
+	function driftRangeMessage(key: BillingDriftThresholdKey): string {
+		const spec = driftSpecs![key];
+		const params = { min: drift!.formatThreshold(spec.min), max: drift!.formatThreshold(spec.max) };
+		if (key === 'new_charge_min_prior_invoices') return m('org.fraud.thresholdRangeWhole', params);
+		return spec.min_inclusive
+			? m('org.fraud.thresholdRange', params)
+			: m('org.fraud.thresholdRangeAbove', params);
+	}
+
 	async function saveFraud() {
 		if (!fraud) return;
+		driftErrors = {};
+		// Refuse here with the server's own rule, beside the field; the
+		// server's 422 is mapped onto the same field below.
+		// Only the thresholds the admin changed are sent (and checked).
+		const thresholds =
+			drift && driftSpecs && driftThresholds && driftLoaded
+				? drift.thresholdsForSave(driftThresholds, driftSpecs, driftLoaded)
+				: null;
+		if (drift && driftSpecs && driftThresholds && thresholds) {
+			const bad = drift.thresholdProblems(driftThresholds, driftSpecs, Object.keys(thresholds));
+			if (bad.length) {
+				driftErrors = Object.fromEntries(bad.map((k) => [k, driftRangeMessage(k)]));
+				toast(m('org.toast.saveFailed'), 'error');
+				return;
+			}
+		}
 		savingFraud = true;
 		try {
 			const domains = personalEmailDomainsText
@@ -1015,13 +1132,60 @@
 				.map((d) => d.trim().toLowerCase())
 				.filter((d) => d.length > 0);
 			const payload: FraudRules = { ...fraud, personal_email_domains: domains };
-			// The line-total switch has its own panel and writer; the server
-			// carries its stored value across this save (decisions §502).
-			await patchSettings(m('org.section.fraudSaved'), {
-				fraud_rules: withoutOwnedFraudKeys(payload)
-			});
+			// Two writers (decisions §804): the changed thresholds through their own
+			// audited one, which merges only those keys into
+			// `settings.enrichment` under the org row lock, then the rules
+			// through the PATCH. The line-total switch has its own panel and
+			// writer; the server carries its stored value across this save
+			// (decisions §502), and carries the thresholds the same way.
+			const patchRules = () =>
+				patchSettings(m('org.section.fraudSaved'), {
+					fraud_rules: withoutOwnedFraudKeys(payload)
+				});
+			if (drift)
+				await drift.saveFraudDetection(
+					{
+						saveThresholds: async (body) => {
+							const stored = await api.patch<
+								Partial<Record<BillingDriftThresholdKey, unknown>>
+							>('/api/organization/billing-drift-thresholds', body);
+							// Refresh the page's copy of the block from the writer's answer,
+							// so it holds what is stored even if the rules save fails next.
+							if (org && drift)
+								org = {
+									...org,
+									settings: {
+										...org.settings,
+										enrichment: drift.enrichmentWithStoredThresholds(storedEnrichment(), stored)
+									} as typeof org.settings
+								};
+							if (driftThresholds) driftLoaded = { ...driftThresholds };
+						},
+						patchRules
+					},
+					thresholds
+				);
+			else await patchRules();
 			fraud = payload;
 		} catch (err) {
+			if (drift && err instanceof drift.FraudRulesNotSavedError) {
+				toast(
+					m('org.fraud.rulesNotSaved', {
+						reason: errorMessage(err.cause, m('org.toast.saveFailed'))
+					}),
+					'error'
+				);
+				return;
+			}
+			if (
+				drift &&
+				driftSpecs &&
+				err instanceof ApiError &&
+				err.code === drift.BILLING_DRIFT_THRESHOLD_INVALID &&
+				drift.isBillingDriftThresholdKey(err.params.field)
+			) {
+				driftErrors = { [err.params.field]: driftRangeMessage(err.params.field) };
+			}
 			toast(errorMessage(err, m('org.toast.saveFailed')), 'error');
 		} finally {
 			savingFraud = false;
@@ -1032,6 +1196,8 @@
 		if (!fraudDefaults) return;
 		fraud = { ...fraudDefaults };
 		personalEmailDomainsText = fraudDefaults.personal_email_domains.join('\n');
+		if (drift && driftSpecs) driftThresholds = drift.composeThresholds(driftSpecs, {});
+		driftErrors = {};
 	}
 
 	async function savePayments() {
@@ -1908,7 +2074,13 @@
 				{/if}
 
 				{#if section === 'company'}
-					<CompanyProfilePanel bind:fields={company} saving={savingProfile} onsave={saveProfile} />
+					<CompanyProfilePanel
+						bind:fields={company}
+						bind:nameError={companyNameError}
+						bind:fieldErrors={companyFieldErrors}
+						saving={savingProfile}
+						onsave={saveProfile}
+					/>
 				{/if}
 
 				{#if section === 'defaults'}
@@ -2043,16 +2215,20 @@
 					{#if creds?.paused_blocks?.includes('erp')}
 						{#if PausedMarker}<PausedMarker testId="paused-marker-credential" />{/if}
 					{/if}
-					<ErpConnectionPanel
-						stored={org?.settings.erp}
-						{readOnly}
-						{userLoaded}
-						entitled={erpEntitled}
-						mergeEntitled={erpMergeEntitled}
-						onsaved={(data) => {
-							if (org) org = { ...org, settings: data.settings as unknown as OrgSettings };
-						}}
-					/>
+					<!-- Lazy: the route's largest panel, kept off its budgeted static
+					     weight (web-bundle-budget.yml, 2026-12-12 entry). -->
+					{#await import('#lib/components/organization/ErpConnectionPanel.svelte') then { default: Panel }}
+						<Panel
+							stored={org?.settings.erp}
+							{readOnly}
+							{userLoaded}
+							entitled={erpEntitled}
+							mergeEntitled={erpMergeEntitled}
+							onsaved={(data) => {
+								if (org) org = { ...org, settings: data.settings as unknown as OrgSettings };
+							}}
+						/>
+					{/await}
 				{/if}
 
 				{#if section === 'commerce'}
@@ -2107,6 +2283,8 @@
 				{#if section === 'security'}
 					<SecurityPanel
 						bind:mfaRequired
+						bind:deviceSessions
+						{deviceSessionLimits}
 						enforcementActive={mfaEnforcementActive}
 						{readOnly}
 						saving={savingSecurity}
@@ -2145,6 +2323,9 @@
 						<Panel
 							bind:rules={fraud}
 							bind:personalEmailDomainsText
+							bind:thresholds={driftThresholds}
+							thresholdSpecs={driftSpecs}
+							thresholdErrors={driftErrors}
 							{readOnly}
 							saving={savingFraud}
 							onsave={saveFraud}
@@ -2162,7 +2343,9 @@
 				{/if}
 
 				{#if section === 'match-rules'}
-					<MatchRulesPanel {readOnly} {userLoaded} />
+					{#await import('#lib/components/organization/MatchRulesPanel.svelte') then { default: Panel }}
+						<Panel {readOnly} {userLoaded} />
+					{/await}
 				{/if}
 
 				{#if section === 'line-total-check'}

@@ -18,7 +18,7 @@ from datetime import UTC, datetime, timedelta
 from decimal import Decimal
 from typing import Literal
 
-from sqlalchemy import func, select
+from sqlalchemy import exists, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -191,6 +191,53 @@ async def live_card_invoice_ids(db: AsyncSession, invoice_ids) -> set:
         select(VirtualCard.invoice_id).where(
             VirtualCard.invoice_id.in_(ids),
             VirtualCard.status != "cancelled",
+        )
+    )
+    return {i for i in rows.scalars().all() if i is not None}
+
+
+def card_left_by_closed_payment_sql(invoice_id_col):
+    """SQL predicate: a live card on the invoice still names a payment that is
+    no longer live (voided, failed, cancelled), the card a void's card leg could
+    not confirm closed (decisions §802).
+
+    No rail can pay such an invoice: every rail but ``virtual_card`` is refused
+    by the live-card claim, and the card leg refuses to converge onto a card
+    that names another payment (``card_linked_to_other_payment``). The card has
+    to be closed first (the void's ``retry-card-cancel``, or the Cards tab's
+    Cancel, §712), or reconciled if it was spent. ``invoice_id_col`` is the
+    invoice id the predicate correlates with (``Invoice.id`` in the queue).
+    """
+    from app.models.payment import LIVE_PAYMENT_TERMINAL_STATUSES, Payment
+
+    return exists(
+        select(1)
+        .select_from(VirtualCard)
+        .join(Payment, Payment.id == VirtualCard.payment_id)
+        .where(
+            VirtualCard.invoice_id == invoice_id_col,
+            VirtualCard.status != "cancelled",
+            Payment.status.in_(tuple(LIVE_PAYMENT_TERMINAL_STATUSES)),
+        )
+    )
+
+
+async def card_left_by_closed_payment_invoice_ids(db: AsyncSession, invoice_ids) -> set:
+    """Which of ``invoice_ids`` hold a live card that names a payment no longer
+    live — :func:`card_left_by_closed_payment_sql` as a batch read, for the run
+    builder and ``/retry-failed`` (decisions §802)."""
+    from app.models.payment import LIVE_PAYMENT_TERMINAL_STATUSES, Payment
+
+    ids = list(invoice_ids)
+    if not ids:
+        return set()
+    rows = await db.execute(
+        select(VirtualCard.invoice_id)
+        .join(Payment, Payment.id == VirtualCard.payment_id)
+        .where(
+            VirtualCard.invoice_id.in_(ids),
+            VirtualCard.status != "cancelled",
+            Payment.status.in_(tuple(LIVE_PAYMENT_TERMINAL_STATUSES)),
         )
     )
     return {i for i in rows.scalars().all() if i is not None}
@@ -850,9 +897,19 @@ async def notify_vendor_of_card(
         return False
     link = f"{public_url_template.rstrip('/')}/portal/cards/{plaintext_token}"
 
+    from app.services.email_text import as_email_name, name_for_email, workspace_label_for_email
+
+    # The customer's name, through the shared filter, with the workspace's
+    # address beside it: the vendor is outside that workspace, and this mail
+    # carries the card-reveal link (decisions §809). The vendor's own name is
+    # typed text too.
+    org_name = workspace_label_for_email(
+        as_email_name(org_name, fallback="Your customer"), public_url_template
+    )
+    vendor_name = name_for_email(vendor.name, fallback="there")
     subject = f"{org_name} sent you a virtual card payment"
     body_text = (
-        f"Hi {vendor.name},\n\n"
+        f"Hi {vendor_name},\n\n"
         f"{org_name} has issued a virtual card to pay invoice "
         f"{invoice.invoice_number or invoice.id} for "
         f"{_money_label(invoice.currency, card.amount_limit)}.\n\n"
@@ -872,7 +929,7 @@ async def notify_vendor_of_card(
     # The layout blocks escape their input: the vendor and org names are free
     # text a tenant typed, and must not become markup.
     body_html = (
-        email_paragraph(f"Hi {vendor.name},")
+        email_paragraph(f"Hi {vendor_name},")
         + email_paragraph(f"{org_name} has issued a virtual card to pay this invoice.")
         + email_credentials(
             [

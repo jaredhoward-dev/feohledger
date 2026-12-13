@@ -26,6 +26,7 @@ from app.config import settings
 from app.models.notification import EVENT_INVOICE_APPROVED
 from app.services import notification_dispatch as nd
 from app.services.branding import get_brand_context
+from app.services.device_session_policy import device_session_policy
 from app.services.notification_templates import InvoiceContext
 from app.services.post_commit import _JOBS_KEY
 from app.services.push_adapters import PushMessage, get_push_adapter, mock_adapter
@@ -59,8 +60,26 @@ def _user(*, prefs=None, tokens=None, locale=None, email="u@x.test"):
     )
 
 
-async def _notify(monkeypatch, recipients, *, sent_emails=None):
+_PLATFORM = object()
+
+
+async def _notify(
+    monkeypatch, recipients, *, sent_emails=None, session_state="live", device_policy=_PLATFORM
+):
     monkeypatch.setattr(nd, "_load_recipients", AsyncMock(return_value=recipients))
+    if session_state is not None:
+        # The registering session's state (decisions §807); the real check is
+        # driven by the tests at the end of this section.
+        monkeypatch.setattr(nd, "_push_session_state", AsyncMock(return_value=session_state))
+    # The workspace's device-session policy (decisions §818): the platform's
+    # unless the test names one (None: it could not be read).
+    monkeypatch.setattr(
+        nd,
+        "_resolve_device_policy",
+        AsyncMock(
+            return_value=device_session_policy({}) if device_policy is _PLATFORM else device_policy
+        ),
+    )
     monkeypatch.setattr(nd, "_resolve_org_link_context", AsyncMock(return_value=("acme", {})))
     monkeypatch.setattr(nd, "_resolve_org_brand", AsyncMock(return_value=get_brand_context(None)))
     monkeypatch.setattr(nd, "_send_chat_best_effort", AsyncMock())
@@ -203,6 +222,107 @@ async def test_drop_stale_device_token_only_removes_the_id_it_was_told_about(rea
     async with ctrl_mk() as s:
         m = (await s.execute(own)).scalar_one()
         assert m.device_tokens == {"ios": {"token": "fid-new"}}
+        m.device_tokens = {}
+        await s.commit()
+
+
+# ── The registering session (decisions §807) ────────────────────────────────
+
+
+async def test_a_phone_whose_session_ended_is_dropped_not_sent_to(monkeypatch):
+    dropped = AsyncMock()
+    monkeypatch.setattr(nd, "drop_ended_session_device", dropped)
+    u = _user(tokens={"ios": {"token": FID, "jti": "jti-gone"}})
+    await _notify(monkeypatch, {u.id: u}, session_state="ended")
+    assert list(mock_adapter.SENT) == []
+    dropped.assert_awaited_once_with(u.membership.id, "ios", FID, "jti-gone")
+
+
+async def test_an_unreadable_session_store_sends_nothing_and_drops_nothing(monkeypatch):
+    dropped = AsyncMock()
+    monkeypatch.setattr(nd, "drop_ended_session_device", dropped)
+    u = _user(tokens={"ios": {"token": FID, "jti": "jti-x"}})
+    await _notify(monkeypatch, {u.id: u}, session_state="unknown")
+    assert list(mock_adapter.SENT) == []
+    dropped.assert_not_awaited()
+
+
+async def test_an_unreadable_device_policy_sends_nothing_and_drops_nothing(monkeypatch):
+    """The workspace's device-session policy could not be read (decisions
+    §818): no push past a policy that may have ended the session, and no
+    registration lost to a transient error."""
+    dropped = AsyncMock()
+    monkeypatch.setattr(nd, "drop_ended_session_device", dropped)
+    u = _user(tokens={"ios": {"token": FID, "jti": "jti-x"}})
+    await _notify(monkeypatch, {u.id: u}, device_policy=None)
+    assert list(mock_adapter.SENT) == []
+    dropped.assert_not_awaited()
+
+
+async def test_the_session_check_reads_the_recipient_and_the_stamped_jti(monkeypatch):
+    """The real `_push_session_state`: asked about THIS recipient's account
+    and the JTI on the entry; an entry with no JTI (registered before §807)
+    is ended without asking; a store error is unknown."""
+    from app.services import session_management
+
+    asked: list[tuple] = []
+
+    async def _live(user_id, jti, _device_policy=None):
+        asked.append((user_id, jti))
+        return jti == "jti-live"
+
+    monkeypatch.setattr(session_management, "session_is_live", _live)
+    uid = uuid.uuid4()
+    assert await nd._push_session_state(uid, "jti-live") == "live"
+    assert await nd._push_session_state(uid, "jti-dead") == "ended"
+    assert await nd._push_session_state(uid, None) == "ended"
+    assert asked == [(uid, "jti-live"), (uid, "jti-dead")]
+
+    async def _boom(user_id, jti, _device_policy=None):
+        raise ConnectionError("redis down")
+
+    monkeypatch.setattr(session_management, "session_is_live", _boom)
+    assert await nd._push_session_state(uid, "jti-live") == "unknown"
+
+
+async def test_a_legacy_entry_without_a_session_is_dropped_at_dispatch(monkeypatch):
+    dropped = AsyncMock()
+    monkeypatch.setattr(nd, "drop_ended_session_device", dropped)
+    u = _user(tokens={"android": {"token": FID}})
+    await _notify(monkeypatch, {u.id: u}, session_state=None)
+    assert list(mock_adapter.SENT) == []
+    dropped.assert_awaited_once_with(u.membership.id, "android", FID, None)
+
+
+async def test_dropping_an_ended_sessions_device_is_compare_and_swap(realdb, monkeypatch):
+    """Only the entry still holding that id AND that session goes: a phone
+    that registered again since (new session or new id) keeps it."""
+    from app.models.membership import Membership
+
+    ctrl_mk = realdb.control_sessionmaker()
+    monkeypatch.setattr("app.database.control_session_factory", ctrl_mk)
+    uid = realdb.info("a").users["ap_manager"]
+    own = select(Membership).where(
+        Membership.user_id == uid, Membership.organization_id == realdb.info("a").org_id
+    )
+    async with ctrl_mk() as s:
+        m = (await s.execute(own)).scalar_one()
+        m.device_tokens = {
+            "ios": {"token": "fid-1", "jti": "jti-new"},
+            "android": {"token": "fid-2", "jti": "jti-old"},
+        }
+        mid = m.id
+        await s.commit()
+
+    await nd.drop_ended_session_device(mid, "ios", "fid-1", "jti-old")  # re-registered: kept
+    await nd.drop_ended_session_device(mid, "android", "fid-x", "jti-old")  # new id: kept
+    async with ctrl_mk() as s:
+        assert set((await s.execute(own)).scalar_one().device_tokens) == {"ios", "android"}
+
+    await nd.drop_ended_session_device(mid, "android", "fid-2", "jti-old")
+    async with ctrl_mk() as s:
+        m = (await s.execute(own)).scalar_one()
+        assert m.device_tokens == {"ios": {"token": "fid-1", "jti": "jti-new"}}
         m.device_tokens = {}
         await s.commit()
 

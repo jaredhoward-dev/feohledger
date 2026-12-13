@@ -209,11 +209,18 @@ class _Tally:
     def __init__(self, user_ids: Iterable[uuid.UUID]) -> None:
         self.ids: dict[str, uuid.UUID] = {str(u): u for u in user_ids}
         self.counts: dict[uuid.UUID, Counter[str]] = {u: Counter() for u in self.ids.values()}
+        #: The rows counted, per person and kind, where the pass names one:
+        #: the set a list's ``held_by=`` filter shows (:func:`open_record_ids`).
+        self.records: dict[uuid.UUID, dict[str, set[uuid.UUID]]] = {
+            u: {} for u in self.ids.values()
+        }
 
-    def add(self, user_id: object, kind: str) -> None:
+    def add(self, user_id: object, kind: str, *, record: uuid.UUID | None = None) -> None:
         person = self.ids.get(str(user_id))
         if person is not None:
             self.counts[person][kind] += 1
+            if record is not None:
+                self.records[person].setdefault(kind, set()).add(record)
 
     def result(self) -> dict[uuid.UUID, dict[str, int]]:
         return {
@@ -295,7 +302,7 @@ async def _invoices(session: AsyncSession, tally: _Tally) -> set[uuid.UUID]:
                 implicated_actors(inv) | approver_ids(inv, instance) | deciders.get(inv.id, set())
             )
             for person in wanted & shaped:
-                tally.add(person, KIND_OPEN_INVOICES)
+                tally.add(person, KIND_OPEN_INVOICES, record=inv.id)
             for person in (wanted & (receivers[inv.id] | inspectors[inv.id])) - shaped:
                 tally.add(person, KIND_OPEN_RECEIVING)
 
@@ -436,7 +443,7 @@ async def _exceptions(session: AsyncSession, tally: _Tally) -> None:
             continue
         for person in tally.ids.values():
             if segregation_refusal(row, None, person, action="resolve", org_settings=None):
-                tally.add(person, KIND_OPEN_EXCEPTIONS)
+                tally.add(person, KIND_OPEN_EXCEPTIONS, record=row.id)
     session.expunge_all()
 
 
@@ -457,7 +464,7 @@ async def _payment_runs(session: AsyncSession, tally: _Tally) -> None:
     for run in runs:
         for person in tally.ids.values():
             if run_segregation_violated(run.initiated_by, person, None):
-                tally.add(person, KIND_OPEN_PAYMENT_RUNS)
+                tally.add(person, KIND_OPEN_PAYMENT_RUNS, record=run.id)
     session.expunge_all()
 
 
@@ -570,7 +577,7 @@ async def _recurring_templates(session: AsyncSession, tally: _Tally) -> None:
     )
     for template in templates:
         for person in implicated_actor_ids(template, uploader_id=None) or ():
-            tally.add(person, KIND_RECURRING_TEMPLATES)
+            tally.add(person, KIND_RECURRING_TEMPLATES, record=template.id)
     session.expunge_all()
 
 
@@ -713,6 +720,31 @@ async def open_records(
 async def open_records_for(db_name: str, user_id: uuid.UUID) -> dict[str, int]:
     """:func:`open_records` for one person."""
     return (await open_records(db_name, [user_id]))[user_id]
+
+
+#: The kinds a list page can show for one person, and the pass that counts
+#: each: :func:`open_record_ids` runs only that pass (``docs/decisions.md``
+#: §819). A kind not here is stated by count, not listed.
+LISTABLE_KINDS = {
+    KIND_OPEN_INVOICES: _invoices,
+    KIND_OPEN_EXCEPTIONS: _exceptions,
+    KIND_OPEN_PAYMENT_RUNS: _payment_runs,
+    KIND_RECURRING_TEMPLATES: _recurring_templates,
+}
+
+
+async def open_record_ids(db_name: str, user_id: uuid.UUID, kind: str) -> set[uuid.UUID]:
+    """The rows :func:`open_records` counts as ``kind`` for ``user_id`` in the
+    workspace whose database is ``db_name``: the same pass, so the list a
+    refusal links to is exactly the records it counted (``docs/decisions.md``
+    §819). Only that workspace's database is read. ``kind`` is one of
+    :data:`LISTABLE_KINDS`."""
+    count_pass = LISTABLE_KINDS[kind]
+    tally = _Tally([user_id])
+    factory = async_sessionmaker(get_tenant_engine(db_name), expire_on_commit=False)
+    async with factory() as session:
+        await count_pass(session, tally)
+    return tally.records[user_id].get(kind, set())
 
 
 class HeldByOpenRecords(Exception):

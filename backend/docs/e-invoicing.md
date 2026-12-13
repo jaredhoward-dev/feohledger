@@ -430,7 +430,18 @@ Pure mapper from an ORM `Invoice` (+ its `InvoiceLineItem` rows + our identity)
 into the normalized model. The **seller** is the vendor (`vendor_name` /
 `vendor_tax_id` / `vendor_address` split on newline into address lines); the
 **buyer** (AccountingCustomerParty = us) is filled from `BuyerIdentity` — a
-dataclass that lives in `mapper.py`, *not* on the model. The seller's
+dataclass that lives in `mapper.py`, *not* on the model. Both exports (staff
+and supplier portal) build it with `buyer_identity_from_company(name,
+org.settings)`: the free-text `settings.company.address` becomes the address
+lines, and city (BT-52), postal code (BT-53), country (BT-55, ISO 3166-1
+alpha-2) and email (BT-58) come from `settings.company.city` / `postal_code` /
+`country_code` / `email`, which the web and mobile company panels write
+through `PATCH /api/organization` under `CompanyProfile`'s rule (a 422
+`organization_company_field_invalid` with `params.field` otherwise; every
+change audited as `organization.company_profile_updated`, key names only).
+The builder reads them only through `schemas/organization.company_contact_fields`,
+which re-checks each stored value against that rule, so a value a raw PATCH
+stored before it never reaches a document (decisions §817). The seller's
 `country_code` is **derived from the VAT-id prefix** (`DE…` → DE, `FR…` → FR,
 Greece's `EL…` → GR, `GB…` → GB) because the `Invoice` row has no vendor-country
 column — this is what lets the outbound export guard validate the supplier's
@@ -452,8 +463,8 @@ end to end.
 
 | Route | Auth | Behaviour |
 |-------|------|-----------|
-| `GET /api/invoices/{id}/einvoice?format=ubl` | employee JWT + `require_roles(admin, ap_manager, cfo, ap_clerk)`, `get_tenant_db` + `get_tenant` | Maps the tenant invoice → doc, resolves `BuyerIdentity` from `org.settings["company"]` (+ `Entity.name` override when `invoice.entity_id` is set), **asserts tax-valid (422 on failure** — an AP user must not emit a non-compliant invoice; body is the PII-free STRUCTURED error list, see § The 422 body), then returns the e-invoice as an `application/xml` attachment. Unknown invoice → 404. `format` selects the dialect: `ubl` (default) or `cii` (UN/CEFACT CII) take the **built-in** path (shared normalized model + the same `assert_valid` tax guard, only the generator differs); `fatturapa` (IT) / `cfdi` (MX) / `nfe` (BR) / `dian` (CO) select a **national format** via the country-format registry (see below); an unknown token → 400. The `ubl` download is `einvoice-<n>.xml`; every other dialect is format-tagged (`einvoice-<n>-<format>.xml`) so they don't collide. National exports validate via the format's own `validate(doc)` (422 PII-free on failure). |
-| `GET /portal/invoices/{id}/einvoice` | vendor JWT (`get_current_vendor_user`) | **Vendor-scoped**: the query is `WHERE Invoice.id == id AND Invoice.vendor_id == vu.vendor_id` — a foreign or unknown invoice returns 404 (never a foreign document). Resolves the buyer `Organization` via the injected control session (`get_control_db`) by `invoice.organization_id` (same pattern as the remittance route). Does **not** 422 the supplier on a tax soft-warning — the UBL is always returned and any validation issue is logged field-only, never surfaced to the vendor. |
+| `GET /api/invoices/{id}/einvoice?format=ubl` | employee JWT + `require_roles(admin, ap_manager, cfo, ap_clerk)`, `get_tenant_db` + `get_tenant` | Maps the tenant invoice → doc, resolves `BuyerIdentity` from `org.settings["company"]` (`buyer_identity_from_company`, decisions §817), named by `organizations.name` (+ `Entity.name` override when `invoice.entity_id` is set; a `settings.company.name` is never read, decisions §811), **asserts tax-valid (422 on failure** — an AP user must not emit a non-compliant invoice; body is the PII-free STRUCTURED error list, see § The 422 body), then returns the e-invoice as an `application/xml` attachment. Unknown invoice → 404. `format` selects the dialect: `ubl` (default) or `cii` (UN/CEFACT CII) take the **built-in** path (shared normalized model + the same `assert_valid` tax guard, only the generator differs); `fatturapa` (IT) / `cfdi` (MX) / `nfe` (BR) / `dian` (CO) select a **national format** via the country-format registry (see below); an unknown token → 400. The `ubl` download is `einvoice-<n>.xml`; every other dialect is format-tagged (`einvoice-<n>-<format>.xml`) so they don't collide. National exports validate via the format's own `validate(doc)` (422 PII-free on failure). |
+| `GET /portal/invoices/{id}/einvoice` | vendor JWT (`get_current_vendor_user`) | **Vendor-scoped**: the query is `WHERE Invoice.id == id AND Invoice.vendor_id == vu.vendor_id` — a foreign or unknown invoice returns 404 (never a foreign document). Resolves the buyer `Organization` via the injected control session (`get_control_db`) by `invoice.organization_id` (same pattern as the remittance route), and its party through the same `buyer_identity_from_company` the staff export uses (decisions §817). Does **not** 422 the supplier on a tax soft-warning — the UBL is always returned and any validation issue is logged field-only, never surfaced to the vendor. |
 
 ### Country tax validation (`tax_rules.py`)
 

@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi import status as http_status
 from pydantic import BaseModel, Field
-from sqlalchemy import case, func, select
+from sqlalchemy import case, false, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -17,6 +17,7 @@ from app.api.deps import (
     require_permission,
     require_roles,
 )
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.pagination import (
     MAX_SELECT_ALL_IDS,
     MatchingIdsResponse,
@@ -56,7 +57,11 @@ from app.services.exception_lifecycle import (
     workflow_instances_for,
 )
 from app.services.memberships import load_member
-from app.services.payment_gates import PAYMENT_BLOCKING_EXCEPTION_TYPES
+from app.services.payment_gates import (
+    PAYABLE_INVOICE_STATUSES,
+    PAYMENT_BLOCKING_EXCEPTION_TYPES,
+)
+from app.services.segregation_holds import KIND_OPEN_EXCEPTIONS
 from app.tenant import apply_entity_scope, get_entity_id, get_tenant, get_tenant_db
 from app.utils.currency_code import iso_currency_or_none
 from app.utils.search import ilike_contains
@@ -89,22 +94,29 @@ async def lock_invoice_then_exception(
     db: AsyncSession, scoped
 ) -> tuple[APException, Invoice | None]:
     """The one exception ``scoped`` selects and its invoice, locked in the
-    project's order (the invoice, then the row; decisions §545, §581, §705) and
-    re-read, so a writer that waited judges the row as the other left it. 404
-    when the row is missing or out of scope."""
+    project's order (the invoice's live payments, then the invoice, then the
+    row; decisions §545, §581, §705, §803) and re-read, so a writer that waited
+    judges the row as the other left it. 404 when the row is missing or out of
+    scope.
+
+    The live payments come first because a decision can record a payment: a
+    cleared blocker re-attempts the ERP's kept payment
+    (`erp_status_sync.retry_erp_reported_payments`), which locks them, and the
+    void, dispatch and card webhook take payment then invoice."""
+    from app.services.card_locks import lock_payments_then_invoices
+
     found = (await db.execute(scoped)).scalar_one_or_none()
     if found is None:
         raise HTTPException(status_code=404, detail="Exception not found")
     invoice = None
     if found.invoice_id is not None:
-        invoice = (
-            await db.execute(
-                select(Invoice)
-                .where(Invoice.id == found.invoice_id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
-            )
-        ).scalar_one_or_none()
+        locked = await lock_payments_then_invoices(
+            db,
+            select(Invoice).where(Invoice.id == found.invoice_id),
+            [found.invoice_id],
+            live_only=True,
+        )
+        invoice = locked[0] if locked else None
     row = (
         await db.execute(
             scoped.with_for_update(of=APException).execution_options(populate_existing=True)
@@ -116,16 +128,17 @@ async def lock_invoice_then_exception(
 
 
 async def lock_invoices_then_exceptions(db: AsyncSession, scoped) -> list[APException]:
-    """Every exception ``scoped`` selects, locked after their invoices, each
-    set in id order (one order for every bulk caller), and re-read."""
+    """Every exception ``scoped`` selects, locked after their invoices' live
+    payments and their invoices, each set in id order (one order for every bulk
+    caller), and re-read. Payments first for the reason
+    :func:`lock_invoice_then_exception` gives (§803)."""
+    from app.services.card_locks import lock_payments_then_invoices
+
     found = (await db.execute(scoped)).scalars().all()
     invoice_ids = sorted({e.invoice_id for e in found if e.invoice_id is not None})
     if invoice_ids:
-        await db.execute(
-            select(Invoice.id)
-            .where(Invoice.id.in_(invoice_ids))
-            .order_by(Invoice.id)
-            .with_for_update()
+        await lock_payments_then_invoices(
+            db, select(Invoice).where(Invoice.id.in_(invoice_ids)), invoice_ids, live_only=True
         )
     return list(
         (
@@ -193,6 +206,8 @@ def record_erp_payment_refusal(
     user: User,
     org_settings: dict | None,
     instance: WorkflowInstance | None = None,
+    *,
+    precheck: bool = False,
 ) -> dict | None:
     """What ``POST /{id}/record-erp-payment`` would answer ``user`` before it
     reaches the money gates — ``None`` to offer the action, else a coded
@@ -209,6 +224,12 @@ def record_erp_payment_refusal(
 
     The invoice-state gates (another blocker, a live payment or card, ...) are
     left to the record itself, whose coded refusal says which one bit.
+
+    ``precheck``: the endpoint's look before it reads the ERP, unlocked
+    (§816). It skips only the blocking row's clearing segregation check,
+    which needs the workflow instance (not loaded ahead of the lock), so it
+    never refuses what the full verdict would take; the full verdict runs
+    again under the locks.
     """
     from app.api.refusals import coded_refusal, role_not_permitted
     from app.services.exception_lifecycle import is_payment_blocking, refusal_message
@@ -227,8 +248,12 @@ def record_erp_payment_refusal(
     if is_payment_blocking(exc.exception_type):
         if not holds_any_role(user, EXCEPTION_DECIDE_ROLES):
             return role_not_permitted()
-        code = segregation_refusal(
-            exc, inv, user.id, action="resolve", org_settings=org_settings, instance=instance
+        code = (
+            None
+            if precheck
+            else segregation_refusal(
+                exc, inv, user.id, action="resolve", org_settings=org_settings, instance=instance
+            )
         )
         if code:
             return coded_refusal(code, refusal_message(code))
@@ -425,6 +450,7 @@ def _exception_list_filters(
     assigned_to_user_id: str | None,
     search: str | None,
     invoice_joined: bool = False,
+    only_ids: set[uuid.UUID] | None = None,
 ):
     """Apply the exception-queue filters to ``query``.
 
@@ -450,6 +476,10 @@ def _exception_list_filters(
     alone and need the join added for the search leg only. An exception has at
     most one invoice, so the join cannot fan a count out — it is conditional only
     so the unsearched tallies stay single-table queries.
+
+    ``only_ids`` narrows to a set the endpoint resolved first: ``held_by``'s
+    open exceptions holding a person's removal (``api/held_by``, decisions
+    §819). An empty set matches nothing.
     """
     if status_filter and status_filter.strip() != STATUS_ALL:
         statuses = [s.strip() for s in status_filter.split(",")]
@@ -471,6 +501,8 @@ def _exception_list_filters(
         query = query.where(
             ilike_contains(Invoice.invoice_number, term) | ilike_contains(Invoice.vendor_name, term)
         )
+    if only_ids is not None:
+        query = query.where(APException.id.in_(only_ids)) if only_ids else query.where(false())
     return query
 
 
@@ -481,6 +513,7 @@ async def list_exceptions(
     severity: str | None = None,
     assigned_to_user_id: str | None = None,
     search: str | None = None,
+    held_by: uuid.UUID | None = None,
     sort: SortParams = Depends(sort_params),
     pagination: PaginationParams = Depends(pagination_params),
     db: AsyncSession = Depends(get_tenant_db),
@@ -490,6 +523,8 @@ async def list_exceptions(
 ):
     # Resolved before any query runs, so an unknown `sort=` is a 422 naming the
     # accepted keys rather than a parameter silently ignored.
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     order_by = resolve_order_by(
         sort,
         EXCEPTION_SORTABLE_COLUMNS,
@@ -515,6 +550,7 @@ async def list_exceptions(
         assigned_to_user_id=assigned_to_user_id,
         search=search,
         invoice_joined=True,
+        only_ids=await held_by_ids(held_by, KIND_OPEN_EXCEPTIONS, user, org),
     )
 
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar() or 0
@@ -559,7 +595,9 @@ async def list_exception_ids(
     severity: str | None = None,
     assigned_to_user_id: str | None = None,
     search: str | None = None,
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
@@ -569,6 +607,8 @@ async def list_exception_ids(
     `GET /exceptions` — `search` included — so the two describe the same set.
     Takes no `sort`: the selection is a set, and its order cannot change which
     rows a bulk action touches."""
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     query = apply_entity_scope(select(APException.id), APException, entity_id)
     query = _exception_list_filters(
         query,
@@ -577,6 +617,7 @@ async def list_exception_ids(
         severity=severity,
         assigned_to_user_id=assigned_to_user_id,
         search=search,
+        only_ids=await held_by_ids(held_by, KIND_OPEN_EXCEPTIONS, user, org),
     )
 
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar() or 0
@@ -594,7 +635,9 @@ async def exception_summary(
     severity: str | None = None,
     assigned_to_user_id: str | None = None,
     search: str | None = None,
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(ROLE_ADMIN, ROLE_AP_MANAGER)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
@@ -626,18 +669,28 @@ async def exception_summary(
     that default.
 
     `payment_blocking` is how many of the `open` + `escalated` exceptions are
-    of a type that holds a payment (`payment_gates.PAYMENT_BLOCKING_EXCEPTION_TYPES`,
-    which stops a run while the exception is open or escalated). It is counted
-    in the status tally's own statement, so it honours the filters that tally
-    honours (type, severity, assignee, search; not status) and is never more
-    than `open + escalated`.
+    holding a payment the run gate would otherwise make: of a type that holds a
+    payment (`payment_gates.PAYMENT_BLOCKING_EXCEPTION_TYPES`, which stops a run
+    while the exception is open or escalated) AND linked to an invoice at a
+    payable status (`payment_gates.PAYABLE_INVOICE_STATUSES`, the set the
+    payment queue offers). A flag linked to no invoice, or to one already paid,
+    done, or not yet approved, holds no payment and is not counted (decisions
+    §814). It counts exceptions, not invoices: two flags on one payable invoice
+    are two, and each alone would stop it, so "2 are holding a payment" under
+    the exceptions figure is true of both. It is counted in the status tally's
+    own statement, so it honours the filters that tally honours (type,
+    severity, assignee, search; not status) and is never more than
+    `open + escalated`.
     """
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     filters = {
         "status_filter": status_filter,
         "exception_type": exception_type,
         "severity": severity,
         "assigned_to_user_id": assigned_to_user_id,
         "search": search,
+        "only_ids": await held_by_ids(held_by, KIND_OPEN_EXCEPTIONS, user, org),
     }
 
     async def tally(column, **own_dimension_off) -> dict:
@@ -652,7 +705,13 @@ async def exception_summary(
     # The status tally and `payment_blocking` in ONE statement: the second
     # count is a subset of the first's rows, so the response can never report
     # more payment-blocking exceptions than unresolved ones.
-    blocking = APException.exception_type.in_(PAYMENT_BLOCKING_EXCEPTION_TYPES)
+    # Holding a payment = a blocking type on an invoice the payment queue would
+    # otherwise offer (decisions §814). A subquery rather than a join: the
+    # search filter joins `Invoice` on its own, and an IN cannot fan a count out.
+    payable_invoice_ids = select(Invoice.id).where(Invoice.status.in_(PAYABLE_INVOICE_STATUSES))
+    blocking = APException.exception_type.in_(
+        PAYMENT_BLOCKING_EXCEPTION_TYPES
+    ) & APException.invoice_id.in_(payable_invoice_ids)
     status_rows = (
         await db.execute(
             _exception_list_filters(
@@ -910,6 +969,18 @@ async def resolve_exception(
     }
 
 
+def _raise_record_refusal(verdict: dict | None) -> None:
+    """:func:`record_erp_payment_refusal`'s verdict as the endpoint's answer:
+    409 for a row that is not (or no longer) one to record, else 403."""
+    if verdict is None:
+        return
+    status_code = {
+        EXCEPTION_NOT_ERP_PAID_REPORT: http_status.HTTP_409_CONFLICT,
+        EXCEPTION_NOT_ACTIONABLE: http_status.HTTP_409_CONFLICT,
+    }.get(verdict.get("code"), http_status.HTTP_403_FORBIDDEN)
+    raise HTTPException(status_code=status_code, detail=verdict)
+
+
 @router.post("/{exception_id}/record-erp-payment")
 async def record_erp_payment(
     exception_id: uuid.UUID,
@@ -950,10 +1021,12 @@ async def record_erp_payment(
     )
     from app.api.refusals import coded_refusal
     from app.schemas.payment import PaymentResponse
+    from app.services.card_locks import lock_payments_then_invoices
     from app.services.erp_status_sync import (
         ERP_PAID_AMOUNT_UNCONFIRMED,
         hold_unconfirmed_erp_payment,
-        read_back_unstated_figure,
+        posted_bill,
+        read_kept_figure_ahead,
         reported_payment_parts,
     )
     from app.services.exception_lifecycle import is_payment_blocking
@@ -972,19 +1045,41 @@ async def record_erp_payment(
     found = (await db.execute(scoped)).scalar_one_or_none()
     if found is None:
         raise HTTPException(status_code=404, detail="Exception not found")
-    invoice = None
-    if found.invoice_id is not None:
-        # The INVOICE first, then the row: the order every ERP writer
-        # (`apply_bill_report`, the webhook, the re-attempt) takes them in, so
-        # a click racing a sweep tick waits rather than deadlocks.
-        invoice = (
-            await db.execute(
-                select(Invoice)
-                .where(Invoice.id == found.invoice_id)
-                .with_for_update()
-                .execution_options(populate_existing=True)
+    found_invoice_id = found.invoice_id
+    read_ahead = None
+    if found_invoice_id is not None and not (found.erp_report or {}).get("amount"):
+        # A row that states no figure (a QuickBooks row kept before §393): its
+        # bill is read NOW, before any lock below, so the ERP's latency holds
+        # no void, dispatch or card webhook on the invoice (§816). A caller
+        # the endpoint would refuse anyway is refused first, unlocked, so a
+        # refusal never costs an ERP round trip; the full verdict runs again
+        # under the locks. The read ends this transaction before it calls
+        # out, so no pooled connection waits on the ERP either. What was read
+        # is re-checked under the locks, and counts only for that row and bill.
+        _raise_record_refusal(
+            record_erp_payment_refusal(
+                found,
+                await db.get(Invoice, found_invoice_id),
+                user,
+                org.settings,
+                precheck=True,
             )
-        ).scalar_one_or_none()
+        )
+        read_ahead = await read_kept_figure_ahead(db, found, org=org)
+    invoice = None
+    if found_invoice_id is not None:
+        # The invoice's live payments, then the INVOICE, then the row: the
+        # order every ERP writer (`apply_bill_report`, the webhook, the
+        # re-attempt) takes them in, so a click racing a sweep tick waits
+        # rather than deadlocks; and payment before invoice, as the void,
+        # dispatch and card webhook take them (§800, §803).
+        locked = await lock_payments_then_invoices(
+            db,
+            select(Invoice).where(Invoice.id == found_invoice_id),
+            [found_invoice_id],
+            live_only=True,
+        )
+        invoice = locked[0] if locked else None
     # Then the row, locked and RE-READ, so a second click that waited on the
     # first judges it as the first left it (resolved → 409), not as it was.
     row = (
@@ -992,18 +1087,14 @@ async def record_erp_payment(
             scoped.with_for_update(of=APException).execution_options(populate_existing=True)
         )
     ).scalar_one_or_none()
-    if row is None or row.invoice_id != found.invoice_id:
+    if row is None or row.invoice_id != found_invoice_id:
         raise HTTPException(status_code=404, detail="Exception not found")
 
-    verdict = record_erp_payment_refusal(
-        row, invoice, user, org.settings, await workflow_instance_for(db, row, invoice)
+    _raise_record_refusal(
+        record_erp_payment_refusal(
+            row, invoice, user, org.settings, await workflow_instance_for(db, row, invoice)
+        )
     )
-    if verdict is not None:
-        status_code = {
-            EXCEPTION_NOT_ERP_PAID_REPORT: http_status.HTTP_409_CONFLICT,
-            EXCEPTION_NOT_ACTIONABLE: http_status.HTTP_409_CONFLICT,
-        }.get(verdict.get("code"), http_status.HTTP_403_FORBIDDEN)
-        raise HTTPException(status_code=status_code, detail=verdict)
 
     # The ERP stated the cash it paid (decisions §386, §393): that figure is the
     # one recorded, never FeohLedger's own, so a row kept for
@@ -1017,12 +1108,26 @@ async def record_erp_payment(
     # beside it, and booked with it, so the 1099 splits a cheque-plus-card bill.
     stated_parts = rail_parts_from_json(facts.get("payment_parts")) if stated else ()
     if not stated and invoice is not None:
-        # No figure stated (a QuickBooks row kept before §393): the bill is
-        # read again under the invoice lock held above, and only the figure it
-        # states now is recorded, the re-attempt's rule. A read that confirms
-        # none is refused, and a non-blocking row is re-raised as blocking:
-        # the bill is paid in the ERP, so no run may pay it meanwhile.
-        figure = await read_back_unstated_figure(db, invoice=invoice, org=org, facts=facts)
+        # No figure stated (a QuickBooks row kept before §393): the bill was
+        # read before the locks above, and only the figure it states is
+        # recorded, the re-attempt's rule, and only if the row and the bill
+        # it names are still exactly what was read (§816). A row or bill
+        # that moved meanwhile is refused with nothing written: the next
+        # click reads again. A read that confirms none is refused, and a
+        # non-blocking row is re-raised as blocking: the bill is paid in the
+        # ERP, so no run may pay it meanwhile.
+        with db.no_autoflush:
+            bill_now = await posted_bill(db, invoice.id)
+        if read_ahead is None or not read_ahead.still_holds(row, bill_now):
+            raise HTTPException(
+                status_code=http_status.HTTP_409_CONFLICT,
+                detail=coded_refusal(
+                    ERP_PAID_AMOUNT_UNCONFIRMED,
+                    "The ERP's bill could not be read to confirm what was paid. "
+                    "Check the bill in the ERP, then try again.",
+                ),
+            )
+        figure = read_ahead.figure
         if figure.needed:
             if figure.amount is None:
                 if not is_payment_blocking(row.exception_type):

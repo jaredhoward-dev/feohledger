@@ -6,6 +6,7 @@ Each message contains { invoice_id, org_id, actor_id }.
 Deploy this module as the Lambda handler: app.services.erp_lambda.handler
 """
 
+import json
 import uuid
 
 from sqlalchemy import select
@@ -21,7 +22,30 @@ from app.tenant_url import control_url_from_env, make_tenant_url
 
 def handler(event, context):
     """AWS Lambda entry point — processes an SQS batch (``lambda_runtime``)."""
-    return run_sqs_batch(event, _process_message)
+    return run_sqs_batch(_with_push_tokens(event), _process_message)
+
+
+def _with_push_tokens(event: dict) -> dict:
+    """Give every record a push owner token (`erp.PUSH_OWNER_KEY`, decisions
+    §812): the one ``erp_dispatch`` put in the body, or, for a message queued
+    before the token existed, one derived from the record's SQS ``messageId``,
+    which every redelivery of that message carries unchanged. Without it each
+    delivery of such a message got a fresh owner and a redelivery found its
+    own earlier claim foreign. A body that does not parse is left as it is for
+    ``run_sqs_batch`` to report."""
+    records = []
+    for record in (event or {}).get("Records") or []:
+        try:
+            body = json.loads(record["body"])
+        except (KeyError, TypeError, ValueError):
+            records.append(record)
+            continue
+        message_id = record.get("messageId")
+        if isinstance(body, dict) and not body.get("push_token") and message_id:
+            body = {**body, "push_token": f"sqs:{message_id}"}
+            record = {**record, "body": json.dumps(body)}
+        records.append(record)
+    return {**(event or {}), "Records": records}
 
 
 async def _process_message(body: dict) -> None:
@@ -75,11 +99,22 @@ async def _process_message(body: dict) -> None:
             if not credentials_ok:
                 from app.services.erp import fail_erp_send_without_credentials
 
-                await fail_erp_send_without_credentials(db, invoice, actor_id=actor_id)
+                await fail_erp_send_without_credentials(
+                    db, invoice, actor_id=actor_id, owner=body.get("push_token")
+                )
                 return
 
             # Invoice is already in sending_to_erp state — run the ERP call
-            await send_to_erp_internal(db, invoice, actor_id=actor_id, erp_config=erp_config)
+            # The message's token owns the push, so a redelivery of this
+            # message resumes it; a message from before the token existed
+            # carries one derived from its SQS messageId (`handler`, §812).
+            await send_to_erp_internal(
+                db,
+                invoice,
+                actor_id=actor_id,
+                erp_config=erp_config,
+                owner=body.get("push_token"),
+            )
         except Exception:
             await db.rollback()
             raise

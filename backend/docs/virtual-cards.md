@@ -769,7 +769,7 @@ float.
 | `card.clearing_refused` | a further clearing on a settled card was not applied (decisions §554) | `last_four`, `reason` (`not_an_increase` \| `provider_single_settlement` \| `no_amount`), `cleared_amount`, `amount_charged`, `currency` |
 | `card.settlement_refused` | a settlement webhook stated no usable figure (absent, zero, unparseable, another currency) — the card and the run leg are left as they were (decisions §557), the card is held as possibly spent and a `card_settlement_refused` flag opens (§562) | `last_four`, `status`, `reason` (`no_amount`), `currency` |
 | `payment.settled_amount_changed` | a further clearing changed a completed run payment's `settled_amount` (decisions §562); entity the payment | `from`, `to` (string Decimals or null), `currency`, `via` (`card.clearing_added`), `virtual_card_id` |
-| `card.settled_after_cancel` | a settlement webhook arrives for a `cancelled` card — the card is left cancelled and a payment-blocking `payment_reconciliation` exception is opened on its invoice (decisions §549) | `last_four`, `status`, `settled_amount` (string Decimal or null), `currency`, `invoice_id` |
+| `card.settled_after_cancel` | a settlement webhook arrives for a `cancelled` card — the card is left cancelled and a payment-blocking `payment_reconciliation` exception is opened on its invoice (decisions §549) | `last_four`, `status`, `settled_amount` (string Decimal or null), `currency`, `invoice_id` (null once the invoice was deleted), `deleted_invoice_id` (§810) |
 | `card.settled` | settlement webhook completes + accrues the rebate | `last_four`, `from`, `to`, `rebate_amount`, `rebate_rate`, `rebate_base` (string Decimals), `rebate_base_source` (`settled` \| `charged` \| `unknown` — which figure the rebate priced off, see § Rebate base), `rebate_created` (bool — `false` if the one-per-card unique index skipped a duplicate) |
 | `card_rebate.confirmed` | `POST /rebates/{id}/confirm` (`pending` → `confirmed`) | `amount` (string Decimal), `from`, `to` |
 | `card_rebate.paid_out` | `POST /rebates/{id}/mark-paid` (`confirmed` → `paid_out`) | `amount` (string Decimal), `from`, `to` |
@@ -933,6 +933,72 @@ run real concurrent sessions against Postgres: two generates, a generate
 against a held invoice (alone and in a batch), a generate that waits out a
 dispatch committing a payment, and a vendor status change attempted
 mid-mint.
+
+#### One lock order: payment, invoice, card
+
+Every card path that locks a card together with the payment or invoice it pays
+takes them in one order: **the payment, then the invoice, then the card**
+(`services/card_locks.py`, `docs/decisions.md` §800).
+
+- **The payment void** (and its `retry-card-cancel`) locks the payment, then the
+  invoice (`_lock_payment_invoice`), then the card (`_cancel_card_for_void`).
+- **A `virtual_card` leg's dispatch** locks the payment, then the invoice, and
+  only then finds, mints or converges onto the invoice's live card (§712). It
+  can only name the card once the invoice is locked.
+- **The card webhook** finds the card unlocked, verifies the signature, and
+  then calls `card_locks.lock_card_in_order`: the card's payment
+  `FOR UPDATE`, its invoice `FOR NO KEY UPDATE`, the card `FOR UPDATE`, re-read.
+  It used to lock the card first and then write the run payment
+  (`record_card_spend`) and raise exceptions on the invoice, so a webhook and a
+  void or converge on one invoice could deadlock and Postgres aborted one of
+  them.
+- **A card that gains its payment mid-lock** (a converge links a
+  `/cards/generate` card while the webhook waits on the invoice) is relocked:
+  the pass runs in a savepoint, which is rolled back (releasing its row locks)
+  and repeated with the new payment, rather than taking the payment while
+  holding the invoice and the card.
+- **Paths that hold only the card** (the hand cancel, vendor card revocation)
+  take the last lock in the order and need nothing more.
+- **The invoice paths that hold payments take the same order** (§803):
+  every record of a payment made outside FeohLedger (`POST
+  /api/payments/record-outside`, its live payments; the exception queue's
+  one-click record of an ERP-reported payment, before its exception row; the
+  ERP status sync's bill report, the generic ERP webhook and the status poll
+  sweep), every exception decision (`lock_invoice_then_exception`, and the
+  exception agents' coordinator, since a cleared blocker re-attempts a kept
+  ERP payment; the re-attempt locks the payments `NOWAIT` because a PO-match
+  refresh's auto-close reaches it already holding the invoice), the invoice delete, single
+  and bulk (every payment the cascade deletes), and the run routes that lock a
+  run's invoices (record-as-paid, NACHA export and verify: run, then payments,
+  then invoices; the void and compliance release / dismiss update a run while
+  holding payment and invoice, which closes no cycle because those routes act
+  only on `draft` / `exported` runs, whose status the recompute never
+  rewrites, and a pending run leg cannot be voided) lock through
+  `card_locks.lock_payments_then_invoices`. It reads the payment ids unlocked,
+  locks them in id order, then the invoice, and reads the ids again: a payment
+  booked in between (a run inserts one without the invoice lock) rolls the
+  pass's savepoint back and the pass repeats, so the invoice is never held
+  while a payment is awaited. The delete's cards come last, as the cascade
+  detaches them after the invoice lock. The webhook's whole wait stays bounded
+  by `payment_invoice_lock_timeout_ms`, the void's bound, so a slow holder
+  makes it answer 503 (step 5 below) and the processor redelivers; the
+  invoice paths wait unbounded, as their invoice lock always did. If a new
+  payment is booked on every one of the helper's three passes it raises
+  `PaymentLockIdsMoved`, which an operator route answers as a coded 409
+  `payment_lock_contended` (nothing written; send it again). The
+  delete only reaches a card with no live claim (a live payment or card
+  refuses it), so the event at stake is a late clearing on a cancelled card;
+  once the delete commits, the card is still there, detached (decisions
+  §810, below), and the webhook locks it alone (no payment, no invoice).
+
+Pinned by `tests/test_card_lock_order.py`: real concurrent sessions run the
+webhook's locks against the void's own lock helpers in both orders and through
+the mid-lock relink (which must take two passes), and against an invoice-first
+lock (the webhook gives up within the bound and lets go of the payment), all
+waiting on `pg_locks` rather than sleeping. `tests/test_invoice_payment_lock_order.py`
+runs record-outside's and the delete's locks against the void and the webhook
+in both orders and through a payment booked mid-lock. A static guard keeps the webhook,
+and every helper it calls while it holds the card, from locking anything itself.
 
 #### Why an invoice got no card
 
@@ -1120,6 +1186,29 @@ ceiling and is **not** reduced by spend (a charge only sets `amount_charged`),
 so a limit-only guard would mark a payment `completed` against a card whose
 money already moved under a different, voided payment.
 
+**A card that names another payment is never converged onto** (decisions
+§802). The slot pre-check ignores `virtual_cards.payment_id`, so a card a
+voided payment's card leg could not confirm closed (`not_closed_retryable`)
+is still found by the next run, naming the voided payment. Converging used to
+book the new payment `completed` on it while the card kept naming the old one:
+a settlement landed on the voided payment (`record_card_spend` returns `None`),
+the new payment's leg never found its card (`card_leg_card`) and stayed in
+flight, and the invoice never reached `paid`. The unconfirmed close may also
+have gone through at the provider, so the card may be dead. After
+`card_settlement_block` passes, the dispatch now fails the payment
+`card_linked_to_other_payment` before anything moves (retry-safe). It does not
+re-point the card: `payment_id` moves at most once, from `NULL` on a
+`/cards/generate` card, which `services/card_locks` relies on (§800). The
+remedy is the void's `retry-card-cancel` (or the Cards tab's Cancel, offered
+because no live payment names the card, §712); the next run then mints a fresh
+card. Until then the queue shows the invoice blocked, and the run builder and
+`/retry-failed` refuse it, as `card_left_by_closed_payment`
+(`card_left_by_closed_payment_invoice_ids`), so no attempt is booked only to
+fail. A refused converge stamps no payee: the converge branch stamps it only
+once every refusal has passed (decisions §383). Pinned in
+`test_payment_card_duplicate_recovery.py::test_a_run_never_converges_onto_a_card_its_voided_payment_left_open`,
+`test_payment_queue_blocked.py` and `test_payment_run_retry.py`.
+
 ### Webhook handler (`POST /cards/webhook/{provider}`)
 
 Provider charge/settlement callbacks are **unauthenticated** (they come
@@ -1154,14 +1243,16 @@ with no provider, `cards.region`) drops the sealed card secrets, audited
    32-byte digest and `webhook-timestamp` 1-12 ASCII digits inside the
    five-minute window; Nium's `x-partner-key` must be present; the mock's
    `Webhook-Signature` 64 lower-case hex digits. Finding the owning tenant
-   costs one row-locking `SELECT` per tenant database, so on this public route
+   costs one `SELECT` per tenant database, so on this public route
    a forgery that could never verify must cost none of them (same silent 204),
 2. finds the owning tenant by `provider_card_id` AND `VirtualCard.card_provider
    == {provider}` (the URL path segment is a filter, not just a hint for
    which field-normalization branch to use — a card issued by one provider
    can't be matched by an event posted to the other provider's URL, even one
    carrying the same token value; defense-in-depth, since a real
-   cross-provider token collision is independently negligible),
+   cross-provider token collision is independently negligible). The lookup
+   takes no lock: the card is locked after step 3, with its payment and
+   invoice before it (§ One lock order: payment, invoice, card),
 3. verifies the delivery (`_card_webhook_verified`, constant-time throughout) —
    a missing / forged / stale signature or a wrong partner key is rejected
    before any dedup claim,
@@ -1172,7 +1263,17 @@ with no provider, `cards.region`) drops the sealed card secrets, audited
    id is unique per provider account, not across our tenants, and each tenant
    verifies with its own key, so a cross-tenant key let one tenant's validly
    signed deliveries pre-claim the ids another tenant's provider would send,
-5. applies the state change + writes the audit row in a single committed transaction,
+5. applies the state change + writes the audit row in a single committed
+   transaction. If that transaction fails once the delivery has verified (a
+   lock timeout, a deadlock, a lost connection), the claim is released and
+   the answer is **503**, so the processor redelivers; a 204 there read as
+   delivered and the event was lost (decisions §800). That holds for every
+   failure, a defect included: an event that can never apply is bounded by the
+   processor's own retry schedule and then sits in its failed-delivery log,
+   replayable once the defect is fixed, where a 204 would have discarded it.
+   Once the transaction has **committed**, nothing asks for a redelivery: the
+   payment-sync re-dispatch (step 6) runs after the try, and its failure is
+   logged with the claim kept and a 204,
 6. on the **settlement** of a card a run's `virtual_card` payment owns, writes
    the settled figure onto that payment's `settled_amount` /
    `settled_currency` in the same transaction and, after the commit,
@@ -1317,6 +1418,39 @@ it belonged to is void). In the webhook's transaction the handler writes
 so no further run pays the invoice until a person reconciles the card. The
 invoice row is read, not locked (the card row is held, and the void takes the
 invoice first).
+
+**A cancelled card outlives its deleted invoice (decisions §810).** Only a
+cancelled card reaches the invoice delete (a live one refuses it, §577), and a
+force post can still clear it. The delete used to delete the card, so that
+clearing found no card and got the unknown-token 204: money moved and nothing
+recorded it. The cascade now detaches the card instead, the PEPPOL detach shape
+(§586): `invoice_id` and `payment_id` (its payment is deleted) become NULL, and
+`deleted_invoice_id` / `invoice_deleted_by_id` / `invoice_deleted_at` say which
+invoice, who and when (migration 0182; `ck_virtual_cards_detached_cancelled`
+lets only a cancelled card lose its invoice). Its reveal token is deleted; its
+rebate, corporate-card match and transaction memory stay on it. A clearing on
+the detached card writes `card.settled_after_cancel` (`invoice_id` null,
+`deleted_invoice_id` set) and opens a `payment_reconciliation` exception with
+**no invoice** (`exceptions.invoice_id` NULL), carrying `virtual_card_id` and
+`deleted_invoice_id` in `erp_report`, deduped by kind and card. It blocks no
+run, as there is no invoice left to pay; it is the record a person reconciles.
+It is stamped `raised_by_user_id` = the card's `invoice_deleted_by_id`, so the
+person whose delete left it without an invoice cannot resolve or dismiss it
+(403 `segregation_raiser`). `GET /api/cards` returns such a card with
+`invoice_id: null`, its `deleted_invoice_id` and the payee's `vendor_name`,
+read from the card's own `vendor_id`. The delete's `invoice.deleted` audit row
+lists the cards it detached (`detached_cards`: `id` and `last_four`).
+
+The delete keeps its hands off a flag that is still open, though: while an
+open or escalated payment-blocking exception (`payment_gates.
+PAYMENT_BLOCKING_EXCEPTION_TYPES`, the run gate's own predicate) is on the
+invoice, both delete doors refuse it (409 `invoice_delete_open_exception`,
+`params.exception_type`; bulk delete skips the row). That covers a
+`card_settled_after_cancel` flag a clearing opened while the invoice still
+existed and the §646 hold a void of a settled payment leaves; the cascade
+would otherwise delete them with the invoice. A clearing queued behind the
+delete's payment lock waits for the delete to commit and then opens the
+invoice-less flag above (`tests/test_card_lock_order.py`).
 
 **Provider event names** (checked 2026-11-25):
 

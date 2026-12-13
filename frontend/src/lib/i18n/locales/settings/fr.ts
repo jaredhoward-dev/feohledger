@@ -54,7 +54,13 @@ export const messages = {
 	'org.company.vatNumber': 'Numéro de TVA',
 	'org.company.companiesHouseNumber': 'Numéro Companies House',
 	'org.company.address': 'Adresse',
-	'org.company.addressPlaceholder': 'Rue, ville, région, code postal',
+	'org.company.addressPlaceholder': 'Adresse, région',
+	'org.company.city': 'Ville',
+	'org.company.postalCode': 'Code postal',
+	'org.company.country': 'Pays',
+	'org.company.countryNone': 'Non renseigné',
+	'org.company.email': 'E-mail de contact',
+	'org.company.einvoiceHint': 'La ville, le code postal, le pays et l’e-mail figurent comme acheteur sur les factures électroniques que vous exportez.',
 	'org.company.phone': 'Téléphone',
 	'org.company.website': 'Site web',
 	'org.company.save': 'Enregistrer le profil',
@@ -556,6 +562,20 @@ export const messages = {
 	'org.security.mfaEnforcementInactive':
 		'Ce paramètre est enregistré, mais pas encore appliqué — l’authentification à deux facteurs est désactivée pour l’ensemble de la plateforme sur ce déploiement. Les utilisateurs n’y seront invités qu’une fois celle-ci activée.',
 	'org.security.save': 'Enregistrer',
+	'org.security.deviceSessions':
+		'Connexion à l\'application mobile',
+	'org.security.deviceSessionsHint':
+		'L\'application mobile FeohLedger peut rester connectée sur un téléphone, déverrouillée par le verrouillage d\'écran du téléphone. Désactivez-la, ou raccourcissez sa durée, si votre espace de travail exige des connexions plus fréquentes.',
+	'org.security.deviceSessionsEnabled':
+		'Garder l\'application mobile connectée',
+	'org.security.deviceIdleDays':
+		'Déconnecter après ce nombre de jours sans utilisation',
+	'org.security.deviceAbsoluteDays':
+		'Déconnecter après ce nombre de jours au total',
+	'org.security.deviceLimitHelp':
+		'De 1 à {max} jours. Laissez vide pour {max}.',
+	'org.security.deviceSessionsChange':
+		'Une modification s\'applique aux téléphones déjà connectés lors de leur prochaine utilisation.',
 	// /organization -> Single Sign-On panel (PUT /api/organization/sso)
 	'orgSso.title': 'Authentification unique',
 	'orgSso.hint':
@@ -678,6 +698,14 @@ export const messages = {
 	'org.fraud.lateFeeOnTime': "Pénalité de retard après un paiement à temps",
 	'org.fraud.lateFeeOnTimeHint': "Signale une pénalité de retard ou des frais financiers lorsque la facture précédente de ce fournisseur a été payée en totalité à son échéance, plus les jours de grâce ci-dessous.",
 	'org.fraud.lateFeeGraceDays': "Jours de grâce après l’échéance",
+	'org.fraud.newChargeMinPriorInvoices': "Factures antérieures requises avant qu’une ligne soit jugée nouvelle",
+	'org.fraud.chargeMatchSimilarity': "Correspondance du libellé pour compter comme les mêmes frais (0 à 1)",
+	'org.fraud.feeIncreaseTolerancePct': "Hausse de frais tolérée avant un avertissement (%)",
+	'org.fraud.thresholdDefault': "Par défaut : {value}",
+	'org.fraud.thresholdRange': "Saisissez un nombre de {min} à {max}.",
+	'org.fraud.thresholdRangeWhole': "Saisissez un nombre entier de {min} à {max}.",
+	'org.fraud.thresholdRangeAbove': "Saisissez un nombre supérieur à {min}, jusqu’à {max}.",
+	'org.fraud.rulesNotSaved': "Les seuils de dérive de facturation ont été enregistrés, mais pas les autres règles de fraude : {reason}",
 	'org.fraud.chargeNotInContract': "Frais absents du contrat",
 	'org.fraud.chargeNotInContractHint': "Signale une ligne qui ne correspond à aucune ligne ni à aucuns frais autorisés du contrat lié. Ne s’exécute que si ce contrat a des lignes dans la devise de la facture.",
 	'org.fraud.resetDefaults': 'Réinitialiser aux valeurs par défaut',

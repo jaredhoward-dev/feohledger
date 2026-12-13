@@ -130,6 +130,9 @@ class _InvoicesScreenState extends State<InvoicesScreen> {
                           l.invoicesFilterApproved, 'approved', current),
                       _filterChip(
                           l.invoicesFilterRejected, 'rejected', current),
+                      // Home's "need fixing" row lands here, so the filter
+                      // it sets is always visible and clearable.
+                      _filterChip(l.invoicesFilterFailed, 'failed', current),
                       _filterChip(l.invoicesFilterPaid, 'paid', current),
                     ],
                   );

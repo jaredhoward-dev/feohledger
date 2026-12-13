@@ -90,6 +90,7 @@ from app.services.partner_link_notices import (
 from app.services.partner_link_token import verify_link_code
 from app.services.rate_limit import RateLimitExceeded, check_rate_limit
 from app.services.tenant_provisioning import AccountUnavailable, provision_tenant
+from app.services.workspace_names import require_workspace_name
 from app.services.workspace_owner import split_owner_memberships
 from app.tenant import get_tenant, lock_organization
 from app.utils.emails import email_matches, looks_like_email, normalize_email
@@ -728,6 +729,10 @@ async def provision_child(
     # fallback) → refuse before a database is created, as signup does.
     require_link_base(body.slug, None)
 
+    # The child's name meets the workspace-name rule (decisions §809), checked
+    # before the step-up so a refused name does not spend the second factor.
+    child_name = require_workspace_name(body.name)
+
     # The FIRST workspace a partner creates asks for a second factor
     # (decisions §679): signup grants partner access with no factor at all, so
     # an open signup alone must not be able to mint databases. After the cheap
@@ -737,7 +742,7 @@ async def provision_child(
     # grows, so an unlocked 0 can only be stale towards asking.
     proof = await _provision_step_up(org, user, body.step_up, db=db, host=host)
 
-    admin_name = body.owner_name or f"{body.name} Admin"
+    admin_name = body.owner_name or f"{child_name} Admin"
 
     # Lock the partner's row for the rest of this transaction and re-check the
     # capability under it, so an operator revoke (which counts children under the
@@ -766,7 +771,7 @@ async def provision_child(
     try:
         if interim:
             result = await provision_tenant(
-                company_name=body.name,
+                company_name=child_name,
                 slug=body.slug,
                 admin_email=user.email,
                 admin_name=user.full_name,
@@ -777,7 +782,7 @@ async def provision_child(
             )
         else:
             result = await provision_tenant(
-                company_name=body.name,
+                company_name=child_name,
                 slug=body.slug,
                 admin_email=owner_email,
                 admin_name=admin_name,

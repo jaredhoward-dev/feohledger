@@ -199,6 +199,12 @@ BLOCKING_OVERRIDES = {
         "direction": "inbound",
         "invoice_deleted_at": datetime.now(UTC),
     },
+    # `invoice_id` is nullable only for a cancelled card that outlived its
+    # deleted invoice (§810); such a card is still money that moved, and blocks.
+    workspace_closure.BLOCKER_VIRTUAL_CARDS: {
+        "status": "cancelled",
+        "invoice_deleted_at": datetime.now(UTC),
+    },
 }
 
 

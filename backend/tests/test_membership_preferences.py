@@ -113,6 +113,13 @@ def dispatch(realdb, monkeypatch):
         emails.append(to)
 
     monkeypatch.setattr(nd, "_send_email_best_effort", _send)
+    # Every registration here was made by a live session; the session check
+    # itself is pinned in test_push_notifications.py and
+    # test_session_management.py (decisions §807).
+    monkeypatch.setattr(
+        "app.services.session_management.session_is_live",
+        AsyncMock(side_effect=lambda _uid, jti, _policy=None: bool(jti)),
+    )
     mock_adapter.SENT.clear()
 
     async def _notify(key: str, recipient: uuid.UUID):
@@ -216,6 +223,29 @@ async def test_a_push_goes_only_to_the_device_registered_for_that_membership(
     rows, _emails, pushes = await dispatch("a", user_id)
     assert (rows, pushes) == (1, [])
     assert (await dispatch("b", user_id))[2] == ["fid-phone-b"]
+
+
+async def test_a_registration_records_the_session_that_made_it(realdb, bookkeeper):
+    """The entry carries the registering session's JTI (decisions §807), so
+    the dispatcher can stop when that session ends."""
+    from app.api.deps import create_access_token_with_jti
+
+    user_id, _a, membership_b = bookkeeper
+    token, jti = create_access_token_with_jti(
+        user_id, realdb.info("b").org_id, membership_id=membership_b
+    )
+    client = realdb.client(key="b", role=None)
+    client.headers["Authorization"] = f"Bearer {token}"
+    async with client as c:
+        r = await c.post(
+            "/api/notifications/device-token", json={"token": "fid-stamped", "platform": "ios"}
+        )
+        assert r.status_code == 200, r.text
+    async with realdb.control_sessionmaker()() as s:
+        stored = (await s.get(Membership, membership_b)).device_tokens["ios"]
+        assert (stored["token"], stored["jti"]) == ("fid-stamped", jti)
+        (await s.get(Membership, membership_b)).device_tokens = {}
+        await s.commit()
 
 
 async def _devices(realdb, membership_id: uuid.UUID) -> dict:
@@ -471,7 +501,8 @@ async def test_a_stale_device_is_dropped_from_the_membership_it_was_sent_for(
 
 
 async def test_a_recipient_with_no_membership_bound_gets_defaults_and_no_push():
-    """The unscoped load binds no workspace, so no workspace's devices apply."""
+    """A recipient bound to no workspace (none reaches here since §807) gets
+    no workspace's devices."""
     from types import SimpleNamespace
 
     assert nd.membership_settings(SimpleNamespace(id=uuid.uuid4())) == (None, {}, {})

@@ -120,6 +120,12 @@ from app.services.audit_dispatch import dispatch_audit
 from app.services.credential_crypto import CredentialCryptoError
 from app.services.csv_import import MAX_CSV_IMPORT_SIZE, import_vendors_csv
 from app.services.email_adapters import EmailMessage
+from app.services.email_text import (
+    address_for_email,
+    name_for_email,
+    org_name_for_email,
+    workspace_label_for_email,
+)
 from app.services.erp_link_realm import connection_realm
 from app.services.privacy_erasure import vendor_user_is_erased
 from app.services.provider_credentials import (
@@ -429,12 +435,12 @@ async def _stage_ap_email_change(
             "new_domain": email_domain(proposed),
         },
     )
-    company = (org.settings or {}).get("company") or {}
     notify_old_vendor_email_of_change_request(
         db,
         old_email=vendor.email,
-        org_name=company.get("name") or org.name,
+        org_name=org_name_for_email(org),
         org_settings=org.settings,
+        base_url=tenant_base_url(org.slug, org.settings),
         locale=await vendor_notice_locale(db, vendor.id, vendor.email),
         requested_by_staff=True,
     )
@@ -2498,7 +2504,11 @@ async def sync_vendors_from_erp_endpoint(
     realm = connection_realm(erp_config)
     # Names the customer in the notice a vendor's current address gets when
     # the ERP's email for it is staged for approval (decisions §643).
-    org_display_name = ((org.settings or {}).get("company") or {}).get("name") or org.name
+    # Already filtered, with the workspace's address beside it: the notice goes
+    # to an address outside the workspace (decisions §809).
+    org_display_name = workspace_label_for_email(
+        org_name_for_email(org), tenant_base_url(org.slug, org.settings)
+    )
 
     # Email changes a page staged and committed (decisions §643). The closing
     # whole-listing run finds each of them already pending and does not count
@@ -2686,6 +2696,87 @@ async def list_vendor_portal_users(
     return [_vendor_user_response(vu) for vu in rows]
 
 
+def _supplier_portal_names(org, full_name: str, vendor_name: str):
+    """(customer label, greeting, vendor name) for a supplier-portal mail,
+    each through the shared filter. The customer's name carries its
+    workspace address, since a supplier is outside that workspace
+    (decisions §809)."""
+    label = workspace_label_for_email(
+        name_for_email(org.name, fallback="your customer"),
+        tenant_base_url(org.slug, org.settings),
+    )
+    return (
+        label,
+        name_for_email(full_name, fallback="there"),
+        name_for_email(vendor_name, fallback="your company"),
+    )
+
+
+def portal_invitation_email(
+    *,
+    to: str,
+    full_name: str,
+    org,
+    vendor_name: str,
+    link: str,
+    portal_url: str | None,
+) -> EmailMessage:
+    """The supplier-portal invitation. The body says what the portal will ask
+    for (the W-9, tax ID and bank details), so a supplier is not surprised by
+    it after signing in (sandbox finding F12, decisions §701)."""
+    org_label, greeting, vendor_label = _supplier_portal_names(org, full_name, vendor_name)
+    return EmailMessage(
+        to=to,
+        subject=f"You've been invited to the {org_label} supplier portal",
+        body_text=(
+            f"Hi {greeting},\n\n"
+            f"{org_label} has set up a supplier-portal account for "
+            f"{vendor_label}. Use it to submit invoices and track "
+            "payment status. Once you sign in, you will be asked to "
+            "upload your W-9 (or W-8 if you are outside the US) and to "
+            "send them your tax ID and bank details for approval. "
+            "Choose your password with this link:\n\n"
+            f"  {link}\n\n"
+            + expiry_sentence()
+            + " If it has expired, ask them to send a new one.\n\n"
+            + (f"  URL:      {portal_url}\n" if portal_url else "")
+            + f"  Email:    {address_for_email(to)}\n"
+        ),
+        links=(link, portal_url) if portal_url else (link,),
+        preheader="Use the link in this email to set your supplier-portal password.",
+    )
+
+
+def portal_reset_notice_email(
+    *,
+    to: str,
+    full_name: str,
+    org,
+    vendor_name: str,
+    link: str,
+    portal_url: str | None,
+) -> EmailMessage:
+    """The notice a supplier gets when the customer resets their portal
+    password."""
+    org_label, greeting, vendor_label = _supplier_portal_names(org, full_name, vendor_name)
+    return EmailMessage(
+        to=to,
+        subject=f"Your {org_label} supplier-portal password was reset",
+        body_text=(
+            f"Hi {greeting},\n\n"
+            f"{org_label} has reset the supplier-portal password for "
+            f"{vendor_label}. Choose a new password with this link:\n\n"
+            f"  {link}\n\n"
+            + expiry_sentence()
+            + " If it has expired, ask them to send a new one.\n\n"
+            + (f"  URL:      {portal_url}\n" if portal_url else "")
+            + f"  Email:    {address_for_email(to)}\n"
+        ),
+        links=(link, portal_url) if portal_url else (link,),
+        preheader="Use the link in this email to set a new supplier-portal password.",
+    )
+
+
 @router.post(
     "/{vendor_id}/portal-users",
     response_model=PortalInviteResponse,
@@ -2818,25 +2909,13 @@ async def invite_vendor_portal_user(
     # details), so a supplier is not surprised by it after signing in
     # (sandbox finding F12, decisions §701).
     await send_set_password_email(
-        EmailMessage(
+        portal_invitation_email(
             to=vu.email,
-            subject=f"You've been invited to {org.name}'s supplier portal",
-            body_text=(
-                f"Hi {body.full_name},\n\n"
-                f"{org.name} has set up a supplier-portal account for "
-                f"{vendor.name}. Use it to submit invoices and track "
-                "payment status. Once you sign in, you will be asked to "
-                "upload your W-9 (or W-8 if you are outside the US) and to "
-                f"send {org.name} your tax ID and bank details for approval. "
-                "Choose your password with this link:\n\n"
-                f"  {link}\n\n"
-                + expiry_sentence()
-                + f" If it has expired, ask {org.name} to send a new one.\n\n"
-                + (f"  URL:      {portal_url}\n" if portal_url else "")
-                + f"  Email:    {vu.email}\n"
-            ),
-            links=(link, portal_url) if portal_url else (link,),
-            preheader="Use the link in this email to set your supplier-portal password.",
+            full_name=body.full_name,
+            org=org,
+            vendor_name=vendor.name,
+            link=link,
+            portal_url=portal_url,
         ),
         # PII guard: ids only — never the supplier's login address.
         log_ref=f"vendor={vendor.id}",
@@ -3080,21 +3159,13 @@ async def reset_vendor_portal_user_password(
     portal_url = f"{template_base}/portal" if template_base else None
     link = await mint_portal_link(org.slug, org.settings, vu.id, set_password=False)
     await send_set_password_email(
-        EmailMessage(
+        portal_reset_notice_email(
             to=vu.email,
-            subject=f"Your {org.name} supplier-portal password was reset",
-            body_text=(
-                f"Hi {vu.full_name},\n\n"
-                f"{org.name} has reset the supplier-portal password for "
-                f"{vendor.name}. Choose a new password with this link:\n\n"
-                f"  {link}\n\n"
-                + expiry_sentence()
-                + f" If it has expired, ask {org.name} to send a new one.\n\n"
-                + (f"  URL:      {portal_url}\n" if portal_url else "")
-                + f"  Email:    {vu.email}\n"
-            ),
-            links=(link, portal_url) if portal_url else (link,),
-            preheader="Use the link in this email to set a new supplier-portal password.",
+            full_name=vu.full_name,
+            org=org,
+            vendor_name=vendor.name,
+            link=link,
+            portal_url=portal_url,
         ),
         # PII guard: ids only — never the supplier's login address.
         log_ref=f"vendor={vendor.id}",

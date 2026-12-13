@@ -38,6 +38,7 @@ Map<String, dynamic> _orgJson({String name = 'Acme Corp'}) => {
       'phone': '555-0100',
       'website': 'https://acme.test',
       'tax_id': '12-3456789',
+      'vat_registration_number': 'GB123456789',
     },
     'invoice_defaults': {
       'currency': 'USD',
@@ -163,5 +164,74 @@ void main() {
     expect(patchBody, isNotNull);
     expect(patchBody!['name'], 'Acme Renamed');
     expect(find.text('Organization settings saved'), findsOneWidget);
+  });
+
+  testWidgets('the structured address is sent, the country uppercased, and the '
+      'web-only VAT number carried (decisions §817)', (tester) async {
+    Map<String, dynamic>? patchBody;
+    ApiClient().debugConfigure(
+      client: MockClient((req) async {
+        if (req.method == 'PATCH') {
+          patchBody = jsonDecode(req.body) as Map<String, dynamic>;
+        }
+        return _json(_orgJson());
+      }),
+    );
+
+    await pumpForm(tester);
+
+    await tester.enterText(find.widgetWithText(TextFormField, 'City'), 'Leeds');
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Postal code'),
+      'LS1 4AP',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Country code'),
+      'gb',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Contact email'),
+      'ap@acme.co.uk',
+    );
+    await tester.tap(find.text('Save changes'));
+    await tester.pumpAndSettle();
+
+    final company =
+        (patchBody!['settings'] as Map<String, dynamic>)['company'] as Map;
+    expect(company['city'], 'Leeds');
+    expect(company['postal_code'], 'LS1 4AP');
+    expect(company['country_code'], 'GB');
+    expect(company['email'], 'ap@acme.co.uk');
+    expect(company['vat_registration_number'], 'GB123456789');
+  });
+
+  testWidgets('a malformed country or email blocks the save', (tester) async {
+    var patchCalls = 0;
+    ApiClient().debugConfigure(
+      client: MockClient((req) async {
+        if (req.method == 'PATCH') patchCalls++;
+        return _json(_orgJson());
+      }),
+    );
+
+    await pumpForm(tester);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Country code'),
+      'G1',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Contact email'),
+      'nope',
+    );
+    await tester.tap(find.text('Save changes'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('Enter a two-letter country code, e.g. US or GB'),
+      findsOneWidget,
+    );
+    expect(find.text('Enter a valid email address'), findsOneWidget);
+    expect(patchCalls, 0);
   });
 }

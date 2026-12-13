@@ -150,9 +150,18 @@ also records `state_data.erp_realm`, the connection realm the bill lives in.
 - **A row kept before §393 states no figure, so its bill is read again.** A
   `paid_not_recorded` row a QuickBooks report left before this change carries
   `amount: None`. When its flag clears (the re-attempt) or a person records it
-  from the exception (the one-click), the bill is read back under the invoice
-  lock (`erp_status_sync.read_back_unstated_figure`), and only the figure it
-  states now is recorded, through the same amount and currency checks. A read
+  from the exception (the one-click), the bill is read back
+  (`erp_status_sync.read_back_unstated_figure`), and only the figure it
+  states now is recorded, through the same amount and currency checks. The
+  ERP is never read under a lock (decisions §816): the one-click reads before
+  it locks the invoice's payments and the invoice, and the re-attempt, whose
+  callers hold the invoice and the exception row, holds the row
+  payment-blocking in the decision's transaction and reads the bill in a
+  post-commit job holding nothing (`record_held_unstated_figure`). Either then
+  re-reads the row and the bill the invoice names under its locks, and a row
+  or bill that changed during the read records nothing: the one-click answers
+  409 `erp_paid_amount_unconfirmed` (the next click reads again), the job
+  leaves the row blocking for a person (`erp_paid_retry_failed`, §813). A read
   that fails, a bill no longer under this connection, or one that no longer
   reads as paid wholly in cash re-raises the row as a blocking
   `payment_reconciliation` (`refusal_code: erp_paid_amount_unconfirmed`) for a

@@ -19,7 +19,7 @@ from datetime import date, timedelta
 from decimal import ROUND_HALF_UP, Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
-from sqlalchemy import case, func, or_, select
+from sqlalchemy import case, false, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import (
@@ -30,6 +30,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.pagination import MAX_PAGE
 from app.api.refusals import coded_refusal
 from app.models.invoice import Invoice
@@ -58,6 +59,7 @@ from app.schemas.recurring_invoice import (
 from app.services import recurring_invoices as svc
 from app.services.audit_dispatch import dispatch_audit
 from app.services.gl_chart import gl_code_off_chart, refuse_gl_codes_outside_chart
+from app.services.segregation_holds import KIND_RECURRING_TEMPLATES
 from app.tenant import (
     apply_entity_scope,
     get_entity_id,
@@ -178,6 +180,7 @@ def _recurring_list_filters(
     vendor_id: uuid.UUID | None,
     search: str | None,
     gl_off_chart: bool = False,
+    only_ids: set[uuid.UUID] | None = None,
 ):
     """Apply the recurring-template ``status`` / ``vendor_id`` / free-text /
     ``gl_off_chart`` filters to ``query``.
@@ -200,6 +203,14 @@ def _recurring_list_filters(
         )
     if gl_off_chart:
         query = query.where(_off_chart_clause())
+    # `held_by`'s templates holding a person's removal (`api/held_by`,
+    # decisions §819); an empty set matches nothing.
+    if only_ids is not None:
+        query = (
+            query.where(RecurringInvoiceTemplate.id.in_(only_ids))
+            if only_ids
+            else query.where(false())
+        )
     return query
 
 
@@ -212,18 +223,24 @@ async def list_templates(
         False,
         description="Only templates whose GL code the chart no longer accepts",
     ),
+    held_by: uuid.UUID | None = None,
     page: int = Query(1, ge=1, le=MAX_PAGE),
     page_size: int = Query(20, ge=1, le=100),
     db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(*_READ_ROLES)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
+    held = await held_by_ids(held_by, KIND_RECURRING_TEMPLATES, user, org)
     query = _recurring_list_filters(
         apply_entity_scope(select(RecurringInvoiceTemplate), RecurringInvoiceTemplate, entity_id),
         status_filter=status_filter,
         vendor_id=vendor_id,
         search=search,
         gl_off_chart=gl_off_chart,
+        only_ids=held,
     )
 
     total = (await db.execute(select(func.count()).select_from(query.subquery()))).scalar() or 0
@@ -252,7 +269,9 @@ async def template_summary(
     vendor_id: uuid.UUID | None = None,
     search: str | None = None,
     gl_off_chart: bool = False,
+    held_by: uuid.UUID | None = None,
     db: AsyncSession = Depends(get_tenant_db),
+    org: Organization = Depends(get_tenant),
     user: User = Depends(require_roles(*_READ_ROLES)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
@@ -269,7 +288,10 @@ async def template_summary(
     template. Rounding first would drop up to half a cent per row: three
     100.00 annual templates are 25.00 a month, not 3 x 8.33 = 24.99.
     """
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     tmpl = RecurringInvoiceTemplate
+    held = await held_by_ids(held_by, KIND_RECURRING_TEMPLATES, user, org)
 
     status_rows = (
         await db.execute(
@@ -281,6 +303,7 @@ async def template_summary(
                 vendor_id=vendor_id,
                 search=search,
                 gl_off_chart=gl_off_chart,
+                only_ids=held,
             ).group_by(tmpl.status)
         )
     ).all()
@@ -313,6 +336,7 @@ async def template_summary(
                 vendor_id=vendor_id,
                 search=search,
                 gl_off_chart=gl_off_chart,
+                only_ids=held,
             )
             .group_by(currency_key)
             .order_by(currency_key)
@@ -333,6 +357,7 @@ async def template_summary(
                 vendor_id=vendor_id,
                 search=search,
                 gl_off_chart=gl_off_chart,
+                only_ids=held,
             )
         )
     ).scalar()
@@ -348,6 +373,7 @@ async def template_summary(
                 status_filter=status_filter,
                 vendor_id=vendor_id,
                 search=search,
+                only_ids=held,
             )
         )
     ).scalar() or 0

@@ -277,25 +277,44 @@ async def withdraw_confirmation(
     confirmed bill for a changed total (``duplicate_document_number``: the
     person confirmed a bill at a figure the invoice no longer has), and when
     the invoice is rejected."""
+    new_state, withdrawal = take_confirmation(state, reason=reason)
+    if withdrawal is not None:
+        await audit_withdrawal(db, invoice, withdrawal, actor_id=actor_id)
+    return new_state
+
+
+def take_confirmation(state: dict, *, reason: str) -> tuple[dict, tuple[str, str] | None]:
+    """:func:`withdraw_confirmation`'s state change alone: ``state`` without
+    the confirmation, and the ``(document_id, reason)`` its audit row would
+    name (None when no confirmation stood). For a caller that may yet discard
+    the state, as the ERP push does on a lost claim (§812): it writes the row
+    with :func:`audit_withdrawal` only once the state is applied."""
     document_id = confirmed_bill_id(state)
     if document_id is None and CONFIRMED_BILL_KEY not in (state or {}):
-        return state
+        return state, None
     new_state = {k: v for k, v in (state or {}).items() if k != CONFIRMED_BILL_KEY}
-    if document_id is not None:
-        from app.services.erp_bill_void import _audit_invoice
+    return new_state, ((document_id, reason) if document_id is not None else None)
 
-        await _audit_invoice(
-            db,
-            invoice,
-            action=ACTION_INVOICE_ERP_BILL_CONFIRMATION_WITHDRAWN,
-            actor_id=actor_id,
-            details={
-                "invoice_id": str(invoice.id),
-                "erp_document_id": document_id,
-                "reason": reason,
-            },
-        )
-    return new_state
+
+async def audit_withdrawal(
+    db: AsyncSession, invoice: Invoice, withdrawal: tuple[str, str], *, actor_id=None
+) -> None:
+    """The ``invoice.erp_bill_confirmation_withdrawn`` row for a withdrawal
+    :func:`take_confirmation` returned. The caller commits."""
+    from app.services.erp_bill_void import _audit_invoice
+
+    document_id, reason = withdrawal
+    await _audit_invoice(
+        db,
+        invoice,
+        action=ACTION_INVOICE_ERP_BILL_CONFIRMATION_WITHDRAWN,
+        actor_id=actor_id,
+        details={
+            "invoice_id": str(invoice.id),
+            "erp_document_id": document_id,
+            "reason": reason,
+        },
+    )
 
 
 async def withdraw_on_reject(db: AsyncSession, invoice: Invoice, *, actor_id=None) -> None:

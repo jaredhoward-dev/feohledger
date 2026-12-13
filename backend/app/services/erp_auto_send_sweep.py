@@ -81,18 +81,30 @@ attempt that ends ``not_posted`` drops it, so a push sleeping in its 2 s / 4 s
 backoff used to read as never attempted and be re-driven beside its own job.
 
 * **no attempt since the transition, inside the window** (the lookback, and the
-  ERP's ``configured_at`` / ``connected_at``): re-dispatched through
+  ERP's ``configured_at`` / ``connected_at``): claimed, then re-dispatched. The
+  claim (:data:`REDRIVE_CLAIMED_AT_KEY`) is committed in the transaction that
+  decided, under the row lock, before the dispatch, so a second replica that
+  reaches the same decision while the first is dispatching reads it and
+  leaves the push; without it both reached ``adapter.post_invoice``, and the
+  ERPs that look a bill up before creating it (Sage Intacct, Business Central,
+  SYSPRO, Blackbaud, Sage Accounting) could book it twice (decisions §805). A
+  claim holds until the lookback: a re-drive whose dispatch died before its
+  first attempt is never re-driven again, and lands at ``failed`` like any
+  push past the window. The dispatch goes through
   ``dispatch_erp``, which lands in ``send_to_erp_internal``: the same status
   gate, the same correlation-id idempotency key, the same possibly-posted
   state handed to the adapter. In Lambda mode the FIFO queue's per-invoice
   message group runs the re-drive after any original message, which then
   finds the invoice moved and skips (§410). In local mode the original job is
-  a task started at the commit; the re-drive relies on that task having died
-  if it has stamped no attempt within the delay. That is an inference, not a
-  lock: a job that is alive but has not reached its first adapter call after
-  the whole delay (60 s by default) would run beside the re-drive, and the
-  ERP adapter's correlation-id idempotency lookup is then what stops a second
-  bill;
+  a task started at the commit, and one that has stamped no attempt within the
+  delay is usually dead, but it may only be slow to reach its gate (a busy
+  loop, a slow credential unseal). Either way it never sends beside the
+  re-drive: each job claims the push (``erp.PUSH_OWNER_KEY``) under the row
+  lock its §410 gate takes, in the transaction that commits its attempt stamp,
+  and a job that finds another's claim leaves the push (decisions §812). The
+  sweep reads that claim with the attempt stamps (:func:`_attempt_started_at`):
+  a claim is never committed without its attempt, retry count or failure, and
+  until it commits the sweep waits on the same lock;
 * **no attempt, outside the window**: landed at ``failed`` coded
   ``erp_push_interrupted`` (``erp.fail_interrupted_erp_send``), never pushed
   on nobody's say-so: a day later the bill may have been keyed into the ERP by
@@ -349,6 +361,11 @@ def _attempt_started_at(state_data: dict | None, started_at: datetime) -> dateti
       never cleared, and the outcome stamp: one at or after the push's entry
       into ``sending_to_erp`` is an attempt of this push, an older one an
       earlier push's;
+    * ``erp.PUSH_CLAIMED_AT_KEY``, a job's claim of the push at its gate
+      (§812). It is committed only with the attempt stamp, the retry count or
+      the failure, so today it adds nothing those do not say; it is read so
+      that a claim alone would still keep a second sender away, never a lease
+      that lapses beside a living job (§805's reasoning);
     * ``erp_retries``, which every new push resets to 0 in the transaction
       that enters ``sending_to_erp`` and only a finished attempt raises. Any
       other value (a positive or an unreadable one) means an attempt of this
@@ -361,6 +378,7 @@ def _attempt_started_at(state_data: dict | None, started_at: datetime) -> dateti
         for stamp in (
             erp._stamp_time(state.get(erp.ATTEMPT_STARTED_AT_KEY)),
             erp._stamp_time(state.get(erp.OUTCOME_UNKNOWN_AT_KEY)),
+            erp._stamp_time(state.get(erp.PUSH_CLAIMED_AT_KEY)),
         )
         if stamp is not None and stamp >= started_at
     ]
@@ -369,6 +387,39 @@ def _attempt_started_at(state_data: dict | None, started_at: datetime) -> dateti
     if state.get("erp_retries", 0) != 0:
         return started_at
     return None
+
+
+#: ``WorkflowInstance.state_data`` key: an ISO time, when a re-drive of the
+#: push at ``sending_to_erp`` was decided. Written and committed by
+#: :func:`_redrive_one` in the same transaction, under the same invoice row
+#: lock, as the decision, BEFORE the dispatch; the push stamps
+#: ``erp.ATTEMPT_STARTED_AT_KEY`` only later, under its own gate, so without
+#: this a second replica deciding in between saw no attempt and dispatched the
+#: push again (decisions §805). Never cleared: a claim older than the push's
+#: entry into ``sending_to_erp`` is an earlier push's and is ignored.
+REDRIVE_CLAIMED_AT_KEY = "erp_redrive_claimed_at"
+
+
+def _claim_in_force(state_data: dict | None, started_at: datetime) -> bool:
+    """Has THIS push already been claimed for a re-drive?
+
+    A claim holds for as long as the push stays inside the window: there is no
+    shorter lease. Before its first attempt stamp a dispatch runs the export
+    gate, resolves ERP references and looks up shared bill keys, some of which
+    can reach the ERP; any lease short enough to matter could run out on a
+    dispatch that is merely slow, and the second dispatch would be the double
+    bill this claim exists to stop. So a re-drive whose dispatch died before
+    any attempt is never re-driven again: the lookback fence, checked before
+    this, lands it at ``failed`` (``erp_push_interrupted``, not possibly
+    posted, since no attempt was stamped) for a person to retry. A claim older
+    than the push's entry into ``sending_to_erp`` is an earlier push's and does
+    not count; an unreadable one counts (never a second dispatch on a stamp
+    that cannot be dated)."""
+    raw = (state_data or {}).get(REDRIVE_CLAIMED_AT_KEY)
+    if raw is None:
+        return False
+    claimed = erp._stamp_time(raw)
+    return claimed is None or claimed >= started_at
 
 
 #: :func:`_redrive_one` outcomes.
@@ -419,7 +470,23 @@ async def _redrive_one(
         fence = max(floor, not_before) if not_before is not None else floor
         if started_at < fence:
             return _INTERRUPTED if await erp.fail_interrupted_erp_send(db, invoice_id) else _LEFT
-        await db.rollback()
+        if instance is None:
+            # Nowhere to record a claim, nor (in `_call_erp`) an attempt, so a
+            # second replica could not see this one's: a person decides (§805).
+            return _INTERRUPTED if await erp.fail_interrupted_erp_send(db, invoice_id) else _LEFT
+        if _claim_in_force(state_data, started_at):
+            # Another replica (or an earlier tick) decided to re-drive this
+            # push and its dispatch may still be on the way to its first
+            # attempt: never a second dispatch beside it. Past the lookback
+            # the fence above lands it at `failed` (§805).
+            await db.rollback()
+            return _LEFT
+        # Claimed in the transaction that decided, under the same row lock,
+        # and committed before the dispatch: a second replica blocked on the
+        # lock reads the claim when it gets it, and leaves the push (§805).
+        claimed_at = datetime.now(UTC).isoformat()
+        instance.state_data = {**(state_data or {}), REDRIVE_CLAIMED_AT_KEY: claimed_at}
+        await db.commit()
     logger.info("[erp-auto-send] re-driving the stranded ERP push of invoice %s", invoice_id)
     # Awaited, one at a time: a local send runs here to completion (its own
     # engines, retries included); in Lambda mode it is one SQS message.

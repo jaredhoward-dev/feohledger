@@ -53,6 +53,7 @@ from app.api import (
     memberships,
     notifications,
     organization,
+    organization_billing_drift,
     organization_close,
     organization_controls,
     organization_credentials,
@@ -96,6 +97,7 @@ from app.api.openapi_security import install_security_schemes
 from app.api.v1 import router as public_v1_router
 from app.api.v1_openapi import router as public_v1_openapi_router
 from app.config import settings
+from app.services.card_locks import PAYMENT_LOCK_CONTENDED, PaymentLockIdsMoved
 from app.services.erp_adapters import log_redaction as erp_log_redaction
 from app.services.memberships import SHARED_ACCOUNT, SharedAccountError
 from app.services.workspace_owner import WorkspaceOwnerProtected
@@ -576,6 +578,27 @@ async def _shared_account_refusal(_request: Request, _exc: SharedAccountError):
     )
 
 
+@app.exception_handler(PaymentLockIdsMoved)
+async def _payment_lock_contended(_request: Request, _exc: PaymentLockIdsMoved):
+    """Payments kept being booked on the invoices while a route took its locks
+    payment-first (`card_locks.lock_payments_then_invoices`, decisions §803).
+    Nothing was written; the request can simply be sent again."""
+    from fastapi.responses import JSONResponse
+
+    from app.api.refusals import coded_refusal
+
+    return JSONResponse(
+        status_code=409,
+        content={
+            "detail": coded_refusal(
+                PAYMENT_LOCK_CONTENDED,
+                "Payments on this invoice changed while it was being updated. Nothing "
+                "was saved; try again.",
+            )
+        },
+    )
+
+
 @app.exception_handler(WorkspaceOwnerProtected)
 async def _workspace_owner_refusal(_request: Request, exc: WorkspaceOwnerProtected):
     """A removal reached the account that owns a workspace from a path with no
@@ -846,6 +869,9 @@ app.include_router(organization_controls.router, prefix="/api")
 # Hangs off /api/organization/match-rules — the audited writer of
 # settings.matching, PO-match tolerance per vendor / commodity (decisions §512).
 app.include_router(organization_match_rules.router, prefix="/api")
+# Hangs off /api/organization/billing-drift-thresholds — the audited writer of
+# the three billing-drift thresholds in settings.enrichment (decisions §804).
+app.include_router(organization_billing_drift.router, prefix="/api")
 # Hangs off /api/organization/close — an administrator closing an unused
 # workspace (services/workspace_closure, decisions §306).
 app.include_router(organization_close.router, prefix="/api")

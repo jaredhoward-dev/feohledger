@@ -259,3 +259,30 @@ async def test_a_stored_unresolvable_block_does_not_block_an_unrelated_save(real
         assert await _stored_sso_raw(realdb) == {"enabled": True, "sso_only": True}
     finally:
         await _reset(realdb, "a")
+
+
+# ---------- billing-drift thresholds (decisions §798) -----------------------
+
+
+# The thresholds themselves are written by their own audited writer, and this
+# PATCH carries them (decisions §804): `test_organization_billing_drift.py`.
+
+
+@pytest.mark.asyncio
+async def test_billing_drift_threshold_defaults_are_admin_only(realdb):
+    async with realdb.client(key="a", role="admin") as c:
+        resp = await c.get("/api/organization/billing-drift-thresholds/defaults")
+    assert resp.status_code == 200, resp.text
+    body = resp.json()
+    assert body["new_charge_min_prior_invoices"] == {
+        "default": 3,
+        "min": 0,
+        "min_inclusive": True,
+        "max": 100,
+    }
+    assert body["charge_match_similarity"]["default"] == 0.85
+    assert body["charge_match_similarity"]["min_inclusive"] is False
+    assert body["fee_increase_tolerance_pct"]["default"] == 5.0
+    async with realdb.client(key="a", role="ap_clerk") as c:
+        denied = await c.get("/api/organization/billing-drift-thresholds/defaults")
+    assert denied.status_code == 403

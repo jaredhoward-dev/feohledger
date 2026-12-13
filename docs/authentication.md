@@ -452,7 +452,7 @@ the lost race; `tests/test_migration_0138_email_lower_unique.py` the migration.
 
 `POST /api/auth/logout` — revokes the current token by adding its `jti` (unique token ID) to a Redis blocklist. The blocklist entry expires automatically when the token would have expired, so Redis doesn't accumulate stale entries.
 
-The body is optional. A phone sends `{"device": {"token", "platform"}}`, its own push registration, and the workspace it signs out of stops pushing to it in the same request: removed from the membership the token names, only if that device id is still the one stored, so another phone of the same person keeps its own. Nothing in the body can refuse the sign-out; one the route cannot read names no device (`api/auth._signed_out_device`, [decisions.md](decisions.md) §751, `backend/docs/notifications.md` § Push device tokens). Tests: `backend/tests/test_logout_push_device.py`.
+The body is optional. A phone sends `{"device": {"token", "platform"}}`, its own push registration, and the workspace it signs out of stops pushing to it in the same request: removed from the membership the token names, only if that device id is still the one stored, so another phone of the same person keeps its own. Nothing in the body can refuse the sign-out; one the route cannot read names no device (`api/auth._signed_out_device`, [decisions.md](decisions.md) §751, `backend/docs/notifications.md` § Push device tokens). Without a device the sign-out reads no database, and the workspace stops pushing to the phone all the same: every registration records the session that made it, and the dispatcher drops an ended session's registration instead of sending (§807). Tests: `backend/tests/test_logout_push_device.py`.
 
 ### Current user endpoint
 
@@ -851,6 +851,10 @@ four paths now share one `_set_password` helper so a fifth cannot diverge.
 
 `POST /api/auth/logout` now both blocklists the current JTI **and** drops it from the tracking set (via `end_session`). A user who logs out gains a free slot under the concurrent-session cap for their next login.
 
+### A push registration ends with its session
+
+A phone's push registration (`memberships.device_tokens`) records the JTI of the session that registered it, and the notification dispatcher pushes to it only while `session_management.session_is_live` says that session is still tracked, unblocklisted and inside its recorded expiry and absolute deadline; otherwise it drops the entry instead of sending (decisions §807). So every ending in this section stops a workspace's pushes to the phone: logout, the concurrent-session eviction, forced logout on a role change, an admin's force-logout, "sign out everywhere else", a password change, and an idle or absolute expiry. None of those paths writes to `memberships`; the check at send time is the one place they all show. `backend/docs/notifications.md` § Push device tokens.
+
 ### Session renewal — idle timeout under an absolute limit
 
 A session renews while its user works, instead of ending hard one token
@@ -999,6 +1003,31 @@ sign-in never does, and the web app never asks.
   carried. A retired one is a copy: the session is revoked
   (`auth.session.revoked`, `reason: device_token_reused`) and both the copy and
   the phone get 401.
+- **A workspace's own policy** (`settings.security.device_sessions`,
+  decisions §818). `{enabled, idle_days, absolute_days}`, set by an admin in
+  Organization → Security and written only through the audited `PATCH
+  /api/organization` (row `organization.device_sessions_updated` with the
+  policy before and after, written first: no row, nothing saved). Off: a phone
+  sign-in in that workspace gets an ordinary session and no `device_token`.
+  Each limit is a whole number of days from 1 to the platform's
+  (`FEOH_DEVICE_SESSION_IDLE_DAYS` / `_ABSOLUTE_DAYS`); null keeps the
+  platform's, a longer one is refused 422, and one stored before the operator
+  lowered the platform's reads as the platform's. The admin read carries the
+  platform's limits as `settings.security.device_session_limits` (advisory,
+  never stored). **Judged at each use, not at issue:** every trade and every
+  renewal of a device session reads the policy in force now
+  (`_device_policy_refusal`), so a session already open when the workspace
+  turns device sessions off, or shortens them, is refused `403
+  session_renewal_refused` (`reason: device_sessions_off`, or
+  `device_session_expired` when it is already older than the new absolute
+  limit or unused for longer than the new idle limit) at its next use, and the
+  phone signs in again. A session within the new limits trades on, its `sxp`
+  capped at sign-in + the new absolute limit. Push to a phone whose device
+  session the policy has ended stops at once, without waiting for the phone
+  to come back (`session_is_live` reads the same policy). A stored block that
+  cannot be read is read as off (`services/device_session_policy`). Tests:
+  `backend/tests/test_device_session_policy.py`, `test_device_session.py`
+  § A workspace's own device-session policy.
 - **One writer at a time.** The trade and the renewal rewrite the session's
   record under `session_record_lock` (a per-session `SET NX EX` lock); a second
   writer gets 503 with `Retry-After: 1` and nothing changes.

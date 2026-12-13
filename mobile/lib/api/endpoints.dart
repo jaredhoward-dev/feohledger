@@ -494,7 +494,8 @@ class ExceptionApi {
   /// gate, so call it only for `AuthStore.canApprove`: anyone else gets a 403.
   ///
   /// Returns the number still waiting on someone, `open` + `escalated`, and
-  /// how many of those are of a type that holds a payment
+  /// how many of those are holding a payment: a payment-blocking type on an
+  /// invoice a run could pay — exceptions, not invoices (decisions §814)
   /// (`payment_blocking`, counted in the same statement, so never more than
   /// the first). A missing or non-integer open/escalated count throws rather
   /// than reading as zero — a tally the server did not state is not a number.

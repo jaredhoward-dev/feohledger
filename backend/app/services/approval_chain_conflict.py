@@ -158,6 +158,17 @@ async def surface_segregation_conflict(
     )
     if not conflicts:
         return None
+    # Check-then-insert under the invoice's row lock (decisions §806). Nothing
+    # else makes the dedupe below hold: two transactions that both read "no
+    # live row" both insert, each with its own audit row and `exception.raised`
+    # webhook. The approval and recall doors already hold this lock
+    # (`get_invoice_for_update`, taken before the instance by every door), so
+    # for them this re-lock is a no-op; the escalation sweep, which released
+    # its instance lock before calling here, waits for a concurrent caller to
+    # commit, and the dedupe read that follows — a new statement, so a fresh
+    # READ COMMITTED snapshot — then sees that caller's row. An id-only select
+    # so a caller's unflushed edits on ``invoice`` are never overwritten.
+    await db.execute(select(Invoice.id).where(Invoice.id == invoice.id).with_for_update())
     key = conflict_set_key(conflicts)
     seen = await db.scalar(
         select(APException.id)

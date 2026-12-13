@@ -1482,7 +1482,8 @@ def _vendor_contact_sections(subject_id: uuid.UUID, organization_id: uuid.UUID) 
             .order_by(VirtualCard.created_at, VirtualCard.id),
             serialize=lambda c: {
                 "id": str(c.id),
-                "invoice_id": str(c.invoice_id),
+                # NULL once the card's invoice was deleted (decisions §810).
+                "invoice_id": str(c.invoice_id) if c.invoice_id else None,
                 "card_provider": c.card_provider,
                 "last_four": c.last_four,
                 "amount_limit": _jsonable(c.amount_limit),

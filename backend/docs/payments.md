@@ -579,7 +579,11 @@ compares a charge with `Payment.amount`, so the `virtual_card` leg will not
 converge a payment onto an existing card whose limit differs from what the
 payment moves — `card_issuance.card_settlement_block` refuses a too-large limit
 as `card_limit_exceeds_payment` (retry-safe; cancel the card and the next run
-mints one at the booked amount), beside the existing too-small refusal.
+mints one at the booked amount), beside the existing too-small refusal. Nor
+onto a card that names another payment, the card a voided payment's
+unconfirmed close left live: `card_linked_to_other_payment`, retry-safe once
+the void's `retry-card-cancel` closes it (decisions §802,
+[virtual-cards.md](virtual-cards.md)).
 `POST /api/cards/generate` mints for the invoice net of applied credits — never
 the gross — and skips an invoice whose applied credit no longer pairs or covers
 it entirely. It takes no accepted discount: a card minted outside a run is not a
@@ -938,6 +942,15 @@ failure is still accepted, and its in-doubt ones are skipped as
 tenant, unsupported provider) stays a separate pre-flight the page reads from
 `GET /payments/execution-mode`, as for Execute.
 
+**Every skip is decided under the invoices' locks (decisions §813).** After
+the run row, `/retry-failed` locks every payment of the failed payments'
+invoices and then the invoices (`_lock_run_payments_then_invoices`, the run
+routes' order: run, payments, invoices, §803), and only then reads the skip
+reasons. A card minted, a blocker raised or a payment booked while it reads
+can no longer slip between the gate and the booking. A payment booked on
+every lock pass answers the coded 409 `payment_lock_contended`, with nothing
+booked, safe to send again.
+
 #### A retry books a NEW payment; it never re-arms the old one
 
 `Payment.correlation_id` is the **processor's idempotency key**, not a local
@@ -1054,6 +1067,11 @@ re-sent.
   `services/payment_runs.card_claimed_invoice_ids`; a `virtual_card` retry is
   exempt because that rail converges on the existing card. See § A live card is
   a claim on its invoice.
+- `card_left_by_closed_payment` — a live card on the invoice still names a
+  voided, failed or cancelled payment (the card a void's card leg could not
+  confirm closed). Every rail would be refused, the card one as
+  `card_linked_to_other_payment`, so no attempt row is booked until the card is
+  closed (decisions §802; `card_issuance.card_left_by_closed_payment_invoice_ids`).
 
 `retryable_failures` on the run detail counts only failures the endpoint will
 actually re-attempt (`api/payments.count_retryable_failures`), and the
@@ -1219,6 +1237,14 @@ Without that, the void only moved our books: the card stayed live and
 bearer-spendable with no payment behind it, and — still occupying the invoice's
 live-card slot — it was rediscovered by the next payment run.
 
+The void locks the payment, then the invoice, then the card, the one order the
+card paths follow; the card webhook takes its locks in the same order, so the
+two queue instead of deadlocking. (Recording an outside payment and the invoice
+delete lock the invoice before the payment; against those the webhook's wait is
+bounded and it answers 503 for a redelivery.)
+([virtual-cards.md](virtual-cards.md) § One lock order: payment, invoice, card;
+`docs/decisions.md` §800).
+
 Provider-**first**, mirroring `POST /api/cards/{id}/cancel`: the row flips to
 `cancelled` (plus a `card.cancelled` audit row tagged `via: payment_void`) only
 once the provider confirms the close. Best-effort like the payment rail — a
@@ -1286,6 +1312,12 @@ provider-first path (`via: payment_void_retry` on the `card.cancelled` row) and:
   `payment.void_card_cancel_retried` audit row carrying the outcome and its
   disposition — an operator needs to see that a retry happened and what the
   provider said, not only the retries that changed something.
+- **Is what unblocks the invoice's next card run.** Until the card is closed,
+  a `virtual_card` payment for the same invoice fails
+  `card_linked_to_other_payment` rather than converging onto a card that names
+  the voided payment (decisions §802), and the queue, the run builder and
+  `/retry-failed` refuse the invoice as `card_left_by_closed_payment`; the card
+  it would close is never one a live payment relies on.
 
 The `/payments` History tab's void dialog renders this: on a non-closed verdict
 it stays open, states that the card is still live (or that it was already
@@ -2934,7 +2966,27 @@ stays open for a person but is never recorded.
   in the same transaction and with the same refusals. A refusal refreshes the
   row's code and sentence; a double-pay refusal opens the blocking
   `payment_reconciliation` as a first report would. The payment is dated from
-  the report, not from the clear. Escalating records nothing.
+  the report, not from the clear. Escalating records nothing. A row kept
+  with no figure (QuickBooks, before §393) never has its bill read in the
+  decision's transaction, since every caller that clears a blocker (the
+  resolve routes through `lock_invoice_then_exception`, the agent
+  coordinator, the PO-match refresh's auto-close) holds the invoice and the
+  exception row there (decisions §816). The re-attempt holds the row
+  payment-blocking instead (`payment_reconciliation`, `refusal_code:
+  erp_paid_amount_unconfirmed`, marked `figure_read_pending_at`) and queues
+  `erp_status_sync.record_held_unstated_figure` to run after the decision
+  commits: it reads the bill holding no lock, then locks the invoice's live
+  payments, the invoice and the row, and records the figure only if the row
+  and the bill the invoice names are exactly what was read (§813's re-check).
+  Anything else leaves the row blocking for a person, pointed at the
+  one-click; a record the gates refuse names its own reason on that row. A
+  decision that rolls back drops the hold and the read. Inside a dispatcher's
+  `dispatch_engine_scope` (the PO-match refresh in extraction) the commit
+  hands the job to the scope's exit (`database.defer_to_dispatch_scope_exit`),
+  once the dispatcher's session has handed back the scope's one connection.
+  A live double-pay row the hold refreshes in place keeps its own refusal and
+  sentence, and is never read for. The read itself ends its read-only
+  transaction before the round trip, so no pooled connection waits on the ERP.
 - *In one click.* `POST /api/exceptions/{id}/record-erp-payment`
   `{method, reference, paid_on, amount?}` (`payment.record_external`) records
   the payment as a user record and resolves the row as the caller, in one
@@ -2943,7 +2995,11 @@ stays open for a person but is never recorded.
   leaves the row open and ships no audit row even in `lambda` audit mode. A blocking row (the double-pay
   refusals) is only recorded this way, because it refuses `record-outside` on
   itself; the caller then also needs the exception queue's role and must pass
-  its segregation rule. The recorder's segregation rule always applies.
+  its segregation rule. The recorder's segregation rule always applies. On a
+  row that states no figure, everything but the blocking row's clearing
+  segregation check (which needs the workflow instance) is checked unlocked
+  before the bill is read, so a refused caller costs no ERP round trip; the
+  full verdict runs again under the locks.
   `GET /api/exceptions` (and the detail) report the caller's verdict as
   `record_erp_payment_refusal`. The record books the figure the row states
   (`erp_report.amount` / `amount_currency`), and its kept breakdown
@@ -3067,7 +3123,7 @@ minted virtual card is spendable, so it is a payment by another door.
 | `GET` | `/api/payments` | List payments (paginated, filterable) |
 | `GET` | `/api/payments/{id}` | Get single payment |
 | `POST` | `/api/payments` | Create individual (standalone) payment. The amount is bound server-side to the invoice amount **net of applied credit memos**; `amount` in the body is optional and only a cross-check (422 on disagreement). Always standalone — `payment_run_id` is **not** a request field (see § A standalone payment can't be injected into a run). Runs the same financial-integrity gate as a run. See § Credit memos are netted on BOTH money paths. |
-| `GET` | `/api/payments/runs/` | List payment runs (`status=` comma list; `awaiting_cfo=true` for drafts that need a CFO sign-off and lack one) |
+| `GET` | `/api/payments/runs/` | List payment runs (`status=` comma list; `awaiting_cfo=true` for drafts that need a CFO sign-off and lack one; `held_by=<user id>` narrows to the open records (unfinished runs the person created) holding the person's delete or erasure, resolved by the pass that counts them (`segregation_holds.open_record_ids`), so a refusal's "show these" link lists exactly what it counted; `user.manage` only (403 `role_not_permitted`), this workspace's database only (`api/held_by.py`, decisions §819)) |
 | `POST` | `/api/payments/runs` | Create a payment run (draft) |
 | `GET` | `/api/payments/runs/{id}` | Get payment run with its payments |
 | `POST` | `/api/payments/runs/{id}/execute` | Execute the payment run + trigger ERP sync. `draft`-only — a run stuck `executing` (worker crash mid-run) is resumed via the endpoint below, not this one. |
@@ -3429,6 +3485,7 @@ types already did.
 | the invoice records no currency — `invoices.currency` NULL, the one spelling of unknown since migration 0136 (decisions §473), or a legacy blank, whitespace-only or malformed value written before it; `payment_runs.payable_currency_code` → `None` for all of them, and the invoice PATCH refuses a blank or `null` with the coded 422 `invoice_currency_required` (§460). Refused on every rail, so it outranks the card-rail pin. Never read as USD (decisions §453 and the round-16 entry after it): the builder's 409 is prefixed `currency_unknown:`, a blank is left out of the mixed-currency 422 (it is no currency, not a second one), `POST /api/payments` 409s the same way, `POST /api/payments/corridor-quotes` refuses to price it, and `card_issuance.issue_card_for_invoice` refuses to mint a card for it before the provider call (`POST /api/cards/generate` refuses it first by name, `card_skip_currency_unknown`). Dispatch (`dispatch_preflight`) fails a payment whose invoice was blanked after booking as `currency_unknown`, before the processor call and retry-safe, so the order is never sent in a currency nobody recorded; `/retry-failed` skips it | `currency_unknown` | `blocked: true` |
 | an applied credit memo's vendor or currency no longer matches the invoice (a background re-extraction rewrote it after the apply) — netting it would credit the wrong supplier or subtract across currencies (`services/applied_credit_integrity`, decisions §214). Checked before `fully_credited`, whose net is computed from that same credit. `POST /api/payments` refuses it with a 409, and dispatch fails a payment booked before the change as `applied_credit_mismatch:<vendor\|currency>`, before the processor call and retry-safe. `/retry-failed` skips it. | `applied_credit_mismatch` | `blocked: true` |
 | applied credit memos cover the whole invoice — a `$0` payment a real rail rejects as `failed` | `fully_credited` | `blocked: true` |
+| a live card still names a payment that is no longer live — voided, failed or cancelled; the card a void's card leg could not confirm closed (`card_issuance.card_left_by_closed_payment_invoice_ids`, SQL twin `card_left_by_closed_payment_sql`). Refused on every rail, the card one included, since dispatch will not converge onto a card another payment names (decisions §802); outranks the card-rail pin. Close the card (the void's `retry-card-cancel`, or the Cards tab's Cancel) or, if it was spent, reconcile it | `card_left_by_closed_payment` | `blocked: true` |
 | a live virtual card already claims the invoice (`POST /api/cards/generate` mints one with no `Payment` row behind it) | `live_virtual_card` | `blocked: false`, `required_method: "virtual_card"` |
 | a live payment already claims the invoice (`uq_payments_one_live_per_invoice`) | `live_payment` | the row is **excluded** — see below |
 

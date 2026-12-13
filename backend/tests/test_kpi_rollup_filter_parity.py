@@ -2197,6 +2197,20 @@ _EXC_STATUSES = ("open", "open", "escalated", "resolved", "dismissed")
 _EXC_SEVERITIES = ("error", "warning", "info")
 #: The members of `_EXC_TYPES` that hold a payment while unresolved.
 _EXC_SEEDED_BLOCKING = frozenset({"duplicate", "po_mismatch", "fraud_flag"})
+#: The linked invoice's status. Seven, coprime with the other axes' lengths, so
+#: every type / status meets a payable and an unpayable invoice.
+_EXC_INVOICE_STATUSES = (
+    InvoiceStatus.approved,
+    InvoiceStatus.paid,
+    InvoiceStatus.new,
+    InvoiceStatus.posted_in_erp,
+    InvoiceStatus.done,
+    InvoiceStatus.payment_scheduled,
+    InvoiceStatus.ready_for_review,
+)
+#: The statuses a payment run could pay — a literal, not the app's tuple, so
+#: the expectation cannot drift with the code it checks (decisions §814).
+_EXC_PAYABLE = frozenset({"approved", "posted_in_erp", "payment_scheduled"})
 
 
 async def _seed_exceptions(realdb, key="a") -> list[dict]:
@@ -2211,6 +2225,7 @@ async def _seed_exceptions(realdb, key="a") -> list[dict]:
             "status": _EXC_STATUSES[i % len(_EXC_STATUSES)],
             "severity": _EXC_SEVERITIES[i % len(_EXC_SEVERITIES)],
             "vendor_name": _EXC_VENDORS[i % len(_EXC_VENDORS)],
+            "invoice_status": _EXC_INVOICE_STATUSES[i % len(_EXC_INVOICE_STATUSES)],
             "invoice_number": None,
         }
         for i in range(_OVER_A_PAGE + 2)
@@ -2228,7 +2243,7 @@ async def _seed_exceptions(realdb, key="a") -> list[dict]:
                     vendor_name=row["vendor_name"],
                     amount=Decimal("10.00"),
                     currency="USD",
-                    status=InvoiceStatus.new,
+                    status=row["invoice_status"],
                 )
                 s.add(inv)
                 await s.flush()
@@ -2321,14 +2336,96 @@ async def test_exceptions_summary_tallies_follow_every_filter_but_their_own(real
     )
     # `payment_blocking` rides the status tally's statement, so it follows the
     # filters that tally follows (everything but `status`) and counts the
-    # unresolved rows of a payment-blocking type. Recomputed from the spec
-    # against a literal of the seeded types that block, not the app's tuple.
+    # unresolved rows of a payment-blocking type linked to an invoice a run
+    # could pay (decisions §814). Recomputed from the spec against literals of
+    # the seeded types that block and the payable statuses, not the app's tuples.
     assert body["payment_blocking"] == sum(
         1
         for r in _exc_expect(spec, **_without(filters, "status"))
-        if r["status"] in ("open", "escalated") and r["exception_type"] in _EXC_SEEDED_BLOCKING
+        if r["status"] in ("open", "escalated")
+        and r["exception_type"] in _EXC_SEEDED_BLOCKING
+        and r["vendor_name"] is not None
+        and r["invoice_status"].value in _EXC_PAYABLE
     ), filters
     assert body["payment_blocking"] <= body["open"] + body["escalated"], filters
+
+
+async def test_exceptions_summary_payment_blocking_counts_only_flags_holding_a_payment(realdb):
+    """`payment_blocking` is what the payment run gate is actually holding back
+    (decisions §814): a payment-blocking flag on an invoice a run could pay.
+
+    The phone's Home reads it as "{n} are holding a payment" under the open
+    exceptions figure. It used to count every open blocking flag, so a Positive
+    Pay flag linked to no invoice, or a duplicate flag left open on a bill
+    already paid, was reported as holding a payment that does not exist. It
+    counts EXCEPTIONS, not invoices: two flags on one approved invoice are two,
+    and each alone stops the run. And it stays entity-scoped.
+    """
+    org_id = realdb.info("a").org_id
+    mk = realdb.sessionmaker("a")
+    sub = await _extra_entity(realdb, slug="blk-sub")
+    suffix = uuid.uuid4().hex[:6]
+
+    async with mk() as s:
+        eid = await _default_entity_id(s)
+
+        async def invoice(status: InvoiceStatus, entity: uuid.UUID) -> uuid.UUID:
+            inv = Invoice(
+                organization_id=org_id,
+                entity_id=entity,
+                invoice_number=f"BLK-{status.value}-{uuid.uuid4().hex[:4]}-{suffix}",
+                vendor_name="Hold Vendor",
+                amount=Decimal("10.00"),
+                currency="USD",
+                status=status,
+            )
+            s.add(inv)
+            await s.flush()
+            return inv.id
+
+        def flag(invoice_id, exception_type, *, entity=eid, status="open"):
+            s.add(
+                APException(
+                    organization_id=org_id,
+                    entity_id=entity,
+                    invoice_id=invoice_id,
+                    exception_type=exception_type,
+                    severity="error",
+                    status=status,
+                )
+            )
+
+        approved = await invoice(InvoiceStatus.approved, eid)
+        # Two flags on one payable invoice: two exceptions holding it.
+        flag(approved, "duplicate")
+        flag(approved, "fraud_flag", status="escalated")
+        # Counted for each payable status, not only `approved`.
+        flag(await invoice(InvoiceStatus.posted_in_erp, eid), "po_mismatch")
+        flag(await invoice(InvoiceStatus.payment_scheduled, eid), "line_total_mismatch")
+        # Holding nothing: no invoice, an invoice already paid / done, one not
+        # yet approved, a non-blocking type, a resolved flag.
+        flag(None, "fraud_flag")
+        flag(await invoice(InvoiceStatus.paid, eid), "duplicate")
+        flag(await invoice(InvoiceStatus.done, eid), "fraud_flag")
+        flag(await invoice(InvoiceStatus.ready_for_review, eid), "duplicate")
+        flag(approved, "missing_data")
+        flag(approved, "po_mismatch", status="resolved")
+        # Another entity's hold.
+        flag(await invoice(InvoiceStatus.approved, sub), "duplicate", entity=sub)
+        await s.commit()
+
+    async with realdb.client(key="a", role="ap_manager") as c:
+        default_view = (
+            await c.get("/api/exceptions/summary", headers={"X-Entity-ID": str(eid)})
+        ).json()
+        sub_view = (
+            await c.get("/api/exceptions/summary", headers={"X-Entity-ID": str(sub)})
+        ).json()
+
+    assert default_view["payment_blocking"] == 4
+    # The unresolved figure it sits under still counts every open flag.
+    assert default_view["open"] + default_view["escalated"] == 9
+    assert sub_view["payment_blocking"] == 1
 
 
 @pytest.mark.parametrize("filters", _EXC_FILTER_CASES, ids=repr)
@@ -2408,7 +2505,11 @@ async def test_exceptions_summary_counts_every_payment_blocking_type_while_unres
     """`payment_blocking` is the unresolved (open or escalated) exceptions of a
     type in `PAYMENT_BLOCKING_EXCEPTION_TYPES`: every member counts, a type
     outside it does not, and a resolved or dismissed one no longer holds
-    anything. It is narrowed by `X-Entity-ID` like the counts beside it."""
+    anything. It is narrowed by `X-Entity-ID` like the counts beside it.
+
+    Every row is linked to an approved invoice, one a run could pay: a flag on
+    no invoice or an unpayable one holds nothing (decisions §814, pinned by
+    `test_exceptions_summary_payment_blocking_counts_only_flags_holding_a_payment`)."""
     from app.services.payment_gates import PAYMENT_BLOCKING_EXCEPTION_TYPES
 
     sub = await _extra_entity(realdb, slug="exc-blocking-sub")
@@ -2416,11 +2517,26 @@ async def test_exceptions_summary_counts_every_payment_blocking_type_while_unres
     org_id = realdb.info("a").org_id
     async with mk() as s:
         default = await _default_entity_id(s)
+        payable = {}
+        for entity in (default, sub):
+            inv = Invoice(
+                organization_id=org_id,
+                entity_id=entity,
+                invoice_number=f"EXC-BLK-{uuid.uuid4().hex[:8]}",
+                vendor_name="Blocking Vendor",
+                amount=Decimal("10.00"),
+                currency="USD",
+                status=InvoiceStatus.approved,
+            )
+            s.add(inv)
+            await s.flush()
+            payable[entity] = inv.id
 
         def exc(exception_type, status, entity=default):
             return APException(
                 organization_id=org_id,
                 entity_id=entity,
+                invoice_id=payable[entity],
                 exception_type=exception_type,
                 severity="warning",
                 status=status,

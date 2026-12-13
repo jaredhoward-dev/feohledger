@@ -233,6 +233,9 @@ class AppLocalizationsDe extends AppLocalizations {
   String get invoicesFilterOverdue => 'Überfällig';
 
   @override
+  String get invoicesFilterFailed => 'Fehlgeschlagen';
+
+  @override
   String get invoicesColInvoiceNumber => 'Rechnungs-Nr.';
 
   @override
@@ -870,6 +873,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Dieser Beleg wird gerade im Buchhaltungssystem storniert. Warten Sie einige Minuten und prüfen Sie dann erneut.';
 
   @override
+  String get codedRefusalPaymentLockContended =>
+      'Die Zahlungen zu dieser Rechnung haben sich während der Aktualisierung geändert. Es wurde nichts gespeichert. Versuchen Sie es erneut.';
+
+  @override
   String get codedRefusalPartnerCapabilityRequired =>
       'Dieser Arbeitsbereich hat keinen Partnerzugang. Ein Administrator kann ihn im Web unter Organisationseinstellungen → Partnerzugang aktivieren.';
 
@@ -1351,6 +1358,10 @@ class AppLocalizationsDe extends AppLocalizations {
       'Eine aktive virtuelle Karte beansprucht diese Rechnung — per Karte bezahlen';
 
   @override
+  String get payQueueBlockedCardLeftByClosedPayment =>
+      'Eine aktive Karte aus einer früheren Zahlung, die storniert, fehlgeschlagen oder abgebrochen wurde, ist für diese Rechnung noch offen — zuerst im Web schließen (oder abgleichen, falls belastet)';
+
+  @override
   String get payQueueBlockedErpVoidInProgress =>
       'Der Beleg wird gerade im Buchhaltungssystem storniert — warten Sie, bis die Stornierung abgeschlossen ist';
 
@@ -1769,6 +1780,30 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get orgSettingsTaxId => 'Steuernummer';
+
+  @override
+  String get orgSettingsCity => 'Stadt';
+
+  @override
+  String get orgSettingsPostalCode => 'Postleitzahl';
+
+  @override
+  String get orgSettingsCountryCode => 'Ländercode';
+
+  @override
+  String get orgSettingsCountryCodeHelp =>
+      'Zwei Buchstaben, z. B. DE oder GB. Erscheint als Käufer auf exportierten E-Rechnungen.';
+
+  @override
+  String get orgSettingsCountryCodeInvalid =>
+      'Geben Sie einen zweistelligen Ländercode ein, z. B. DE oder GB';
+
+  @override
+  String get orgSettingsContactEmail => 'Kontakt-E-Mail';
+
+  @override
+  String get orgSettingsEmailInvalid =>
+      'Geben Sie eine gültige E-Mail-Adresse ein';
 
   @override
   String get orgSettingsCurrency => 'Standardwährung';
@@ -4270,6 +4305,11 @@ class AppLocalizationsDe extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionErpPostedAfterLostClaim(String erpRef) {
+    return 'Das ERP enthält die Rechnung $erpRef zu dieser Rechnung, gebucht von einer Übertragung, die ihr nicht mehr gehörte, daher kann dort eine zweite Rechnung existieren. Prüfen Sie das ERP vor dem Bezahlen oder einem erneuten Versuch auf ein Duplikat – diese Rechnung ist für einen neuen Zahlungslauf gesperrt, bis dies geklärt ist.';
+  }
+
+  @override
   String exceptionDescriptionCardSettlementRefused(String lastFour) {
     return 'Eine Abrechnung der Karte mit der Endung $lastFour wurde abgelehnt, weil sie keinen verwertbaren Betrag enthielt; auf der Karte kann also Geld geflossen sein, ohne erfasst zu werden. Prüfen Sie die Belastung beim Kartenanbieter – die Karte kann nicht storniert werden, und diese Rechnung ist bis zur Klärung für neue Zahlungsläufe gesperrt.';
   }
@@ -5776,6 +5816,59 @@ class AppLocalizationsDe extends AppLocalizations {
 
   @override
   String get homeAllInvoices => 'Alle Rechnungen';
+
+  @override
+  String get homeTotalBilled => 'Rechnungssumme';
+
+  @override
+  String get homeTotalBilledDetail =>
+      'Ohne abgelehnte, nicht lesbare und vermutlich doppelte Rechnungen';
+
+  @override
+  String get homeAllInvoicesDetail => 'Jeder Status, abgelehnte eingeschlossen';
+
+  @override
+  String homeAwaitingOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Rechnungen warten auf eine andere genehmigende Person',
+      one: '1 Rechnung wartet auf eine andere genehmigende Person',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingOthersDetail =>
+      'In Prüfung, aber nicht Ihre Entscheidung';
+
+  @override
+  String homeAwaitingReview(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Rechnungen warten auf Prüfung',
+      one: '1 Rechnung wartet auf Prüfung',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingReviewDetail => 'Bereit für die Genehmigung';
+
+  @override
+  String homeFailedInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count Rechnungen müssen korrigiert werden',
+      one: '1 Rechnung muss korrigiert werden',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeFailedDetail => 'Konnte nicht gelesen oder übermittelt werden';
 
   @override
   String actionRowLabel(String title, String detail) {

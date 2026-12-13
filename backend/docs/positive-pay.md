@@ -336,9 +336,10 @@ entity-scoped.
 | `POST /positive-pay/{file_id}/process-return` | Process the bank's return against a check-issue file (`presented_items: [{check_number?, amount?}]`). Classifies, raises deduped fraud Exceptions, flips status to `returned_processed`, stores the summary in `meta`. 422 if the file isn't a check-issue file. |
 | `DELETE /positive-pay/{file_id}` | Delete the file row. 204. |
 
-The originating company name + cheque account number are read from the
-control-plane `Organization.settings` (`settings.company.name`;
-`settings.payments.check_account_number` → `payments.account_number`). When no
+The originating company name is the workspace's one name,
+`organizations.name` (never a `settings.company.name`, decisions §811); the
+cheque account number is read from the control-plane `Organization.settings`
+(`settings.payments.check_account_number` → `payments.account_number`). When no
 account is configured the file still renders (account-less) and `account_last4`
 is `None`.
 

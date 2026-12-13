@@ -54,7 +54,13 @@ export const messages = {
 	'org.company.vatNumber': 'Número de Registro de IVA',
 	'org.company.companiesHouseNumber': 'Número do Companies House',
 	'org.company.address': 'Endereço',
-	'org.company.addressPlaceholder': 'Rua, cidade, estado, CEP',
+	'org.company.addressPlaceholder': 'Endereço, estado / região',
+	'org.company.city': 'Cidade',
+	'org.company.postalCode': 'CEP',
+	'org.company.country': 'País',
+	'org.company.countryNone': 'Não definido',
+	'org.company.email': 'E-mail de contato',
+	'org.company.einvoiceHint': 'Cidade, CEP, país e e-mail aparecem como comprador nas faturas eletrônicas que você exporta.',
 	'org.company.phone': 'Telefone',
 	'org.company.website': 'Site',
 	'org.company.save': 'Salvar perfil',
@@ -556,6 +562,20 @@ export const messages = {
 	'org.security.mfaEnforcementInactive':
 		'Isso foi salvo, mas ainda não está em vigor — a autenticação de dois fatores está desativada em toda a plataforma nesta implantação. Os usuários não serão solicitados até que ela seja ativada.',
 	'org.security.save': 'Salvar',
+	'org.security.deviceSessions':
+		'Login no app móvel',
+	'org.security.deviceSessionsHint':
+		'O app móvel do FeohLedger pode permanecer conectado em um celular, desbloqueado pelo bloqueio de tela do próprio aparelho. Desative isso, ou encurte a duração, se o seu espaço de trabalho precisar que as pessoas entrem com mais frequência.',
+	'org.security.deviceSessionsEnabled':
+		'Manter o app móvel conectado',
+	'org.security.deviceIdleDays':
+		'Sair após este número de dias sem uso',
+	'org.security.deviceAbsoluteDays':
+		'Sair após este número de dias no total',
+	'org.security.deviceLimitHelp':
+		'De 1 a {max} dias. Deixe em branco para {max}.',
+	'org.security.deviceSessionsChange':
+		'Uma alteração se aplica aos celulares já conectados na próxima vez que forem usados.',
 	// /organization -> Single Sign-On panel (PUT /api/organization/sso)
 	'orgSso.title': 'Login único',
 	'orgSso.hint':
@@ -678,6 +698,14 @@ export const messages = {
 	'org.fraud.lateFeeOnTime': "Multa por atraso após pagamento em dia",
 	'org.fraud.lateFeeOnTimeHint': "Sinaliza uma multa por atraso ou encargo financeiro quando a fatura anterior deste fornecedor foi paga integralmente até o vencimento, mais os dias de carência abaixo.",
 	'org.fraud.lateFeeGraceDays': "Dias de carência após o vencimento",
+	'org.fraud.newChargeMinPriorInvoices': "Faturas anteriores necessárias antes de uma linha ser considerada nova",
+	'org.fraud.chargeMatchSimilarity': "Correspondência da descrição para contar como a mesma cobrança (0 a 1)",
+	'org.fraud.feeIncreaseTolerancePct': "Aumento de taxa permitido antes de um aviso (%)",
+	'org.fraud.thresholdDefault': "Padrão: {value}",
+	'org.fraud.thresholdRange': "Informe um número de {min} a {max}.",
+	'org.fraud.thresholdRangeWhole': "Informe um número inteiro de {min} a {max}.",
+	'org.fraud.thresholdRangeAbove': "Informe um número acima de {min}, até {max}.",
+	'org.fraud.rulesNotSaved': "Os limites de desvio de cobrança foram salvos, mas as demais regras de fraude não: {reason}",
 	'org.fraud.chargeNotInContract': "Cobrança fora do contrato",
 	'org.fraud.chargeNotInContractHint': "Sinaliza uma linha que não corresponde a nenhum item nem cobrança permitida do contrato vinculado. Só é executada quando esse contrato tem itens na moeda da fatura.",
 	'org.fraud.resetDefaults': 'Restaurar padrões',

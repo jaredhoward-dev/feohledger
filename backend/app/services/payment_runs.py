@@ -365,6 +365,11 @@ _RETRY_SAFE_FAILURE_PREFIXES = (
     # provider. Refused before anything moved; once the card is cancelled the
     # re-send mints a fresh one.
     "card_authorized_before",
+    # A `virtual_card` payment met a live card that still names another
+    # (voided) payment, whose void could not confirm the close (decisions
+    # §802). Refused before anything moved; once `retry-card-cancel` closes the
+    # card, the re-send mints a fresh one.
+    "card_linked_to_other_payment",
     # The live read of the invoice's ERP bill, immediately before the rail
     # (decisions §296): the ERP shows it paid / part-paid / deleted
     # (`erp_bill_not_open:<state>`, with a blocking exception that keeps
@@ -955,6 +960,11 @@ async def _live_payment_invoice_numbers(
 #: vocabulary — never a row's description, which can carry vendor, bank or
 #: amount detail.
 REFUSAL_LIVE_VIRTUAL_CARD = "live_virtual_card"
+#: A live card on the invoice still names a payment that is no longer live: the
+#: card a void's card leg could not confirm closed (decisions §802). Refused on
+#: EVERY rail, the card one included (it will not converge onto a card another
+#: payment names), until the card is closed or, if spent, reconciled.
+REFUSAL_CARD_LEFT_BY_CLOSED_PAYMENT = "card_left_by_closed_payment"
 REFUSAL_FULLY_CREDITED = "fully_credited"
 #: An applied credit memo's vendor or currency no longer matches the invoice
 #: (`services/applied_credit_integrity`, decisions §214) — netting it would
@@ -1054,6 +1064,7 @@ _REFUSAL_ORDER: tuple[str, ...] = (
     REFUSAL_ERP_VOID_IN_PROGRESS,
     REFUSAL_VENDOR_NOT_ACTIVE,
     REFUSAL_CURRENCY_UNKNOWN,
+    REFUSAL_CARD_LEFT_BY_CLOSED_PAYMENT,
     REFUSAL_LIVE_VIRTUAL_CARD,
     REFUSAL_APPLIED_CREDIT_MISMATCH,
     REFUSAL_FULLY_CREDITED,
@@ -1114,6 +1125,11 @@ async def run_refusal_reasons(
     card_refused = await card_claimed_invoice_ids(
         db, ((inv.id, method_by_id.get(inv.id)) for inv in rows)
     )
+    # Outranks the card claim: that one leaves the card rail open, this one
+    # closes it too (decisions §802).
+    from app.services.card_issuance import card_left_by_closed_payment_invoice_ids
+
+    card_left_open = await card_left_by_closed_payment_invoice_ids(db, ids)
     if net_amounts is None:
         net_amounts = await net_payable_amounts(db, rows)
     live_payments = await live_payment_invoices(db, ids)
@@ -1130,6 +1146,8 @@ async def run_refusal_reasons(
             out[inv.id] = RunRefusal(REFUSAL_VENDOR_NOT_ACTIVE)
         elif payable_currency_code(inv.currency) is None:
             out[inv.id] = RunRefusal(REFUSAL_CURRENCY_UNKNOWN)
+        elif inv.id in card_left_open:
+            out[inv.id] = RunRefusal(REFUSAL_CARD_LEFT_BY_CLOSED_PAYMENT)
         elif inv.id in card_refused:
             out[inv.id] = RunRefusal(REFUSAL_LIVE_VIRTUAL_CARD, only_method=CARD_CLAIM_ONLY_METHOD)
         elif inv.id in credit_conflicts:
@@ -1188,6 +1206,11 @@ _REFUSAL_MESSAGES: dict[str, str] = {
     REFUSAL_CURRENCY_UNKNOWN: (
         "currency_unknown: Invoice(s) record no currency — set the invoice's currency "
         "before paying it: {numbers}"
+    ),
+    REFUSAL_CARD_LEFT_BY_CLOSED_PAYMENT: (
+        "Invoice(s) still have a live virtual card from an earlier payment that was "
+        "voided or failed — close that card (retry the void's card cancel) or, if it "
+        "was spent, reconcile it before paying them: {numbers}"
     ),
     REFUSAL_LIVE_VIRTUAL_CARD: (
         "Invoice(s) already have a live virtual card issued against them — "

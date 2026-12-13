@@ -218,3 +218,55 @@ async def drain_post_commit() -> None:
     """
     while _tasks:
         await asyncio.gather(*list(_tasks), return_exceptions=True)
+
+
+# ---------------------------------------------------------------------------
+# What a COMMIT of the session's transaction would do now
+# ---------------------------------------------------------------------------
+# A reader that ends its caller's transaction with a commit, so a slow call
+# out holds no pooled connection (the ERP figure read-back, §816), must only
+# ever end a transaction that has done nothing but read. Unflushed changes are
+# visible on the session (`new` / `dirty` / `deleted`); a write already flushed
+# is not, so the session records one here, from its first ORM flush or ORM
+# INSERT / UPDATE / DELETE statement until its outermost transaction ends.
+# Conservative: a write inside a savepoint that later rolled back still counts.
+_WROTE_KEY = "_feoh_transaction_wrote"
+
+
+@event.listens_for(Session, "after_flush")
+def _on_after_flush(session: Session, _flush_context) -> None:  # noqa: ANN001
+    # SQLAlchemy only flushes a session with something to write.
+    session.info[_WROTE_KEY] = True
+
+
+@event.listens_for(Session, "do_orm_execute")
+def _on_orm_execute(state) -> None:  # noqa: ANN001
+    if state.is_insert or state.is_update or state.is_delete:
+        state.session.info[_WROTE_KEY] = True
+
+
+@event.listens_for(Session, "after_transaction_end")
+def _on_transaction_end(session: Session, transaction) -> None:  # noqa: ANN001
+    if transaction.parent is None:
+        session.info.pop(_WROTE_KEY, None)
+
+
+def uncommitted_work(session) -> str | None:
+    """Why committing ``session`` now would do more than end a read, or None.
+
+    For a caller about to COMMIT a transaction it believes has only read: a
+    pending (unflushed) change, a write already flushed in this transaction,
+    a post-commit job queued on it (the commit would run it), or an open
+    SAVEPOINT (a nested scope of the caller's, still in progress). ``session``
+    may be an ``AsyncSession`` or a ``Session``.
+    """
+    sync = getattr(session, "sync_session", session)
+    if sync.new or sync.dirty or sync.deleted:
+        return "unflushed writes"
+    if sync.info.get(_WROTE_KEY):
+        return "flushed writes"
+    if sync.info.get(_JOBS_KEY):
+        return "queued post-commit jobs"
+    if sync.in_nested_transaction():
+        return "an open savepoint"
+    return None

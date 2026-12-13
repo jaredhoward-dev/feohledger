@@ -72,6 +72,9 @@ class _FakeTenantSession:
         scalars.all = MagicMock(return_value=ids)
         result = MagicMock()
         result.scalars = MagicMock(return_value=scalars)
+        # The conflict check's locked invoice read (`_surface_conflict`): these
+        # stubs have no invoice row, as `get(Invoice, ...)` had none before it.
+        result.scalar_one_or_none = MagicMock(return_value=None)
         return result
 
     async def get(self, _model, ident, **_kwargs):
@@ -599,7 +602,10 @@ async def test_escalate_tenant_releases_the_lock_when_nothing_changes():
 
     assert n == 0
     session.commit.assert_not_awaited()
-    session.rollback.assert_awaited_once()
+    # Once for the inspection-only chain, once more after the conflict check,
+    # which holds the invoice row lock (decisions §806): no transaction is left
+    # open into the next instance.
+    assert session.rollback.await_count == 2
 
 
 async def test_escalate_tenant_skips_an_instance_that_completed_under_the_lock():

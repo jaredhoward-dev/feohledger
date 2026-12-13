@@ -456,6 +456,12 @@ abstract class AppLocalizations {
   /// **'Overdue'**
   String get invoicesFilterOverdue;
 
+  /// Invoices list status chip: invoices whose read or accounting-system send failed (status `failed`). Home's 'need fixing' row opens the list on it.
+  ///
+  /// In en, this message translates to:
+  /// **'Failed'**
+  String get invoicesFilterFailed;
+
   /// No description provided for @invoicesColInvoiceNumber.
   ///
   /// In en, this message translates to:
@@ -1383,6 +1389,12 @@ abstract class AppLocalizations {
   /// **'This bill is being voided in the accounting system right now. Wait a few minutes, then check again.'**
   String get codedRefusalErpVoidInProgress;
 
+  /// Coded refusal `payment_lock_contended`: the invoice's payments or cards changed while the request was updating them; nothing was written.
+  ///
+  /// In en, this message translates to:
+  /// **'Payments on this invoice changed while it was being updated. Nothing was saved. Try again.'**
+  String get codedRefusalPaymentLockContended;
+
   /// Coded refusal `partner_capability_required`: an admin of a workspace without partner access opened a Partner Admin action.
   ///
   /// In en, this message translates to:
@@ -2115,6 +2127,12 @@ abstract class AppLocalizations {
   /// **'A live virtual card claims this invoice — pay it by card'**
   String get payQueueBlockedLiveVirtualCard;
 
+  /// Payment queue block reason `card_left_by_closed_payment`: a live virtual card from an earlier payment that was voided, failed or cancelled is still open on the invoice. The phone cannot close a card, so it points to the web.
+  ///
+  /// In en, this message translates to:
+  /// **'A live card from an earlier payment that was voided, failed or cancelled is still open on this invoice — close it on the web (or reconcile it, if spent) first'**
+  String get payQueueBlockedCardLeftByClosedPayment;
+
   /// No description provided for @payQueueBlockedErpVoidInProgress.
   ///
   /// In en, this message translates to:
@@ -2792,6 +2810,48 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'Tax ID'**
   String get orgSettingsTaxId;
+
+  /// No description provided for @orgSettingsCity.
+  ///
+  /// In en, this message translates to:
+  /// **'City'**
+  String get orgSettingsCity;
+
+  /// No description provided for @orgSettingsPostalCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Postal code'**
+  String get orgSettingsPostalCode;
+
+  /// No description provided for @orgSettingsCountryCode.
+  ///
+  /// In en, this message translates to:
+  /// **'Country code'**
+  String get orgSettingsCountryCode;
+
+  /// No description provided for @orgSettingsCountryCodeHelp.
+  ///
+  /// In en, this message translates to:
+  /// **'Two letters, e.g. US or GB. Shown as the buyer on exported e-invoices.'**
+  String get orgSettingsCountryCodeHelp;
+
+  /// No description provided for @orgSettingsCountryCodeInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a two-letter country code, e.g. US or GB'**
+  String get orgSettingsCountryCodeInvalid;
+
+  /// No description provided for @orgSettingsContactEmail.
+  ///
+  /// In en, this message translates to:
+  /// **'Contact email'**
+  String get orgSettingsContactEmail;
+
+  /// No description provided for @orgSettingsEmailInvalid.
+  ///
+  /// In en, this message translates to:
+  /// **'Enter a valid email address'**
+  String get orgSettingsEmailInvalid;
 
   /// No description provided for @orgSettingsCurrency.
   ///
@@ -6122,6 +6182,12 @@ abstract class AppLocalizations {
   /// **'The card ending {lastFour} was charged after it was cancelled, so this invoice may have been paid twice. Check the charge with the card provider and the other payments on this invoice, and recover the duplicate — this invoice is blocked from a new payment run until this is resolved.'**
   String exceptionDescriptionCardSettledAfterCancel(String lastFour);
 
+  /// No description provided for @exceptionDescriptionErpPostedAfterLostClaim.
+  ///
+  /// In en, this message translates to:
+  /// **'The ERP holds bill {erpRef} for this invoice, posted by a push that no longer owned it, so a second bill may exist there. Check the ERP for a duplicate before paying or retrying — this invoice is blocked from a new payment run until this is resolved.'**
+  String exceptionDescriptionErpPostedAfterLostClaim(String erpRef);
+
   /// No description provided for @exceptionDescriptionCardSettlementRefused.
   ///
   /// In en, this message translates to:
@@ -8123,6 +8189,60 @@ abstract class AppLocalizations {
   /// In en, this message translates to:
   /// **'All invoices'**
   String get homeAllInvoices;
+
+  /// Home tab overview row label: the billed total (decisions §702), which leaves out rejected invoices, failed reads nobody approved and suspected duplicates. Not every invoice.
+  ///
+  /// In en, this message translates to:
+  /// **'Total billed'**
+  String get homeTotalBilled;
+
+  /// Second line of the Home 'Total billed' row: which invoices the figure leaves out.
+  ///
+  /// In en, this message translates to:
+  /// **'Leaves out rejected invoices, ones that couldn\'t be read and suspected duplicates'**
+  String get homeTotalBilledDetail;
+
+  /// Second line of the Home 'All invoices' count row: the count covers every status, unlike the billed total above it.
+  ///
+  /// In en, this message translates to:
+  /// **'Every status, rejected included'**
+  String get homeAllInvoicesDetail;
+
+  /// Home tab 'Needs you' row title: invoices in review that the reader may not decide (entered by them, over their limit, or held by a named approver).
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 invoice waiting for another approver} other{{count} invoices waiting for another approver}}'**
+  String homeAwaitingOthers(int count);
+
+  /// Second line of the Home 'waiting for another approver' row.
+  ///
+  /// In en, this message translates to:
+  /// **'In review, but not yours to decide'**
+  String get homeAwaitingOthersDetail;
+
+  /// Home tab 'Needs you' row title: invoices ready for review, for a reader who cannot approve or whose own queue is not known.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 invoice waiting for review} other{{count} invoices waiting for review}}'**
+  String homeAwaitingReview(int count);
+
+  /// Second line of the Home 'waiting for review' row.
+  ///
+  /// In en, this message translates to:
+  /// **'Ready for an approver'**
+  String get homeAwaitingReviewDetail;
+
+  /// Home tab 'Needs you' row title: invoices whose read or ERP send failed and need fixing.
+  ///
+  /// In en, this message translates to:
+  /// **'{count, plural, =1{1 invoice needs fixing} other{{count} invoices need fixing}}'**
+  String homeFailedInvoices(int count);
+
+  /// Second line of the Home 'invoices need fixing' row.
+  ///
+  /// In en, this message translates to:
+  /// **'Couldn\'t be read or sent'**
+  String get homeFailedDetail;
 
   /// Screen-reader label of a Home row: its title, then its second line.
   ///

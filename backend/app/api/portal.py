@@ -92,6 +92,7 @@ from app.schemas.portal import (
 from app.schemas.vendor import validate_bank_routing_fields
 from app.services import discount_offers as offers_svc
 from app.services.audit_dispatch import dispatch_audit
+from app.services.email_text import org_name_for_email
 from app.services.exception_lifecycle import record_decision
 from app.services.extraction_dispatch import dispatch_extraction
 from app.services.invoice_warnings import refresh_document_duplicate, refresh_warnings
@@ -129,6 +130,7 @@ from app.utils.dates import utc_today
 from app.utils.emails import email_domain, looks_like_email, normalize_email
 from app.utils.http import content_disposition_attachment
 from app.utils.search import ilike_contains
+from app.utils.tenant_urls import tenant_base_url
 
 logger = logging.getLogger(__name__)
 
@@ -508,7 +510,7 @@ async def get_my_invoice_einvoice(
     """
     from app.models.organization import Organization
     from app.services.e_invoice import (
-        BuyerIdentity,
+        buyer_identity_from_company,
         generate_ubl,
         invoice_to_einvoice_document,
         validate_document,
@@ -542,19 +544,10 @@ async def get_my_invoice_einvoice(
             select(Organization).where(Organization.id == invoice.organization_id)
         )
     ).scalar_one_or_none()
-    company = ((org.settings or {}).get("company") if org else None) or {}
-    address = company.get("address")
-    address_lines = (
-        [line.strip() for line in address.splitlines() if line.strip()] if address else []
-    )
-    buyer = BuyerIdentity(
-        name=company.get("name") or (org.name if org else "Customer"),
-        tax_id=company.get("tax_id"),
-        address_lines=address_lines,
-        city=company.get("city"),
-        postal_code=company.get("postal_code"),
-        country_code=company.get("country_code"),
-        email=company.get("email"),
+    # The workspace's one name, never `settings.company.name` (§811); the rest
+    # of the party from the one builder the staff export uses too (§817).
+    buyer = buyer_identity_from_company(
+        org.name if org else "Customer", org.settings if org else None
     )
 
     doc = invoice_to_einvoice_document(invoice, line_items, buyer)
@@ -1710,12 +1703,12 @@ async def update_my_company(
             commit=False,
         )
         # Queued for after the commit below, to the address being replaced.
-        company = (org.settings or {}).get("company") or {}
         notify_old_vendor_email_of_change_request(
             db,
             old_email=old_email,
-            org_name=company.get("name") or org.name,
+            org_name=org_name_for_email(org),
             org_settings=org.settings,
+            base_url=tenant_base_url(org.slug, org.settings),
             locale=await vendor_notice_locale(
                 db, vendor.id, old_email, exclude_vendor_user_id=vu.id
             ),

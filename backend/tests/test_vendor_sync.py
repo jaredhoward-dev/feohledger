@@ -1330,7 +1330,10 @@ async def _patch_email(session, *, vendor_id, address: str, user_id, org_id):
         vendor=vendor,
         raw_email=address,
         user=SimpleNamespace(id=user_id),
-        org=SimpleNamespace(id=org_id, name="Race Co Buyer", settings={}),
+        # The fields the route's `Organization` carries that the helper reads:
+        # the email-change notice addresses the workspace by its slug's host
+        # (decisions §809).
+        org=SimpleNamespace(id=org_id, name="Race Co Buyer", slug="acme", settings={}),
     )
 
 

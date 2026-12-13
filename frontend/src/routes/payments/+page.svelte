@@ -108,7 +108,11 @@
 		spansSeveralRails,
 		type QueueErpReportedPayment
 	} from '#lib/types/erpReport.ts';
-	import { codedRefusalText } from '#lib/api/codedRefusals.ts';
+	// The shell-loaded registry's reader, not the registry itself: a static
+	// import of `codedRefusals.ts` bundles all of it into this route again
+	// (web-bundle-budget.yml, 2026-12-12 entry). `null` until it lands, and
+	// it is `$state`, so the row re-renders in the reader's language then.
+	import { codedRefusalText } from '#lib/api/refusalRegistry.svelte.ts';
 	import RecordPaymentFields from '#lib/components/payments/RecordPaymentFields.svelte';
 	import ErpPaymentSplit from '#lib/components/payments/ErpPaymentSplit.svelte';
 	import {
@@ -199,6 +203,11 @@
 				: 'queue'
 	);
 	let search = $state(page.url.searchParams.get('search') ?? '');
+	// `?tab=runs&held_by=<user id>`: the unfinished runs holding that person's
+	// delete or erasure, from the refusal's "show these" link (decisions §819).
+	// The server resolves the set with the pass that counted it; the chip on the
+	// Runs tab clears it.
+	let runsHeldBy = $state(page.url.searchParams.get('held_by') ?? '');
 	let activeStatus = $state<PaymentStatus | 'all'>(
 		PAYMENT_STATUSES.includes(page.url.searchParams.get('status') as PaymentStatus)
 			? (page.url.searchParams.get('status') as PaymentStatus)
@@ -244,6 +253,8 @@
 			}
 			if (queueCurrency && activeTab === 'queue') url.searchParams.set('currency', queueCurrency);
 			else url.searchParams.delete('currency');
+			if (runsHeldBy && activeTab === 'runs') url.searchParams.set('held_by', runsHeldBy);
+			else url.searchParams.delete('held_by');
 			// The open run dialog, whichever tab it was opened from — a reload or
 			// a copied address reopens it. Closing it scrubs the param here, so
 			// the frozen `page.url` cannot hand it back on the next write.
@@ -1736,6 +1747,7 @@
 			queueCurrency;
 			loadQueue();
 		} else if (activeTab === 'runs') {
+			runsHeldBy;
 			loadRuns();
 		} else if (activeTab === 'cards') {
 			loadCards();
@@ -2385,7 +2397,10 @@
 		const token = runsSequence.start();
 		runsLoading = true;
 		try {
-			const data = await api.get<{ items: RunItem[] }>('/api/payments/runs/?page_size=100');
+			const query = new URLSearchParams({ page_size: '100' });
+			const heldBy = untrack(() => runsHeldBy);
+			if (heldBy) query.set('held_by', heldBy);
+			const data = await api.get<{ items: RunItem[] }>(`/api/payments/runs/?${query}`);
 			if (!runsSequence.canCommit(token)) return; // superseded by a newer load
 			runs = data.items;
 			runsErrored = false;
@@ -3295,6 +3310,17 @@
 		{/if}
 
 	{:else if activeTab === 'runs'}
+		{#if runsHeldBy}
+			<button
+				type="button"
+				class="filter-chip active"
+				aria-pressed="true"
+				onclick={() => (runsHeldBy = '')}
+				data-testid="held-by-filter"
+			>
+				{m('payments.runs.filter.heldBy')} <span aria-hidden="true">✕</span>
+			</button>
+		{/if}
 		{#if runsErrored}
 			<!-- A failed load is a dead end without a way back: the toast that
 			     reported it has already faded. -->

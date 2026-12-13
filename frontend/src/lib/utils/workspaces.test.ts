@@ -6,7 +6,8 @@ import {
 	entryUrl,
 	httpUrl,
 	parseMemberships,
-	pickerWorkspaces
+	pickerWorkspaces,
+	workspaceHost
 } from './workspaces.ts';
 
 /** A stand-in for `tenant.ts::isPlatformWorkspaceHost` on `example.com`. */
@@ -232,5 +233,32 @@ describe('pickerWorkspaces', () => {
 				]
 			})
 		).toEqual([{ name: 'Globex', sign_in_url: 'https://globex.example.com/login?resume=1' }]);
+	});
+});
+
+describe('a picker name', () => {
+	it('drops control, direction and separator characters a stored name may carry', () => {
+		// A trailing U+202E would reverse the "(host)" printed after the name.
+		expect(
+			pickerWorkspaces({
+				workspaces: [
+					{ name: 'Acme\u202e', sign_in_url: 'https://acme.example.com/login' },
+					{ name: 'Glo\u200bbex\r\nCo\u2028Ltd', sign_in_url: 'https://globex.example.com/login' },
+					{ name: '\u202e\u200b', sign_in_url: 'https://x.example.com/login' }
+				]
+			}).map((w) => w.name)
+		).toEqual(['Acme', 'Glo bex Co Ltd']);
+	});
+});
+
+describe('workspaceHost', () => {
+	it('is the address a picker prints beside a typed name', () => {
+		expect(workspaceHost('https://acme.example.com/login?resume=1')).toBe('acme.example.com');
+		expect(workspaceHost('http://acme.localhost:7777/login')).toBe('acme.localhost:7777');
+	});
+
+	it('is empty for anything that is not an http(s) URL', () => {
+		expect(workspaceHost('javascript:alert(1)')).toBe('');
+		expect(workspaceHost('not a url')).toBe('');
 	});
 });

@@ -232,6 +232,9 @@ class AppLocalizationsEn extends AppLocalizations {
   String get invoicesFilterOverdue => 'Overdue';
 
   @override
+  String get invoicesFilterFailed => 'Failed';
+
+  @override
   String get invoicesColInvoiceNumber => 'Invoice #';
 
   @override
@@ -865,6 +868,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'This bill is being voided in the accounting system right now. Wait a few minutes, then check again.';
 
   @override
+  String get codedRefusalPaymentLockContended =>
+      'Payments on this invoice changed while it was being updated. Nothing was saved. Try again.';
+
+  @override
   String get codedRefusalPartnerCapabilityRequired =>
       'This workspace does not have partner access. An admin can turn it on on the web, in Organization settings → Partner access.';
 
@@ -1350,6 +1357,10 @@ class AppLocalizationsEn extends AppLocalizations {
       'A live virtual card claims this invoice — pay it by card';
 
   @override
+  String get payQueueBlockedCardLeftByClosedPayment =>
+      'A live card from an earlier payment that was voided, failed or cancelled is still open on this invoice — close it on the web (or reconcile it, if spent) first';
+
+  @override
   String get payQueueBlockedErpVoidInProgress =>
       'Its bill is being voided in the accounting system right now — wait for the void to finish';
 
@@ -1759,6 +1770,29 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get orgSettingsTaxId => 'Tax ID';
+
+  @override
+  String get orgSettingsCity => 'City';
+
+  @override
+  String get orgSettingsPostalCode => 'Postal code';
+
+  @override
+  String get orgSettingsCountryCode => 'Country code';
+
+  @override
+  String get orgSettingsCountryCodeHelp =>
+      'Two letters, e.g. US or GB. Shown as the buyer on exported e-invoices.';
+
+  @override
+  String get orgSettingsCountryCodeInvalid =>
+      'Enter a two-letter country code, e.g. US or GB';
+
+  @override
+  String get orgSettingsContactEmail => 'Contact email';
+
+  @override
+  String get orgSettingsEmailInvalid => 'Enter a valid email address';
 
   @override
   String get orgSettingsCurrency => 'Default currency';
@@ -4252,6 +4286,11 @@ class AppLocalizationsEn extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionErpPostedAfterLostClaim(String erpRef) {
+    return 'The ERP holds bill $erpRef for this invoice, posted by a push that no longer owned it, so a second bill may exist there. Check the ERP for a duplicate before paying or retrying — this invoice is blocked from a new payment run until this is resolved.';
+  }
+
+  @override
   String exceptionDescriptionCardSettlementRefused(String lastFour) {
     return 'A settlement on the card ending $lastFour was refused because it stated no usable amount, so money may have moved on the card without being recorded. Check the charge with the card provider — the card cannot be cancelled and this invoice is blocked from a new payment run until this is resolved.';
   }
@@ -5735,6 +5774,58 @@ class AppLocalizationsEn extends AppLocalizations {
 
   @override
   String get homeAllInvoices => 'All invoices';
+
+  @override
+  String get homeTotalBilled => 'Total billed';
+
+  @override
+  String get homeTotalBilledDetail =>
+      'Leaves out rejected invoices, ones that couldn\'t be read and suspected duplicates';
+
+  @override
+  String get homeAllInvoicesDetail => 'Every status, rejected included';
+
+  @override
+  String homeAwaitingOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count invoices waiting for another approver',
+      one: '1 invoice waiting for another approver',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingOthersDetail => 'In review, but not yours to decide';
+
+  @override
+  String homeAwaitingReview(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count invoices waiting for review',
+      one: '1 invoice waiting for review',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingReviewDetail => 'Ready for an approver';
+
+  @override
+  String homeFailedInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count invoices need fixing',
+      one: '1 invoice needs fixing',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeFailedDetail => 'Couldn\'t be read or sent';
 
   @override
   String actionRowLabel(String title, String detail) {

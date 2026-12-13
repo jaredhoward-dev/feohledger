@@ -449,6 +449,8 @@ async def test_spent_card_is_never_converged_onto(realdb):
 
     assert pay.status == "failed"
     assert pay.failure_reason == "card_already_charged"
+    # A converge refusal instructed nothing, so it stamps no payee.
+    assert pay.payee_recorded_at is None
     assert pay.completed_at is not None
     # No second card was minted behind the spent one.
     assert [c.provider_card_id for c in cards] == ["card_spent"]
@@ -499,6 +501,9 @@ async def test_converged_payment_is_linked_to_the_card_it_settled_against(realdb
 
     assert pay.status == "completed"
     assert card.payment_id == pay.id
+    # The converge that settles is what stamps the payee.
+    assert pay.payee_recorded_at is not None
+    assert pay.payee_vendor_id == inv.vendor_id
     # The reuse is explicit in the SOX trail, and PII-free.
     reuse = [a for a in audits if a.action == "card.reused"]
     assert len(reuse) == 1
@@ -691,3 +696,147 @@ async def test_void_records_that_an_already_spent_card_could_not_be_cancelled(re
     assert pay.status == "voided"
     assert card.status == "charged"  # untouched — we cannot un-spend it
     assert void_audit[0].details["card_outcome"] == "card_already_charged"
+
+
+# ---------------------------------------------------------------------------
+# A live card still naming a VOIDED payment is not converged onto (§802)
+# ---------------------------------------------------------------------------
+
+
+async def _execute_run(realdb, org_id, actor_id, run_id):
+    from app.api.payments import execute_payment_run
+
+    with _ambient_patches():
+        async with realdb.sessionmaker(TENANT)() as db:
+            res = await execute_payment_run(
+                run_id=run_id,
+                db=db,
+                org=_org(org_id),
+                user=_user(actor_id),
+                entity_id=None,
+            )
+            await db.commit()
+    return res
+
+
+async def test_a_run_never_converges_onto_a_card_its_voided_payment_left_open(realdb):
+    """P1 mints card C; P1 is voided but the void's card leg cannot confirm the
+    close (`not_closed_retryable`), so C stays live naming P1. A later run's P2
+    used to converge onto C (the live-card slot pre-check ignores
+    `payment_id`) and book itself `completed` while C still named P1: a
+    settlement then landed on voided P1, P2's card leg never found C, and the
+    invoice never reached `paid`. Worse, the close P1's void asked for may have
+    gone through at the provider, so C may be dead.
+
+    The converge is refused instead (decisions §802): P2 fails before anything
+    moves, C keeps naming P1, P1's `retry-card-cancel` closes C, and the next
+    run mints a fresh card that names its own payment."""
+    from app.api.payments import VoidPaymentRequest, retry_void_card_cancel, void_payment
+    from app.services.card_adapters.mock_adapter import MockCardAdapter
+    from app.services.card_issuance import card_cancel_disposition, card_cancel_refusal
+    from app.services.payment_settlement_record import card_leg_card
+
+    info = realdb.info(TENANT)
+    org_id = info.org_id
+    mk = realdb.sessionmaker(TENANT)
+    amount = Decimal("100.00")
+    admin = info.users["admin"]
+
+    inv = await _seed(mk, org_id, amount=amount)
+    _run1, p1 = await _seed_run(mk, org_id, inv, amount=amount, creator_id=info.users["ap_manager"])
+    async with mk() as s:
+        card = _card(inv, org_id, provider_card_id="card_left_open", amount=amount)
+        card.payment_id = p1
+        s.add(card)
+        pay = (await s.execute(select(Payment).where(Payment.id == p1))).scalar_one()
+        pay.status = "completed"
+        await s.commit()
+        card_id = card.id
+
+    async def _unconfirmed(self, provider_card_id):
+        return False
+
+    with _ambient_patches(patch.object(MockCardAdapter, "cancel_card", _unconfirmed)):
+        async with realdb.sessionmaker(TENANT)() as db:
+            voided = await void_payment(
+                payment_id=p1,
+                body=VoidPaymentRequest(reason="wrong run"),
+                db=db,
+                org=_org(org_id),
+                user=_user(admin),
+                entity_id=None,
+            )
+    assert voided.void_card_disposition == "not_closed_retryable"
+    # Voiding a `completed` payment opens the settled-void hold (§646); a second
+    # person reconciles and clears it, which is what lets the next run dispatch.
+    from app.models.exception import Exception as ApException
+
+    async with mk() as s:
+        holds = (
+            (await s.execute(select(ApException).where(ApException.invoice_id == inv.id)))
+            .scalars()
+            .all()
+        )
+        assert [h.exception_type for h in holds] == ["payment_reconciliation"]
+        for h in holds:
+            h.status = "resolved"
+        await s.commit()
+
+    run2, p2 = await _seed_run(mk, org_id, inv, amount=amount, creator_id=info.users["ap_manager"])
+    await _execute_run(realdb, org_id, admin, run2)
+
+    async with mk() as s:
+        pay2 = (await s.execute(select(Payment).where(Payment.id == p2))).scalar_one()
+        card = (await s.execute(select(VirtualCard).where(VirtualCard.id == card_id))).scalar_one()
+        card_actions = [
+            a.action
+            for a in (await s.execute(select(AuditLog).where(AuditLog.entity_id == card_id)))
+            .scalars()
+            .all()
+        ]
+        n_cards = (
+            await s.execute(
+                select(func.count())
+                .select_from(VirtualCard)
+                .where(VirtualCard.invoice_id == inv.id)
+            )
+        ).scalar_one()
+
+    # Refused before anything moved: not booked paid on a card it does not own.
+    assert pay2.status == "failed"
+    assert pay2.failure_reason == "card_linked_to_other_payment"
+    # Nothing was instructed, so no payee is stamped (`_stamp_payee`).
+    assert pay2.payee_recorded_at is None
+    assert pay2.payee_vendor_id is None
+    assert card.payment_id == p1
+    assert card.status == "created"
+    assert "card.reused" not in card_actions
+    assert n_cards == 1  # nothing minted behind the open card either
+    # No live payment relies on C, so the Cards tab still offers its Cancel.
+    assert card_cancel_refusal(card.status, "voided") is None
+
+    # The void's own exit closes the card it left open.
+    with _ambient_patches():
+        async with realdb.sessionmaker(TENANT)() as db:
+            retried = await retry_void_card_cancel(
+                payment_id=p1, db=db, org=_org(org_id), user=_user(admin), entity_id=None
+            )
+    assert card_cancel_disposition(retried.void_card_outcome) == "closed"
+
+    # Now the slot is free: the next run mints a card that names its payment,
+    # and that payment's card leg finds it.
+    run3, p3 = await _seed_run(mk, org_id, inv, amount=amount, creator_id=info.users["ap_manager"])
+    await _execute_run(realdb, org_id, admin, run3)
+
+    async with mk() as s:
+        pay3 = (await s.execute(select(Payment).where(Payment.id == p3))).scalar_one()
+        old = (await s.execute(select(VirtualCard).where(VirtualCard.id == card_id))).scalar_one()
+        leg = await card_leg_card(s, pay3)
+
+    assert old.status == "cancelled"
+    assert old.payment_id == p1
+    assert pay3.status == "completed"
+    assert pay3.payee_recorded_at is not None
+    assert leg is not None and leg.id != card_id
+    assert leg.payment_id == p3
+    assert leg.amount_limit == amount

@@ -54,7 +54,13 @@ export const enSettings = {
 	'org.company.vatNumber': 'VAT Registration Number',
 	'org.company.companiesHouseNumber': 'Companies House Number',
 	'org.company.address': 'Address',
-	'org.company.addressPlaceholder': 'Street, City, State, ZIP',
+	'org.company.addressPlaceholder': 'Street address, State / Region',
+	'org.company.city': 'City',
+	'org.company.postalCode': 'Postal Code',
+	'org.company.country': 'Country',
+	'org.company.countryNone': 'Not set',
+	'org.company.email': 'Contact Email',
+	'org.company.einvoiceHint': 'City, postal code, country and email appear as the buyer on the e-invoices you export.',
 	'org.company.phone': 'Phone',
 	'org.company.website': 'Website',
 	'org.company.save': 'Save Profile',
@@ -567,6 +573,20 @@ export const enSettings = {
 	'org.security.mfaEnforcementInactive':
 		'This is saved, but not enforced yet — two-factor is off platform-wide for this deployment. Users will not be prompted until it is turned on.',
 	'org.security.save': 'Save',
+	'org.security.deviceSessions':
+		'Mobile app sign-in',
+	'org.security.deviceSessionsHint':
+		'The FeohLedger mobile app can stay signed in on a phone, unlocked with the phone\'s own screen lock. Turn this off, or shorten how long it lasts, if your workspace needs people to sign in more often.',
+	'org.security.deviceSessionsEnabled':
+		'Keep the mobile app signed in',
+	'org.security.deviceIdleDays':
+		'Sign out after this many days unused',
+	'org.security.deviceAbsoluteDays':
+		'Sign out after this many days in all',
+	'org.security.deviceLimitHelp':
+		'1 to {max} days. Leave blank for {max}.',
+	'org.security.deviceSessionsChange':
+		'A change applies to phones already signed in the next time they are used.',
 	// /organization -> Single Sign-On panel (PUT /api/organization/sso)
 	'orgSso.title': 'Single Sign-On',
 	'orgSso.hint':
@@ -696,6 +716,14 @@ export const enSettings = {
 	'org.fraud.lateFeeOnTime': "Late fee after an on-time payment",
 	'org.fraud.lateFeeOnTimeHint': "Flag a late or finance charge when this vendor's previous invoice was paid in full by its due date, plus the grace days below.",
 	'org.fraud.lateFeeGraceDays': "Grace days after the due date",
+	'org.fraud.newChargeMinPriorInvoices': "Earlier invoices needed before a line reads as new",
+	'org.fraud.chargeMatchSimilarity': "Description match to count as the same charge (0 to 1)",
+	'org.fraud.feeIncreaseTolerancePct': "Fee rise allowed before a warning (%)",
+	'org.fraud.thresholdDefault': "Default: {value}",
+	'org.fraud.thresholdRange': "Enter a number from {min} to {max}.",
+	'org.fraud.thresholdRangeWhole': "Enter a whole number from {min} to {max}.",
+	'org.fraud.thresholdRangeAbove': "Enter a number above {min}, up to {max}.",
+	'org.fraud.rulesNotSaved': "The billing-drift thresholds were saved, but the other fraud rules were not: {reason}",
 	'org.fraud.chargeNotInContract': "Charge not in the contract",
 	'org.fraud.chargeNotInContractHint': "Flag a line that matches no line item or allowed charge of the linked contract. Runs only when that contract has line items in the invoice's currency.",
 	'org.fraud.resetDefaults': 'Reset to defaults',

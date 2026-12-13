@@ -507,7 +507,9 @@ def test_a_line_break_in_the_organisation_name_cannot_split_the_subject():
     )
     message = EmailMessage(to="d@acme.test", subject=subject, body_text="x")
     assert "\r" not in message.subject and "\n" not in message.subject
-    assert "Acme Bcc: x@evil.test" in message.subject
+    # One line, and the name went through the mail filter (decisions §809):
+    # the domain it carried is defanged so no client makes it a link.
+    assert "Acme Bcc: x@evil[.]test" in message.subject
 
 
 @pytest.mark.asyncio

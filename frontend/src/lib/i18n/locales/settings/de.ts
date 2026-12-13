@@ -54,7 +54,13 @@ export const messages = {
 	'org.company.vatNumber': 'USt-IdNr.',
 	'org.company.companiesHouseNumber': 'Companies-House-Nummer',
 	'org.company.address': 'Adresse',
-	'org.company.addressPlaceholder': 'Straße, Stadt, Bundesland, PLZ',
+	'org.company.addressPlaceholder': 'Straße, Bundesland / Region',
+	'org.company.city': 'Stadt',
+	'org.company.postalCode': 'Postleitzahl',
+	'org.company.country': 'Land',
+	'org.company.countryNone': 'Nicht festgelegt',
+	'org.company.email': 'Kontakt-E-Mail',
+	'org.company.einvoiceHint': 'Stadt, Postleitzahl, Land und E-Mail erscheinen als Käufer auf den E-Rechnungen, die Sie exportieren.',
 	'org.company.phone': 'Telefon',
 	'org.company.website': 'Webseite',
 	'org.company.save': 'Profil speichern',
@@ -556,6 +562,20 @@ export const messages = {
 	'org.security.mfaEnforcementInactive':
 		'Dies ist gespeichert, wird aber noch nicht erzwungen – die Zwei-Faktor-Authentifizierung ist für dieses Deployment plattformweit deaktiviert. Nutzer werden erst dazu aufgefordert, wenn sie aktiviert wird.',
 	'org.security.save': 'Speichern',
+	'org.security.deviceSessions':
+		'Anmeldung in der Mobil-App',
+	'org.security.deviceSessionsHint':
+		'Die FeohLedger-Mobil-App kann auf einem Telefon angemeldet bleiben und wird mit der Bildschirmsperre des Telefons entsperrt. Schalten Sie dies aus oder verkürzen Sie die Dauer, wenn sich Personen in Ihrem Arbeitsbereich häufiger anmelden sollen.',
+	'org.security.deviceSessionsEnabled':
+		'Mobil-App angemeldet lassen',
+	'org.security.deviceIdleDays':
+		'Abmelden nach so vielen Tagen ohne Nutzung',
+	'org.security.deviceAbsoluteDays':
+		'Abmelden nach so vielen Tagen insgesamt',
+	'org.security.deviceLimitHelp':
+		'1 bis {max} Tage. Leer lassen für {max}.',
+	'org.security.deviceSessionsChange':
+		'Eine Änderung gilt für bereits angemeldete Telefone, sobald sie das nächste Mal genutzt werden.',
 	// /organization -> Single Sign-On panel (PUT /api/organization/sso)
 	'orgSso.title': 'Single Sign-On',
 	'orgSso.hint':
@@ -678,6 +698,14 @@ export const messages = {
 	'org.fraud.lateFeeOnTime': "Mahngebühr nach pünktlicher Zahlung",
 	'org.fraud.lateFeeOnTimeHint': "Markiert eine Mahn- oder Verzugsgebühr, wenn die vorherige Rechnung dieses Lieferanten bis zum Fälligkeitsdatum zuzüglich der Karenztage unten vollständig bezahlt wurde.",
 	'org.fraud.lateFeeGraceDays': "Karenztage nach Fälligkeit",
+	'org.fraud.newChargeMinPriorInvoices': "Frühere Rechnungen, bevor eine Position als neu gilt",
+	'org.fraud.chargeMatchSimilarity': "Übereinstimmung der Beschreibung für dieselbe Gebühr (0 bis 1)",
+	'org.fraud.feeIncreaseTolerancePct': "Erlaubte Gebührenerhöhung vor einer Warnung (%)",
+	'org.fraud.thresholdDefault': "Standard: {value}",
+	'org.fraud.thresholdRange': "Geben Sie eine Zahl von {min} bis {max} ein.",
+	'org.fraud.thresholdRangeWhole': "Geben Sie eine ganze Zahl von {min} bis {max} ein.",
+	'org.fraud.thresholdRangeAbove': "Geben Sie eine Zahl über {min} und bis {max} ein.",
+	'org.fraud.rulesNotSaved': "Die Schwellenwerte für Abrechnungsabweichungen wurden gespeichert, die übrigen Betrugsregeln jedoch nicht: {reason}",
 	'org.fraud.chargeNotInContract': "Position nicht im Vertrag",
 	'org.fraud.chargeNotInContractHint': "Markiert eine Position, die zu keiner Vertragsposition und keiner erlaubten Gebühr des verknüpften Vertrags passt. Läuft nur, wenn dieser Vertrag Positionen in der Währung der Rechnung hat.",
 	'org.fraud.resetDefaults': 'Auf Standardwerte zurücksetzen',

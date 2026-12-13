@@ -110,6 +110,10 @@
   "@invoicesFilterOverdue": {
     "description": "Invoices list quick-view chip: owed and past due, across statuses (the set the dashboard Overdue figure counts)."
   },
+  "invoicesFilterFailed": "Failed",
+  "@invoicesFilterFailed": {
+    "description": "Invoices list status chip: invoices whose read or accounting-system send failed (status `failed`). Home's 'need fixing' row opens the list on it."
+  },
   "invoicesColInvoiceNumber": "Invoice #",
   "invoicesColVendor": "Vendor",
   "invoicesColAmount": "Amount",
@@ -602,6 +606,10 @@
   "@codedRefusalErpVoidInProgress": {
     "description": "Coded refusal `erp_void_in_progress`: resolving or dismissing the duplicate / fraud flag a void of the invoice's accounting system bill was started from, while that void is calling the accounting system."
   },
+  "codedRefusalPaymentLockContended": "Payments on this invoice changed while it was being updated. Nothing was saved. Try again.",
+  "@codedRefusalPaymentLockContended": {
+    "description": "Coded refusal `payment_lock_contended`: the invoice's payments or cards changed while the request was updating them; nothing was written."
+  },
   "codedRefusalPartnerCapabilityRequired": "This workspace does not have partner access. An admin can turn it on on the web, in Organization settings → Partner access.",
   "@codedRefusalPartnerCapabilityRequired": {
     "description": "Coded refusal `partner_capability_required`: an admin of a workspace without partner access opened a Partner Admin action."
@@ -960,6 +968,10 @@
   "payQueueBlockedAppliedCreditMismatch": "An applied credit memo no longer matches this invoice's vendor or currency — correct the invoice first",
   "payQueueBlockedFullyCredited": "Fully covered by credit memos — nothing to pay",
   "payQueueBlockedLiveVirtualCard": "A live virtual card claims this invoice — pay it by card",
+  "payQueueBlockedCardLeftByClosedPayment": "A live card from an earlier payment that was voided, failed or cancelled is still open on this invoice — close it on the web (or reconcile it, if spent) first",
+  "@payQueueBlockedCardLeftByClosedPayment": {
+    "description": "Payment queue block reason `card_left_by_closed_payment`: a live virtual card from an earlier payment that was voided, failed or cancelled is still open on the invoice. The phone cannot close a card, so it points to the web."
+  },
   "payQueueBlockedErpVoidInProgress": "Its bill is being voided in the accounting system right now — wait for the void to finish",
   "payQueueBlockedGeneric": "Unresolved exception blocks payment",
   "payQueueBlockedAnnounce": "can’t be paid: {reason}",
@@ -1270,6 +1282,13 @@
   "orgSettingsPhone": "Phone",
   "orgSettingsWebsite": "Website",
   "orgSettingsTaxId": "Tax ID",
+  "orgSettingsCity": "City",
+  "orgSettingsPostalCode": "Postal code",
+  "orgSettingsCountryCode": "Country code",
+  "orgSettingsCountryCodeHelp": "Two letters, e.g. US or GB. Shown as the buyer on exported e-invoices.",
+  "orgSettingsCountryCodeInvalid": "Enter a two-letter country code, e.g. US or GB",
+  "orgSettingsContactEmail": "Contact email",
+  "orgSettingsEmailInvalid": "Enter a valid email address",
   "orgSettingsCurrency": "Default currency",
   "orgSettingsPaymentTerms": "Payment terms",
   "orgSettingsNumberPrefix": "Invoice number prefix",
@@ -3842,6 +3861,14 @@
       }
     }
   },
+  "exceptionDescriptionErpPostedAfterLostClaim": "The ERP holds bill {erpRef} for this invoice, posted by a push that no longer owned it, so a second bill may exist there. Check the ERP for a duplicate before paying or retrying — this invoice is blocked from a new payment run until this is resolved.",
+  "@exceptionDescriptionErpPostedAfterLostClaim": {
+    "placeholders": {
+      "erpRef": {
+        "type": "String"
+      }
+    }
+  },
   "exceptionDescriptionCardSettlementRefused": "A settlement on the card ending {lastFour} was refused because it stated no usable amount, so money may have moved on the card without being recorded. Check the charge with the card provider — the card cannot be cancelled and this invoice is blocked from a new payment run until this is resolved.",
   "@exceptionDescriptionCardSettlementRefused": {
     "placeholders": {
@@ -5417,6 +5444,57 @@
   "homeAllInvoices": "All invoices",
   "@homeAllInvoices": {
     "description": "Home tab total row: every invoice in the workspace."
+  },
+  "homeTotalBilled": "Total billed",
+  "@homeTotalBilled": {
+    "description": "Home tab overview row label: the billed total (decisions §702), which leaves out rejected invoices, failed reads nobody approved and suspected duplicates. Not every invoice."
+  },
+  "homeTotalBilledDetail": "Leaves out rejected invoices, ones that couldn't be read and suspected duplicates",
+  "@homeTotalBilledDetail": {
+    "description": "Second line of the Home 'Total billed' row: which invoices the figure leaves out."
+  },
+  "homeAllInvoicesDetail": "Every status, rejected included",
+  "@homeAllInvoicesDetail": {
+    "description": "Second line of the Home 'All invoices' count row: the count covers every status, unlike the billed total above it."
+  },
+  "homeAwaitingOthers": "{count, plural, =1{1 invoice waiting for another approver} other{{count} invoices waiting for another approver}}",
+  "@homeAwaitingOthers": {
+    "description": "Home tab 'Needs you' row title: invoices in review that the reader may not decide (entered by them, over their limit, or held by a named approver).",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "homeAwaitingOthersDetail": "In review, but not yours to decide",
+  "@homeAwaitingOthersDetail": {
+    "description": "Second line of the Home 'waiting for another approver' row."
+  },
+  "homeAwaitingReview": "{count, plural, =1{1 invoice waiting for review} other{{count} invoices waiting for review}}",
+  "@homeAwaitingReview": {
+    "description": "Home tab 'Needs you' row title: invoices ready for review, for a reader who cannot approve or whose own queue is not known.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "homeAwaitingReviewDetail": "Ready for an approver",
+  "@homeAwaitingReviewDetail": {
+    "description": "Second line of the Home 'waiting for review' row."
+  },
+  "homeFailedInvoices": "{count, plural, =1{1 invoice needs fixing} other{{count} invoices need fixing}}",
+  "@homeFailedInvoices": {
+    "description": "Home tab 'Needs you' row title: invoices whose read or ERP send failed and need fixing.",
+    "placeholders": {
+      "count": {
+        "type": "int"
+      }
+    }
+  },
+  "homeFailedDetail": "Couldn't be read or sent",
+  "@homeFailedDetail": {
+    "description": "Second line of the Home 'invoices need fixing' row."
   },
   "actionRowLabel": "{title}, {detail}",
   "@actionRowLabel": {

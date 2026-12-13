@@ -53,7 +53,9 @@ __all__ = [
     "FEE_KEYWORDS",
     "FeeIncrease",
     "NewChargeLine",
+    "BILLING_DRIFT_THRESHOLD_BOUNDS",
     "billing_drift_settings",
+    "billing_drift_threshold_problem",
     "billing_drift_warnings",
     "detect_fee_increases",
     "detect_new_charge_lines",
@@ -337,11 +339,57 @@ def detect_fee_increases(
     return out
 
 
+#: The range a SAVED ``settings.enrichment`` billing-drift threshold may take:
+#: :func:`billing_drift_threshold_problem` refuses one outside it on save
+#: (``PATCH /api/organization/billing-drift-thresholds``, decisions §798,
+#: §804). The engine's reader, :func:`billing_drift_settings`, is wider on
+#: purpose (its docstring). ``(low, low_inclusive, high)``; ``high`` is always
+#: inclusive. None is an amount: a count of invoices, a ``difflib`` ratio and a
+#: percent, so no currency.
+BILLING_DRIFT_THRESHOLD_BOUNDS: dict[str, tuple[Decimal, bool, Decimal]] = {
+    "new_charge_min_prior_invoices": (Decimal("0"), True, Decimal("100")),
+    "charge_match_similarity": (Decimal("0"), False, Decimal("1")),
+    "fee_increase_tolerance_pct": (Decimal("0"), True, Decimal("1000")),
+}
+#: The thresholds that are whole numbers.
+_INTEGER_THRESHOLDS = frozenset({"new_charge_min_prior_invoices"})
+
+
+def _coerce_threshold(key: str, raw: object) -> int | Decimal | None:
+    """``raw`` as the typed value of threshold ``key``, or ``None`` when it is
+    not a finite number inside :data:`BILLING_DRIFT_THRESHOLD_BOUNDS` (a
+    ``bool`` is not a number here, nor is a fraction for a count)."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float, str, Decimal)):
+        return None
+    try:
+        value = Decimal(str(raw).strip())
+    except (TypeError, ValueError, ArithmeticError):
+        return None
+    if not value.is_finite():
+        return None  # NaN / Infinity would raise on the comparisons
+    low, low_inclusive, high = BILLING_DRIFT_THRESHOLD_BOUNDS[key]
+    if value > high or value < low or (value == low and not low_inclusive):
+        return None
+    if key in _INTEGER_THRESHOLDS:
+        if value != value.to_integral_value():
+            return None
+        return int(value)
+    return value
+
+
 def billing_drift_settings(org_settings: dict | None) -> dict:
     """Merge ``settings.enrichment`` overrides over the defaults. A bad value
-    falls back to its default; never raises."""
+    falls back to its default; never raises.
+
+    Deliberately MORE lenient than the save (:func:`billing_drift_threshold_problem`):
+    a stored value is read as it always was (a count through ``int()``, so
+    ``2.7`` reads as ``2``; no upper bound on the count or the percent), so a
+    tenant whose value predates the save-side range keeps the warnings it had.
+    The range applies to new saves only (decisions §798)."""
     overrides = (org_settings or {}).get("enrichment") or {}
     out = dict(DEFAULT_BILLING_DRIFT_SETTINGS)
+    if not isinstance(overrides, dict):
+        return out
     coerce = {
         "new_charge_min_prior_invoices": int,
         "charge_match_similarity": lambda v: Decimal(str(v)),
@@ -362,6 +410,24 @@ def billing_drift_settings(org_settings: dict | None) -> dict:
             continue
         out[key] = value
     return out
+
+
+def billing_drift_threshold_problem(enrichment: dict) -> tuple[str, Decimal, Decimal] | None:
+    """The first billing-drift threshold in an incoming ``settings.enrichment``
+    block that :func:`billing_drift_settings` would ignore, as ``(key, low,
+    high)``; ``None`` when every one present is valid. ``null`` clears an
+    override (the default applies) and is valid. Normalises the valid ones in
+    place: a count to ``int``, a ratio or percent to a JSON number."""
+    for key in BILLING_DRIFT_THRESHOLD_BOUNDS:
+        if key not in enrichment or enrichment[key] is None:
+            continue
+        value = _coerce_threshold(key, enrichment[key])
+        if value is None:
+            low, _inclusive, high = BILLING_DRIFT_THRESHOLD_BOUNDS[key]
+            return key, low, high
+        # JSONB has no decimal type; the reader re-reads ``str(v)`` exactly.
+        enrichment[key] = value if isinstance(value, int) else float(value)
+    return None
 
 
 async def _lines_and_history(db: AsyncSession, invoice: Invoice) -> tuple[list[dict], list[dict]]:

@@ -373,7 +373,7 @@ a push through it records `erp_link_realm.MOCK_BILL_REALM`
 (`"mock:mock-company"`, `bill_realm`), so its route matches them like a real
 ERP's, and it never trusts a NULL-realm bill (decisions §538). Two or more candidates are refused rather than guessed between, a
 silent 204 like no match at all. The match is re-checked under the
-`get_invoice_for_update` row lock, so a confirmed re-push that replaced the bill
+invoice row lock (taken after its live payments, decisions §803), so a confirmed re-push that replaced the bill
 in between is not acted on. A correlation id that is present still decides
 alone, as before.
 
@@ -2010,9 +2010,27 @@ reasoning).
   `not_posted` drops it, and a push sleeping in its backoff used to be
   re-driven beside its own job; round-13 amendment). No attempt since the
   transition and inside the window (the
-  lookback, and the `configured_at` / `connected_at` floor) → re-dispatched
-  through `dispatch_erp(inline=True)` into `send_to_erp_internal`, with the
-  same status gate, idempotency key and possibly-posted state, actor NULL. No
+  lookback, and the `configured_at` / `connected_at` floor) → claimed, then
+  re-dispatched through `dispatch_erp(inline=True)` into
+  `send_to_erp_internal`, with the same status gate, idempotency key and
+  possibly-posted state, actor NULL. The claim, `erp_redrive_claimed_at` on
+  the workflow instance's `state_data`, is committed in the transaction that
+  decided, under the same row lock, before the dispatch (decisions §805): the
+  push stamps `erp_attempt_started_at` only later, so without it a second
+  replica deciding in between saw no attempt and dispatched again, and both
+  reached `adapter.post_invoice`. QuickBooks, Xero, Merge.dev and NetSuite
+  dedupe that at the provider; the look-up-then-create adapters (Sage
+  Intacct, Business Central, SYSPRO, Blackbaud, Sage Accounting) could book
+  two bills. A claim of this push holds until the lookback, with no shorter
+  lease: before its first attempt stamp a dispatch runs the export gate and
+  resolves ERP references, which can reach the ERP, so any short lease could
+  run out on a dispatch that is merely slow. A re-drive whose dispatch died
+  before any attempt is therefore never re-driven again; the lookback lands
+  it at `failed`, coded `erp_push_interrupted` and not possibly posted, for a
+  person to retry. A claim from before the push's entry is an earlier push's and is
+  ignored; an unreadable one holds until the lookback. A stranded push with
+  no workflow instance has nowhere to hold a claim (or an attempt stamp) and
+  is failed `erp_push_interrupted` instead of re-driven. No
   attempt and outside the window → `failed`, coded `erp_push_interrupted`
   (`erp.fail_interrupted_erp_send`), for a person to retry. An attempt began
   and nothing ended it → left while it is inside the lookback (it may still be
@@ -2023,9 +2041,92 @@ reasoning).
   the lookback, otherwise failed the same way. In Lambda mode the FIFO
   queue's per-invoice group runs a re-drive after any original message, which
   then finds the invoice moved (§410); in local mode the re-drive infers from
-  the missing attempt that the original task died with its process, and if it
-  was only slow the adapter's correlation-id idempotency lookup is what stops
-  a second bill. Counters `pushes_redriven` / `pushes_interrupted`.
+  the missing attempt that the original task died with its process. If it was
+  only slow to reach its gate, it still never sends beside the re-drive: see
+  the next item. Counters `pushes_redriven` / `pushes_interrupted`.
+- **One job owns a push** (decisions §812). `send_to_erp_internal` claims the
+  push for its job (`erp_push_owner` / `erp_push_claimed_at` on the workflow
+  instance's `state_data`) under the invoice row lock its §410 gate takes,
+  re-reading the instance from the committed row first. A job that finds
+  another job's claim leaves the push (one warning, no adapter call, no audit
+  row). The claim is written in the gate's transaction and committed with the
+  attempt stamp before the adapter call (only database reads come between),
+  or with the retry counter or the failure, so it is never on the row without
+  progress the sweep reads; until it commits, a second job and the sweep wait
+  on the same lock. A job that dies before that commit leaves no claim and is
+  re-driven as before; one that dies after it is an attempt (left inside the
+  lookback, then failed possibly posted). The owner is a fresh token per local
+  job; in Lambda mode it is the SQS message's `push_token`, the same on every
+  redelivery of that message, so a redelivery resumes the push (a message
+  queued before the token existed gets `sqs:<messageId>` from
+  `erp_lambda.handler`, which SQS keeps across redeliveries). Two deliveries of
+  one message share the token, so the queue's visibility timeout must be at
+  least the Lambda's timeout (neither is defined in `infra/`).
+  `reset_erp_push_budget` drops the claim as every new push starts. The
+  failure writers respect the claim too: `fail_erp_send_without_credentials`
+  (credentials that cannot be opened) and `fail_erp_send_not_dispatched` take
+  the gate's row lock and leave a push another job claimed. After the adapter
+  returns, the job re-locks the row and re-reads the claim before writing any
+  outcome; a push no longer its own keeps the status it was moved to, and the
+  bill is recorded as an `invoice.erp_posted_after_lost_claim` audit row with
+  its `erp_reference`. The check reads the committed row with autoflush off:
+  `_call_erp`'s in-memory writes (the bill pair on the invoice, the new state)
+  are held back and applied only once the push is known to be still this
+  job's. On a lost claim the bill is merged into the committed state as the
+  invoice's own orphan (`ORPHAN_*`, the outcome-unknown flag left as
+  committed), so the next attempt adopts it, and a payment-blocking
+  `payment_reconciliation` exception names it; an invoice deleted meanwhile
+  gets only the audit row (`invoice_deleted: true`) and an error log. A
+  `failed` invoice whose push may have posted (`possibly_posted`) cannot be
+  deleted (409 `invoice_delete_erp_possibly_posted`), nor can any invoice
+  whose state keeps a confirmed bill (`erp_reference`, e.g. a payment voided
+  back to `approved`): 409 `invoice_delete_erp_bill_stands`. A lost success
+  records its bill as the invoice's own only when the adapter said it created
+  it (`erp_document_is_own`); the owner's write-back is rebased onto the
+  committed row so it keeps an orphan a losing job merged meanwhile
+  (`_rebase_held_state`); and a raise while recording a lost success commits
+  the merge and audit row before it propagates (§812, amended a fourth time). A failure returned after the
+  pre-call commit is written the same way: on a lost claim only the bill it
+  reported (or, with none named and no outright refusal, the outcome-unknown
+  flag) is merged in, with no transition, counter or retry; a failure before
+  that commit is the job's own and lands at `failed` as before. A confirmation
+  withdrawal (`invoice.erp_bill_confirmation_withdrawn`) is held with the
+  state and written only when the state is applied. Tests: `tests/test_erp_auto_send_sweep.py` (§812
+  section), `tests/test_erp_lambda.py`.
+- **A raise after the push adopted its outcome is unwound, not written as a
+  failure** (decisions §815). Once the adapter posted and the job applied its
+  held writes, the transitions (`sent_to_erp`, then `posted_in_erp` / `done`),
+  `complete_workflow` and the commit can still raise. That used to fall into
+  the retry branch, which committed the first transition and the bill with the
+  error over them, and the next attempt's §410 gate then left the invoice at
+  `sent_to_erp` with its workflow open. Now `_unwind_adopted_push` rolls
+  everything since the pre-call commit back (the adopted state, the bill pair,
+  any transition, its audit row in local audit mode (in `lambda` mode it was
+  already sent to SQS) and the outbound jobs queued on the session),
+  re-locks the row and re-reads the claim (`_still_own_push`), and merges only
+  the bill into the committed state as the orphan (own only when the adapter
+  made it, `_merge_reported_bill`, the same merge a lost failure uses). The
+  unknown-outcome stamp is made final, and the raise is carried on as an
+  `ErpPostFailedError` naming the bill, so a final `invoice.erp_failed` row
+  names it with `possibly_posted: true` (the error names the raise by type
+  only, never its text). A confirmation of another bill the success withdrew
+  is withdrawn again on the committed state, with its audit row. With no
+  workflow instance the bill id and its link stay on the invoice row
+  (`erp_document_id` / `erp_document_url`), which keeps the recall and the
+  delete refused. The
+  ordinary retry or final failure is then written from that state: the next
+  attempt (or a person's retry of the `failed` push) adopts the bill and runs
+  the transitions once. A claim lost between the rollback and the re-lock is
+  recorded as a success posted after a lost claim
+  (`_record_post_after_lost_claim`, instance or none: the bill merged in, or
+  with no instance put on an invoice row that holds none, an
+  `invoice.erp_posted_after_lost_claim` row and the payment-blocking
+  exception, no transition or counter), unless the committed row already
+  records this attempt's bill id or number, which means the commit landed and
+  only its answer was lost: then nothing is written. An `UNKNOWN` reference
+  never counts as recorded, so a success that named no bill is always
+  flagged. Tests:
+  `tests/test_erp_auto_send_sweep.py` (§815 section).
 - **A hand-off that raises lands at `failed`.** When `dispatch_erp` raises after
   the `sending_to_erp` commit (an SQS send), `start_erp_send` moves the invoice
   to `failed` with an `invoice.erp_failed` row (`error: "ERP send could not be
@@ -3220,7 +3321,10 @@ One server fakes three provider surfaces by path prefix:
 | NetSuite | SuiteTalk REST records + SuiteQL, OAuth 2.0 token endpoint, TBA `revoketoken` | `/netsuite/services/rest/record/v1` (token at `/netsuite/services/rest/auth/oauth2/v1/token`, revoke at `/netsuite/rest/revoketoken`) |
 | Dynamics 365 BC | OData + OAuth token endpoint | `/d365` (token at `/d365/oauth2/token`) |
 
-`GET /health` reports liveness; `POST /__reset` restores the fixture state.
+`GET /health` reports liveness; `POST /__reset` restores the fixture state,
+keeping what belongs to QuickBooks realms other than `?realm=` (default
+`fake-realm-1`), so a spec's reset never revokes another run's connection
+(`tools/fake-erp/README.md` § Test hooks; decisions §799).
 Fixture data: purchase orders `PO-FAKE-301` (1250.00), `PO-FAKE-302` (980.50),
 `PO-FAKE-303` (4400.00) — cursor-paginated — GL accounts `6100 Fake Office
 Supplies`, `6200 Fake Software`, `6300 Fake Consulting` (Merge.dev also an

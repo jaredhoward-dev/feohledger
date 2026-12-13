@@ -91,4 +91,79 @@ void main() {
       expect((settings['invoice_defaults'] as Map)['default_cost_center'], 'C');
     });
   });
+
+  group('structured company address (decisions §817)', () {
+    test('reads city, postal code, country, email and the web-only keys', () {
+      final s = OrgSettings.fromJson({
+        'id': 'org1',
+        'name': 'Acme',
+        'slug': 'acme',
+        'plan': 'pro',
+        'settings': {
+          'company': {
+            'city': 'Leeds',
+            'postal_code': 'LS1 4AP',
+            'country_code': 'GB',
+            'email': 'ap@acme.co.uk',
+            'vat_registration_number': 'GB123',
+            'companies_house_number': '0123',
+          },
+        },
+      });
+      expect(s.companyCity, 'Leeds');
+      expect(s.companyPostalCode, 'LS1 4AP');
+      expect(s.companyCountryCode, 'GB');
+      expect(s.companyEmail, 'ap@acme.co.uk');
+      expect(s.companyVatRegistrationNumber, 'GB123');
+      expect(s.companyCompaniesHouseNumber, '0123');
+    });
+
+    test(
+      'a save sends them, and carries the web-only keys it does not edit',
+      () {
+        const update = OrgSettingsUpdate(
+          name: 'Acme',
+          companyAddress: 'A',
+          companyPhone: 'P',
+          companyWebsite: 'W',
+          companyTaxId: 'T',
+          companyLogoUrl: 'L',
+          companyCity: 'Leeds',
+          companyPostalCode: 'LS1 4AP',
+          companyCountryCode: 'GB',
+          companyEmail: 'ap@acme.co.uk',
+          companyVatRegistrationNumber: 'GB123',
+          companyCompaniesHouseNumber: '0123',
+          defaultCurrency: 'USD',
+          defaultPaymentTerms: 'Net 30',
+          invoiceNumberPrefix: 'INV-',
+          defaultGlAccount: 'G',
+          defaultCostCenter: 'C',
+        );
+        final company =
+            (update.toJson()['settings'] as Map<String, dynamic>)['company']
+                as Map;
+        expect(company['city'], 'Leeds');
+        expect(company['postal_code'], 'LS1 4AP');
+        expect(company['country_code'], 'GB');
+        expect(company['email'], 'ap@acme.co.uk');
+        expect(company['vat_registration_number'], 'GB123');
+        expect(company['companies_house_number'], '0123');
+      },
+    );
+
+    test(
+      'the country and email shape checks admit blank and the right shape',
+      () {
+        expect(isCountryCodeShape(''), isTrue);
+        expect(isCountryCodeShape('gb'), isTrue);
+        expect(isCountryCodeShape('GBR'), isFalse);
+        expect(isCountryCodeShape('G1'), isFalse);
+        expect(isContactEmailShape(''), isTrue);
+        expect(isContactEmailShape('ap@acme.co.uk'), isTrue);
+        expect(isContactEmailShape('ap@acme'), isFalse);
+        expect(isContactEmailShape('not an email'), isFalse);
+      },
+    );
+  });
 }

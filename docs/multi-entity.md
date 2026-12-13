@@ -271,7 +271,10 @@ Which rows an entity reaches by id matches what its list shows: strict
 vendor stays reachable from every entity, the `vendor_matching` rule) and for
 workflow definitions (a NULL definition is org-wide). Catalog items also
 validate their `vendor_id` / `gl_account_id` against the catalog's entity ∪
-NULL, as requisitions and intake already did, and a contract's `vendor_id`
+NULL, as requisitions and intake already did (the GL through
+`services/gl_chart.resolve_gl_account_id`, so an item with no entity takes a
+shared account only, and likewise only an unstamped vendor; a legacy
+requisition with no entity takes the same two limits, decisions §801), and a contract's `vendor_id`
 is checked the same way — on create against the selected entity (the contract
 then takes the vendor's entity), on `PATCH` against the contract's own entity,
 so the consolidated view cannot re-point one subsidiary's contract at another's
@@ -590,3 +593,8 @@ field, with which currency each figure is in: `backend/docs/analytics.md`
 `X-Entity-ID`** — it reports every entity at once — and reuses the same scoped
 helpers as `/analytics/cfo`. The `/cfo` dashboard renders it as a "By entity"
 breakdown table (hidden for single-entity tenants).
+
+A list opened with `?held_by=<user id>` (the "show these" link of a refused
+removal, `docs/decisions.md` §819) ignores `X-Entity-ID` for the same reason:
+the refusal counted the whole workspace, so the list shows every record it
+counted.

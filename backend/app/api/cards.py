@@ -22,6 +22,7 @@ from app.api.pagination import PaginationParams, pagination_params
 from app.api.permissions import PERM_PAYMENT_EXECUTE, PERM_PAYMENT_VOID
 from app.api.refusals import coded_refusal
 from app.config import settings
+from app.models.exception import Exception as ExceptionModel
 from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.models.payment import Payment
@@ -594,7 +595,8 @@ def _card_response(
 ) -> CardResponse:
     return CardResponse(
         id=str(card.id),
-        invoice_id=str(card.invoice_id),
+        invoice_id=str(card.invoice_id) if card.invoice_id else None,
+        deleted_invoice_id=str(card.deleted_invoice_id) if card.deleted_invoice_id else None,
         vendor_id=str(card.vendor_id) if card.vendor_id else None,
         card_provider=card.card_provider,
         last_four=card.last_four,
@@ -626,10 +628,14 @@ async def list_cards(
     # The minting payment's status rides along (many-to-one, so the outer join
     # adds no rows) for the row's `cancel_refusal` — the same rule the cancel
     # endpoint applies (`card_issuance.card_cancel_refusal`).
+    # A card detached from its deleted invoice (§810) has no invoice to name
+    # its payee, so the vendor rides along by the card's own `vendor_id` (also
+    # many-to-one); `_card_response` prefers the invoice's name when there is one.
     query = apply_entity_scope(
-        select(VirtualCard, Invoice, Payment.status)
+        select(VirtualCard, Invoice, Payment.status, Vendor)
         .outerjoin(Invoice, VirtualCard.invoice_id == Invoice.id)
-        .outerjoin(Payment, VirtualCard.payment_id == Payment.id),
+        .outerjoin(Payment, VirtualCard.payment_id == Payment.id)
+        .outerjoin(Vendor, VirtualCard.vendor_id == Vendor.id),
         VirtualCard,
         entity_id,
     )
@@ -648,7 +654,9 @@ async def list_cards(
     rows = result.all()
 
     return CardListResponse(
-        items=[_card_response(card, inv, payment_status=ps) for card, inv, ps in rows],
+        items=[
+            _card_response(card, inv, vendor, payment_status=ps) for card, inv, ps, vendor in rows
+        ],
         total=int(total),
         page=pagination.page,
         page_size=pagination.page_size,
@@ -1570,7 +1578,10 @@ async def _record_settlement_after_cancel(
             "status": card.status,
             "settled_amount": amount_text,
             "currency": card.currency,
-            "invoice_id": str(card.invoice_id),
+            "invoice_id": str(card.invoice_id) if card.invoice_id else None,
+            "deleted_invoice_id": (
+                str(card.deleted_invoice_id) if card.deleted_invoice_id else None
+            ),
         },
     )
     await _open_card_reconciliation_flag(
@@ -1617,9 +1628,13 @@ async def _open_card_reconciliation_flag(
     )
     from app.services.invoice_warning_catalog import exception_finding
 
-    # Read, not locked: the card row is held, and the void path takes the
-    # invoice before the card, so locking it here could deadlock. The flag's
-    # dedupe is by kind; a concurrent duplicate is the worst case.
+    # Already locked: the webhook took the card's payment and invoice before the
+    # card (`services/card_locks`, decisions §800), so this read is of a row
+    # this transaction holds and the flag's insert cannot race another writer
+    # of the invoice. The flag's dedupe is by kind.
+    if card.invoice_id is None:
+        await _open_detached_card_flag(db, card, kind, erp_report=erp_report)
+        return
     invoice = await db.get(Invoice, card.invoice_id)
     if invoice is None:
         return
@@ -1632,6 +1647,64 @@ async def _open_card_reconciliation_flag(
         # PII-free machine detail, in the column the reconciliation rows use for
         # it; the kind is what the dedupe reads.
         erp_report={"kind": kind, "virtual_card_id": str(card.id), **erp_report},
+    )
+
+
+async def _open_detached_card_flag(
+    db: AsyncSession, card: VirtualCard, kind: str, *, erp_report: dict
+) -> None:
+    """The reconciliation flag for a card whose invoice was deleted (§810).
+
+    The delete keeps a cancelled card, detached (``invoice_id`` NULL, the
+    deleted invoice's id stamped on the card), so a late force post still
+    reaches a person: the flag opens with no invoice and carries the card and
+    the deleted invoice in ``erp_report``. It blocks no run (there is no
+    invoice left to pay); it is the record that money moved. Deduped by kind
+    AND card, the invoice-less form of the §535 rule; the card row this
+    transaction holds locked serialises two deliveries of one clearing.
+    """
+    from app.services.erp_status_sync import PAYMENT_RECONCILIATION_EXCEPTION_TYPE
+    from app.services.exception_service import create_exception
+    from app.services.invoice_warning_catalog import exception_finding
+
+    card_id = str(card.id)
+    live = await db.execute(
+        select(func.count()).where(
+            ExceptionModel.invoice_id.is_(None),
+            ExceptionModel.exception_type == PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+            ExceptionModel.status.in_(("open", "escalated")),
+            ExceptionModel.erp_report["kind"].astext == kind,
+            ExceptionModel.erp_report["virtual_card_id"].astext == card_id,
+        )
+    )
+    if (live.scalar() or 0) > 0:
+        return
+    finding = exception_finding(kind, lastFour=card.last_four or "????")
+    await create_exception(
+        db,
+        exception_type=PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+        severity="error",
+        description=finding["message"],
+        description_code=finding.get("code"),
+        description_params=finding.get("params"),
+        status="open",
+        organization_id=card.organization_id,
+        invoice_id=None,
+        entity_id=card.entity_id,
+        # Raised from what the card processor reported, but the reason no
+        # invoice is left to carry it is whoever deleted that invoice: their
+        # own act, so they may not be the one to clear the only record of the
+        # money that moved after it (the raiser axis of
+        # `exception_lifecycle.segregation_refusal`, §169, §810).
+        raised_by_user_id=card.invoice_deleted_by_id,
+        erp_report={
+            "kind": kind,
+            "virtual_card_id": card_id,
+            "deleted_invoice_id": (
+                str(card.deleted_invoice_id) if card.deleted_invoice_id else None
+            ),
+            **erp_report,
+        },
     )
 
 
@@ -1958,11 +2031,13 @@ async def card_webhook(provider: str, request: Request):
         factory = async_sessionmaker(engine, expire_on_commit=False)
         async with factory() as db:
             claimed_event: str | None = None
+            # Set once the delivery's signature verifies for this tenant: from
+            # then on a failure is ours, not a verdict on the event.
+            verified = False
             try:
-                # Row-lock the card so two concurrent deliveries of events for
-                # the SAME card serialize at the DB layer (one waits for the
-                # other's commit/rollback) — the Redis dedup alone can't order
-                # them if both slip through the NX gap under load.
+                # Find the card (and so the tenant) WITHOUT a lock: it is
+                # locked below, after the signature verifies, in the one order
+                # every card path shares (`services/card_locks`, decisions §800).
                 # `card_provider` is filtered too — defense-in-depth. The two
                 # providers' opaque `provider_card_id` values are independently
                 # generated so a real cross-provider collision is negligible,
@@ -1970,15 +2045,13 @@ async def card_webhook(provider: str, request: Request):
                 # pick the field-normalization branch below, never as part of
                 # the lookup itself.
                 result = await db.execute(
-                    select(VirtualCard)
-                    .where(
+                    select(VirtualCard.id).where(
                         VirtualCard.provider_card_id == card_token,
                         VirtualCard.card_provider == provider,
                     )
-                    .with_for_update()
                 )
-                card = result.scalar_one_or_none()
-                if not card:
+                card_id = result.scalar_one_or_none()
+                if not card_id:
                     continue
 
                 # We've identified the owning tenant. Verify HMAC
@@ -2014,6 +2087,22 @@ async def card_webhook(provider: str, request: Request):
                 if suspended:
                     logger.info("Card webhook deferred: the tenant's cards credential is suspended")
                     return Response(status_code=503)
+                verified = True
+
+                # Row-lock the card so two concurrent deliveries of events for
+                # the SAME card serialize at the DB layer (one waits for the
+                # other's commit/rollback) — the Redis dedup alone can't order
+                # them if both slip through the NX gap under load. The card's
+                # payment and invoice are locked first, because this event may
+                # write the one (`record_card_spend`) and raise an exception on
+                # the other, and the void and the `virtual_card` run's converge
+                # hold those two while they lock the card: payment, invoice,
+                # card, everywhere (`services/card_locks`, decisions §800).
+                from app.services.card_locks import lock_card_in_order
+
+                card = await lock_card_in_order(db, card_id)
+                if card is None:
+                    return
 
                 # Dedup: if this tenant has processed this event id already,
                 # short-circuit. Same response as first delivery so the
@@ -2385,29 +2474,58 @@ async def card_webhook(provider: str, request: Request):
                     )
 
                 await db.commit()
-                if spent_payment is not None and spent_payment.payment_run_id is not None:
-                    # The payment sync skipped this leg while its card was
-                    # unsettled; now that money moved, run it again so the
-                    # invoice reaches `paid` (or the short-settlement hold).
-                    # Idempotent per leg, as the ACH webhook's re-dispatch is.
-                    # Bounded: it only schedules the pass on this loop
-                    # (`asyncio.create_task`), so no ERP latency reaches the
-                    # provider's response, and it runs after the commit.
-                    from app.services.payment_erp_sync import dispatch_payment_sync
+                sync_run_id = spent_payment.payment_run_id if spent_payment is not None else None
 
-                    await dispatch_payment_sync(
-                        spent_payment.payment_run_id, uuid.UUID(str(org_obj.id))
-                    )
-                return
-
-            except Exception:
+            except Exception as exc:
                 await db.rollback()
                 # The dedup claim guards a side effect that just rolled back —
                 # release it so the provider's retry can reprocess (otherwise
                 # the rebate / charge is dropped for the full TTL window).
                 if claimed_event is not None:
                     await release_event_claim(provider, claimed_event)
+                if verified:
+                    # A verified event for this tenant's card that failed to
+                    # apply (a lock timeout, a deadlock, a lost connection) was
+                    # answered 204 here, so the processor never redelivered it
+                    # and a settlement could be lost. 503 asks for the retry,
+                    # as an unopenable credential does above; it tells nothing
+                    # to a caller who could not sign (decisions §800). Every
+                    # failure, not only the transient ones: an event that can
+                    # never apply (a defect) is bounded by the processor's own
+                    # retry schedule and then sits in its failed-delivery log,
+                    # replayable once fixed, where a 204 discarded it for good.
+                    # The exception's type only: its text can carry row values.
+                    logger.error(
+                        "Card webhook: a verified event failed to apply (%s)", type(exc).__name__
+                    )
+                    return Response(status_code=503)
                 continue
+
+            # Committed: the event is applied and its dedup claim stands. Nothing
+            # from here on may release the claim or ask for a redelivery, which
+            # would re-run a committed event (decisions §800), so the re-dispatch
+            # runs outside the try above, as the payment webhook's does.
+            if sync_run_id is not None:
+                # The payment sync skipped this leg while its card was
+                # unsettled; now that money moved, run it again so the
+                # invoice reaches `paid` (or the short-settlement hold).
+                # Idempotent per leg, as the ACH webhook's re-dispatch is.
+                # Bounded: it only schedules the pass on this loop
+                # (`asyncio.create_task`), so no ERP latency reaches the
+                # provider's response, and it runs after the commit.
+                from app.services.payment_erp_sync import dispatch_payment_sync
+
+                try:
+                    await dispatch_payment_sync(sync_run_id, uuid.UUID(str(org_obj.id)))
+                except Exception as exc:
+                    # The event stands. The run's sync is re-run from its
+                    # manual retry (`POST /api/payments/runs/{id}/sync-erp`),
+                    # never by a redelivery of this event.
+                    logger.error(
+                        "Card webhook: the payment sync re-dispatch failed after commit (%s)",
+                        type(exc).__name__,
+                    )
+            return
 
     return
 

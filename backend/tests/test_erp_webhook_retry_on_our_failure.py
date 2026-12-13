@@ -31,6 +31,7 @@ from fastapi import HTTPException
 
 from app.models.invoice import InvoiceStatus
 from app.services import config_suspension, provider_credentials
+from tests.erp_webhook_lock_stub import one_statement_invoice_lock  # noqa: F401 — opt-in fixture
 
 # The real accessor and suspension read, captured before the fixtures below
 # stand them in: the suspended-credential test runs the genuine path.
@@ -38,7 +39,10 @@ _REAL_RESOLVE_BLOCK = provider_credentials.resolve_block
 _REAL_CREDENTIAL_SUSPENDED = config_suspension.credential_suspended
 
 # The fake org's settings carry the webhook secrets; see the fixture.
-pytestmark = pytest.mark.usefixtures("provider_store_from_settings", "processed_events_in_memory")
+# Every test here drives the handler over a mocked session.
+pytestmark = pytest.mark.usefixtures(
+    "provider_store_from_settings", "processed_events_in_memory", "one_statement_invoice_lock"
+)
 
 _SECRET = "erp-secret"
 

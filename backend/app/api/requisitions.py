@@ -35,7 +35,6 @@ from app.api.deps import (
 from app.api.pagination import PaginationParams, pagination_params
 from app.api.refusals import role_not_permitted
 from app.models.contract import Contract
-from app.models.gl_account import GLAccount
 from app.models.procurement import (
     REQUISITION_MATERIAL_EDIT_FIELDS,
     Budget,
@@ -60,6 +59,7 @@ from app.schemas.requisition import (
     RequisitionUpdate,
 )
 from app.services.audit_dispatch import dispatch_audit
+from app.services.gl_chart import ensure_gl_accounts_in_row_chart
 from app.services.procurement_controls import (
     requisition_approve_refusal,
     requisition_convert_refusal,
@@ -512,7 +512,18 @@ async def update_requisition(
     # budget link, so re-check that pair too rather than leaving a mismatched
     # link the rollup would silently drop.
     effective_currency = payload.get("currency") or req.currency
-    to_resolve = {f: payload[f] for f in _UPDATABLE_FK_FIELDS if f in payload}
+    # A vendor re-sent unchanged is not re-judged (the §651 rule): the edit
+    # modal re-sends the header, and a legacy row's vendor may predate §801.
+    to_resolve = {
+        f: payload[f]
+        for f in _UPDATABLE_FK_FIELDS
+        if f in payload
+        and not (
+            f == "vendor_id"
+            and req.vendor_id is not None
+            and str(payload[f] or "") == str(req.vendor_id)
+        )
+    }
     if "currency" in payload and "budget_id" not in to_resolve and req.budget_id is not None:
         to_resolve["budget_id"] = str(req.budget_id)
     # The REQUISITION's own entity governs, not the caller's `X-Entity-ID`:
@@ -534,7 +545,7 @@ async def update_requisition(
             changed.append(field)
     for field in _UPDATABLE_FK_FIELDS:
         if field in payload:
-            new_val = resolved[field]
+            new_val = resolved.get(field, getattr(req, field))
             if getattr(req, field) != new_val:
                 setattr(req, field, new_val)
                 changed.append(field)
@@ -545,7 +556,13 @@ async def update_requisition(
         # save, so presence in the payload is no evidence the lines changed.
         if line_items_differ(req.line_items, proposed):
             # Against the requisition's own entity, like the header links.
-            await _validate_line_links(db, proposed, org_id=org_id, entity_id=req.entity_id)
+            await _validate_line_links(
+                db,
+                proposed,
+                org_id=org_id,
+                entity_id=req.entity_id,
+                kept_gl_ids=frozenset(li.gl_account_id for li in req.line_items) - {None},
+            )
             req.line_items = proposed
             recompute_total(req)
             changed.append("line_items")
@@ -907,9 +924,11 @@ async def _resolve_links(
     reason ``services/vendor_matching._candidate_query`` documents — a NULL
     means the row was never stamped with a subsidiary, not that it is private
     to one, and excluding it would break existing links rather than fail
-    loudly. ``entity_id is None`` (an unstamped requisition, or a caller in the
-    consolidated view whose row lands on the default entity) is a passthrough,
-    so single-entity tenants are unchanged.
+    loudly. ``entity_id`` is the requisition's own stamp (create lands on the
+    write entity, never NULL). For a legacy requisition with no entity the
+    contract and budget checks are a passthrough, but the vendor is limited to
+    unstamped suppliers: it is the PO's payee, and a row that belongs to no
+    subsidiary must not name one subsidiary's supplier (decisions §801).
     """
     resolved: dict[str, uuid.UUID | None] = {}
     for field, (model, label) in _FK_TARGETS.items():
@@ -919,12 +938,15 @@ async def _resolve_links(
         resolved[field] = value
         if value is None:
             continue
-        stmt = apply_entity_scope(
-            select(model).where(model.id == value, model.organization_id == org_id),
-            model,
-            entity_id,
-            include_shared=True,
-        )
+        stmt = select(model).where(model.id == value, model.organization_id == org_id)
+        if model is Vendor and entity_id is None:
+            # A requisition with no entity belongs to no subsidiary, so it may
+            # name only an unstamped supplier — the payee `convert_requisition_to_po`
+            # copies onto the PO (`vendor_matching.get_vendor_in_scope`'s
+            # `row_entity` rule, decisions §801).
+            stmt = stmt.where(Vendor.entity_id.is_(None))
+        else:
+            stmt = apply_entity_scope(stmt, model, entity_id, include_shared=True)
         if field == "budget_id":
             # Row-lock the budget for the rest of this transaction.
             # `PATCH` / `DELETE /api/budgets/{id}` take the same lock around
@@ -952,6 +974,7 @@ async def _validate_line_links(
     *,
     org_id: uuid.UUID,
     entity_id: uuid.UUID | None,
+    kept_gl_ids: frozenset[uuid.UUID] = frozenset(),
 ) -> None:
     """Validate each line's ``gl_account_id`` / ``catalog_item_id``, the
     line-level twin of :func:`_resolve_links`.
@@ -959,15 +982,20 @@ async def _validate_line_links(
     Both are real FKs and were stored verbatim: an unknown id reached the FK
     at flush as a 500, and a sibling subsidiary's GL account or catalog item
     was accepted — ``convert_requisition_to_po`` copies ``catalog_item_id``
-    onto the PO line, which the commerce sync pushes received stock by. Same
-    rule as the header links and ``api/catalogs._resolve_gl_id``: the
-    requisition's entity ∪ unstamped (shared) rows; an out-of-entity id is the
-    same opaque 404 as an unknown one. One query per kind for the whole set.
+    onto the PO line, which the commerce sync pushes received stock by. Both
+    admit the requisition's entity ∪ unstamped (shared) rows; an out-of-entity
+    id is the same opaque 404 as an unknown one. One query per kind for the
+    whole set.
+
+    The GL goes through ``services/gl_chart.ensure_gl_accounts_in_row_chart``,
+    the rule of ``resolve_gl_account_id``: a requisition with no entity is
+    coded to the shared chart only (decisions §801). ``kept_gl_ids`` are the
+    accounts the stored lines already carry; re-sending one is not re-judged
+    (the §651 rule), since the edit modal re-sends every line.
     """
-    checks = (
-        (GLAccount, "gl_account_id", "GL account"),
-        (CatalogItem, "catalog_item_id", "Catalog item"),
-    )
+    wanted_gl = {li.gl_account_id for li in lines} - {None} - kept_gl_ids
+    await ensure_gl_accounts_in_row_chart(db, wanted_gl, org_id, entity_id)
+    checks = ((CatalogItem, "catalog_item_id", "Catalog item"),)
     for model, field, label in checks:
         wanted = {getattr(li, field) for li in lines} - {None}
         if not wanted:

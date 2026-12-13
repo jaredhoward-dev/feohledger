@@ -217,8 +217,27 @@ async def _surface_conflict(
     inst = await db.get(WorkflowInstance, instance_id)
     if inst is None or inst.state != "active":
         return False
-    invoice = await db.get(Invoice, inst.invoice_id)
+    # The invoice row lock, read fresh, BEFORE anything decides: the caller's
+    # rollback released the instance lock, so an approval or a second replica may
+    # have moved this invoice since. `surface_segregation_conflict` serialises
+    # its check-then-insert on this same lock (decisions §806); taking it here
+    # first also makes the status and implicated set it reads current. The
+    # session holds no pending edits after the rollback, so `populate_existing`
+    # overwrites nothing.
+    invoice = (
+        await db.execute(
+            select(Invoice)
+            .where(Invoice.id == inst.invoice_id)
+            .with_for_update()
+            .execution_options(populate_existing=True)
+        )
+    ).scalar_one_or_none()
     if invoice is None:
+        return False
+    # Re-read the instance under the invoice lock: the doors that move the
+    # chain lock the invoice first, so this copy can no longer change under us.
+    await db.refresh(inst)
+    if inst.state != "active":
         return False
     return (
         await surface_segregation_conflict(db, invoice, inst, org_settings=org_settings) is not None
@@ -396,10 +415,19 @@ async def _escalate_tenant(
                             # can ever clear: say so on the queue, once
                             # (decisions §606). Read after the rollback, so the
                             # inspection-only chain above never persists.
+                            # Either way the transaction ends here: the
+                            # conflict check holds the invoice row lock
+                            # (decisions §806), and a dedupe hit (the steady
+                            # state of a stuck chain) left open would carry
+                            # it into the next instance's lock wait, holding
+                            # every approval, payment and ERP push on this
+                            # invoice until the tick ended.
                             if ineligible is not None and await _surface_conflict(
                                 db, instance_id, org_settings=org_settings
                             ):
                                 await db.commit()
+                            else:
+                                await db.rollback()
                             continue
                         if org_id is not None:
                             correlation_id = inst.correlation_id or uuid.uuid4()

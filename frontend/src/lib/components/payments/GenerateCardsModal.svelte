@@ -116,7 +116,7 @@
 				<ul class="gc-list" data-testid="card-generate-minted">
 					{#each result.items as card (card.id)}
 						<li>
-							<span class="gc-number">{invoiceNumbers.get(card.invoice_id) ?? card.invoice_id}</span>
+							<span class="gc-number">{invoiceNumbers.get(card.invoice_id ?? '') ?? card.invoice_id ?? ''}</span>
 							<Badge tone="accent">
 								{card.card_provider}{card.last_four ? ` •••• ${card.last_four}` : ''}
 							</Badge>

@@ -77,7 +77,7 @@ async def _company_identity(realdb):
     async with ctrl() as s:
         org = (await s.execute(select(Organization).where(Organization.id == org_id))).scalar_one()
         cfg = dict(org.settings or {})
-        cfg["company"] = {"name": "Buyer Co", "country_code": "DE"}
+        cfg["company"] = {"country_code": "DE"}
         org.settings = cfg
         flag_modified(org, "settings")
         await s.commit()

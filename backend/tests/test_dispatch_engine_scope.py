@@ -111,7 +111,7 @@ async def test_notification_dispatch_picks_up_the_ambient_sessionmaker():
         async with database.dispatch_engine_scope(
             control_sessionmaker=_fake_sessionmaker("worker", log)
         ):
-            await notification_dispatch._load_recipients([uuid.uuid4()])
+            await notification_dispatch._load_recipients([uuid.uuid4()], uuid.uuid4())
     assert log == ["worker"], "the notification hook still used the app-loop engine"
 
 
@@ -304,3 +304,37 @@ async def test_webhook_immediate_attempt_is_skipped_inside_a_scope():
             await asyncio.sleep(0)
 
     assert len(spawned) == 1, "an immediate attempt was spawned inside a dispatcher scope"
+
+
+# ---------------------------------------------------------------------------
+# Work handed to the scope's exit
+# ---------------------------------------------------------------------------
+
+
+async def test_work_deferred_to_the_scope_exit_runs_inside_the_scope_after_its_body():
+    """`defer_to_dispatch_scope_exit`: queued work runs once the scope's body
+    (and every session opened in it) is done, still on the scope's engines;
+    one that raises does not stop the next; outside a scope nothing queues."""
+    log: list[str] = []
+
+    async def _boom() -> None:
+        log.append("boom")
+        raise RuntimeError("simulated")
+
+    async def _job() -> None:
+        log.append(f"job in scope={database.in_dispatch_scope()}")
+
+    assert database.defer_to_dispatch_scope_exit(_job) is False
+    async with database.dispatch_engine_scope(
+        control_sessionmaker=_fake_sessionmaker("worker", log)
+    ):
+        assert database.defer_to_dispatch_scope_exit(_boom) is True
+        assert database.defer_to_dispatch_scope_exit(_job) is True
+        log.append("body done")
+    assert log == ["body done", "boom", "job in scope=True"]
+    # The queue is the scope's own: nothing is left to a later scope.
+    async with database.dispatch_engine_scope(
+        control_sessionmaker=_fake_sessionmaker("worker", log)
+    ):
+        pass
+    assert log == ["body done", "boom", "job in scope=True"]

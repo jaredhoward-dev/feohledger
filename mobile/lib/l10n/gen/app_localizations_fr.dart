@@ -234,6 +234,9 @@ class AppLocalizationsFr extends AppLocalizations {
   String get invoicesFilterOverdue => 'En retard';
 
   @override
+  String get invoicesFilterFailed => 'Échouées';
+
+  @override
   String get invoicesColInvoiceNumber => 'N° de facture';
 
   @override
@@ -874,6 +877,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'Cette facture est en cours d\'annulation dans le système comptable. Patientez quelques minutes, puis vérifiez de nouveau.';
 
   @override
+  String get codedRefusalPaymentLockContended =>
+      'Les paiements de cette facture ont changé pendant sa mise à jour. Rien n’a été enregistré. Réessayez.';
+
+  @override
   String get codedRefusalPartnerCapabilityRequired =>
       'Cet espace de travail n\'a pas l\'accès partenaire. Un administrateur peut l\'activer sur le web, dans Paramètres de l\'organisation → Accès partenaire.';
 
@@ -1361,6 +1368,10 @@ class AppLocalizationsFr extends AppLocalizations {
       'Une carte virtuelle active couvre cette facture — payez-la par carte';
 
   @override
+  String get payQueueBlockedCardLeftByClosedPayment =>
+      'Une carte active issue d\'un paiement antérieur annulé, échoué ou abandonné reste ouverte sur cette facture — clôturez-la sur le web (ou rapprochez-la, si elle a été utilisée) d\'abord';
+
+  @override
   String get payQueueBlockedErpVoidInProgress =>
       'Sa facture est en cours d\'annulation dans le système comptable — attendez la fin de l\'annulation';
 
@@ -1779,6 +1790,29 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get orgSettingsTaxId => 'Numéro fiscal';
+
+  @override
+  String get orgSettingsCity => 'Ville';
+
+  @override
+  String get orgSettingsPostalCode => 'Code postal';
+
+  @override
+  String get orgSettingsCountryCode => 'Code pays';
+
+  @override
+  String get orgSettingsCountryCodeHelp =>
+      'Deux lettres, par ex. FR ou BE. Figure comme acheteur sur les factures électroniques exportées.';
+
+  @override
+  String get orgSettingsCountryCodeInvalid =>
+      'Saisissez un code pays à deux lettres, par ex. FR ou BE';
+
+  @override
+  String get orgSettingsContactEmail => 'E-mail de contact';
+
+  @override
+  String get orgSettingsEmailInvalid => 'Saisissez une adresse e-mail valide';
 
   @override
   String get orgSettingsCurrency => 'Devise par défaut';
@@ -4285,6 +4319,11 @@ class AppLocalizationsFr extends AppLocalizations {
   }
 
   @override
+  String exceptionDescriptionErpPostedAfterLostClaim(String erpRef) {
+    return 'L\'ERP contient la facture $erpRef pour cette facture, envoyée par une transmission qui n\'en était plus responsable : une seconde facture peut donc y exister. Vérifiez l\'ERP pour détecter un doublon avant de payer ou de réessayer — cette facture est exclue de toute nouvelle campagne de paiement jusqu\'à résolution.';
+  }
+
+  @override
   String exceptionDescriptionCardSettlementRefused(String lastFour) {
     return 'Un règlement sur la carte se terminant par $lastFour a été refusé car il n’indiquait aucun montant exploitable ; de l’argent a donc pu être débité sur la carte sans être enregistré. Vérifiez le débit auprès du fournisseur de la carte : la carte ne peut pas être annulée et cette facture est exclue des nouveaux lots de paiement jusqu’à résolution.';
   }
@@ -5783,6 +5822,59 @@ class AppLocalizationsFr extends AppLocalizations {
 
   @override
   String get homeAllInvoices => 'Toutes les factures';
+
+  @override
+  String get homeTotalBilled => 'Total facturé';
+
+  @override
+  String get homeTotalBilledDetail =>
+      'Hors factures rejetées, illisibles et doublons présumés';
+
+  @override
+  String get homeAllInvoicesDetail => 'Tous les statuts, rejetées comprises';
+
+  @override
+  String homeAwaitingOthers(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count factures attendent un autre approbateur',
+      one: '1 facture attend un autre approbateur',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingOthersDetail =>
+      'En révision, mais pas à vous de décider';
+
+  @override
+  String homeAwaitingReview(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count factures attendent une révision',
+      one: '1 facture attend une révision',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeAwaitingReviewDetail => 'Prête pour un approbateur';
+
+  @override
+  String homeFailedInvoices(int count) {
+    String _temp0 = intl.Intl.pluralLogic(
+      count,
+      locale: localeName,
+      other: '$count factures doivent être corrigées',
+      one: '1 facture doit être corrigée',
+    );
+    return '$_temp0';
+  }
+
+  @override
+  String get homeFailedDetail => 'N’a pas pu être lue ou envoyée';
 
   @override
   String actionRowLabel(String title, String detail) {

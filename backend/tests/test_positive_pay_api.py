@@ -40,14 +40,14 @@ async def _default_entity_id(s):
     ).scalar_one()
 
 
-async def _set_check_account(realdb, org_id, account=_ACCOUNT_NUMBER, company="Acme Corp"):
-    """Stamp the originating cheque account + company name on the control-plane
-    Organization.settings (the router reads them from there)."""
+async def _set_check_account(realdb, org_id, account=_ACCOUNT_NUMBER):
+    """Stamp the originating cheque account on the control-plane
+    Organization.settings (the router reads it from there; the company name is
+    the workspace's own, decisions §811)."""
     mk = realdb.control_sessionmaker()
     async with mk() as s:
         org = (await s.execute(select(Organization).where(Organization.id == org_id))).scalar_one()
         settings = dict(org.settings or {})
-        settings["company"] = {**(settings.get("company") or {}), "name": company}
         settings["payments"] = {
             **(settings.get("payments") or {}),
             "check_account_number": account,
@@ -62,7 +62,6 @@ async def _clear_settings(realdb, org_id):
         org = (await s.execute(select(Organization).where(Organization.id == org_id))).scalar_one()
         settings = dict(org.settings or {})
         settings.pop("payments", None)
-        settings.pop("company", None)
         org.settings = settings
         await s.commit()
 

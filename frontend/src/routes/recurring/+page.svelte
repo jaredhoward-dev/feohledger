@@ -89,6 +89,10 @@
 	let glFilter = $state<string>(
 		page.url.searchParams.get('gl') === 'off_chart' ? 'off_chart' : 'all'
 	);
+	// `?held_by=<user id>`: the templates holding that person's delete or
+	// erasure, from the refusal's "show these" link (decisions §819). The server
+	// resolves the set with the pass that counted it; the chip clears it.
+	let heldBy = $state(page.url.searchParams.get('held_by') ?? '');
 
 	let templates = $state<RecurringTemplate[]>([]);
 	let total = $state(0);
@@ -104,7 +108,7 @@
 	// "No templates match your filters" is false with no filter on: a fresh
 	// tenant reads that it filtered something out.
 	let noActiveFilters = $derived(
-		!search.trim() && statusFilter === 'all' && glFilter === 'all'
+		!search.trim() && statusFilter === 'all' && glFilter === 'all' && !heldBy
 	);
 
 	// Modal state: null = create; a RecurringTemplate = detail/edit.
@@ -119,8 +123,10 @@
 	// still reads the CURRENT value, so the request carries the live search
 	// term; it just stops the read registering as the caller's dependency.
 	function buildParams() {
-		const params: { status?: string; search?: string; gl_off_chart?: boolean } = {};
+		const params: { status?: string; search?: string; gl_off_chart?: boolean; held_by?: string } =
+			{};
 		if (statusFilter !== 'all') params.status = statusFilter;
+		if (heldBy) params.held_by = heldBy;
 		if (glFilter === 'off_chart') params.gl_off_chart = true;
 		const currentSearch = untrack(() => search);
 		if (currentSearch.trim()) params.search = currentSearch.trim();
@@ -147,6 +153,8 @@
 			else url.searchParams.delete('search');
 			if (glFilter === 'off_chart') url.searchParams.set('gl', 'off_chart');
 			else url.searchParams.delete('gl');
+			if (heldBy) url.searchParams.set('held_by', heldBy);
+			else url.searchParams.delete('held_by');
 			// `replaceState` never updates `page.url`, so the `?id=` read off it
 			// is the one from the last REAL navigation, even after a close or a
 			// 404 scrubbed it. Owning it from state keeps the next filter
@@ -234,6 +242,7 @@
 	$effect(() => {
 		statusFilter;
 		glFilter;
+		heldBy;
 		syncUrl();
 		load();
 	});
@@ -522,6 +531,17 @@
 			<FilterChips chips={STATUS_CHIPS} bind:active={statusFilter} />
 			{#if showGlFilter}
 				<FilterChips chips={GL_CHIPS} bind:active={glFilter} />
+			{/if}
+			{#if heldBy}
+				<button
+					type="button"
+					class="filter-chip active"
+					aria-pressed="true"
+					onclick={() => (heldBy = '')}
+					data-testid="held-by-filter"
+				>
+					{m('recurring.filter.heldBy')} <span aria-hidden="true">✕</span>
+				</button>
 			{/if}
 			<HelpTip term="recurring-invoice" />
 		</div>
