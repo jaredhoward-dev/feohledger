@@ -68,16 +68,18 @@ edit — a client-sent total is ignored, so the header can never drift from its
 lines.
 
 That last clause needs the quantize to be true. `quantity` is `Numeric(12, 4)`
-and `unit_price` `Numeric(15, 2)`, so the product can carry 6 dp while both
-`requisition_line_items.total` and `purchase_requisitions.total` are
-`Numeric(15, 2)`. Returning the raw product meant Postgres rounded **each line**
+and `unit_price` was `Numeric(15, 2)` (both totals too; all three are `Money()` /
+`Numeric(18, 3)` since `backend/docs/database.md` § 0183), so the product can
+carry 6 dp, more than either total stores. Returning the raw product meant Postgres rounded **each line**
 on the way in while `recompute_total` summed the **unrounded** values: the
 header was the rounding of a sum and the lines a sum of roundings. Twelve lines
 of `1.5 × 10.01` stored a header of `180.18` against lines summing to `180.24` —
 six cents apart in one response, growing linearly with the line count, and
 carried onto the `PurchaseOrder` that `po_matching` runs its tolerance gate
 against. `requisition_service.line_total` now quantizes to 2 dp
-(`ROUND_HALF_UP`), so the figure summed is the figure stored, at every
+(`ROUND_HALF_UP`) — still 2 dp after 0183, which drops a three-decimal
+currency's fils (`docs/known-issues.md` § A requisition or punch-out line in a
+three-decimal currency loses its fils), so the figure summed is the figure stored, at every
 constructor (`POST`/`PATCH`, punch-out cart conversion, intake conversion).
 `PunchoutCartItem.line_total` uses the same convention so a cart's stored
 `cart_total` agrees with the requisition it converts into. Editing is allowed on **draft only**; a submitted/approved requisition is
@@ -180,8 +182,8 @@ via `X-Entity-ID`; tenant scope via `X-Tenant-Slug` (the per-tenant DB session).
 
 | Method + path | Purpose | Roles |
 |---|---|---|
-| `GET /requisitions` | List (paginated, entity-scoped, `?status=`, `?search=` on requisition number / title / **department** — all three are columns the list renders, and covering fewer than the page's own search box did would be a regression) | admin, ap_manager, ap_clerk, cfo |
-| `GET /requisitions/summary` | Whole-set KPI rollup — `by_status` counts + per-currency value totals (exact decimal strings, never a cross-currency SUM). Shares `_requisition_list_filters` with the list so the page's `periodTotal` / `pendingCount` can't describe only the loaded page. Groups are ordered by currency code, and each page headlines the first one with the rest on a sub-line — so which currency headlines is alphabetical, never largest-total. | admin, ap_manager, ap_clerk, cfo |
+| `GET /requisitions` | List (paginated, entity-scoped, `?status=`, `?search=` on requisition number / title / **department** — all three are columns the list renders, and covering fewer than the page's own search box did would be a regression). `?held_by=<user id>`: exactly the open requisitions holding that person's delete or erasure (`api/held_by.held_by_ids`), workspace-wide whatever entity is selected; 403 without `user.manage` (decisions §820) | admin, ap_manager, ap_clerk, cfo |
+| `GET /requisitions/summary` | Whole-set KPI rollup — `by_status` counts + per-currency value totals (exact decimal strings, never a cross-currency SUM). Shares `_requisition_list_filters` with the list so the page's `periodTotal` / `pendingCount` can't describe only the loaded page. Groups are ordered by currency code, and each page headlines the first one with the rest on a sub-line — so which currency headlines is alphabetical, never largest-total. Takes the list's `?held_by=` through the same builder, so the KPIs describe the narrowed set (decisions §820). | admin, ap_manager, ap_clerk, cfo |
 | `POST /requisitions` | Create with line items (computes `total`). `vendor_id` / `contract_id` / `budget_id` are resolved tenant- **and** entity-scoped (`404` on unknown / out-of-entity) | admin, ap_manager, ap_clerk |
 | `GET /requisitions/{id}` | Detail + line items | admin, ap_manager, ap_clerk, cfo |
 | `PATCH /requisitions/{id}` | Edit (**draft only**; `line_items` fully replaces lines, recomputes total). Links re-resolved against the **requisition's own** entity | admin, ap_manager, ap_clerk |

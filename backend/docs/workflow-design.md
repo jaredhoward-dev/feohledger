@@ -872,6 +872,10 @@ scope**, never org-wide:
   `uq_workflow_definitions_one_default`, turning an ordinary invoice
   create/upload into a 500. Mirrors the default / active / in-flight-instances
   guards `DELETE /api/workflows/{id}` already applies.
+- **A `held_by` list never creates the default.** `GET /api/workflows` creates
+  the org-wide default when an org has none; with `?held_by=<user id>` (the
+  definitions holding one person's removal, decisions §820) an empty result is
+  a read that found nothing, so the auto-create runs only without `held_by`.
 
 At most one `is_default = true` definition may exist per `(organization_id, entity_id)`, enforced by the partial unique index `uq_workflow_definitions_one_default` on `(organization_id, COALESCE(entity_id, '00000000-…-0000'::uuid)) WHERE is_default = true` (the COALESCE sentinel collapses the NULL/shared bucket to a single key, since SQL treats `NULL != NULL`). The index is declared on the model (so fresh `create_all` tenants get it) and installed on existing tenants by migration `0050_workflow_per_entity_default` (which first demotes any pre-existing duplicate defaults, keeping the earliest `created_at` per group). See `../../docs/multi-entity.md`.
 
