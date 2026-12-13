@@ -271,6 +271,7 @@ def test_the_card_list_states_the_same_rule_as_the_endpoint():
 
     base = dict(
         invoice_id=uuid.uuid4(),
+        deleted_invoice_id=None,
         vendor_id=None,
         card_provider="mock",
         amount_limit="10.00",
