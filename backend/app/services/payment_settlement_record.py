@@ -408,8 +408,10 @@ def payment_covered_sql(invoice_currency=None):
     * no figure on record is `covered` (the rail moved money and reported none);
     * otherwise covered iff the figure reaches some currency-compatible
       authorized leg (the invoice-currency target, or the FX source leg when
-      the payment carries one) within `SETTLEMENT_AMOUNT_TOLERANCE`, both sides
-      rounded to cents as `_q` does. Short, or no compatible leg, is not.
+      the payment carries one) within one unit of the currency's grid, both
+      sides rounded to that grid as `_q` does (cents; the fils of a
+      three-decimal currency, decisions §823). Short, or no compatible leg, is
+      not.
 
     `tests/test_payment_coverage_sql_parity.py` runs both over every case; a
     change to `payment_coverage` or `settlement_coverage` changes this too.
@@ -419,6 +421,7 @@ def payment_covered_sql(invoice_currency=None):
     from app.models.virtual_card import VirtualCard
     from app.services.card_issuance import CARD_SPENT_STATUSES
     from app.services.payment_settlement import SETTLEMENT_AMOUNT_TOLERANCE
+    from app.utils.minor_units import THREE_DECIMAL_CURRENCIES
 
     if invoice_currency is None:
         invoice_currency = Invoice.currency
@@ -450,12 +453,33 @@ def payment_covered_sql(invoice_currency=None):
     settled_ccy = case(
         (from_card, picked_card(VirtualCard.currency)), else_=Payment.settled_currency
     )
-    tolerance = SETTLEMENT_AMOUNT_TOLERANCE
+
+    def places(currency):
+        # `minor_units.input_places` in SQL: 3 for a three-decimal code, else 2.
+        return case(
+            (func.upper(func.btrim(currency)).in_(sorted(THREE_DECIMAL_CURRENCIES)), 3),
+            else_=2,
+        )
+
+    def band(currency):
+        # `minor_units.input_step`: one fils, else one cent.
+        return case(
+            (
+                func.upper(func.btrim(currency)).in_(sorted(THREE_DECIMAL_CURRENCIES)),
+                Decimal("0.001"),
+            ),
+            else_=SETTLEMENT_AMOUNT_TOLERANCE,
+        )
 
     def reaches(leg_amount, leg_currency):
+        # `payment_settlement.settlement_coverage`'s `reaches`: the leg on its
+        # own currency's grid, the settled figure and the band on the leg's
+        # currency, falling back to the settled one (decisions §823).
+        ccy = func.coalesce(leg_currency, settled_ccy)
         return and_(
             _same_currency_sql(settled_ccy, leg_currency),
-            func.round(settled, 2) >= func.round(leg_amount, 2) - tolerance,
+            func.round(settled, places(ccy))
+            >= func.round(leg_amount, places(leg_currency)) - band(ccy),
         )
 
     return and_(

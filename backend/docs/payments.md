@@ -1755,6 +1755,11 @@ and `bank_reconciliation.AMOUNT_MATCH_TOLERANCE` use. Three reconcilers
 disagreeing about what "the same amount" means is how a discrepancy hides in
 the gap. `variance` is signed and 2 dp: **positive means the processor moved
 MORE than we authorized**, matching `bank_reconciliation.match_variance`.
+A three-decimal currency (KWD, BHD, OMR, JOD, TND, LYD, IQD) compares on the
+fils instead: both sides round to three places, the band is one fils and
+`variance` is 3 dp, in `verify_settlement`, `settlement_coverage` and the SQL
+twin `payment_covered_sql` alike (decisions §823). Positive Pay and bank
+reconciliation still use one cent for every currency (open follow-up).
 
 **What a discrepancy does, and deliberately does not, do.**
 

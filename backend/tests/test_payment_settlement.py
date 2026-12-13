@@ -522,7 +522,7 @@ def test_unauthorized_currency_is_uncertain_not_covered():
 # A reported figure the column cannot hold
 # ---------------------------------------------------------------------------
 #
-# `payments.settled_amount` is NUMERIC(15, 2) — 13 integer digits. A processor
+# `payments.settled_amount` takes 13 integer digits (SETTLED_AMOUNT_NUMERIC). A processor
 # reporting more used to parse, verify, then raise at the flush and roll the
 # whole webhook transaction back, losing the fraud flag AND the record that the
 # payment completed. Migration 0085 adds the flag that keeps "reported garbage"
@@ -546,14 +546,22 @@ def test_persistable_reports_absence_as_absence_not_as_unstorable():
     assert persistable_settled_amount(None) == (None, False)
 
 
-def test_persistable_bound_matches_the_declared_column_shape():
-    """Drift guard: if `Payment.settled_amount` is ever widened, this constant
-    and the model must move together, or the splitter silently refuses figures
-    the column would now accept."""
+def test_persistable_bound_fits_the_declared_column_shape():
+    """Drift guard: the splitter's bound keeps the column's scale (so a fils
+    amount is stored whole) and never more integer digits than the column
+    holds (so nothing it passes can overflow at the flush). Since migration
+    0183 the column is NUMERIC(18, 3) and the bound keeps the 13 integer digits
+    it always allowed (decisions §823)."""
     from app.models.payment import Payment
 
     col = Payment.__table__.c.settled_amount.type
-    assert (col.precision, col.scale) == SETTLED_AMOUNT_NUMERIC
+    precision, scale = SETTLED_AMOUNT_NUMERIC
+    assert scale == col.scale == 3
+    assert precision - scale == 13 <= col.precision - col.scale
+
+
+def test_persistable_keeps_a_fils_amount_whole():
+    assert persistable_settled_amount(Decimal("1234.567")) == (Decimal("1234.567"), False)
 
 
 def test_coverage_holds_when_the_reported_amount_was_unstorable():
@@ -760,3 +768,68 @@ def test_persistable_never_raises_on_a_value_that_is_not_a_decimal():
     """`fits_numeric` reaches for `.is_finite()` first, so a non-Decimal would
     AttributeError on the money path for a report already known to be garbage."""
     assert persistable_settled_amount("not-a-number") == (None, True)
+
+
+# --------------------------------------------------------------------------- #
+# Three-decimal currencies compare on the fils (decisions §823)
+# --------------------------------------------------------------------------- #
+
+
+def test_a_kwd_settlement_ten_fils_short_is_a_mismatch_not_rounding():
+    """KWD 1.234 settled against 1.244 authorized: on the old cent grid both
+    rounded to within a cent and matched; ten fils is ten minor units."""
+    v = verify_settlement(
+        reported_amount=Decimal("1.234"),
+        reported_currency="KWD",
+        target_amount=Decimal("1.244"),
+        target_currency="KWD",
+    )
+    assert v.outcome == OUTCOME_AMOUNT_MISMATCH
+    assert v.variance == Decimal("-0.010")
+    assert v.settled_amount == Decimal("1.234")
+
+
+def test_a_kwd_settlement_one_fils_off_is_within_the_band():
+    v = verify_settlement(
+        reported_amount=Decimal("1.233"),
+        reported_currency="KWD",
+        target_amount=Decimal("1.234"),
+        target_currency="KWD",
+    )
+    assert v.outcome == OUTCOME_MATCHED
+    assert v.variance == Decimal("-0.001")
+
+
+def test_a_usd_settlement_still_rounds_to_cents():
+    """Two-decimal currencies are exactly as before: a third digit is rounded
+    away and one cent is still the band."""
+    v = verify_settlement(
+        reported_amount=Decimal("499.994"),
+        reported_currency="USD",
+        target_amount=Decimal("500.00"),
+        target_currency="USD",
+    )
+    assert v.outcome == OUTCOME_MATCHED
+    assert v.settled_amount == Decimal("499.99")
+    assert v.variance == Decimal("-0.01")
+
+
+def test_kwd_coverage_holds_a_short_of_two_fils():
+    c = settlement_coverage(
+        settled_amount=Decimal("100.123"),
+        settled_currency="KWD",
+        target_amount=Decimal("100.125"),
+        target_currency="KWD",
+    )
+    assert c.state == COVERAGE_SHORT
+    assert c.shortfall == Decimal("0.002")
+
+
+def test_kwd_coverage_one_fils_short_still_covers():
+    c = settlement_coverage(
+        settled_amount=Decimal("100.124"),
+        settled_currency="KWD",
+        target_amount=Decimal("100.125"),
+        target_currency="KWD",
+    )
+    assert c.completes_invoice is True

@@ -174,7 +174,9 @@ async def _add_priced(mk, org_id, rows, *, entity_id=None, vendor_name="Priced C
 
 def _totals(body: dict) -> list[tuple]:
     """`totals` as `(currency, exact amount, count)`, in the order served."""
-    return [(r["currency"], Decimal(str(r["amount"])), r["count"]) for r in body["totals"]]
+    # The amount is an exact decimal string on the wire (decisions §823).
+    assert all(isinstance(r["amount"], str) for r in body["totals"])
+    return [(r["currency"], Decimal(r["amount"]), r["count"]) for r in body["totals"]]
 
 
 @pytest.mark.asyncio
@@ -268,3 +270,25 @@ async def test_totals_are_scoped_to_the_selected_entity(realdb):
     assert _totals(consolidated) == [("GBP", Decimal("5.00"), 1), ("USD", Decimal("35.00"), 2)]
     assert _totals(scoped) == [("GBP", Decimal("5.00"), 1), ("USD", Decimal("25.00"), 1)]
     assert scoped["total"] == 2
+
+
+@pytest.mark.asyncio
+async def test_totals_keep_a_three_decimal_currencys_fils_and_cents_stay_cents(realdb):
+    """A KWD sum keeps its third decimal as a string; a USD sum is served at
+    two places exactly as before the columns widened (decisions §823)."""
+    mk = realdb.sessionmaker("a")
+    org_id = realdb.info("a").org_id
+    await _add_priced(
+        mk,
+        org_id,
+        [
+            (InvoiceStatus.new, "1.234", "KWD"),
+            (InvoiceStatus.new, "2.000", "KWD"),
+            (InvoiceStatus.new, "10.10", "USD"),
+        ],
+        vendor_name="Fils Co",
+    )
+    async with realdb.client(key="a") as c:
+        body = (await c.get("/api/invoices/counts")).json()
+    served = {r["currency"]: r["amount"] for r in body["totals"]}
+    assert served == {"KWD": "3.234", "USD": "10.10"}

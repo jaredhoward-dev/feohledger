@@ -222,3 +222,4 @@ __all__ = [
     "WorkflowStep",
     "WorkflowSuggestion",
 ]
+from app.models import money_grid as _money_grid  # noqa: E402,F401  (registers the flush hook)

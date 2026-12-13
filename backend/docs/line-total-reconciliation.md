@@ -39,9 +39,10 @@ tax_amount, shipping_amount, discount_amount)` — pure, no DB, returns a bool �
 is **the** definition of "the lines reconcile", and
 `reconcile_line_totals(invoice, line_total)` wraps it to build the mismatch
 payload. A sum reconciles when it matches, within a **one-cent**
-tolerance (`LINE_TOTAL_TOLERANCE`; every money column is `Numeric(15, 2)` so a
-sum of them is exact — the tolerance only absorbs rounding in the derived
-figure), **any** of:
+tolerance (`LINE_TOTAL_TOLERANCE`; every stored amount sits on its currency's
+grid so a sum of them is exact — the tolerance only absorbs rounding in the
+derived figure; a three-decimal currency's band is one fils,
+`line_total_tolerance(currency)`, decisions §823), **any** of:
 
 | Basis | When it applies |
 |-------|-----------------|

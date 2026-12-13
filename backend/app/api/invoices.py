@@ -111,7 +111,7 @@ from app.schemas.invoice import (
     InvoiceUpdate,
     RouteIntercompanyRequest,
 )
-from app.schemas.money import json_money
+from app.schemas.money import json_money, json_money_string
 from app.services import audit_summary
 from app.services.applied_credit_integrity import refuse_edit_stranding_applied_credits
 from app.services.audit_access import build_field_diff
@@ -614,7 +614,7 @@ async def invoice_counts(
         fold[0] += Decimal(str(amount))
         fold[1] += count
     totals = [
-        InvoiceTotalByCurrency(currency=currency, amount=amount, count=n)
+        InvoiceTotalByCurrency(currency=currency, amount=json_money_string(amount), count=n)
         # Coded currencies in order, the unknown-currency group last.
         for currency, (amount, n) in sorted(
             by_currency.items(), key=lambda kv: (kv[0] is None, kv[0] or "")

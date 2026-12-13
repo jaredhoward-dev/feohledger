@@ -47,6 +47,7 @@ from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.models.base import Base, EntityMixin, TimestampMixin
+from app.models.money_grid import Money
 
 
 class CashPlan(Base, EntityMixin, TimestampMixin):
@@ -85,21 +86,21 @@ class CashPlan(Base, EntityMixin, TimestampMixin):
     # ---- resolved defining parameters (the `compute_plan_id` preimage) ----
     granularity: Mapped[str] = mapped_column(String(10), nullable=False)
     horizon_days: Mapped[int] = mapped_column(Integer, nullable=False)
-    min_balance_threshold: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
-    cash_budget: Mapped[Decimal | None] = mapped_column(Numeric(15, 2))
+    min_balance_threshold: Mapped[Decimal | None] = mapped_column(Money())
+    cash_budget: Mapped[Decimal | None] = mapped_column(Money())
     cost_of_capital_pct: Mapped[Decimal] = mapped_column(Numeric(5, 2), nullable=False)
 
     # ---- the projection itself ----
     # The org's reporting currency at plan time. Every money figure on this row
     # — and every actual it is later compared against — is denominated in it.
     currency: Mapped[str] = mapped_column(String(3), nullable=False)
-    opening_balance: Mapped[Decimal] = mapped_column(Numeric(15, 2), nullable=False)
+    opening_balance: Mapped[Decimal] = mapped_column(Money(), nullable=False)
     first_shortfall_period: Mapped[str | None] = mapped_column(String(20))
     total_savings_selected: Mapped[Decimal] = mapped_column(
-        Numeric(15, 2), nullable=False, default=Decimal("0")
+        Money(), nullable=False, default=Decimal("0")
     )
     total_outlay_selected: Mapped[Decimal] = mapped_column(
-        Numeric(15, 2), nullable=False, default=Decimal("0")
+        Money(), nullable=False, default=Decimal("0")
     )
     # Commitments the curve carried at FACE VALUE in a currency we could not
     # convert. Frozen with the plan because it qualifies every figure above it

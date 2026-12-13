@@ -11,9 +11,9 @@ settlement read as an amount mismatch.
 
 :func:`quantize_money` is that rounding. It rounds half-up (what auditors expect)
 to the currency's exponent, capped at :data:`MONEY_COLUMN_SCALE`, the scale every
-money column holds today (`Numeric(15, 2)`): a three-decimal currency is rounded
-to the column's two places here rather than silently by the database on write,
-so the value computed is the value stored.
+tenant money column holds (`Numeric(18, 3)` since migration 0183): a dinar
+amount keeps its three decimals, a dollar amount still rounds to cents, and the
+value computed is the value stored (decisions §823).
 """
 
 from __future__ import annotations
@@ -22,9 +22,10 @@ from decimal import ROUND_HALF_UP, Decimal
 
 from app.utils.currency_code import iso_currency_or_none
 
-#: Decimal places every money column holds (`Numeric(15, 2)`). A currency whose
-#: minor unit is finer than this cannot be represented exactly yet.
-MONEY_COLUMN_SCALE = 2
+#: Decimal places every tenant money column holds (`Numeric(18, 3)`, migration
+#: 0183): the finest minor unit in the table below, so every currency it lists
+#: is stored exactly.
+MONEY_COLUMN_SCALE = 3
 
 #: ISO-4217 currencies whose minor unit is NOT 1/100. Everything absent here
 #: uses the near-universal exponent of 2, so this table only carries the
@@ -90,3 +91,41 @@ def quantize_money(value: Decimal, currency: str | None) -> Decimal:
     behaviour every caller had before this helper existed."""
     step = Decimal(1).scaleb(-money_scale(currency))
     return Decimal(value).quantize(step, rounding=ROUND_HALF_UP)
+
+
+def input_places(currency: str | None) -> int:
+    """Most decimal places an amount entered in ``currency`` may carry.
+
+    Three for a three-decimal currency; two for every other, including an
+    unknown or absent code and the zero-decimal ones. Two is what every money
+    input accepted before the columns widened, so no currency is refused
+    anything it was accepted before, and nothing but a three-decimal currency
+    gains a third place (decisions §823)."""
+    return max(DEFAULT_MINOR_UNIT_EXPONENT, min(exponent_for(currency), MONEY_COLUMN_SCALE))
+
+
+def excess_places(value: Decimal | None, currency: str | None) -> bool:
+    """True when ``value`` carries more decimal places than ``currency`` allows
+    on input (:func:`input_places`). Trailing zeros do not count: ``1.230`` is
+    two places."""
+    if value is None:
+        return False
+    exp = Decimal(value).normalize().as_tuple().exponent
+    if not isinstance(exp, int):
+        return False
+    return -exp > input_places(currency)
+
+
+#: The currencies whose amounts keep a third decimal on input and in the
+#: reconcilers (:func:`input_places` is 3). SQL mirrors of a Python reconciler
+#: branch on membership in this set.
+THREE_DECIMAL_CURRENCIES: frozenset[str] = frozenset(
+    code for code, exp in _MINOR_UNIT_EXPONENTS.items() if exp >= 3
+)
+
+
+def input_step(currency: str | None) -> Decimal:
+    """One unit of the last place :func:`input_places` allows: ``0.001`` for a
+    three-decimal currency, ``0.01`` for every other. The grid a reconciler
+    rounds both sides to, and its one-unit tolerance (decisions §823)."""
+    return Decimal(1).scaleb(-input_places(currency))
