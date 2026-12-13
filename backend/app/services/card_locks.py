@@ -89,7 +89,10 @@ from app.utils.db_locks import LockWaitTimeout, bounded_lock_wait, is_lock_not_a
 
 # A card's `payment_id` moves at most once (unset → the payment a converge
 # links, never re-pointed: `_dispatch_payment_attempt`), and its `invoice_id`
-# never does, so the second pass always finds the ids it locked. The third is
+# only to NULL, with its `payment_id`, when the invoice delete detaches a
+# cancelled card (decisions §810; the delete holds the payment and invoice, so
+# a webhook waiting on them finds both ids NULL on its next pass and locks the
+# card alone). Either way the second pass finds the ids it locked. The third is
 # the margin; past it the caller's transaction fails and is retried whole.
 _MAX_PASSES = 3
 

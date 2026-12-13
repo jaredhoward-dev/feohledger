@@ -9,7 +9,9 @@ import type { MoneyAmount } from '#lib/utils/money.ts';
 /** The fields of a minted card this client reads (`CardResponse`). */
 export interface GeneratedCard {
 	id: string;
-	invoice_id: string;
+	/** `CardResponse.invoice_id`: null only on a cancelled card whose invoice was
+	 * deleted (decisions §810), which a mint never returns. */
+	invoice_id: string | null;
 	vendor_id: string | null;
 	card_provider: string;
 	last_four: string | null;

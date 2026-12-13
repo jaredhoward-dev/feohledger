@@ -769,7 +769,7 @@ float.
 | `card.clearing_refused` | a further clearing on a settled card was not applied (decisions §554) | `last_four`, `reason` (`not_an_increase` \| `provider_single_settlement` \| `no_amount`), `cleared_amount`, `amount_charged`, `currency` |
 | `card.settlement_refused` | a settlement webhook stated no usable figure (absent, zero, unparseable, another currency) — the card and the run leg are left as they were (decisions §557), the card is held as possibly spent and a `card_settlement_refused` flag opens (§562) | `last_four`, `status`, `reason` (`no_amount`), `currency` |
 | `payment.settled_amount_changed` | a further clearing changed a completed run payment's `settled_amount` (decisions §562); entity the payment | `from`, `to` (string Decimals or null), `currency`, `via` (`card.clearing_added`), `virtual_card_id` |
-| `card.settled_after_cancel` | a settlement webhook arrives for a `cancelled` card — the card is left cancelled and a payment-blocking `payment_reconciliation` exception is opened on its invoice (decisions §549) | `last_four`, `status`, `settled_amount` (string Decimal or null), `currency`, `invoice_id` |
+| `card.settled_after_cancel` | a settlement webhook arrives for a `cancelled` card — the card is left cancelled and a payment-blocking `payment_reconciliation` exception is opened on its invoice (decisions §549) | `last_four`, `status`, `settled_amount` (string Decimal or null), `currency`, `invoice_id` (null once the invoice was deleted), `deleted_invoice_id` (§810) |
 | `card.settled` | settlement webhook completes + accrues the rebate | `last_four`, `from`, `to`, `rebate_amount`, `rebate_rate`, `rebate_base` (string Decimals), `rebate_base_source` (`settled` \| `charged` \| `unknown` — which figure the rebate priced off, see § Rebate base), `rebate_created` (bool — `false` if the one-per-card unique index skipped a duplicate) |
 | `card_rebate.confirmed` | `POST /rebates/{id}/confirm` (`pending` → `confirmed`) | `amount` (string Decimal), `from`, `to` |
 | `card_rebate.paid_out` | `POST /rebates/{id}/mark-paid` (`confirmed` → `paid_out`) | `amount` (string Decimal), `from`, `to` |
@@ -979,7 +979,7 @@ takes them in one order: **the payment, then the invoice, then the card**
   booked in between (a run inserts one without the invoice lock) rolls the
   pass's savepoint back and the pass repeats, so the invoice is never held
   while a payment is awaited. The delete's cards come last, as the cascade
-  deletes them after the invoice lock. The webhook's whole wait stays bounded
+  detaches them after the invoice lock. The webhook's whole wait stays bounded
   by `payment_invoice_lock_timeout_ms`, the void's bound, so a slow holder
   makes it answer 503 (step 5 below) and the processor redelivers; the
   invoice paths wait unbounded, as their invoice lock always did. If a new
@@ -988,8 +988,8 @@ takes them in one order: **the payment, then the invoice, then the card**
   `payment_lock_contended` (nothing written; send it again). The
   delete only reaches a card with no live claim (a live payment or card
   refuses it), so the event at stake is a late clearing on a cancelled card;
-  once the delete commits, its redelivery finds no card and is dropped like
-  any unknown token (a follow-up).
+  once the delete commits, the card is still there, detached (decisions
+  §810, below), and the webhook locks it alone (no payment, no invoice).
 
 Pinned by `tests/test_card_lock_order.py`: real concurrent sessions run the
 webhook's locks against the void's own lock helpers in both orders and through
@@ -1418,6 +1418,24 @@ it belonged to is void). In the webhook's transaction the handler writes
 so no further run pays the invoice until a person reconciles the card. The
 invoice row is read, not locked (the card row is held, and the void takes the
 invoice first).
+
+**A cancelled card outlives its deleted invoice (decisions §810).** Only a
+cancelled card reaches the invoice delete (a live one refuses it, §577), and a
+force post can still clear it. The delete used to delete the card, so that
+clearing found no card and got the unknown-token 204: money moved and nothing
+recorded it. The cascade now detaches the card instead, the PEPPOL detach shape
+(§586): `invoice_id` and `payment_id` (its payment is deleted) become NULL, and
+`deleted_invoice_id` / `invoice_deleted_by_id` / `invoice_deleted_at` say which
+invoice, who and when (migration 0182; `ck_virtual_cards_detached_cancelled`
+lets only a cancelled card lose its invoice). Its reveal token is deleted; its
+rebate, corporate-card match and transaction memory stay on it. A clearing on
+the detached card writes `card.settled_after_cancel` (`invoice_id` null,
+`deleted_invoice_id` set) and opens a `payment_reconciliation` exception with
+**no invoice** (`exceptions.invoice_id` NULL), carrying `virtual_card_id` and
+`deleted_invoice_id` in `erp_report`, deduped by kind and card. It blocks no
+run, as there is no invoice left to pay; it is the record a person reconciles.
+`GET /api/cards` returns such a card with `invoice_id: null` and its
+`deleted_invoice_id`.
 
 **Provider event names** (checked 2026-11-25):
 

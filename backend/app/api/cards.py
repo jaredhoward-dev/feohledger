@@ -22,6 +22,7 @@ from app.api.pagination import PaginationParams, pagination_params
 from app.api.permissions import PERM_PAYMENT_EXECUTE, PERM_PAYMENT_VOID
 from app.api.refusals import coded_refusal
 from app.config import settings
+from app.models.exception import Exception as ExceptionModel
 from app.models.invoice import Invoice
 from app.models.organization import Organization
 from app.models.payment import Payment
@@ -594,7 +595,8 @@ def _card_response(
 ) -> CardResponse:
     return CardResponse(
         id=str(card.id),
-        invoice_id=str(card.invoice_id),
+        invoice_id=str(card.invoice_id) if card.invoice_id else None,
+        deleted_invoice_id=str(card.deleted_invoice_id) if card.deleted_invoice_id else None,
         vendor_id=str(card.vendor_id) if card.vendor_id else None,
         card_provider=card.card_provider,
         last_four=card.last_four,
@@ -1570,7 +1572,10 @@ async def _record_settlement_after_cancel(
             "status": card.status,
             "settled_amount": amount_text,
             "currency": card.currency,
-            "invoice_id": str(card.invoice_id),
+            "invoice_id": str(card.invoice_id) if card.invoice_id else None,
+            "deleted_invoice_id": (
+                str(card.deleted_invoice_id) if card.deleted_invoice_id else None
+            ),
         },
     )
     await _open_card_reconciliation_flag(
@@ -1621,6 +1626,9 @@ async def _open_card_reconciliation_flag(
     # card (`services/card_locks`, decisions §800), so this read is of a row
     # this transaction holds and the flag's insert cannot race another writer
     # of the invoice. The flag's dedupe is by kind.
+    if card.invoice_id is None:
+        await _open_detached_card_flag(db, card, kind, erp_report=erp_report)
+        return
     invoice = await db.get(Invoice, card.invoice_id)
     if invoice is None:
         return
@@ -1633,6 +1641,60 @@ async def _open_card_reconciliation_flag(
         # PII-free machine detail, in the column the reconciliation rows use for
         # it; the kind is what the dedupe reads.
         erp_report={"kind": kind, "virtual_card_id": str(card.id), **erp_report},
+    )
+
+
+async def _open_detached_card_flag(
+    db: AsyncSession, card: VirtualCard, kind: str, *, erp_report: dict
+) -> None:
+    """The reconciliation flag for a card whose invoice was deleted (§810).
+
+    The delete keeps a cancelled card, detached (``invoice_id`` NULL, the
+    deleted invoice's id stamped on the card), so a late force post still
+    reaches a person: the flag opens with no invoice and carries the card and
+    the deleted invoice in ``erp_report``. It blocks no run (there is no
+    invoice left to pay); it is the record that money moved. Deduped by kind
+    AND card, the invoice-less form of the §535 rule; the card row this
+    transaction holds locked serialises two deliveries of one clearing.
+    """
+    from app.services.erp_status_sync import PAYMENT_RECONCILIATION_EXCEPTION_TYPE
+    from app.services.exception_service import create_exception
+    from app.services.invoice_warning_catalog import exception_finding
+
+    card_id = str(card.id)
+    live = await db.execute(
+        select(func.count()).where(
+            ExceptionModel.invoice_id.is_(None),
+            ExceptionModel.exception_type == PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+            ExceptionModel.status.in_(("open", "escalated")),
+            ExceptionModel.erp_report["kind"].astext == kind,
+            ExceptionModel.erp_report["virtual_card_id"].astext == card_id,
+        )
+    )
+    if (live.scalar() or 0) > 0:
+        return
+    finding = exception_finding(kind, lastFour=card.last_four or "????")
+    await create_exception(
+        db,
+        exception_type=PAYMENT_RECONCILIATION_EXCEPTION_TYPE,
+        severity="error",
+        description=finding["message"],
+        description_code=finding.get("code"),
+        description_params=finding.get("params"),
+        status="open",
+        organization_id=card.organization_id,
+        invoice_id=None,
+        entity_id=card.entity_id,
+        # Raised from what the card processor reported, not by a person.
+        raised_by_user_id=None,
+        erp_report={
+            "kind": kind,
+            "virtual_card_id": card_id,
+            "deleted_invoice_id": (
+                str(card.deleted_invoice_id) if card.deleted_invoice_id else None
+            ),
+            **erp_report,
+        },
     )
 
 
