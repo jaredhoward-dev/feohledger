@@ -1884,19 +1884,17 @@ the runbook, no acceptance record on signup).
       `positive_pay_files.total_amount`, `vendor_statement_*`) and the one-cent
       tolerances of bank reconciliation and Positive Pay; request schemas other
       than the invoice body still at `decimal_places=2` (payments, credit memos,
-      expenses, line items, POs, contracts, approve-with-corrections);
-      `approval_signature._canonical_amount` quantizes to 0.01, so the signature
-      cannot tell two fils amounts in the same cent apart (changing it needs a
-      versioned canonical form so existing signatures still verify); and the
+      expenses, line items, POs, contracts, approve-with-corrections); and the
       fixed-cent quantizers in analytics, budgets, requisitions / punch-out,
-      the exception-agent resolvers, e-invoice country formats and the ERP
-      payloads. The flush hook leaves `payments.amount`, line items with no
-      loaded parent, `payment_runs.total_amount` and `card_rebates` at three
-      places unrounded. **Durable fix:** widen the `(18, 2)` columns to
-      `(21, 3)`, apply `minor_units.input_places` to every money input, version
-      the signature's canonical amount, and route the remaining quantizers
-      through `quantize_money`. **Trigger:** the first tenant or vendor
-      invoicing in a three-decimal currency, or a Gulf-state payment rail.
+      the exception-agent resolvers, the fixed-currency e-invoice country
+      formats (FatturaPA, DIAN) and the ERP payloads. The flush hook still
+      leaves a line item or payment whose parent is not in the session,
+      `payment_runs.total_amount` and `card_rebates` at three places
+      unrounded. **Durable fix:** widen the `(18, 2)` columns to `(21, 3)`,
+      apply `minor_units.input_places` to every money input, and route the
+      remaining quantizers through `quantize_money`. **Trigger:** the first
+      tenant or vendor invoicing in a three-decimal currency, or a Gulf-state
+      payment rail.
 - [ ] **(c) The card webhook still scans every tenant for a well-formed
       forgery.** §619's shape gate stops deliveries that could never verify,
       but a well-formed forged Lithic delivery, or any Nium delivery carrying a
