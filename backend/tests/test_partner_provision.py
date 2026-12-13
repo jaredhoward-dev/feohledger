@@ -684,3 +684,82 @@ async def test_a_provisioned_child_records_its_creator_and_is_told(realdb, monke
             await engine.dispose()
     finally:
         await _drop_provisioned(realdb, slug)
+
+
+@pytest.mark.asyncio
+async def test_a_staffer_erased_mid_provisioning_is_told_to_sign_in_and_nothing_is_created(
+    realdb, monkeypatch
+):
+    """For a client whose address already has an account, the provisioning
+    staffer becomes the child's interim owner (decisions §703). Their own
+    account erased after the request was authenticated and before the
+    membership is written: ``provision_tenant`` refuses it under the account
+    lock (``AccountUnavailable``, decisions §737), the route answers 401, and
+    no workspace, database or membership is left behind."""
+    from sqlalchemy import update
+
+    from app.api import partner as partner_api
+    from app.models.membership import Membership
+
+    staffer = realdb.info("a").users["admin"]
+    async with realdb.control_sessionmaker()() as s:
+        before = (await s.get(User, staffer)).email
+    real_provision = partner_api.provision_tenant
+    seen: list[uuid.UUID | None] = []
+
+    async def erased_first(**kwargs):
+        seen.append(kwargs.get("existing_user_id"))
+        # The staffer's account is erased in another request, now.
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(User)
+                .where(User.id == staffer)
+                .values(email=f"erased+{staffer}@redacted.invalid", is_active=False)
+            )
+            await s.commit()
+        return await real_provision(**kwargs)
+
+    monkeypatch.setattr(partner_api, "provision_tenant", erased_first)
+    slug = _unique_slug()
+    try:
+        async with realdb.client(key="a", role="admin") as c:
+            resp = await c.post(
+                "/api/partner/children/provision",
+                json={
+                    "name": "Client Co",
+                    "slug": slug,
+                    "owner_email": realdb.email("b", "admin"),
+                    "owner_name": "Client Owner",
+                },
+            )
+        assert seen == [staffer], "the interim-owner path was not taken"
+        assert resp.status_code == 401, resp.text
+        assert await _parent_of(realdb, slug) is None
+        async with realdb.control_sessionmaker()() as s:
+            assert (
+                await s.execute(select(Organization).where(Organization.slug == slug))
+            ).scalar_one_or_none() is None
+            assert (
+                await s.execute(
+                    select(Membership.organization_id).where(Membership.user_id == staffer)
+                )
+            ).scalars().all() == [realdb.info("a").org_id]
+        conn = await asyncpg.connect(**_parse_maintenance_dsn())
+        try:
+            assert (
+                await conn.fetchval(
+                    "SELECT 1 FROM pg_database WHERE datname = $1",
+                    f"{settings.tenant_db_prefix}{slug}",
+                )
+                is None
+            )
+        finally:
+            await conn.close()
+        assert await _cap_state(realdb) == (None, 0)
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                update(User).where(User.id == staffer).values(email=before, is_active=True)
+            )
+            await s.commit()
+        await _drop_provisioned(realdb, slug)

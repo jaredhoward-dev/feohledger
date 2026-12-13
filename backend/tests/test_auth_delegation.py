@@ -34,13 +34,14 @@ Driven directly against the handlers with a real control session.
 
 from __future__ import annotations
 
+import asyncio
 import uuid
 from datetime import UTC, datetime, timedelta
 
 import pytest
 import pytest_asyncio
 from fastapi import HTTPException
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app.api.delegation import (
     SetDelegateRequest,
@@ -341,3 +342,130 @@ async def test_reading_and_clearing_your_own_delegation_stay_open(realdb):
     async with realdb.client(key="a", role="ap_clerk") as c:
         assert (await c.get("/api/auth/delegation")).status_code == 200
         assert (await c.delete("/api/auth/delegation")).status_code == 204
+
+
+# ---------------------------------------------------------------------------
+# Two sessions racing the per-workspace advisory lock (decisions §727)
+# ---------------------------------------------------------------------------
+
+
+async def _until_a_writer_waits_on_the_delegations_lock(mk, organization_id) -> None:
+    """Return once a backend is queued on THIS workspace's delegations lock
+    without being granted it: the second writer is parked on the first's.
+    Matched by key, so another test's advisory lock cannot satisfy it."""
+    from sqlalchemy import text
+
+    query = text(
+        "SELECT count(*) FROM pg_locks WHERE locktype = 'advisory' AND NOT granted "
+        "AND objsubid = 1 "
+        "AND ((classid::bigint << 32) | objid::bigint) = hashtextextended(:key, 0)"
+    )
+
+    async def waiting() -> bool:
+        async with mk() as s:
+            key = f"delegations:{organization_id}"
+            return bool((await s.execute(query, {"key": key})).scalar_one())
+
+    async def poll() -> None:
+        while not await waiting():
+            await asyncio.sleep(0.02)
+
+    await asyncio.wait_for(poll(), timeout=30)
+
+
+async def test_a_delegate_ended_while_the_delegation_is_written_is_refused(
+    delegation_users, realdb
+):
+    """The workspace ends D's membership and clears what names D, holding the
+    lock; a delegation to D written at the same moment waits for it, then
+    re-reads D's membership and is refused. No pointer survives on a row that
+    names an ended member."""
+    from app.models.membership import Membership
+    from app.services.delegation import clear_delegations_naming_stmt, lock_workspace_delegations
+
+    mk, make, _ = delegation_users
+    caller = await make()
+    delegate = await make()
+    org_id = realdb.info("a").org_id
+
+    async def write_delegation():
+        async with mk() as s:
+            await set_delegation(
+                SetDelegateRequest(delegate_to_id=str(delegate.id), until=_future()),
+                s,
+                await _as_member(s, caller),
+            )
+            await s.commit()
+
+    async with mk() as ender:
+        await lock_workspace_delegations(ender, org_id)
+        await ender.execute(
+            update(Membership)
+            .where(Membership.id == delegate.membership.id)
+            .values(is_active=False)
+        )
+        # Nobody names D yet: a row lock could not have stopped the writer.
+        assert (await ender.execute(clear_delegations_naming_stmt(org_id, delegate.id))).all() == []
+        writer = asyncio.create_task(write_delegation())
+        await _until_a_writer_waits_on_the_delegations_lock(mk, org_id)
+        assert not writer.done()
+        await ender.commit()
+
+    with pytest.raises(HTTPException) as exc:
+        await writer
+    assert exc.value.status_code == 404
+    assert exc.value.detail["code"] == "delegation_delegate_not_found"
+    async with mk() as s:
+        stored = await _stored(s, caller)
+        assert (stored.delegate_to_id, stored.delegate_until) == (None, None)
+
+
+async def test_a_membership_ending_after_a_delegation_is_written_clears_it(
+    delegation_users, realdb, monkeypatch
+):
+    """The other order: the delegation holds the lock first; the ending waits
+    for its commit, so the clear runs on a snapshot that sees the pointer.
+    The handler commits itself, so the ending is started from inside it,
+    once the lock is held and before the write commits."""
+    from app.api import delegation as delegation_api
+    from app.services.delegation import clear_delegations_naming_stmt, lock_workspace_delegations
+
+    mk, make, _ = delegation_users
+    caller = await make()
+    delegate = await make()
+    org_id = realdb.info("a").org_id
+
+    async def end_and_clear() -> list:
+        async with mk() as ender:
+            await lock_workspace_delegations(ender, org_id)
+            cleared = (
+                (await ender.execute(clear_delegations_naming_stmt(org_id, delegate.id)))
+                .scalars()
+                .all()
+            )
+            await ender.commit()
+            return cleared
+
+    real_lock_own = delegation_api.lock_own_membership
+    started: list[asyncio.Task] = []
+
+    async def lock_own_then_start_the_ending(db, user):
+        membership = await real_lock_own(db, user)
+        # The delegations lock is held by this request: the ending queues on it.
+        started.append(asyncio.create_task(end_and_clear()))
+        await _until_a_writer_waits_on_the_delegations_lock(mk, org_id)
+        assert not started[0].done()
+        return membership
+
+    monkeypatch.setattr(delegation_api, "lock_own_membership", lock_own_then_start_the_ending)
+    async with mk() as s:
+        await set_delegation(
+            SetDelegateRequest(delegate_to_id=str(delegate.id), until=_future()),
+            s,
+            await _as_member(s, caller),
+        )
+
+    assert await started[0] == [caller.id]
+    async with mk() as s:
+        stored = await _stored(s, caller)
+        assert (stored.delegate_to_id, stored.delegate_until) == (None, None)

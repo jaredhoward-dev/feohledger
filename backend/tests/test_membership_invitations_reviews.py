@@ -68,7 +68,7 @@ async def _child_login(realdb, user_key_role="ap_clerk"):
 # --- Partner offboarding (admin B1, money-path 2, fraudster M2) -------------
 
 
-@pytest.mark.parametrize("how", ["delete", "deactivate", "bulk", "scim"])
+@pytest.mark.parametrize("how", ["delete", "deactivate", "bulk", "scim", "erase"])
 async def test_removing_a_staffer_from_the_partner_ends_their_client_access(
     realdb, monkeypatch, links, session_redis, cleanup, how
 ):
@@ -99,6 +99,16 @@ async def test_removing_a_staffer_from_the_partner_ends_their_client_access(
                 if how == "delete":
                     r = await c.delete(f"/api/admin/users/{staffer}")
                     assert r.status_code == 204, r.text
+                elif how == "erase":
+                    # The partner's data-subject erasure of its staffer: the
+                    # account is the child's too, so this erases the partner's
+                    # membership, and ends what it brought them into.
+                    r = await c.post(
+                        "/api/privacy/erasure",
+                        json={"subject_type": "user", "identifier": str(staffer), "confirm": True},
+                    )
+                    assert r.status_code == 200, r.text
+                    assert await _membership(realdb, staffer, a.org_id) is None
                 elif how == "bulk":
                     r = await c.post(
                         "/api/admin/users/bulk-delete", json={"user_ids": [str(staffer)]}
@@ -115,7 +125,7 @@ async def test_removing_a_staffer_from_the_partner_ends_their_client_access(
             assert (await s.get(ApiKey, key.id)).revoked_at is not None
             await s.delete(await s.get(ApiKey, key.id))
             await s.commit()
-    if how in ("delete", "bulk"):
+    if how in ("delete", "bulk", "erase"):
         # The harness clerk's home membership comes back with the cleanup.
         pass
 

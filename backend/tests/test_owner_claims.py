@@ -781,3 +781,82 @@ async def test_a_withdrawal_holds_back_the_same_claimants_next_claim(realdb, mon
     # Past the cooldown, the first claimant may claim again.
     await _age_cancels(realdb, a.org_id, svc.CANCEL_COOLDOWN)
     assert (await _start(realdb)).status_code == 201
+
+
+@pytest.mark.usefixtures("claims")
+async def test_a_claim_whose_claimant_and_a_cosigner_have_left_names_neither(realdb):
+    """``claim_view`` names members of THIS workspace only (decisions §734).
+    A claimant whose membership here is gone since (their account still a
+    member of another workspace) is shown with no name and no address, and a
+    co-signer who left is not listed; one still here is."""
+    from datetime import UTC, datetime
+
+    from app.models.owner_claim import OwnerClaimCosignature
+    from app.models.user import User
+    from tests.members import add_member
+
+    a, b = realdb.info("a"), realdb.info("b")
+    gone_ids = [uuid.uuid4(), uuid.uuid4()]
+    async with realdb.control_sessionmaker()() as s:
+        for uid, name in zip(gone_ids, ("Departed Claimant", "Departed Cosigner"), strict=True):
+            user = User(
+                id=uid,
+                email=f"departed-{uid}@example.test",
+                full_name=name,
+                hashed_password=None,
+                organization_id=b.org_id,
+                is_active=True,
+                must_change_password=False,
+            )
+            s.add(user)
+            await s.flush()
+            # A member of b only: whatever they were in a has ended.
+            await add_member(s, user, organization_id=b.org_id)
+        present = a.users["ap_manager"]
+        present_mid = (
+            await s.execute(
+                select(Membership.id).where(
+                    Membership.user_id == present, Membership.organization_id == a.org_id
+                )
+            )
+        ).scalar_one()
+        now = datetime.now(UTC)
+        claim = OwnerClaim(
+            organization_id=a.org_id,
+            claimant_membership_id=uuid.uuid4(),
+            claimant_user_id=gone_ids[0],
+            completes_at=now + timedelta(days=7),
+        )
+        s.add(claim)
+        await s.flush()
+        for uid, mid, at in (
+            (gone_ids[1], uuid.uuid4(), now - timedelta(minutes=2)),
+            (present, present_mid, now - timedelta(minutes=1)),
+        ):
+            s.add(
+                OwnerClaimCosignature(
+                    claim_id=claim.id,
+                    organization_id=a.org_id,
+                    user_id=uid,
+                    membership_id=mid,
+                    signed_at=at,
+                )
+            )
+        await s.commit()
+    try:
+        async with realdb.control_sessionmaker()() as s:
+            view = await svc.claim_view(s, a.org_id)
+            present_name = (await s.get(User, present)).full_name
+        assert view is not None and view.claimant_user_id == gone_ids[0]
+        assert (view.claimant_name, view.claimant_email) == ("", "")
+        assert [(c.user_id, c.name) for c in view.cosigners] == [(present, present_name)]
+        assert "Departed" not in repr(view) and "departed-" not in repr(view)
+    finally:
+        async with realdb.control_sessionmaker()() as s:
+            await s.execute(
+                delete(OwnerClaimCosignature).where(
+                    OwnerClaimCosignature.organization_id == a.org_id
+                )
+            )
+            await s.execute(delete(User).where(User.id.in_(gone_ids)))
+            await s.commit()
