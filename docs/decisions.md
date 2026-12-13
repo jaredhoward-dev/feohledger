@@ -43528,6 +43528,8 @@ Migration 0182 adds the CHECK `NOT VALID` then validates it, and declares `ban-d
 
 **Why not detach the open exceptions instead of refusing.** The card is kept because a later event must find it; an open exception is not waiting for an event, it is waiting for a person, and it is read through its invoice everywhere it matters: the payment gate, the segregation sets (`implicated_actors`, the approvers on a `po_mismatch` / `quality_hold`), the queue's invoice link and the ERP export gate. Detaching it would make every one of those read an invoice-less row for a case they were never built for, and would let the delete be the act that strips a flag of the very segregation it carried. Refusing is bounded: the flag is cleared by someone allowed to clear it, and the delete then goes through.
 
+**What segregation sees on the invoice-less flag.** Its raiser, the deleter, is the only actor `segregation_refusal` can refuse: with no invoice, the deleted invoice's uploader and `segregation_actor_ids` are no longer read. Accepted because the flag blocks no payment run (there is no invoice left to pay), so clearing it releases no money.
+
 ## 811. A workspace has one name: `settings.company.name` is neither read nor stored (follow-up from §809)
 
 **Decided** on the follow-up "`settings.company.name` is a second, unchecked workspace name" · `backend/app/services/email_text.py`, `backend/app/api/organization.py`, `backend/app/api/vendors.py`, `backend/app/api/portal.py`, `backend/app/api/invoices.py`, `backend/app/api/tax.py`, `backend/app/api/positive_pay.py`, `backend/tests/test_workspace_names.py`, `backend/tests/test_email_text.py`, `backend/docs/notifications.md`, `backend/docs/positive-pay.md`, `backend/docs/e-invoicing.md`, `docs/self-service-signup.md`
@@ -43708,6 +43710,69 @@ job mid-call keeps the other writer's status and gains the audit row) and
 `backend/tests/test_erp_lambda.py` (the messageId token for a token-less
 body, the same on a redelivery; the credentials failure handed the message's
 owner).
+
+**Amended again in review: the ownership check sees the committed row, not
+this job's memory of it.** The backstop above ran after `_call_erp` had set,
+in memory, the bill on the invoice (`erp_document_id`, `erp_document_url`)
+and the new `state_data`, which is built from the state read before the call
+and so still carries this job's own `erp_push_owner`. The check's locking
+`SELECT` autoflushed those writes first. So the claim check always passed (it
+read back the owner the flush had just written over the other job's), and when
+the status check did fail, the lost-claim path committed the stale state:
+after the sweep failed an interrupted push with the outcome unknown, the job's
+flush wrote it back as known and dropped the attempt dates and orphan keys, a
+retry then read the ERP listing as current, and the bill was posted twice
+(§405). An invoice deleted meanwhile made that flush match no row and raise
+`StaleDataError` before anything recorded the bill; and a flush of the
+instance alone locked `workflow_instances` before `invoices`, the reverse of
+§581. Now:
+
+- `send_to_erp_internal` holds `_call_erp`'s writes back: it keeps the bill
+  pair and the new state aside, expires those attributes (which discards the
+  unflushed writes), and runs `_still_own_push` with autoflush off, locking
+  the invoice row and then re-reading the instance. Only when the push is
+  still its own does it put the held writes back and confirm. `_call_erp`
+  reports the bill it got (`_PostOutcome`: id, number, fingerprint) for the
+  other branch.
+- On a lost claim, `_record_post_after_lost_claim` re-reads the committed
+  state and merges in only what describes the bill: `ORPHAN_DOCUMENT_ID_KEY`,
+  the number, `ORPHAN_DOCUMENT_OWN_KEY = True` and the fingerprint. The
+  outcome-unknown flag stays as committed (set only when the adapter named no
+  bill, which would leave nothing saying one may exist). The invoice reads as
+  possibly posted, and the next attempt adopts that bill instead of posting
+  another. The invoice row's own bill pair is not written.
+- **The bill is put in front of a person.** The same path opens a
+  payment-blocking `payment_reconciliation` exception on the invoice naming
+  the ERP reference, through `exception_service.create_exception`, with no
+  raiser: a race between workers is no person's act, and the push's actor
+  approved the invoice, which is not what the flag asks about
+  (`tests/test_exception_raiser_stamping.py` lists `services/erp.py` with that
+  reason). It is skipped when the committed state already names this very
+  bill as the invoice's (the other writer confirmed the same bill). Chosen
+  over attaching the bill to the invoice's failure refusal because the
+  exception blocks a payment run until someone has looked in the ERP, and a
+  refusal only explains the next retry; the orphan keys already make that
+  retry adopt the bill.
+- **An invoice deleted meanwhile** is not touched: the job writes the
+  `invoice.erp_posted_after_lost_claim` audit row with `invoice_deleted: true`
+  and the error log naming the reference, and nothing else.
+- **A `failed` invoice whose push may have posted is no longer deletable.**
+  `_delete_refusals` refused only unfinished ERP reversals, so the cascade
+  could delete the one record of a bill the ERP may hold. It now refuses, after
+  a pending reversal, any invoice whose state `services.erp.possibly_posted`
+  reads as possibly posted (outcome unknown, an unconfirmed ERP job, orphan
+  keys, or an `erp_reference`): 409 `invoice_delete_erp_possibly_posted`,
+  skipped by bulk delete, localized on the web in all six locales. Retrying
+  the push (which adopts that bill) or voiding it in the ERP is the way out;
+  the ERP bill void already clears these keys.
+
+Pinned by `backend/tests/test_erp_auto_send_sweep.py`: a claim taken while the
+invoice stays at `sending_to_erp` survives and no confirmation is written; a
+lost claim after a failure keeps `erp_outcome_unknown` true and the refusal
+code and names the bill as the invoice's own orphan, with the exception open;
+an invoice deleted under a gated adapter leaves the audit row and the log.
+`backend/tests/test_invoice_delete_cascade.py` pins the delete refusal at both
+doors.
 
 ## 813. The ERP payment re-attempt reads the bill before its locks; `/retry-failed` decides its skips under run, payment and invoice locks (closes two §803 follow-ups)
 
