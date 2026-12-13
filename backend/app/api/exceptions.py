@@ -17,7 +17,7 @@ from app.api.deps import (
     require_permission,
     require_roles,
 )
-from app.api.held_by import held_by_ids
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.pagination import (
     MAX_SELECT_ALL_IDS,
     MatchingIdsResponse,
@@ -511,6 +511,8 @@ async def list_exceptions(
 ):
     # Resolved before any query runs, so an unknown `sort=` is a 422 naming the
     # accepted keys rather than a parameter silently ignored.
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     order_by = resolve_order_by(
         sort,
         EXCEPTION_SORTABLE_COLUMNS,
@@ -593,6 +595,8 @@ async def list_exception_ids(
     `GET /exceptions` — `search` included — so the two describe the same set.
     Takes no `sort`: the selection is a set, and its order cannot change which
     rows a bulk action touches."""
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     query = apply_entity_scope(select(APException.id), APException, entity_id)
     query = _exception_list_filters(
         query,
@@ -666,6 +670,8 @@ async def exception_summary(
     severity, assignee, search; not status) and is never more than
     `open + escalated`.
     """
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     filters = {
         "status_filter": status_filter,
         "exception_type": exception_type,

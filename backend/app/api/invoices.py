@@ -27,7 +27,7 @@ from app.api.deps import (
     require_roles,
 )
 from app.api.file_proxy import serve_owned_file
-from app.api.held_by import held_by_ids
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.invoice_entry import (
     ENTRY_BULK_STATUS_SOURCES,
     ENTRY_BULK_STATUS_TARGETS,
@@ -435,6 +435,8 @@ async def list_invoices(
     serves, batched over the page) — so an approvals queue offers its swipe
     actions from one request instead of one verdict read per row. Opt-in: the
     plain list never runs the approval gates."""
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     includes = {part.strip() for part in (include or "").split(",") if part.strip()}
     unknown = includes - _LIST_INCLUDES
     if unknown:
@@ -570,6 +572,8 @@ async def invoice_counts(
     `count` adds up to `total`. `?awaiting_my_decision=true` therefore answers
     both "how many invoices await my decision" and "what are they worth".
     """
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     only_ids = _narrowed(
         await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id),
         await _held_by_ids(held_by, user, org),
@@ -669,6 +673,8 @@ async def list_invoice_ids(
     the same set) plus `exclude_status`, used by the frontend to drop the
     system-managed statuses a row's checkbox is already disabled for.
     """
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     only_ids = _narrowed(
         await _awaiting_ids(awaiting_my_decision, db, user, org, entity_id),
         await _held_by_ids(held_by, user, org),

@@ -27,7 +27,7 @@ from app.api.deps import (
     require_permission,
     require_roles,
 )
-from app.api.held_by import held_by_ids
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.money_filters import snap_lower_bound, snap_upper_bound
 from app.api.pagination import (
     DEFAULT_PAGE_SIZE,
@@ -4299,6 +4299,8 @@ async def list_payment_runs(
     entity_id: uuid.UUID | None = Depends(get_entity_id),
     org: Organization = Depends(get_tenant),
 ):
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     query = apply_entity_scope(select(PaymentRun), PaymentRun, entity_id)
 
     if status_filter:

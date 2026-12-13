@@ -30,7 +30,7 @@ from app.api.deps import (
     get_org_id,
     require_roles,
 )
-from app.api.held_by import held_by_ids
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.pagination import MAX_PAGE
 from app.api.refusals import coded_refusal
 from app.models.invoice import Invoice
@@ -231,6 +231,8 @@ async def list_templates(
     user: User = Depends(require_roles(*_READ_ROLES)),
     entity_id: uuid.UUID | None = Depends(get_entity_id),
 ):
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     held = await held_by_ids(held_by, KIND_RECURRING_TEMPLATES, user, org)
     query = _recurring_list_filters(
         apply_entity_scope(select(RecurringInvoiceTemplate), RecurringInvoiceTemplate, entity_id),
@@ -286,6 +288,8 @@ async def template_summary(
     template. Rounding first would drop up to half a cent per row: three
     100.00 annual templates are 25.00 a month, not 3 x 8.33 = 24.99.
     """
+    # The refusal counted the whole workspace (decisions §819).
+    entity_id = held_by_entity_scope(held_by, entity_id)
     tmpl = RecurringInvoiceTemplate
     held = await held_by_ids(held_by, KIND_RECURRING_TEMPLATES, user, org)
 

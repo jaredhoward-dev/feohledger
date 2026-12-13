@@ -593,3 +593,8 @@ field, with which currency each figure is in: `backend/docs/analytics.md`
 `X-Entity-ID`** — it reports every entity at once — and reuses the same scoped
 helpers as `/analytics/cfo`. The `/cfo` dashboard renders it as a "By entity"
 breakdown table (hidden for single-entity tenants).
+
+A list opened with `?held_by=<user id>` (the "show these" link of a refused
+removal, `docs/decisions.md` §819) ignores `X-Entity-ID` for the same reason:
+the refusal counted the whole workspace, so the list shows every record it
+counted.

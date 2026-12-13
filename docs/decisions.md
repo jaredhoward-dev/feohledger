@@ -44319,9 +44319,13 @@ of "names the person" that could drift from it.
 
 Each narrows through the list's own filter builder, so the table, its
 chips or summary and "select all" describe one set, and it composes with the
-other filters. The count is workspace-wide; a list opened with one entity
-selected shows that entity's share, as every list does, and the
-consolidated view shows all.
+other filters. The count is workspace-wide, so the `held_by` view is too:
+it ignores the selected entity (`X-Entity-ID`), as the by-entity report
+does (`docs/multi-entity.md`), and lists every record counted whichever
+entity the switcher shows (`api/held_by.held_by_entity_scope`, applied by
+every route that takes `held_by`). Showing one entity's share would list
+fewer records than the refusal named, and the entity is a view, not an
+access boundary; the filter is `user.manage`-only.
 
 - **Only `user.manage`** (`api/held_by.py`, the one place the rule is
   written). Who a record rests on is the removal's question, not the
@@ -44363,7 +44367,9 @@ Tests: `backend/tests/test_erasure_open_records.py` (invoices; and
 exceptions and payment runs, one parametrized case each: the list, the
 select-all set and the summary are exactly the counted records, a closed
 one, another person's and another workspace's are not; 403 without
-`user.manage`), `backend/tests/test_standing_reference_holds.py` (recurring
+`user.manage`; a person of another workspace lists nothing; a sibling entity
+selected still lists every record counted),
+`backend/tests/test_standing_reference_holds.py` (recurring
 templates: an ended one and another author's are not listed),
 `frontend/src/lib/api/codedRefusals.test.ts` (the link per kind, all six
 locales).

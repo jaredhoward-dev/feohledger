@@ -540,6 +540,113 @@ async def test_each_listable_kind_lists_exactly_the_records_its_count_counted(
             assert answer.status_code == 403, (route, answer.text)
 
 
+async def test_a_held_by_id_of_another_workspace_s_person_lists_nothing(realdb):
+    """Someone who belongs only to workspace b, with open records there: a's
+    admin asking ``held_by=<their id>`` reads only a's database, so every
+    route lists nothing (the module docstring's promise, ``api/held_by``)."""
+    b = realdb.info("b")
+    uid = uuid.uuid4()
+    async with realdb.control_sessionmaker()() as s:
+        user = User(
+            id=uid,
+            email=f"bo-{uid}@elsewhere.test",
+            full_name="Bo Elsewhere",
+            hashed_password=pwd_context.hash(PASSWORD),
+            is_active=True,
+            organization_id=b.org_id,
+            must_change_password=False,
+        )
+        s.add(user)
+        await s.flush()
+        await add_member(s, user, organization_id=b.org_id, role_ids=[await _role(s, "ap_clerk")])
+        await s.commit()
+    try:
+        async with realdb.sessionmaker("b")() as s:
+            s.add(
+                Invoice(
+                    invoice_number=f"INV-{uuid.uuid4().hex[:8]}",
+                    vendor_name="Harbour Freight Lines",
+                    amount=AMOUNT,
+                    currency="USD",
+                    status=InvoiceStatus.ready_for_review,
+                    organization_id=b.org_id,
+                    entity_id=await _entity(s),
+                    uploaded_by_id=uid,
+                )
+            )
+            await s.commit()
+        await _flag_row(realdb, "b", uid, "open")
+        # b's own pass does count them: the empty answer below is a's database
+        # being the only one read, not records that hold nobody.
+        assert await segregation_holds.open_record_ids(b.db_name, uid, "open_invoices")
+        assert await segregation_holds.open_record_ids(b.db_name, uid, "open_exceptions")
+
+        async with realdb.client(key="a", role="admin") as c:
+            params = {"held_by": str(uid), "page_size": 100}
+            for route in ("/api/invoices", "/api/exceptions"):
+                answer = await c.get(route, params=params)
+                assert answer.status_code == 200, (route, answer.text)
+                assert answer.json()["items"] == [], route
+                assert answer.json()["total"] == 0, route
+            for route in ("/api/invoices/ids", "/api/exceptions/ids"):
+                answer = await c.get(route, params=params)
+                assert answer.status_code == 200, (route, answer.text)
+                assert answer.json()["ids"] == [], route
+            counts = await c.get("/api/invoices/counts", params={"held_by": str(uid)})
+            assert counts.json()["total"] == 0
+            summary = await c.get("/api/exceptions/summary", params={"held_by": str(uid)})
+            assert (
+                sum(summary.json()[k] for k in ("open", "escalated", "resolved", "dismissed")) == 0
+            )
+    finally:
+        await _drop(realdb, uid)
+
+
+async def test_the_held_by_view_ignores_the_selected_entity(realdb, pat):
+    """The refusal counts the whole workspace, so with a sibling entity
+    selected the held_by list, its chips and its select-all set are still
+    every record counted, not the sibling's share (none here)."""
+    uid = pat["user_id"]
+    held = {
+        await _invoice(realdb, uploaded_by_id=uid),
+        await _invoice(realdb, uploaded_by_id=uid, status=InvoiceStatus.rejected),
+    }
+    flags = {await _flag_row(realdb, "a", uid, "open")}
+    async with realdb.sessionmaker("a")() as s:
+        sibling = Entity(
+            name=f"Sibling {uuid.uuid4().hex[:4]}",
+            slug=f"sib-{uuid.uuid4().hex[:6]}",
+            organization_id=realdb.info("a").org_id,
+        )
+        s.add(sibling)
+        await s.commit()
+        sibling_id = sibling.id
+    try:
+        headers = {"X-Entity-ID": str(sibling_id)}
+        async with realdb.client(key="a", role="admin") as c:
+            # Without held_by the sibling's list has none of them.
+            plain = await c.get("/api/invoices", params={"page_size": 100}, headers=headers)
+            assert plain.status_code == 200, plain.text
+            assert not held & {uuid.UUID(i["id"]) for i in plain.json()["items"]}
+
+            params = {"held_by": str(uid), "page_size": 100}
+            listed = await c.get("/api/invoices", params=params, headers=headers)
+            counts = await c.get("/api/invoices/counts", params=params, headers=headers)
+            ids = await c.get("/api/invoices/ids", params=params, headers=headers)
+            assert {uuid.UUID(i["id"]) for i in listed.json()["items"]} == held
+            assert counts.json()["total"] == len(held)
+            assert {uuid.UUID(i) for i in ids.json()["ids"]} == held
+
+            flagged = await c.get("/api/exceptions", params=params, headers=headers)
+            assert {uuid.UUID(i["id"]) for i in flagged.json()["items"]} == flags
+            summary = await c.get("/api/exceptions/summary", params=params, headers=headers)
+            assert summary.json()["open"] == len(flags)
+    finally:
+        async with realdb.sessionmaker("a")() as s:
+            await s.execute(delete(Entity).where(Entity.id == sibling_id))
+            await s.commit()
+
+
 # ---------------------------------------------------------------------------
 # A shared member and a sole member are answered alike
 # ---------------------------------------------------------------------------
