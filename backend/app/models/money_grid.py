@@ -21,8 +21,11 @@ foreign key (identity map, or pending in ``session.new``) — production builds
 lines with ``invoice_id=`` only. A row whose currency cannot be read without a
 query (a parent not in the session) keeps the column's three places: rounding
 it to cents would drop the fils of a dinar amount, which is the defect this
-replaces. A currency-less settlement rounds on the leg the verifier compared
-it on, when every leg it could have matched shares one grid.
+replaces. So does a row whose governing code is NULL or blank (an intake
+invoice before its currency is known): no grid is known yet, and the flush
+that sets the real code re-rounds it. A currency-less settlement rounds on
+the leg the verifier compared it on, when every leg it could have matched
+shares one grid.
 
 When a row's currency changes in a flush, every money figure it governs is
 re-rounded onto the new grid, its in-session line items included. The PATCH
@@ -189,13 +192,40 @@ def _loaded(obj, key: str):
     return state.dict.get(key, _UNKNOWN)
 
 
+def _scalar_default(mapper, key: str):
+    """The plain Python default of column ``key``, else ``None``."""
+    column = mapper.columns.get(key)
+    default = getattr(column, "default", None)
+    if default is not None and getattr(default, "is_scalar", False):
+        return default.arg
+    return None
+
+
+def _code(obj, key: str):
+    """The currency code ``obj.key`` holds, else ``_UNKNOWN``.
+
+    A NULL or blank code is no grid at all, so it is ``_UNKNOWN`` (keep the
+    column's three places), never ``input_step(None)``'s cents: an intake row
+    whose currency is not known yet may turn out to be a dinar amount, and the
+    flush that sets its real code re-rounds it then. An attribute a pending
+    row never set gets its column's Python default at INSERT, so that default
+    is its code."""
+    code = _loaded(obj, key)
+    if code is _UNKNOWN or code:
+        return code
+    state = sa_inspect(obj)
+    if (state.pending or state.transient) and key not in state.dict:
+        return _scalar_default(state.mapper, key) or _UNKNOWN
+    return _UNKNOWN
+
+
 def _payment_invoice_currency(state):
     import importlib
 
     fk_key, module, name = _PAYMENT_PARENT
     invoice_cls = getattr(importlib.import_module(module), name)
     invoice = _session_instance(state.session, sa_inspect(invoice_cls), state.dict.get(fk_key))
-    return _UNKNOWN if invoice is None else _loaded(invoice, "currency")
+    return _UNKNOWN if invoice is None else _code(invoice, "currency")
 
 
 def _payment_currency(obj, state, column: str):
@@ -218,14 +248,14 @@ def _payment_currency(obj, state, column: str):
         if source_amount is _UNKNOWN:
             return _UNKNOWN
         if source_amount is not None:
-            legs.append(_loaded(obj, "source_currency") or _UNKNOWN)
+            legs.append(_code(obj, "source_currency"))
         if any(leg is _UNKNOWN for leg in legs):
             return _UNKNOWN
         if len({input_step(leg) for leg in legs}) != 1:
             return _UNKNOWN
         return legs[0]
     if column == "source_amount":
-        return _loaded(obj, "source_currency") or _UNKNOWN
+        return _code(obj, "source_currency")
     return _UNKNOWN
 
 
@@ -235,14 +265,14 @@ def _currency_for(obj, state, table: str, column: str):
         return _payment_currency(obj, state, column)
     attr = CURRENCY_COLUMN_OF.get((table, column))
     if attr is not None:
-        return _loaded(obj, attr)
+        return _code(obj, attr)
     if table in PARENT_OF:
         parent = _parent_row(state, PARENT_OF[table])
         if parent is None:
             return _UNKNOWN
-        return _loaded(parent, "currency")
+        return _code(parent, "currency")
     if "currency" in state.mapper.columns:
-        return _loaded(obj, "currency")
+        return _code(obj, "currency")
     return _UNKNOWN
 
 
@@ -320,7 +350,12 @@ def round_money_values(model, values: dict) -> dict:
         attr = _currency_attr(table, column.name, mapper)
         if attr is None:
             continue
-        rounded = value.quantize(input_step(out.get(attr)), rounding=ROUND_HALF_UP)
+        # A key the insert omits takes its column default; a NULL or blank
+        # code is no grid, so the figure keeps three places (see `_code`).
+        code = out[attr] if attr in out else _scalar_default(mapper, attr)
+        if not code:
+            continue
+        rounded = value.quantize(input_step(code), rounding=ROUND_HALF_UP)
         if rounded != value:
             out[prop.key] = rounded
     return out
