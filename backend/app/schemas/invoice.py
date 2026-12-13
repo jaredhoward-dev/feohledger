@@ -203,9 +203,12 @@ class InvoiceUpdate(BaseModel):
     @model_validator(mode="after")
     def _places_fit_currency(self):
         # With no `currency` in the body the invoice's own code is not known
-        # here, so the two places every currency accepts apply; a
-        # three-decimal correction sends its currency with it.
-        _refuse_excess_places(self)
+        # here: the field's three places cap it, and the PATCH handler holds
+        # every money field to the code the invoice will have after the edit
+        # (`api/invoices.refuse_places_beyond_currency`). Held here too when the
+        # body names its currency, so a bad body fails before any read.
+        if self.currency is not None:
+            _refuse_excess_places(self)
         return self
 
 
