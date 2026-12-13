@@ -408,3 +408,140 @@ def test_a_sum_over_a_money_column_inherits_the_read_rule():
 
     assert isinstance(func.sum(Invoice.amount).type, Money)
     assert isinstance(func.coalesce(func.sum(Invoice.amount), 0).type, Money)
+
+
+# --- a NULL code is no grid (intake before the currency is known) -------------
+
+
+def test_a_null_code_keeps_three_places_until_a_real_code_arrives():
+    """Email / portal intake creates an invoice with no currency; extraction
+    then writes 1234.567. Rounding that to cents at the NULL flush, then
+    learning it is KWD, stored a payable 7 fils short. A NULL code is no grid:
+    the figure keeps its places, and the flush that sets the code rounds it."""
+    import uuid
+
+    s = _session()
+    inv = _persistent(s, Invoice(id=uuid.uuid4(), amount=Decimal("1"), currency=None))
+    line = _persistent(s, InvoiceLineItem(id=uuid.uuid4(), invoice_id=inv.id))
+    inv.amount = Decimal("1234.567")
+    line.total = Decimal("10.005")
+    fk_only = InvoiceLineItem(invoice_id=inv.id, unit_price=Decimal("2.345"))
+    s.add(fk_only)
+    _flush_hook(s)
+    assert (inv.amount, line.total, fk_only.unit_price) == (
+        Decimal("1234.567"),
+        Decimal("10.005"),
+        Decimal("2.345"),
+    )
+    inv.currency = "KWD"
+    _flush_hook(s)
+    assert (inv.amount, line.total) == (Decimal("1234.567"), Decimal("10.005"))
+    # A two-decimal code, when it arrives, is the backstop's to round.
+    inv.currency = "USD"
+    _flush_hook(s)
+    assert (inv.amount, line.total) == (Decimal("1234.57"), Decimal("10.01"))
+
+
+def test_a_blank_code_is_no_grid_either():
+    inv = Invoice(amount=Decimal("1.234"), currency="")
+    round_money_on(inv)
+    assert inv.amount == Decimal("1.234")
+
+
+def test_a_payment_on_a_code_less_invoice_keeps_three_places():
+    import uuid
+
+    s = _session()
+    inv = _persistent(s, Invoice(id=uuid.uuid4(), amount=Decimal("1"), currency=None))
+    p = Payment(invoice_id=inv.id, amount=Decimal("12.345"))
+    s.add(p)
+    _flush_hook(s)
+    assert p.amount == Decimal("12.345")
+
+
+def test_a_card_row_with_a_null_code_keeps_three_places_but_an_unset_one_takes_the_default():
+    from app.models.expense import CorporateCardTransaction
+    from app.models.money_grid import round_money_values
+
+    explicit_null = CorporateCardTransaction(amount=Decimal("12.345"), currency=None)
+    unset = CorporateCardTransaction(amount=Decimal("12.345"))
+    round_money_on(explicit_null)
+    round_money_on(unset)
+    assert explicit_null.amount == Decimal("12.345")
+    assert unset.amount == Decimal("12.35")  # inserted as the column default, USD
+    core_null = round_money_values(
+        CorporateCardTransaction, {"amount": Decimal("12.345"), "currency": None}
+    )
+    assert core_null["amount"] == Decimal("12.345")
+
+
+@pytest.mark.asyncio
+async def test_a_null_coded_invoice_keeps_its_fils_across_two_real_flushes(realdb):
+    """The same scenario through Postgres: a NULL-coded write flushed, then KWD."""
+    from sqlalchemy import select
+
+    mk = realdb.sessionmaker("a")
+    async with realdb.client(key="a", role="admin") as c:
+        created = await c.post(
+            "/api/invoices",
+            json={
+                "invoice_number": "NULL-FILS-1",
+                "vendor": "Intake",
+                "amount": "1.00",
+                "currency": "USD",
+            },
+        )
+        assert created.status_code == 201, created.text
+        inv_id = created.json()["id"]
+    async with mk() as s:
+        inv = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+        inv.currency = None
+        inv.amount = Decimal("1234.567")
+        await s.flush()
+        inv.currency = "KWD"
+        await s.commit()
+    async with mk() as s:
+        stored = (await s.execute(select(Invoice.amount).where(Invoice.id == inv_id))).scalar_one()
+    assert stored == Decimal("1234.567")
+
+
+@pytest.mark.asyncio
+async def test_a_patch_that_codes_a_null_invoice_refuses_a_figure_off_the_new_grid(realdb):
+    """NULL → USD over a 1234.567 nobody re-entered is a 422 naming the field,
+    never a silent round of a figure the user can see; the same PATCH stating
+    the amount on the cent grid goes through (decisions §823)."""
+    from sqlalchemy import select, update
+
+    mk = realdb.sessionmaker("a")
+    async with realdb.client(key="a", role="admin") as c:
+        created = await c.post(
+            "/api/invoices",
+            json={
+                "invoice_number": "NULL-FILS-2",
+                "vendor": "Intake",
+                "amount": "1.00",
+                "currency": "USD",
+            },
+        )
+        assert created.status_code == 201, created.text
+        inv_id = created.json()["id"]
+        async with mk() as s:
+            await s.execute(
+                update(Invoice)
+                .where(Invoice.id == inv_id)
+                .values(currency=None, amount=Decimal("1234.567"))
+            )
+            await s.commit()
+        refused = await c.patch(f"/api/invoices/{inv_id}", json={"currency": "USD"})
+        assert refused.status_code == 422, refused.text
+        assert refused.json()["detail"][0]["loc"] == ["body", "amount"]
+        async with mk() as s:
+            kept = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+        assert (kept.currency, kept.amount) == (None, Decimal("1234.567"))
+        restated = await c.patch(
+            f"/api/invoices/{inv_id}", json={"currency": "USD", "amount": "1234.57"}
+        )
+        assert restated.status_code == 200, restated.text
+    async with mk() as s:
+        done = (await s.execute(select(Invoice).where(Invoice.id == inv_id))).scalar_one()
+    assert (done.currency, done.amount) == ("USD", Decimal("1234.57"))

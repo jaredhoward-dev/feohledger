@@ -925,6 +925,9 @@ async def run_extraction(
     # fields land on the row (see `skip_vendor_match` above).
     preserved_vendor_id = invoice.vendor_id
     preserved_vendor_name = invoice.vendor_name
+    # The currency before this read: a read that re-codes the invoice re-rounds
+    # every line it keeps onto the new grid (below the vendor priors).
+    currency_before = invoice.currency
     # Who supplied and shaped the document, read before anything below can
     # expire the row (see `auto_approve_suppression`).
     suppression_reason = auto_approve_suppression(
@@ -1245,6 +1248,26 @@ async def run_extraction(
             )
             invoice.warnings = existing_warnings
             logger.info("[extraction] GL validation: rejected stale prior '%s'", stale_code)
+
+        # The read (or a vendor prior) re-coded the invoice. The flush hook
+        # re-rounds the lines it can see, but a line a clerk hand-keyed is not
+        # in this session when the read found no lines of its own, and would
+        # keep a figure off its new grid (a KWD 10.005 line under USD). Load
+        # every line, then round each on the invoice's code (decisions §823).
+        if invoice.currency != currency_before:
+            from app.models.money_grid import round_money_on
+
+            kept_lines = (
+                (
+                    await db.execute(
+                        sa_select(InvoiceLineItem).where(InvoiceLineItem.invoice_id == invoice.id)
+                    )
+                )
+                .scalars()
+                .all()
+            )
+            for kept_line in kept_lines:
+                round_money_on(kept_line, all_money=True)
 
         # Semantic duplicate detection — reuses invoice_embeddings. Catches
         # near-duplicates that the rule-based (vendor_name + invoice_number)

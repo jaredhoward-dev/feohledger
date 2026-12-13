@@ -1335,6 +1335,10 @@ async def approve_invoice(
 
     from app.services.approval_signature import build_signature_detail
 
+    # Flush first: the money-grid hook rounds a written amount onto its
+    # currency's grid at flush, so the figure signed is the one stored, not a
+    # pending value the flush would still change (decisions §823).
+    await db.flush()
     signed_at = datetime.now(UTC)
     audit_details: dict = {}
     if field_diff:

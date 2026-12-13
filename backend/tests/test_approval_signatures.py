@@ -890,3 +890,21 @@ async def test_sweep_does_not_see_another_tenants_approvals(realdb, monkeypatch)
         resp = await c.get(SWEEP, params=_today_range())
 
     assert resp.json()["approvals_checked"] == 0
+
+
+def test_the_approval_signs_the_flushed_amount():
+    """The money-grid hook rounds a written amount at flush (decisions §823), so
+    `approve_invoice` flushes before it builds the signature: the digest is over
+    the stored figure by construction, not because some earlier query happened
+    to autoflush. A source guard: the flush must sit between the last write and
+    the signature."""
+    import inspect
+
+    from app.services import review
+
+    src = inspect.getsource(review.approve_invoice)
+    sign_at = src.index("signature = build_signature_detail(")
+    flush_at = src.rfind("await db.flush()", 0, sign_at)
+    assert flush_at != -1, "approve_invoice must flush before signing"
+    between = src[flush_at:sign_at]
+    assert "invoice." not in between.replace("invoice.id", "").replace("invoice.amount", "")
