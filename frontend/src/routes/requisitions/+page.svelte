@@ -83,6 +83,10 @@
 	// `load()`, read by the debounce effect — see the comment there.
 	let appliedSearch = $state((page.url.searchParams.get('search') ?? '').trim());
 	let statusFilter = $state<string>(page.url.searchParams.get('status') ?? 'all');
+	// `?held_by=<user id>`: the requisitions holding that person's delete or
+	// erasure, from the refusal's "show these" link (decisions §820). The server
+	// resolves the set with the pass that counted it; the chip clears it.
+	let heldBy = $state(page.url.searchParams.get('held_by') ?? '');
 
 	let showCreate = $state(false);
 	let editing = $state<Requisition | null>(null);
@@ -152,8 +156,9 @@
 	async function loadSummary() {
 		const token = summarySequence.start();
 		try {
-			const params: Pick<RequisitionListParams, 'status' | 'search'> = {};
+			const params: Pick<RequisitionListParams, 'status' | 'search' | 'held_by'> = {};
 			if (statusFilter !== 'all') params.status = statusFilter;
+			if (heldBy) params.held_by = heldBy;
 			const term = untrack(() => search).trim();
 			if (term) params.search = term;
 			const res = await getRequisitionSummary(params);
@@ -201,6 +206,8 @@
 			else url.searchParams.delete('status');
 			if (search.trim()) url.searchParams.set('search', search.trim());
 			else url.searchParams.delete('search');
+			if (heldBy) url.searchParams.set('held_by', heldBy);
+			else url.searchParams.delete('held_by');
 			replaceState(`${url.pathname}${url.search}`, {});
 		});
 	}
@@ -237,6 +244,7 @@
 				page_size: PAGE_SIZE
 			};
 			if (statusFilter !== 'all') params.status = statusFilter;
+			if (heldBy) params.held_by = heldBy;
 			// `untrack`: `load()` is ALSO called synchronously from the
 			// statusFilter `$effect` above, and Svelte tracks reads transitively
 			// through called functions — so a plain `search` read here would make
@@ -278,6 +286,7 @@
 
 	$effect(() => {
 		statusFilter;
+		heldBy;
 		syncUrl();
 		load();
 	});
@@ -476,6 +485,17 @@
 	<div class="filter-row">
 		<SearchBox bind:value={search} placeholder={m('requisitions.search.placeholder')} ariaLabel={m('requisitions.search.aria')} />
 		<FilterChips chips={STATUS_CHIPS} bind:active={statusFilter} />
+		{#if heldBy}
+			<button
+				type="button"
+				class="filter-chip active"
+				aria-pressed="true"
+				onclick={() => (heldBy = '')}
+				data-testid="held-by-filter"
+			>
+				{m('requisitions.filter.heldBy')} <span aria-hidden="true">✕</span>
+			</button>
+		{/if}
 	</div>
 
 	{#if errored}

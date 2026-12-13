@@ -92,3 +92,24 @@ describe('workflowStore list load', () => {
 		expect(store.errored).toBe(true);
 	});
 });
+
+describe('workflowStore held_by view (decisions §820)', () => {
+	it('narrows to held_by, keeps it for Load more, and drops it on a plain fetch', async () => {
+		const store = await freshStore();
+		const uid = '7d4c2e1a-0000-4000-8000-000000000001';
+		get.mockResolvedValueOnce(page([wf('a')], 2));
+		await store.fetch({ heldBy: uid }); // noqa: raw-fetch-in-component — the store method, which routes through api.get
+		expect(new URL(get.mock.calls[0][0], 'http://x').searchParams.get('held_by')).toBe(uid);
+
+		get.mockResolvedValueOnce({ ...page([wf('b')], 2), page: 2 });
+		await store.loadMore();
+		const more = new URL(get.mock.calls[1][0], 'http://x').searchParams;
+		expect(more.get('held_by')).toBe(uid);
+		expect(more.get('page')).toBe('2');
+
+		// The builder and /invoices call `fetch()` bare: the whole list.
+		get.mockResolvedValueOnce(page([wf('a'), wf('b'), wf('c')]));
+		await store.fetch(); // noqa: raw-fetch-in-component — the store method, which routes through api.get
+		expect(new URL(get.mock.calls[2][0], 'http://x').searchParams.has('held_by')).toBe(false);
+	});
+});

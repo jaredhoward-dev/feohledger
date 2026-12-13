@@ -390,9 +390,9 @@ async def _goods_not_yet_invoiced(
 
 async def _in_flight(session: AsyncSession, tally: _Tally) -> None:
     """Work that would be stranded: approval steps not yet completed that are
-    (or were, before an escalation) assigned to the person, and active
-    workflow definitions that name them. Invoice assignments and seats are
-    counted in the invoice pass."""
+    (or were, before an escalation) assigned to the person. Invoice
+    assignments and seats are counted in the invoice pass, active workflow
+    definitions in :func:`_workflow_definitions`."""
     for person in tally.ids.values():
         steps = await session.execute(
             text(
@@ -404,18 +404,25 @@ async def _in_flight(session: AsyncSession, tally: _Tally) -> None:
         )
         for _ in range(int(steps.scalar() or 0)):
             tally.add(person, KIND_OPEN_APPROVALS)
+
+
+async def _workflow_definitions(session: AsyncSession, tally: _Tally) -> None:
+    """Active workflow definitions that name the person: their own pass, so a
+    list can show exactly the definitions counted (``docs/decisions.md``
+    §820)."""
+    for person in tally.ids.values():
         # The id can sit at step.config.approver_ids or inside
         # step.config.approval_chain[].approver_ids; a text match covers both,
         # and a UUID does not occur by accident.
         definitions = await session.execute(
             text(
-                "SELECT COUNT(*) FROM workflow_definitions "
+                "SELECT id FROM workflow_definitions "
                 "WHERE is_active = true AND steps_config::text LIKE :pattern"
             ),
             {"pattern": f"%{person}%"},
         )
-        for _ in range(int(definitions.scalar() or 0)):
-            tally.add(person, KIND_WORKFLOW_APPROVER)
+        for (definition_id,) in definitions.all():
+            tally.add(person, KIND_WORKFLOW_APPROVER, record=definition_id)
 
 
 async def _exceptions(session: AsyncSession, tally: _Tally) -> None:
@@ -547,7 +554,7 @@ async def _requisitions(session: AsyncSession, tally: _Tally) -> None:
         for person in tally.ids.values():
             refusal = requisition_approve_refusal(at_the_door, person)
             if refusal is not None and refusal.code == REQUISITION_APPROVAL_SEGREGATION:
-                tally.add(person, KIND_OPEN_REQUISITIONS)
+                tally.add(person, KIND_OPEN_REQUISITIONS, record=row.id)
     session.expunge_all()
 
 
@@ -609,7 +616,7 @@ async def _intake_requests(session: AsyncSession, tally: _Tally) -> None:
         for person in tally.ids.values():
             refusal = requisition_approve_refusal(once_converted, person)
             if refusal is not None and refusal.code == REQUISITION_APPROVAL_SEGREGATION:
-                tally.add(person, KIND_OPEN_INTAKE_REQUESTS)
+                tally.add(person, KIND_OPEN_INTAKE_REQUESTS, record=row.id)
     session.expunge_all()
 
 
@@ -707,6 +714,7 @@ async def open_records(
         billed_pos = await _invoices(session, tally)
         await _goods_not_yet_invoiced(session, tally, billed_pos)
         await _in_flight(session, tally)
+        await _workflow_definitions(session, tally)
         await _exceptions(session, tally)
         await _payment_runs(session, tally)
         await _expenses(session, tally)
@@ -724,12 +732,16 @@ async def open_records_for(db_name: str, user_id: uuid.UUID) -> dict[str, int]:
 
 #: The kinds a list page can show for one person, and the pass that counts
 #: each: :func:`open_record_ids` runs only that pass (``docs/decisions.md``
-#: §819). A kind not here is stated by count, not listed.
+#: §819, §820). A kind not here is stated by count, not listed: each of those
+#: mixes two or three kinds of row under one count, so no single list shows it.
 LISTABLE_KINDS = {
     KIND_OPEN_INVOICES: _invoices,
     KIND_OPEN_EXCEPTIONS: _exceptions,
+    KIND_WORKFLOW_APPROVER: _workflow_definitions,
     KIND_OPEN_PAYMENT_RUNS: _payment_runs,
+    KIND_OPEN_REQUISITIONS: _requisitions,
     KIND_RECURRING_TEMPLATES: _recurring_templates,
+    KIND_OPEN_INTAKE_REQUESTS: _intake_requests,
 }
 
 

@@ -5,12 +5,14 @@ import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
 from pydantic import BaseModel
 from sqlalchemy import delete as sql_delete
-from sqlalchemy import func, select
+from sqlalchemy import false, func, select
 from sqlalchemy import update as sql_update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.deps import ROLE_ADMIN, get_current_user, get_org_id, require_roles
+from app.api.held_by import held_by_entity_scope, held_by_ids
 from app.api.pagination import PaginationParams, pagination_params
+from app.models.organization import Organization
 from app.models.user import User
 from app.models.workflow import WorkflowDefinition, WorkflowInstance, WorkflowVersion
 from app.schemas.workflow import (
@@ -33,11 +35,13 @@ from app.schemas.workflow import (
     WorkflowVersion as WorkflowVersionSchema,
 )
 from app.services.audit_dispatch import dispatch_audit
+from app.services.segregation_holds import KIND_WORKFLOW_APPROVER
 from app.services.workflow_engine import DEFAULT_STEPS_CONFIG
 from app.tenant import (
     apply_entity_scope,
     ensure_in_entity_scope,
     get_entity_id,
+    get_tenant,
     get_tenant_db,
     get_write_entity_id,
     resolve_default_entity_id,
@@ -232,7 +236,14 @@ async def list_workflows(
     # enforces one default per (org, entity)), so the list follows the same per-entity
     # resolution as get_active_steps above rather than staying org-wide like GLAccount.
     entity_id: uuid.UUID | None = Depends(get_entity_id),
+    # `?held_by=<user id>`: the active definitions holding that person's delete
+    # or erasure (`api/held_by`, decisions §820): `user.manage` only.
+    held_by: uuid.UUID | None = None,
+    org: Organization = Depends(get_tenant),
 ):
+    # The refusal counted the whole workspace (decisions §819, §820).
+    entity_id = held_by_entity_scope(held_by, entity_id)
+    held = await held_by_ids(held_by, KIND_WORKFLOW_APPROVER, user, org)
     base = select(WorkflowDefinition).where(WorkflowDefinition.organization_id == org_id)
     # include_shared=True: an org-wide definition (entity_id IS NULL) is the
     # documented fallback `get_or_create_workflow_definition` resolves for an
@@ -246,13 +257,17 @@ async def list_workflows(
     # visit, minting a second entity_id=NULL row and violating
     # uq_workflow_definitions_one_default.
     base = apply_entity_scope(base, WorkflowDefinition, entity_id, include_shared=True)
+    if held is not None:
+        # A narrowed view is a read: an empty one is "none hold them", never
+        # the org with no definition the auto-create below is for.
+        base = base.where(WorkflowDefinition.id.in_(held)) if held else base.where(false())
     total = (await db.execute(select(func.count()).select_from(base.subquery()))).scalar() or 0
 
     # Auto-create the default workflow if the org has none at all (own-entity
     # or shared) — independent of which page was requested, so a stray
     # `?page=2` can't trigger a second default. After creation the first page
     # holds exactly that row.
-    if total == 0:
+    if total == 0 and held is None:
         # Same entity stamp as every other creation path (create_workflow,
         # workflow_engine's lazy fallback, tenant_provisioning). A NULL here put
         # this row in the SHARED bucket while `POST /api/workflows` put its rows
