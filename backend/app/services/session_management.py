@@ -163,10 +163,42 @@ DEVICE_SECRET_HISTORY = 8
 _DEVICE_FLAG = "1"
 
 
-def device_idle_seconds() -> int:
+def device_idle_seconds(limit: int | None = None) -> int:
     """How long a device session lasts between uses, never shorter than one
-    token lifetime."""
-    return max(int(settings.device_session_idle_days * 86400), _access_token_ttl_seconds())
+    token lifetime. ``limit`` is a workspace's shorter limit in seconds
+    (`services/device_session_policy`, decisions §818); it never lengthens."""
+    platform = int(settings.device_session_idle_days * 86400)
+    if limit is not None:
+        platform = min(platform, limit)
+    return max(platform, _access_token_ttl_seconds())
+
+
+def device_policy_deadline(
+    issued_at: float, last_used_at: float, policy: object | None
+) -> int | None:
+    """When a device session ends under a workspace's policy in force NOW
+    (`services/device_session_policy.DevicePolicy`, decisions §818): the
+    earlier of sign-in + its absolute limit and the last use + its idle
+    limit, or 0 when the workspace has turned device sessions off. ``None``
+    with no policy given. Each limit is never shorter than one token
+    lifetime, as the platform's are. Judged at each use, so a policy that
+    shortens or ends device sessions reaches the ones already open at their
+    next trade or renewal."""
+    if policy is None:
+        return None
+    if not getattr(policy, "enabled", False):
+        return 0
+    floor = _access_token_ttl_seconds()
+    absolute = max(int(policy.absolute_seconds), floor)
+    idle = max(int(policy.idle_seconds), floor)
+    return min(int(issued_at) + absolute, int(last_used_at) + idle)
+
+
+def _last_used_at(detail: dict[str, str], issued_at: float) -> float:
+    """The session's latest use: its last renewal or trade (`rnw`), else its
+    sign-in."""
+    renewed = _int_field(detail, "rnw")
+    return float(max(issued_at, renewed)) if renewed is not None else float(issued_at)
 
 
 def _device_digest_key() -> bytes:
@@ -442,6 +474,8 @@ async def register_session(
     organization_id: uuid.UUID | None = None,
     membership_id: uuid.UUID | None = None,
     device_secret: str | None = None,
+    device_session_expires_at: int | None = None,
+    device_idle_limit: int | None = None,
 ) -> list[str]:
     """Track a newly-minted JTI for the user and enforce the concurrent cap.
 
@@ -468,6 +502,9 @@ async def register_session(
     absolute deadline is the device limit, and the record is kept for the idle
     window rather than one token lifetime. The caller must have minted the
     token with the same deadline (`create_access_token_with_jti(device=True)`).
+    A workspace that shortens device sessions (decisions §818) passes the
+    shorter absolute deadline it minted the token with
+    (``device_session_expires_at``) and its idle limit (``device_idle_limit``).
     """
     # Drop the records of sessions that ended on their own. The account's
     # keys live as long as its longest session, a device session's weeks, so
@@ -478,10 +515,12 @@ async def register_session(
     now = int(time.time())
     is_device = device_secret is not None
     session_expires_at = now + absolute_session_seconds(method, device=is_device)
+    if is_device and device_session_expires_at is not None:
+        session_expires_at = min(session_expires_at, device_session_expires_at)
     device_fields = None
     tracked_for = ttl
     if is_device:
-        idle_deadline = min(now + device_idle_seconds(), session_expires_at)
+        idle_deadline = min(now + device_idle_seconds(device_idle_limit), session_expires_at)
         device_fields = {
             "dev": _DEVICE_FLAG,
             "dsh": device_secret_digest(device_secret),
@@ -583,7 +622,9 @@ async def session_method(user_id: uuid.UUID, jti: str | None) -> str | None:
     return _decode_meta((await get_session_meta(user_id)).get(jti)).get("method")
 
 
-async def session_is_live(user_id: uuid.UUID, jti: str | None) -> bool:
+async def session_is_live(
+    user_id: uuid.UUID, jti: str | None, device_policy: object | None = None
+) -> bool:
     """Whether ``jti`` is a session of this account that has not ended:
     tracked, not blocklisted, before the point it ends unless used again
     (`_expires_at`) and before its absolute deadline in force now
@@ -602,7 +643,10 @@ async def session_is_live(user_id: uuid.UUID, jti: str | None) -> bool:
     phone left on a desk keeps its session, and its push registration, until
     that deadline. A lowered absolute limit takes effect here at once, as it
     does at the next trade; the recorded idle deadline moves only when the
-    session is used, as §796 has it. ``None`` is never live.
+    session is used, as §796 has it. ``device_policy`` is the session's
+    workspace's device-session policy (`services/device_session_policy`,
+    §818): turned off, or a shorter limit passed, a device session is no
+    longer live. ``None`` is never live.
     """
     if not jti:
         return False
@@ -614,6 +658,15 @@ async def session_is_live(user_id: uuid.UUID, jti: str | None) -> bool:
         _expires_at(detail, issued_at, _access_token_ttl_seconds()),
         _deadline_in_force(detail, issued_at),
     )
+    if is_device_session(detail):
+        # The workspace's device-session policy in force now (decisions §818):
+        # off, or a shorter limit already passed, ends a phone that has not
+        # been back since the change.
+        by_policy = device_policy_deadline(
+            issued_at, _last_used_at(detail, issued_at), device_policy
+        )
+        if by_policy is not None:
+            ends = min(ends, by_policy)
     return time.time() < ends
 
 
@@ -629,6 +682,9 @@ class RenewableSession:
     ua_digest: str | None
     # The phone's device session (`docs/decisions.md` §796).
     device: bool = False
+    # Its latest use (renewal or trade), else sign-in: what a workspace's idle
+    # limit is measured from (decisions §818).
+    last_used_at: float = 0.0
 
 
 async def renewable_session(
@@ -663,6 +719,7 @@ async def renewable_session(
         method=method,
         ua_digest=detail.get("uah"),
         device=is_device_session(detail),
+        last_used_at=_last_used_at(detail, issued_at),
     )
 
 
@@ -685,6 +742,8 @@ class DeviceSession:
     # The secret presented was retired by an earlier rotation: a copy of the
     # credential, whose session the caller must end.
     reused: bool = False
+    # Its latest use (renewal or trade), else sign-in (decisions §818).
+    last_used_at: float = 0.0
 
 
 def _secret_history(detail: dict[str, str]) -> list[str]:
@@ -751,6 +810,7 @@ async def redeem_device_secret(user_id: uuid.UUID, jti: str, secret: str) -> Dev
         membership_id=detail.get("mid"),
         retry=retry,
         reused=reused,
+        last_used_at=_last_used_at(detail, issued_at),
     )
 
 
@@ -796,6 +856,7 @@ async def record_renewal(
     user_agent: str | None = None,
     rotated_secret: str | None = None,
     retry: bool = False,
+    device_idle_limit: int | None = None,
 ) -> bool:
     """Record that ``jti``'s session now runs to ``expires_at``, renewed now
     from ``ip`` / ``user_agent`` (kept as the coarse device label, as at
@@ -808,7 +869,8 @@ async def record_renewal(
     the current digest becomes the replaced one and the old replaced one is
     retired. On a ``retry`` (`redeem_device_secret`: the replaced secret came
     back) the replaced one stays as it is and the current one, whose answer
-    never arrived, is retired instead.
+    never arrived, is retired instead. ``device_idle_limit`` is the
+    workspace's shorter idle limit, if it set one (decisions §818).
 
     Read-modify-write of the session's record: the caller holds
     `session_record_lock`, so a renewal and a trade cannot overwrite each
@@ -821,7 +883,7 @@ async def record_renewal(
     detail["rnw"] = str(now)
     keep_for = _access_token_ttl_seconds()
     if is_device_session(detail):
-        idle_deadline = min(now + device_idle_seconds(), session_expires_at)
+        idle_deadline = min(now + device_idle_seconds(device_idle_limit), session_expires_at)
         detail["dlx"] = str(idle_deadline)
         keep_for = max(keep_for, idle_deadline - now)
         if rotated_secret is not None:

@@ -1,0 +1,110 @@
+"""A workspace's policy for the phone's device session (`docs/decisions.md` §818).
+
+The device session (§796) lasts `FEOH_DEVICE_SESSION_IDLE_DAYS` between uses and
+`FEOH_DEVICE_SESSION_ABSOLUTE_DAYS` in all, platform-wide. A workspace may turn
+it off for its members, or shorten either limit, in
+`settings.security.device_sessions`; it may never lengthen one. The block is
+written only through the audited `PATCH /api/organization`, which validates it
+here (`validate_policy`), and read here (`device_session_policy`) by the sign-in
+that would issue one (`api/auth._start_session`) and by every trade and renewal
+of one (`api/auth._device_policy_refusal`), so an open session is judged by the
+policy in force at its next use, not the one it was issued under.
+
+Fail closed: a stored block this module cannot read (not an object, a
+non-boolean switch, a limit that is not a positive whole number) is read as
+"off". A limit above the platform's (the operator lowered it after the save) is
+read as the platform's.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+from pydantic import ValidationError
+
+from app.config import settings
+from app.schemas.organization import DeviceSessionPolicy
+
+#: Where the block lives under `Organization.settings`.
+SECURITY_KEY = "security"
+DEVICE_SESSIONS_KEY = "device_sessions"
+
+_DAY = 86400
+
+
+@dataclass(frozen=True)
+class DevicePolicy:
+    """The limits a device session in one workspace is held to, in seconds."""
+
+    enabled: bool
+    idle_seconds: int
+    absolute_seconds: int
+
+
+def _platform_policy() -> DevicePolicy:
+    return DevicePolicy(
+        enabled=True,
+        idle_seconds=int(settings.device_session_idle_days * _DAY),
+        absolute_seconds=int(settings.device_session_absolute_days * _DAY),
+    )
+
+
+def policy_off() -> DevicePolicy:
+    """A policy with device sessions off: what an unreadable block reads as."""
+    platform = _platform_policy()
+    return DevicePolicy(False, platform.idle_seconds, platform.absolute_seconds)
+
+
+def device_session_policy(org_settings: object) -> DevicePolicy:
+    """The policy ``org_settings`` (an `Organization.settings`) sets, or the
+    platform's when it sets none. ``None`` settings (no workspace resolved) is
+    the platform's too; the callers have refused that case already."""
+    platform = _platform_policy()
+    if not isinstance(org_settings, dict):
+        return platform
+    security = org_settings.get(SECURITY_KEY)
+    if security is None:
+        return platform
+    if not isinstance(security, dict):
+        return policy_off()
+    raw = security.get(DEVICE_SESSIONS_KEY)
+    if raw is None:
+        return platform
+    try:
+        policy = DeviceSessionPolicy.model_validate(raw)
+    except ValidationError:
+        return policy_off()
+    if not policy.enabled:
+        return policy_off()
+    idle = platform.idle_seconds
+    if policy.idle_days is not None:
+        idle = min(idle, policy.idle_days * _DAY)
+    absolute = platform.absolute_seconds
+    if policy.absolute_days is not None:
+        absolute = min(absolute, policy.absolute_days * _DAY)
+    return DevicePolicy(True, idle, absolute)
+
+
+def validate_policy(raw: object) -> dict:
+    """The stored form of a `security.device_sessions` block a PATCH sends, or
+    `ValueError` naming what is wrong. Each limit is a whole number of days
+    from 1 to the platform's own, so a workspace can shorten and never
+    lengthen."""
+    try:
+        policy = DeviceSessionPolicy.model_validate(raw)
+    except ValidationError as exc:
+        fields = sorted({".".join(str(p) for p in err["loc"]) or "value" for err in exc.errors()})
+        raise ValueError(
+            "security.device_sessions has invalid fields: " + ", ".join(fields) + "."
+        ) from None
+    for name, ceiling in (
+        ("idle_days", settings.device_session_idle_days),
+        ("absolute_days", settings.device_session_absolute_days),
+    ):
+        value = getattr(policy, name)
+        if value is not None and value > ceiling:
+            raise ValueError(
+                f"security.device_sessions.{name} must be between 1 and {ceiling}: a "
+                "workspace can shorten the platform's limit, not lengthen it."
+            )
+    return policy.model_dump()

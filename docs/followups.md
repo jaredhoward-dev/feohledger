@@ -422,21 +422,6 @@ nobody re-reads outlives the thing it describes.
       those; or drop the reads. **Trigger:** the next change to the
       company-profile settings or to the e-invoice buyer mapping.
 
-### Surfaced by the phone's device session (2026-12-12, PR #871, decisions §796)
-
-- [ ] **(c) A workspace cannot shorten or turn off device sessions.** The
-      phone stays signed in for 30 days idle and 90 in all on platform-wide
-      settings (`FEOH_DEVICE_SESSION_IDLE_DAYS` / `_ABSOLUTE_DAYS`). A
-      workspace with a stricter policy (a shared device, an auditor asking
-      for a shorter re-authentication) has no switch of its own; its
-      admins can only end sessions by hand. **Durable fix:** a
-      `settings.security.device_sessions` block (on/off, a shorter idle and
-      absolute limit), written through the audited `PATCH
-      /api/organization`, read by `_start_session` at sign-in and by the
-      trade (`_renewal_refusal`), with a Security panel row beside the MFA
-      requirement. **Trigger:** the first customer or auditor who asks, or
-      the next change to the Security settings panel.
-
 ### Surfaced by the round of 2026-12-12 (PR #869)
 
 - [ ] **(c) Counsel: confirm the basis for withholding AP's fraud-control

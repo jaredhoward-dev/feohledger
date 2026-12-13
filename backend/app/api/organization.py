@@ -35,7 +35,7 @@ from app.schemas.organization import (
     OrganizationResponse,
     UpdateOrganizationRequest,
 )
-from app.services import config_suspension
+from app.services import config_suspension, device_session_policy
 from app.services.audit_dispatch import dispatch_auth_audit, record_auth_audit_or_raise
 from app.services.billing.entitlements import live_plan_codes
 from app.services.billing.plan_catalog import FEATURE_SCIM
@@ -167,6 +167,21 @@ def _org_response(org: Organization, *, is_admin: bool, plan: str) -> Organizati
             **mfa_cfg,
             "enforcement_active": bool(mfa_cfg.get("required")) and settings.mfa_enabled,
         }
+    if is_admin:
+        # Advisory, like `enforcement_active`: the platform's device-session
+        # limits a workspace may shorten but not lengthen, so the Security
+        # panel can say how far (decisions §818). Never stored: a PATCH that
+        # sends it back has it dropped (`_validate_security_patch`). A copy of
+        # the block, so the live settings dict is never touched.
+        security = raw.get("security")
+        raw = dict(raw)
+        raw["security"] = {
+            **(security if isinstance(security, dict) else {}),
+            DEVICE_SESSION_LIMITS_KEY: {
+                "idle_days": settings.device_session_idle_days,
+                "absolute_days": settings.device_session_absolute_days,
+            },
+        }
     return OrganizationResponse(
         id=str(org.id),
         name=org.name,
@@ -257,6 +272,38 @@ async def get_billing_drift_threshold_defaults(
 HOME_CURRENCY_SETTING_INVALID = "organization_home_currency_invalid"
 
 
+#: The advisory platform limits `_org_response` adds to an admin's
+#: `settings.security` (never stored).
+DEVICE_SESSION_LIMITS_KEY = "device_session_limits"
+
+
+def _validate_security_patch(incoming: dict) -> None:
+    """`settings.security`: an object, and its `device_sessions` block a valid
+    policy (`services/device_session_policy.validate_policy`: on/off and a
+    shorter idle and absolute limit, never a longer one, decisions §818),
+    stored in its canonical form. A malformed block is refused here rather
+    than stored, since the sign-in reads one it cannot parse as "off"."""
+    if "security" not in incoming:
+        return
+    security = incoming["security"]
+    if not isinstance(security, dict):
+        raise HTTPException(status_code=422, detail="security must be an object.")
+    security.pop(DEVICE_SESSION_LIMITS_KEY, None)
+    if "device_sessions" in security:
+        try:
+            security["device_sessions"] = device_session_policy.validate_policy(
+                security["device_sessions"]
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=422, detail=str(exc)) from None
+
+
+def _device_sessions_block(org_settings: object) -> object:
+    """The stored `security.device_sessions` block, or None."""
+    security = org_settings.get("security") if isinstance(org_settings, dict) else None
+    return security.get("device_sessions") if isinstance(security, dict) else None
+
+
 def _validate_settings_patch(incoming: dict) -> None:
     """Reject the specific type-confusion holes a careless PATCH can sneak
     through for the well-known settings sub-keys this endpoint understands.
@@ -287,6 +334,7 @@ def _validate_settings_patch(incoming: dict) -> None:
     Raises `HTTPException(422)` naming the offending field; returns `None`
     when everything present is well-typed.
     """
+    _validate_security_patch(incoming)
     invoice_defaults = incoming.get("invoice_defaults")
     if isinstance(invoice_defaults, dict) and "currency" in invoice_defaults:
         # The one shape rule (decisions §381), stored uppercased: a lowercase
@@ -740,6 +788,12 @@ async def update_organization(
                     else None,
                 )
 
+        # `security` merges one level down, so a save of one of its blocks
+        # never drops another (decisions §818).
+        prior_security = (org.settings or {}).get("security")
+        if "security" in incoming_settings and isinstance(prior_security, dict):
+            incoming_settings["security"] = {**prior_security, **incoming_settings["security"]}
+        device_sessions_before = _device_sessions_block(org.settings)
         # Merge incoming keys into existing settings (don't replace the whole dict)
         existing = dict(org.settings or {})
         prior_brand = existing.get("brand")
@@ -795,6 +849,33 @@ async def update_organization(
                 status_code=503,
                 detail="The change could not be recorded in the audit trail, so it was not saved.",
             ) from None
+    # The phone's device-session policy decides how long a member's phone
+    # stays signed in, so a change to it is recorded first, like a provider
+    # configuration change: no row, nothing saved (decisions §818). The
+    # values are the policy itself, never a secret.
+    if body.settings is not None and "security" in body.settings:
+        device_sessions_after = _device_sessions_block(org.settings)
+        if device_sessions_after != device_sessions_before:
+            try:
+                await record_auth_audit_or_raise(
+                    organization_id=org.id,
+                    actor_id=user.id,
+                    action="organization.device_sessions_updated",
+                    entity_type="organization",
+                    entity_id=org.id,
+                    details={
+                        "before": device_sessions_before,
+                        "after": device_sessions_after,
+                    },
+                )
+            except Exception:
+                await db.rollback()
+                raise HTTPException(
+                    status_code=503,
+                    detail=(
+                        "The change could not be recorded in the audit trail, so it was not saved."
+                    ),
+                ) from None
     # A save that points the ERP block at a different ERP or destination (or
     # the extraction, payments or cards block at a different provider) drops the sealed secrets
     # that belonged to the old one, through the same audited writer the

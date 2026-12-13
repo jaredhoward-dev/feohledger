@@ -54,6 +54,26 @@ _ClearableUrl = Annotated[
 ]
 
 
+class DeviceSessionPolicy(BaseModel):
+    """A workspace's policy for the phone's device session
+    (`settings.security.device_sessions`, `docs/decisions.md` §796, §818).
+
+    ``enabled`` false means a sign-in from the phone gets no device session and
+    an open one is refused at its next trade or renewal. ``idle_days`` /
+    ``absolute_days`` shorten the platform's limits
+    (`FEOH_DEVICE_SESSION_IDLE_DAYS` / `_ABSOLUTE_DAYS`); null keeps the
+    platform's. A workspace may only shorten: the upper bound is the platform
+    value, checked by `services/device_session_policy.validate_policy`, since
+    it is operator config and not a constant this model can carry.
+    """
+
+    model_config = {"extra": "forbid"}
+
+    enabled: StrictBool = True
+    idle_days: Annotated[int, Field(strict=True, ge=1)] | None = None
+    absolute_days: Annotated[int, Field(strict=True, ge=1)] | None = None
+
+
 class CompanyProfile(BaseModel):
     address: str = ""
     phone: str = ""

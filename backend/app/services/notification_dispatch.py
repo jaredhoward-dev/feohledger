@@ -583,6 +583,7 @@ async def notify_event(
         # (the bell's line), plus opaque ids for the tap to open the screen.
         # Last, so a slow push service delays neither the emails nor the chat
         # post queued in this same job.
+        push_policy = await _resolve_device_policy(organization_id) if push_targets else None
         for (
             push_membership_id,
             platform,
@@ -593,7 +594,9 @@ async def notify_event(
         ) in push_targets:
             # Only to a phone whose registering session is still live
             # (decisions §807): an ended one is dropped, not sent to.
-            state = await _push_session_state(recipient_id, session_jti)
+            if push_policy is None:
+                continue
+            state = await _push_session_state(recipient_id, session_jti, push_policy)
             if state != "live":
                 if state == "ended":
                     await drop_ended_session_device(
@@ -713,7 +716,34 @@ async def _send_push_best_effort(
         await drop_stale_device_token(membership_id, platform, token)
 
 
-async def _push_session_state(user_id: uuid.UUID, jti: str | None) -> str:
+async def _resolve_device_policy(organization_id: uuid.UUID):
+    """The workspace's device-session policy (decisions §818); off for a
+    workspace that no longer exists. ``None`` when its settings cannot be
+    read: the caller then sends nothing and drops nothing this time, as for a
+    session store it cannot read, so a transient error neither pushes past
+    the policy nor loses the device."""
+    from app.database import control_session_factory
+    from app.models.organization import Organization
+    from app.services.device_session_policy import device_session_policy, policy_off
+
+    try:
+        async with control_session_factory() as ctrl_db:
+            row = (
+                await ctrl_db.execute(
+                    select(Organization.settings).where(Organization.id == organization_id)
+                )
+            ).first()
+    except Exception as exc:  # noqa: BLE001 — never break dispatch on the settings read
+        logger.warning("notify_event: device policy read failed err=%s", type(exc).__name__)
+        return None
+    if row is None:
+        return policy_off()
+    return device_session_policy(row[0] or {})
+
+
+async def _push_session_state(
+    user_id: uuid.UUID, jti: str | None, device_policy: object | None = None
+) -> str:
     """``"live"``, ``"ended"`` or ``"unknown"``: the state of the session that
     registered a push device (decisions §807).
 
@@ -723,13 +753,18 @@ async def _push_session_state(user_id: uuid.UUID, jti: str | None) -> str:
     registers again at its next sign-in or launch. A session store that
     cannot be read is ``"unknown"``: nothing is sent this time and nothing is
     dropped, so the device is not lost to a transient error.
+
+    ``device_policy`` is the workspace's device-session policy (decisions
+    §818): a phone whose device session it has ended (turned off, or a
+    shorter limit passed) is ``"ended"`` even if it never came back to be
+    refused.
     """
     from app.services.session_management import session_is_live
 
     if not jti:
         return "ended"
     try:
-        return "live" if await session_is_live(user_id, jti) else "ended"
+        return "live" if await session_is_live(user_id, jti, device_policy) else "ended"
     except Exception as exc:  # noqa: BLE001 — never break dispatch on the session store
         logger.warning("notify_event: push session check failed err=%s", type(exc).__name__)
         return "unknown"

@@ -1003,6 +1003,31 @@ sign-in never does, and the web app never asks.
   carried. A retired one is a copy: the session is revoked
   (`auth.session.revoked`, `reason: device_token_reused`) and both the copy and
   the phone get 401.
+- **A workspace's own policy** (`settings.security.device_sessions`,
+  decisions §818). `{enabled, idle_days, absolute_days}`, set by an admin in
+  Organization → Security and written only through the audited `PATCH
+  /api/organization` (row `organization.device_sessions_updated` with the
+  policy before and after, written first: no row, nothing saved). Off: a phone
+  sign-in in that workspace gets an ordinary session and no `device_token`.
+  Each limit is a whole number of days from 1 to the platform's
+  (`FEOH_DEVICE_SESSION_IDLE_DAYS` / `_ABSOLUTE_DAYS`); null keeps the
+  platform's, a longer one is refused 422, and one stored before the operator
+  lowered the platform's reads as the platform's. The admin read carries the
+  platform's limits as `settings.security.device_session_limits` (advisory,
+  never stored). **Judged at each use, not at issue:** every trade and every
+  renewal of a device session reads the policy in force now
+  (`_device_policy_refusal`), so a session already open when the workspace
+  turns device sessions off, or shortens them, is refused `403
+  session_renewal_refused` (`reason: device_sessions_off`, or
+  `device_session_expired` when it is already older than the new absolute
+  limit or unused for longer than the new idle limit) at its next use, and the
+  phone signs in again. A session within the new limits trades on, its `sxp`
+  capped at sign-in + the new absolute limit. Push to a phone whose device
+  session the policy has ended stops at once, without waiting for the phone
+  to come back (`session_is_live` reads the same policy). A stored block that
+  cannot be read is read as off (`services/device_session_policy`). Tests:
+  `backend/tests/test_device_session_policy.py`, `test_device_session.py`
+  § A workspace's own device-session policy.
 - **One writer at a time.** The trade and the renewal rewrite the session's
   record under `session_record_lock` (a per-session `SET NX EX` lock); a second
   writer gets 503 with `Retry-After: 1` and nothing changes.

@@ -41,7 +41,7 @@ def _ended_sessions_are_not_live(dispatch, monkeypatch):
     ending blocklists the JTI (decisions §807). Patched after `dispatch`,
     whose stand-in treats every stamped session as live."""
 
-    async def _live(_user_id, jti):
+    async def _live(_user_id, jti, _device_policy=None):
         return bool(jti) and not await is_token_blocked(jti)
 
     monkeypatch.setattr("app.services.session_management.session_is_live", _live)

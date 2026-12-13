@@ -118,7 +118,7 @@ def dispatch(realdb, monkeypatch):
     # test_session_management.py (decisions §807).
     monkeypatch.setattr(
         "app.services.session_management.session_is_live",
-        AsyncMock(side_effect=lambda _uid, jti: bool(jti)),
+        AsyncMock(side_effect=lambda _uid, jti, _policy=None: bool(jti)),
     )
     mock_adapter.SENT.clear()
 
