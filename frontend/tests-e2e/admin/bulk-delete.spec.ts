@@ -1,6 +1,7 @@
 import {
 	API_BASE,
 	authedTenantHeaders,
+	deleteInvoicesWhere,
 	expect,
 	markMembershipJoined,
 	tenantPsql,
@@ -440,5 +441,87 @@ test.describe('/admin bulk delete', () => {
 		};
 		expect(body.deleted).toEqual([]);
 		expect(body.failed[0]?.reason).toBe('self');
+	});
+});
+
+/**
+ * The refusal's "show these" link (decisions §819), against the real server:
+ * a person who entered two open invoices cannot be removed, the dialog links
+ * to the invoice list filtered to exactly the records it counted, and the
+ * list's chip says the filter is on and clears it.
+ */
+test.describe('/admin a refused removal links to the records that hold it', () => {
+	test('Show these invoices lands on /invoices with the held_by chip and the counted rows', async ({
+		page
+	}) => {
+		const ts = Date.now();
+		const vendor = `E2E Held By ${ts}`;
+		const id = await createUser(page, `heldby-${ts}`);
+		markMembershipJoined(id);
+		const numbers = [`HB-${ts}-1`, `HB-${ts}-2`];
+		try {
+			const headers = await authedTenantHeaders(page);
+			for (const invoice_number of numbers) {
+				const resp = await page.request.post(`${API_BASE}/api/invoices`, {
+					headers,
+					data: { vendor, invoice_number, amount: 100, currency: 'USD', status: 'new' }
+				});
+				expect(resp.ok()).toBe(true);
+			}
+			// The throwaway person "entered" both: an open invoice's uploader is
+			// one of the actors whose removal it holds (`segregation_holds`).
+			tenantPsql(`UPDATE invoices SET uploaded_by_id='${id}' WHERE vendor_name='${vendor}'`);
+
+			await page.goto('/admin');
+			const tableRow = page.locator('table tbody tr', { hasText: `e2e-bulk-heldby-${ts}` });
+			const refused = page.waitForResponse(
+				(r) => r.url().endsWith(`/api/admin/users/${id}`) && r.request().method() === 'DELETE'
+			);
+			await tableRow.getByRole('button', { name: 'Remove from workspace' }).click();
+			await tableRow.getByRole('button', { name: 'Confirm' }).click();
+			expect((await refused).status()).toBe(409);
+
+			const dialog = page.getByRole('dialog', { name: 'Not removed' });
+			await expect(dialog).toContainText('2 unpaid invoices they entered, changed or approved');
+			const link = dialog.getByTestId('not-removed-show-open_invoices');
+			await expect(link).toHaveText('Show these invoices');
+			await expect(link).toHaveAttribute('href', `/invoices?held_by=${id}`);
+
+			const listed = page.waitForResponse(
+				(r) =>
+					new URL(r.url()).pathname === '/api/invoices' &&
+					new URL(r.url()).searchParams.get('held_by') === id
+			);
+			await link.click();
+			await expect(page).toHaveURL(new RegExp(`/invoices\\?(.*&)?held_by=${id}`));
+			expect((await listed).status()).toBe(200);
+
+			const chip = page.getByTestId('held-by-filter');
+			await expect(chip).toHaveText(/Holding a person's removal/);
+			await expect(chip).toHaveAttribute('aria-pressed', 'true');
+			// Exactly the records the refusal counted, and nothing else.
+			const rows = page.locator('table tbody tr');
+			await expect(rows).toHaveCount(2);
+			for (const n of numbers) {
+				await expect(page.locator('table tbody tr', { hasText: n })).toHaveCount(1);
+			}
+
+			// The chip clears the filter: gone from the URL and the next read.
+			const unfiltered = page.waitForResponse(
+				(r) =>
+					new URL(r.url()).pathname === '/api/invoices' &&
+					r.request().method() === 'GET' &&
+					!new URL(r.url()).searchParams.has('held_by')
+			);
+			await chip.click();
+			await unfiltered;
+			await expect(page.getByTestId('held-by-filter')).toHaveCount(0);
+			await expect(page).not.toHaveURL(/held_by=/);
+		} finally {
+			deleteInvoicesWhere(`vendor_name='${vendor}'`);
+			await page.request.delete(`${API_BASE}/api/admin/users/${id}`, {
+				headers: await authedTenantHeaders(page)
+			});
+		}
 	});
 });

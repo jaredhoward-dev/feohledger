@@ -17,6 +17,10 @@ interface OrgResponse {
 			phone?: string;
 			website?: string;
 			logo_url?: string;
+			city?: string;
+			postal_code?: string;
+			country_code?: string;
+			email?: string;
 		};
 		invoice_defaults?: {
 			currency?: string;
@@ -349,6 +353,99 @@ test.describe('/organization settings', () => {
 		}
 	});
 
+	test('Company Profile saves city, postal code, country and email, and reloads them', async ({
+		page
+	}) => {
+		// The structured buyer-party fields (decisions §817): each saved through
+		// the panel's own controls, read back by a fresh GET, and pre-filled on a
+		// reload. The country is a <select> over ISO codes, so it is chosen by
+		// its code.
+		await page.goto('/organization?section=company');
+		const before = await getOrg(page);
+		const stamp = Date.now() % 100000;
+		const next = {
+			city: `Leeds ${stamp}`,
+			postal_code: `LS1 ${stamp % 10}AB`,
+			country_code: before.settings.company?.country_code === 'GB' ? 'DE' : 'GB',
+			email: `ap-${stamp}@e2e.test`
+		};
+
+		try {
+			const profile = card(page, 'Company Profile');
+			// Hydrated from the same GET before it is edited, so the load cannot
+			// overwrite what is typed.
+			// The workspace's own name, so an empty field cannot pass for loaded.
+			await expect(profile.getByLabel('Company Name')).toHaveValue(before.name);
+			await profile.locator('#org-company-city').fill(next.city);
+			await profile.locator('#org-company-postal_code').fill(next.postal_code);
+			await profile.locator('#org-company-country_code').selectOption(next.country_code);
+			await profile.locator('#org-company-email').fill(next.email);
+
+			const saved = page.waitForResponse(
+				(r) => r.url().endsWith('/api/organization') && r.request().method() === 'PATCH'
+			);
+			await profile.getByRole('button', { name: /Save Profile/ }).click();
+			expect((await saved).status()).toBe(200);
+
+			const after = await getOrg(page);
+			expect(after.settings.company?.city).toBe(next.city);
+			expect(after.settings.company?.postal_code).toBe(next.postal_code);
+			expect(after.settings.company?.country_code).toBe(next.country_code);
+			expect(after.settings.company?.email).toBe(next.email);
+
+			await page.reload();
+			const reloaded = card(page, 'Company Profile');
+			await expect(reloaded.locator('#org-company-city')).toHaveValue(next.city);
+			await expect(reloaded.locator('#org-company-postal_code')).toHaveValue(next.postal_code);
+			await expect(reloaded.locator('#org-company-country_code')).toHaveValue(next.country_code);
+			await expect(reloaded.locator('#org-company-email')).toHaveValue(next.email);
+		} finally {
+			await patchOrg(page, { settings: { company: { ...(before.settings.company ?? {}) } } });
+		}
+	});
+
+	test('Company Profile puts a refused email under its field and saves nothing', async ({
+		page
+	}) => {
+		// The panel has no <form>, so the browser's own email check never runs:
+		// the server refuses (`organization_company_field_invalid`, params.field
+		// = email) and the page marks that field, focused, instead of a toast.
+		await page.goto('/organization?section=company');
+		const before = await getOrg(page);
+		const profile = card(page, 'Company Profile');
+		const email = profile.locator('#org-company-email');
+		const city = profile.locator('#org-company-city');
+		// The panel is hydrated from the same GET before it is edited (the
+		// workspace's own name, so an empty field cannot pass for loaded).
+		await expect(profile.getByLabel('Company Name')).toHaveValue(before.name);
+
+		await city.fill(`Refused ${Date.now()}`);
+		await email.fill('not-an-email');
+		const refused = page.waitForResponse(
+			(r) => r.url().endsWith('/api/organization') && r.request().method() === 'PATCH'
+		);
+		await profile.getByRole('button', { name: /Save Profile/ }).click();
+		expect((await refused).status()).toBe(422);
+
+		const error = profile.locator('#org-company-email-error');
+		await expect(error).toHaveText('Enter a valid email address.');
+		await expect(email).toHaveAttribute('aria-invalid', 'true');
+		await expect(email).toHaveAttribute('aria-describedby', 'org-company-email-error');
+		await expect(email).toBeFocused();
+		// Only the field it names is marked.
+		await expect(city).not.toHaveAttribute('aria-invalid', 'true');
+
+		// Nothing was saved: not the bad email, nor the city sent beside it.
+		const after = await getOrg(page);
+		expect(after.settings.company?.email ?? '').toBe(before.settings.company?.email ?? '');
+		expect(after.settings.company?.city ?? '').toBe(before.settings.company?.city ?? '');
+
+		// Typing in the field clears its error.
+		await email.fill('ap@e2e.test');
+		await expect(error).toHaveCount(0);
+		await expect(email).not.toHaveAttribute('aria-invalid', 'true');
+	});
+
 	test('Security warns when "require MFA" is saved but the platform switch is off', async ({
 		page
 	}) => {
@@ -361,7 +458,12 @@ test.describe('/organization settings', () => {
 			const securityCard = page.locator('section.card', {
 				has: page.getByRole('heading', { name: 'Security' })
 			});
-			const checkbox = securityCard.locator('label.switch-row input[type="checkbox"]');
+			// By its row's text: the panel has a second switch now, the phone's
+			// device session (decisions §818), so a bare `label.switch-row` matches
+			// two and fails strict mode.
+			const checkbox = securityCard
+				.locator('label.switch-row', { hasText: 'Require two-factor authentication' })
+				.locator('input[type="checkbox"]');
 			await checkbox.check();
 
 			const saved = page.waitForResponse(
