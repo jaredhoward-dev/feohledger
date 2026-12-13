@@ -2505,7 +2505,11 @@ async def test_exceptions_summary_counts_every_payment_blocking_type_while_unres
     """`payment_blocking` is the unresolved (open or escalated) exceptions of a
     type in `PAYMENT_BLOCKING_EXCEPTION_TYPES`: every member counts, a type
     outside it does not, and a resolved or dismissed one no longer holds
-    anything. It is narrowed by `X-Entity-ID` like the counts beside it."""
+    anything. It is narrowed by `X-Entity-ID` like the counts beside it.
+
+    Every row is linked to an approved invoice, one a run could pay: a flag on
+    no invoice or an unpayable one holds nothing (decisions §814, pinned by
+    `test_exceptions_summary_payment_blocking_counts_only_flags_holding_a_payment`)."""
     from app.services.payment_gates import PAYMENT_BLOCKING_EXCEPTION_TYPES
 
     sub = await _extra_entity(realdb, slug="exc-blocking-sub")
@@ -2513,11 +2517,26 @@ async def test_exceptions_summary_counts_every_payment_blocking_type_while_unres
     org_id = realdb.info("a").org_id
     async with mk() as s:
         default = await _default_entity_id(s)
+        payable = {}
+        for entity in (default, sub):
+            inv = Invoice(
+                organization_id=org_id,
+                entity_id=entity,
+                invoice_number=f"EXC-BLK-{uuid.uuid4().hex[:8]}",
+                vendor_name="Blocking Vendor",
+                amount=Decimal("10.00"),
+                currency="USD",
+                status=InvoiceStatus.approved,
+            )
+            s.add(inv)
+            await s.flush()
+            payable[entity] = inv.id
 
         def exc(exception_type, status, entity=default):
             return APException(
                 organization_id=org_id,
                 entity_id=entity,
+                invoice_id=payable[entity],
                 exception_type=exception_type,
                 severity="warning",
                 status=status,
