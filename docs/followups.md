@@ -376,20 +376,6 @@ nobody re-reads outlives the thing it describes.
       `session.in_transaction()` is false, with a test. **Trigger:** the next
       change to `post_commit`, or any job seen running for a decision that
       rolled back.
-- [ ] **(c) The held ERP figure read is not durable in Lambda extraction
-      mode.** `erp_status_sync._queue_held_figure_read` hands the read to
-      the app loop's post-commit task spawn whenever it is not under a
-      `dispatch_engine_scope`. `extraction_lambda.py` runs outside one, so
-      a decision committed there spawns the read on the handler's own loop,
-      which may cancel it when the invocation ends. The row stays
-      payment-blocking (fails closed), but its `figure_read_pending_at`
-      mark never clears on its own, so its sentence keeps promising an
-      automatic record that will not come until a person uses the one-click
-      record. **Durable fix:** run the Lambda handler's work under
-      `dispatch_engine_scope` (so the read goes to the scope's exit), or
-      have the job durable: a sweep that reads rows whose mark is older
-      than a bound and records or releases them. **Trigger:** before
-      `FEOH_EXTRACTION_MODE=lambda` is enabled for any deployment.
 
 ### Surfaced by the round of 2026-12-12 (PR #869)
 

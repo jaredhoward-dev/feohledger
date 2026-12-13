@@ -2984,6 +2984,16 @@ stays open for a person but is never recorded.
   `dispatch_engine_scope` (the PO-match refresh in extraction) the commit
   hands the job to the scope's exit (`database.defer_to_dispatch_scope_exit`),
   once the dispatcher's session has handed back the scope's one connection.
+  Both extraction dispatchers run under one (`local` mode's worker, and the
+  `lambda` handler `extraction_lambda`), so the read finishes before the job
+  returns, never as a task the end of a Lambda invocation can drop. A job
+  that never ran anyway (a Lambda timeout or crash after the commit, a
+  stopped process) is not stranded: each pass of the status-sync sweep
+  (`erp_status_sync.resume_held_figure_reads`, a step of `sync_org`) runs the
+  same job for every row whose mark is older than
+  `HELD_FIGURE_READ_GRACE` (15 minutes, Lambda's longest invocation), so the
+  row is recorded or released to a person as the job would have (§822). A
+  second run is harmless: whichever commits first clears the mark.
   A live double-pay row the hold refreshes in place keeps its own refusal and
   sentence, and is never read for. The read itself ends its read-only
   transaction before the round trip, so no pooled connection waits on the ERP.
