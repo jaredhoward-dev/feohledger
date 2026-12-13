@@ -392,22 +392,6 @@ nobody re-reads outlives the thing it describes.
       `tests/test_erp_auto_send_sweep.py`. **Trigger:** the next change to
       `send_to_erp_internal`'s success path, or any report of an invoice left
       at `sent_to_erp` with an open workflow instance and `last_error` set.
-- [ ] **(c) A cleared blocker's ERP re-attempt still reads the ERP under its
-      caller's locks.** `retry_erp_reported_payments` now reads a figureless
-      kept row's bill before its own locks (§813), but every caller of
-      `exception_lifecycle.record_decision` that clears a blocker
-      (`api/exceptions.lock_invoice_then_exception` / `lock_invoices_then_exceptions`,
-      the agent coordinator, the PO-match refresh's auto-close) already holds
-      the invoice, and most its payments, so the round trip still runs under
-      those locks. The one-click `record_erp_payment` reads under its own
-      invoice lock too. **Durable fix:** decide the figureless record after
-      the decision commits: hold the row payment-blocking in the decision's
-      transaction, read the bill in a post-commit job holding nothing, then
-      lock payments, invoice, row and re-check with `_ReadAhead.still_holds`;
-      the one-click reads before `lock_payments_then_invoices` and re-checks
-      the same way. **Trigger:** a lock wait on an invoice whose holder is a
-      decision in the logs, or the next change to the re-attempt or the
-      one-click.
 - [ ] **(c) The e-invoice buyer reads company keys no screen writes.**
       `api/invoices._buyer_identity` (and the portal export's twin) fill the
       UBL/CII buyer party's city, postal code, country code and email from

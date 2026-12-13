@@ -2967,12 +2967,22 @@ stays open for a person but is never recorded.
   row's code and sentence; a double-pay refusal opens the blocking
   `payment_reconciliation` as a first report would. The payment is dated from
   the report, not from the clear. Escalating records nothing. A row kept
-  with no figure (QuickBooks, before §393) has its bill read back BEFORE the
-  re-attempt takes its own locks on the invoice's payments and the invoice,
-  and is recorded only if the row and the bill are unchanged under those locks
-  (decisions §813). Not before every lock: the resolve routes (through `lock_invoice_then_exception`), the agent coordinator and the PO-match refresh's auto-close reach the re-attempt
-  already holding the invoice and the exception row, so the read still runs
-  under the caller's locks (a tracked follow-up in `docs/followups.md`).
+  with no figure (QuickBooks, before §393) never has its bill read in the
+  decision's transaction, since every caller that clears a blocker (the
+  resolve routes through `lock_invoice_then_exception`, the agent
+  coordinator, the PO-match refresh's auto-close) holds the invoice and the
+  exception row there (decisions §816). The re-attempt holds the row
+  payment-blocking instead (`payment_reconciliation`, `refusal_code:
+  erp_paid_amount_unconfirmed`, marked `figure_read_pending_at`) and queues
+  `erp_status_sync.record_held_unstated_figure` to run after the decision
+  commits: it reads the bill holding no lock, then locks the invoice's live
+  payments, the invoice and the row, and records the figure only if the row
+  and the bill the invoice names are exactly what was read (§813's re-check).
+  Anything else leaves the row blocking for a person, pointed at the
+  one-click; a record the gates refuse names its own reason on that row. A
+  decision that rolls back drops the hold and the read. Inside a dispatcher's
+  `dispatch_engine_scope` (the PO-match refresh in extraction) nothing is
+  queued: the row is held for the one-click.
 - *In one click.* `POST /api/exceptions/{id}/record-erp-payment`
   `{method, reference, paid_on, amount?}` (`payment.record_external`) records
   the payment as a user record and resolves the row as the caller, in one
